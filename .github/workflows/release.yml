@@ -105,8 +105,150 @@ jobs:
           path: dist/omega-${{ steps.version.outputs.VERSION }}-windows-desktop.zip
           if-no-files-found: error
 
+  desktop-linux:
+    # every tag also ships the linux desktop asset, arm64 first (the Pi class
+    # hardware) then amd64. Like the windows job it is built, packaged,
+    # copy-booted and uploaded BEFORE the release job can publish anything.
+    #
+    # The window is a build-tagged linux build: the core asset stays a plain,
+    # cgo-free cross build, so only this job links GTK/WebKit. Each arch builds on
+    # its own native runner - cgo cannot be cross-compiled without a sysroot.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install the window toolchain
+        # GTK3 + WebKitGTK headers are link-time dependencies of the shell; xvfb,
+        # dbus and xdotool are the window gate's display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 xdotool curl
+
+      - name: Determine version
+        id: version
+        shell: bash
+        run: echo "VERSION=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Build webui (embedded SPA)
+        shell: bash
+        run: |
+          cd webui
+          npm ci
+          sh scripts/build.sh
+
+      - name: Test the desktop build
+        # the shell's own tests run under the same tags: the raw message door, the
+        # connection list and the four window rows, the chrome bound - the
+        # platform-neutral half of the desktop, on the linux build
+        shell: bash
+        run: go test -tags "desktop,gtk3" ./cmd/omega
+
+      - name: Build desktop
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p dist
+          # "desktop" is the shell's own tag (the plain linux build has no window),
+          # "gtk3" picks Wails' GTK3 backend: the one with the drag/resize bridge
+          # the page's frameless header drives
+          CGO_ENABLED=1 go build -tags "desktop,gtk3" \
+            -ldflags "-X main.omegaVersion=$VERSION" \
+            -o "dist/omega-$ARCH" ./cmd/omega
+          # the packer reads the ELF: right machine, WebKitGTK linked
+          bash scripts/desktop-package-linux.sh "$VERSION" "$ARCH" "dist/omega-$ARCH" dist
+
+      - name: Copy-boot the packaged asset
+        # the gate: install the extracted tree for real, boot the INSTALLED binary
+        # against a copy of a seeded home, require a healthy /health and the
+        # settings + instances surfaces, then open the window on a virtual display
+        # and require a real GTK window titled omega.
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          tarball="dist/omega-$VERSION-linux_$ARCH-desktop.tar.gz"
+          extract="$RUNNER_TEMP/omega-desktop-extract"
+          mkdir -p "$extract"
+          tar xzf "$tarball" -C "$extract"
+          tree="$(find "$extract" -maxdepth 1 -mindepth 1 -type d | head -1)"
+          if [ ! -x "$tree/omega" ]; then echo "no omega in $tarball"; exit 1; fi
+          sh "$tree/install.sh"
+
+          data="${XDG_DATA_HOME:-$HOME/.local/share}/omega"
+          [ -x "$data/omega" ] || { echo "install.sh left no $data/omega"; exit 1; }
+          [ -L "$HOME/.local/bin/omega" ] || { echo "install.sh left no ~/.local/bin/omega"; exit 1; }
+          [ -f "$HOME/.local/share/applications/omega.desktop" ] || { echo "install.sh left no menu entry"; exit 1; }
+          [ -f "$HOME/.local/share/icons/hicolor/256x256/apps/omega.png" ] || { echo "install.sh left no icon"; exit 1; }
+
+          seed="$RUNNER_TEMP/omega-home"
+          mkdir -p "$seed/config"
+          printf 'provider:\n  model_name: smoke-model\n  type: ollama\n  host: http://127.0.0.1:11434\nserver:\n  port: 18247\n' > "$seed/config/config.yaml"
+
+          OMEGA_HOME="$seed" "$data/omega" desktop --headless-health > "$RUNNER_TEMP/health.json"
+          grep -q '"status":"ok"' "$RUNNER_TEMP/health.json" || { cat "$RUNNER_TEMP/health.json"; exit 1; }
+          cat "$RUNNER_TEMP/health.json"
+
+          # the window's own origin: the settings section and the instance list the
+          # pane and the tray read, served by the same binary the window loads
+          OMEGA_HOME="$seed" "$data/omega" serve > "$RUNNER_TEMP/serve.log" 2>&1 &
+          serve=$!
+          trap 'kill -TERM $serve 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:18247/health > /dev/null 2>&1 && break
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:18247/settings > "$RUNNER_TEMP/settings.json"
+          # three window keys are config; the fourth row (start with system) is the OS
+          # autostart registration the desktop host answers, not a config knob
+          for knob in start_minimized minimize_to_tray close_to_tray; do
+            grep -q "\"desktop.$knob\"" "$RUNNER_TEMP/settings.json" || { echo "/settings lacks desktop.$knob"; exit 1; }
+          done
+          grep -q '"desktop.instances"' "$RUNNER_TEMP/settings.json" || { echo "/settings lacks desktop.instances"; exit 1; }
+          curl -fsS http://127.0.0.1:18247/instances > "$RUNNER_TEMP/instances.json"
+          cat "$RUNNER_TEMP/instances.json"
+          kill -TERM $serve 2>/dev/null || true
+          wait $serve 2>/dev/null || true
+          trap - EXIT
+
+          cp -a "$seed" "$RUNNER_TEMP/omega-window-home"
+          xvfb-run -a dbus-run-session -- \
+            bash scripts/desktop-window-smoke.sh "$RUNNER_TEMP/omega-window-home" "$data/omega" "$RUNNER_TEMP/window.log"
+          cat "$RUNNER_TEMP/window.log"
+
+          sh "$data/uninstall.sh"
+          [ ! -e "$data/omega" ] || { echo "uninstall left $data/omega"; exit 1; }
+          [ ! -e "$HOME/.local/share/applications/omega.desktop" ] || { echo "uninstall left the menu entry"; exit 1; }
+          [ ! -e "$HOME/.local/share/icons/hicolor/256x256/apps/omega.png" ] || { echo "uninstall left the icon"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-${{ matrix.arch }}
+          path: dist/omega-${{ steps.version.outputs.VERSION }}-linux_${{ matrix.arch }}-desktop.tar.gz
+          if-no-files-found: error
+
   release:
-    needs: desktop-windows
+    needs: [desktop-windows, desktop-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -193,13 +335,14 @@ jobs:
           cp cmd/omega/examples/mcp.yaml.example dist/omega-$VERSION-linux_arm64/
           cd dist && tar czf "omega-$VERSION-linux_arm64.tar.gz" "omega-$VERSION-linux_arm64/"
 
-      - name: Download the desktop asset
-        # the windows job built, packaged and copy-booted it; checksums and
-        # the published files list must see it in dist/
+      - name: Download the desktop assets
+        # the windows and linux jobs built, packaged and copy-booted them; checksums
+        # and the published files list must see them in dist/
         uses: actions/download-artifact@v4
         with:
-          name: desktop-windows
+          pattern: desktop-*
           path: dist/
+          merge-multiple: true
 
       - name: Generate checksums
         # both filename shapes: the full release filename for current
@@ -256,6 +399,7 @@ jobs:
           ## omega ${{ steps.version.outputs.VERSION }}
 
           ### Downloads
+          - **Linux desktop** (app window, tray, settings): `omega-${{ steps.version.outputs.VERSION }}-linux_arm64-desktop.tar.gz` (arm64 / Raspberry Pi), `omega-${{ steps.version.outputs.VERSION }}-linux_amd64-desktop.tar.gz` (amd64)
           - **Windows desktop** (app window, tray, start with Windows): `omega-${{ steps.version.outputs.VERSION }}-windows-desktop.zip`
           - **Windows**: `omega-${{ steps.version.outputs.VERSION }}-windows_amd64.zip`
           - **Linux**: `omega-${{ steps.version.outputs.VERSION }}-linux_amd64.tar.gz`
@@ -267,6 +411,13 @@ jobs:
           1. Download the archive for your OS
           2. Extract to a directory on your PATH
           3. Run `omega setup` on first install, then `omega` to start the CLI loop
+
+          The Linux desktop archive is its own install: extract it and run
+          `./omega-${{ steps.version.outputs.VERSION }}-linux_<arch>-desktop/install.sh`
+          (copies to `~/.local/share/omega`, links `~/.local/bin/omega`, adds the app-menu
+          entry), then launch omega from the menu. It needs a graphical session and the
+          distro's `libgtk-3` + `libwebkit2gtk-4.1` packages - both default on desktop
+          distros; `uninstall.sh` in the same folder removes it.
 
           The Windows desktop archive is its own install: extract it, run
           `install.ps1` (copies to `%LOCALAPPDATA%\Programs\omega`, adds the Start
@@ -287,6 +438,8 @@ jobs:
           generate_release_notes: true
           prerelease: ${{ steps.version.outputs.PRERELEASE == 'true' }}
           files: |
+            dist/omega-${{ steps.version.outputs.VERSION }}-linux_arm64-desktop.tar.gz
+            dist/omega-${{ steps.version.outputs.VERSION }}-linux_amd64-desktop.tar.gz
             dist/omega-${{ steps.version.outputs.VERSION }}-windows-desktop.zip
             dist/omega-${{ steps.version.outputs.VERSION }}-windows_amd64.zip
             dist/omega-${{ steps.version.outputs.VERSION }}-linux_amd64.tar.gz

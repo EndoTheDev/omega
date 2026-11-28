@@ -73,8 +73,8 @@ func desktopConfig(configPath string) (Config, string, error) {
 }
 
 // cmdDesktop dispatches the three faces: the window, the headless health probe, and
-// the setup gate. The window is Windows-only in 0.19.0; the probe stays portable so
-// the release-gate smoke can run anywhere.
+// the setup gate. The window is a desktop build (Windows, or linux with the desktop
+// tags); the probe stays portable so the release-gate smoke can run anywhere.
 func cmdDesktop(args []string) error {
 	headless := hasFlag(args, "--headless-health")
 	if !headless {
@@ -228,14 +228,9 @@ func hasFlag(args []string, name string) bool {
 	return false
 }
 
-// desktopWebView2Help is the actionable half of the fallback text: the box names the
-// cause, then the one thing a user can do about it.
-const desktopWebView2Help = "The Microsoft Edge WebView2 Runtime is missing or failed to start. " +
-	"Install it from https://go.microsoft.com/fwlink/p/?LinkId=2124703 and start omega again."
-
 // desktopBootErrors owns the fallback dialog for a window that never came up. The first
 // error before the window is on screen writes the log line and shows the box; every
-// later error is a log entry only. Wails reports runtime WebView2 errors - a non-fatal
+// later error is a log entry only. Wails reports runtime errors - a non-fatal
 // rasterization complaint included - through the same callback, so the gate is the
 // window's own show event, not the error's shape.
 type desktopBootErrors struct {
@@ -254,8 +249,9 @@ func newDesktopBootErrors(logf agent.LoggerProvider, logPath string, box func(ti
 	return &desktopBootErrors{logf: logf, logPath: logPath, box: box}
 }
 
-// Message is the exact text of the box: what failed, the WebView2 cause, what to install,
-// and where the record is.
+// Message is the exact text of the box: what failed, the window runtime's cause, what to
+// install, and where the record is. The runtime's name and install hint are the
+// platform's words.
 func (b *desktopBootErrors) Message(cause error) string {
 	text := "unknown error"
 	if cause != nil {
@@ -265,7 +261,7 @@ func (b *desktopBootErrors) Message(cause error) string {
 	if details == "" {
 		details = "no log file (logging is disabled)"
 	}
-	return fmt.Sprintf("omega could not open its window.\n\nWebView2: %s\n\n%s\n\nDetails: %s", text, desktopWebView2Help, details)
+	return fmt.Sprintf("omega could not open its window.\n\n%s: %s\n\n%s\n\nDetails: %s", desktopRuntimeName, text, desktopRuntimeHelp, details)
 }
 
 // Handle is the Wails error callback. The log line lands before the box, so a user who
