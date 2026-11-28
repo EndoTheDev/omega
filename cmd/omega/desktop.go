@@ -73,8 +73,8 @@ func desktopConfig(configPath string) (Config, string, error) {
 }
 
 // cmdDesktop dispatches the three faces: the window, the headless health probe, and
-// the setup gate. The window is Windows-only in 0.19.0; the probe stays portable so
-// the release-gate smoke can run anywhere.
+// the setup gate. The window is a desktop build (Windows, or linux with the desktop
+// tags); the probe stays portable so the release-gate smoke can run anywhere.
 func cmdDesktop(args []string) error {
 	headless := hasFlag(args, "--headless-health")
 	if !headless {
@@ -228,14 +228,9 @@ func hasFlag(args []string, name string) bool {
 	return false
 }
 
-// desktopWebView2Help is the actionable half of the fallback text: the box names the
-// cause, then the one thing a user can do about it.
-const desktopWebView2Help = "The Microsoft Edge WebView2 Runtime is missing or failed to start. " +
-	"Install it from https://go.microsoft.com/fwlink/p/?LinkId=2124703 and start omega again."
-
 // desktopBootErrors owns the fallback dialog for a window that never came up. The first
 // error before the window is on screen writes the log line and shows the box; every
-// later error is a log entry only. Wails reports runtime WebView2 errors - a non-fatal
+// later error is a log entry only. Wails reports runtime errors - a non-fatal
 // rasterization complaint included - through the same callback, so the gate is the
 // window's own show event, not the error's shape.
 type desktopBootErrors struct {
@@ -246,6 +241,7 @@ type desktopBootErrors struct {
 	mu   sync.Mutex
 	up   bool
 	seen bool
+	tray bool
 }
 
 // newDesktopBootErrors takes no Wails type and starts no app: the whole decision is a
@@ -254,8 +250,9 @@ func newDesktopBootErrors(logf agent.LoggerProvider, logPath string, box func(ti
 	return &desktopBootErrors{logf: logf, logPath: logPath, box: box}
 }
 
-// Message is the exact text of the box: what failed, the WebView2 cause, what to install,
-// and where the record is.
+// Message is the exact text of the box: what failed, the window runtime's cause, what to
+// install, and where the record is. The runtime's name and install hint are the
+// platform's words.
 func (b *desktopBootErrors) Message(cause error) string {
 	text := "unknown error"
 	if cause != nil {
@@ -265,7 +262,7 @@ func (b *desktopBootErrors) Message(cause error) string {
 	if details == "" {
 		details = "no log file (logging is disabled)"
 	}
-	return fmt.Sprintf("omega could not open its window.\n\nWebView2: %s\n\n%s\n\nDetails: %s", text, desktopWebView2Help, details)
+	return fmt.Sprintf("omega could not open its window.\n\n%s: %s\n\n%s\n\nDetails: %s", desktopRuntimeName, text, desktopRuntimeHelp, details)
 }
 
 // Handle is the Wails error callback. The log line lands before the box, so a user who
@@ -273,6 +270,15 @@ func (b *desktopBootErrors) Message(cause error) string {
 // still shows.
 func (b *desktopBootErrors) Handle(err error) {
 	if err == nil {
+		return
+	}
+	// A tray that could not register is a session with no StatusNotifier host, not a
+	// window that failed: the window is up and the box would sit over a usable app.
+	if desktopTrayFailure(err) {
+		b.mu.Lock()
+		b.tray = true
+		b.mu.Unlock()
+		b.line("desktop: the tray did not register: %v; the window runs without it", err)
 		return
 	}
 	b.mu.Lock()
@@ -291,6 +297,23 @@ func (b *desktopBootErrors) Handle(err error) {
 
 	b.line("desktop: window boot failed: %v; the user saw the fallback dialog", err)
 	b.box("omega", b.Message(err))
+}
+
+// desktopTrayFailure reports Wails' tray-REGISTRATION complaint, the one runtime error
+// that arrives while the window is healthy: a session whose StatusNotifier host is
+// absent (a bare Xvfb, a GNOME without the appindicator extension). Later tray errors
+// (a menu update, an icon) mean the tray exists and are ordinary post-boot noise.
+func desktopTrayFailure(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "systray error: failed to register")
+}
+
+// TrayUnavailable reports whether the tray failed to register. The window's close and
+// minimize press consult it: hiding a window behind an icon that was never drawn leaves
+// the app with no way back.
+func (b *desktopBootErrors) TrayUnavailable() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.tray
 }
 
 // WindowUp records that the window reached the screen: from here on an error is a

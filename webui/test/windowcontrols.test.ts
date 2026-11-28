@@ -301,7 +301,9 @@ describe("main.css: the lane geometry", () => {
 
 describe("the caption actions agree across the tree", () => {
   const chrome = read("app/composables/desktopChrome.ts");
-  const go = readFileSync(`${root}/../cmd/omega/desktop_windows.go`, "utf8");
+  // The window actions are shared shell code: desktop_shell.go performs them for every
+  // desktop platform, and the platform files supply only the runtime gate and chrome.
+  const shell = readFileSync(`${root}/../cmd/omega/desktop_shell.go`, "utf8");
 
   it("names exactly the three actions the host performs", () => {
     const names = Object.values(WINDOW_ACTION_EVENTS);
@@ -309,8 +311,8 @@ describe("the caption actions agree across the tree", () => {
     for (const name of names) {
       assert.ok(chrome.includes(name), `the composable names ${name}`);
       assert.ok(
-        go.includes(name),
-        `cmd/omega/desktop_windows.go performs ${name} - the two sides must not drift`,
+        shell.includes(name),
+        `cmd/omega/desktop_shell.go performs ${name} - the two sides must not drift`,
       );
     }
   });
