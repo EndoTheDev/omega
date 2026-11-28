@@ -732,6 +732,7 @@ stable channel from ever seeing a nightly.
 | `scripts/train-dry-run.sh`      | stale wt/\* sweep preview (stage 1, report/apply)                           |
 | `scripts/drift-gate.sh`         | hard-fail drift check, dev vs master (10 commits / 7 days)                  |
 | `scripts/release-suggest.sh`    | suggested bump + evidence commits, never tags                               |
+| `scripts/release-post.sh`       | the blog lane's semver hook: a major or minor tag mints one draft card on `omega-blog`, a patch mints none (dry-run at publish, mint on the host) |
 | `.github/workflows/nightly.yml` | nightly prerelease tag on green dev tip + the soak ff                       |
 | `.github/workflows/fixtures.yml` | the tag-time store-migration eval: boot a release binary over the real-shape fixture |
 | `scripts/fixture-boot.sh`       | boot a binary over a copied legacy-store fixture; health + green migration  |
