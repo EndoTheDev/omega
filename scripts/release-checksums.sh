@@ -55,9 +55,11 @@ for f in "${assets[@]}"; do
 	bare="${name%.*}" # drop .zip / .gz
 	bare="${bare%.tar}" # drop .tar (two-part extension)
 	bare="${bare##*-}" # drop through the last dash
-	# omega-<ver>-<platform>-desktop derives "desktop" - the asset family, not a
+	# omega-<ver>-<os>[-<arch>]-desktop derives "desktop" - the asset family, not a
 	# goos_goarch tag. The alias is the platform ahead of the family: windows_desktop
-	# for the Windows asset, linux_arm64_desktop for the linux one.
+	# for the Windows asset, linux_arm64_desktop and darwin_arm64_desktop for the
+	# per-arch ones. Two desktop families in one release would otherwise collide on
+	# one line.
 	if [ "$bare" = "desktop" ]; then
 		stem="${name%.tar.gz}"
 		stem="${stem%.zip}"

@@ -82,8 +82,8 @@ The HTTP channel serves the embedded webui at `/` plus the JSON/SSE API
 
 A Wails v3 window over the home's agent. The desktop is a CLIENT: it guarantees one
 instance exists and connects to it - it never runs a second core on the home. The
-desktop asset ships for Windows and linux (arm64 and amd64); a plain linux build
-carries no window.
+desktop asset ships for Windows, macOS (arm64 and amd64) and linux (arm64 and amd64); a
+plain linux build carries no window.
 
 ```bash
 omega desktop                     # connect, starting the agent when none answers
@@ -98,24 +98,33 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
   loop, no fallback port.
 - Lifetime follows ownership. A server this launch started dies with the desktop
   process - tray Quit, a crash, a hard kill: on Windows one Job Object carries
-  kill-on-close, on linux the server leads its own session and receives one SIGTERM to
-  the group, so the next launch starts a fresh one. A server the launch found running is
-  connected to and never touched. Closing the window hides it to the tray by default
-  (`desktop.close_to_tray`, on) so a running turn survives; with that key off the close
-  goes through and the desktop exits. `desktop.minimize_to_tray` routes the caption's
-  minimize press through the same hide (a tray click restores the window) instead of
-  the taskbar minimize, and `desktop.start_minimized` makes the launch a tray icon
+  kill-on-close; on linux the server leads its own session and receives one SIGTERM to
+  the group, so the next launch starts a fresh one; on macOS, which has no job object, the
+  agent leads its own session and the app's shutdown path signals that process group, so
+  quitting omega stops it - a hard kill (`kill -9`) cannot, and the next launch then finds
+  the agent alive and connects to it like any other running instance. A server the launch
+  found running is connected to and never touched. Closing the window hides it to the tray
+  by default (`desktop.close_to_tray`, on) so a running turn survives; with that key off
+  the close goes through and the desktop exits. `desktop.minimize_to_tray` routes the
+  caption's minimize press through the same hide (a tray click restores the window) instead
+  of the OS minimize, and `desktop.start_minimized` makes the launch a tray icon
   alone: the window is created without a show and never draws. The four window options
   - start with system, start minimized, minimize to tray, close to tray - sit in one
   settings section; inside the window the desktop answers them from its own
-  config.yaml, and the tray keeps its Start with Windows row. A boot launch arrives as
-  `omega desktop`.
+  config.yaml, and the tray keeps its row ("Start with Windows" / "Start at login",
+  which Wails registers as the Run key on Windows and a login item on macOS). A boot
+  launch arrives as `omega desktop`.
 - A second launch focuses the running window (one instance lock) and starts nothing.
 - The tray's toasts follow the window: the notice consumer subscribes to the ACTIVE
   instance's push channel (`/ws`, see [api.md](api.md)), so a saved remote's notes
   ("a card landed", a finished cron, a chat) surface in native toasts exactly like the
   home's. A connection switch re-dials within a second, and a remote that goes down and
   comes back reconnects on its own - the tray never needs an app restart.
+- Window chrome: Windows and linux open frameless with omega's own header as the title
+  bar (the page publishes its caption regions, the backend does the hit test). macOS keeps
+  AppKit's title bar - the SPA sets no Wails drag marker, so a frameless mac window could
+  not be moved - and the caption cells in the header name their actions to the shell as
+  they do on Windows. Both windows floor at 340x480.
 - Release asset: `omega-vX.Y.Z-windows-desktop.zip` carries the portable tree plus
   `install.ps1` (copies to `%LOCALAPPDATA%\Programs\omega`, adds a Start Menu
   shortcut that runs `omega desktop`, and writes the HKCU uninstall entry) and
@@ -135,6 +144,19 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
   with no tray the close and minimize presses go to the OS instead of hiding a window
   behind an icon nobody drew. The same copy-boot gate runs on each arch's native runner
   before publish.
+- macOS asset: `omega-vX.Y.Z-darwin_<arm64|amd64>-desktop.zip` carries a real `omega.app`
+  (`Contents/MacOS/omega`, `Info.plist` with `dev.omega.desktop` as the bundle id,
+  `Resources/icon.icns`), plus `install.txt`, `uninstall.sh` and the example configs.
+  Apple Silicon takes the `arm64` asset, Intel Macs the `amd64` one. The bundle's own
+  executable is copy-booted against a seeded home through `--headless-health` on the
+  release runner before publish.
+- macOS first launch: the app is UNSIGNED - there is no Apple developer account behind
+  it and nothing is codesigned or notarized - so Gatekeeper blocks a plain double-click
+  the first time. In Finder, right-click `omega.app`, choose Open, then Open in the
+  dialog. Every later launch is a normal double-click. If that dialog offers only
+  Cancel, clear the download quarantine once:
+  `xattr -dr com.apple.quarantine /Applications/omega.app`. `install.txt` in the archive
+  carries the same steps; `uninstall.sh` removes the app and the login item.
 - The Windows exe links GUI-subsystem, so a shell double-click never paints a console.
   On startup `omega` attaches to its launcher's console: success means a terminal
   launch and the CLI loop keeps running in that terminal; failure means a shell launch
@@ -145,13 +167,15 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
   keep it on the CLI. cmd.exe and PowerShell do not wait for a GUI-subsystem child, so
   from those shells run `omega.cmd` (it ships beside the exe and waits for it);
   git-bash runs `omega.exe` directly.
-- On linux the discriminator is stdin: a terminal launch has a character device behind
-  it and keeps the CLI loop; a launcher start (the app menu, `omega.desktop`) has none
-  and a bare `omega` opens the window. A service or cron start reads as a launcher too,
-  so give automation an argument (`omega serve`, `omega run`).
-- No `config.yaml`: the launch spawns `omega setup` in a new console (Windows) or in a
-  terminal emulator (linux, `$TERMINAL` first) and exits 0. With no terminal emulator to
-  spawn, the linux launch says so and exits 1.
+- On linux and macOS the discriminator is stdin: a terminal launch has a character device
+  behind it and keeps the CLI loop; a launcher start (the app menu, `omega.desktop`, a
+  Finder or Dock launch) has none and a bare `omega` opens the window. A service or cron
+  start reads as a launcher too, so give automation an argument (`omega serve`, `omega
+  run`).
+- No `config.yaml`: the launch spawns `omega setup` in a new console (Windows), in a
+  terminal emulator (linux, `$TERMINAL` first) or in Terminal via osascript (macOS, with
+  an alert naming `omega setup` if Terminal automation is refused) and exits 0. With no
+  terminal emulator to spawn, the linux launch says so and exits 1.
 - `--headless-health` is the release-gate surface: it boots the runtime in-process,
   prints the `/health` body, shuts down, and exits 0 (exit 1 when the boot is not
   healthy within 15 s). It carries no window, so it runs on every platform.

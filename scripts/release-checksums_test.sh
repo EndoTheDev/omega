@@ -152,26 +152,29 @@ awk '$2 == "desktop" { found = 1 } END { exit found ? 1 : 0 }' "$fx/checksums.tx
 lines=$(wc -l <"$fx/checksums.txt")
 [ "$lines" -eq 2 ] && ok || bad "C9: want 2 lines for the nightly desktop asset, got $lines"
 
-# --- C10: the linux desktop asset aliases its own platform ------------------
+# --- C10: the desktop families alias per platform, never onto one line -------
 fx=$(new_dist)
 echo desk-amd >"$fx/omega-v0.19.2-linux_amd64-desktop.tar.gz"
 echo desk-arm >"$fx/omega-v0.19.2-linux_arm64-desktop.tar.gz"
 echo desk-win >"$fx/omega-v0.19.2-windows-desktop.zip"
+echo desk-mac-arm >"$fx/omega-v0.19.2-darwin_arm64-desktop.zip"
+echo desk-mac-intel >"$fx/omega-v0.19.2-darwin_amd64-desktop.zip"
 run_sut "$fx"
 [ "$RC" -eq 0 ] && ok || bad "C10: script exited $RC"
-h=$(sha "$fx/omega-v0.19.2-linux_arm64-desktop.tar.gz")
-grep -qF "$h  linux_arm64_desktop" "$fx/checksums.txt" \
-	&& ok || bad "C10: linux_arm64_desktop alias missing or wrong hash"
-h=$(sha "$fx/omega-v0.19.2-linux_amd64-desktop.tar.gz")
-grep -qF "$h  linux_amd64_desktop" "$fx/checksums.txt" \
-	&& ok || bad "C10: linux_amd64_desktop alias missing or wrong hash"
-h=$(sha "$fx/omega-v0.19.2-windows-desktop.zip")
-grep -qF "$h  windows_desktop" "$fx/checksums.txt" \
-	&& ok || bad "C10: windows_desktop alias did not survive the platform rule"
+for pair in "linux_arm64_desktop omega-v0.19.2-linux_arm64-desktop.tar.gz" \
+	"linux_amd64_desktop omega-v0.19.2-linux_amd64-desktop.tar.gz" \
+	"windows_desktop omega-v0.19.2-windows-desktop.zip" \
+	"darwin_arm64_desktop omega-v0.19.2-darwin_arm64-desktop.zip" \
+	"darwin_amd64_desktop omega-v0.19.2-darwin_amd64-desktop.zip"; do
+	set -- $pair
+	h=$(sha "$fx/$2")
+	grep -qF "$h  $1" "$fx/checksums.txt" \
+		&& ok || bad "C10: alias '$1' missing or carries the wrong hash"
+done
 awk '$2 == "desktop" { found = 1 } END { exit found ? 1 : 0 }' "$fx/checksums.txt" \
 	&& ok || bad "C10: a bare 'desktop' alias line leaked"
 lines=$(wc -l <"$fx/checksums.txt")
-[ "$lines" -eq 6 ] && ok || bad "C10: want 6 lines (2 per asset), got $lines"
+[ "$lines" -eq 10 ] && ok || bad "C10: want 10 lines (2 per desktop asset), got $lines"
 
 echo "release-checksums_test.sh: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
