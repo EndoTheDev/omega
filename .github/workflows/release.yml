@@ -315,7 +315,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
           ARCH: ${{ matrix.arch }}
-        run: scripts/desktop-package-darwin.sh -v "$VERSION" -a "$ARCH" -b "dist/omega-$ARCH" -o dist
+        run: bash scripts/desktop-package-darwin.sh -v "$VERSION" -a "$ARCH" -b "dist/omega-$ARCH" -o dist
 
       - name: Copy-boot the packaged asset
         # the gate: extract the shipped zip, boot the bundle's own executable headless
