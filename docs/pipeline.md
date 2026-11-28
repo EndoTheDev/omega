@@ -513,7 +513,7 @@ The copy-boot gate runs BEFORE anything publishes, on each runner:
 2. require the installed binary, the `~/.local/bin` link, the menu entry and the icon,
 3. boot the INSTALLED binary against a seeded home (`OMEGA_HOME=<seed> omega desktop
    --headless-health`) and require `"status":"ok"`,
-4. serve that home and require `/settings` to carry the four desktop knobs and
+4. serve that home and require `/settings` to carry the three desktop knobs and
    `/instances` to answer - the surfaces the settings section and the tray read,
 5. `xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session --
    scripts/desktop-window-smoke.sh` boots the window on a virtual display with
