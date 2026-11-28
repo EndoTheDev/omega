@@ -152,5 +152,26 @@ awk '$2 == "desktop" { found = 1 } END { exit found ? 1 : 0 }' "$fx/checksums.tx
 lines=$(wc -l <"$fx/checksums.txt")
 [ "$lines" -eq 2 ] && ok || bad "C9: want 2 lines for the nightly desktop asset, got $lines"
 
+# --- C10: the linux desktop asset aliases its own platform ------------------
+fx=$(new_dist)
+echo desk-amd >"$fx/omega-v0.19.2-linux_amd64-desktop.tar.gz"
+echo desk-arm >"$fx/omega-v0.19.2-linux_arm64-desktop.tar.gz"
+echo desk-win >"$fx/omega-v0.19.2-windows-desktop.zip"
+run_sut "$fx"
+[ "$RC" -eq 0 ] && ok || bad "C10: script exited $RC"
+h=$(sha "$fx/omega-v0.19.2-linux_arm64-desktop.tar.gz")
+grep -qF "$h  linux_arm64_desktop" "$fx/checksums.txt" \
+	&& ok || bad "C10: linux_arm64_desktop alias missing or wrong hash"
+h=$(sha "$fx/omega-v0.19.2-linux_amd64-desktop.tar.gz")
+grep -qF "$h  linux_amd64_desktop" "$fx/checksums.txt" \
+	&& ok || bad "C10: linux_amd64_desktop alias missing or wrong hash"
+h=$(sha "$fx/omega-v0.19.2-windows-desktop.zip")
+grep -qF "$h  windows_desktop" "$fx/checksums.txt" \
+	&& ok || bad "C10: windows_desktop alias did not survive the platform rule"
+awk '$2 == "desktop" { found = 1 } END { exit found ? 1 : 0 }' "$fx/checksums.txt" \
+	&& ok || bad "C10: a bare 'desktop' alias line leaked"
+lines=$(wc -l <"$fx/checksums.txt")
+[ "$lines" -eq 6 ] && ok || bad "C10: want 6 lines (2 per asset), got $lines"
+
 echo "release-checksums_test.sh: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

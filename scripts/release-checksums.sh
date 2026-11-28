@@ -55,9 +55,15 @@ for f in "${assets[@]}"; do
 	bare="${name%.*}" # drop .zip / .gz
 	bare="${bare%.tar}" # drop .tar (two-part extension)
 	bare="${bare##*-}" # drop through the last dash
-	# omega-<ver>-windows-desktop.zip derives "desktop" - the asset family,
-	# not a goos_goarch tag. Pin the alias consumers read.
-	case "$bare" in desktop) bare="windows_desktop" ;; esac
+	# omega-<ver>-<platform>-desktop derives "desktop" - the asset family, not a
+	# goos_goarch tag. The alias is the platform ahead of the family: windows_desktop
+	# for the Windows asset, linux_arm64_desktop for the linux one.
+	if [ "$bare" = "desktop" ]; then
+		stem="${name%.tar.gz}"
+		stem="${stem%.zip}"
+		family="${stem%-desktop}"
+		bare="${family##*-}_desktop"
+	fi
 	printf '%s  %s\n' "$hash" "$bare" >>"$tmp"
 done
 

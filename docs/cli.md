@@ -81,8 +81,9 @@ The HTTP channel serves the embedded webui at `/` plus the JSON/SSE API
 ### `omega desktop`
 
 A Wails v3 window over the home's agent. The desktop is a CLIENT: it guarantees one
-instance exists and connects to it - it never runs a second core on the home.
-Windows-first in 0.19.0; other platforms exit 1 with the platform notice.
+instance exists and connects to it - it never runs a second core on the home. The
+desktop asset ships for Windows and linux (arm64 and amd64); a plain linux build
+carries no window.
 
 ```bash
 omega desktop                     # connect, starting the agent when none answers
@@ -91,14 +92,15 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
 
 - Boot: probe `/health` on `server.port`. A live instance means the window loads its
   own origin - nothing restarts. Nothing answering means `omega serve` is spawned from
-  the same binary and tied to the desktop's job object (no PATH lookup, no second
+  the same binary and tied to the desktop's lifetime (no PATH lookup, no second
   executable), and the window waits a bounded 15 s for `/health`. A port another
   process holds is named in a dialog and the launch exits 1: no silent "not ready"
   loop, no fallback port.
 - Lifetime follows ownership. A server this launch started dies with the desktop
-  process - tray Quit, a crash, a hard kill: one Job Object carries kill-on-close, so
-  the next launch starts a fresh one. A server the launch found running is connected
-  to and never touched. Closing the window hides it to the tray by default
+  process - tray Quit, a crash, a hard kill: on Windows one Job Object carries
+  kill-on-close, on linux the server leads its own session and receives one SIGTERM to
+  the group, so the next launch starts a fresh one. A server the launch found running is
+  connected to and never touched. Closing the window hides it to the tray by default
   (`desktop.close_to_tray`, on) so a running turn survives; with that key off the close
   goes through and the desktop exits. `desktop.minimize_to_tray` routes the caption's
   minimize press through the same hide (a tray click restores the window) instead of
@@ -120,6 +122,19 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
   `uninstall.ps1`, which removes all three. Every tag is copy-booted before
   publish: the installed exe serves a copy of a seeded home through
   `--headless-health` or the release is not shipped ([pipeline.md](pipeline.md)).
+- Linux asset: `omega-vX.Y.Z-linux_<arch>-desktop.tar.gz` (arm64 first, then amd64)
+  carries `omega` plus `install.sh` / `uninstall.sh`, the `.desktop` entry, the mark and
+  the example configs. `install.sh` copies the tree into
+  `${XDG_DATA_HOME:-~/.local/share}/omega`, links `~/.local/bin/omega` and installs the
+  app-menu entry; extract-and-run is the whole install. The window is the Wails GTK3
+  backend (`-tags "desktop,gtk3"`), so it needs a graphical session and the distro's
+  `libgtk-3` + `libwebkit2gtk-4.1`; no display is refused by name before an agent is
+  spawned. The tray is a StatusNotifierItem on the session bus: on a desktop that hosts
+  one it behaves like the Windows tray, and a session with no host still opens the
+  window - a tray that cannot register is a log line, never the boot-failure dialog, and
+  with no tray the close and minimize presses go to the OS instead of hiding a window
+  behind an icon nobody drew. The same copy-boot gate runs on each arch's native runner
+  before publish.
 - The Windows exe links GUI-subsystem, so a shell double-click never paints a console.
   On startup `omega` attaches to its launcher's console: success means a terminal
   launch and the CLI loop keeps running in that terminal; failure means a shell launch
@@ -130,7 +145,13 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
   keep it on the CLI. cmd.exe and PowerShell do not wait for a GUI-subsystem child, so
   from those shells run `omega.cmd` (it ships beside the exe and waits for it);
   git-bash runs `omega.exe` directly.
-- No `config.yaml`: the launch spawns `omega setup` in a new console and exits 0.
+- On linux the discriminator is stdin: a terminal launch has a character device behind
+  it and keeps the CLI loop; a launcher start (the app menu, `omega.desktop`) has none
+  and a bare `omega` opens the window. A service or cron start reads as a launcher too,
+  so give automation an argument (`omega serve`, `omega run`).
+- No `config.yaml`: the launch spawns `omega setup` in a new console (Windows) or in a
+  terminal emulator (linux, `$TERMINAL` first) and exits 0. With no terminal emulator to
+  spawn, the linux launch says so and exits 1.
 - `--headless-health` is the release-gate surface: it boots the runtime in-process,
   prints the `/health` body, shuts down, and exits 0 (exit 1 when the boot is not
   healthy within 15 s). It carries no window, so it runs on every platform.

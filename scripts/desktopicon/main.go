@@ -74,6 +74,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("desktopicon", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	icoOut := flags.String("ico", "", "render the icon set to this path")
+	pngOut := flags.String("png", "", "render one PNG at -size (the linux tray glyph, the .desktop icon)")
+	pngSize := flags.Int("size", 256, "the PNG's edge in pixels")
 	syso := flags.Bool("syso", false, "write "+sysoPath+" from "+assetPath)
 	check := flags.String("check", "", "report the icon group of this executable")
 	subsystem := flags.String("subsystem", "", "refuse this executable unless it is a windowed image")
@@ -83,6 +85,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	var err error
 	switch {
+	case *pngOut != "":
+		err = writePNGFile(*pngOut, *pngSize)
 	case *icoOut != "":
 		err = writeIconFile(*icoOut)
 	case *syso:
@@ -114,6 +118,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 func writeIconFile(path string) error {
 	var buf bytes.Buffer
 	if err := writeICO(&buf); err != nil {
+		return err
+	}
+	return os.WriteFile(path, buf.Bytes(), 0o644)
+}
+
+// writePNGFile renders one square PNG: the linux tray glyph and the .desktop entry's
+// icon, from the same mark the ICO carries.
+func writePNGFile(path string, size int) error {
+	if size < 16 || size > 512 {
+		return fmt.Errorf("-size %d is outside 16..512", size)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, render(size)); err != nil {
 		return err
 	}
 	return os.WriteFile(path, buf.Bytes(), 0o644)

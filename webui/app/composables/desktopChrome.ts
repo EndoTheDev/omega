@@ -98,7 +98,7 @@ export const CONTROL_ATTR = "data-window-control";
 /**
  * The page -> host names the caption cells send. Wails routes a press on one of our
  * published regions to the page as mouse input instead of performing it, so the action
- * is named here and cmd/omega/desktop_windows.go performs it (desktopWindowEvents).
+ * is named here and cmd/omega/desktop_shell.go performs it (desktopWindowEvents).
  */
 export const WINDOW_ACTION_EVENTS = {
   minimise: "omega:window:minimise",
