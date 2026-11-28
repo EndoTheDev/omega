@@ -89,9 +89,9 @@ describe("leaf contracts: factories resolve today's constants (ruling 7)", () =>
     });
   });
 
-  it("bottom shell: min 128, preferred 200, the max-share ceiling, bottom anchor", () => {
+  it("bottom shell: min 128, preferred 200, no ceiling, bottom anchor", () => {
     assert.deepEqual(bottomShellContract(), {
-      minPx: 128, maxPx: null, maxFrac: 0.5, preferred: 200, anchor: "bottom",
+      minPx: 128, maxPx: null, maxFrac: null, preferred: 200, anchor: "bottom",
     });
   });
 

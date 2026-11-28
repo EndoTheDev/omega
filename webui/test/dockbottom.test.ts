@@ -27,8 +27,8 @@ import {
   syncBottomHostTabs,
   recalledEdgePx,
   MIN_PANE_PX,
+  CHAT_FLOOR_PX,
   BOTTOM_DEFAULT_PX,
-  BOTTOM_MAX_FRACTION,
   BOTTOM_CLOSED_KEY,
   DOCK_LAYOUT_KEY,
   DOCK_LAYOUT_BAK_KEY,
@@ -511,7 +511,7 @@ describe("the horizontal divider drag (the bottom shell)", () => {
       "the divider's y (content - height) rode DOWN with the pointer");
   });
 
-  it("drag UP grows the bottom shell to the 128-floor cap of the chat", () => {
+  it("drag UP grows the bottom shell 1:1", () => {
     const { split, startPx, contentPx } = column(200);
     const d = dragSplitDivider(split, 1, startPx, -60, contentPx);
     const bottom = (d.split as DockSplit).children[1] as DockPane;
@@ -542,7 +542,7 @@ describe("the horizontal divider drag (the bottom shell)", () => {
   });
 
   it("the chat (the absorbing neighbor above) keeps its 320 floor", () => {
-    // 600 content, not 700 - at the 0.5 max share the share cap (300) binds below.
+    // 600 content: the chat's 320 floor is the only wall - it caps the bottom at 280.
     const { split, startPx, contentPx } = column(200, 600);
     // grow the bottom beyond what a 320 chat floor leaves: 600 - 320 = 280
     const d = dragSplitDivider(split, 1, startPx, -400, contentPx);
@@ -557,17 +557,26 @@ describe("the horizontal divider drag (the bottom shell)", () => {
     );
   });
 
-  it("the bottom shell's growth stops at the max share (50%)", () => {
-    // 1200 content: the chat floor would allow 880, the max share is 600 -
-    // the share cap must bind first
+  it("the bottom shell grows to the chat's 320 floor, not a share ceiling", () => {
+    // 1200 content: the retired 50% share stopped this drag at 600; the chat floor
+    // alone leaves 880.
     const { split, startPx, contentPx } = column(200, 1200);
     const d = dragSplitDivider(split, 1, startPx, -1000, contentPx);
     const bottom = (d.split as DockSplit).children[1] as DockPane;
-    assert.equal(
-      bottom.fixed,
-      Math.floor(contentPx * BOTTOM_MAX_FRACTION),
-      "capped at the max share, not the chat floor",
-    );
+    assert.equal(bottom.fixed, contentPx - CHAT_FLOOR_PX, "capped by the chat floor, not a share");
+    assert.equal(contentPx - bottom.fixed!, CHAT_FLOOR_PX, "the chat above keeps its 320");
+  });
+
+  it("a full-height drag follows the pointer to the top of the range", () => {
+    // 800 content, 200 start: the full growth range is 800 - 320 = 480.
+    const { split, startPx, contentPx } = column(200);
+    const d = dragSplitDivider(split, 1, startPx, -(contentPx - CHAT_FLOOR_PX - 200), contentPx);
+    const bottom = (d.split as DockSplit).children[1] as DockPane;
+    assert.equal(bottom.fixed, contentPx - CHAT_FLOOR_PX, "lands at 480, the chat's floor");
+    // past the top the pointer keeps moving; the pane holds at the same floor
+    const past = dragSplitDivider(split, 1, startPx, -900, contentPx);
+    const pastPane = (past.split as DockSplit).children[1] as DockPane;
+    assert.equal(pastPane.fixed, contentPx - CHAT_FLOOR_PX, "no cap above the chat floor");
   });
 });
 
