@@ -6,8 +6,9 @@
 #      rung) seating the pinned roster Terminal, Logs (t_01c53e78's one
 #      logs surface), the Logs tab still streams its tail once activated,
 #      and the panel sits UNDER the main pane (geometry, not just presence)
-#   2  divider drag grows the bottom panel to the 50% cap (400 rung unreachable
-#      below half the content box - v0.14.4 card t_e539ba29 law, merge e36e555)
+#   2  divider drag grows the bottom panel to the full height - the chat's
+#      320 floor is the only wall (t_e920f7e6 retired the 50% share cap),
+#      the composer stays visible, and the drag back down follows 1:1
 #   3  reload persists the resized tree
 #   4  close/reopen: the menubar toggle round-trips the panel; closure
 #      SURVIVES a reload (the record's closed-edge set, card t_aa9dbada),
@@ -78,14 +79,14 @@ under=$(jsq '(() => {
 })()')
 assert_eq "$under" "1" "bottom panel renders under the main panel"
 
-# --- 2: divider drag (grows to the 50% cap; the 400 rung sits below it) ---
+# --- 2: divider drag (full height; the chat floor is the only wall) ------
 # t_be305778: the shell anchors to the viewport bottom - drag UP GROWS it
 # (the divider is its top edge); the drag-down variant was the inverted
 # gesture this card fixed.
-# t_e539ba29 (v0.14.4 law): BOTTOM_MAX_FRACTION 0.65 -> 0.5, so at this
-# journey's fixed 1280x800 viewport the cap is 364 (half of the 728px
-# content box) and the +200 rung at 400 is unreachable - keep the 364 in
-# sync if header/statusbar chrome heights change.
+# t_e920f7e6: the 50% share cap is gone - the drag runs to the chat's
+# 320px floor above, so at this journey's fixed 1280x800 viewport the
+# pane tops out at 409 (the 729px content box - 320). Keep the 409 in
+# sync if the chrome heights change.
 divx=$(jsq '(() => {
   const ds = document.querySelectorAll(".dock-divider");
   return Math.round(ds[ds.length - 1].getBoundingClientRect().x) + 2;
@@ -97,19 +98,52 @@ divy=$(jsq '(() => {
 [ -n "$divx" ] && [ -n "$divy" ] || die "no bottom divider found"
 ab mouse move "$divx" "$divy" >/dev/null 2>&1
 ab mouse down >/dev/null 2>&1
-d=30; while [ "$d" -le 200 ]; do ab mouse move "$divx" $((divy - d)) >/dev/null 2>&1; sleep 0.03; d=$((d + 30)); done
-ab mouse move "$divx" $((divy - 200)) >/dev/null 2>&1
+# drag past the top of the range: the pane must hold at the chat floor,
+# never at a share of the box (the retired cap stopped this drag at 364)
+d=30; while [ "$d" -le 380 ]; do ab mouse move "$divx" $((divy - d)) >/dev/null 2>&1; sleep 0.03; d=$((d + 30)); done
+ab mouse move "$divx" 1 >/dev/null 2>&1
 ab mouse up >/dev/null 2>&1
 wait_layout   # the divider drag resizes the pane: read once it holds still
 height=$(jsq 'Math.round(document.querySelector(".dock-pane.edge-bottom").getBoundingClientRect().height)')
-assert_eq "$height" "364" "divider drag grows the bottom panel to the 50% cap (364 at 1280x800; the 400 rung is unreachable below it)"
+assert_eq "$height" "409" "a full-height drag lands the bottom panel on the chat's 320 floor (409 at 1280x800; the retired 50% cap stopped at 364)"
+chatH=$(jsq '(() => {
+  const chat = document.querySelector(".dock-pane.kind-chat");
+  return chat ? Math.round(chat.getBoundingClientRect().height) : 0;
+})()')
+assert_eq "$chatH" "320" "the chat above keeps its 320px floor"
+# the composer's input row must clear the divider: at the chat's 320 floor the
+# card's own tail rides under the strip (the documented pre-existing squeeze)
+composer=$(jsq '(() => {
+  const chat = document.querySelector(".dock-pane.kind-chat");
+  const c = chat?.querySelector(".composer-input");
+  const ds = document.querySelectorAll(".dock-divider");
+  const div = ds[ds.length - 1];
+  if (!chat || !c || !div) return 0;
+  const cr = c.getBoundingClientRect();
+  return cr.height > 0 && cr.bottom <= div.getBoundingClientRect().top ? 1 : 0;
+})()')
+assert_eq "$composer" "1" "the composer's input row stays above the divider at the chat floor"
+
+# the drag back down follows the pointer 1:1: 409 - 109 = 300
+divy=$(jsq '(() => {
+  const ds = document.querySelectorAll(".dock-divider");
+  return Math.round(ds[ds.length - 1].getBoundingClientRect().y) + 3;
+})()')
+ab mouse move "$divx" "$divy" >/dev/null 2>&1
+ab mouse down >/dev/null 2>&1
+d=30; while [ "$d" -le 90 ]; do ab mouse move "$divx" $((divy + d)) >/dev/null 2>&1; sleep 0.03; d=$((d + 30)); done
+ab mouse move "$divx" $((divy + 109)) >/dev/null 2>&1
+ab mouse up >/dev/null 2>&1
+wait_layout
+height=$(jsq 'Math.round(document.querySelector(".dock-pane.edge-bottom").getBoundingClientRect().height)')
+assert_eq "$height" "300" "the drag back down follows the pointer 1:1 (no snap at 300)"
 
 # --- 3: the resized tree survives a reload ------------------------------
 ab reload >/dev/null 2>&1
 ab wait --load networkidle >/dev/null 2>&1 || true
 wait_booted
 height=$(jsq 'Math.round(document.querySelector(".dock-pane.edge-bottom")?.getBoundingClientRect().height ?? 0)')
-assert_eq "$height" "364" "reload restores the bottom panel at the capped height"
+assert_eq "$height" "300" "reload restores the resized bottom panel"
 # the ACTIVE tab, not the first chip: step 1 activated the Logs tab, and
 # the reload must restore that selection (the persisted strip's active
 # index). The first chip is the terminal since t_01c53e78.
@@ -136,7 +170,7 @@ wait_js '!!document.querySelector(".dock-pane.edge-bottom")' 10
 bottom=$(jsq 'document.querySelector(".dock-pane.edge-bottom")?1:0')
 assert_eq "$bottom" "1" "the menubar toggle reopens the bottom panel"
 height=$(jsq 'Math.round(document.querySelector(".dock-pane.edge-bottom").getBoundingClientRect().height)')
-assert_eq "$height" "364" "reopen restores the remembered height (364, the cap)"
+assert_eq "$height" "300" "reopen restores the remembered height (300)"
 
 # --- 5: mobile - the cell zero-collapses, state survives ----------------
 ab set viewport 420 840 >/dev/null 2>&1
@@ -156,7 +190,7 @@ assert_eq "$toggle" "true" "mobile: the bottom-panel toggle is visible under 768
 ab set viewport 1280 800 >/dev/null 2>&1
 wait_js 'Math.round(document.querySelector(".dock-pane.edge-bottom")?.getBoundingClientRect().height ?? -1)>0' 10
 height=$(jsq 'Math.round(document.querySelector(".dock-pane.edge-bottom")?.getBoundingClientRect().height ?? -1)')
-assert_eq "$height" "364" "desktop again: the panel is back at the capped height (state survived mobile)"
+assert_eq "$height" "300" "desktop again: the panel is back at its resized height (state survived mobile)"
 
 # logs stays reachable on mobile the bottom-only way (Endo's ruling,
 # 3dbb9c5: logs is bottom-hosted only) - card t_4bf1d5b7: the path is
