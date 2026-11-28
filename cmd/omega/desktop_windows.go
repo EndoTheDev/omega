@@ -299,7 +299,9 @@ func desktopLaunch(cfg Config, configPath string) error {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go newNoticeConsumer(origin, wailsToastSink{svc: notifier}).Run(ctx)
+	// The tray follows the window's ACTIVE origin, not the launch origin: a switch to a
+	// saved remote instance moves the toasts with it.
+	go newNoticeConsumer(host.ActiveOrigin, wailsToastSink{svc: notifier}).Run(ctx)
 
 	// A spawned agent dies with this process: its job handle closes on exit. An agent
 	// this launch found is never touched, and closing the window only hides it.
