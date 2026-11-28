@@ -89,9 +89,10 @@ naming it.
 
 ## The desktop window
 
-`omega desktop` (and a bare `omega` started from a shell) honors four window options, all
-in one settings section. Three are config keys; the fourth is the OS autostart
-registration, which the pane and the tray both flip and neither copies into config.
+`omega desktop` (and a bare `omega` started from a shell or a dock click) honors four
+window options, all in one settings section. Three are config keys; the fourth is the OS
+autostart registration, which the pane and the tray both flip and neither copies into
+config.
 
 ```yaml
 desktop:

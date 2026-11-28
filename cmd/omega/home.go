@@ -4,6 +4,7 @@ import (
 	"embed"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/EndoTheDev/omega/harness/trust"
 )
@@ -14,7 +15,8 @@ var exampleFiles embed.FS
 // homeForExe resolves the omega home: OMEGA_HOME wins, else the exe's directory -
 // except for PATH-style installs, where the binary lives in a shared bin directory (go
 // install's ~/go/bin, ~/.local/bin, ~/bin, /usr/local/bin) and home moves to ~/.omega
-// so config, db and logs don't scatter among other programs' binaries.
+// so config, db and logs don't scatter among other programs' binaries - and except for a
+// macOS app bundle, which is the program and never the home.
 func homeForExe(envHome, exePath, userHome string) string {
 	if envHome != "" {
 		return canonPath(envHome)
@@ -23,10 +25,25 @@ func homeForExe(envHome, exePath, userHome string) string {
 		return canonPath(filepath.Join(userHome, ".omega"))
 	}
 	dir := filepath.Dir(exePath)
-	if isPathBinInstall(dir, userHome) {
+	if isPathBinInstall(dir, userHome) || isAppBundleInstall(dir) {
 		return canonPath(filepath.Join(userHome, ".omega"))
 	}
 	return canonPath(dir)
+}
+
+// isAppBundleInstall reports whether dir is the executable directory inside a macOS .app
+// bundle (App.app/Contents/MacOS). The bundle is read-only for a downloaded app - macOS
+// runs a quarantined one from a translocated copy - so the home can never live there.
+func isAppBundleInstall(dir string) bool {
+	dir = canonPath(dir)
+	if filepath.Base(dir) != "MacOS" {
+		return false
+	}
+	contents := filepath.Dir(dir)
+	if filepath.Base(contents) != "Contents" {
+		return false
+	}
+	return strings.HasSuffix(filepath.Base(filepath.Dir(contents)), ".app")
 }
 
 // isPathBinInstall reports whether dir is a known PATH-style bin directory (go/bin,
