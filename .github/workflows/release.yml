@@ -558,6 +558,24 @@ jobs:
           EOF
           cat dist/release-notes-body.md >> dist/release-body.md
 
+      - name: Blog lane gate
+        # The blog fires at a major or minor tag and never at a patch: a
+        # stable tag whose middle number moved owes one draft card on the
+        # omega-blog board, and the patch train's story folds into the
+        # arc-closing post. This step is the tag event's own decision, printed
+        # in the run log so a wrong number is caught at ship time. The mint
+        # runs on the host that owns the board (a hosted runner has no route
+        # to a local kanban): scripts/release-post.sh <tag> --release-body
+        # <body>, driven by the tick's omega-blog lane.
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          bash scripts/release-post.sh "$VERSION" \
+            --release-body dist/release-body.md \
+            --dry-run --payload dist/blog-draft.json
+          if [ -f dist/blog-draft.json ]; then cat dist/blog-draft.json; fi
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
