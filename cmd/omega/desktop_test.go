@@ -475,9 +475,9 @@ func TestDesktopBootErrors(t *testing.T) {
 }
 
 // TestDesktopBareLaunchWithoutConsole: a windowless bare `omega` is routed to the
-// desktop, and a configless home hands it the setup gate instead of a dead end. The
-// window is Windows-only in 0.19.0, so every other GOOS must land on that platform
-// gate: the seam proves the routing even where the window cannot open.
+// desktop, and a configless home hands it the setup gate instead of a dead end. Where the
+// window is not built, the routing lands on the platform gate instead: the seam proves the
+// decision either way.
 func TestDesktopBareLaunchWithoutConsole(t *testing.T) {
 	t.Setenv("OMEGA_HOME", t.TempDir())
 
@@ -491,9 +491,9 @@ func TestDesktopBareLaunchWithoutConsole(t *testing.T) {
 	}
 
 	err := run(nil)
-	if gate := desktopWindowSupported(); gate != nil {
-		if err == nil || !strings.Contains(err.Error(), "desktop") {
-			t.Fatalf("bare launch on %s = %v, want the platform gate's refusal", runtime.GOOS, err)
+	if gateErr := desktopWindowSupported(); gateErr != nil {
+		if err == nil || err.Error() != gateErr.Error() {
+			t.Fatalf("bare launch on %s = %v, want the platform gate's %v", runtime.GOOS, err, gateErr)
 		}
 		if wizards != 0 {
 			t.Fatalf("setup wizard spawns = %d, want 0 behind the platform gate", wizards)

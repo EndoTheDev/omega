@@ -1,17 +1,15 @@
 package main
 
-// Start with Windows: one checkable tray row over the Wails autostart surface
+// The autostart row: one checkable tray row over the Wails autostart surface
 // (application.AutostartManager). Nothing here caches - every menu open re-reads the
-// registration, and a failed write shows a dialog.
+// registration, and a failed write shows a dialog. The identifier and the row's words
+// are the platform's (desktop_windows.go / desktop_darwin.go / desktop_linux.go /
+// desktop_other.go).
 
 const (
-	// autostartIdentifier is the Run value name: stable, so a repeated enable rewrites
-	// the one entry instead of stacking a second.
-	autostartIdentifier = "omega"
-	// autostartDesktopArg is load-bearing: the Run key must launch the desktop, never
-	// the bare CLI agent loop.
+	// autostartDesktopArg is load-bearing: the registration must launch the desktop,
+	// never the bare CLI agent loop.
 	autostartDesktopArg = "desktop"
-	autostartItemLabel  = "Start with Windows"
 )
 
 // autostartBackend is the Wails autostart surface behind an interface. Tests drive a

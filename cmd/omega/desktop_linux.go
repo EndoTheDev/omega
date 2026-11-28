@@ -29,6 +29,13 @@ import (
 //go:embed assets/omega.png
 var desktopTrayIcon []byte
 
+// autostartIdentifier is the registration name: stable, so a repeated enable rewrites the
+// one entry instead of stacking a second.
+const autostartIdentifier = "omega"
+
+// autostartItemLabel is the tray row's words on linux.
+const autostartItemLabel = "Start at login"
+
 // desktopRuntimeName / desktopRuntimeHelp are the fallback dialog's words for this
 // platform's window runtime.
 const (

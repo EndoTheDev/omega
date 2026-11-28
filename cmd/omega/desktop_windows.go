@@ -28,6 +28,13 @@ import (
 //go:embed assets/omega.ico
 var desktopTrayIcon []byte
 
+// autostartIdentifier is the Run value name: stable, so a repeated enable rewrites the
+// one entry instead of stacking a second.
+const autostartIdentifier = "omega"
+
+// autostartItemLabel is the tray row's words on Windows.
+const autostartItemLabel = "Start with Windows"
+
 // desktopRuntimeName / desktopRuntimeHelp are the fallback dialog's words for this
 // platform's window runtime.
 const (

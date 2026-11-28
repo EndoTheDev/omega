@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"debug/pe"
 	"encoding/binary"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -265,5 +266,99 @@ func TestSubsystemGateRefusesANonPE(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "not a PE image") {
 		t.Fatalf("stderr does not name the missing PE: %s", stderr.String())
+	}
+}
+
+// TestICNSSet pins the macOS container: the 'icns' header, its total length, and one
+// decodable PNG per size an app bundle needs.
+func TestICNSSet(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "icon.icns")
+	if err := writeICNSFile(path); err != nil {
+		t.Fatalf("writeICNSFile: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	if len(data) < 8 || string(data[:4]) != "icns" {
+		t.Fatalf("the container starts with %q, want an icns header", data[:4])
+	}
+	if total := int(binary.BigEndian.Uint32(data[4:8])); total != len(data) {
+		t.Fatalf("header length = %d, file length = %d", total, len(data))
+	}
+
+	var sizes []int
+	var kinds []string
+	for offset := 8; offset < len(data); {
+		if offset+8 > len(data) {
+			t.Fatalf("truncated entry header at %d", offset)
+		}
+		kind := string(data[offset : offset+4])
+		length := int(binary.BigEndian.Uint32(data[offset+4 : offset+8]))
+		if length < 8 || offset+length > len(data) {
+			t.Fatalf("entry %q claims %d bytes at %d", kind, length, offset)
+		}
+		payload := data[offset+8 : offset+length]
+		if len(payload) < 8 || string(payload[1:4]) != "PNG" {
+			t.Fatalf("entry %q carries no PNG", kind)
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(payload))
+		if err != nil {
+			t.Fatalf("entry %q: %v", kind, err)
+		}
+		if cfg.Width != cfg.Height {
+			t.Fatalf("entry %q is %dx%d, want square", kind, cfg.Width, cfg.Height)
+		}
+		kinds = append(kinds, kind)
+		sizes = append(sizes, cfg.Width)
+		offset += length
+	}
+
+	if want := []string{"icp4", "icp5", "icp6", "ic07", "ic08", "ic09", "ic10"}; !reflect.DeepEqual(kinds, want) {
+		t.Fatalf("entry kinds = %v, want %v", kinds, want)
+	}
+	if want := []int{16, 32, 64, 128, 256, 512, 1024}; !reflect.DeepEqual(sizes, want) {
+		t.Fatalf("entry sizes = %v, want %v", sizes, want)
+	}
+}
+
+// TestTrayTemplateIsAlphaOnlyInk pins the status-bar image: a square PNG whose ink is
+// black in every channel (a template image is tinted by the system) and whose alpha is
+// zero at the corners, so the glyph floats on the menu bar.
+func TestTrayTemplateIsAlphaOnlyInk(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "omega-tray.png")
+	if err := writeTrayFile(path); err != nil {
+		t.Fatalf("writeTrayFile: %v", err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("open %s: %v", path, err)
+	}
+	defer file.Close()
+	img, err := png.Decode(file)
+	if err != nil {
+		t.Fatalf("decode %s: %v", path, err)
+	}
+	bounds := img.Bounds()
+	if bounds.Dx() != traySize || bounds.Dy() != traySize {
+		t.Fatalf("image is %dx%d, want %dx%d", bounds.Dx(), bounds.Dy(), traySize, traySize)
+	}
+	if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
+		t.Fatalf("the top-left corner carries alpha %d, want 0", a)
+	}
+	opaque := 0
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r, g, b, a := img.At(x, y).RGBA()
+			if r>>8 != 0 || g>>8 != 0 || b>>8 != 0 {
+				t.Fatalf("pixel (%d,%d) is not black ink: %d,%d,%d", x, y, r>>8, g>>8, b>>8)
+			}
+			if a == 0xffff {
+				opaque++
+			}
+		}
+	}
+	if opaque == 0 {
+		t.Fatal("no pixel is fully inked: the glyph did not land in the canvas")
 	}
 }

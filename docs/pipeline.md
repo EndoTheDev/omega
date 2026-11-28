@@ -480,9 +480,9 @@ dev tip (pinned - scheduled runs otherwise default to master):
    lane with no provider - model-driven journeys SKIP loudly, the
    presentation journeys decide the build.
 3. Green -> tag `vX.Y.(Z+1)-nightly.YYYYMMDD` and push it. `release.yml`
-   fires on the tag push for free and ships the platform assets plus the Windows
-   and linux desktop assets, flagged prerelease (the Discord announcement step
-   is quarantined to stable releases - the word is the marketing moment).
+   fires on the tag push for free and ships the platform assets plus the Windows,
+   macOS and linux desktop assets, flagged prerelease (the Discord announcement
+   step is quarantined to stable releases - the word is the marketing moment).
 4. Red or partial -> NO tag. The run summary carries an alert block and
    GitHub notifies the failed scheduled run; master keeps its current
    soak point.
@@ -578,6 +578,57 @@ The installer is those two scripts, not an external toolchain: Wails v3's
 Taskfile this repo does not carry (probed at the pinned v3.1.0:
 `ERROR task: No Taskfile found`), and NSIS is not on the runner. A native
 installer is its own card, with its toolchain decided there.
+
+## The macOS desktop assets (unsigned, copy-boot before publish)
+
+Every tag also ships `omega-<version>-darwin_<arch>-desktop.zip`, arm64
+(Apple Silicon) and amd64. The `desktop-darwin` job in `release.yml`
+(`macos-14`, one matrix leg per arch) builds the SPA, cross-builds the tag
+into the slice (`GOARCH=<arch> go build`), and hands the binary to
+`scripts/desktop-package-darwin.sh`, which renders the icon set
+(`scripts/desktopicon -icns`) and runs `scripts/desktopbundle`.
+
+The packer reads the Mach-O header before it stages anything: a binary whose
+cputype is not the asset's arch, a fat/universal file, or a non-Mach-O image
+is a red step with nothing staged - the same invariant `desktopicon
+-subsystem` enforces on the Windows image. What it writes is a real bundle:
+
+```
+omega-<version>-darwin_<arch>-desktop/
+  omega.app/Contents/MacOS/omega          (0755)
+  omega.app/Contents/Info.plist           (bundle id dev.omega.desktop)
+  omega.app/Contents/Resources/icon.icns
+  omega.app/Contents/PkgInfo
+  install.txt, uninstall.sh, the example configs
+```
+
+The zip carries the modes from the packer's plan, not from the host's
+filesystem, so Archive Utility restores the executable bit on extract.
+
+The app is UNSIGNED by ruling: no Apple developer account, no `codesign`, no
+notarization. The packer's macOS receipt (`plutil -lint`, and a `codesign -d`
+that must find no signature) fails the step if a signature ever appears, and
+the copy-boot gate repeats that check on the extracted zip. The Gatekeeper
+consequence - a first launch is right-click > Open - lives in `install.txt`
+and in the release body.
+
+The copy-boot gate runs BEFORE anything publishes, arm64 only (the amd64
+slice is verified by the packer's Mach-O read, not booted):
+
+1. extract the shipped zip with `ditto -x -k`,
+2. require `omega.app`, its executable bit, and no code signature,
+3. boot the bundle's own `Contents/MacOS/omega desktop --headless-health`
+   against a seeded home (`OMEGA_HOME=<dir>`) and require `"status":"ok"`.
+
+A red step fails `desktop-darwin`; the `release` job needs both desktop jobs,
+so a red smoke means no release at all. The release job downloads both
+artifacts into `dist/` before the checksum step, so
+`scripts/release-checksums.sh` writes each zip's full filename line plus its
+alias (`windows_desktop`, `darwin_arm64_desktop`, `darwin_amd64_desktop` -
+derived from the filename's stem, so the families never collide), and the
+`files:` list publishes them. The `darwin-smoke` job then downloads the
+published zip and runs `--version` and `run --help` from the bundle, the mac
+sibling of `windows-smoke`.
 
 ## The prod deploy leg (copy-boot)
 

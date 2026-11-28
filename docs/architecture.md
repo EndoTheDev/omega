@@ -10,7 +10,7 @@ webui (Nuxt SPA, embedded) -> HTTP channel -> agent (loop + tools) -> llm (provi
 | Agent   | `agent`     | Multi-turn loop machinery + the loop's need-face declarations (`agent/seams.go`), Plugin system (Context alias, MountAllAPI, RouteConfigs), the ExtensionAPI registration surface (the universal mount, v0.12), TurnSink seam, canvas runtime, insights/caption/compaction helpers                                                                                                                                                                |
 | LLM     | `llm`       | Shared provider infra: SSE streaming client, retry, the think-level ladder, image sniffing; the core wire-shape aliases (`llm.ToolSchema`, `llm.ModelInfo`) - it carries no provider contract (consumers declare their own faces)                                                                                                                                                                                                                 |
 | CLI     | `cmd/omega` | Entry point, CLI loop + setup, project context, trust gate, config loading (YAML + env + defaults), hot-reload                                                                                                                                                                                                                                                                                                                                    |
-| Desktop | `cmd/omega` | `omega desktop`: a Wails v3 window that guarantees one agent instance exists and connects to its origin (detached `omega serve` when none answers; the shell never runs a core). Windows and linux assets (linux builds with `-tags "desktop,gtk3"`; the plain linux build has no window); `--headless-health` is the portable gate surface. See [adr/0010](adr/0010-embedded-core-desktop-shell.md) |
+| Desktop | `cmd/omega` | `omega desktop`: a Wails v3 window that guarantees one agent instance exists and connects to its origin (detached `omega serve` when none answers; the shell never runs a core). Windows, macOS and linux assets (linux builds with `-tags "desktop,gtk3"`; the plain linux build has no window); `--headless-health` is the portable gate surface. See [adr/0010](adr/0010-embedded-core-desktop-shell.md) |
 | Modules | `harness/`  | In-process Go packages: provider, store, datadir, skills, compactor, observability (logging + the run-event ring, the 0.17.3 fold), memory, prompt, tools, files (the files tool + the /files explorer routes, split out of tools), mcp, delegate, cron, verdict, approval, continuous, notifications, terminal (module `terminal` - the dir, the plugin name and the dockable id agree; it carries shell.run/list/read/kill + the terminal pane), browser, kanban, trust + `datadir` (the imported leaf) |
 
 No layer skips another. Events are typed structs, dispatched via type
@@ -112,7 +112,8 @@ A released/installed copy is self-contained: the binary, config/,
 omega.db, memory files, and skills live in one home directory - the
 executable's directory for release-folder installs, or `~/.omega` when
 the binary is installed into a PATH bin directory (`~/go/bin`,
-`~/.local/bin`). `OMEGA_HOME` overrides both.
+`~/.local/bin`) or lives inside a macOS app bundle. `OMEGA_HOME`
+overrides all of them.
 
 ## Development
 

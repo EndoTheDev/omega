@@ -10,7 +10,7 @@ omega is an AI assistant that reads files, runs
 commands, and edits code. It talks to LLM providers (Ollama, OpenAI,
 Anthropic) and streams responses in real time. Single binary, three
 faces: a plain CLI agent loop (first run walks you through setup), a
-served webui, and a native desktop app for Windows - persistent
+served webui, and a native desktop app for Windows and macOS - persistent
 sessions, context compaction and the in-process module system in all
 three. No screen furniture in
 the terminal: the browser, or the desktop window, is the app.
@@ -69,12 +69,26 @@ Windows users can also grab the desktop zip from the same releases
 page - unpack it anywhere, run omega.exe, and the app window opens
 with tray control and the setup wizard on first run.
 
+macOS users take `omega-vX.Y.Z-darwin_arm64-desktop.zip` (Apple Silicon;
+`darwin_amd64` for Intel), unpack it, and drag `omega.app` into
+`/Applications`. The app is unsigned - there is no Apple developer account
+behind it - so the FIRST launch needs Gatekeeper's right-click path: in
+Finder, **right-click `omega.app` > Open**, then **Open** in the dialog.
+Every later launch is a normal double-click. If the dialog offers only
+Cancel, clear the download quarantine once with
+`xattr -dr com.apple.quarantine /Applications/omega.app`. Then launch omega:
+with no config yet it opens Terminal and runs `omega setup`, and the next
+launch is the window, with tray control and instance switching.
+`install.txt` in the archive repeats these steps; `uninstall.sh` removes the
+app.
+
 ### Runtime layout & update
 
 omega's home is the executable's directory (override with `OMEGA_HOME`).
 Installed into a `bin` directory (`go install`, `~/.local/bin`), the home
 moves to `~/.omega` - config, example configs, the session store and logs
-live there. Update an installed copy with:
+live there. So does the macOS app bundle: `omega.app` is the program, and
+its data lives in `~/.omega`. Update an installed copy with:
 
 ```bash
 omega update

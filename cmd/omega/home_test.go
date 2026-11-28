@@ -69,6 +69,11 @@ func TestHomeForExe(t *testing.T) {
 		// system PATH install -> ~/.omega
 		{"usr local bin", "", "/usr/local/bin/omega", "/home/u/.omega"},
 		{"repo build", "", "/home/u/dev/omega/bin/omega", "/home/u/dev/omega/bin"},
+		// a macOS app bundle is the program, never the home
+		{"app bundle", "", "/Applications/omega.app/Contents/MacOS/omega", "/home/u/.omega"},
+		{"translocated bundle", "", "/private/var/folders/x/AppTranslocation/9F/omega.app/Contents/MacOS/omega", "/home/u/.omega"},
+		// a directory that merely looks similar stays the home it is
+		{"macos dir outside a bundle", "", "/home/u/omega/Contents/MacOS/omega", "/home/u/omega/Contents/MacOS"},
 		{"no exe", "", "", "/home/u/.omega"},
 	}
 	for _, c := range cases {
