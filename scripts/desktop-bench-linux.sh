@@ -55,7 +55,8 @@ bad() { fail=$((fail + 1)); echo "FAIL $*"; }
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq update >/dev/null
 apt-get -qq -y --no-install-recommends install \
-	libgtk-3-0 libwebkit2gtk-4.1-0 xvfb xauth dbus-x11 xdotool imagemagick curl procps >/dev/null 2>&1 ||
+	libgtk-3-0 libwebkit2gtk-4.1-0 xvfb xauth dbus-x11 xdotool imagemagick \
+	python3-dbus python3-gi curl procps >/dev/null 2>&1 ||
 	{ echo "FAIL apt install of the runtime deps"; exit 1; }
 
 mkdir -p /work && tar xzf /asset/*.tar.gz -C /work
@@ -94,12 +95,16 @@ curl -fsS http://127.0.0.1:18247/instances >/receipts/15-instances.json 2>/dev/n
 kill -TERM $serve 2>/dev/null
 wait $serve 2>/dev/null
 
-# the window: a fresh home, a virtual display big enough for the 1280x860 window, a
-# session bus, and the packaged binary. The display is larger than the window so the
-# screenshot is the whole window, never a crop of it.
-cp -a "$seed" /work/window-home
-if xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- bash /smoke/desktop-window-smoke.sh \
-	/work/window-home "$data/omega" /receipts/16-window.log /receipts/window.png \
+# the window, on a session WITH a tray host: a StatusNotifier host is claimed on the
+# session bus, the shell registers its item, and the window opens beside it. This is the
+# acceptance path - window, tray, settings and instances in one session.
+cp -a "$seed" /work/tray-home
+sed -i 's/18247/18248/' /work/tray-home/config/config.yaml
+if xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- bash -c '
+	python3 /smoke/desktop-sni-watcher.py --timeout 90 > /receipts/19-tray.log 2>&1 &
+	sleep 1
+	bash /smoke/desktop-window-smoke.sh "$@"
+' -- /work/tray-home "$data/omega" /receipts/16-window.log /receipts/window.png \
 	>/receipts/17-window-gate.txt 2>&1; then
 	ok "window: $(head -1 /receipts/17-window-gate.txt)"
 	if [ -s /receipts/window.png ]; then
@@ -107,13 +112,28 @@ if xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- bash /smoke/deskt
 	else
 		bad "window: no window.png receipt"
 	fi
-	# this session has no StatusNotifier host, so the tray cannot register: the window
-	# must open anyway, and the gate records which of the two it saw
-	grep -q "tray: unavailable" /receipts/17-window-gate.txt &&
-		ok "tray: absent on this session, the window opened without it" ||
-		ok "tray: registered"
 else
 	bad "window: no mapped omega window (see 17-window-gate.txt)"
+fi
+grep -q "the tray did not register" /work/tray-home/omega.log 2>/dev/null &&
+	bad "tray: a session WITH a host still refused the item" ||
+	ok "tray: registered (the session host saw the item)"
+grep -q "^registered: " /receipts/19-tray.log 2>/dev/null &&
+	ok "tray: host recorded $(tail -1 /receipts/19-tray.log)" ||
+	bad "tray: the host recorded no registration"
+
+# and on a session WITHOUT one: the window must still open, and the missing tray is one
+# log line, never a boot-failure dialog. The regression this gate exists for.
+cp -a "$seed" /work/hostless-home
+sed -i 's/18247/18249/' /work/hostless-home/config/config.yaml
+if xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- bash /smoke/desktop-window-smoke.sh \
+	/work/hostless-home "$data/omega" /receipts/21-window-hostless.log >/receipts/22-window-gate-hostless.txt 2>&1; then
+	ok "window without a tray host: $(head -1 /receipts/22-window-gate-hostless.txt)"
+	grep -q "tray: unavailable" /receipts/22-window-gate-hostless.txt &&
+		ok "tray: absent, the window opened anyway (one log line, no dialog)" ||
+		bad "tray: a hostless session did not report the missing tray"
+else
+	bad "window without a tray host: $(head -1 /receipts/22-window-gate-hostless.txt)"
 fi
 
 sh "$data/uninstall.sh" >/receipts/18-uninstall.log

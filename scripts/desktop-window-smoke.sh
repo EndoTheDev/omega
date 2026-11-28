@@ -68,24 +68,36 @@ if [ -z "$win" ]; then
 fi
 
 echo "window: up (${width}x${height}, id $win)"
-if grep -q "the tray did not register" "$log" 2>/dev/null; then
+if grep -q "the tray did not register" "$home/omega.log" 2>/dev/null; then
 	echo "tray: unavailable (this session has no StatusNotifier host; the window opened without it)"
 else
-	echo "tray: registered"
+	echo "tray: no registration failure recorded"
+fi
+# The failure this gate exists to keep red: a tray that cannot register reaching the
+# user as a window boot error while the window is fine.
+if grep -q "window boot failed" "$home/omega.log" 2>/dev/null; then
+	echo "boot: a window boot failure was recorded beside a live window" >&2
+	exit 1
 fi
 
 if [ -n "$shot" ]; then
 	command -v import >/dev/null 2>&1 || { echo "screenshot: requested but imagemagick's import is absent" >&2; exit 1; }
-	# Paint follows the map: give the webview its load and a layout pass.
-	sleep 3
-	import -window "$win" "$shot"
-	[ -s "$shot" ] || { echo "screenshot: $shot is empty" >&2; exit 1; }
-	colours="$(identify -format '%k' "$shot" 2>/dev/null || echo 0)"
+	# Paint follows the map, and how long it takes is a function of the machine: poll the
+	# capture instead of sleeping a fixed time, and keep the painted one as the receipt.
+	colours=0
+	attempt=0
+	for attempt in $(seq 1 40); do
+		sleep 0.5
+		import -window "$win" "$shot" 2>/dev/null || continue
+		[ -s "$shot" ] || continue
+		colours="$(identify -format '%k' "$shot" 2>/dev/null || echo 0)"
+		[ "${colours:-0}" -ge 8 ] && break
+	done
 	if [ "${colours:-0}" -lt 8 ]; then
-		echo "screenshot: $shot carries $colours colours - the webview is blank" >&2
+		echo "screenshot: $shot carries $colours colours after $attempt captures - the webview is blank" >&2
 		exit 1
 	fi
-	echo "screenshot: $shot ($colours colours)"
+	echo "screenshot: $shot ($(identify -format '%wx%h' "$shot"), $colours colours)"
 fi
 
 exit 0
