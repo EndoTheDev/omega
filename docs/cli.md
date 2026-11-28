@@ -597,6 +597,9 @@ skills, themes, memory files, logs). Resolution order:
    known shared bin dir (`~/go/bin`, `~/.local/bin`, `~/bin`,
    `/usr/local/bin`), so config/db don't scatter among other programs'
    binaries.
+4. `~/.omega` inside a **macOS app bundle** (`omega.app/Contents/MacOS`):
+   the bundle is the program, and a downloaded one runs from a read-only
+   translocated copy of itself, so nothing is ever written into it.
 
 Inside the home: `config/` holds the yaml files (`config.yaml`,
 `mcp.yaml`, `crons.yaml`), `data/` holds the databases (`omega.db`,
