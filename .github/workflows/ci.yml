@@ -31,10 +31,11 @@ jobs:
         run: CGO_ENABLED=1 go test -race ./...
       - name: Binary-purity canary (scripts/nm-purity.sh - the kanban module must never survive its own removal build)
         run: scripts/nm-purity.sh
-      - name: Shell scratch-repo suite (drift gate + release suggest + release notes + purity negatives + checksum emission + the git fence + dependency drift + the store-fixture extractor + the prod deploy leg)
+      - name: Shell scratch-repo suite (drift gate + release suggest + the blog lane hook + release notes + purity negatives + checksum emission + the git fence + dependency drift + the store-fixture extractor + the prod deploy leg)
         run: |
           bash scripts/drift-gate_test.sh
           bash scripts/release-suggest_test.sh
+          bash scripts/release-post_test.sh
           bash scripts/release-notes_test.sh
           bash scripts/release-checksums_test.sh
           bash scripts/nm-purity_test.sh
