@@ -1,4 +1,4 @@
-//go:build windows || (linux && desktop)
+//go:build windows || darwin || (linux && desktop)
 
 package main
 
@@ -31,10 +31,26 @@ type desktopPlatform struct {
 	navigation events.WindowEventType
 	// trayIcon is the tray glyph. Both backends decode PNG.
 	trayIcon []byte
+	// trayTemplate marks the glyph as a macOS template image: the status bar tints one
+	// alpha channel for the light and the dark bar, so no colour survives.
+	trayTemplate bool
 	// preflight is the window runtime gate, run before an agent is spawned.
 	preflight func(logf agent.LoggerProvider, boot *desktopBootErrors) error
 	// showBootError names a failure that happens before app.Run, where the user sees it.
 	showBootError func(title, msg string)
+	// setFrameless supplies the page's frame binding; the window's own SetFrameless is
+	// the default. macOS keeps AppKit's title bar, so there the binding absorbs the
+	// request - a frameless mac window has no drag surface the page can reach.
+	setFrameless func(win *application.WebviewWindow) func(bool)
+	// trayPress wires the status item's presses; the shared default is a left click that
+	// opens the window and a right click that refreshes the checkable rows then opens
+	// the menu. A macOS status item opens its menu on either button, so there the
+	// refresh rides the same press.
+	trayPress func(tray *application.SystemTray, refresh, open func())
+	// tieOwner binds an agent this launch spawned to this process. Windows and linux
+	// hold it through the handle ensureInstance already returned; macOS has no job
+	// object, so the app's shutdown path signals the agent's process group.
+	tieOwner func(app *application.App, owner instanceOwner)
 }
 
 // desktopSingleInstanceID is the one Wails instance lock: a second `omega desktop`
@@ -91,22 +107,32 @@ func desktopShellLaunch(cfg Config, configPath string, platform desktopPlatform)
 				}
 			},
 		},
+		// macOS reads these; the other backends ignore them. A regular app has a dock
+		// icon, menus and a focusable window, and the tray outlives the window: closing
+		// it is a hide, never a quit.
+		Mac: application.MacOptions{
+			ActivationPolicy:                 application.ActivationPolicyRegular,
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
+		},
 	})
 
-	// The owner is this process's job handle when the launch spawned the agent, and nil
-	// when it connected to one already running. It is held for the whole run: the close
-	// on process exit is the only thing that kills an owned agent.
+	// The owner is this process's hold on an agent the launch SPAWNED, and nil when it
+	// connected to one already running. It is held for the whole run: the platform's
+	// release is the only thing that kills an owned agent.
 	origin, owner, err := ensureInstance(cfg, configPath)
 	if err != nil {
 		// The failure is diagnosed: a held port is named, never a silent spinner.
 		platform.showBootError("omega", err.Error())
 		return err
 	}
+	if owner != nil && platform.tieOwner != nil {
+		platform.tieOwner(app, owner)
+	}
 
 	// One dialog for both directions: a registration the app cannot read or write says
 	// so, and the row re-reads status afterwards instead of guessing.
 	autostart := newAutostartControl(wailsAutostart{manager: app.Autostart}, func(err error) {
-		app.Dialog.Error().SetTitle("omega").SetMessage("Start with Windows: " + err.Error()).Show()
+		app.Dialog.Error().SetTitle("omega").SetMessage(autostartItemLabel + ": " + err.Error()).Show()
 	})
 
 	win := app.Window.NewWithOptions(desktopWindowOptions(origin))
@@ -128,6 +154,9 @@ func desktopShellLaunch(cfg Config, configPath string, platform desktopPlatform)
 	host.setWindowOptions(appSettings, autostart)
 	host.emit = func(name string, payload any) { app.Event.Emit(name, payload) }
 	host.setFrameless = func(frameless bool) { win.SetFrameless(frameless) }
+	if platform.setFrameless != nil {
+		host.setFrameless = platform.setFrameless(win)
+	}
 	host.navigate = func(url string) { win.SetURL(url) }
 	// Every load gets its chance to announce the page's own chrome; a silent page on
 	// another origin hands the caption back to the OS.
@@ -199,9 +228,12 @@ func desktopShellLaunch(cfg Config, configPath string, platform desktopPlatform)
 	})
 
 	tray := app.SystemTray.New()
-	tray.SetIcon(platform.trayIcon)
+	if platform.trayTemplate {
+		tray.SetTemplateIcon(platform.trayIcon)
+	} else {
+		tray.SetIcon(platform.trayIcon)
+	}
 	tray.SetTooltip("omega")
-	tray.OnClick(shell.openWindow)
 	menu := app.Menu.New()
 	type menuRow struct {
 		entry desktopMenuEntry
@@ -263,17 +295,25 @@ func desktopShellLaunch(cfg Config, configPath string, platform desktopPlatform)
 	}
 
 	// The popup is a native snapshot and Wails exposes no will-open hook, so every
-	// checkable row is re-read in the click path that opens it. A registration changed
-	// outside the tray (regedit, an installer) then shows the truth.
-	tray.OnRightClick(func() {
+	// checkable row is re-read in the press that opens it. A registration changed
+	// outside the tray (regedit, an installer, System Settings) then shows the truth.
+	refresh := func() {
 		fillConnections()
 		for _, row := range rows {
 			if row.entry.Checked != nil {
 				row.item.SetChecked(row.entry.Checked())
 			}
 		}
-		tray.OpenMenu()
-	})
+	}
+	if platform.trayPress != nil {
+		platform.trayPress(tray, refresh, shell.openWindow)
+	} else {
+		tray.OnClick(shell.openWindow)
+		tray.OnRightClick(func() {
+			refresh()
+			tray.OpenMenu()
+		})
+	}
 
 	// A toast click asks for the window: the same action as the "Open omega" item.
 	notifier.OnNotificationResponse(func(notifications.NotificationResult) { shell.openWindow() })
@@ -543,21 +583,27 @@ func (h *desktopHost) SwitchTo(url string) {
 }
 
 // accepts is the trust gate on the door: only the window's own top document may ask, and
-// a child frame is a frame whose own source differs from that document's. Windows reports
-// no main-frame bit, so the two sources ARE the main-frame test there; a platform that
-// reports one is honoured.
+// a child frame of another origin may not. The two engines report different halves of
+// that, so both are honoured: WebView2 names the top document's origin on every message
+// and has no main-frame bit; WKWebView names the message's own origin and its frame bit.
 func (h *desktopHost) accepts(info *application.OriginInfo) bool {
 	if info == nil {
 		return false
 	}
-	top := desktopOriginKey(info.TopOrigin)
-	if top == "" || top != desktopOriginKey(h.ActiveOrigin()) {
+	active := desktopOriginKey(h.ActiveOrigin())
+	if active == "" {
 		return false
 	}
-	if !info.IsMainFrame && info.Origin != "" && desktopOriginKey(info.Origin) != top {
-		return false
+	if top := desktopOriginKey(info.TopOrigin); top != "" {
+		if top != active {
+			return false
+		}
+		if !info.IsMainFrame && desktopOriginKey(info.Origin) != "" && desktopOriginKey(info.Origin) != top {
+			return false
+		}
+		return true
 	}
-	return true
+	return info.IsMainFrame && desktopOriginKey(info.Origin) == active
 }
 
 // Handle routes one raw page message. The error is the caller's log line, never the page's

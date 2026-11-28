@@ -76,6 +76,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	icoOut := flags.String("ico", "", "render the icon set to this path")
 	pngOut := flags.String("png", "", "render one PNG at -size (the linux tray glyph, the .desktop icon)")
 	pngSize := flags.Int("size", 256, "the PNG's edge in pixels")
+	icnsOut := flags.String("icns", "", "render the macOS .icns set to this path")
+	trayOut := flags.String("tray", "", "render the macOS status-bar template image (PNG) to this path")
 	syso := flags.Bool("syso", false, "write "+sysoPath+" from "+assetPath)
 	check := flags.String("check", "", "report the icon group of this executable")
 	subsystem := flags.String("subsystem", "", "refuse this executable unless it is a windowed image")
@@ -89,6 +91,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = writePNGFile(*pngOut, *pngSize)
 	case *icoOut != "":
 		err = writeIconFile(*icoOut)
+	case *icnsOut != "":
+		err = writeICNSFile(*icnsOut)
+	case *trayOut != "":
+		err = writeTrayFile(*trayOut)
 	case *syso:
 		err = writeSyso()
 	case *check != "":
@@ -280,6 +286,92 @@ func inFoot(x, y float64) bool {
 	}
 	reach := math.Abs(x - midpoint)
 	return reach >= footGap && reach <= footReach
+}
+
+// icnsEntry is one macOS icon set member: the type tag Finder/AppKit looks up and the
+// pixel size its PNG carries.
+type icnsEntry struct {
+	kind string
+	size int
+}
+
+// icnsEntries are the sizes an .icns for a bundled app needs: 16/32 for the Finder's
+// small views, 128/256 for list and previews, 512/1024 for the Dock and Quick Look.
+var icnsEntries = []icnsEntry{
+	{"icp4", 16},
+	{"icp5", 32},
+	{"icp6", 64},
+	{"ic07", 128},
+	{"ic08", 256},
+	{"ic09", 512},
+	{"ic10", 1024},
+}
+
+// writeICNSFile renders the mark at every ICNS size into one container: the 8-byte
+// 'icns' header, then type + length + PNG per entry.
+func writeICNSFile(path string) error {
+	var body bytes.Buffer
+	for _, entry := range icnsEntries {
+		var encoded bytes.Buffer
+		if err := png.Encode(&encoded, render(entry.size)); err != nil {
+			return err
+		}
+		body.WriteString(entry.kind)
+		var length [4]byte
+		binary.BigEndian.PutUint32(length[:], uint32(8+encoded.Len()))
+		body.Write(length[:])
+		body.Write(encoded.Bytes())
+	}
+
+	var file bytes.Buffer
+	file.WriteString("icns")
+	var length [4]byte
+	binary.BigEndian.PutUint32(length[:], uint32(8+body.Len()))
+	file.Write(length[:])
+	file.Write(body.Bytes())
+	return os.WriteFile(path, file.Bytes(), 0o644)
+}
+
+// writeTrayFile renders the status-bar glyph: the omega alone, with no disc, as black
+// ink over alpha. macOS treats it as a template image and tints one channel for the
+// light and the dark menu bar, so a colour in the pixels would be ignored anyway.
+func writeTrayFile(path string) error {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, templateIcon(traySize)); err != nil {
+		return err
+	}
+	return os.WriteFile(path, buf.Bytes(), 0o644)
+}
+
+// traySize is the template image's canvas: 44x44 renders crisply at the status bar's
+// 22pt on a Retina Mac.
+const traySize = 44
+
+// templateIcon draws the glyph (ring and feet) on the same unit-square geometry as the
+// app mark, supersampled for coverage alpha. Every covered pixel is black: only alpha
+// carries the shape.
+func templateIcon(size int) *image.NRGBA {
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	const total = grid * grid
+	for py := 0; py < size; py++ {
+		for px := 0; px < size; px++ {
+			var ink int
+			for sy := 0; sy < grid; sy++ {
+				y := (float64(py) + (float64(sy)+0.5)/grid) / float64(size)
+				for sx := 0; sx < grid; sx++ {
+					x := (float64(px) + (float64(sx)+0.5)/grid) / float64(size)
+					if inRing(x, y) || inFoot(x, y) {
+						ink++
+					}
+				}
+			}
+			if ink == 0 {
+				continue
+			}
+			img.SetNRGBA(px, py, color.NRGBA{A: uint8((255*ink + total/2) / total)})
+		}
+	}
+	return img
 }
 
 // writeSyso embeds the asset's icon group in a COFF object the Go linker picks

@@ -1,4 +1,4 @@
-//go:build windows || (linux && desktop)
+//go:build windows || darwin || (linux && desktop)
 
 package main
 
@@ -155,7 +155,8 @@ func TestDesktopHostServesTheAppLocalList(t *testing.T) {
 }
 
 // TestDesktopHostRefusesEveryOtherPage is the door's trust gate: the window's own top
-// document may ask; a foreign page and a child frame may not.
+// document may ask; a foreign page and a child frame may not. Both halves of the record
+// are covered - WebView2's top origin, and WKWebView's main-frame bit with no top origin.
 func TestDesktopHostRefusesEveryOtherPage(t *testing.T) {
 	const origin = "http://127.0.0.1:18101"
 	const foreign = "http://192.0.2.10:8098"
@@ -171,6 +172,7 @@ func TestDesktopHostRefusesEveryOtherPage(t *testing.T) {
 		{"child frame on a foreign page", &application.OriginInfo{Origin: foreign + "/frame", TopOrigin: foreign + "/"}},
 		{"child frame on this page", &application.OriginInfo{Origin: foreign + "/frame", TopOrigin: origin + "/"}},
 		{"no top origin", &application.OriginInfo{Origin: origin + "/"}},
+		{"a sub-frame of this page", &application.OriginInfo{Origin: origin + "/frame"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -183,12 +185,18 @@ func TestDesktopHostRefusesEveryOtherPage(t *testing.T) {
 		t.Fatalf("refused messages emitted %+v", probe.events)
 	}
 
-	// a main-frame record on the platform that reports the bit is honoured
-	if err := host.Handle(&application.OriginInfo{Origin: origin + "/", TopOrigin: origin + "/", IsMainFrame: true}, `{"omega":"instances:get"}`); err != nil {
-		t.Fatalf("the window's own main frame was refused: %v", err)
+	// the window's own main frame is honoured in both report shapes
+	for _, info := range []*application.OriginInfo{
+		{Origin: origin + "/", TopOrigin: origin + "/"},
+		{Origin: origin + "/", TopOrigin: origin + "/", IsMainFrame: true},
+		{Origin: origin + "/", IsMainFrame: true},
+	} {
+		if err := host.Handle(info, `{"omega":"instances:get"}`); err != nil {
+			t.Fatalf("the window's own main frame %+v was refused: %v", info, err)
+		}
 	}
-	if len(probe.events) != 1 {
-		t.Fatalf("the accepted message answered %+v, want one event", probe.events)
+	if len(probe.events) != 3 {
+		t.Fatalf("the accepted messages answered %+v, want three events", probe.events)
 	}
 }
 

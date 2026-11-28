@@ -73,8 +73,8 @@ func desktopConfig(configPath string) (Config, string, error) {
 }
 
 // cmdDesktop dispatches the three faces: the window, the headless health probe, and
-// the setup gate. The window is a desktop build (Windows, or linux with the desktop
-// tags); the probe stays portable so the release-gate smoke can run anywhere.
+// the setup gate. The window is a desktop build (Windows, macOS, or linux with the
+// desktop tags); the probe stays portable so the release-gate smoke can run anywhere.
 func cmdDesktop(args []string) error {
 	headless := hasFlag(args, "--headless-health")
 	if !headless {
