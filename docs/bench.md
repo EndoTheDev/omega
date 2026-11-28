@@ -56,6 +56,34 @@ run and a deploy cannot hold that port at once.
 Division of labor: the Windows machine proves Windows things (the desktop, the sandbox,
 dev work); the Pi proves Linux things (this bench, and native arm64 from the same tree).
 
+## The desktop asset bench
+
+`scripts/desktop-bench-linux.sh <omega-<version>-linux_<arch>-desktop.tar.gz> [arm64|amd64]`
+runs the PACKAGED asset - the file a user downloads, not a dev build - inside one
+throwaway container on this host's engine, from the repository root:
+
+1. extract the tarball and run its `install.sh` for real,
+2. require the installed binary, the `~/.local/bin` link, the app-menu entry (with the
+   window's own `Exec`) and the icon,
+3. `omega desktop --headless-health` against a fresh seeded home and require
+   `"status":"ok"`,
+4. serve that home and require `/settings` to carry the three window knobs and
+   `desktop.instances`, and `/instances` to answer,
+5. `xvfb-run -a dbus-run-session` boots the window and `xdotool` must find a GTK window
+   titled `omega`; `window.png` is the visual receipt,
+6. `uninstall.sh` and require the link, the entry, the icon and the tree gone.
+
+On the Pi, the same command the deploy uses:
+
+    ssh pibtw 'cd /home/endo/dev/omega && BENCH_OUT=/home/endo/dev/bench \
+      bash scripts/desktop-bench-linux.sh dist/omega-v0.19.2-linux_arm64-desktop.tar.gz arm64'
+
+A bare Xvfb session has no StatusNotifier host, so the tray registers its D-Bus object
+and is not drawn - that is the container's limit, not the asset's. The window, the
+settings section and the instance list are the parts this bench can prove. It is not a
+CI gate: the release workflow runs the same shape on native runners, and red there means
+no release.
+
 ## Receipts
 
 | file | what it proves |

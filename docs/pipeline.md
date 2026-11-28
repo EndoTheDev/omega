@@ -480,14 +480,54 @@ dev tip (pinned - scheduled runs otherwise default to master):
    lane with no provider - model-driven journeys SKIP loudly, the
    presentation journeys decide the build.
 3. Green -> tag `vX.Y.(Z+1)-nightly.YYYYMMDD` and push it. `release.yml`
-   fires on the tag push for free and ships the 5 platform assets plus the
-   Windows desktop asset, flagged prerelease (the Discord announcement step
+   fires on the tag push for free and ships the platform assets plus the Windows
+   and linux desktop assets, flagged prerelease (the Discord announcement step
    is quarantined to stable releases - the word is the marketing moment).
 4. Red or partial -> NO tag. The run summary carries an alert block and
    GitHub notifies the failed scheduled run; master keeps its current
    soak point.
 5. Green re-run on a day that already has its nightly skips loudly
    (one nightly per day).
+
+## The linux desktop asset (copy-boot before publish)
+
+Every tag also ships `omega-<version>-linux_<arch>-desktop.tar.gz`, arm64 first (the
+Pi class hardware) and amd64 second. The `desktop-linux` job in `release.yml` runs as a
+matrix, each arch on its own native runner (`ubuntu-24.04`, `ubuntu-24.04-arm`): the
+window is a cgo build linking GTK3 + WebKitGTK, which cannot be cross-compiled without
+a sysroot. It builds the SPA, compiles with the tag baked in and
+`-tags "desktop,gtk3"` (`desktop` is the shell's own gate - the plain linux build stays
+cgo-free and windowless; `gtk3` is the Wails backend with the drag/resize bridge the
+page's frameless header drives), then `scripts/desktop-package-linux.sh` packs the
+binary with `install.sh`, `uninstall.sh`, the `.desktop` entry, the mark and the example
+configs. Install copies into `${XDG_DATA_HOME:-~/.local/share}/omega`, links
+`~/.local/bin/omega` and installs the app-menu entry.
+
+The packer reads the ELF before it stages anything: the machine must match the arch the
+asset names, and the binary must link `webkit2gtk` - a core build links neither, and an
+asset named desktop whose window cannot open is the failure the read exists to catch.
+
+The copy-boot gate runs BEFORE anything publishes, on each runner:
+
+1. extract the tarball and run `install.sh` for real,
+2. require the installed binary, the `~/.local/bin` link, the menu entry and the icon,
+3. boot the INSTALLED binary against a seeded home (`OMEGA_HOME=<seed> omega desktop
+   --headless-health`) and require `"status":"ok"`,
+4. serve that home and require `/settings` to carry the four desktop knobs and
+   `/instances` to answer - the surfaces the settings section and the tray read,
+5. `xvfb-run -a dbus-run-session -- scripts/desktop-window-smoke.sh` boots the window on
+   a virtual display and requires a real GTK window titled `omega`,
+6. uninstall and require the link, the entry, the icon and the tree gone.
+
+A red step fails `desktop-linux`; the `release` job needs both desktop jobs, so a red
+smoke means no release at all. The release job downloads every `desktop-*` artifact into
+`dist/` before the checksum step, so `scripts/release-checksums.sh` writes each full
+filename plus its `linux_<arch>_desktop` / `windows_desktop` alias, and the `files:` list
+publishes them.
+
+`scripts/desktop-bench-linux.sh` runs the same shape against a built tarball inside a
+container on the Pi's Docker engine - the same asset a user downloads, not a dev build
+([bench.md](bench.md)).
 
 ## The Windows desktop asset (copy-boot before publish)
 
@@ -640,8 +680,11 @@ stable channel from ever seeing a nightly.
 | `scripts/fixture-boot.sh`       | boot a binary over a copied legacy-store fixture; health + green migration  |
 | `scripts/store-fixture-extract.py` | sanitize a real legacy store into a committable fixture + its manifest    |
 | `scripts/prod-deploy.sh`        | the push word's deploy leg: eight steps, copy-boot before the flip          |
-| `.github/workflows/release.yml` | the tag push's release: five platform assets + the copy-booted desktop asset, checksums, publish |
+| `.github/workflows/release.yml` | the tag push's release: the platform assets + the copy-booted desktop assets (Windows, linux arm64/amd64), checksums, publish |
 | `scripts/desktop-package.ps1`   | packs the Windows desktop asset: portable tree + `install.ps1`/`uninstall.ps1`, refusing an exe that is not a windowed image |
+| `scripts/desktop-package-linux.sh` | packs the linux desktop asset: binary + `install.sh`/`uninstall.sh`, the `.desktop` entry and mark, refusing an ELF of the wrong machine or one without WebKitGTK |
+| `scripts/desktop-window-smoke.sh` | the window gate: boot the desktop on the current display and require a real GTK window titled omega |
+| `scripts/desktop-bench-linux.sh`   | runs the packaged linux asset through the same gate inside a container on the bench host |
 
 Journeys (run 3b) wire their suite in as `scripts/journeys/run.sh`;
 train-pass already calls that path when it exists.

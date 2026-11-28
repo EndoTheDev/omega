@@ -386,7 +386,7 @@ func TestDesktopBootErrors(t *testing.T) {
 		if !strings.HasPrefix(box, "omega\n") {
 			t.Fatalf("box title = %q, want the omega caption", strings.SplitN(box, "\n", 2)[0])
 		}
-		for _, want := range []string{"omega could not open its window.", "WebView2", cause.Error(), logPath} {
+		for _, want := range []string{"omega could not open its window.", desktopRuntimeName, cause.Error(), logPath} {
 			if !strings.Contains(box, want) {
 				t.Fatalf("box text is missing %q:\n%s", want, box)
 			}
@@ -444,8 +444,8 @@ func TestDesktopBootErrors(t *testing.T) {
 		if len(boxes) != 1 {
 			t.Fatalf("boxes = %d, want 1 with logging disabled", len(boxes))
 		}
-		if !strings.Contains(boxes[0], "WebView2") {
-			t.Fatalf("box text names no WebView2 cause:\n%s", boxes[0])
+		if !strings.Contains(boxes[0], desktopRuntimeName) {
+			t.Fatalf("box text names no %s cause:\n%s", desktopRuntimeName, boxes[0])
 		}
 	})
 }
@@ -467,9 +467,9 @@ func TestDesktopBareLaunchWithoutConsole(t *testing.T) {
 	}
 
 	err := run(nil)
-	if runtime.GOOS != "windows" {
-		if err == nil || !strings.Contains(err.Error(), "Windows-only") {
-			t.Fatalf("bare launch on %s = %v, want the platform gate's Windows-only error", runtime.GOOS, err)
+	if gate := desktopWindowSupported(); gate != nil {
+		if err == nil || !strings.Contains(err.Error(), "desktop") {
+			t.Fatalf("bare launch on %s = %v, want the platform gate's refusal", runtime.GOOS, err)
 		}
 		if wizards != 0 {
 			t.Fatalf("setup wizard spawns = %d, want 0 behind the platform gate", wizards)
