@@ -434,6 +434,30 @@ func TestDesktopBootErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("a tray that never registered never boxes and never counts as the boot failure", func(t *testing.T) {
+		boot, boxes, logPath := newTestBootErrors(t)
+		cause := errors.New("systray error: failed to register: The name org.kde.StatusNotifierWatcher was not provided by any .service files")
+		boot.Handle(cause)
+
+		if len(*boxes) != 0 {
+			t.Fatalf("a tray registration failure boxed the user: %q", *boxes)
+		}
+		if !boot.TrayUnavailable() {
+			t.Fatal("the tray failure was not recorded: the close press would hide the window")
+		}
+		lines := logLines(t, logPath)
+		if len(lines) != 1 || !strings.Contains(lines[0], "the tray did not register") {
+			t.Fatalf("tray log = %q, want one tray line", lines)
+		}
+
+		// The window's own failure still reaches the user: a tray complaint never
+		// consumes the one box.
+		boot.Handle(errors.New("unable to initialise the webview for window \"omega\""))
+		if len(*boxes) != 1 {
+			t.Fatalf("boxes after a real boot failure = %d, want 1", len(*boxes))
+		}
+	})
+
 	t.Run("a disabled logger never suppresses the dialog", func(t *testing.T) {
 		var boxes []string
 		boot := newDesktopBootErrors(observability.NopLogger{}, "", func(title, msg string) {

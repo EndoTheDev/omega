@@ -515,8 +515,13 @@ The copy-boot gate runs BEFORE anything publishes, on each runner:
    --headless-health`) and require `"status":"ok"`,
 4. serve that home and require `/settings` to carry the four desktop knobs and
    `/instances` to answer - the surfaces the settings section and the tray read,
-5. `xvfb-run -a dbus-run-session -- scripts/desktop-window-smoke.sh` boots the window on
-   a virtual display and requires a real GTK window titled `omega`,
+5. `xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session --
+   scripts/desktop-window-smoke.sh` boots the window on a virtual display and requires a
+   real `omega` window: MAPPED (Wails keeps an unmapped 10x10 helper under the same name
+   for its instance lock) and at least the window's own minimum size, then captures
+   `window.png` and requires it to carry more than one colour - a mapped but blank webview
+   is the other way this gate can lie. A bare Xvfb has no StatusNotifier host, so the run
+   also proves the tray-free path: the window opens, and the missing tray is one log line,
 6. uninstall and require the link, the entry, the icon and the tree gone.
 
 A red step fails `desktop-linux`; the `release` job needs both desktop jobs, so a red

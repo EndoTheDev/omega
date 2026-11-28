@@ -54,6 +54,7 @@ type desktopShell struct {
 	hide      func()
 	quit      func()
 	policy    func() desktopWindowPolicy
+	trayUp    func() bool
 
 	instances desktopInstanceStore
 	active    func() string
@@ -86,6 +87,19 @@ func (s *desktopShell) setHome(home func() string) { s.home = home }
 // policy: a close hides, a minimize is the OS's.
 func (s *desktopShell) setWindowPolicy(policy func() desktopWindowPolicy) { s.policy = policy }
 
+// setTrayAvailable binds the tray's registration state. Nil means a tray that registered:
+// a shell built without a reader hides exactly as a desktop with one does.
+func (s *desktopShell) setTrayAvailable(up func() bool) { s.trayUp = up }
+
+// trayAvailable is read at the press, so a tray that failed to register after the window
+// opened still flips the decision.
+func (s *desktopShell) trayAvailable() bool {
+	if s.trayUp == nil {
+		return true
+	}
+	return s.trayUp()
+}
+
 // windowPolicy is the shell's current decision, read at the press.
 func (s *desktopShell) windowPolicy() desktopWindowPolicy {
 	if s.policy == nil {
@@ -108,7 +122,8 @@ func (s *desktopShell) quitApp() {
 
 // windowClosing is the close cell's and the OS caption's close: with close-to-tray on
 // the window hides and the native close is cancelled; with it off the close goes through
-// and the process exits.
+// and the process exits. A tray that never registered hides nothing - the close goes
+// through, because an icon nobody can click is not a way back.
 func (s *desktopShell) windowClosing(cancelClose func()) {
 	s.mu.Lock()
 	quitting := s.quitting
@@ -119,6 +134,9 @@ func (s *desktopShell) windowClosing(cancelClose func()) {
 	if !s.windowPolicy().CloseToTray {
 		return
 	}
+	if !s.trayAvailable() {
+		return
+	}
 	s.hide()
 	cancelClose()
 }
@@ -127,7 +145,7 @@ func (s *desktopShell) windowClosing(cancelClose func()) {
 // (the tray's Open row is the way back), otherwise the OS minimizes it. The window's own
 // act is passed in, so a test counts the call instead of moving a window.
 func (s *desktopShell) minimizeWindow(minimise func()) {
-	if s.windowPolicy().MinimizeToTray {
+	if s.windowPolicy().MinimizeToTray && s.trayAvailable() {
 		s.hide()
 		return
 	}

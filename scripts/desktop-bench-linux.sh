@@ -94,14 +94,26 @@ curl -fsS http://127.0.0.1:18247/instances >/receipts/15-instances.json 2>/dev/n
 kill -TERM $serve 2>/dev/null
 wait $serve 2>/dev/null
 
-# the window: a fresh home, a virtual display, a session bus, and the packaged binary
+# the window: a fresh home, a virtual display big enough for the 1280x860 window, a
+# session bus, and the packaged binary. The display is larger than the window so the
+# screenshot is the whole window, never a crop of it.
 cp -a "$seed" /work/window-home
-if xvfb-run -a dbus-run-session -- bash /smoke/desktop-window-smoke.sh \
+if xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- bash /smoke/desktop-window-smoke.sh \
 	/work/window-home "$data/omega" /receipts/16-window.log /receipts/window.png \
 	>/receipts/17-window-gate.txt 2>&1; then
-	ok "window: a GTK window titled omega is on the display"
+	ok "window: $(head -1 /receipts/17-window-gate.txt)"
+	if [ -s /receipts/window.png ]; then
+		ok "window: screenshot $(identify -format '%wx%h, %k colours' /receipts/window.png)"
+	else
+		bad "window: no window.png receipt"
+	fi
+	# this session has no StatusNotifier host, so the tray cannot register: the window
+	# must open anyway, and the gate records which of the two it saw
+	grep -q "tray: unavailable" /receipts/17-window-gate.txt &&
+		ok "tray: absent on this session, the window opened without it" ||
+		ok "tray: registered"
 else
-	bad "window: no omega window (see 16-window.log)"
+	bad "window: no mapped omega window (see 17-window-gate.txt)"
 fi
 
 sh "$data/uninstall.sh" >/receipts/18-uninstall.log
