@@ -998,7 +998,9 @@ surface. The module's view-model rides the canvas (arc 4b): the list
 panel and the toast panel appear on `GET /ui/canvas`, every emit pushes
 a toast delta, and row mark-read actions dispatch through
 `POST /ui/actions` with `{"id": N}` args. The webui renders toasts from
-the canvas, not from this SSE route. All answer 501 when the
+the canvas, not from this SSE route, and so does the desktop tray (it
+subscribes to the active instance's push channel - see the push channel
+section). All answer 501 when the
 notifications seam is not mounted - removing the module removes the
 panels, the toast events and this surface together.
 
@@ -1367,6 +1369,19 @@ unknown topic and drops. The wire is unchanged and keeps its Go pins
 (`TestPushLogDelta`, `TestFollowLogsPublishesAppends`,
 `TestSocketLogsTopicGated`), so a future raw-tail view re-wires
 deliberately against a topic that is still honest.
+
+**The desktop tray is the socket's second client.** `cmd/omega`'s notice
+consumer (`desktop_notify.go`) dials the instance the window is showing -
+the local home or a saved remote - and subscribes to `canvas` and `health`
+only. It toasts the canvas toast panel the notifications capsule pushes
+(payload = the record verbatim, the same funnel the webui's feed reads) and
+ignores every other frame; the health beat is what its read deadline leans
+on (a wire silent past 20 s is half-open and re-dialed). The ladder is
+0.5 s doubling to 15 s and resets on a healthy open, so a remote killed and
+restarted reconnects without an app restart; a connection switch re-dials
+within a second instead of waiting for the old instance to go quiet.
+`api/notices_toast_wiring_test.go` pins the capsule -> canvas -> wire shape
+the tray reads.
 
 ### Frame envelope
 
