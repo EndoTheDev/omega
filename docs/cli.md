@@ -109,6 +109,11 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
   config.yaml, and the tray keeps its Start with Windows row. A boot launch arrives as
   `omega desktop`.
 - A second launch focuses the running window (one instance lock) and starts nothing.
+- The tray's toasts follow the window: the notice consumer subscribes to the ACTIVE
+  instance's push channel (`/ws`, see [api.md](api.md)), so a saved remote's notes
+  ("a card landed", a finished cron, a chat) surface in native toasts exactly like the
+  home's. A connection switch re-dials within a second, and a remote that goes down and
+  comes back reconnects on its own - the tray never needs an app restart.
 - Release asset: `omega-vX.Y.Z-windows-desktop.zip` carries the portable tree plus
   `install.ps1` (copies to `%LOCALAPPDATA%\Programs\omega`, adds a Start Menu
   shortcut that runs `omega desktop`, and writes the HKCU uninstall entry) and
