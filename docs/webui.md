@@ -168,9 +168,10 @@ holds its measured px (before it, the flex reflow spread the delta over
 the whole flex space, so a small pane beside a big one tracked the
 pointer at a fraction of the drag). Fixed panes drag down to the shared
 128 floor. The BOTTOM edge has no ladder: it follows the pointer 1:1
-between that floor and its cap (the chat floor above, the 50% max
-share), so there is no rung to fight. Below the mobile breakpoint the
-sidebars collapse into slide-in drawers over a scrim; chrome
+between its floor and the chat floor above - no share ceiling - so the
+drag runs to the top of the range with no rung to fight. Below the
+mobile breakpoint the sidebars collapse into slide-in drawers over a
+scrim; chrome
 (menu/status bar) rides above all overlays: drawers z12, scrim z10.
 
 **Same-pane split drag** (the VS Code read): tab

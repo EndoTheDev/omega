@@ -72,9 +72,6 @@ export const LEGACY_WIDTH_KEYS = {
 } as const;
 
 export { MIN_PANE_PX, CHAT_FLOOR_PX } from "./dockables.ts";
-/** the bottom shell's max share of the split: a taller pane pushes its top edge (the
- *  divider) offscreen, where it cannot be grabbed back. */
-export const BOTTOM_MAX_FRACTION = 0.5;
 
 /** a leaf's sizing constraints; absent = the pre-contract constants (contractFloorOf).
  *  Serialized in the record from v:3, with the pane-class relaxation rank. */
@@ -96,7 +93,7 @@ export function chatPaneContract(): PaneContract {
 }
 
 export function bottomShellContract(): PaneContract {
-  return { minPx: MIN_PANE_PX, maxPx: null, maxFrac: BOTTOM_MAX_FRACTION, preferred: 200, anchor: "bottom" };
+  return { minPx: MIN_PANE_PX, maxPx: null, maxFrac: null, preferred: 200, anchor: "bottom" };
 }
 
 /** the drag floor a pane contracts to right now: fixed -> the 128 drag floor,
@@ -1880,10 +1877,8 @@ export function dragSplitDivider(
       if (req < MIN_PANE_PX) {
         return { split: next, collapsedPaneId: rp.id };
       }
-      const hi = Math.min(
-        capFor(contractFloorOf(lp)),
-        Math.max(MIN_PANE_PX, Math.floor(contentPx * BOTTOM_MAX_FRACTION)),
-      );
+      // the chat above is the only wall: the pane follows the pointer to its floor
+      const hi = capFor(contractFloorOf(lp));
       (next.children[i] as DockPane).fixed = clamp(req, MIN_PANE_PX, hi);
       absorbNeighbor(next, i, li, startPx, room);
       return { split: next, collapsedPaneId: null };
