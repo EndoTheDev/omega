@@ -516,12 +516,13 @@ The copy-boot gate runs BEFORE anything publishes, on each runner:
 4. serve that home and require `/settings` to carry the four desktop knobs and
    `/instances` to answer - the surfaces the settings section and the tray read,
 5. `xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session --
-   scripts/desktop-window-smoke.sh` boots the window on a virtual display and requires a
-   real `omega` window: MAPPED (Wails keeps an unmapped 10x10 helper under the same name
-   for its instance lock) and at least the window's own minimum size, then captures
-   `window.png` and requires it to carry more than one colour - a mapped but blank webview
-   is the other way this gate can lie. A bare Xvfb has no StatusNotifier host, so the run
-   also proves the tray-free path: the window opens, and the missing tray is one log line,
+   scripts/desktop-window-smoke.sh` boots the window on a virtual display with
+   `scripts/desktop-sni-watcher.py` holding `org.kde.StatusNotifierWatcher` on that
+   session bus, so the tray registers for real: the runner requires the item in the
+   host's log and a real `omega` window, MAPPED (Wails keeps an unmapped 10x10 helper
+   under the same name for its instance lock) and at least the window's own minimum
+   size, then captures `window.png` and requires it to carry more than one colour - a
+   mapped but blank webview is the other way this gate can lie,
 6. uninstall and require the link, the entry, the icon and the tree gone.
 
 A red step fails `desktop-linux`; the `release` job needs both desktop jobs, so a red
@@ -688,7 +689,8 @@ stable channel from ever seeing a nightly.
 | `.github/workflows/release.yml` | the tag push's release: the platform assets + the copy-booted desktop assets (Windows, linux arm64/amd64), checksums, publish |
 | `scripts/desktop-package.ps1`   | packs the Windows desktop asset: portable tree + `install.ps1`/`uninstall.ps1`, refusing an exe that is not a windowed image |
 | `scripts/desktop-package-linux.sh` | packs the linux desktop asset: binary + `install.sh`/`uninstall.sh`, the `.desktop` entry and mark, refusing an ELF of the wrong machine or one without WebKitGTK |
-| `scripts/desktop-window-smoke.sh` | the window gate: boot the desktop on the current display and require a real GTK window titled omega |
+| `scripts/desktop-window-smoke.sh` | the window gate: boot the desktop on the current display and require a MAPPED omega window at its own size, plus a painted screenshot |
+| `scripts/desktop-sni-watcher.py`  | the bench's tray host: claims `org.kde.StatusNotifierWatcher` so the StatusNotifierItem registers on a bare X session |
 | `scripts/desktop-bench-linux.sh`   | runs the packaged linux asset through the same gate inside a container on the bench host |
 
 Journeys (run 3b) wire their suite in as `scripts/journeys/run.sh`;

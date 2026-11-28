@@ -69,11 +69,15 @@ throwaway container on this host's engine, from the repository root:
    `"status":"ok"`,
 4. serve that home and require `/settings` to carry the three window knobs and
    `desktop.instances`, and `/instances` to answer,
-5. `xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session` boots the window and
-   `xdotool` must find a MAPPED `omega` window at the window's own size - never the
-   unmapped 10x10 helper Wails keeps for its instance lock;
-   `window.png` is the visual receipt and it must carry more than one colour, because a
-   mapped but blank webview screenshots just as green,
+5. `xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session` boots the window twice.
+   First with `scripts/desktop-sni-watcher.py` holding `org.kde.StatusNotifierWatcher`
+   on the session bus: the shell must register its item (the host logs
+   `registered: /StatusNotifierItem`) and `xdotool` must find a MAPPED `omega` window at
+   the window's own size - never the unmapped 10x10 helper Wails keeps for its instance
+   lock. `window.png` is the visual receipt and it must carry more than one colour,
+   because a mapped but blank webview screenshots just as green. Then on a bare session
+   with no host: the window must still open and the missing tray must be one log line,
+   never the boot-failure dialog,
 6. `uninstall.sh` and require the link, the entry, the icon and the tree gone.
 
 On the Pi, the same command the deploy uses:
