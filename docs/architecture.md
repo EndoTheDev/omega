@@ -112,7 +112,8 @@ A released/installed copy is self-contained: the binary, config/,
 omega.db, memory files, and skills live in one home directory - the
 executable's directory for release-folder installs, or `~/.omega` when
 the binary is installed into a PATH bin directory (`~/go/bin`,
-`~/.local/bin`). `OMEGA_HOME` overrides both.
+`~/.local/bin`) or lives inside a macOS app bundle. `OMEGA_HOME`
+overrides all of them.
 
 ## Development
 

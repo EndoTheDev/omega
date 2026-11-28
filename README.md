@@ -87,7 +87,8 @@ app.
 omega's home is the executable's directory (override with `OMEGA_HOME`).
 Installed into a `bin` directory (`go install`, `~/.local/bin`), the home
 moves to `~/.omega` - config, example configs, the session store and logs
-live there. Update an installed copy with:
+live there. So does the macOS app bundle: `omega.app` is the program, and
+its data lives in `~/.omega`. Update an installed copy with:
 
 ```bash
 omega update
