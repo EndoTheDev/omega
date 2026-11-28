@@ -241,6 +241,7 @@ type desktopBootErrors struct {
 	mu   sync.Mutex
 	up   bool
 	seen bool
+	tray bool
 }
 
 // newDesktopBootErrors takes no Wails type and starts no app: the whole decision is a
@@ -271,6 +272,15 @@ func (b *desktopBootErrors) Handle(err error) {
 	if err == nil {
 		return
 	}
+	// A tray that could not register is a session with no StatusNotifier host, not a
+	// window that failed: the window is up and the box would sit over a usable app.
+	if desktopTrayFailure(err) {
+		b.mu.Lock()
+		b.tray = true
+		b.mu.Unlock()
+		b.line("desktop: the tray did not register: %v; the window runs without it", err)
+		return
+	}
 	b.mu.Lock()
 	if b.up {
 		b.mu.Unlock()
@@ -287,6 +297,22 @@ func (b *desktopBootErrors) Handle(err error) {
 
 	b.line("desktop: window boot failed: %v; the user saw the fallback dialog", err)
 	b.box("omega", b.Message(err))
+}
+
+// desktopTrayFailure reports Wails' tray-registration complaint, the one runtime error
+// that arrives while the window is healthy: a session whose StatusNotifier host is
+// absent (a bare Xvfb, a GNOME without the appindicator extension).
+func desktopTrayFailure(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "systray error")
+}
+
+// TrayUnavailable reports whether the tray failed to register. The window's close and
+// minimize press consult it: hiding a window behind an icon that was never drawn leaves
+// the app with no way back.
+func (b *desktopBootErrors) TrayUnavailable() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.tray
 }
 
 // WindowUp records that the window reached the screen: from here on an error is a

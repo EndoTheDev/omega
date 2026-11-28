@@ -135,11 +135,11 @@ jobs:
 
       - name: Install the window toolchain
         # GTK3 + WebKitGTK headers are link-time dependencies of the shell; xvfb,
-        # dbus and xdotool are the window gate's display
+        # dbus and xdotool are the window gate's display, imagemagick its screenshot
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 xdotool curl
+            libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 xdotool curl imagemagick
 
       - name: Determine version
         id: version
@@ -232,9 +232,15 @@ jobs:
           trap - EXIT
 
           cp -a "$seed" "$RUNNER_TEMP/omega-window-home"
-          xvfb-run -a dbus-run-session -- \
-            bash scripts/desktop-window-smoke.sh "$RUNNER_TEMP/omega-window-home" "$data/omega" "$RUNNER_TEMP/window.log"
+          # a display larger than the 1280x860 window, so the screenshot is the whole
+          # window; the gate requires a MAPPED window at the window's own size and a
+          # painted webview (imagemagick's colour count), never the hidden helper window
+          xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- \
+            bash scripts/desktop-window-smoke.sh "$RUNNER_TEMP/omega-window-home" "$data/omega" \
+              "$RUNNER_TEMP/window.log" "$RUNNER_TEMP/window.png"
           cat "$RUNNER_TEMP/window.log"
+          [ -s "$RUNNER_TEMP/window.png" ] || { echo "the window gate wrote no screenshot"; exit 1; }
+          identify "$RUNNER_TEMP/window.png"
 
           sh "$data/uninstall.sh"
           [ ! -e "$data/omega" ] || { echo "uninstall left $data/omega"; exit 1; }

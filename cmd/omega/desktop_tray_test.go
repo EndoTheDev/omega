@@ -147,6 +147,39 @@ func TestDesktopShellCloseFollowsCloseToTray(t *testing.T) {
 	}
 }
 
+// TestDesktopShellWithoutTrayKeepsTheWindow: a session whose tray never registered has no
+// icon to restore from, so close-to-tray must let the close through and minimize-to-tray
+// must fall back to the OS minimize - hiding would leave a running app with no way back.
+func TestDesktopShellWithoutTrayKeepsTheWindow(t *testing.T) {
+	shell, probe := newTrayShell()
+	shell.setWindowPolicy(func() desktopWindowPolicy {
+		return desktopWindowPolicy{MinimizeToTray: true, CloseToTray: true}
+	})
+	shell.setTrayAvailable(func() bool { return false })
+
+	cancelled := false
+	shell.windowClosing(func() { cancelled = true })
+	if cancelled {
+		t.Fatal("a close with no tray was cancelled: the window would be hidden with no icon to restore it")
+	}
+	if probe.hidden != 0 {
+		t.Fatalf("a close with no tray hid the window (hide count %d)", probe.hidden)
+	}
+
+	minimised := 0
+	shell.minimizeWindow(func() { minimised++ })
+	if minimised != 1 || probe.hidden != 0 {
+		t.Fatalf("minimize with no tray: OS minimize calls = %d, hides = %d; want 1 and 0", minimised, probe.hidden)
+	}
+
+	// The tray coming back restores the ordinary press semantics.
+	shell.setTrayAvailable(func() bool { return true })
+	shell.windowClosing(func() { cancelled = true })
+	if !cancelled || probe.hidden != 1 {
+		t.Fatalf("tray restored: cancelled=%v hides=%d, want a hidden window and a cancelled close", cancelled, probe.hidden)
+	}
+}
+
 func TestDesktopTrayMenuShape(t *testing.T) {
 	shell, probe := newTrayShell()
 

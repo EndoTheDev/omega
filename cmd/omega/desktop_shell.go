@@ -181,6 +181,9 @@ func desktopShellLaunch(cfg Config, configPath string, platform desktopPlatform)
 	shell.setWindowPolicy(func() desktopWindowPolicy {
 		return desktopWindowPolicyNow(configPath, launchPolicy)
 	})
+	// A session with no StatusNotifier host registers no tray; the close and minimize
+	// presses read it here, so the window is never hidden behind an icon that is not drawn.
+	shell.setTrayAvailable(func() bool { return !bootErrors.TrayUnavailable() })
 	// The way back is the app's too: the tray's Connection rows come from the app-local
 	// list, not from whatever page the window is showing, and home is the origin this
 	// launch resolved - the one row no list and no page can take away.

@@ -131,7 +131,10 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
   `libgtk-3` + `libwebkit2gtk-4.1`; no display is refused by name before an agent is
   spawned. The tray is a StatusNotifierItem on the session bus: on a desktop that hosts
   one it behaves like the Windows tray, and a session with no host still opens the
-  window. The same copy-boot gate runs on each arch's native runner before publish.
+  window - a tray that cannot register is a log line, never the boot-failure dialog, and
+  with no tray the close and minimize presses go to the OS instead of hiding a window
+  behind an icon nobody drew. The same copy-boot gate runs on each arch's native runner
+  before publish.
 - The Windows exe links GUI-subsystem, so a shell double-click never paints a console.
   On startup `omega` attaches to its launcher's console: success means a terminal
   launch and the CLI loop keeps running in that terminal; failure means a shell launch
