@@ -299,11 +299,12 @@ func (b *desktopBootErrors) Handle(err error) {
 	b.box("omega", b.Message(err))
 }
 
-// desktopTrayFailure reports Wails' tray-registration complaint, the one runtime error
+// desktopTrayFailure reports Wails' tray-REGISTRATION complaint, the one runtime error
 // that arrives while the window is healthy: a session whose StatusNotifier host is
-// absent (a bare Xvfb, a GNOME without the appindicator extension).
+// absent (a bare Xvfb, a GNOME without the appindicator extension). Later tray errors
+// (a menu update, an icon) mean the tray exists and are ordinary post-boot noise.
 func desktopTrayFailure(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "systray error")
+	return err != nil && strings.Contains(err.Error(), "systray error: failed to register")
 }
 
 // TrayUnavailable reports whether the tray failed to register. The window's close and
