@@ -1,7 +1,7 @@
 package main
 
 // The tray's controller: what closing the window means, what the window shows, and what
-// the menu items do. The Wails calls live in desktop_windows.go, so the semantics are
+// the menu items do. The Wails calls live in desktop_shell.go, so the semantics are
 // asserted here on every platform.
 
 import (
