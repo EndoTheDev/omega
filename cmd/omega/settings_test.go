@@ -629,10 +629,11 @@ providers:
 	}
 }
 
-// A row's host and api_key are config.yaml's property - the settings PUT may
-// keep (masked round trip), rename, retype or remove rows, never plant a host
-// config.yaml does not carry or set/wipe a secret.
-func TestApplyProviderInstancesGate(t *testing.T) {
+// A row's host and api_key are the pane's to write: the host is free text
+// (no scheme forced, no URL shape required) and the key is write-only (the
+// wire carries only the mask - an empty cell or the mask keeps the stored
+// secret, a plain value overwrites it).
+func TestApplyProviderInstancesFreeFields(t *testing.T) {
 	row := func(name, host, key string) map[string]any {
 		return map[string]any{"name": name, "type": "openai", "host": host, "api_key": key}
 	}
@@ -651,12 +652,6 @@ func TestApplyProviderInstancesGate(t *testing.T) {
 		inst, _ := cfg.Provider.instance(name)
 		return inst.APIKey
 	}
-	door := func(err error, t *testing.T) {
-		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), "config.yaml is the only door") {
-			t.Fatalf("expected the config.yaml door refusal, got %v", err)
-		}
-	}
 	apply := func(t *testing.T, cfg *Config, rows ...map[string]any) error {
 		t.Helper()
 		list := make([]any, len(rows))
@@ -666,45 +661,64 @@ func TestApplyProviderInstancesGate(t *testing.T) {
 		return applySettingValues(cfg, map[string]any{"provider.instances": list})
 	}
 
+	// the host is verbatim: any scheme, any shape, or none at all
+	for _, host := range []string{
+		"http://evil:9999",
+		"10.1.2.3:9000/v1",
+		"not a url at all",
+		"tcp://weird/../path#frag",
+		":",
+	} {
+		cfg := stored()
+		if err := apply(t, cfg, primary, row("alpha", host, maskedSecret), row("beta", sharedHost, maskedSecret)); err != nil {
+			t.Fatalf("host %q refused: %v", host, err)
+		}
+		if inst, _ := cfg.Provider.instance("alpha"); inst.Host != host {
+			t.Fatalf("host %q did not land verbatim: %q", host, inst.Host)
+		}
+		if dkey(cfg, "alpha") != "sk-alpha" {
+			t.Fatalf("host edit wiped the masked secret: %q", dkey(cfg, "alpha"))
+		}
+	}
+	// a NEW row carries its own host, whatever it is
 	cfg := stored()
-	if err := apply(t, cfg, primary, row("alpha", "http://evil:9999", maskedSecret)); err == nil {
-		t.Fatal("host change accepted")
-	} else {
-		door(err, t)
+	if err := apply(t, cfg, primary, row("alpha", sharedHost, maskedSecret), row("beta", sharedHost, maskedSecret), row("plant", "localhost:11434", "")); err != nil {
+		t.Fatalf("new row with a free-text host refused: %v", err)
 	}
-	if inst, _ := cfg.Provider.instance("alpha"); inst.Host != sharedHost || inst.APIKey != "sk-alpha" {
-		t.Fatalf("failed apply mutated the stored row: %+v", inst)
+	if inst, _ := cfg.Provider.instance("plant"); inst.Host != "localhost:11434" {
+		t.Fatalf("the new row's host did not land: %q", inst.Host)
 	}
 
-	if err := apply(t, stored(), primary, row("plant", "http://169.254.1.1:8080", "")); err == nil {
-		t.Fatal("planted host accepted")
-	} else {
-		door(err, t)
+	// write-only: the mask keeps, an EMPTY cell keeps, a plain value overwrites
+	cfg = stored()
+	if err := apply(t, cfg, primary, row("alpha", sharedHost, ""), row("beta", sharedHost, maskedSecret)); err != nil {
+		t.Fatalf("empty key cell refused: %v", err)
+	}
+	if got := dkey(cfg, "alpha"); got != "sk-alpha" {
+		t.Fatalf("an empty cell wiped the stored secret: %q", got)
+	}
+	cfg = stored()
+	if err := apply(t, cfg, primary, row("alpha", sharedHost, "sk-fresh"), row("beta", sharedHost, maskedSecret)); err != nil {
+		t.Fatalf("plain key overwrite refused: %v", err)
+	}
+	if got := dkey(cfg, "alpha"); got != "sk-fresh" {
+		t.Fatalf("a plain key did not overwrite the secret: %q", got)
+	}
+	cfg = stored()
+	if err := apply(t, cfg, primary, row("alpha", sharedHost, "sk-fresh"), row("beta", sharedHost, "sk-beta-2")); err != nil {
+		t.Fatalf("two-row overwrite refused: %v", err)
+	}
+	if dkey(cfg, "alpha") != "sk-fresh" || dkey(cfg, "beta") != "sk-beta-2" {
+		t.Fatalf("row overwrites did not land: %q %q", dkey(cfg, "alpha"), dkey(cfg, "beta"))
 	}
 
-	if err := apply(t, stored(), primary, row("alpha", sharedHost, "sk-new")); err == nil {
-		t.Fatal("plain key change accepted")
-	} else {
-		door(err, t)
-	}
-	if err := apply(t, stored(), primary, row("alpha", sharedHost, "")); err == nil {
-		t.Fatal("key wipe accepted")
-	} else {
-		door(err, t)
-	}
-	// a secret on a NEW row: refused outright
-	if err := apply(t, stored(), primary, row("plant", sharedHost, "sk-fresh")); err == nil {
-		t.Fatal("new-row plain key accepted")
-	} else {
-		door(err, t)
-	}
-
+	// a rename (new name, same masked cell) inherits the ONE dropped row's key
 	cfg = stored()
 	if err := apply(t, cfg,
 		primary,                                 // keep the served provider
 		row("alpha", sharedHost, maskedSecret),  // keep
 		row("beta-r", sharedHost, maskedSecret), // rename, key inherits
-		row("gamma", "", ""),                    // keyless loopback row adds
+		row("gamma", "", ""),                    // keyless hostless row adds
 	); err != nil {
 		t.Fatalf("name-level edit refused: %v", err)
 	}
@@ -715,7 +729,7 @@ func TestApplyProviderInstancesGate(t *testing.T) {
 		t.Fatalf("masked round trip wiped the secret: %q", dkey(cfg, "alpha"))
 	}
 	if dkey(cfg, "beta-r") != "sk-beta" {
-		t.Fatalf("rename did not inherit the removed row's key: %q", dkey(cfg, "beta-r"))
+		t.Fatalf("rename did not inherit the dropped row's key: %q", dkey(cfg, "beta-r"))
 	}
 	if _, has := cfg.Provider.instance("beta"); has {
 		t.Fatal("old name beta should be gone after its rename")
@@ -723,12 +737,83 @@ func TestApplyProviderInstancesGate(t *testing.T) {
 	if _, has := cfg.Provider.instance("gamma"); !has {
 		t.Fatal("keyless hostless row was not added")
 	}
+
+	// a mask on a brand-new name with nothing dropped has no secret to keep
 	cfg = stored()
-	if err := apply(t, cfg, primary, row("alpha", sharedHost, "sk-alpha")); err != nil {
-		t.Fatalf("identical plain-key echo refused: %v", err)
+	if err := apply(t, cfg, primary, row("alpha", sharedHost, maskedSecret), row("beta", sharedHost, maskedSecret), row("plant", "", maskedSecret)); err == nil || !strings.Contains(err.Error(), "masked") {
+		t.Fatalf("expected the no-secret-to-inherit refusal, got %v", err)
 	}
-	if dkey(cfg, "alpha") != "sk-alpha" {
-		t.Fatalf("echo changed the secret: %q", dkey(cfg, "alpha"))
+	// ...and two dropped keyed rows make the source ambiguous
+	cfg = stored()
+	if err := apply(t, cfg, primary, row("alpha-r", sharedHost, maskedSecret), row("beta-r", sharedHost, maskedSecret), row("gamma-r", sharedHost, maskedSecret)); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("expected the ambiguous-inheritance refusal, got %v", err)
+	}
+	// a failed apply never mutates the stored rows
+	if inst, _ := cfg.Provider.instance("alpha"); inst.APIKey != "sk-alpha" || inst.Host != sharedHost {
+		t.Fatalf("failed apply mutated the stored row: %+v", inst)
+	}
+}
+
+// TestProviderKeyIsWriteOnly pins the two halves of the mask protocol together: the
+// schema never carries the plain key back (the pane can only render the set-state), and
+// an empty edit changes nothing (the server's keep path).
+func TestProviderKeyIsWriteOnly(t *testing.T) {
+	path := writeTestConfig(t, testConfigYAML+`
+  instances:
+    - name: default
+      type: openai
+      api_key: sk-stored
+`)
+	payload, err := settingsSchema(path)
+	if err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(raw), "sk-stored") {
+		t.Fatalf("the settings payload carries the plain key:\n%s", raw)
+	}
+	var knob *core.SettingsKnob
+	for _, g := range payload.Groups {
+		for i, k := range g.Knobs {
+			if k.Key == "provider.instances" {
+				knob = &g.Knobs[i]
+			}
+		}
+	}
+	if knob == nil {
+		t.Fatal("no provider.instances knob in schema")
+	}
+	rows, ok := knob.Value.([]map[string]any)
+	if !ok || len(rows) != 1 {
+		t.Fatalf("instances knob value: %v", knob.Value)
+	}
+	if rows[0]["api_key"] != maskedSecret {
+		t.Fatalf("a saved key must render as the mask, got %v", rows[0]["api_key"])
+	}
+
+	// an empty cell (what the pane submits when the operator touches nothing) keeps it
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	list := []any{map[string]any{"name": PrimaryProviderInstance, "type": "openai", "host": "", "api_key": ""}}
+	if err := applySettingValues(&cfg, map[string]any{"provider.instances": list}); err != nil {
+		t.Fatalf("empty-key save refused: %v", err)
+	}
+	inst, _ := cfg.Provider.instance(PrimaryProviderInstance)
+	if inst.APIKey != "sk-stored" {
+		t.Fatalf("an empty edit changed the stored key: %q", inst.APIKey)
+	}
+	// ...and a typed value replaces it
+	list = []any{map[string]any{"name": PrimaryProviderInstance, "type": "openai", "host": "", "api_key": "sk-fresh"}}
+	if err := applySettingValues(&cfg, map[string]any{"provider.instances": list}); err != nil {
+		t.Fatalf("plain-key save refused: %v", err)
+	}
+	if inst, _ = cfg.Provider.instance(PrimaryProviderInstance); inst.APIKey != "sk-fresh" {
+		t.Fatalf("a typed key did not overwrite the stored one: %q", inst.APIKey)
 	}
 }
 

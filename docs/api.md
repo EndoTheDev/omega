@@ -505,10 +505,12 @@ yaml keys exposed as `provider.vision_model` / `provider.title_model`,
 and the four per-subsystem model slots - compaction, summarizer,
 skills curator, approvals - are the same shape as
 `provider.*_model`);
-unknown keys are 400; `server.bind` and a stored
-`provider.instances` row's host / api_key are gated - config.yaml is
-their only door (instance rows stay renameable / removable in the
-pane; the endpoint and the secret are not settable over the API). The
+unknown keys are 400; `server.bind` and the agent scope's
+`provider.api_key` are gated - config.yaml is their only door. A
+`provider.instances` row's host is free text (no scheme forced, no URL
+shape required) and its api key is write-only: the mask (`****`) or an
+empty cell keeps the stored secret, a plain value overwrites it, and a
+row renamed to a new name inherits the one dropped row's key. The
 list itself REPLACES the config's rows on a save, and the row named
 `default` must be in it. Knob
 help lines note which apply on
@@ -553,8 +555,8 @@ schema, one validator and one writer:
   client can never ship a second default set. Every knob that HAS a
   default is written through the knob save path, and the
   config.yaml-only doors are KEPT - `server.bind`,
-  `provider.instances` (whose rows carry endpoints and secrets the API
-  cannot set) and `provider.model_name` (required, so it has no
+  `provider.instances` (a reset would delete its rows and the secrets
+  they carry) and `provider.model_name` (required, so it has no
   default). Answers the refreshed knob payload.
 
 A host with no settings seam answers **501** on all three, like

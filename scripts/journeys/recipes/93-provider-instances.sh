@@ -8,25 +8,20 @@
 # default. No model needed: both stranded sends die at instance
 # resolution, before any provider I/O.
 #
-# THE api_key DOOR (354ef12f; the Nov 8 nightly red was this recipe
-# exercising the refused shape as a green): config.yaml is the only
-# door for an instance api_key. Over the API a row may be added,
-# renamed, retyped or removed - but a plain-text key (on a new row or
-# a stored one) and a clear of a stored key are REFUSED with the door
-# error. The journey therefore:
-#   - adds its instance WITHOUT an api_key (empty is the one legal
-#     keyless shape on a new row - a real key only ever enters
-#     through config.yaml),
-#   - PINS the refusal on the wire: a plain-key PUT on a new row, a
-#     plain-key PUT on the stored row, a clear of a keyed lane row when
-#     the lane carries one (the nightly CI lane is zero-provider - that
-#     face stays pinned by cmd/omega settings_test.go
-#     TestApplyProviderInstancesGate), and
-#   - PINS the pane gate: the key cell is disabled on every row and
-#     names the door, so a typed key can never reach a save at all - the
-#     pane has no write path to refuse. A future door-removal or a
-#     re-opened pane turns this journey red instead of silently
-#     reopening the API.
+# THE FOUR-FIELD ROW (0.19.3): every row is name, type, host, api key.
+#   - the HOST is free text: no scheme forced, no validation wall - the
+#     operator decides what the row names, and the value lands verbatim.
+#   - the api KEY is write-only through the mask protocol: the wire
+#     carries "****" for a stored secret, a typed value overwrites it,
+#     an EMPTY cell keeps it (the server's keep path), and the pane
+#     renders only the mask - the plain key never reads back. The one
+#     refusal left is a mask on a brand-new name with no dropped keyed
+#     row to inherit from (a rename's source must be unambiguous).
+# The journey proves both faces: the wire protocol over PUT /settings,
+# and the pane's cells (live, no config.yaml door) typing a key and a
+# free-text host, saving, reloading, and reading the mask back. Every
+# mutation lands on the row this recipe ADDS and then removes - a real
+# lane's providers are never overwritten.
 #
 # Wire truth: GET /settings (the provider.instances knob value) is
 # the config truth, GET /sessions (the row's provider field) is the
@@ -62,9 +57,16 @@
 
 SIDTAG=$(date +%H%M%S)
 ITAG=$(date +%d%b%H%M%S | tr 'A-Z' 'a-z')
-PROV_NAME="jrn-inst-$ITAG"     # the instance the editor adds + removes
-GHOST_NAME="jrn-ghost-$ITAG"   # the never-configured name the strand pins
-PLAIN_KEY="jrn-key-$ITAG"      # the plain key every door pin tries to plant
+PROV_NAME="jrn-inst-$ITAG"       # the instance the editor adds + removes
+GHOST_NAME="jrn-ghost-$ITAG"     # the never-configured name the strand pins
+NEWROW_NAME="jrn-new-$ITAG"      # the masked-probe row the wire pins add + drop
+PLAIN_KEY="jrn-key-$ITAG"        # a plain key the pane/types write
+MASK="****"                      # the wire's secret marker
+# free-text hosts: no scheme, no port convention - the point is that
+# nothing normalizes or refuses them
+PROV_HOST="jrn-endpoint-$ITAG:9999"
+HOST_PIN="jrn-pin-$ITAG/no-scheme/v1"
+HOST_UI="jrn-ui-$ITAG:11434/v2"
 
 # state this recipe owns on the lane: the original provider.instances
 # list (restored by the trap) and the seed session (deleted by the trap).
@@ -80,8 +82,7 @@ trap cleanup EXIT
 # restore_providers: PUT the original provider.instances list back.
 # Empty snapshot = the lane carried none: an empty list replaces the
 # map with nothing (the same wire the pane's save fires). Keyed lane
-# rows ride masked in the snapshot - the masked round trip keeps
-# their secrets (the door allows it).
+# rows ride masked in the snapshot - the mask keeps their secrets.
 restore_providers() {
   [ -f "$INST_BEFORE_FILE" ] || return 0
   curl -s -X PUT "${JOURNEY_BASE_URL}/settings" \
@@ -115,7 +116,7 @@ print(json.dumps(out))
 '
 }
 
-# inst_count: rows on the wire for the given name
+# inst_has: the wire carries a row for the given name
 inst_has() {
   read_instances | python3 -c '
 import sys, json
@@ -128,27 +129,23 @@ print("has" if sys.argv[1] in names else "no")
 ' "$1"
 }
 
-# keyed_row: the name of the first wire row carrying a MASKED key (""
-# when the lane has none - the nightly CI lane is zero-provider).
-keyed_row() {
+# wire_row_field <name> <field>: one field of the named wire row
+wire_row_field() {
   read_instances | python3 -c '
 import sys, json
 try:
     sys.stdout.reconfigure(newline="\n")
 except Exception:
     pass
-name = ""
 for r in json.load(sys.stdin):
-    if r.get("api_key") == "****":
-        name = r.get("name", "")
+    if r.get("name") == sys.argv[1]:
+        print(r.get(sys.argv[2], "") or "")
         break
-print(name)
-'
+' "$1" "$2"
 }
 
 # pin_new_list <name> <key>: the wire list + one NEW row carrying a
-# plain key - the exact shape this journey used to save as green
-# before the door landed (the Nov 8 nightly red).
+# plain key - the shape the pane writes for a fresh row with a key.
 pin_new_list() {
   read_instances | python3 -c '
 import sys, json
@@ -163,8 +160,7 @@ print(json.dumps(rows))
 }
 
 # pin_key_list <name> <key>: the wire list with the named row's
-# api_key replaced - a plain plant on a stored row, or "" = a clear
-# attempt on a stored key.
+# api_key replaced - a plain write, or "" = the empty cell.
 pin_key_list() {
   read_instances | python3 -c '
 import sys, json
@@ -184,25 +180,68 @@ print(json.dumps(rows))
 ' "$1" "$2"
 }
 
+# pin_host_list <name> <host>: the wire list with the named row's host
+# replaced - any text is a legal host now.
+pin_host_list() {
+  read_instances | python3 -c '
+import sys, json
+try:
+    sys.stdout.reconfigure(newline="\n")
+except Exception:
+    pass
+rows = json.load(sys.stdin)
+hit = False
+for r in rows:
+    if r.get("name") == sys.argv[1]:
+        r["host"] = sys.argv[2]
+        hit = True
+if not hit:
+    sys.exit(1)
+print(json.dumps(rows))
+' "$1" "$2"
+}
+
+# pin_mask_list <name>: the wire list + a brand-new row carrying the
+# mask - nothing is dropped, so the mask has no secret to inherit.
+pin_mask_list() {
+  read_instances | python3 -c '
+import sys, json
+try:
+    sys.stdout.reconfigure(newline="\n")
+except Exception:
+    pass
+rows = json.load(sys.stdin)
+rows.append({"name": sys.argv[1], "type": "openai", "host": "", "api_key": "****"})
+print(json.dumps(rows))
+' "$1"
+}
+
 # put_instances <json>: PUT the list over the settings API; prints the
 # HTTP status, the body lands in $PIN_BODY (a refused apply answers
 # 400 + the raw error text).
 put_instances() {
-  curl -s -o "$PIN_BODY" -w '%{http_code}' -X PUT "$JOURNEY_BASE_URL/settings" \
+  curl -s -o "$PIN_BODY" -w '%{http_code}' -X PUT "${JOURNEY_BASE_URL}/settings" \
     -H 'Content-Type: application/json' \
     -d "{\"values\": {\"provider.instances\": $1}}"
 }
 
-# door_refused <label> <json>: the PUT must answer 400 naming the
-# config.yaml door. A 200 here means the door came off its hinge -
-# the hardening silently reopened the API (the pin this journey
-# exists for).
+# put_ok <label> <json>: the PUT must answer 200 - the field is the
+# pane's to write now.
+put_ok() {
+  code=$(put_instances "$2")
+  if [ "$code" != "200" ]; then
+    die "$1: expected 200, got $code: $(cat "$PIN_BODY")"
+  fi
+  step "ok: $1 accepted"
+}
+
+# door_refused <label> <json>: the one refusal left - a mask with no
+# stored secret behind it (a fresh name, nothing dropped).
 door_refused() {
   assert_eq "$(put_instances "$2")" "400" "$1: the settings PUT refuses (400)"
   case "$(cat "$PIN_BODY")" in
-    *"config.yaml is the only door"*)
-      step "ok: $1 answers the config.yaml door error" ;;
-    *) die "$1 does not name the door: $(cat "$PIN_BODY")" ;;
+    *"masked"*) step "ok: $1 answers the no-secret-to-inherit refusal" ;;
+    *) die "$1 does not name the mask refusal: $(cat "$PIN_BODY")" ;;
   esac
 }
 
@@ -234,35 +273,40 @@ row_present_js() {
   printf '%s' '(()=>{return [...document.querySelectorAll(".providers-editor .provider-row")].some(x=>x.getAttribute("data-instance")==="'$1'")})()'
 }
 
-# row_key_js <name>: the named row's api-key input value ("" when the
-# row or its input is missing).
-row_key_js() {
-  printf '%s' '(()=>{const r=[...document.querySelectorAll(".providers-editor .provider-row")].find(x=>x.getAttribute("data-instance")==="'$1'");return r?(r.querySelector("input[type=password]")||{}).value||"":"";})()'
+# row_named_input_js <name> <selector>: the named row's input value
+# ("" when the row or its input is missing).
+row_named_input_js() {
+  printf '%s' '(()=>{const r=[...document.querySelectorAll(".providers-editor .provider-row")].find(x=>x.getAttribute("data-instance")==="'$1'");if(!r) return "";const i=r.querySelector("'$2'");return i?i.value:"";})()'
 }
 
-# fill_row_key <name> <text>: dispatch an input event into the NAMED
-# row's api-key cell. The cell is gated (disabled, no handler), so this
-# is the INERT probe of section 1c: the DOM node takes the value, the
-# draft does not move.
-fill_row_key() {
-  jsq '(()=>{const r=[...document.querySelectorAll(".providers-editor .provider-row")].find(x=>x.getAttribute("data-instance")==="'$1'");if(!r) return false;const i=r.querySelector("input[type=password]");if(!i) return false;i.value="'$2'";i.dispatchEvent(new Event("input",{bubbles:true}));return true;})()' >/dev/null 2>&1
+# fill_named <name> <selector> <text>: dispatch an input event into the
+# NAMED row's cell (the pane's own @input handler takes it).
+fill_named() {
+  jsq '(()=>{const r=[...document.querySelectorAll(".providers-editor .provider-row")].find(x=>x.getAttribute("data-instance")==="'$1'");if(!r) return false;const i=r.querySelector("'$2'");if(!i) return false;i.value="'$3'";i.dispatchEvent(new Event("input",{bubbles:true}));return true;})()' >/dev/null 2>&1
 }
 
-# row_key_disabled_js <name>: the named row's api-key cell is disabled
-# (config.yaml is the only door - the pane holds only the mask).
-row_key_disabled_js() {
-  printf '%s' '(()=>{const r=[...document.querySelectorAll(".providers-editor .provider-row")].find(x=>x.getAttribute("data-instance")==="'$1'");if(!r) return false;const i=r.querySelector("input[type=password]");return !!i && i.disabled;})()'
+# row_cell_live_js <name> <selector>: the named row's cell is ENABLED
+# (the pane's four fields are all live - no config.yaml door).
+row_cell_live_js() {
+  printf '%s' '(()=>{const r=[...document.querySelectorAll(".providers-editor .provider-row")].find(x=>x.getAttribute("data-instance")==="'$1'");if(!r) return false;const i=r.querySelector("'$2'");return !!i && !i.disabled && !i.readOnly;})()'
 }
 
-# row_key_door_js <name>: the named row's key label carries the door
-# marker (the field says config.yaml owns it, before any save click).
-row_key_door_js() {
-  printf '%s' '(()=>{const r=[...document.querySelectorAll(".providers-editor .provider-row")].find(x=>x.getAttribute("data-instance")==="'$1'");if(!r) return false;const d=r.querySelector(".provider-door");return !!d && (d.textContent||"").trim()==="config.yaml-only";})()'
+# save_pane: click the save row's save button and wait for the diff to
+# land (the row unmounts); a save ERROR keeps it - report the message.
+save_pane() {
+  if ! wait_js '!!document.querySelector(".settings-save-row")' 8; then
+    die "save row never appeared after the edit (nothing marked dirty)"
+  fi
+  jsq '(()=>{const b=document.querySelector(".settings-save-row .settings-save");if(!b) return 0;b.click();return 1})()' >/dev/null 2>&1
+  if ! poll_js '!document.querySelector(".settings-save-row")' 20; then
+    err=$(jsq '(document.querySelector(".settings-error")||{}).textContent||""' 2>&1 | tail -1 | deq)
+    die "the save never cleared the save row (error: $err)"
+  fi
 }
 
 # remove_row <name>: click the named row's remove control.
 remove_row() {
-  jsq '(()=>{const r=[...document.querySelectorAll(".providers-editor .provider-row")].find(x=>x.getAttribute("data-instance")==="'$1'");if(!r) return false;const b=r.querySelector(".provider-remove");if(!b) return false;b.click();return true;})()' >/dev/null 2>&1
+  jsq '(()=>{const r=[...document.querySelectorAll(".providers-editor .provider-row")].find(x=>x.getAttribute("data-instance")==="'$1'");if(!r) return false;const b=r.querySelector(".provider-remove");if(!b) return false;b.click();return true})()' >/dev/null 2>&1
 }
 
 open_settings() {
@@ -306,7 +350,7 @@ print(len(json.load(sys.stdin)))
 ')
 assert_eq "$have_rows" "$wire_rows" "editor row count matches the wire provider.instances"
 
-# --- 1. add a row, save, reload: the instance persists ---------------
+# --- 1. add a row, save, reload: the four fields persist -------------
 jsq '(()=>{const b=document.querySelector(".providers-editor .provider-add"); if(!b) return false; b.click(); return true})()' >/dev/null 2>&1
 if ! wait_js '(()=>{const rows=[...document.querySelectorAll(".providers-editor .provider-row")]; return rows.length > '"$wire_rows"' && rows[rows.length-1].querySelector(".provider-remove") !== null;})()' 10 \
   ; then
@@ -315,113 +359,106 @@ fi
 step "ok: add instance appended a row"
 
 # fill the NEW row (last): name is the instance id (the id law:
-# lowercase alnum/-/_, no 'default'); type stays the row default
-# (openai) and there is no model column (t_1914a8c9 - an instance is
-# a named endpoint). NO api_key: the door (354ef12f) refuses a plain
-# key on a new row - empty is the one legal keyless shape over the
-# API, a real key only ever enters through config.yaml.
+# lowercase alnum/-/_, no 'default'), type stays the row default
+# (openai), and the two credential cells are the OPERATOR's: a host
+# with no scheme at all, and a plain key the pane must never read back.
 fill_row "instance $((wire_rows + 1)) name" "$PROV_NAME"
-
-if ! wait_js '!!document.querySelector(".settings-save-row")' 8; then
-  die "save row never appeared after naming the new instance (nothing marked dirty)"
-fi
-jsq '(()=>{const b=document.querySelector(".settings-save-row .settings-save");if(!b) return 0;b.click();return 1})()' >/dev/null 2>&1
-# the save row unmounts when the diff lands (the refresh payload clears
-# dirty); a save ERROR keeps it - poll both ways and fail on the error
-if ! poll_js '!document.querySelector(".settings-save-row")' 20; then
-  err=$(jsq '(document.querySelector(".settings-error")||{}).textContent||""' 2>&1 | tail -1 | deq)
-  die "instance save never cleared the save row (error: $err)"
-fi
-step "ok: new instance $PROV_NAME saved (keyless - the door's one legal add shape)"
+fill_row "instance $((wire_rows + 1)) host" "$PROV_HOST"
+fill_row "instance $((wire_rows + 1)) api key" "$PLAIN_KEY"
+save_pane
+step "ok: new instance $PROV_NAME saved with its host and key"
 
 assert_eq "$(inst_has "$PROV_NAME")" "has" "saved instance is on the wire (provider.instances)"
+assert_eq "$(wire_row_field "$PROV_NAME" host)" "$PROV_HOST" \
+  "the free-text host landed VERBATIM (no scheme forced, no normalization)"
+assert_eq "$(wire_row_field "$PROV_NAME" api_key)" "$MASK" \
+  "the wire carries only the mask for the saved key"
 
 # pane reload: the editor re-renders the saved row (config round trip)
 open_settings
-# pane reload + poll: the editor re-renders the saved row (config round
-# trip); an immediate query would race the reload's fetch (the 60 law)
 if ! poll_js "$(row_present_js "$PROV_NAME")" 10; then
   die "the added instance never re-rendered after a pane reload (did not persist)"
 fi
 step "ok: the added instance re-renders after a pane reload (persists)"
-# the stored row carries NO key: the key input must render EMPTY
-# (maskSecret keeps an empty key empty - a mask would imply a key
-# exists), so the plain never touches the pane
-keyval=$(jsq "$(row_key_js "$PROV_NAME")" 2>&1 | tail -1 | deq)
-assert_eq "$keyval" "" "the keyless instance renders an empty key input (no mask without a stored key)"
+assert_eq "$(jsq "$(row_named_input_js "$PROV_NAME" "input[aria-label$=host]")" 2>&1 | tail -1 | deq)" "$PROV_HOST" \
+  "the host cell reads the stored host back as written"
+assert_eq "$(jsq "$(row_named_input_js "$PROV_NAME" "input[type=password]")" 2>&1 | tail -1 | deq)" "$MASK" \
+  "the key cell renders ONLY the mask - the stored key never comes back"
 
-# --- 1b. the door pins: an instance api_key never crosses the API -----
-# (354ef12f: config.yaml is the only door. Each pin PUTs the wire list
-# with one door-refused mutation; a green 200 here means the door came
-# off its hinge and the journey reds - that is the point.)
+# --- 1b. the mask protocol on the wire -------------------------------
+# A stored key is write-only: "" and the mask both KEEP it, a plain
+# value OVERWRITES it, and nothing is refused but a mask with no
+# stored secret behind it. Every pin runs on the recipe's OWN row.
 WIRE_AT_PINS=$(read_instances)
 
-door_refused "a plain api_key on a NEW row" \
-  "$(pin_new_list "jrn-plant-$ITAG" "$PLAIN_KEY")"
-door_refused "a plain api_key on the stored row $PROV_NAME" \
-  "$(pin_key_list "$PROV_NAME" "$PLAIN_KEY")"
+put_ok "a plain key on a NEW row" "$(pin_new_list "$NEWROW_NAME" "$PLAIN_KEY")"
+assert_eq "$(wire_row_field "$NEWROW_NAME" api_key)" "$MASK" \
+  "a new row's plain key lands as the mask on the wire"
+put_ok "dropping the probe row" "$WIRE_AT_PINS"
 
-KEYED=$(keyed_row)
-if [ -n "$KEYED" ]; then
-  door_refused "clearing the stored key on $KEYED" "$(pin_key_list "$KEYED" "")"
-else
-  step "SKIP: the lane carries no keyed instance - the clear face stays pinned by cmd/omega settings_test.go (TestApplyProviderInstancesGate)"
-fi
+put_ok "an EMPTY key cell on the stored row" "$(pin_key_list "$PROV_NAME" "")"
+assert_eq "$(wire_row_field "$PROV_NAME" api_key)" "$MASK" \
+  "an empty cell KEEPS the stored secret (the wire still masks)"
+put_ok "a masked key on the stored row" "$(pin_key_list "$PROV_NAME" "$MASK")"
+assert_eq "$(wire_row_field "$PROV_NAME" api_key)" "$MASK" \
+  "the mask keeps the stored secret"
+put_ok "a typed key on the stored row" "$(pin_key_list "$PROV_NAME" "$PLAIN_KEY-2")"
+assert_eq "$(wire_row_field "$PROV_NAME" api_key)" "$MASK" \
+  "a typed key overwrites the secret and still renders masked"
 
-# every refused PUT mutated nothing: the wire is byte-identical
-assert_eq "$(read_instances)" "$WIRE_AT_PINS" "the refused door PUTs changed nothing (wire unchanged)"
+put_ok "a free-text host on the stored row" "$(pin_host_list "$PROV_NAME" "$HOST_PIN")"
+assert_eq "$(wire_row_field "$PROV_NAME" host)" "$HOST_PIN" \
+  "any host text lands verbatim - no validation wall"
+put_ok "restoring the wire snapshot" "$WIRE_AT_PINS"
+assert_eq "$(read_instances)" "$WIRE_AT_PINS" "the pin round trip restored the wire"
 
-# --- 1c. the pane's key cell is gated: no edit reaches a save --------
-# The api key is config.yaml's on EVERY row (the masked round trip is the
-# only legal value the pane submits), so the pane cannot produce the door
-# error at all: the cell is DISABLED, its label names the door, and an
-# input dispatched into it moves no draft - nothing turns dirty, so no
-# save can ever carry a refused key. The wire half above pins the refusal
-# itself; this half pins that the pane cannot even attempt the write.
+door_refused "a masked key on a brand-new name (nothing dropped)" "$(pin_mask_list "$NEWROW_NAME")"
+assert_eq "$(read_instances)" "$WIRE_AT_PINS" "the refused PUT changed nothing (wire unchanged)"
+step "ok: the mask protocol holds on the wire"
+
+# --- 1c. the pane's cells are LIVE: a typed key + host reach the wire -
+# The four fields are the operator's: no cell is disabled, no cell
+# names a config.yaml door, typing marks the pane dirty, and the save
+# carries the key (which comes back masked, never plain) and the host.
 if ! poll_js "$(row_present_js "$PROV_NAME")" 8; then
-  die "the saved instance row never rendered (pane gate pin)"
+  die "the saved instance row never rendered (pane write pin)"
 fi
-assert_eq "$(jsq "$(row_key_disabled_js "$PROV_NAME")" 2>&1 | tail -1 | deq)" "true" \
-  "the stored row's api key cell is disabled (config.yaml is the only door)"
-assert_eq "$(jsq "$(row_key_door_js "$PROV_NAME")" 2>&1 | tail -1 | deq)" "true" \
-  "the key cell names the door at the field"
+assert_eq "$(jsq "$(row_cell_live_js "$PROV_NAME" "input[type=password]")" 2>&1 | tail -1 | deq)" "true" \
+  "the api key cell is LIVE (a typed value overwrites)"
+assert_eq "$(jsq "$(row_cell_live_js "$PROV_NAME" "input[aria-label$=host]")" 2>&1 | tail -1 | deq)" "true" \
+  "the host cell is LIVE (free text)"
+assert_eq "$(jsq '!!document.querySelector(".providers-editor .provider-door")' 2>&1 | tail -1 | deq)" "false" \
+  "no cell names a config.yaml door"
 assert_eq "$(jsq '!!document.querySelector(".settings-save-row")' 2>&1 | tail -1 | deq)" "false" \
-  "the pane starts the gate pin clean (no dirty save row)"
+  "the pane starts the write pin clean (no dirty save row)"
 
-fill_row_key "$PROV_NAME" "$PLAIN_KEY"
-i=0
-while [ "$i" -lt 8 ]; do
-  jsq '!!document.querySelector(".settings-save-row")' >/dev/null 2>&1
-  sleep 0.25
-  i=$((i + 1))
-done
-assert_eq "$(jsq '!!document.querySelector(".settings-save-row")' 2>&1 | tail -1 | deq)" "false" \
-  "a value typed into the gated key cell never marks the pane dirty (the cell carries no write path)"
-step "ok: the pane offers no api_key write path (no save can be attempted)"
+fill_named "$PROV_NAME" "input[type=password]" "$PLAIN_KEY-3"
+fill_named "$PROV_NAME" "input[aria-label$=host]" "$HOST_UI"
+save_pane
+step "ok: a key and a host typed into the pane saved"
 
-# reload: the refused shape left no residue - the row persists, its key
-# input is empty again (maskSecret keeps an empty key empty, so the plain
-# never touches the wire)
+assert_eq "$(wire_row_field "$PROV_NAME" api_key)" "$MASK" \
+  "the pane's typed key reached the wire as the mask"
+assert_eq "$(wire_row_field "$PROV_NAME" host)" "$HOST_UI" \
+  "the pane's typed host reached the wire verbatim"
+
+# reload: the key input renders the MASK (never the plain key), the
+# host renders what was typed
 open_settings
 if ! poll_js "$(row_present_js "$PROV_NAME")" 10; then
-  die "the instance row never re-rendered after the gate pin (did it persist?)"
+  die "the instance row never re-rendered after the pane write"
 fi
-residue=$(jsq "$(row_key_js "$PROV_NAME")" 2>&1 | tail -1 | deq)
-assert_eq "$residue" "" "the gated cell left no residue (key input empty after reload)"
+assert_eq "$(jsq "$(row_named_input_js "$PROV_NAME" "input[type=password]")" 2>&1 | tail -1 | deq)" "$MASK" \
+  "the saved key renders masked after a reload (write-only holds)"
+assert_eq "$(jsq "$(row_named_input_js "$PROV_NAME" "input[aria-label$=host]")" 2>&1 | tail -1 | deq)" "$HOST_UI" \
+  "the saved host renders as typed"
 
 # --- 2. remove the row, save: the instance leaves --------------------
 remove_row "$PROV_NAME"
 if ! wait_js "!($(row_present_js "$PROV_NAME"))" 8; then
   die "remove never dropped the row"
 fi
-if ! wait_js '!!document.querySelector(".settings-save-row")' 8; then
-  die "save row never appeared after removing the instance"
-fi
-jsq '(()=>{const b=document.querySelector(".settings-save-row .settings-save");if(!b) return 0;b.click();return 1})()' >/dev/null 2>&1
-if ! poll_js '!document.querySelector(".settings-save-row")' 20; then
-  err=$(jsq '(document.querySelector(".settings-error")||{}).textContent||""' 2>&1 | tail -1 | deq)
-  die "remove save never cleared the save row (error: $err)"
-fi
+save_pane
 step "ok: instance $PROV_NAME removed + saved"
 
 assert_eq "$(inst_has "$PROV_NAME")" "no" "removed instance is off the wire (provider.instances)"

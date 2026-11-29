@@ -1,19 +1,24 @@
 <template>
   <!--
-    Named provider instances. The list REPLACES the server's list on save, and a masked
-    api key ("****") round-trips as "keep the existing secret". The row named "default"
-    is the primary and never leaves the list; a removed instance strands its sessions -
-    their next send fails loudly, never a silent fallback.
+    Named provider instances. The list REPLACES the server's list on save. Four fields
+    per row: name, type, host, api key. The host is free text - the operator decides what
+    endpoint a row names, in whatever shape they use. The key is write-only: the stored
+    secret never comes back, the cell renders the wire's mask, a typed value overwrites
+    it, and an empty cell keeps it. The row named "default" is the primary and never
+    leaves the list; a removed instance strands its sessions - their next send fails
+    loudly, never a silent fallback.
   -->
   <div class="providers-editor">
     <p class="provider-hint">
-      every provider is a named instance: a name, its type, a base url
-      and an api key - the model pickers (chat picker and the slot
-      knobs below) group that endpoint's models under its name. the row
-      named "default" is the provider the agent serves: it cannot be
-      renamed or removed here (edit config.yaml), its type is yours to
-      change. base urls and api keys are config.yaml's to set - this
-      pane saves names and types
+      every provider is a named instance: a name, its type, a host and an
+      api key - the model pickers (chat picker and the slot knobs below)
+      group that endpoint's models under its name. the host is free text:
+      whatever you type is the endpoint omega calls. the api key is
+      write-only - a saved key renders masked, typing a new one replaces
+      it, an empty cell keeps it.
+      the row named "default" is the provider the agent serves: it may not
+      be renamed or removed here (edit config.yaml), its type is yours to
+      change
     </p>
     <div
       v-for="(inst, i) in rows"
@@ -44,41 +49,35 @@
             drop="down"
             @update:model-value="setRow(i, 'type', $event)" />
         </label>
-        <!-- the base url cell is read-only on EVERY row: applyProviderInstances accepts a
-             submitted host only when it echoes the stored host of a row the list already
-             names, so a live edit here could only fail the save -->
+        <!-- free text, no validation wall and no scheme forcing: the operator decides
+             what the endpoint is, omega calls whatever the row names -->
         <label class="provider-cell provider-host">
-          <span
-            >base url<em class="provider-door">config.yaml-only</em></span
-          >
+          <span>host</span>
           <input
             class="setting-input"
             type="text"
             autocomplete="off"
             spellcheck="false"
-            disabled
-            placeholder="config.yaml-only"
+            placeholder="host or url"
             :value="inst.host"
-            :aria-label="`instance ${i + 1} base url`" />
+            :aria-label="`instance ${i + 1} host`"
+            @input="setRow(i, 'host', ($event.target as HTMLInputElement).value)" />
         </label>
-        <!-- the api key cell is config.yaml's on EVERY row: the pane only ever
-             holds the mask, so a live edit could only answer the door - a plain
-             key that is not an echo is refused, a clear of a stored secret is
-             refused, and a mask over an empty secret is refused. The bound value
-             still SUBMITS: the mask is the server's keep path, and an API-added
-             row's "" is its legal echo. -->
+        <!-- WRITE-ONLY: the wire carries only the mask, focus selects it so the first
+             keystroke replaces the secret instead of appending to the dots, and an empty
+             cell submits "" - the server's keep path -->
         <label class="provider-cell">
-          <span
-            >api key<em class="provider-door">config.yaml-only</em></span
-          >
+          <span>api key</span>
           <input
             class="setting-input"
             type="password"
-            autocomplete="off"
-            disabled
-            placeholder="config.yaml-only"
+            autocomplete="new-password"
+            spellcheck="false"
+            placeholder="type a key"
             :value="inst.api_key"
-            :aria-label="`instance ${i + 1} api key`" />
+            :aria-label="`instance ${i + 1} api key`"
+            @focus="selectMasked"
+            @input="setRow(i, 'api_key', ($event.target as HTMLInputElement).value)" />
         </label>
         <button
           class="provider-remove"
@@ -97,9 +96,8 @@
       add instance
     </button>
     <p class="provider-add-note">
-      a new instance saves with its name and type - its base url and api
-      key are set in config.yaml, and the row shows them here once the
-      file carries them
+      a new instance saves with whatever its row carries - name, type, host
+      and key ride together
     </p>
   </div>
 </template>
@@ -132,10 +130,16 @@
   const PRIMARY = "default";
   const isPrimary = (row: ProviderInstanceRow): boolean => row.name === PRIMARY;
 
-  // Both credential cells are STATIC gates (the template binds them disabled on
-  // every row): applyProviderInstances refuses any host that does not echo the
-  // stored one and any api key that is not the mask, so the pane offers no write
-  // path for either - only the name and type columns edit.
+  // The wire's secret marker (cmd/omega's maskedSecret): the server never sends the
+  // plain key, so a stored row's api_key IS this string and the cell renders it as dots.
+  const MASKED_KEY = "****";
+
+  // Focus selects the mask, so the first keystroke replaces the stored secret instead of
+  // appending to the dots. A typed value is left alone.
+  function selectMasked(event: Event) {
+    const el = event.target as HTMLInputElement;
+    if (el.value === MASKED_KEY) el.select();
+  }
 
   function setRow(i: number, key: keyof ProviderInstanceRow, value: string) {
     if (key === "name" && isPrimary(rows.value[i]!)) return;
@@ -198,20 +202,6 @@
   .provider-cell :deep(.setting-input),
   .provider-cell :deep(.setting-select) {
     max-width: 100%;
-  }
-
-  .provider-door {
-    margin-left: 0.35em;
-    font-style: normal;
-    font-size: 0.92em;
-    letter-spacing: 0.01em;
-    color: var(--text-dim);
-    opacity: 1;
-  }
-
-  .provider-cell input:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
   }
 
   .provider-add-note {

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -857,11 +856,8 @@ func (c Config) Validate() error {
 		if strings.ToLower(inst.Type) != "" && providerTypes[strings.ToLower(inst.Type)] == "" {
 			return fmt.Errorf("config: provider %s.type %q is not recognized (want ollama, openai, anthropic, or mock)", inst.Name, inst.Type)
 		}
-		if inst.Host != "" {
-			if _, err := url.Parse(inst.Host); err != nil {
-				return fmt.Errorf("config: provider %s.host is not a valid URL: %w", inst.Name, err)
-			}
-		}
+		// the host is free text: no scheme forced, no URL shape required - the operator
+		// decides the endpoint, and a host nothing answers fails at the request, loudly.
 	}
 	if !seenInstances[PrimaryProviderInstance] {
 		return fmt.Errorf("config: provider.instances must carry the row named %q - it is the provider the agent serves", PrimaryProviderInstance)

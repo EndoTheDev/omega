@@ -182,7 +182,7 @@ func settingGroups(cfg *Config) []core.SettingsGroup {
 					// The default is the same single row rendered through the same function, so the
 					// shapes (and the modified-dot comparison) cannot drift.
 					Default: providerInstancesKnob(&def), Live: true,
-					Help: "every provider is a named instance: the name is the instance id the model pickers and slots speak (instance:model), so two accounts of one type are two rows; the row named \"default\" is the provider the agent serves. Rows can be added, renamed, retyped and removed here; a row's base url and api key are config.yaml-only, and changes apply live"},
+					Help: "every provider is a named instance: the name is the instance id the model pickers and slots speak (instance:model), so two accounts of one type are two rows; the row named \"default\" is the provider the agent serves. Rows carry a name, a type, a host and an api key, all editable here: the host is free text the operator owns (no scheme forced), and the api key is write-only - a saved key shows as a mask, typing a new one replaces it, an empty cell keeps it. Changes apply live"},
 				{Key: "provider.model_name", Label: "model name", Type: "model",
 					Value: cfg.Provider.ModelName,
 					Help:  "default model the agent serves; the webui model picker overrides per chat; applies on restart"},
@@ -771,20 +771,21 @@ func trim(s string) string { return strings.TrimSpace(s) }
 
 // applyProviderInstances applies the instances knob. The PRIMARY is the row named
 // "default": the list must carry it (a list without it would leave the agent with no
-// provider to serve), and it can be retyped like any row but not renamed away. A masked
-// api_key keeps the entry's EXISTING secret ("****" means unchanged, not blank - the
-// plain text never rides the wire, so the round trip must not wipe it). Unknown types,
-// illegal names and duplicate ids fail through apply + cfg.Validate in saveSettings -
-// the schema is the contract and a typo must be loud, never silently dropped.
+// provider to serve), and it can be retyped like any row but not renamed away. The host
+// is the operator's free text - no scheme forced, no validation wall: whatever the row
+// names is the endpoint omega calls, and a bad one fails at the request, loudly. The
+// api_key is write-only: the mask or an empty cell keeps the entry's EXISTING secret, a
+// plain value OVERWRITES it, and a row whose name is new either carries its own key or
+// inherits the one instance this save drops (a rename). Unknown types, illegal names and
+// duplicate ids fail through apply + cfg.Validate in saveSettings - the schema is the
+// contract and a typo must be loud, never silently dropped.
 func applyProviderInstances(cfg *Config, key string, raw any) error {
 	list, ok := raw.([]any)
 	if !ok {
 		return fmt.Errorf("%s: expected a list of instance objects, got %T", key, raw)
 	}
-	instancesDoor := func(name, field string) error {
-		return fmt.Errorf("%s: %s.%s: config.yaml is the only door for instance %s - not settable over the API", key, name, field, field)
-	}
-	// the submitted names, pre-computed in full.
+	// the submitted names, pre-computed in full: a name missing from this set is a row the
+	// save drops, and a masked key on a new name may only inherit from one of those.
 	sent := make(map[string]bool, len(list))
 	for _, item := range list {
 		if obj, ok := item.(map[string]any); ok {
@@ -819,62 +820,48 @@ func applyProviderInstances(cfg *Config, key string, raw any) error {
 			return fmt.Errorf("%s: %s.type: %w", key, name, err)
 		}
 		inst.Type = strings.ToLower(inst.Type)
+		// verbatim: the operator decides the shape of an endpoint, so no scheme is forced
+		// and none is stripped here.
 		if inst.Host, err = asTrimmedString(obj["host"]); err != nil {
 			return fmt.Errorf("%s: %s.host: %w", key, name, err)
 		}
 		if inst.APIKey, err = asTrimmedString(obj["api_key"]); err != nil {
 			return fmt.Errorf("%s: %s.api_key: %w", key, name, err)
 		}
-		// host gate: a stored row keeps its endpoint; a new row is either hostless (the
-		// provider default, loopback) or carries a host config.yaml already serves - that is
-		// a rename of a stored row, never a planted endpoint reaching a fresh network target.
 		existing, has := cfg.Provider.instance(name)
-		if has {
-			if inst.Host != existing.Host {
-				return instancesDoor(name, "host")
-			}
-		} else if inst.Host != "" {
-			if !storedHostIn(cfg, inst.Host) {
-				return instancesDoor(name, "host")
-			}
-		}
 		switch {
-		case inst.APIKey == maskedSecret:
-			// "****" = keep the EXISTING secret. On a known name that is the row's own key; on a
-			// rename it inherits the submitted host's stored key - exactly one source, else the
-			// secret is config.yaml's to name.
+		case inst.APIKey == "":
+			// an empty cell KEEPS the stored secret: the pane never renders the key, so an
+			// untouched row round-trips it as "" and must never wipe it.
 			if has {
-				if existing.APIKey == "" {
-					return fmt.Errorf("%s: %s.api_key is masked but the stored instance has no key - set a real key in config.yaml", key, name)
-				}
+				inst.APIKey = existing.APIKey
+			}
+		case inst.APIKey == maskedSecret:
+			if has {
 				inst.APIKey = existing.APIKey
 			} else {
-				inherited, distinct := renamedOffKey(cfg, sent, inst.Host)
+				// a mask on a name the config does not carry: the row was RENAMED, so the key
+				// rides over from the one instance this save drops - exactly one source, else
+				// the secret has no legal origin and the operator types it.
+				inherited, distinct := removedKey(cfg, sent)
 				switch {
 				case distinct == 0:
-					return fmt.Errorf("%s: %s.api_key is masked - no removed instance keeps a secret at that host; set a real key in config.yaml", key, name)
+					return fmt.Errorf("%s: %s.api_key is masked and no dropped instance carries a secret to inherit - type the key", key, name)
 				case distinct > 1:
-					return fmt.Errorf("%s: %s.api_key is masked and %d removed instances keep secrets at that host - the source is ambiguous; edit config.yaml", key, name, distinct)
+					return fmt.Errorf("%s: %s.api_key is masked and %d dropped instances carry secrets - the source is ambiguous; type the key", key, name, distinct)
 				default:
 					inst.APIKey = inherited
 				}
 			}
-		case inst.APIKey == "":
-			if has && existing.APIKey != "" {
-				return instancesDoor(name, "api_key")
-			}
 		default:
-			// a plain key: an identical echo of the stored secret is a no-op.
-			if !(has && existing.APIKey == inst.APIKey) {
-				return instancesDoor(name, "api_key")
-			}
+			// a plain value OVERWRITES the stored secret.
 		}
 		instances = append(instances, inst)
 	}
 	if !seen[PrimaryProviderInstance] {
 		// Every provider is a row now: without the primary row there is no provider the agent
 		// can serve, and a RENAME of it is exactly this error - the primary keeps its name,
-		// its endpoint is what may change (in config.yaml).
+		// its endpoint is what may change.
 		return fmt.Errorf("%s: the row named %q is required - it is the provider the agent serves (rename it by editing config.yaml, never away)", key, PrimaryProviderInstance)
 	}
 	cfg.Provider.Instances = instances
@@ -882,21 +869,12 @@ func applyProviderInstances(cfg *Config, key string, raw any) error {
 	return nil
 }
 
-// storedHostIn reports whether config already serves the host.
-func storedHostIn(cfg *Config, host string) bool {
-	for _, inst := range cfg.Provider.Instances {
-		if inst.Host == host {
-			return true
-		}
-	}
-	return false
-}
-
-// renamedOffKey finds the secret a masked round-trip on a NEW name inherits.
-func renamedOffKey(cfg *Config, submitted map[string]bool, want string) (string, int) {
+// removedKey finds the secret a masked round-trip on a NEW name inherits: the single
+// stored instance this save drops that carries a key.
+func removedKey(cfg *Config, submitted map[string]bool) (string, int) {
 	keys := map[string]bool{}
 	for _, inst := range cfg.Provider.Instances {
-		if submitted[inst.Name] || inst.Host != want {
+		if submitted[inst.Name] || inst.APIKey == "" {
 			continue
 		}
 		keys[inst.APIKey] = true
@@ -904,11 +882,10 @@ func renamedOffKey(cfg *Config, submitted map[string]bool, want string) (string,
 	if len(keys) != 1 {
 		return "", len(keys)
 	}
-	key := ""
 	for k := range keys {
-		key = k
+		return k, 1
 	}
-	return key, 1
+	return "", 0
 }
 
 // asTrimmedString coerces a submitted JSON value into a trimmed string.
@@ -1305,9 +1282,9 @@ func (s *omegaSettings) Reset() (*core.SettingsSchema, error) {
 }
 
 // resetGated are the knob paths a reset never writes: config.yaml is
-// their only door (provider.api_key, server.bind), and the named
-// instances' rows carry endpoints and secrets the API cannot set. A
-// reset must never delete a value the same API cannot put back.
+// their only door (provider.api_key, server.bind), and the instances
+// list carries rows and secrets a reset would delete outright. A reset
+// must never delete a value the same API cannot put back.
 var resetGated = map[string]bool{
 	"provider.api_key":   true,
 	"server.bind":        true,
