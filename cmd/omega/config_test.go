@@ -295,11 +295,15 @@ providers:
     - name: backup
       type: azure
 `, "not recognized"},
-		{"bad host", `
+		{"free-text host", `
   instances:
     - name: default
       host: "://nope"
-`, "not a valid URL"},
+    - name: backup
+      host: 10.0.0.9:8080/v1
+    - name: weird
+      host: not a url at all
+`, ""},
 	}
 	for _, tc := range cases {
 		path := writeTempConfig(t, base+tc.footer)
