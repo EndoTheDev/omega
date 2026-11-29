@@ -491,7 +491,7 @@ dev tip (pinned - scheduled runs otherwise default to master):
 
 ## The linux desktop asset (copy-boot before publish)
 
-Every tag also ships `omega-<version>-linux_<arch>-desktop.tar.gz`, arm64 first (the
+Every tag also ships `omega-<version>-desktop-linux-<arch>.tar.gz`, arm64 first (the
 Pi class hardware) and amd64 second. The `desktop-linux` job in `release.yml` runs as a
 matrix, each arch on its own native runner (`ubuntu-24.04`, `ubuntu-24.04-arm`): the
 window is a cgo build linking GTK3 + WebKitGTK, which cannot be cross-compiled without
@@ -506,6 +506,12 @@ configs. Install copies into `${XDG_DATA_HOME:-~/.local/share}/omega`, links
 The packer reads the ELF before it stages anything: the machine must match the arch the
 asset names, and the binary must link `webkit2gtk` - a core build links neither, and an
 asset named desktop whose window cannot open is the failure the read exists to catch.
+
+The packer answers the `packaged <path>` line it wrote, and the job captures that line
+into its output: the copy-boot, the artifact upload and the publish list all read it, so
+the asset name has one spelling instead of one per consumer.
+`scripts/desktop-package_test.sh` reds when the workflow's names and the packers'
+disagree.
 
 The copy-boot gate runs BEFORE anything publishes, on each runner:
 
@@ -611,10 +617,14 @@ omega-<version>-desktop-darwin-<arch>/
 The zip carries the modes from the packer's plan, not from the host's
 filesystem, so Archive Utility restores the executable bit on extract.
 
-The app is UNSIGNED by ruling: no Apple developer account, no `codesign`, no
-notarization. The packer's macOS receipt (`plutil -lint`, and a `codesign -d`
-that must find no signature) fails the step if a signature ever appears, and
-the copy-boot gate repeats that check on the extracted zip. The Gatekeeper
+The app ships unsigned by ruling: no Apple developer account, no signing
+certificate, no notarization. That is a distribution ruling, not a bytes one -
+the Go linker writes an ad-hoc signature into every darwin/arm64 slice and
+arm64 macOS refuses to execute unsigned code, so the bundle boots with one.
+`scripts/desktop-signature-gate.sh` is the receipt: it refuses a bundle that
+carries a signing IDENTITY (`Authority=...`, `TeamIdentifier=...`) and passes an
+ad-hoc signature or none at all. The packer runs it after `plutil -lint`, and
+the copy-boot gate repeats it on the extracted zip. The Gatekeeper
 consequence - a first launch is right-click > Open - lives in `install.txt`
 and in the release body.
 
@@ -622,7 +632,7 @@ The copy-boot gate runs BEFORE anything publishes, arm64 only (the amd64
 slice is verified by the packer's Mach-O read, not booted):
 
 1. extract the shipped zip with `ditto -x -k`,
-2. require `omega.app`, its executable bit, and no code signature,
+2. require `omega.app`, its executable bit, and no signing identity,
 3. boot the bundle's own `Contents/MacOS/omega desktop --headless-health`
    against a seeded home (`OMEGA_HOME=<dir>`) and require `"status":"ok"`.
 

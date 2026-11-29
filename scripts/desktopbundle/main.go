@@ -58,8 +58,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 	icnsPath := flags.String("icns", "", "the .icns to bundle (scripts/desktopicon -icns)")
 	outDir := flags.String("out", "dist", "where the stage and the zip are written")
 	examplesDir := flags.String("examples", "cmd/omega/examples", "the example configs to ship beside the app")
+	printName := flags.Bool("print-name", false, "print the asset path this pack would write, then exit")
 	if err := flags.Parse(args); err != nil {
 		return 2
+	}
+
+	if *printName {
+		version := strings.TrimSpace(*version)
+		if _, err := shortVersion(version); err != nil {
+			fmt.Fprintf(stderr, "desktopbundle: %v\n", err)
+			return 1
+		}
+		if *arch != "arm64" && *arch != "amd64" {
+			fmt.Fprintf(stderr, "desktopbundle: arch %q: the desktop asset ships arm64 (Apple Silicon) or amd64\n", *arch)
+			return 1
+		}
+		fmt.Fprintf(stdout, "packaged %s\n", filepath.Join(*outDir, assetName(version, *arch)+".zip"))
+		return 0
 	}
 
 	zipPath, err := pack(packOptions{
@@ -124,7 +139,7 @@ func pack(opts packOptions) (string, error) {
 		return "", fmt.Errorf("%s is not an .icns container", opts.icnsPath)
 	}
 
-	name := "omega-" + version + "-desktop-darwin-" + opts.arch
+	name := assetName(version, opts.arch)
 	stage := filepath.Join(opts.outDir, name)
 	if err := os.RemoveAll(stage); err != nil {
 		return "", err
@@ -160,6 +175,12 @@ func pack(opts packOptions) (string, error) {
 		return "", err
 	}
 	return zipPath, nil
+}
+
+// assetName is the ONE spelling of the darwin asset file: pack writes it, -print-name
+// reports it, and scripts/desktop-package_test.sh holds release.yml to it.
+func assetName(version, arch string) string {
+	return "omega-" + version + "-desktop-darwin-" + arch
 }
 
 // bundleFile is one staged file with the mode the zip must carry: os.Stat cannot answer
