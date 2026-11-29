@@ -1089,6 +1089,24 @@ dot, reset link, draft star, live note).
   larger document is refused with 413). Scope-aware: the main tab edits
   `config.yaml`; an agent scope tab edits its own layer. The endpoints are
   documented in `api.md`.
+- **One shared YAML editor** (`app/components/settings/YamlEditor.vue` +
+  `app/composables/yaml.ts`) is the door the tabs that edit a config file
+  as text use: `modelValue` in, `update:modelValue` out, ONE plain
+  `<textarea>` - the document is the truth, so no schema-driven widget
+  ever appears beside it. A `writer` prop is the only way out
+  (`/settings/raw` today, a capsule route for a tab that owns its own
+  file); without one the editor renders as a read-only viewer. Saving
+  runs the shared path: the document is parse-checked before the writer
+  is called, so a document that will not parse never travels, and every
+  refusal - the parser's `line N: <fault>` or the host's own sentence -
+  renders as ONE row under the textarea (the whole sentence rides that
+  row's title). An empty document is a fault, exactly as the host refuses
+  one. The check is structural only (grammar, duplicate keys) and loads
+  as its own chunk: what the keys MEAN stays the host's call. Pinned by
+  `webui/test/yamleditor.test.ts`, which also mounts the SFC through vite
+  and renders it server-side - the suite's one real component mount. The
+  band's `edit as yaml` dialog predates the component and keeps its own
+  path until a card moves it.
 - **The desktop window's own options sit in the same section.** The desktop
   section carries four rows - start with system, start minimized, minimize to
   tray, close to tray - rendered by `DesktopWindowField.vue` from ONE source
