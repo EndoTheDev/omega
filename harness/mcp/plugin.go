@@ -87,6 +87,14 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	if err := api.RegisterRoute("POST /mcp/delete", p.handleDeleteServer); err != nil {
 		return err
 	}
+	// GET/PUT /mcp/yaml is the whole-document door: the settings tab's edit-as-YAML
+	// path over the same file the entry routes splice.
+	if err := api.RegisterRoute("GET /mcp/yaml", p.handleRawDocument); err != nil {
+		return err
+	}
+	if err := api.RegisterRoute("PUT /mcp/yaml", p.handleRawSave); err != nil {
+		return err
+	}
 	// The mcp subcommand is the terminal face of the same entry CRUD: every write rides
 	// saveServerAndReload/deleteServerAndReload, so `omega mcp add` and a wire save land
 	// byte-identically.

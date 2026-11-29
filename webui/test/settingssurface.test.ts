@@ -272,7 +272,7 @@ test("the nav and the document both render the groups, in one order", () => {
 test("MODULES is appended last - the nav entry AND the document block", () => {
   assert.match(
     tab,
-    /\[\.\.\.buildNav\(withSubgroups\(allGroups\.value\)\), modulesNavCategory\(moduleCount\.value\)\]/,
+    /\[\s*\.\.\.buildNav\(withSubgroups\(allGroups\.value\)\),\s*mcpNavCategory\(mcpCount\.value\),\s*modulesNavCategory\(moduleCount\.value\),\s*\]/,
     "the module entry is the LAST element of the nav input",
   );
   // the modules section body is rendered by its own block (documentFor walks
@@ -289,8 +289,8 @@ test("MODULES is appended last - the nav entry AND the document block", () => {
 test("the scroll-spy resolves MODULES last, where the section now sits", () => {
   assert.match(
     tab,
-    /const spyOrder = computed<string\[\]>\(\(\) => \[\s*\.\.\.spyTargetIds\(docSections\.value\),\s*\.\.\.\(modulesShown\.value \? \[MODULES_CATEGORY\] : \[\]\),/,
-    "the module id rides last, matching document order",
+    /const spyOrder = computed<string\[\]>\(\(\) => \[\s*\.\.\.spyTargetIds\(docSections\.value\),\s*\.\.\.\(mcpShown\.value \? \[MCP_CATEGORY\] : \[\]\),\s*\.\.\.\(modulesShown\.value \? \[MODULES_CATEGORY\] : \[\]\),/,
+    "the document sections ride in document order, MODULES last",
   );
 });
 
