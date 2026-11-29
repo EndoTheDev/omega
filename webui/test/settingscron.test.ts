@@ -193,11 +193,14 @@ test("the settings pane mounts the section and appends its nav entry", () => {
 test("the cron section follows the pane's own filter and spy", () => {
   assert.match(settingsTab, /const cronShown = computed\(/);
   assert.match(settingsTab, /\.\.\.\(cronShown\.value \? \[CRON_CATEGORY\] : \[\]\)/, "the spy walks it");
-  assert.match(
-    settingsTab,
-    /totalCount === 0 && !modulesShown && !cronShown/,
-    "the empty state accounts for the document section",
-  );
+  // the empty state ANDs every document section's shown flag; assert the flags
+  // are PRESENT in the v-if line, never an adjacency - each new capsule inserts
+  // its own flag between them and an adjacent-text pin reds by construction
+  // (t_af4f6869: !mcpShown landed between modules and cron after the rebase).
+  const emptyLine = (settingsTab.match(/v-if="[^"]*totalCount === 0[^"]*"/) || [""])[0];
+  for (const flag of ["!modulesShown", "!mcpShown", "!cronShown"]) {
+    assert.ok(emptyLine.includes(flag), `the empty state accounts for ${flag} (line: ${emptyLine})`);
+  }
   assert.match(
     settingsTab,
     /id === CRON_CATEGORY && !cronShown\.value/,
