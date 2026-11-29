@@ -93,6 +93,9 @@ func TestBootstrapHome(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(home, "config", name)); err != nil {
 			t.Fatalf("bootstrap did not write config/%s: %v", name, err)
 		}
+		if _, err := os.Stat(filepath.Join(home, name)); !os.IsNotExist(err) {
+			t.Fatalf("bootstrap wrote a home-root %s, want config/ only", name)
+		}
 	}
 	for _, name := range []string{"memory.md", "user.md"} {
 		if _, err := os.Stat(filepath.Join(home, name)); !os.IsNotExist(err) {

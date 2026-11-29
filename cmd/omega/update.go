@@ -445,9 +445,7 @@ func installArchive(rel githubRelease, nightly bool) error {
 		}
 	}
 
-	// Copy example files only if they don't already exist.
-	copyIfMissing(filepath.Join(filepath.Dir(omegaBin), "config.yaml.example"), filepath.Join(installDir, "config.yaml.example"))
-	copyIfMissing(filepath.Join(filepath.Dir(omegaBin), "mcp.yaml.example"), filepath.Join(installDir, "mcp.yaml.example"))
+	seedExamples(filepath.Dir(omegaBin), omegaHome())
 
 	if total := dlResp.ContentLength; total > 0 {
 		fmt.Fprintln(os.Stderr)
@@ -803,6 +801,20 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	return out.Close()
+}
+
+// seedExamples lands the release's example configs beside the live config in
+// <home>/config/ - the scaffold's destination. A PATH-style install keeps its binary in
+// a shared bin dir, and a lane home may BE that dir, so the home root is never a seed
+// target; existing seeds are never overwritten.
+func seedExamples(srcDir, home string) {
+	cfgDir := filepath.Join(home, "config")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		return
+	}
+	for _, name := range []string{"config.yaml.example", "mcp.yaml.example"} {
+		copyIfMissing(filepath.Join(srcDir, name), filepath.Join(cfgDir, name))
+	}
 }
 
 // copyIfMissing copies src to dst only if dst does not exist.

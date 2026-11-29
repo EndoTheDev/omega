@@ -117,6 +117,41 @@ func TestCopyIfMissingCreates(t *testing.T) {
 	}
 }
 
+// TestSeedExamplesLandsInConfigDir pins the scaffold destination on the update path:
+// a fresh home gets the release examples beside the live config, never at the home root
+// (a PATH-style bin dir can be the home, so a root seed would sit as a stray).
+func TestSeedExamplesLandsInConfigDir(t *testing.T) {
+	srcDir := t.TempDir()
+	home := t.TempDir()
+	for _, name := range []string{"config.yaml.example", "mcp.yaml.example"} {
+		if err := os.WriteFile(filepath.Join(srcDir, name), []byte("release:"+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seedExamples(srcDir, home)
+
+	for _, name := range []string{"config.yaml.example", "mcp.yaml.example"} {
+		got, err := os.ReadFile(filepath.Join(home, "config", name))
+		if err != nil || string(got) != "release:"+name {
+			t.Fatalf("config/%s = %q, %v; want the release seed", name, got, err)
+		}
+		if _, err := os.Stat(filepath.Join(home, name)); !os.IsNotExist(err) {
+			t.Fatalf("seedExamples wrote a home-root %s, want config/ only", name)
+		}
+	}
+
+	// an existing seed is never overwritten
+	keep := filepath.Join(home, "config", "config.yaml.example")
+	if err := os.WriteFile(keep, []byte("hand-edited"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	seedExamples(srcDir, home)
+	if data, err := os.ReadFile(keep); err != nil || string(data) != "hand-edited" {
+		t.Fatalf("seedExamples overwrote an existing seed: %q, %v", data, err)
+	}
+}
+
 func TestCopyIfMissingPreservesExisting(t *testing.T) {
 	tmp := t.TempDir()
 	src := filepath.Join(tmp, "src.txt")
