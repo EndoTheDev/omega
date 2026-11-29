@@ -123,15 +123,18 @@ v=$(probe_buttons)
 [ "$v" = "1" ] || die "the clickable set is not closed: $(jsq '(()=>{return [...document.querySelector(".statusbar").querySelectorAll("button")].map(b=>b.className).join("|")})()')"
 step "ok: only health (and a live pending) are buttons - every metric stays a read"
 
-# card t_5656d52f: the version segment is the LAST thing in the right zone
-lastseg=$(jsq '(()=>{const r=document.querySelector(".statusbar .zone.right");if(!r)return 0;const segs=[...r.querySelectorAll(".seg")];const last=segs[segs.length-1];if(!last)return 0;const t=last.getAttribute("title")||"";return t.indexOf("server build")>=0?1:0})()' 2>&1 | tr -d '"')
-assert_eq "$lastseg" "1" "the version segment is the RIGHTMOST segment on the bar"
-step "ok: version sits at the far right, after the message count"
+# the BUILD PAIR closes the bar (t_9a7a451e): the server's version segment, then
+# the bundle segment the page itself runs - and no third segment after them.
+lastseg=$(jsq '(()=>{const r=document.querySelector(".statusbar .zone.right");if(!r)return 0;const segs=[...r.querySelectorAll(".seg")];if(segs.length<2)return 0;const last=segs[segs.length-1];const prev=segs[segs.length-2];if(!last.classList.contains("build-seg"))return 0;const t=prev.getAttribute("title")||"";return t.indexOf("server build")>=0?1:0})()' 2>&1 | tr -d '"')
+assert_eq "$lastseg" "1" "the build pair closes the bar - the server version, then its bundle, nothing after"
+step "ok: version then its bundle at the far right, after the message count"
 
 # card t_be30543a: the version segment carries the SHORT VERSION alone - the
 # uptime it used to repeat ("· up 8m 20s") now lives ONLY in the health
-# popover (step 4), so the bar must render no uptime string at all.
-vseg=$(jsq '(()=>{const r=document.querySelector(".statusbar .zone.right");if(!r)return "no-zone";const segs=[...r.querySelectorAll(".seg")];const last=segs[segs.length-1];if(!last)return "no-seg";const t=(last.textContent||"").replace(/\s+/g," ").trim();if(/\bup\b/.test(t))return "uptime-in-bar:"+t;return t?("ok:"+t):"empty"})()' 2>&1 | tail -1 | tr -d '"')
+# popover (step 4), so the bar must render no uptime string at all. The probe
+# targets the VERSION segment by its title, not by position - the bundle
+# segment (t_9a7a451e) now sits after it.
+vseg=$(jsq '(()=>{const r=document.querySelector(".statusbar .zone.right");if(!r)return "no-zone";const segs=[...r.querySelectorAll(".seg")];const v=segs.find(s=>((s.getAttribute("title")||"").indexOf("server build")>=0));if(!v)return "no-version-seg";const t=(v.textContent||"").replace(/\s+/g," ").trim();if(/\bup\b/.test(t))return "uptime-in-bar:"+t;return t?("ok:"+t):"empty"})()' 2>&1 | tail -1 | tr -d '"')
 case "$vseg" in
   ok:*) step "ok: the version segment reads the short version alone [$vseg]" ;;
   *) die "the bar's version segment should read the short version alone - uptime lives in the health popover now: $vseg" ;;
