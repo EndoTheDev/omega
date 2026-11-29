@@ -527,9 +527,9 @@ The copy-boot gate runs BEFORE anything publishes, on each runner:
 
 A red step fails `desktop-linux`; the `release` job needs both desktop jobs, so a red
 smoke means no release at all. The release job downloads every `desktop-*` artifact into
-`dist/` before the checksum step, so `scripts/release-checksums.sh` writes each full
-filename plus its `linux_<arch>_desktop` / `windows_desktop` alias, and the `files:` list
-publishes them.
+`dist/` before the checksum step, so `scripts/release-checksums.sh` hashes each archive
+that sits at the top level of `dist/` - one line per asset, under its release filename -
+and the `files:` list publishes them.
 
 `scripts/desktop-bench-linux.sh` runs the same shape against a built tarball inside a
 container on the Pi's Docker engine - the same asset a user downloads, not a dev build
@@ -568,10 +568,8 @@ The copy-boot gate runs BEFORE anything publishes:
 A red step fails `desktop-windows`; the `release` job needs that job, so
 a red smoke means no release at all. The release job downloads the zip
 into `dist/` before the checksum step, so `scripts/release-checksums.sh`
-writes its full filename line plus the `windows_desktop` alias (the
-filename derives `desktop`, which names the asset family, not a
-goos_goarch tag), and the `files:` list publishes it. The desktop asset
-leads the release body's Downloads block.
+hashes it under its release filename, and the `files:` list publishes it.
+The desktop asset leads the release body's Downloads block.
 
 The installer is those two scripts, not an external toolchain: Wails v3's
 `wails3 package` plans nsis/msix from a wails.yaml project manifest and
@@ -631,8 +629,9 @@ slice is verified by the packer's Mach-O read, not booted):
 A red step fails `desktop-darwin`; the `release` job needs all three desktop
 jobs, so a red smoke means no release at all. The release job downloads every
 desktop artifact into `dist/` before the checksum step, so
-`scripts/release-checksums.sh` writes each zip's full filename line plus its
-bare-platform alias, and the `files:` list publishes them. The asset name
+`scripts/release-checksums.sh` writes exactly one line per release asset - the
+top-level zip or tarball under its release filename, never a bare platform tag
+and never a nested artifact copy - and the `files:` list publishes them. The asset name
 carries no `goos_goarch` token (`desktop-darwin-arm64`, never `darwin_arm64`),
 so no updater that matches on the platform tag can pick a desktop archive over
 the server one. The `darwin-smoke` job then downloads the published zip and

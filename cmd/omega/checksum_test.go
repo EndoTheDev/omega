@@ -106,82 +106,55 @@ func TestVerifyChecksumHTTPError(t *testing.T) {
 	}
 }
 
-// The both-shapes contract. The alias exists because binaries built before (v0.6.0 and
-// older) match checksum entries with strings.HasSuffix(filename, assetName) - a real
-// filename ends with.zip/.tar.gz, never the bare tag, so those installs abort
-// self-update with "no entry" and strand. They cannot be patched; the release side must
-// stay legible to their matcher.
+// checksums.txt lists release assets, nothing else: one line per published
+// archive. The caller passes the bare goos_goarch tag from assetNameForOS and
+// the matcher takes the FIRST line whose filename carries it, so a line may
+// only carry a tag that belongs to it - the desktop archives are named
+// desktop-linux-<arch> (dash), which keeps them off the server archive's
+// linux_<arch> (underscore) entry.
 
-// TestVerifyChecksumBothShapes verifies the current updater against a checksums.txt.
-// The alias lines must not confuse the current matcher into the wrong entry.
-func TestVerifyChecksumBothShapes(t *testing.T) {
-	content := []byte("fake archive content")
-	archivePath := newArchiveFile(t, content)
-	h := sha256.Sum256(content)
-	realHash := hex.EncodeToString(h[:])
-	assetName := "linux_arm64"
-
-	// Byte-for-byte the shape release-checksums.sh emits.
-	body := fmt.Sprintf(""+
-		"e412488a0f72e241b2cd06a66f44ba21b67a05ce541db5092eac4afa69e9a6a9  omega-v0.15.2-darwin_arm64.tar.gz\n"+
-		"e412488a0f72e241b2cd06a66f44ba21b67a05ce541db5092eac4afa69e9a6a9  darwin_arm64\n"+
-		"%s  omega-v0.15.2-%s.tar.gz\n"+
-		"%s  %s\n",
-		realHash, assetName, realHash, assetName)
-	srv := checksumServer(t, body)
-
-	if err := verifyChecksum(archivePath, srv.URL, assetName); err != nil {
-		t.Fatalf("verifyChecksum failed on both-shapes checksums.txt: %v", err)
+// TestVerifyChecksumReleaseFilenameShape runs the matcher over the file
+// scripts/release-checksums.sh writes for a release that ships both desktop
+// families and both darwin tags. The desktop lines sort ahead of the server
+// archives, so a matcher that picks the wrong line reads a decoy hash.
+func TestVerifyChecksumReleaseFilenameShape(t *testing.T) {
+	// Generator order: the zip assets, then the tar.gz assets, C-collated.
+	files := []string{
+		"omega-v0.19.3-windows-desktop.zip",
+		"omega-v0.19.3-windows_amd64.zip",
+		"omega-v0.19.3-desktop-linux-amd64.tar.gz",
+		"omega-v0.19.3-desktop-linux-arm64.tar.gz",
+		"omega-v0.19.3-darwin_amd64.tar.gz",
+		"omega-v0.19.3-darwin_arm64.tar.gz",
+		"omega-v0.19.3-linux_amd64.tar.gz",
+		"omega-v0.19.3-linux_arm64.tar.gz",
 	}
-}
+	decoy := strings.Repeat("0", 64)
+	for _, tc := range []struct{ assetName, assetFile string }{
+		{"windows_amd64", "omega-v0.19.3-windows_amd64.zip"},
+		{"darwin_arm64", "omega-v0.19.3-darwin_arm64.tar.gz"},
+		{"linux_amd64", "omega-v0.19.3-linux_amd64.tar.gz"},
+		{"linux_arm64", "omega-v0.19.3-linux_arm64.tar.gz"},
+	} {
+		t.Run(tc.assetFile, func(t *testing.T) {
+			content := []byte("fake archive " + tc.assetFile)
+			archivePath := newArchiveFile(t, content)
+			h := sha256.Sum256(content)
+			realHash := hex.EncodeToString(h[:])
 
-// TestVerifyChecksumAliasOnlyShape: a future format change may drop the
-// full-filename lines; the current substring matcher must still verify
-// against alias-only files instead of stranding (the compat decision is
-// documented in release-checksums.sh - whoever flips the format reads it).
-func TestVerifyChecksumAliasOnlyShape(t *testing.T) {
-	content := []byte("fake archive content")
-	archivePath := newArchiveFile(t, content)
-	h := sha256.Sum256(content)
-	realHash := hex.EncodeToString(h[:])
-	assetName := "windows_amd64"
+			var b strings.Builder
+			for _, name := range files {
+				hash := decoy
+				if name == tc.assetFile {
+					hash = realHash
+				}
+				fmt.Fprintf(&b, "%s  %s\n", hash, name)
+			}
+			srv := checksumServer(t, b.String())
 
-	body := fmt.Sprintf("%s  %s\n", realHash, assetName)
-	srv := checksumServer(t, body)
-
-	if err := verifyChecksum(archivePath, srv.URL, assetName); err != nil {
-		t.Fatalf("verifyChecksum failed on alias-only checksums.txt: %v", err)
-	}
-}
-
-// legacyChecksumLookup is the entry matcher older releases shipped, kept VERBATIM.
-func legacyChecksumLookup(checksums, assetName string) string {
-	wantHash := ""
-	for _, line := range strings.Split(checksums, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && strings.HasSuffix(fields[1], assetName) {
-			wantHash = fields[0]
-			break
-		}
-	}
-	return wantHash
-}
-
-// TestLegacySuffixMatcherFindsCompatEntry pins why the alias lines are load-bearing:
-// the legacy matcher finds an entry ONLY in the both-shapes file and never in a
-// full-filename-only file.
-func TestLegacySuffixMatcherFindsCompatEntry(t *testing.T) {
-	const (
-		hash      = "3e9a490032f66067845b05f2afc67494578cc59389466f8a5316caeee1556a3d"
-		assetName = "windows_amd64"
-	)
-	fullOnly := hash + "  omega-v0.15.2-windows_amd64.zip\n"
-	bothShapes := fullOnly + hash + "  " + assetName + "\n"
-
-	if got := legacyChecksumLookup(fullOnly, assetName); got != "" {
-		t.Errorf("legacy matcher found entry %q in full-only file, want none", got)
-	}
-	if got := legacyChecksumLookup(bothShapes, assetName); got != hash {
-		t.Errorf("legacy matcher entry = %q, want %q (the compat alias line)", got, hash)
+			if err := verifyChecksum(archivePath, srv.URL, tc.assetName); err != nil {
+				t.Fatalf("verifyChecksum failed on the release-file shape: %v", err)
+			}
+		})
 	}
 }
