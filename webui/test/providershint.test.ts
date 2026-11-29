@@ -17,7 +17,7 @@ test("the editor opens with the visible row explainer", () => {
     "the explainer paragraph stands above the rows");
   assert.match(field,
     /every provider is a named instance[\s\S]*?api key[\s\S]*?model pickers[\s\S]*?under its name/,
-    "the explainer names what a row IS (named endpoint - name, type, base url, api key) and how the models reach the pickers");
+    "the explainer names what a row IS (named endpoint - name, type, host, api key) and how the models reach the pickers");
   assert.match(field, /row\s+named "default" is the provider the agent serves/,
     "the explainer names the primary row (no more flat provider above the list)");
   // the explainer renders BEFORE the v-for rows (visible without scrolling)
@@ -35,57 +35,66 @@ test("a blank row carries a name placeholder - and NO model column", () => {
     "the model column is GONE (t_1914a8c9): instances carry no model - the pickers offer the endpoint's catalog");
 });
 
-// --- the credential cells: both are config.yaml's -----------------------
+// --- the four-field row: host free text, key write-only -----------------
 //
-// applyProviderInstances answers "config.yaml is the only door" for a host
-// that does not ECHO the stored one, and for an api key that is neither the
-// mask nor a stored row's empty echo (a plain key anywhere, a clear of a
-// stored secret, a mask over an empty secret). The pane only ever holds the
-// mask, so it can never produce a legal credential write: both cells are
-// STATIC gates - disabled with the door named at the field on every row, no
-// input handler, no predicate that could re-open one after the save.
-//
-// The gate removes the WRITE path, never the value: each cell still binds
-// its row's value, so the mask (or an API-added row's "") submits on every
-// save and the server's keep path fires.
+// The pane renders four fields per row: name, type, host, api key. The HOST
+// is the operator's free text - no scheme forced, no validation wall, no
+// pattern/url input type (options over guardrails). The KEY is
+// write-only: the server sends only the mask, so a saved key renders as the
+// mask and never as the secret; focus selects the mask so the first keystroke
+// replaces it instead of appending; an empty cell submits "" and the server's
+// keep path holds the stored secret.
 
-test("the base url cell is config.yaml's on EVERY row - stored or new", () => {
+test("the host cell is free text - no wall, no scheme forcing", () => {
   const at = field.indexOf("provider-cell provider-host");
   assert.ok(at > 0, "the host cell renders");
   const hostCell = field.slice(at, field.indexOf("</label>", at));
-  assert.match(hostCell, /\sdisabled\s/,
-    "the host input is gated unconditionally");
+  assert.match(hostCell, /type="text"/,
+    "the host is a plain text input");
+  assert.doesNotMatch(hostCell, /\sdisabled\s/,
+    "the host cell is LIVE on every row - the operator's endpoint is theirs to set");
   assert.doesNotMatch(hostCell, /:disabled=/,
-    "the gate cannot be a predicate - a STORED row's host must echo the stored one, so a live cell there only ever produces a save error");
-  assert.doesNotMatch(hostCell, /@input=/,
-    "a gated cell carries no write path");
-  assert.match(hostCell, /<em class="provider-door">config\.yaml-only<\/em>/,
-    "the host cell always names the door, before any save click");
-  assert.match(hostCell, /placeholder="config\.yaml-only"/,
-    "the host placeholder states the door - 'provider default' invited an edit");
+    "no predicate gates the host either");
+  assert.doesNotMatch(hostCell, /type="url"/,
+    "no url input type: the browser's own shape check is a wall");
+  assert.doesNotMatch(hostCell, /pattern=/,
+    "no pattern wall");
+  assert.doesNotMatch(hostCell, /\srequired\b/,
+    "the host is never required - a row may ride the provider default");
+  assert.match(hostCell, /@input="setRow\(i, 'host',/,
+    "host edits write the row");
   assert.match(hostCell, /:value="inst\.host"/,
-    "the stored host still renders (read-only)");
+    "the stored host renders as written");
+  assert.doesNotMatch(field, /provider-door/,
+    "the config.yaml door marker is gone");
+  assert.doesNotMatch(field, /config\.yaml-only/,
+    "no cell claims config.yaml owns it any more");
 });
 
-test("the api key cell is config.yaml's on EVERY row - stored or new", () => {
-  const at = field.indexOf(">api key<em");
+test("the api key cell is write-only: masked on render, typed over", () => {
+  const at = field.indexOf(">api key");
   assert.ok(at > 0, "the api key cell renders");
   const keyCell = field.slice(at, field.indexOf("</label>", at));
-  assert.match(keyCell, /\sdisabled\s/,
-    "the key input is gated unconditionally");
-  assert.doesNotMatch(keyCell, /:disabled=/,
-    "the gate cannot be a predicate - the pane holds only the mask, so a live key cell on a STORED row can only answer the door (settings.go refuses a plain key, a clear, and a mask over an empty secret)");
-  assert.doesNotMatch(keyCell, /@input=/,
-    "a gated cell carries no write path");
-  assert.match(keyCell, /<em class="provider-door">config\.yaml-only<\/em>/,
-    "the key cell always names the door - a NEW row's cell too, unconditionally");
+  assert.match(keyCell, /type="password"/,
+    "the key renders as dots");
+  assert.doesNotMatch(keyCell, /\sdisabled\s/,
+    "the key cell is LIVE - a new value overwrites the stored secret");
   assert.match(keyCell, /:value="inst\.api_key"/,
-    "the masked value still renders AND submits: the round trip is the server's keep path (an API-added row submits its stored \"\")");
-  assert.doesNotMatch(field, /isNew/,
-    "no new-row predicate survives to re-open a credential cell after the save");
+    "the cell binds the wire value: a saved key renders ONLY the server's mask");
+  assert.match(keyCell, /@input="setRow\(i, 'api_key',/,
+    "a typed key writes the row");
+  assert.match(keyCell, /@focus="selectMasked"/,
+    "focus handles the mask instead of appending to it");
+  assert.match(keyCell, /placeholder="type a key"/,
+    "an unset row says what the cell wants");
+  assert.match(field, /const MASKED_KEY = "\*\*\*\*"/,
+    "the pane carries the wire's mask marker");
+  assert.match(field,
+    /if \(el\.value === MASKED_KEY\) el\.select\(\)/,
+    "focus SELECTS the mask, so the first keystroke replaces the secret");
   // the host placeholder is a hint, never an example endpoint
   assert.doesNotMatch(field, /placeholder="http:\/\/localhost:11434"/,
-    "an example host on a new row invites the exact value the API refuses");
+    "an example host would push one scheme on the operator");
 });
 
 // --- the knob help and the editor copy agree ---

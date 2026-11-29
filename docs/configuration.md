@@ -54,14 +54,15 @@ first save writes the all-instances shape - no migration step, no user
 action.
 
 The settings pane maintains the list through the `provider.instances`
-editor (rows can be renamed, retyped and removed; a row's name is the
-instance id). A row's host and api_key are config.yaml-only - the pane
-keeps them round-tripped but refuses changes with the config.yaml
-pointer. A session pinned to an
-instance that is later removed fails its next send LOUDLY (400, "not
-configured") - it never falls back silently to the default; clearing
-the pin restores the default. Send a run through an instance with the
-`/chat` `provider` field (see [api.md](api.md)). A provider save
+editor (rows can be added, renamed, retyped and removed; a row's name is
+the instance id). A row's host is free text the operator owns - whatever
+it names is the endpoint omega calls, no scheme forced - and its api key
+is write-only: a saved key renders only as a mask (`****`), typing a new
+value replaces it, and an empty cell keeps the stored key. A session
+pinned to an instance that is later removed fails its next send LOUDLY
+(400, "not configured") - it never falls back silently to the default;
+clearing the pin restores the default. Send a run through an instance
+with the `/chat` `provider` field (see [api.md](api.md)). A provider save
 re-points the running server on the spot - the list is live, no
 restart.
 

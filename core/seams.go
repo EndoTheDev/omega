@@ -138,9 +138,10 @@ type Settings interface {
 	// SaveRaw validates a whole YAML document through the same LoadConfig path Save uses.
 	SaveRaw(text string) (*SettingsSchema, error)
 	// Reset restores every knob that HAS a default through Save's own write path. The
-	// config.yaml-only doors (provider.api_key, server.bind, the named instances and their
-	// secrets) and knobs with no known default (provider.model_name - config requires it)
-	// are kept: resetting is never destructive.
+	// config.yaml-only doors (provider.api_key, server.bind), the provider instances list
+	// (a reset would delete rows and the secrets they carry) and knobs with no known
+	// default (provider.model_name - config requires it) are kept: resetting is never
+	// destructive.
 	Reset() (*SettingsSchema, error)
 }
 
