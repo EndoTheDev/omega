@@ -1243,3 +1243,103 @@ func TestStreamAnthropic(t *testing.T) {
 		t.Errorf("error path Error = %q, want it to contain %q", end.Error, "overloaded")
 	}
 }
+
+// TestAssistantThinkingStaysOffTheCompatWire pins the boundary: the history marshals
+// whole, so a prior turn's thinking would ride every request on the openai-compat and
+// ollama lanes, where no such field exists on an assistant history row. Anthropic
+// rebuilds its own shape, so the same history must leave its request bytes untouched
+// while its thinking budget stays a request parameter.
+func TestAssistantThinkingStaysOffTheCompatWire(t *testing.T) {
+	thinking := "private reasoning"
+	history := func(withThinking bool) []core.Message {
+		turn := core.Assistant{Content: "the answer"}
+		if withThinking {
+			turn.Thinking = &thinking
+		}
+		return []core.Message{core.User{Content: "the question"}, turn}
+	}
+
+	// captureBodies is a fake endpoint that records each request body in request order
+	// and answers with a minimal well-formed stream for its lane.
+	captureBodies := func(contentType, reply string) (*httptest.Server, chan []byte) {
+		bodies := make(chan []byte, 4)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			bodies <- body
+			w.Header().Set("Content-Type", contentType)
+			fmt.Fprint(w, reply)
+		}))
+		return srv, bodies
+	}
+
+	compat := []struct {
+		name        string
+		typ         string
+		contentType string
+		reply       string
+	}{
+		{
+			name:        "openai",
+			typ:         "openai",
+			contentType: "text/event-stream",
+			reply:       "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+		},
+		{
+			name:        "ollama",
+			typ:         "ollama",
+			contentType: "application/x-ndjson",
+			reply:       "{\"message\":{\"content\":\"ok\"},\"done\":true}\n",
+		},
+	}
+	for _, lane := range compat {
+		t.Run(lane.name, func(t *testing.T) {
+			srv, bodies := captureBodies(lane.contentType, lane.reply)
+			defer srv.Close()
+
+			p := &Provider{typ: lane.typ, baseURL: srv.URL, modelName: "m", apiKey: "k"}
+			collectEvents(t, p.Stream(testContext(), history(true), nil))
+
+			var sent struct {
+				Messages []map[string]any `json:"messages"`
+			}
+			if err := json.Unmarshal(<-bodies, &sent); err != nil {
+				t.Fatalf("request body is not JSON: %v", err)
+			}
+			if len(sent.Messages) != 2 {
+				t.Fatalf("sent %d messages, want 2: %v", len(sent.Messages), sent.Messages)
+			}
+			for i, m := range sent.Messages {
+				if _, leaked := m["thinking"]; leaked {
+					t.Fatalf("message %d (%v) leaked thinking onto the %s wire: %v", i, m["role"], lane.name, m)
+				}
+			}
+			if sent.Messages[1]["content"] != "the answer" {
+				t.Errorf("assistant content = %v, want the stripped row to keep its text", sent.Messages[1]["content"])
+			}
+		})
+	}
+
+	t.Run("anthropic unchanged", func(t *testing.T) {
+		srv, bodies := captureBodies("text/event-stream",
+			"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n")
+		defer srv.Close()
+
+		p := &Provider{typ: "anthropic", baseURL: srv.URL, modelName: "claude-x", apiKey: "k", thinkingLevel: "ultra"}
+		collectEvents(t, p.Stream(testContext(), history(false), nil))
+		withoutThinking := <-bodies
+		collectEvents(t, p.Stream(testContext(), history(true), nil))
+		withThinking := <-bodies
+
+		if string(withoutThinking) != string(withThinking) {
+			t.Fatalf("anthropic request bytes moved when Assistant carried Thinking:\nwithout: %s\nwith:    %s", withoutThinking, withThinking)
+		}
+		var sent map[string]any
+		if err := json.Unmarshal(withThinking, &sent); err != nil {
+			t.Fatalf("request body is not JSON: %v", err)
+		}
+		budget, ok := sent["thinking"].(map[string]any)
+		if !ok || budget["type"] != "enabled" {
+			t.Fatalf("anthropic thinking budget missing from the request: %v", sent["thinking"])
+		}
+	})
+}

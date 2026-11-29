@@ -159,6 +159,9 @@ func (p *Provider) Stream(ctx context.Context, messages []core.Message, tools []
 		if s.typ == "ollama" {
 			imagesToOllamaWire(msgJSON)
 		}
+		if s.typ == "openai" || s.typ == "ollama" {
+			stripThinkingWire(msgJSON)
+		}
 		toolJSON := toolSchemasToJSON(tools)
 		var end core.StreamEnd
 		switch s.typ {
@@ -328,6 +331,16 @@ func imagesToOllamaWire(messages []map[string]any) {
 		if len(raw) == len(imgs) {
 			m["images"] = raw
 		}
+	}
+}
+
+// stripThinkingWire drops the thinking field from a prior assistant turn before it
+// reaches the openai-compat or ollama wire. Neither schema defines it on a history row
+// and the model never reads it, so the field is pure per-turn byte waste; anthropic
+// rebuilds its own message shape and takes its thinking as a request parameter.
+func stripThinkingWire(messages []map[string]any) {
+	for _, m := range messages {
+		delete(m, "thinking")
 	}
 }
 
