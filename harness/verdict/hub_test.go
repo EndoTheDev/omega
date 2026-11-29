@@ -547,7 +547,7 @@ func TestOnCardRegisteredFiresOncePerIssuance(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	h.deadline = 20 * time.Millisecond
+	h.SetDeadline(20 * time.Millisecond)
 	expireCh := askAsync(t, h, core.QuestionPrompt{ID: "c2", SessionID: "s1", Title: "expire", Options: vo("y")})
 	select {
 	case got := <-notices:

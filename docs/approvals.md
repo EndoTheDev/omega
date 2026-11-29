@@ -145,7 +145,9 @@ The model advises, Go decides. The ladder (`ladder.go`), in order:
   "follow-up guidance: <text>"). A typed answer never runs the
   command and is never cached (situational, not a standing verdict);
   the smart-mode stamp is `escalated -> answered` with the text
-  attached. 20-minute expiry is fail-closed - nothing ran.
+  attached. Expiry (the verdict timer, 20 minutes by default) is
+  fail-closed - nothing ran; with `verdicts.timeout_s: 0` the card
+  simply waits for a human.
 - Answerable from two surfaces: the chat transcript (full
   three-option card at the escalated tool call row) and the
   notifications tab (approve/deny only; the row click still jumps to

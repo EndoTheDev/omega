@@ -25,7 +25,7 @@ func (p *verdictToolProvider) Tools() map[string]core.Tool {
 					"options":    map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"label": map[string]any{"type": "string", "description": "The row's pick label."}, "description": map[string]any{"type": "string", "description": "Optional one-line explanation, rendered under the label."}}, "required": []string{"label"}}, "description": "Labeled pick list, one row per option. Empty (with allow_text) for an open question. Approval is the 2-option case."},
 					"multi":      map[string]any{"type": "boolean", "description": "Allow selecting several options; every selected index comes back in the answer. Defaults false."},
 					"allow_text": map[string]any{"type": "boolean", "description": "Also offer a type-your-own-answer row. Accepts a typed answer on top of the options, or alone for an open question. Defaults false."},
-					"timeout_s":  map[string]any{"type": "integer", "description": "Per-card override of the 20-minute default. The safe answer (deny / no pick) fires on expiry and the run is told the card expired."},
+					"timeout_s":  map[string]any{"type": "integer", "description": "Per-card override of the configured auto-verdict timer, in seconds. The safe answer (deny / no pick) fires on expiry and the run is told the card expired."},
 				},
 				"required": []string{"title"},
 			},
