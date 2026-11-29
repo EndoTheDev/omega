@@ -120,7 +120,11 @@ func healthProviderFact(t *testing.T, s *Server) map[string]any {
 }
 
 // TestHealthUnsourcedShapeUnchanged: nothing sourced - no probe has run, no store is
-// mounted, no logger upgrade - so the body is exactly the pre-fact shape.
+// mounted, no logger upgrade - so the body carries only the base keys plus the
+// served bundle's build stamp when the bundle names one. An older lane whose
+// bundle carries no build.json must serve the exact pre-fact two-key body;
+// readBundleStamp over webuiFS is the same seam the server reads, so this pin is
+// true on both tree shapes and still fails on any OTHER unexpected key.
 func TestHealthUnsourcedShapeUnchanged(t *testing.T) {
 	s := newTestServer()
 	body := healthBody(t, s)
@@ -131,6 +135,12 @@ func TestHealthUnsourcedShapeUnchanged(t *testing.T) {
 		}
 	}
 	want := map[string]bool{"status": true, "uptime_seconds": true}
+	if stamp := readBundleStamp(webuiFS); stamp != "" {
+		want["bundle"] = true
+		if body["bundle"] != stamp {
+			t.Fatalf("bundle = %v, want the served build stamp %q", body["bundle"], stamp)
+		}
+	}
 	for key := range body {
 		if !want[key] {
 			t.Fatalf("unexpected body key %q: %v", key, body)
