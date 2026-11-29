@@ -583,7 +583,7 @@ installer is its own card, with its toolchain decided there.
 
 Every tag also ships `omega-<version>-darwin_<arch>-desktop.zip`, arm64
 (Apple Silicon) and amd64. The `desktop-darwin` job in `release.yml`
-(`macos-14`, one matrix leg per arch) builds the SPA, cross-builds the tag
+(`macos-latest`, one matrix leg per arch) builds the SPA, cross-builds the tag
 into the slice (`GOARCH=<arch> go build`), and hands the binary to
 `scripts/desktop-package-darwin.sh`, which renders the icon set
 (`scripts/desktopicon -icns`) and runs `scripts/desktopbundle`.
