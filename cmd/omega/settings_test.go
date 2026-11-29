@@ -15,6 +15,7 @@ import (
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/compactor"
 	"github.com/EndoTheDev/omega/harness/provider"
+	"github.com/EndoTheDev/omega/harness/verdict"
 	"github.com/EndoTheDev/omega/llm"
 	"gopkg.in/yaml.v3"
 )
@@ -68,6 +69,7 @@ func settingsKnobKeys(t *testing.T) map[string]bool {
 		"approvals.smart_policy":         true,
 		"approvals.monitor":              true,
 		"approvals.judge_fail_closed":    true,
+		"verdicts.timeout_s":             true,
 	}
 }
 
@@ -943,6 +945,98 @@ func TestHotApplyPushesCronRunTimeout(t *testing.T) {
 		t.Fatalf("re-push = %s (called %v), want 45s", stub.got, stub.pushed)
 	}
 	// An unmounted cron capsule (or a disabled module) is a no-op: no panic,.
+	hotApply(cfg, cfg.Server.DefaultWorkspace, &agent.Context{}, nil, nil, nil, nil)
+}
+
+// TestVerdictTimerRoundTrip pins the config round-trip: a saved timer - the 0 = no timer
+// value included - reloads as the same value, and the refreshed knob reports it beside its
+// own default, so 0 can never read as "unset".
+func TestVerdictTimerRoundTrip(t *testing.T) {
+	path := writeTestConfig(t, testConfigYAML)
+	def := int(verdict.DefaultTimeout / time.Second)
+
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.Verdicts.TimeoutS != def {
+		t.Fatalf("an absent verdicts key = %d, want the %d default", cfg.Verdicts.TimeoutS, def)
+	}
+
+	for _, want := range []int{0, 900} {
+		payload, err := saveSettings(path, nil, nil, nil, nil, nil, map[string]any{
+			"verdicts.timeout_s": float64(want),
+		})
+		if err != nil {
+			t.Fatalf("save %d: %v", want, err)
+		}
+		reloaded, err := LoadConfig(path)
+		if err != nil {
+			t.Fatalf("reload after saving %d: %v", want, err)
+		}
+		if reloaded.Verdicts.TimeoutS != want {
+			t.Fatalf("reloaded verdicts.timeout_s = %d, want %d", reloaded.Verdicts.TimeoutS, want)
+		}
+		knob, ok := payload.Knob("verdicts.timeout_s")
+		if !ok {
+			t.Fatal("the refreshed schema lost verdicts.timeout_s")
+		}
+		if knob.Value != want {
+			t.Errorf("knob value = %v, want %d", knob.Value, want)
+		}
+		if knob.Default != def {
+			t.Errorf("knob default = %v, want %d - a 0 value must keep its default beside it", knob.Default, def)
+		}
+		// The pane renders the number input off these three, and off the label's promise.
+		if knob.Type != "number" {
+			t.Errorf("knob type = %q, want number", knob.Type)
+		}
+		if knob.Min == nil || *knob.Min != 0 {
+			t.Errorf("knob min = %v, want 0 (the no-timer floor)", knob.Min)
+		}
+		if knob.Step == nil || *knob.Step != 1 {
+			t.Errorf("knob step = %v, want 1 second", knob.Step)
+		}
+		if !strings.Contains(knob.Label, "0 = no timer") || !strings.Contains(knob.Help, "0 = NO TIMER") {
+			t.Errorf("knob must state what 0 means: label %q help %q", knob.Label, knob.Help)
+		}
+	}
+
+	// The knob refuses a negative timer: 0 is the floor, not a signed range.
+	if _, err := saveSettings(path, nil, nil, nil, nil, nil, map[string]any{"verdicts.timeout_s": float64(-1)}); err == nil {
+		t.Fatal("a negative verdicts.timeout_s must be refused")
+	}
+}
+
+// recordingVerdictTimer is the hub's consumer-owned face, as the host resolves it.
+type recordingVerdictTimer struct {
+	got   time.Duration
+	calls int
+}
+
+func (r *recordingVerdictTimer) SetDeadline(d time.Duration) { r.got, r.calls = d, r.calls+1 }
+
+// TestHotApplyPushesVerdictTimer: the auto-verdict timer applies live, and 0 - no timer -
+// is a value the push must carry, not a skipped write.
+func TestHotApplyPushesVerdictTimer(t *testing.T) {
+	stub := &recordingVerdictTimer{}
+	pctx := &agent.Context{}
+	pctx.ApplyOffer("verdicts", "test", stub)
+
+	cfg := DefaultConfig()
+	cfg.Verdicts.TimeoutS = 0
+	hotApply(cfg, cfg.Server.DefaultWorkspace, pctx, nil, nil, nil, nil)
+	if stub.calls != 1 || stub.got != 0 {
+		t.Fatalf("push of 0 = %s (calls %d), want a real no-timer write", stub.got, stub.calls)
+	}
+
+	cfg.Verdicts.TimeoutS = 600
+	hotApply(cfg, cfg.Server.DefaultWorkspace, pctx, nil, nil, nil, nil)
+	if stub.got != 10*time.Minute {
+		t.Fatalf("re-push = %s, want the config's 600s", stub.got)
+	}
+
+	// An unmounted verdict capsule is a no-op.
 	hotApply(cfg, cfg.Server.DefaultWorkspace, &agent.Context{}, nil, nil, nil, nil)
 }
 

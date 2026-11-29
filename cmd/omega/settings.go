@@ -413,6 +413,19 @@ func settingGroups(cfg *Config) []core.SettingsGroup {
 					Help:    "the evidence-only judge unreachable: off = it adds nothing and your card still decides (fail open); on = the call is refused"},
 			},
 		},
+		{
+			Key:   "verdicts",
+			Label: "verdicts",
+			Knobs: []core.SettingsKnob{
+				// 0 is a first-class value here: no timer, the card waits for a human. The
+				// label and the help both say it, so the zero never reads as "unset".
+				{Key: "verdicts.timeout_s", Label: "auto-verdict timer (s; 0 = no timer)", Type: "number",
+					Min: ptrF(0), Step: ptrF(1),
+					Value: cfg.Verdicts.TimeoutS, Live: true,
+					Default: def.Verdicts.TimeoutS,
+					Help:    "how long a verdict card waits for an answer before it expires and the run gets the safe answer (deny / no pick), in seconds; 0 = NO TIMER: the card never auto-fires, it waits for a human; applies live - a card already pending keeps the deadline it was issued with"},
+			},
+		},
 	}
 }
 
@@ -665,6 +678,8 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 			cfg.Approvals.Mode = m
 		case "approvals.smart_policy":
 			err = setStringField(cfg, key, raw)
+		case "verdicts.timeout_s":
+			err = setInt(&cfg.Verdicts.TimeoutS, key, raw, 0, math.MaxInt32) // 0 = no timer
 		case "approvals.monitor":
 			var m string
 			if err = setString(&m, key, raw, trim); err != nil {
@@ -1078,6 +1093,26 @@ func hotApply(cfg Config, prevWorkspace string, pctx *agent.Context, setFilesWor
 		setAgentConfig(cfg.SystemPrompt, cfg.MaxTurns)
 	}
 	pushRunTimeout(pctx, cfg)
+	pushVerdictTimer(pctx, cfg)
+}
+
+// verdictTimerSetter is the host's consumer-owned face for the verdict capsule's
+// auto-verdict timer: hotApply declares its need here, the hub satisfies it with
+// SetDeadline - the owner name never leaves harness/.
+type verdictTimerSetter interface {
+	SetDeadline(time.Duration)
+}
+
+// pushVerdictTimer hands the verdict hub the configured timer. Zero is a real setting
+// (no timer, the card waits for a human), so the push is unconditional; an unmounted
+// verdict capsule is a no-op.
+func pushVerdictTimer(pctx *agent.Context, cfg Config) {
+	if pctx == nil {
+		return
+	}
+	if v, ok := pctx.Services().Resolve("verdicts").(verdictTimerSetter); ok {
+		v.SetDeadline(time.Duration(cfg.Verdicts.TimeoutS) * time.Second)
+	}
 }
 
 // runTimeoutSetter is the host's consumer-owned face for the cron capsule's fire cap:
