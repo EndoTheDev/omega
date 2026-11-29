@@ -275,7 +275,10 @@ jobs:
       fail-fast: false
       matrix:
         arch: [arm64, amd64]
-    runs-on: macos-14
+    # macos-latest is the arm64 standard image. A pinned numeric macOS label is
+    # retired on GitHub's schedule with no redirect: the job cancels at
+    # scheduling with zero steps and takes the whole tag's publish with it.
+    runs-on: macos-latest
     permissions:
       contents: read
     steps:
@@ -638,7 +641,8 @@ jobs:
     # does - version + one help call, not a suite. The copy-boot gate already
     # ran the bundle headless before the release existed; this one downloads the
     # release the user downloads.
-    runs-on: macos-14
+    # same image rule as desktop-darwin: it runs the arm64 asset natively.
+    runs-on: macos-latest
     needs: release
     permissions:
       contents: read
