@@ -12,6 +12,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// ptySupported: every supported windows carries ConPTY.
+const ptySupported = true
+
 func spawnProcess(workdir string) (process, error) {
 	var inR, inW, outR, outW windows.Handle
 	if err := windows.CreatePipe(&inR, &inW, nil, 0); err != nil {

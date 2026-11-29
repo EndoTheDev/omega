@@ -703,8 +703,8 @@ func drainUntil(t *testing.T, proc process, needle string, d time.Duration) erro
 }
 
 func TestRealPTYShellEcho(t *testing.T) {
-	if _, err := os.Stat("/dev/ptmx"); err != nil {
-		t.Skipf("no /dev/ptmx on this box: %v", err)
+	if !SupportsPTY() {
+		t.Skip("this platform build carries no pty door")
 	}
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skipf("no /bin/sh: %v", err)
@@ -738,8 +738,8 @@ func TestRealPTYShellEcho(t *testing.T) {
 // the blocking master read returns would be unreachable from now to the package
 // timeout.
 func TestDrainUntilDeadlineOnMissingNeedle(t *testing.T) {
-	if _, err := os.Stat("/dev/ptmx"); err != nil {
-		t.Skipf("no /dev/ptmx on this box: %v", err)
+	if !SupportsPTY() {
+		t.Skip("this platform build carries no pty door")
 	}
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skipf("no /bin/sh: %v", err)
