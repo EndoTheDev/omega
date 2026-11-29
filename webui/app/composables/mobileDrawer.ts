@@ -90,6 +90,10 @@ export const DRAWER_UNBRANCHED: readonly DockComponentName[] = [
   "chat",
   "viewer",
   "browser",
+  // the config documents never leave the main pane, and the main pane is the one surface
+  // the narrow viewport never collapses - no drawer has a branch to give them
+  "mcpdoc",
+  "crondoc",
 ];
 
 /**

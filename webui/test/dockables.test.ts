@@ -148,6 +148,8 @@ describe("the dockable registry", () => {
           d.title === "Notifications" && d.id === "notifications" ||
           d.title === "Terminal" && d.id === "terminal" ||
           d.title === "Logs" && d.id === "observability" ||
+          d.title === "mcp.yaml" && d.id === "mcpdoc" ||
+          d.title === "crons.yaml" && d.id === "crondoc" ||
           d.title === d.id,
         `${d.id}: unexpected label "${d.title}"`,
       );
@@ -174,17 +176,29 @@ describe("the dockable registry", () => {
       // chat AND viewer are the closable multi class.
       assert.equal(
         isClosableTab(d.id),
-        d.id === "chat" || d.id === "viewer" || d.id === "browser" || d.id === "settings",
-        `${d.id}: closable == chat|viewer|browser|settings`,
+        d.id === "chat" ||
+          d.id === "viewer" ||
+          d.id === "browser" ||
+          d.id === "settings" ||
+          d.id === "mcpdoc" ||
+          d.id === "crondoc",
+        `${d.id}: closable == chat|viewer|browser|settings|mcpdoc|crondoc`,
       );
     }
   });
 
-  it("policy split: chat + viewer are multi (t_36ceb99b); the closable class adds browser + settings singletons (t_95c91f9c, t_00e4a784)", () => {
+  it("policy split: chat + viewer are multi (t_36ceb99b); the closable class adds browser + settings singletons (t_95c91f9c, t_00e4a784), plus the on-demand config documents", () => {
     const multi = DOCKABLES.filter((d) => d.policy === "multi").map((d) => d.id);
     assert.deepEqual(multi, ["chat", "viewer"]);
     const closable = DOCKABLES.filter((d) => isClosableTab(d.id)).map((d) => d.id);
-    assert.deepEqual([...closable].sort(), ["browser", "chat", "settings", "viewer"]);
+    assert.deepEqual([...closable].sort(), [
+      "browser",
+      "chat",
+      "crondoc",
+      "mcpdoc",
+      "settings",
+      "viewer",
+    ]);
   });
 
   it("THE SEAT MAP (canvas C1): the primary sidebar seats sessions+agents+crons, the secondary the inspector views", () => {
@@ -217,7 +231,7 @@ describe("the dockable registry", () => {
     );
     assert.deepEqual(
       DOCKABLES.filter((d) => d.area === "main").map((d) => d.id),
-      ["chat", "viewer", "settings", "browser"],
+      ["chat", "viewer", "settings", "mcpdoc", "crondoc", "browser"],
     );
     assert.deepEqual(
       DOCKABLES.filter((d) => d.area === "bottom").map((d) => d.id),
@@ -271,10 +285,19 @@ describe("the dockable registry", () => {
     assert.equal(settings.policy, "singleton", "one settings tab, ever");
     assert.ok(!INSPECTOR_TAB_COMPONENTS.includes("settings"), "never a pinned inspector view");
     // MAIN_DOCKABLES (the main-area list) carries it.
-    assert.deepEqual([...MAIN_DOCKABLES], ["chat", "viewer", "settings", "browser"]);
+    assert.deepEqual([...MAIN_DOCKABLES], [
+      "chat",
+      "viewer",
+      "settings",
+      "mcpdoc",
+      "crondoc",
+      "browser",
+    ]);
     assert.ok(MAIN_DOCKABLES.includes("browser"), "browser IS a main-area tab");
     assert.ok(!MENU_DOCKABLES.includes("settings"), "no settings menu entry");
     assert.ok(!MENU_DOCKABLES.includes("viewer"), "no empty viewer menu entry");
+    assert.ok(!MENU_DOCKABLES.includes("mcpdoc"), "the config documents open through their door");
+    assert.ok(!MENU_DOCKABLES.includes("crondoc"), "no crondoc menu entry");
     assert.ok(!MENU_DOCKABLES.includes("sidebar"), "sessions never opens by menu");
     assert.ok(MENU_DOCKABLES.includes("kanban"), "kanban IS refillable");
     // the modules cockpit is NOT a dockable any more.
@@ -360,7 +383,14 @@ describe("the dockable registry", () => {
     );
     const ids = DOCKABLES.map((d) => d.id);
     assert.ok(MAIN_DOCKABLES.every((c) => ids.includes(c)));
-    assert.deepEqual([...MAIN_DOCKABLES], ["chat", "viewer", "settings", "browser"]);
+    assert.deepEqual([...MAIN_DOCKABLES], [
+      "chat",
+      "viewer",
+      "settings",
+      "mcpdoc",
+      "crondoc",
+      "browser",
+    ]);
     assert.equal(COMPONENT_TITLES.sidebar, "Sessions");
     assert.equal(COMPONENT_TITLES.insights, "Insights");
   });

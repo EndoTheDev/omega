@@ -93,6 +93,18 @@
             class="pane"
             :viewer="tab.viewer" />
         </template>
+        <!-- the config documents: one whole yaml file in the shared editor, opened by the
+             configDocument door (never minted from a menu) -->
+        <template #pane-mcpdoc>
+          <ConfigDocumentTab
+            class="pane"
+            doc="mcp" />
+        </template>
+        <template #pane-crondoc>
+          <ConfigDocumentTab
+            class="pane"
+            doc="cron" />
+        </template>
         <template #pane-cron>
           <InspectorPanel
             v-if="!isMobile"
@@ -585,6 +597,7 @@
     type PaletteCommand,
   } from "./composables/commandRegistry";
   import SettingsTab from "./components/settings/SettingsTab.vue";
+  import ConfigDocumentTab from "./components/settings/ConfigDocumentTab.vue";
   // the MODULES category id + the palette's jump signal.
   import { MODULES_CATEGORY } from "./components/settings/settingsNav";
   import { jumpToSettingsSection } from "./composables/settingsJump";
@@ -604,6 +617,12 @@
     viewerTabTitle,
     type ViewerRef,
   } from "./composables/dockables";
+  import {
+    CONFIG_DOCUMENT_OPEN_EVENT,
+    CONFIG_DOCUMENTS,
+    isConfigDocument,
+    type ConfigDocument,
+  } from "./composables/configDocument";
   const healthy = ref(false);
 
   // the tab capsules' views are static manifest lookups, not imports. A capsule whose ui/
@@ -1841,6 +1860,30 @@
     if (index < 0) return;
     dock.closeTab(pane.id, index);
   }
+
+  // the config documents' ONE opener (CONFIG_DOCUMENT_OPEN_EVENT). A live instance focuses
+  // in place; otherwise the tab opens in the last focused main pane, exactly like settings -
+  // it is a main-area tab and the never-zero law is the pane's own.
+  function openConfigDocumentTab(doc: ConfigDocument): void {
+    const component = CONFIG_DOCUMENTS[doc].component;
+    const found = findComponentTab(dock.tree.value, component);
+    if (found) {
+      dock.focus(found.paneId, found.index);
+      return;
+    }
+    const focused = lastPaneId.value ? findPane(dock.tree.value, lastPaneId.value) : null;
+    const paneId = focused && !focused.edge ? focused.id : dock.ensureMainPane();
+    dock.openSingleton(paneId, component);
+  }
+
+  function onConfigDocumentOpenEvent(e: Event) {
+    const doc = (e as CustomEvent).detail;
+    if (isConfigDocument(doc)) openConfigDocumentTab(doc);
+  }
+  window.addEventListener(CONFIG_DOCUMENT_OPEN_EVENT, onConfigDocumentOpenEvent);
+  onUnmounted(() =>
+    window.removeEventListener(CONFIG_DOCUMENT_OPEN_EVENT, onConfigDocumentOpenEvent),
+  );
 
   function openRecentSessionTab() {
     const rec = sessions.value
