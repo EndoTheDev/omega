@@ -506,27 +506,3 @@ export function jobMeta(j: CronJobWireFull): string {
   if (j.skills?.length) parts.push(`skills ${j.skills.join(", ")}`);
   return parts.length ? ` - ${parts.join(", ")}` : "";
 }
-
-const NOTE_DISPLAY_CAP = 120;
-
-// lastMeta renders the row's last-fire voice. The never-fired row stays quiet - "-"
-// means no fire, silence here is the same truth.
-export function lastMeta(j: CronJobWireFull): string {
-  if (!j.status || !j.last) return "";
-  const stamp = statusStamp(j.last);
-  if (j.status === "error" && j.status_note) {
-    const note =
-      j.status_note.length > NOTE_DISPLAY_CAP
-        ? `${j.status_note.slice(0, NOTE_DISPLAY_CAP)}...`
-        : j.status_note;
-    return ` - last error ${stamp}: ${note}`;
-  }
-  return ` - last ${j.status} ${stamp}`;
-}
-
-export function statusStamp(rfc3339: string): string {
-  const t = new Date(rfc3339);
-  if (Number.isNaN(t.getTime())) return rfc3339;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(t.getMonth() + 1)}/${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}`;
-}

@@ -13,6 +13,12 @@ export function cronDotOf(job: { status?: string }): CronDotState {
   return "never";
 }
 
+/** the row's result-line state: the live fire outranks the last outcome, so a row that
+    is firing now reads live on both the dot and the line beside it. */
+export function cronRowState(job: { status?: string; running?: boolean }): string {
+  return job.running ? "live" : cronDotOf(job);
+}
+
 /** the dot's hover voice: what the color claims, in words */
 export function cronDotLabel(job: {
   status?: string;

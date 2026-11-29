@@ -2,16 +2,18 @@
 //
 // EXISTING VERBS ONLY: Run now is POST /cron/run (one fire the schedule did not order),
 // Stop run is POST /cron/stop (cancels the fire in flight - offered only while the row
-// carries the live mark), Pause/Resume is POST /cron/toggle (the row's own pill) and
-// Delete is POST /cron/delete, opening the tab's existing armed confirm. A job an agent
-// home owns is not in main's crons.yaml, so the delete route cannot touch it and the row
-// offers none.
+// carries the live mark), Edit as yaml opens the crons.yaml tab through the config-document
+// door (a read-only document still opens, read-only: the door carries that state itself),
+// Pause/Resume is POST /cron/toggle (the row's own pill) and Delete is POST /cron/delete,
+// opening the tab's existing armed confirm. A job an agent home owns is not in main's
+// crons.yaml, so the delete route cannot touch it and the row offers none.
 
 import type { ContextMenuEntry } from "../../../webui/app/composables/contextMenu.ts";
 
 export interface CronMenuDeps {
   runNow: () => void;
   stopRun: () => void;
+  editYaml: () => void;
   toggle: () => void;
   remove: () => void;
 }
@@ -26,6 +28,7 @@ export function cronMenuItems(
   } else {
     items.push({ id: "cron:run-now", label: "Run now", run: deps.runNow });
   }
+  items.push({ id: "cron:edit-yaml", label: "Edit as yaml", run: deps.editYaml });
   items.push({ id: "cron:toggle", label: job.enabled ? "Pause" : "Resume", run: deps.toggle });
   if (!job.agent_owned) {
     items.push({ kind: "separator" });

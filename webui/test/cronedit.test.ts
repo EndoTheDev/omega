@@ -21,13 +21,11 @@ import {
   fetchSkillOptions,
   filterFieldOptions,
   jobMeta,
-  lastMeta,
   moveComboIndex,
   optionKnown,
   parseSkills,
   saveCronJob,
   skillsVoice,
-  statusStamp,
   strictSkills,
   validateDraft,
   withSkill,
@@ -240,43 +238,6 @@ test("jobMeta renders only the non-default fields", () => {
     " - agent scout",
   );
   assert.equal(jobMeta({ ...plain, skills: ["a", "b"] } as never), " - skills a, b");
-});
-
-// the last-fire status voice
-
-// A local RFC3339 stamp the formatter re-renders in the same (host) zone.
-function localRfc3339(y: number, mo: number, d: number, h: number, mi: number): string {
-  return new Date(y, mo - 1, d, h, mi).toISOString();
-}
-
-test("lastMeta speaks the last fire's outcome", () => {
-  const quiet = { name: "x", schedule: "", enabled: true, next: "" };
-  // the never-fired row stays quiet - "-" means no fire, silence here is the same truth
-  assert.equal(lastMeta(quiet as never), "");
-  const at = localRfc3339(2026, 11, 7, 2, 14);
-  assert.equal(
-    lastMeta({ ...quiet, status: "ok", last: at } as never),
-    " - last ok 11/07 02:14",
-  );
-  assert.equal(
-    lastMeta({ ...quiet, status: "error", last: at, status_note: "provider exploded" } as never),
-    ` - last error 11/07 02:14: provider exploded`,
-  );
-});
-
-test("lastMeta caps a long error note - the row stays a row", () => {
-  const at = localRfc3339(2026, 11, 7, 2, 14);
-  const long = "x".repeat(300);
-  const out = lastMeta({ name: "x", schedule: "", enabled: true, next: "", status: "error", last: at, status_note: long });
-  assert.ok(out.includes("last error 11/07 02:14: "), out);
-  assert.ok(out.endsWith("..."), "the note ends with the ellipsis");
-  // 120 chars + stamp + voice + ellipsis - the displayed note is the cap
-  assert.ok(out.length < 300, `row line length ${out.length} blew past the cap`);
-});
-
-test("statusStamp renders local compact stamps, verbatim on junk", () => {
-  assert.equal(statusStamp(localRfc3339(2026, 11, 7, 2, 14)), "11/07 02:14");
-  assert.equal(statusStamp("not-a-time"), "not-a-time");
 });
 
 // the fire-pinned skills

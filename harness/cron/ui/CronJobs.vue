@@ -294,8 +294,12 @@
                 role="img"></i>{{ j.name }}</span>
             <span class="reg-row-sub">
               <span class="cron-meta reg-row-sub-text">
-                {{ cadenceOf(j) }}<template v-if="j.next"> - next {{ shortTime(j.next) }}</template>{{ lastMeta(j) }}{{ jobMeta(j) }}
+                {{ cadenceOf(j) }}<template v-if="j.next"> - next {{ shortTime(j.next) }}</template>{{ jobMeta(j) }}
               </span>
+              <span
+                class="cron-result"
+                :class="`is-${cronRowState(j)}`"
+                :title="triggerLine(j)">{{ triggerLine(j) }}</span>
             </span>
           </div>
           <button
@@ -340,17 +344,18 @@
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
   import { isNarrowWidth } from "./narrow";
   import { openContextMenu } from "~/composables/contextMenu";
+  import { openConfigDocument } from "~/composables/configDocument";
   import { cronMenuItems } from "./cronMenu";
   // the empty-state copy lives in its own PURE module.
   import { CRON_EMPTY_HINT, CRON_EMPTY_TEXT } from "./emptyState";
   import {
     cronKeyOf,
-    runCronJobNow,
     setCronJobEnabled,
     stopCronRun,
     type CronJobWire,
   } from "./toggle";
-  import { cronDotLabel, cronDotOf } from "./statusDot";
+  import { triggerJob, triggerLine } from "./settingsTrigger";
+  import { cronDotLabel, cronDotOf, cronRowState } from "./statusDot";
   import { filterCronJobs } from "./search";
   import {
     DELIVER_TARGETS,
@@ -365,7 +370,6 @@
     fetchSkillOptions,
     filterFieldOptions,
     jobMeta,
-    lastMeta,
     mainAgentOf,
     modelChain,
     moveComboIndex,
@@ -770,7 +774,9 @@
     apply(j);
   }
 
-  // the row's right-click: Pause/Resume IS the pill, Delete opens the tab's own armed
+  // the row's right-click: Run now is the settings section's own instant trigger (one
+  // fire, no confirmation), Edit as yaml opens the crons.yaml tab through the ONE
+  // config-document door, Pause/Resume IS the pill and Delete opens the tab's own armed
   // confirm in the editor - the same guard the editor's delete button carries.
   function onRowMenu(e: MouseEvent, j: CronJobWire) {
     e.preventDefault();
@@ -778,8 +784,9 @@
       e.clientX,
       e.clientY,
       cronMenuItems(j, {
-        runNow: () => void applyRun(j, runCronJobNow),
-        stopRun: () => void applyRun(j, stopCronRun),
+        runNow: () => void applyRun(j, triggerJob),
+        stopRun: () => void applyRun(j, (job) => stopCronRun(cronKeyOf(job))),
+        editYaml: () => openConfigDocument("cron"),
         toggle: () => onToggle(j),
         remove: () => {
           startEdit(j);
@@ -811,11 +818,14 @@
     if (runPollTimer) clearTimeout(runPollTimer);
   });
 
-  async function applyRun(j: CronJobWire, act: (key: string) => Promise<CronJobWire[]>): Promise<void> {
+  async function applyRun(
+    j: CronJobWire,
+    act: (job: CronJobWire) => Promise<CronJobWire[]>,
+  ): Promise<void> {
     if (busy.value !== null) return;
     busy.value = cronKeyOf(j);
     try {
-      jobs.value = await act(cronKeyOf(j));
+      jobs.value = await act(j);
       error.value = "";
       pollRunning();
     } catch (e) {
@@ -1025,6 +1035,22 @@
   }
   .cron-meta {
     font-family: var(--mono, monospace);
+  }
+  /* the result line caps itself: an error note runs to kilobytes, the row stays a row */
+  .cron-result {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 55%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono, monospace);
+  }
+  .cron-result.is-ok {
+    color: var(--ok);
+  }
+  .cron-result.is-error {
+    color: var(--err);
   }
   /*
    * THE STATUS DOT: the last fire's outcome, one word per color (green ok / red error /

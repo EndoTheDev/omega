@@ -38,7 +38,7 @@
           <span class="settings-cron-when">{{ cadenceOf(row) }}</span>
           <span
             class="settings-cron-result"
-            :class="`is-${rowState(row)}`">{{ triggerLine(row) }}</span>
+            :class="`is-${cronRowState(row)}`">{{ triggerLine(row) }}</span>
           <button
             class="settings-cron-trigger"
             type="button"
@@ -74,7 +74,7 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
   import YamlEditor from "../../../webui/app/components/settings/YamlEditor.vue";
-  import { cronDotOf } from "./statusDot";
+  import { cronRowState } from "./statusDot";
   import { cronKeyOf, type CronJobWire } from "./toggle";
   import { triggerJob, triggerLine } from "./settingsTrigger";
 
@@ -121,10 +121,6 @@
   function cadenceOf(job: CronJobWire): string {
     if (!job.enabled) return "disabled";
     return job.schedule || (job.minutes ? `every ${job.minutes}m` : "");
-  }
-
-  function rowState(job: CronJobWire): string {
-    return job.running ? "live" : cronDotOf(job);
   }
 
   /** saveDocument is the editor's only door out: the shared save path parse-checks the
