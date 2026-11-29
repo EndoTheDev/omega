@@ -69,8 +69,8 @@ Windows users can also grab the desktop zip from the same releases
 page - unpack it anywhere, run omega.exe, and the app window opens
 with tray control and the setup wizard on first run.
 
-Linux users take `omega-vX.Y.Z-linux_arm64-desktop.tar.gz` (arm64;
-`linux_amd64` for x86), unpack it, and run the bundled binary - the
+Linux users take `omega-vX.Y.Z-desktop-linux-arm64.tar.gz` (arm64;
+`desktop-linux-amd64` for x86), unpack it, and run the bundled binary - the
 same window, tray, and settings as on Windows.
 
 The macOS desktop app builds (Apple Silicon, unsigned) and arrives in a
