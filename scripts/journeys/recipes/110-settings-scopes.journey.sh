@@ -13,26 +13,32 @@
 #   render   - clicking the agent tab switches the WHOLE pane: the nav
 #              carries exactly the four overridable categories (provider,
 #              system prompt, description, max turns) - no Commonly Used,
-#              no chat client state, no other registry domain (R3).
-#              Card t_81d0901b (0.17.2) PREPENDS a fifth entry, `modules`:
-#              module toggles are configuration over persisted module
-#              state, not a knob domain, so the entry exists on EVERY tab
-#              (the lifecycle surface heads the pane) and is knob-less -
-#              documentFor never emits it as a knob section, but the pane
-#              renders its own MODULES block (data-section="modules") at
-#              the head of the document, and a live query greys the nav
-#              entry like any no-hit category. R3 is pinned by naming the
-#              modules entry explicitly, never by counting four (nightly
-#              43586645271, red on the 0.17.2 shipped tree - the pin read
-#              4-and-provider-first and the entry had shipped).
+#              no chat client state, no other registry domain (R3) - then
+#              the APPENDED document entries in the pane's tail order:
+#              mcp, cron, modules.
+#              The appended three are document sections, not knob domains:
+#              the mcp and cron sections each edit a whole config file and
+#              the module toggles are configuration over persisted module
+#              state, so every one of them exists on EVERY tab, carries its
+#              own data-section, and its nav entry is a jump link like any
+#              other. modules rides LAST - the lifecycle surface is the
+#              pane's tail, never its head.
+#              Assert the SHAPE, never a bare count: the four overridable
+#              categories first, the appended entries after them, each
+#              named in the pane's own order. A count reds on the next
+#              appended section while naming nothing, so a stale pin reads
+#              exactly like a render break.
 #   dots     - a knob the agent's own layer names carries the dot AND the
 #              reset affordance, and the dot names its base as MAIN; a
 #              knob the layer does not name inherits main and carries
 #              neither (the seam ruling: differs-from-main, reset =
 #              override removal).
-#   search   - the filter on an agent tab narrows the DOCUMENT to the four
-#              categories only (R7) and GREYS the categories with no hit
-#              (tier-4 ruling 6), while Main keeps its own query.
+#   search   - the filter on an agent tab narrows the KNOB document to the
+#              four categories only (R7) and GREYS every nav entry with no
+#              hit (tier-4 ruling 6); the appended mcp and cron sections
+#              HIDE under a live query (a non-knob section has no hit to
+#              narrow to), modules hides with them, and Main keeps its own
+#              query.
 #   main     - back on Main the pane is untouched: the curated Commonly
 #              Used category and the chat category are in the nav.
 #
@@ -174,16 +180,23 @@ assert_eq "$tabs" "Main,$AGENT" "the strip reads [Main | $AGENT]"
 placement=$(jsq '(()=>{const s=document.querySelector(".settings-scopes"),c=document.querySelector(".settings-content"),b=document.querySelector(".settings-body"),bar=document.querySelector(".settings-content-bar");if(!s||!c||!b) return "missing";if(bar) return "stale-bar";const inside=c.contains(s),outside=!b.contains(s);const before=(s.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING)!==0;return inside&&outside&&before?"head":"misplaced"})()' 2>&1 | tr -d '"')
 assert_eq "$placement" "head" "the strip heads the CONTENT pane, above the scrollport, and NO heading stripe remains"
 
-# --- the agent tab: exactly the four overridable categories (R3) ---
+# --- the agent tab: the four overridable categories (R3) first, then the
+# appended document entries (mcp, cron, modules) in the pane's tail order ---
 clicked=$(jsq "(()=>{const t=[...document.querySelectorAll('.settings-scopes .settings-scope-tab')].find(b=>(b.textContent||'').trim()==='$AGENT');if(!t) return 0;t.click();return 1})()" 2>&1 | tr -d '"')
 assert_eq "$clicked" "1" "the agent tab is clickable"
 
-if ! wait_js "(()=>{const g=[...document.querySelectorAll('.settings-nav-cat')].map(e=>(e.getAttribute('data-category')||''));return g.length===5&&g.slice(0,4).join(',')==='provider,system_prompt,description,max_turns'&&g[4]==='modules'})()" 15; then
-  die "agent tab never rendered the four scope categories (nav: $(jsq '(()=>{return [...document.querySelectorAll(".settings-nav-cat")].map(e=>e.getAttribute("data-category")).join(",")})()' 2>&1 | tr -d '"'))"
+# the SHAPE, not a count: the four overridable categories head the nav and the
+# appended document entries follow them in the pane's own order. A miss NAMES
+# the rendered nav rather than leaving a bare timeout.
+nav_pin='g.slice(0,4).join(",")==="provider,system_prompt,description,max_turns"&&g.slice(4).join(",")==="mcp,cron,modules"'
+if ! poll_js "(()=>{const g=[...document.querySelectorAll('.settings-nav-cat')].map(e=>(e.getAttribute('data-category')||''));return $nav_pin})()" 15; then
+  die "agent tab nav is not the four overridable categories then the appended mcp, cron, modules entries (nav: $(jsq '(()=>{return [...document.querySelectorAll(".settings-nav-cat")].map(e=>e.getAttribute("data-category")).join(",")})()' 2>&1 | tr -d '"'))"
 fi
 cats=$(jsq '(()=>{return [...document.querySelectorAll(".settings-nav-cat .settings-nav-label")].map(e=>(e.textContent||"").trim()).join(",")})()' 2>&1 | tr -d '"')
-# card t_f05b1f28 item 1: the MODULES entry rides LAST (the pane's tail)
-assert_eq "$cats" "provider,system prompt,description,max turns,modules" "the agent tab's nav carries the four overridable categories + modules last"
+# the four overridable categories first, the appended entries after them, and
+# modules LAST (the lifecycle surface is the pane's tail, never its head)
+assert_eq "$cats" "provider,system prompt,description,max turns,mcp,cron,modules" "the agent tab's nav carries the four overridable categories, then the appended mcp, cron, modules entries (modules last)"
+step "ok: agent-tab nav = $cats"
 
 # the main-scope surfaces never ride an agent tab: not the curated
 # category, not the chat client-state category
@@ -212,7 +225,7 @@ doc_sections() {
   jsq '(()=>{return [...document.querySelectorAll(".settings-category")].map(x=>x.getAttribute("data-section")).join(",")})()' 2>&1 | tr -d '"'
 }
 
-assert_eq "$(doc_sections)" "provider,system_prompt,description,max_turns,modules" "the agent tab's DOCUMENT carries the four scope sections then modules last (the headings are the surface now - no stripe)"
+assert_eq "$(doc_sections)" "provider,system_prompt,description,max_turns,mcp,cron,modules" "the agent tab's DOCUMENT carries the four scope sections, then the appended mcp, cron and modules sections in the nav's own order (the headings are the surface now - no stripe)"
 
 assert_eq "$(navclick provider)" "1" "the provider category is in the agent nav"
 if ! wait_js "(()=>{return !!document.querySelector('.setting-item')})()" 10; then
@@ -281,8 +294,10 @@ esac
 locked=$(jsq '(()=>{return document.querySelector(".settings-error")?1:0})()' 2>&1 | tr -d '"')
 assert_eq "$locked" "0" "the write did not lock the tab"
 
-# --- R7: the search on an agent tab filters its four categories only,
-# and tier 4 GREYS the nav instead of hiding it (ruling 6) ---
+# --- R7: the search on an agent tab filters its four KNOB categories only;
+# tier 4 GREYS the nav entries instead of hiding them (ruling 6), while the
+# appended mcp and cron sections HIDE (they are whole-file editors with no
+# knob hit to narrow to) ---
 ab fill '.settings-filterbar input' "model" >/dev/null 2>&1 || die "search input never accepted text"
 if ! wait_js "(()=>{const s=[...document.querySelectorAll('.settings-category')].map(x=>x.getAttribute('data-section'));return s.length===1&&s[0]==='provider'})()" 10; then
   die "agent-tab search did not narrow the content pane to the provider hits"
@@ -293,11 +308,14 @@ case ",$hits," in
   *,model\ name,*) step "ok: the model row is the surviving hit" ;;
   *) die "the search hit list lost the model row (hits: $hits)" ;;
 esac
-# the nav keeps its five entries and greys the four with no hit (modules is
-# knob-less, so a query greys it too - card t_81d0901b's entry is a lifecycle
-# surface, never a search hit)
+# the nav keeps ALL SEVEN entries and greys the SIX with no hit - provider is
+# the only hit. mcp and cron are whole-file document sections, not knob
+# categories, so a live query greys their entries like modules' and also HIDES
+# their sections; the greyed count therefore does not scale with the entry
+# count, it is MEASURED here (7 entries, 6 greyed).
 navshape=$(jsq '(()=>{const all=document.querySelectorAll(".settings-nav-cat").length;const dim=document.querySelectorAll(".settings-nav-cat.dim").length;return all+"|"+dim})()' 2>&1 | tr -d '"')
-assert_eq "$navshape" "5|4" "the nav keeps its shape (5 entries) and greys the 4 with no hit"
+assert_eq "$navshape" "7|6" "the nav keeps its shape (7 entries: the four overridable categories + mcp, cron, modules) and greys the 6 with no hit"
+step "ok: query shape = $navshape (entries|greyed under the live query)"
 
 # --- back to Main: per-scope search + the tier-2b pane is untouched ---
 clicked=$(jsq "(()=>{const t=[...document.querySelectorAll('.settings-scopes .settings-scope-tab')].find(b=>(b.textContent||'').trim()==='Main');if(!t) return 0;t.click();return 1})()" 2>&1 | tr -d '"')
