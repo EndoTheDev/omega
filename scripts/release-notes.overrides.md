@@ -29,13 +29,12 @@ Rules for the text:
 
 ## v0.19.2
 
-hook: The platform release: the omega desktop app comes to Linux and the Mac - the same window, tray, and settings on every machine you own.
+hook: The platform release: the omega desktop app comes to Linux - the same window, tray, and settings, now on your server desk too.
 
 - the desktop app now runs on Linux - download, unpack, run: the same window, tray, and settings as on Windows
-- the Mac app ships unsigned - the first launch needs the right-click > Open path once, then it opens like any app
 - a saved remote instance's events reach the desktop tray - its runs toast where you sit
 - the bottom pane's divider drags the full height - the old ceiling is gone, the composer's minimum is the only floor
-- one release now ships the desktop app for all three platforms in a single tag run
+- the darwin server archives ship as always - the macOS desktop app builds and arrives in a coming release
 
 ## v0.19.1
 
