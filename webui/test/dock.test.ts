@@ -474,8 +474,15 @@ describe("tab ops", () => {
     });
   });
 
-  it("MAIN_DOCKABLES: the MAIN-area inventory (card t_4ae27e0d; insights left, t_d7fd3ad3; the viewer joined, t_36ceb99b; the browser joined, t_95c91f9c; settings rejoined on demand, t_00e4a784)", () => {
-    assert.deepEqual([...MAIN_DOCKABLES], ["chat", "viewer", "settings", "browser"]);
+  it("MAIN_DOCKABLES: the MAIN-area inventory (card t_4ae27e0d; insights left, t_d7fd3ad3; the viewer joined, t_36ceb99b; the browser joined, t_95c91f9c; settings rejoined on demand, t_00e4a784; the config documents joined on demand)", () => {
+    assert.deepEqual([...MAIN_DOCKABLES], [
+      "chat",
+      "viewer",
+      "settings",
+      "mcpdoc",
+      "crondoc",
+      "browser",
+    ]);
   });
 });
 

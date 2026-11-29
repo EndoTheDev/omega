@@ -22,6 +22,8 @@ export const DOCK_COMPONENTS = [
   "tools",
   "agents",
   "settings",
+  "mcpdoc",
+  "crondoc",
   "kanban",
   "insights",
   "mcp",
@@ -186,6 +188,25 @@ export const DOCKABLE_INVENTORY: readonly (Omit<DockableComponent, "minPx" | "ar
     closable: true,
   },
   {
+    // the whole mcp.yaml in the shared editor; the configDocument door is its only entry
+    // point (an empty document tab means nothing, so never in the '+' menu)
+    id: "mcpdoc",
+    title: "mcp.yaml",
+    icon: "file-config",
+    policy: "singleton",
+    class: "main",
+    closable: true,
+  },
+  {
+    // the whole crons.yaml in the shared editor, same door and same law
+    id: "crondoc",
+    title: "crons.yaml",
+    icon: "file-config",
+    policy: "singleton",
+    class: "main",
+    closable: true,
+  },
+  {
     id: "kanban",
     title: "kanban",
     icon: "kanban",
@@ -255,6 +276,8 @@ const DOCKABLE_MIN_PX: Record<DockComponentName, number> = {
   tools: MIN_PANE_PX,
   agents: MIN_PANE_PX,
   settings: MIN_PANE_PX,
+  mcpdoc: MIN_PANE_PX,
+  crondoc: MIN_PANE_PX,
   kanban: MIN_PANE_PX,
   insights: MIN_PANE_PX,
   mcp: MIN_PANE_PX,
@@ -425,13 +448,17 @@ export const COMPONENT_TITLES: Record<DockComponentName, string> =
 export const MAIN_DOCKABLES: readonly DockComponentName[] =
   DOCKABLES.filter((d) => d.area === "main").map((d) => d.id);
 
-// the '+' / empty-pane MENU inventory; sessions is locked, so the loader alone seats it
+// the '+' / empty-pane MENU inventory; sessions is locked, so the loader alone seats it.
+// The config documents open through the configDocument door - their tabs are never minted
+// empty from a menu, so they sit out too.
 export const MENU_DOCKABLES: readonly DockComponentName[] = DOCKABLES
   .filter(
     (d) =>
       d.id !== "sidebar" &&
       d.id !== "settings" &&
-      d.id !== "viewer",
+      d.id !== "viewer" &&
+      d.id !== "mcpdoc" &&
+      d.id !== "crondoc",
   )
   .map((d) => d.id);
 
