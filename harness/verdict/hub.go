@@ -16,7 +16,8 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-// DefaultTimeout is the per-card default deadline: twenty minutes.
+// DefaultTimeout is the per-card default deadline: twenty minutes. It is the floor a
+// hub built with no config runs on; the host pushes the configured timer at mount.
 const DefaultTimeout = 20 * time.Minute
 
 // cardHub is the consumer-side face the tool provider holds (part 3 seam constitution).
@@ -64,6 +65,33 @@ func NewHub(store agent.StoreProvider, logger agent.LoggerProvider) *Hub {
 	return &Hub{store: store, logger: logger, deadline: DefaultTimeout}
 }
 
+// SetDeadline applies the configured auto-verdict timer. Zero (or negative) means NO
+// TIMER: an issued card never expires and waits for a human - a first-class value, not a
+// fallback to DefaultTimeout. Cards already pending keep the deadline they were issued
+// with; the next Ask reads the new one.
+func (h *Hub) SetDeadline(d time.Duration) {
+	h.mu.Lock()
+	h.deadline = d
+	h.mu.Unlock()
+}
+
+// Timeout reports the configured timer (zero = none) for the prompt guidance, which must
+// not promise an expiry the hub will never fire.
+func (h *Hub) Timeout() time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.deadline
+}
+
+// deadlineFor resolves one card's deadline: an explicit per-card override wins, else the
+// configured timer. Zero means the card carries no timer at all.
+func (h *Hub) deadlineFor(cardTimeoutS int) time.Duration {
+	if cardTimeoutS > 0 {
+		return time.Duration(cardTimeoutS) * time.Second
+	}
+	return h.Timeout()
+}
+
 // OnCardRegistered registers an issuance notification. Issuance only: Answer and expiry
 // do not notify - the tool result on the answer path already hints the shell. Listeners
 // are called on the Ask goroutine outside the hub lock, in registration order; a slow
@@ -97,11 +125,10 @@ func (h *Hub) Ask(ctx context.Context, card core.QuestionPrompt) (core.QuestionA
 		}
 		card.ID = id
 	}
-	timeout := h.deadline
-	if card.TimeoutS > 0 {
-		timeout = time.Duration(card.TimeoutS) * time.Second
+	timeout := h.deadlineFor(card.TimeoutS)
+	if timeout > 0 {
+		card.ExpiresAt = time.Now().Add(timeout)
 	}
-	card.ExpiresAt = time.Now().Add(timeout)
 
 	state := &cardState{prompt: card, answer: make(chan core.QuestionAnswer, 1)}
 
@@ -120,8 +147,11 @@ func (h *Hub) Ask(ctx context.Context, card core.QuestionPrompt) (core.QuestionA
 		fn(card)
 	}
 
-	timer := time.AfterFunc(timeout, func() { h.expire(card.ID) })
-	defer timer.Stop()
+	// No timer (0 = wait for a human) means no expiry goroutine at all.
+	if timeout > 0 {
+		timer := time.AfterFunc(timeout, func() { h.expire(card.ID) })
+		defer timer.Stop()
+	}
 
 	select {
 	case v, ok := <-state.answer:
@@ -279,7 +309,8 @@ func (h *Hub) Answer(sessionID, cardID string, v core.QuestionAnswer) (core.Ques
 	return v, nil
 }
 
-// Pending implements core.VerdictsProvider: unanswered, unexpired cards, oldest first.
+// Pending implements core.VerdictsProvider: unanswered, unexpired cards, the nearest
+// deadline first. A card with no timer (a zero ExpiresAt) never expires and sorts last.
 func (h *Hub) Pending(sessionID string) []core.QuestionPrompt {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -292,12 +323,17 @@ func (h *Hub) Pending(sessionID string) []core.QuestionPrompt {
 		if sessionID != "" && c.prompt.SessionID != sessionID {
 			continue
 		}
-		if now.After(c.prompt.ExpiresAt) {
+		if !c.prompt.ExpiresAt.IsZero() && now.After(c.prompt.ExpiresAt) {
 			continue
 		}
 		out = append(out, c.prompt)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].ExpiresAt.Before(out[j].ExpiresAt) })
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].ExpiresAt.IsZero() != out[j].ExpiresAt.IsZero() {
+			return out[j].ExpiresAt.IsZero()
+		}
+		return out[i].ExpiresAt.Before(out[j].ExpiresAt)
+	})
 	return out
 }
 

@@ -289,6 +289,21 @@ settings (the `approvals_model` slot, above):
 | `approvals.monitor`        | `log-only` | `log-only` \| `enforce`. The request-only detector set's rollout: log-only records WOULD-BLOCK and never blocks (the soak) |
 | `approvals.judge_fail_closed` | `false` | The evidence-only judge unreachable: `false` fails open (the human still decides), `true` refuses the call               |
 
+## The verdict timer
+
+A verdict card hard-pauses the turn until a human answers it. The
+auto-verdict timer caps that wait: on expiry the card settles with the
+safe answer (deny / no pick) and the run is told it expired. One
+config.yaml knob, also editable in the settings pane's `verdicts`
+group:
+
+| Key                    | Default  | Meaning                                                                                                                                                                                                              |
+| ---------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `verdicts.timeout_s`   | `1200`   | Seconds a card waits before it auto-expires. `0` = NO TIMER: the card never fires on its own, it waits for a human - a first-class value, not a fallback. Applies live; a card already pending keeps its issued deadline |
+
+A per-card `timeout_s` (the `verdict.request` tool argument) still
+overrides the knob for that one card, whatever the config says.
+
 ## The shell registry
 
 There is ONE shell domain: `shell.run` starts a

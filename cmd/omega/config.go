@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/EndoTheDev/omega/agent"
 	agentapi "github.com/EndoTheDev/omega/agent/api"
@@ -27,8 +28,8 @@ import (
 	"github.com/EndoTheDev/omega/harness/store"
 	"github.com/EndoTheDev/omega/harness/terminal"
 	"github.com/EndoTheDev/omega/harness/trust"
+	"github.com/EndoTheDev/omega/harness/verdict"
 	"gopkg.in/yaml.v3"
-	"time"
 )
 
 type Config struct {
@@ -60,6 +61,7 @@ type Config struct {
 	Kanban          KanbanConfig      `yaml:"kanban"`
 	Continuous      continuous.Config `yaml:"continuous"`
 	Approvals       ApprovalConfig    `yaml:"approvals"`
+	Verdicts        VerdictsConfig    `yaml:"verdicts"`
 	Process         ProcessConfig     `yaml:"process"`
 	// Updates is the update channel: one engine, release-managed installs only.
 	Updates         UpdatesConfig     `yaml:"updates"`
@@ -416,6 +418,14 @@ type ApprovalConfig struct {
 	JudgeFailClosed bool `yaml:"judge_fail_closed"`
 }
 
+// VerdictsConfig is the verdict capsule's own config: the auto-verdict timer.
+type VerdictsConfig struct {
+	// TimeoutS is how long a verdict card waits for an answer before it expires with the
+	// safe answer (deny / no pick). 0 = NO TIMER: the card never auto-fires and waits for
+	// a human - a first-class value, not a fallback to the default.
+	TimeoutS int `yaml:"timeout_s"`
+}
+
 type ProcessConfig struct {
 	LogMaxBytes      int64 `yaml:"log_max_bytes"`
 	KillGraceSeconds int   `yaml:"kill_grace_seconds"`
@@ -481,6 +491,9 @@ func DefaultConfig() Config {
 			Mode:    "manual",
 			Monitor: approval.MonitorLogOnly,
 		},
+		// The verdict timer's default IS the hub's own floor, read from one constant so a
+		// config-less hub and a default config can never disagree.
+		Verdicts: VerdictsConfig{TimeoutS: int(verdict.DefaultTimeout / time.Second)},
 		// The desktop window options: today's behavior is the default, so an untouched
 		// config keeps hiding on close and never launches to the tray.
 		Desktop: DesktopConfig{CloseToTray: true},
@@ -871,6 +884,9 @@ func (c Config) Validate() error {
 	if !approval.ValidMonitor(c.Approvals.Monitor) {
 		return fmt.Errorf("config: approvals.monitor must be log-only or enforce, got %q", c.Approvals.Monitor)
 	}
+	if c.Verdicts.TimeoutS < 0 {
+		return fmt.Errorf("config: verdicts.timeout_s must be >= 0 (0 = no timer), got %d", c.Verdicts.TimeoutS)
+	}
 	// The update channel: two channels, and the managed declaration is one of the three
 	// words - a typo must fail here, never silently read as "off".
 	if c.Updates.Channel != "" && c.Updates.Channel != "stable" && c.Updates.Channel != "nightly" {
@@ -944,6 +960,8 @@ func (c Config) ConfigSection(name string) (any, bool) {
 		return cont, true
 	case "approvals":
 		return approvalSection(c), true
+	case "verdicts":
+		return verdict.Config{TimeoutSeconds: c.Verdicts.TimeoutS}, true
 	case "process":
 		return terminal.RegistryConfig{
 			Home:             omegaHome(),
