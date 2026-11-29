@@ -250,12 +250,12 @@ grep -qF "previous stable tag: \`v1.1.1\`" "$(last_body)" && ok \
 # --- T11: an MSYS temp base still yields a readable payload ---------------
 # mktemp under a POSIX /tmp returns a path a NATIVE python cannot open; the
 # body must reach the payload through the shell's own handle.
-KEEP_TMPDIR="$TMPDIR"
+KEEP_TMPDIR="${TMPDIR:-}"
 unset TMPDIR
 OUT="$(cd "$FX" && PATH="$STUB_POSIX/bin:$PATH" bash "$POST" v1.2.0 \
 	--release-body "$RELBODY" --dry-run --payload "$SUITE/msys.json" 2>&1)"
 RC=$?
-TMPDIR="$KEEP_TMPDIR"
+if [ -n "$KEEP_TMPDIR" ]; then export TMPDIR="$KEEP_TMPDIR"; else unset TMPDIR; fi
 [ "$RC" -eq 0 ] && ok || bad "T11: a dry run under a POSIX temp base must exit 0 (got $RC: $OUT)"
 if [ -f "$SUITE/msys.json" ]; then
 	ok
