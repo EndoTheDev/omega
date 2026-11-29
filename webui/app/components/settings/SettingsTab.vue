@@ -193,7 +193,7 @@
       :class="{ 'settings-readonly': scopeReadOnly }"
       @scroll.passive="onBodyScroll">
       <p
-      v-if="!loadError && totalCount === 0 && !modulesShown"
+      v-if="!loadError && totalCount === 0 && !modulesShown && !mcpShown"
       class="settings-empty">
         {{ emptyText }}
       </p>
@@ -359,6 +359,23 @@
     </section>
     </template>
     <!--
+      the MCP section is the servers document, not knobs: the tab lists what mcp.yaml
+      holds and edits the whole file through the shared YAML editor. Its nav entry is
+      appended like MODULES, so the jump/anchor/spy machinery treats it the same, and a
+      live query or "modified only" HIDES it.
+    -->
+    <section
+      v-if="mcpShown"
+      class="settings-category settings-mcp-category"
+      data-category="mcp"
+      data-section="mcp">
+      <h2 class="settings-section-title">
+        mcp
+        <span class="settings-knob-count">{{ mcpCount }}</span>
+      </h2>
+      <McpServersSection :narrow="narrow" @count="mcpCount = $event" />
+    </section>
+    <!--
       the MODULES section is the pane's TAIL, and its nav entry (settingsNav's
       modulesNavCategory) is a jump link like any other: it carries .settings-category +
       data-section, so the jump/anchor/spy machinery treats it the same. No module row
@@ -506,7 +523,9 @@
     documentFor,
     expandedCategoryIds,
     groupBySurface,
+    MCP_CATEGORY,
     matchingCategoryIds,
+    mcpNavCategory,
     modulesNavCategory,
     paneScrollIsUser,
     paneScrollOwns,
@@ -533,6 +552,7 @@
     type SurfaceGroup,
   } from "./settingsNav";
   import ModulesSection from "./ModulesSection.vue";
+  import McpServersSection from "../../../../harness/mcp/ui/ServersSettings.vue";
   import UpdatesSection from "./UpdatesSection.vue";
   import { useSettingsJump } from "~/composables/settingsJump";
   import { useNarrow } from "~/composables/narrow";
@@ -994,9 +1014,14 @@
   // surface class, and those groups decide the order as well as the headers: `nav` is the
   // flattened group list, so jump links, document and spy all walk ONE order.
   const moduleCount = ref(0);
+  const mcpCount = ref(0);
   const navGroups = computed<SurfaceGroup<NavCategory>[]>(() =>
     groupBySurface(
-      [...buildNav(withSubgroups(allGroups.value)), modulesNavCategory(moduleCount.value)],
+      [
+        ...buildNav(withSubgroups(allGroups.value)),
+        mcpNavCategory(mcpCount.value),
+        modulesNavCategory(moduleCount.value),
+      ],
       (cat) => cat.surface,
     ),
   );
@@ -1268,7 +1293,9 @@
       });
       return false;
     }
-    if (!modulesShown.value) return false;
+    // a non-knob section the filter hid has no node to land on
+    if (id === MCP_CATEGORY && !mcpShown.value) return false;
+    if (id === MODULES_CATEGORY && !modulesShown.value) return false;
     const root = bodyEl.value;
     if (!root || !root.querySelector(`.settings-category[data-section="${id}"]`)) {
       return false;
@@ -1669,6 +1696,14 @@
       (filterSection.value === null || filterSection.value === MODULES_CATEGORY),
   );
 
+  // the MCP section edits a whole config file - also not a knob, and hidden the same way.
+  const mcpShown = computed(
+    () =>
+      !searching.value &&
+      !modifiedOnly.value &&
+      (filterSection.value === null || filterSection.value === MCP_CATEGORY),
+  );
+
   // predicate: the SAME modified test the rows carry, asked through the knob's own
   // domain (the dot and the switch can never disagree about which knobs are modified).
   const knobModified = (knob: SettingKnob): boolean =>
@@ -1699,6 +1734,7 @@
 
   const spyOrder = computed<string[]>(() => [
     ...spyTargetIds(docSections.value),
+    ...(mcpShown.value ? [MCP_CATEGORY] : []),
     ...(modulesShown.value ? [MODULES_CATEGORY] : []),
   ]);
   let spyObserver: IntersectionObserver | null = null;

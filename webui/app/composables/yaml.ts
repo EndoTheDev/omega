@@ -56,6 +56,20 @@ export async function yamlFault(text: string): Promise<string | null> {
   return null;
 }
 
+/** yamlValue parses a document into plain data. Null when it does not parse (or is
+    blank): the caller's list has no rows until the text is valid, and the editor's own
+    fault line is the report. Structural only - what the keys MEAN is not this door's
+    business. */
+export async function yamlValue(text: string): Promise<unknown | null> {
+  if (!text.trim()) return null;
+  const { parse } = await yamlModule();
+  try {
+    return parse(text, { prettyErrors: true, uniqueKeys: true });
+  } catch {
+    return null;
+  }
+}
+
 /**
  * saveYamlText is the shared save path: parse-check, then write. A document that fails
  * the check never reaches `write`, and every failure - the parser's or the writer's -

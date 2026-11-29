@@ -273,6 +273,60 @@ test("a keystroke during the save round-trip stays dirty - the writer took the d
   app.unmount();
 });
 
+test("applyText is an edit, not a refetch - spliced text stays unsaved until the next save", async () => {
+  const Editor = await module();
+  const doc = ref(CONFIG_DOC);
+  const written: string[] = [];
+
+  const parent = defineComponent({
+    setup() {
+      return () =>
+        h(Editor, {
+          modelValue: doc.value,
+          label: "config.yaml",
+          writer: (text: string) => {
+            written.push(text);
+            return Promise.resolve({ ok: true });
+          },
+          "onUpdate:modelValue": (text: string) => {
+            doc.value = text;
+          },
+        });
+    },
+  });
+
+  const app = renderer.createApp(parent);
+  app.provide(ssrContextKey, { modules: new Set<string>() });
+  app.config.warnHandler = () => {};
+  app.mount(hostNode("#test"));
+
+  const api = (
+    app._instance as unknown as {
+      subTree: { component: { exposed: unknown } };
+    }
+  ).subTree.component.exposed as {
+    save: () => Promise<void>;
+    applyText: (next: string) => void;
+    dirty: Ref<boolean>;
+  };
+
+  const spliced = `${CONFIG_DOC}  spliced: true\n`;
+  api.applyText(spliced);
+  await nextTick();
+
+  assert.equal(doc.value, spliced, "the parent holds the spliced document");
+  assert.equal(
+    api.dirty.value,
+    true,
+    "the splice is an edit: what the file holds is still the old document",
+  );
+
+  await api.save();
+  assert.deepEqual(written, [spliced], "the next save carries the spliced text");
+  assert.equal(api.dirty.value, false, "and only then is it clean");
+  app.unmount();
+});
+
 after(async () => {
   await server?.close();
 });

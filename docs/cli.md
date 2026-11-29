@@ -566,7 +566,10 @@ when the config came from `mcp.json`, every write is refused with the
 reason (edit that source directly). The HTTP face is
 `GET /mcp/servers`, `POST /mcp/save`, `POST /mcp/delete`, `POST
 /mcp/toggle`, `POST /mcp/reload` - each write answers the fresh server
-listing, so one response carries the state it landed.
+listing, so one response carries the state it landed - plus `GET/PUT
+/mcp/yaml`, the whole-document door the settings pane's edit-as-YAML tab
+rides (masked values on the read, mask-restored and atomically written on
+the save).
 
 ## Global flags
 
