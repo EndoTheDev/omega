@@ -189,7 +189,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          tarball="dist/omega-$VERSION-linux_$ARCH-desktop.tar.gz"
+          tarball="dist/omega-$VERSION-desktop-linux-$ARCH.tar.gz"
           extract="$RUNNER_TEMP/omega-desktop-extract"
           mkdir -p "$extract"
           tar xzf "$tarball" -C "$extract"
@@ -259,7 +259,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-linux-${{ matrix.arch }}
-          path: dist/omega-${{ steps.version.outputs.VERSION }}-linux_${{ matrix.arch }}-desktop.tar.gz
+          path: dist/omega-${{ steps.version.outputs.VERSION }}-desktop-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
 
@@ -415,7 +415,7 @@ jobs:
           ## omega ${{ steps.version.outputs.VERSION }}
 
           ### Downloads
-          - **Linux desktop** (app window, tray, settings): `omega-${{ steps.version.outputs.VERSION }}-linux_arm64-desktop.tar.gz` (arm64 / Raspberry Pi), `omega-${{ steps.version.outputs.VERSION }}-linux_amd64-desktop.tar.gz` (amd64)
+          - **Linux desktop** (app window, tray, settings): `omega-${{ steps.version.outputs.VERSION }}-desktop-linux-arm64.tar.gz` (arm64 / Raspberry Pi), `omega-${{ steps.version.outputs.VERSION }}-desktop-linux-amd64.tar.gz` (amd64)
           - **Windows desktop** (app window, tray, start with Windows): `omega-${{ steps.version.outputs.VERSION }}-windows-desktop.zip`
           - **Windows**: `omega-${{ steps.version.outputs.VERSION }}-windows_amd64.zip`
           - **Linux**: `omega-${{ steps.version.outputs.VERSION }}-linux_amd64.tar.gz`
@@ -473,8 +473,8 @@ jobs:
           generate_release_notes: true
           prerelease: ${{ steps.version.outputs.PRERELEASE == 'true' }}
           files: |
-            dist/omega-${{ steps.version.outputs.VERSION }}-linux_arm64-desktop.tar.gz
-            dist/omega-${{ steps.version.outputs.VERSION }}-linux_amd64-desktop.tar.gz
+            dist/omega-${{ steps.version.outputs.VERSION }}-desktop-linux-arm64.tar.gz
+            dist/omega-${{ steps.version.outputs.VERSION }}-desktop-linux-amd64.tar.gz
             dist/omega-${{ steps.version.outputs.VERSION }}-windows-desktop.zip
             dist/omega-${{ steps.version.outputs.VERSION }}-windows_amd64.zip
             dist/omega-${{ steps.version.outputs.VERSION }}-linux_amd64.tar.gz
