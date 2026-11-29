@@ -298,6 +298,8 @@ chk "A4: place payload keeps no previous-binary backup" \
 	has "$(payload place)" omega.bak
 chk "A4: fetch payload does not build the release asset name" \
 	has "$(payload fetch)" "omega-\$DEPLOY_VERSION-\$DEPLOY_PLATFORM.tar.gz"
+chk "A4: fetch payload does not look the checksum up by the release filename" \
+	has "$(payload fetch)" '$2 == n'
 chk "A4: fetch payload does not verify the checksum" has "$(payload fetch)" sha256sum
 chk "A4: fetch step does not carry the release download base" \
 	has "$(cmdline fetch)" "DEPLOY_BASE=https://github.com/EndoTheDev/omega/releases/download"

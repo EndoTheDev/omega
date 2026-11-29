@@ -205,8 +205,10 @@ url="$DEPLOY_BASE/$DEPLOY_VERSION/$asset"
 echo "  $url"
 curl -fsSL --retry 3 --retry-delay 2 -o "$asset" "$url"
 curl -fsSL --retry 3 --retry-delay 2 -o checksums.txt "$DEPLOY_BASE/$DEPLOY_VERSION/checksums.txt"
-want=$(awk -v t="$DEPLOY_PLATFORM" '$2 == t { print $1; exit }' checksums.txt)
-[ -n "$want" ] || { echo "checksums.txt has no $DEPLOY_PLATFORM entry" >&2; exit 1; }
+# checksums.txt names release assets, so the lookup key is the asset filename
+# this fetch just downloaded - never a bare platform tag.
+want=$(awk -v n="$asset" '$2 == n { print $1; exit }' checksums.txt)
+[ -n "$want" ] || { echo "checksums.txt has no entry for $asset" >&2; exit 1; }
 got=$(sha256sum "$asset" | cut -d' ' -f1)
 [ "$want" = "$got" ] || { echo "sha256 mismatch for $asset: want $want got $got" >&2; exit 1; }
 echo "  sha256 ok: $got"

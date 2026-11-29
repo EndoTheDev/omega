@@ -3,35 +3,48 @@ set -euo pipefail
 
 # release-checksums.sh <dist-dir>
 #
-# Generates <dist-dir>/checksums.txt for a release. Every asset gets TWO
-# lines, both carrying the same SHA256:
+# Writes <dist-dir>/checksums.txt: ONE sha256sum-format line per release
+# asset, and nothing else.
 #
-#   1. the full release filename (sha256sum output format) - what the
-#      current updater matches, by substring:
-#        3e9a490...  omega-v0.15.2-windows_amd64.zip
-#   2. a bare platform-tag alias - what binaries built before 2026-10-16
-#      (v0.6.0 and older) require, because their baked-in verifyChecksum
-#      matches entries by strings.HasSuffix(filename, "<goos>_<goarch>")
-#      and a real filename never ends with the bare tag (it ends with
-#      .zip or .tar.gz), so those installs abort self-update with
-#      "checksums.txt has no entry for <tag>" and strand:
-#        3e9a490...  windows_amd64
+#   3e9a490...  omega-v0.19.3-windows_amd64.zip
 #
-# The wild binaries cannot be patched; the release side must stay legible
-# to both matchers (card t_3d123470). Every future checksums.txt format
-# change must keep both shapes green - scripts/release-checksums_test.sh
-# pins the contract, and the legacy consumer shape is pinned from the Go
-# side in cmd/omega/checksum_test.go.
+# The file lists assets, so every name in it must BE one: the line is what a
+# user hands to `sha256sum -c`, and a line the release cannot serve is a
+# defect no matter how it got there. Two shapes never appear:
 #
-# Once no supported install predates v0.7.0 the alias lines can be
-# dropped; until then they are load-bearing for self-update.
+#   - a bare platform tag (windows_amd64, linux_arm64_desktop): not a
+#     filename, so no download can carry it. Binaries built before v0.7.0
+#     look one up by suffix and find nothing - those installs are replaced by
+#     hand, not carried forward.
+#   - a copy nested under an artifact or staging directory
+#     (desktop-windows/omega-<ver>-windows-desktop.zip left by
+#     download-artifact, omega-<ver>-linux_arm64/ left by the server builds):
+#     build scaffolding, never released under that path.
+#
+# Only top-level archives are hashed. scripts/release-checksums_test.sh pins
+# the shape, and the run ends with `sha256sum -c` over the file it wrote - a
+# junk line fails the release step instead of shipping.
+#
+# Both fields are written here, never sha256sum's verbatim output: MSYS marks
+# binary mode ("hash *name") and the Linux runner does not ("hash  name"), and
+# the release file gets ONE canonical shape. The hash itself is raw-byte
+# (binary) on every platform.
 
 dist="${1:?usage: release-checksums.sh <dist-dir>}"
 out="$dist/checksums.txt"
 
+# C collation: the line order must not depend on the runner's locale.
+LC_ALL=C
 shopt -s nullglob
-assets=("$dist"/omega-*.zip "$dist"/omega-*.tar.gz)
+matched=("$dist"/omega-*.zip "$dist"/omega-*.tar.gz)
 shopt -u nullglob
+
+assets=()
+for f in "${matched[@]}"; do
+	if [ -f "$f" ]; then
+		assets+=("$f")
+	fi
+done
 
 if [ "${#assets[@]}" -eq 0 ]; then
 	echo "release-checksums.sh: no omega-* assets in $dist" >&2
@@ -42,32 +55,24 @@ tmp="$(mktemp "$dist/.checksums.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 
 for f in "${assets[@]}"; do
-	name="$(basename "$f")"
-	hash="$(cd "$dist" && sha256sum -- "$name")"
+	hash="$(sha256sum -- "$f")"
 	hash="${hash%% *}"
-	# Emit both lines ourselves, never sha256sum's verbatim: MSYS
-	# sha256sum defaults to binary mode and marks it ("hash *name"),
-	# the Linux runner does not ("hash  name") - Fields-tolerant on the
-	# consumer side, but the release file gets ONE canonical shape.
-	# The hash itself is raw-byte (binary) on every platform.
-	printf '%s  %s\n' "$hash" "$name" >>"$tmp"
-	# omega-v0.15.2-nightly.20261107-windows_amd64.tar.gz -> windows_amd64
-	bare="${name%.*}" # drop .zip / .gz
-	bare="${bare%.tar}" # drop .tar (two-part extension)
-	bare="${bare##*-}" # drop through the last dash
-	# omega-<ver>-<os>[-<arch>]-desktop derives "desktop" - the asset family, not a
-	# goos_goarch tag. The alias is the platform ahead of the family: windows_desktop
-	# for the Windows asset, linux_arm64_desktop and darwin_arm64_desktop for the
-	# per-arch ones. Two desktop families in one release would otherwise collide on
-	# one line.
-	if [ "$bare" = "desktop" ]; then
-		stem="${name%.tar.gz}"
-		stem="${stem%.zip}"
-		family="${stem%-desktop}"
-		bare="${family##*-}_desktop"
-	fi
-	printf '%s  %s\n' "$hash" "$bare" >>"$tmp"
+	printf '%s  %s\n' "$hash" "$(basename "$f")" >>"$tmp"
 done
+
+# A malformed or duplicated line makes the file useless to its one consumer,
+# so the generator refuses its own output rather than publishing it.
+if ! awk 'NF != 2 { exit 1 } seen[$2]++ { exit 1 }' "$tmp"; then
+	echo "release-checksums.sh: wrote a malformed or duplicated line - refusing" >&2
+	exit 1
+fi
+
+# The gate: the file must verify against the tree it describes, so an entry
+# with no matching file (an alias, a nested path, a stale name) fails here.
+if ! (cd "$dist" && sha256sum -c --quiet --strict "$tmp"); then
+	echo "release-checksums.sh: the checksums it wrote do not verify in $dist" >&2
+	exit 1
+fi
 
 mv "$tmp" "$out"
 trap - EXIT

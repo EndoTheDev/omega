@@ -4,13 +4,13 @@ set -uo pipefail
 # release-checksums_test.sh - fixture tests for scripts/release-checksums.sh.
 # Run: bash scripts/release-checksums_test.sh
 #
-# Pins the BOTH-SHAPES contract (card t_3d123470): every asset emits its
-# full-filename line (current updaters, substring match) AND a bare
-# platform-tag alias line (pre-Oct-16 binaries <= v0.6.0, whose baked-in
-# verifyChecksum matches strings.HasSuffix(filename, "<goos>_<goarch>")).
-# A checksums.txt that drops either shape strands the binary generation
-# that needs it: the aliases are load-bearing until no supported install
-# predates v0.7.0.
+# The contract: checksums.txt lists EXACTLY the release assets - one
+# sha256sum-format line per published archive, each naming a file that sits in
+# the release - and nothing else. C2, C3 and C4 are the bite: a bare platform
+# tag (windows_amd64, linux_arm64_desktop) or an artifact/staging copy nested
+# in dist/ never reaches the file, whatever shape the dist tree arrives in.
+# C5 pins the run-time gate: the file the generator writes verifies under
+# `sha256sum -c`, and the same file with one junk line appended does not.
 
 SUT="$(cd "$(dirname "$0")" && pwd)/release-checksums.sh"
 
@@ -18,6 +18,16 @@ pass=0
 fail=0
 ok() { pass=$((pass + 1)); }
 bad() { fail=$((fail + 1)); echo "FAIL: $1"; }
+# chk <label> <command...> - the command's exit status is the verdict.
+chk() {
+	local label=$1
+	shift
+	if "$@"; then
+		ok
+	else
+		bad "$label"
+	fi
+}
 
 new_dist() {
 	local d
@@ -31,150 +41,158 @@ run_sut() {
 	RC=$?
 }
 
-# sha <file>: the sha256sum hash field only
 sha() { sha256sum -- "$1" | awk '{print $1}'; }
+lines() { wc -l <"$1/checksums.txt" | tr -d '[:space:]'; }
 
-# legacy_suffix_match <dist> <tag>: 0 when some checksums.txt line's SECOND
-# field ends exactly with <tag> - the pre-Oct-16 strings.HasSuffix lookup.
-legacy_suffix_match() {
-	local dist=$1 tag=$2
-	awk -v t="$tag" '
-		$2 ~ t "$" { found = 1; exit }
-		END { exit found ? 0 : 1 }
-	' "$dist/checksums.txt"
+# line_is <dist> <filename>: exactly one line carries that name and its hash.
+line_is() {
+	awk -v n="$2" -v h="$(sha "$1/$2")" \
+		'$1 == h && $2 == n { found++ } END { exit found == 1 ? 0 : 1 }' \
+		"$1/checksums.txt"
 }
 
-# --- C1: full lines, sha256sum format, correct hashes -----------------------
-fx=$(new_dist)
-echo win >"$fx/omega-v0.9.9-windows_amd64.zip"
-echo lin >"$fx/omega-v0.9.9-linux_amd64.tar.gz"
-echo pi >"$fx/omega-v0.9.9-linux_arm64.tar.gz"
-run_sut "$fx"
-[ "$RC" -eq 0 ] && ok || bad "C1: script exited $RC"
-for pair in "windows_amd64.zip" "linux_amd64.tar.gz" "linux_arm64.tar.gz"; do
-	h=$(sha "$fx/omega-v0.9.9-$pair")
-	grep -qF "$h  omega-v0.9.9-$pair" "$fx/checksums.txt" \
-		&& ok || bad "C1: full line missing for omega-v0.9.9-$pair"
-done
-
-# --- C2: bare-tag alias lines, one per asset, same hash ----------------------
-for tag in windows_amd64 linux_amd64 linux_arm64; do
-	h=$(sha "$fx/omega-v0.9.9-$tag".*)
-	if grep -qF "$h  $tag" "$fx/checksums.txt"; then
-		ok
-	else
-		bad "C2: alias line '$h  $tag' missing"
-	fi
-	legacy_suffix_match "$fx" "$tag" \
-		&& ok || bad "C2: no line ends with '$tag' - legacy suffix matcher strands"
-done
-
-# --- C3: exactly two lines per asset, no checksums.txt self-entry ------------
-lines=$(wc -l <"$fx/checksums.txt")
-[ "$lines" -eq 6 ] && ok || bad "C3: want 6 lines (2 per asset), got $lines"
-	grep -q "checksums.txt" "$fx/checksums.txt" \
-		&& bad "C3: checksums.txt lists itself" || ok
-
-# --- C4: nightly-shaped filenames alias to the bare tag ----------------------
-fx=$(new_dist)
-echo n >"$fx/omega-v0.15.2-nightly.20261107-linux_arm64.tar.gz"
-run_sut "$fx"
-[ "$RC" -eq 0 ] && ok || bad "C4: script exited $RC"
-h=$(sha "$fx/omega-v0.15.2-nightly.20261107-linux_arm64.tar.gz")
-	grep -qF "$h  linux_arm64" "$fx/checksums.txt" \
-		&& ok || bad "C4: nightly alias line missing or wrong tag"
-legacy_suffix_match "$fx" "linux_arm64" \
-	&& ok || bad "C4: legacy suffix matcher cannot find nightly entry"
-
-# --- C5: partial dist (zip only, no tar.gz) - no glob leakage ----------------
-fx=$(new_dist)
-echo solo >"$fx/omega-v0.9.9-darwin_arm64.zip"
-run_sut "$fx"
-[ "$RC" -eq 0 ] && ok || bad "C5: script exited $RC on zip-only dist"
-lines=$(wc -l <"$fx/checksums.txt")
-[ "$lines" -eq 2 ] && ok || bad "C5: want 2 lines for one asset, got $lines"
-	grep -q "omega-\*" "$fx/checksums.txt" \
-		&& bad "C5: literal glob leaked into output" || ok
-
-# --- C6: empty dist refuses loud ---------------------------------------------
-fx=$(new_dist)
-run_sut "$fx"
-[ "$RC" -ne 0 ] && ok || bad "C6: empty dist must exit nonzero"
-[ -e "$fx/checksums.txt" ] \
-	&& bad "C6: empty dist must not write checksums.txt" || ok
-
-# --- C7: re-run overwrites (idempotent on re-build) --------------------------
-fx=$(new_dist)
-echo a >"$fx/omega-v1.0.0-windows_amd64.zip"
-bash "$SUT" "$fx" >/dev/null 2>&1
-bash "$SUT" "$fx" >/dev/null 2>&1
-lines=$(wc -l <"$fx/checksums.txt")
-[ "$lines" -eq 2 ] && ok || bad "C7: re-run duplicated lines: got $lines"
-
-# --- C8: the desktop asset aliases to windows_desktop, platforms unchanged ---
-fx=$(new_dist)
-echo win >"$fx/omega-v0.19.0-windows_amd64.zip"
-echo lin >"$fx/omega-v0.19.0-linux_amd64.tar.gz"
-echo pi >"$fx/omega-v0.19.0-linux_arm64.tar.gz"
-echo mac >"$fx/omega-v0.19.0-darwin_arm64.tar.gz"
-echo intel >"$fx/omega-v0.19.0-darwin_amd64.tar.gz"
-echo desk >"$fx/omega-v0.19.0-windows-desktop.zip"
-run_sut "$fx"
-[ "$RC" -eq 0 ] && ok || bad "C8: script exited $RC"
-alias_pair() { # alias_pair <alias> <asset-filename>: alias line with that file's hash
-	local h
-	h=$(sha "$fx/$2")
-	grep -qF "$h  $1" "$fx/checksums.txt" && ok || bad "C8: alias '$1' missing or carries the wrong hash"
+# no_entry <dist> <name>: no line names exactly <name>.
+no_entry() {
+	awk -v n="$2" '$2 == n { found = 1 } END { exit found ? 1 : 0 }' "$1/checksums.txt"
 }
-alias_pair windows_amd64 omega-v0.19.0-windows_amd64.zip
-alias_pair linux_amd64 omega-v0.19.0-linux_amd64.tar.gz
-alias_pair linux_arm64 omega-v0.19.0-linux_arm64.tar.gz
-alias_pair darwin_arm64 omega-v0.19.0-darwin_arm64.tar.gz
-alias_pair darwin_amd64 omega-v0.19.0-darwin_amd64.tar.gz
-alias_pair windows_desktop omega-v0.19.0-windows-desktop.zip
-grep -qF "$(sha "$fx/omega-v0.19.0-windows-desktop.zip")  omega-v0.19.0-windows-desktop.zip" "$fx/checksums.txt" \
-	&& ok || bad "C8: desktop full-filename line missing"
-awk '$2 == "desktop" { found = 1 } END { exit found ? 1 : 0 }' "$fx/checksums.txt" \
-	&& ok || bad "C8: a bare 'desktop' alias line leaked"
-lines=$(wc -l <"$fx/checksums.txt")
-[ "$lines" -eq 12 ] && ok || bad "C8: want 12 lines (2 per asset), got $lines"
 
-# --- C9: a nightly desktop asset aliases the same way ----------------------
-fx=$(new_dist)
-echo nd >"$fx/omega-v0.19.1-nightly.20261125-windows-desktop.zip"
-run_sut "$fx"
-[ "$RC" -eq 0 ] && ok || bad "C9: script exited $RC"
-h=$(sha "$fx/omega-v0.19.1-nightly.20261125-windows-desktop.zip")
-grep -qF "$h  windows_desktop" "$fx/checksums.txt" \
-	&& ok || bad "C9: nightly desktop alias missing or wrong tag"
-awk '$2 == "desktop" { found = 1 } END { exit found ? 1 : 0 }' "$fx/checksums.txt" \
-	&& ok || bad "C9: a bare 'desktop' alias line leaked"
-lines=$(wc -l <"$fx/checksums.txt")
-[ "$lines" -eq 2 ] && ok || bad "C9: want 2 lines for the nightly desktop asset, got $lines"
+# canonical <dist>: two fields, a hex hash, no sha256sum binary marker.
+canonical() {
+	awk 'NF != 2 || $1 !~ /^[0-9a-f]+$/ || $0 ~ / \*/ { exit 1 }' "$1/checksums.txt"
+}
 
-# --- C10: the desktop families alias per platform, never onto one line -------
+# flat_names <dist>: every listed name is a bare filename, not a nested path.
+flat_names() {
+	awk '$2 ~ /\// { exit 1 }' "$1/checksums.txt"
+}
+
+verifies() { (cd "$1" && sha256sum -c --quiet --strict checksums.txt >/dev/null 2>&1); }
+not_verifies() { ! verifies "$1"; }
+
+# --- C1: one canonical line per asset, correct hashes ------------------------
 fx=$(new_dist)
-echo desk-amd >"$fx/omega-v0.19.2-linux_amd64-desktop.tar.gz"
-echo desk-arm >"$fx/omega-v0.19.2-linux_arm64-desktop.tar.gz"
-echo desk-win >"$fx/omega-v0.19.2-windows-desktop.zip"
-echo desk-mac-arm >"$fx/omega-v0.19.2-darwin_arm64-desktop.zip"
-echo desk-mac-intel >"$fx/omega-v0.19.2-darwin_amd64-desktop.zip"
+printf 'win\n' >"$fx/omega-v0.19.3-windows_amd64.zip"
+printf 'lin\n' >"$fx/omega-v0.19.3-linux_amd64.tar.gz"
+printf 'pi\n' >"$fx/omega-v0.19.3-linux_arm64.tar.gz"
 run_sut "$fx"
-[ "$RC" -eq 0 ] && ok || bad "C10: script exited $RC"
-for pair in "linux_arm64_desktop omega-v0.19.2-linux_arm64-desktop.tar.gz" \
-	"linux_amd64_desktop omega-v0.19.2-linux_amd64-desktop.tar.gz" \
-	"windows_desktop omega-v0.19.2-windows-desktop.zip" \
-	"darwin_arm64_desktop omega-v0.19.2-darwin_arm64-desktop.zip" \
-	"darwin_amd64_desktop omega-v0.19.2-darwin_amd64-desktop.zip"; do
-	set -- $pair
-	h=$(sha "$fx/$2")
-	grep -qF "$h  $1" "$fx/checksums.txt" \
-		&& ok || bad "C10: alias '$1' missing or carries the wrong hash"
+chk "C1: script exited $RC" test "$RC" -eq 0
+for n in omega-v0.19.3-windows_amd64.zip \
+	omega-v0.19.3-linux_amd64.tar.gz \
+	omega-v0.19.3-linux_arm64.tar.gz; do
+	chk "C1: line for $n missing, duplicated or carrying the wrong hash" line_is "$fx" "$n"
 done
-awk '$2 == "desktop" { found = 1 } END { exit found ? 1 : 0 }' "$fx/checksums.txt" \
-	&& ok || bad "C10: a bare 'desktop' alias line leaked"
-lines=$(wc -l <"$fx/checksums.txt")
-[ "$lines" -eq 10 ] && ok || bad "C10: want 10 lines (2 per desktop asset), got $lines"
+chk "C1: want 3 lines (one per asset), got $(lines "$fx")" test "$(lines "$fx")" -eq 3
+chk "C1: the file is not sha256sum-canonical" canonical "$fx"
+chk "C1: checksums.txt does not verify against the tree it describes" verifies "$fx"
+
+# --- C2: the full released set - one line each, no bare platform tag --------
+names="omega-v0.19.3-windows-desktop.zip
+omega-v0.19.3-desktop-linux-arm64.tar.gz
+omega-v0.19.3-desktop-linux-amd64.tar.gz
+omega-v0.19.3-windows_amd64.zip
+omega-v0.19.3-linux_amd64.tar.gz
+omega-v0.19.3-linux_arm64.tar.gz
+omega-v0.19.3-darwin_amd64.tar.gz
+omega-v0.19.3-darwin_arm64.tar.gz"
+fx=$(new_dist)
+while read -r n; do
+	printf 'asset %s\n' "$n" >"$fx/$n"
+done <<<"$names"
+run_sut "$fx"
+chk "C2: script exited $RC" test "$RC" -eq 0
+chk "C2: want 8 lines (one per release asset), got $(lines "$fx")" test "$(lines "$fx")" -eq 8
+while read -r n; do
+	chk "C2: line for $n missing, duplicated or wrong hash" line_is "$fx" "$n"
+done <<<"$names"
+for tag in windows_amd64 linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 \
+	windows_desktop linux_arm64_desktop linux_amd64_desktop darwin_arm64_desktop \
+	desktop arm64 amd64; do
+	chk "C2: a bare '$tag' line reached checksums.txt" no_entry "$fx" "$tag"
+done
+chk "C2: checksums.txt does not verify under sha256sum -c" verifies "$fx"
+
+# --- C3: artifact and staging copies inside dist never add a line -----------
+# The shape the release job hands over: the published archives at the top
+# level, the server builds' staging trees beside them, and a copy of one
+# archive nested under an artifact directory. The nested copy carries
+# different bytes, so a line carrying its hash proves the wrong file was read.
+fx=$(new_dist)
+printf 'released linux\n' >"$fx/omega-v0.19.3-linux_arm64.tar.gz"
+printf 'released desktop\n' >"$fx/omega-v0.19.3-windows-desktop.zip"
+printf 'not an asset\n' >"$fx/release-body.md"
+mkdir -p "$fx/omega-v0.19.3-linux_arm64" "$fx/omega-v0.19.3-windows_amd64" "$fx/desktop-windows"
+printf 'staged binary\n' >"$fx/omega-v0.19.3-linux_arm64/omega"
+printf 'staged exe\n' >"$fx/omega-v0.19.3-windows_amd64/omega.exe"
+printf 'artifact copy, other bytes\n' >"$fx/desktop-windows/omega-v0.19.3-linux_arm64.tar.gz"
+run_sut "$fx"
+chk "C3: script exited $RC" test "$RC" -eq 0
+chk "C3: want 2 lines (the two top-level assets), got $(lines "$fx")" test "$(lines "$fx")" -eq 2
+chk "C3: the linux asset line is missing or holds the nested copy's hash" \
+	line_is "$fx" omega-v0.19.3-linux_arm64.tar.gz
+chk "C3: the desktop asset line is missing or holds the nested copy's hash" \
+	line_is "$fx" omega-v0.19.3-windows-desktop.zip
+chk "C3: a nested path reached checksums.txt" flat_names "$fx"
+chk "C3: release-body.md was hashed as an asset" no_entry "$fx" release-body.md
+chk "C3: checksums.txt does not verify under sha256sum -c" verifies "$fx"
+
+# --- C4: a nested copy is scaffolding, never the asset ----------------------
+# Degenerate but real: if the release job ever stops flattening the download,
+# the archive exists only under its artifact directory. The generator must
+# refuse rather than publish a checksums.txt that hashes build scaffolding.
+fx=$(new_dist)
+mkdir -p "$fx/desktop-windows"
+printf 'desk\n' >"$fx/desktop-windows/omega-v0.19.3-windows-desktop.zip"
+run_sut "$fx"
+chk "C4: a dist with no top-level asset must exit nonzero, got $RC" test "$RC" -ne 0
+chk "C4: a refused dist must not leave checksums.txt" test ! -e "$fx/checksums.txt"
+
+# --- C5: the run-time gate rejects a junk line ------------------------------
+fx=$(new_dist)
+printf 'pi\n' >"$fx/omega-v0.19.3-linux_arm64.tar.gz"
+run_sut "$fx"
+chk "C5: script exited $RC" test "$RC" -eq 0
+printf '%s  %s\n' "$(sha "$fx/omega-v0.19.3-linux_arm64.tar.gz")" linux_arm64 >>"$fx/checksums.txt"
+chk "C5: sha256sum -c accepted a bare-tag alias line" not_verifies "$fx"
+printf '%s  %s\n' "$(sha "$fx/omega-v0.19.3-linux_arm64.tar.gz")" omega-v0.19.3-linux_arm64.tar.gz >>"$fx/checksums.txt"
+chk "C5: sha256sum -c accepted a duplicated asset line" not_verifies "$fx"
+
+# --- C6: a nightly filename is one line, named exactly ----------------------
+fx=$(new_dist)
+printf 'n\n' >"$fx/omega-v0.19.1-nightly.20261125-linux_arm64.tar.gz"
+run_sut "$fx"
+chk "C6: script exited $RC" test "$RC" -eq 0
+chk "C6: nightly asset line missing or wrong hash" \
+	line_is "$fx" omega-v0.19.1-nightly.20261125-linux_arm64.tar.gz
+chk "C6: want 1 line, got $(lines "$fx")" test "$(lines "$fx")" -eq 1
+
+# --- C7: partial dist (zip only, no tar.gz) - no glob leakage ---------------
+fx=$(new_dist)
+printf 'solo\n' >"$fx/omega-v0.19.3-darwin_arm64.zip"
+run_sut "$fx"
+chk "C7: script exited $RC on zip-only dist" test "$RC" -eq 0
+chk "C7: want 1 line for one asset, got $(lines "$fx")" test "$(lines "$fx")" -eq 1
+chk "C7: literal glob leaked into output" no_entry "$fx" 'omega-*'
+
+# --- C8: empty dist refuses loud --------------------------------------------
+fx=$(new_dist)
+run_sut "$fx"
+chk "C8: empty dist must exit nonzero" test "$RC" -ne 0
+chk "C8: empty dist must not write checksums.txt" test ! -e "$fx/checksums.txt"
+
+# --- C9: re-run overwrites (idempotent on re-build) -------------------------
+fx=$(new_dist)
+printf 'a\n' >"$fx/omega-v1.0.0-windows_amd64.zip"
+bash "$SUT" "$fx" >/dev/null 2>&1
+bash "$SUT" "$fx" >/dev/null 2>&1
+chk "C9: re-run duplicated lines: got $(lines "$fx")" test "$(lines "$fx")" -eq 1
+
+# --- C10: no self-entry, no temp file left behind ---------------------------
+fx=$(new_dist)
+printf 'a\n' >"$fx/omega-v1.0.0-windows_amd64.zip"
+run_sut "$fx"
+chk "C10: checksums.txt lists itself" no_entry "$fx" checksums.txt
+leftover=$(find "$fx" -maxdepth 1 -name '.checksums.*' | wc -l | tr -d '[:space:]')
+chk "C10: the temp file survived the run ($leftover found)" test "$leftover" -eq 0
 
 echo "release-checksums_test.sh: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
