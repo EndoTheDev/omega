@@ -71,7 +71,8 @@ func TestMaskConfigSecretsRefusesBrokenDocument(t *testing.T) {
 // TestResetValuesAreApplicable is the drift guard between the schema's
 // defaults and the setter: every value the reset ships must land
 // through applySettingValues untouched by coercion errors, and the
-// config.yaml-only doors plus the one default-less knob must be absent.
+// reset-kept paths (the config.yaml-only doors, the instances list)
+// plus the one default-less knob must be absent.
 func TestResetValuesAreApplicable(t *testing.T) {
 	values, err := resetValues()
 	if err != nil {
@@ -79,7 +80,7 @@ func TestResetValuesAreApplicable(t *testing.T) {
 	}
 	for _, gated := range []string{"provider.api_key", "server.bind", "provider.instances", "provider.model_name"} {
 		if _, ok := values[gated]; ok {
-			t.Errorf("reset map carries %s - reset must never delete a config.yaml-only value or a required one", gated)
+			t.Errorf("reset map carries %s - reset must never delete a reset-kept value or a required one", gated)
 		}
 	}
 	cfg := DefaultConfig()
