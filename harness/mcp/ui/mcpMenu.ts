@@ -1,18 +1,16 @@
-// EXISTING VERBS ONLY: Open unfolds the row's detail (the recorded failure in full, and
-// where the entry is authored), Edit opens the detail's entry form, Enable or Disable is
-// the row's own pill (POST /mcp/toggle), and Delete arms the detail's one confirm (POST
-// /mcp/delete).
-//
-// Edit is lossless because the wire now carries the whole entry: GET /mcp/servers answers
-// args plain and env/header values masked, and POST /mcp/save - the route the CLI's
-// `omega mcp edit` rides - swaps a masked value back for the one on disk, so a form built
-// on the wire cannot drop an env-carried token.
+// EXISTING VERBS ONLY: every row is a route the capsule owns or a pure client intent.
+// `edit as yaml` is the config-document door; Edit stays lossless because GET /mcp/servers
+// carries args plain and env/header values masked, and POST /mcp/save - the route the
+// CLI's `omega mcp edit` rides - swaps a masked value back for the one on disk, so a form
+// built on the wire cannot drop an env-carried token.
 
 import type { ContextMenuEntry } from "../../../webui/app/composables/contextMenu.ts";
 
 export interface McpMenuDeps {
   open: () => void;
   edit: () => void;
+  /** the whole document in its main-pane tab - the fields the entry form does not carry */
+  openYaml: () => void;
   toggle: () => void;
   remove: () => void;
 }
@@ -24,6 +22,7 @@ export function mcpMenuItems(
   return [
     { id: "mcp:open", label: "Open", run: deps.open },
     { id: "mcp:edit", label: "Edit", run: deps.edit },
+    { id: "mcp:yaml", label: "edit as yaml", run: deps.openYaml },
     {
       id: "mcp:toggle",
       label: server.enabled ? "Disable" : "Enable",

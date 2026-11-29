@@ -14,11 +14,13 @@ import { createServer, type ViteDevServer } from "vite";
 import {
   CONFIG_DOCUMENTS,
   CONFIG_DOCUMENT_OPEN_EVENT,
+  configDocumentDraftRev,
   configDocumentView,
   fetchConfigDocument,
   isConfigDocument,
   openConfigDocument,
   saveConfigDocument,
+  takeConfigDocumentDraft,
 } from "../app/composables/configDocument.ts";
 import {
   DOCKABLES,
@@ -206,6 +208,40 @@ describe("the open door", () => {
       "only the composable may spell the event name",
     );
   });
+
+  it("carries an unsaved draft on the SAME door, taken exactly once", () => {
+    const seen: unknown[] = [];
+    const g = globalThis as unknown as { window?: unknown };
+    const saved = g.window;
+    g.window = { dispatchEvent: (e: Event) => (seen.push((e as CustomEvent).detail), true) };
+    const rev = configDocumentDraftRev.value;
+    try {
+      openConfigDocument("mcp", "servers:\n  - name: new-server\n");
+    } finally {
+      g.window = saved;
+    }
+    assert.deepEqual(seen, ["mcp"], "the detail stays the document id - the draft is the payload half");
+    assert.equal(configDocumentDraftRev.value, rev + 1, "the tick is what a live tab watches");
+    assert.equal(
+      takeConfigDocumentDraft("mcp"),
+      "servers:\n  - name: new-server\n",
+      "the tab gets the spliced text",
+    );
+    assert.equal(takeConfigDocumentDraft("mcp"), undefined, "one take, one draft");
+  });
+
+  it("a bare open (edit as yaml) drops a draft nobody consumed - the file on disk wins", () => {
+    const g = globalThis as unknown as { window?: unknown };
+    const saved = g.window;
+    g.window = { dispatchEvent: () => true };
+    try {
+      openConfigDocument("mcp", "servers:\n  - name: stale\n");
+      openConfigDocument("mcp");
+    } finally {
+      g.window = saved;
+    }
+    assert.equal(takeConfigDocumentDraft("mcp"), undefined, "the plain open carries no text");
+  });
 });
 
 // --- the SFC, mounted ---------------------------------------------------------
@@ -257,7 +293,7 @@ const renderer = createRenderer<HostNode, HostNode>({
 
 let server: ViteDevServer | null = null;
 
-async function tabComponent() {
+async function ensureServer(): Promise<ViteDevServer> {
   server ??= await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
     configFile: false,
@@ -266,7 +302,11 @@ async function tabComponent() {
     server: { middlewareMode: true },
     appType: "custom",
   });
-  const loaded = await server.ssrLoadModule(`/${TAB}`);
+  return server;
+}
+
+async function tabComponent() {
+  const loaded = await (await ensureServer()).ssrLoadModule(`/${TAB}`);
   return loaded.default;
 }
 
@@ -359,6 +399,26 @@ describe("the tab, mounted", () => {
     await nextTick();
     assert.equal(mounted.state.text, "jobs:\n  - name: n\n", "the landed text is adopted");
     mounted.unmount();
+  });
+
+  it("takes a door draft into the editor's applyText seam - an edit, never a refetch", () => {
+    // The host renders this SFC in its SSR build (no client render function), so the
+    // template never mounts here: the wiring is pinned as source, and the editor's own
+    // half (applyText keeps the file as baseline, so the text reads unsaved) runs for
+    // real in yamleditor.test.ts.
+    assert.match(tab, /ref="editorEl"/, "the shared editor is reachable from the tab");
+    assert.match(tab, /takeConfigDocumentDraft\(props\.doc\)/, "the draft rides the same door");
+    assert.match(
+      tab,
+      /editorEl\.value\.applyText\(holdDraft\)/,
+      "applyText keeps the file as the baseline - the splice reads unsaved",
+    );
+    assert.match(
+      tab,
+      /watch\(\[configDocumentDraftRev, loaded, editorEl\]/,
+      "the door tick, the load and the editor's mount all trigger the hand-over",
+    );
+    assert.ok(!/text\.value\s*=\s*holdDraft/.test(tab), "a direct model write would read as a refetch");
   });
 
   it("a writable=false document mounts read-only: no writer, the honest hint", async () => {

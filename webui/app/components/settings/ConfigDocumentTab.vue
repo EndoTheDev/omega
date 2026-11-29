@@ -19,6 +19,7 @@
         class="config-document-readonly">{{ readOnlyHint }}</p>
       <div class="config-document-editor">
         <YamlEditor
+          ref="editorEl"
           v-model="text"
           :label="spec.file"
           :writer="writer"
@@ -35,14 +36,16 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, onMounted, ref } from "vue";
+  import { computed, nextTick, onMounted, ref, watch } from "vue";
   import { useNarrow } from "../../composables/narrow";
   import YamlEditor from "./YamlEditor.vue";
   import {
     CONFIG_DOCUMENTS,
+    configDocumentDraftRev,
     configDocumentView,
     fetchConfigDocument,
     saveConfigDocument,
+    takeConfigDocumentDraft,
     type ConfigDocument,
     type ConfigDocumentWire,
   } from "../../composables/configDocument";
@@ -59,6 +62,8 @@
   const readOnlyHint = ref("");
   const loaded = ref(false);
   const loadError = ref<string | null>(null);
+  // the editor decides what "unsaved" means, so a draft enters through its own seam
+  const editorEl = ref<{ applyText: (next: string) => void } | null>(null);
 
   // reactive: the document arrives AFTER setup, so a plain const would pin the editor
   // read-only for the life of the tab
@@ -81,10 +86,40 @@
     try {
       adopt(await fetchConfigDocument(props.doc));
       loaded.value = true;
+      // the editor mounts on the loaded flag; the draft lands after it exists, through
+      // applyText, so the editor keeps the file's text as its baseline and reads unsaved
+      await nextTick();
+      applyDraft();
     } catch (err) {
       loadError.value = err instanceof Error ? err.message : String(err);
     }
   }
+
+  /** applyDraft mounts the text a caller handed through the door (the mcp panel's "+")
+      as an UNSAVED edit: the tab opens on the file's own text, the splice rides dirty.
+      The draft is taken once and held until the editor exists (a tick can land between
+      the load settling and the editor's mount). */
+  let holdDraft: string | undefined;
+  function applyDraft(): void {
+    if (holdDraft === undefined) {
+      const parked = takeConfigDocumentDraft(props.doc);
+      if (parked === undefined) return;
+      holdDraft = parked;
+    }
+    if (!loaded.value) return;
+    // a read-only document has no edit to mount - the draft dies with the refusal
+    if (!writable.value) {
+      holdDraft = undefined;
+      return;
+    }
+    if (!editorEl.value) return;
+    editorEl.value.applyText(holdDraft);
+    holdDraft = undefined;
+  }
+
+  // the draft lands when all three hold: the door ticked, the document loaded, the editor
+  // is mounted. A live tab is focused, never remounted, so only this tick reaches it.
+  watch([configDocumentDraftRev, loaded, editorEl], () => applyDraft());
 
   /** onSaved adopts the document as the file now reads it, so the next edit is measured
       against what actually landed. */

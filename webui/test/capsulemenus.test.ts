@@ -106,27 +106,29 @@ describe("tools rows: Enable or Disable", () => {
   });
 });
 
-describe("MCP rows: Open, Edit, Enable or Disable, Delete", () => {
-  it("offers Open, the entry Edit, the toggle and a danger Delete", () => {
-    const c = calls("open", "edit", "toggle", "remove");
+describe("MCP rows: Open, Edit, edit as yaml, Enable or Disable, Delete", () => {
+  it("offers Open, the entry Edit, the document door, the toggle and a danger Delete", () => {
+    const c = calls("open", "edit", "openYaml", "toggle", "remove");
     const items = mcpMenuItems({ enabled: true }, c.deps);
     assert.deepEqual(ids(items), [
       "mcp:open",
       "mcp:edit",
+      "mcp:yaml",
       "mcp:toggle",
       "separator",
       "mcp:delete",
     ]);
-    assert.equal((items[2] as { label: string }).label, "Disable");
-    assert.equal((items[4] as { danger?: boolean }).danger, true);
+    assert.equal((items[2] as { label: string }).label, "edit as yaml");
+    assert.equal((items[3] as { label: string }).label, "Disable");
+    assert.equal((items[5] as { danger?: boolean }).danger, true);
     fire(items);
-    assert.deepEqual(c.log, ["open", "edit", "toggle", "remove"]);
+    assert.deepEqual(c.log, ["open", "edit", "openYaml", "toggle", "remove"]);
   });
 
   it("reads Enable on a disabled server", () => {
-    const c = calls("open", "edit", "toggle", "remove");
+    const c = calls("open", "edit", "openYaml", "toggle", "remove");
     const items = mcpMenuItems({ enabled: false }, c.deps);
-    assert.equal((items[2] as { label: string }).label, "Enable");
+    assert.equal((items[3] as { label: string }).label, "Enable");
   });
 
   it("Edit rides the lossless save: the wire carries the whole entry", () => {

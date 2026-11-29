@@ -19,8 +19,21 @@
           name="refresh"
           :size="13" />
       </button>
+      <button
+        class="band-tool"
+        :title="addTitle"
+        aria-label="add mcp server"
+        :disabled="!docWritable || addBusy"
+        @click="addServer">
+        <Icon
+          name="plus"
+          :size="13" />
+      </button>
     </TabBand>
     <div class="mcp-body">
+    <p
+      v-if="docHint"
+      class="mcp-doc-hint">{{ docHint }}</p>
     <p
       v-if="error"
       class="panel-status">
@@ -217,7 +230,15 @@
   import { setMcpServerEnabled } from "./toggle";
   import { draftOf, draftToBody, saveMcpServer, type McpDraft } from "./edit";
   import { openContextMenu } from "~/composables/contextMenu";
+  import {
+    CONFIG_DOCUMENTS,
+    configDocumentView,
+    fetchConfigDocument,
+    openConfigDocument,
+    type ConfigDocumentWire,
+  } from "~/composables/configDocument";
   import { mcpMenuItems } from "./mcpMenu";
+  import { documentRows, uniqueServerName, withServer } from "./serversDocument";
   import {
     MCP_EMPTY_HINT,
     MCP_EMPTY_TEXT,
@@ -251,6 +272,64 @@
     if (!res.ok) throw new Error(`GET /mcp/servers: ${res.status}`);
     const rep: McpStatusWire = await res.json();
     rows.value = serverRows(rep);
+  }
+
+  // the document half: the panel is mcp.yaml's home, so one read tells it whether the "+"
+  // can write (and, when it cannot, the source's own sentence says why)
+  const doc = ref<ConfigDocumentWire | null>(null);
+  const docFault = ref("");
+  const addBusy = ref(false);
+  const addFault = ref("");
+
+  const docWritable = computed(() => doc.value?.writable === true);
+  const docView = computed(() =>
+    doc.value ? configDocumentView(CONFIG_DOCUMENTS.mcp, doc.value) : null,
+  );
+  /** the one honest line under the band: the refusal when the door is shut, else "" */
+  const docHint = computed(() => {
+    if (addFault.value) return addFault.value;
+    if (docFault.value) return docFault.value;
+    const view = docView.value;
+    if (!view || view.writable) return "";
+    return view.caption || view.readOnlyHint;
+  });
+  const addTitle = computed(() => {
+    if (docWritable.value) return "add mcp server";
+    if (!doc.value) return docHint.value || "reading mcp.yaml";
+    return docHint.value || "mcp.yaml is read only";
+  });
+
+  async function loadDocument(): Promise<void> {
+    try {
+      doc.value = await fetchConfigDocument("mcp");
+      docFault.value = "";
+    } catch (e) {
+      docFault.value = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  /** The "+": splice a skeleton entry into the file's CURRENT text and hand the tab the
+      spliced document unsaved. Text surgery rides serversDocument's withServer, so the
+      operator's comments and key order survive the add. */
+  async function addServer(): Promise<void> {
+    if (addBusy.value || !docWritable.value) return;
+    addBusy.value = true;
+    try {
+      const fresh = await fetchConfigDocument("mcp");
+      doc.value = fresh;
+      if (!docWritable.value) return;
+      const spliced = withServer(fresh.text, uniqueServerName(await documentRows(fresh.text)));
+      if (!spliced.added) {
+        addFault.value = spliced.fault ?? "";
+        return;
+      }
+      addFault.value = "";
+      openConfigDocument("mcp", spliced.text);
+    } catch (e) {
+      addFault.value = e instanceof Error ? e.message : String(e);
+    } finally {
+      addBusy.value = false;
+    }
   }
 
   // the per-server toggle POSTs /mcp/toggle: ONE click commits. busy holds the
@@ -314,14 +393,15 @@
     apply(s);
   }
 
-  /** THE ROW MENU: Open unfolds the detail, Edit unfolds the entry form, Enable/Disable IS
-      the pill, Delete arms the detail's one confirm. */
+  /** THE ROW MENU: Open unfolds the detail, Edit unfolds the entry form, edit as yaml opens
+      the document tab, Enable/Disable IS the pill, Delete arms the detail's one confirm. */
   function onRowMenu(e: MouseEvent, s: McpServerWire) {
     const items = mcpMenuItems(
       { enabled: serverEnabled(s) },
       {
         open: () => openDetail(s),
         edit: () => startEdit(s),
+        openYaml: () => openConfigDocument("mcp"),
         toggle: () => onToggle(s),
         remove: () => {
           cancelEdit();
@@ -416,6 +496,7 @@
   });
 
   onMounted(async () => {
+    void loadDocument();
     try {
       await load();
       error.value = "";
@@ -449,6 +530,13 @@
   .panel-status {
     font-size: 11px;
     opacity: 0.6;
+  }
+  /* the document line: the read-only refusal (or a splice fault) under the band */
+  .mcp-doc-hint {
+    margin: 0 0 4px;
+    font-size: 10.5px;
+    opacity: 0.6;
+    overflow-wrap: anywhere;
   }
   .mcp-empty {
     margin-top: 6px;

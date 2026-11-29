@@ -351,8 +351,10 @@ the store does the rest.
   armed confirm); a tools row menus Enable or Disable
   and nothing else, because that is the only verb the tab owns; an MCP
   server row menus Open (its detail), Edit (the detail's entry form, saved
-  through `POST /mcp/save` - the route the CLI rides), Enable or Disable
-  and Delete (the detail's one confirm); a file tree row menus New (the
+  through `POST /mcp/save` - the route the CLI rides), edit as yaml (the
+  whole mcp.yaml document in its main-pane tab, the fields the entry form
+  does not carry, and it opens read-only when the document is), Enable or
+  Disable and Delete (the detail's one confirm); a file tree row menus New (the
   tab's own new-node form,
   file mode, with the row as target), Rename (the same form in rename
   mode, `POST /files/rename`) and, on a file, Open, Copy and Copy
@@ -478,7 +480,9 @@ Everything else animates through `transition`, not keyframes.
   menu opener focuses the one instance), the config documents
   (mcp.yaml and crons.yaml; singleton main tabs, closable, named
   after the file - the config-document door opens and focuses them,
-  the `+` menu never mints one), the terminal (bottom host,
+  and may hand the tab unsaved text in the same call, which mounts
+  as a dirty edit - the `+` menu never mints one), the terminal
+  (bottom host,
   unclosable), the Logs tab (bottom host, unclosable - the
   structured run-event stream over the raw log tail; see its own
   section), the notifications feed (right pane, unclosable,
@@ -1127,7 +1131,13 @@ dot, reset link, draft star, live note).
   list's own column (comments survive; a flow-style list is refused with
   one row rather than guessed at) and arrives as an EDIT - the component
   keeps its baseline, so the spliced entry is unsaved until the operator
-  saves it. A save adopts the document the host answers, so the masks
+  saves it. The MCP dock tab's band carries the same add as a `+` beside
+  refresh: it reads the document at the click, splices the skeleton into
+  that text, and opens mcp.yaml with the splice as an unsaved draft
+  through the config-document door, so the panel is the document's home.
+  A document the tab cannot write disables the `+` and prints the source's
+  own refusal as the band's hint line. A save adopts the document the host
+  answers, so the masks
   come back. A source the tab cannot write (`MCP_SERVERS`, `mcp.json`, a
   file that will not parse) renders read-only with the reason as the
   caption. The section follows the pane's filter and spy like MODULES:

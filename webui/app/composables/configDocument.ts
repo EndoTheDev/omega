@@ -2,6 +2,8 @@
 // edits a whole yaml file (mcp.yaml, crons.yaml) reads this file; nothing else may spell a
 // document's path or its dock component id.
 
+import { ref } from "vue";
+
 export type ConfigDocument = "mcp" | "cron";
 
 export interface ConfigDocumentSpec {
@@ -108,7 +110,32 @@ export async function saveConfigDocument(
 // like the viewer seam); the shell listens once in app.vue and mints or focuses the tab.
 export const CONFIG_DOCUMENT_OPEN_EVENT = "omega:open-config-document";
 
-export function openConfigDocument(doc: ConfigDocument): void {
+// The optional draft is the SAME door's payload half: a caller that splices text into a
+// document (the mcp panel's "+") parks it here and the tab consumes it once, so the splice
+// mounts as an unsaved edit instead of being replaced by the file on disk.
+const pendingDrafts = new Map<ConfigDocument, string>();
+
+/** configDocumentDraftRev ticks on every parked draft - the tab watches it to pick one up
+ *  when it is already mounted (the shell only focuses a live tab, it never remounts it). */
+export const configDocumentDraftRev = ref(0);
+
+/** takeConfigDocumentDraft hands the tab its parked draft exactly once; undefined when the
+ *  door carried none. */
+export function takeConfigDocumentDraft(doc: ConfigDocument): string | undefined {
+  const text = pendingDrafts.get(doc);
+  pendingDrafts.delete(doc);
+  return text;
+}
+
+/** draft opens the document WITH unsaved text (the "+" splice); the bare call opens it on
+ *  the file as it reads on disk and drops any draft nobody consumed. */
+export function openConfigDocument(doc: ConfigDocument, draft?: string): void {
   if (typeof window === "undefined") return;
+  if (draft === undefined) {
+    pendingDrafts.delete(doc);
+  } else {
+    pendingDrafts.set(doc, draft);
+    configDocumentDraftRev.value += 1;
+  }
   window.dispatchEvent(new CustomEvent(CONFIG_DOCUMENT_OPEN_EVENT, { detail: doc }));
 }
