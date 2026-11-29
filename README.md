@@ -69,26 +69,20 @@ Windows users can also grab the desktop zip from the same releases
 page - unpack it anywhere, run omega.exe, and the app window opens
 with tray control and the setup wizard on first run.
 
-macOS users take `omega-vX.Y.Z-darwin_arm64-desktop.zip` (Apple Silicon;
-`darwin_amd64` for Intel), unpack it, and drag `omega.app` into
-`/Applications`. The app is unsigned - there is no Apple developer account
-behind it - so the FIRST launch needs Gatekeeper's right-click path: in
-Finder, **right-click `omega.app` > Open**, then **Open** in the dialog.
-Every later launch is a normal double-click. If the dialog offers only
-Cancel, clear the download quarantine once with
-`xattr -dr com.apple.quarantine /Applications/omega.app`. Then launch omega:
-with no config yet it opens Terminal and runs `omega setup`, and the next
-launch is the window, with tray control and instance switching.
-`install.txt` in the archive repeats these steps; `uninstall.sh` removes the
-app.
+Linux users take `omega-vX.Y.Z-linux_arm64-desktop.tar.gz` (arm64;
+`linux_amd64` for x86), unpack it, and run the bundled binary - the
+same window, tray, and settings as on Windows.
+
+The macOS desktop app builds (Apple Silicon, unsigned) and arrives in a
+coming release; today the darwin server archives ship as usual
+(`omega-vX.Y.Z-darwin_arm64.tar.gz`).
 
 ### Runtime layout & update
 
 omega's home is the executable's directory (override with `OMEGA_HOME`).
 Installed into a `bin` directory (`go install`, `~/.local/bin`), the home
 moves to `~/.omega` - config, example configs, the session store and logs
-live there. So does the macOS app bundle: `omega.app` is the program, and
-its data lives in `~/.omega`. Update an installed copy with:
+live there. Update an installed copy with:
 
 ```bash
 omega update
