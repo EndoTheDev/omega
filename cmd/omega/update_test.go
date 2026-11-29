@@ -24,17 +24,22 @@ func TestAssetNameForOS(t *testing.T) {
 
 func TestFindAsset(t *testing.T) {
 	assets := []githubAsset{
-		{Name: "omega_windows_amd64.exe", BrowserDownloadURL: "https://example.com/win.exe"},
-		{Name: "omega_linux_amd64", BrowserDownloadURL: "https://example.com/linux"},
-		{Name: "omega_darwin_arm64", BrowserDownloadURL: "https://example.com/darwin"},
+		{Name: "omega-v0.19.2-darwin_amd64.tar.gz", BrowserDownloadURL: "https://example.com/darwin-amd64"},
+		{Name: "omega-v0.19.2-linux_arm64-desktop.tar.gz", BrowserDownloadURL: "https://example.com/linux-arm64-DESKTOP"},
+		{Name: "omega-v0.19.2-linux_arm64.tar.gz", BrowserDownloadURL: "https://example.com/linux-arm64-server"},
+		{Name: "omega-v0.19.2-linux_amd64.tar.gz", BrowserDownloadURL: "https://example.com/linux"},
+		{Name: "omega-v0.19.2-windows_amd64.zip", BrowserDownloadURL: "https://example.com/win.zip"},
 	}
 	tests := []struct {
 		goos, goarch, want string
 	}{
-		{"windows", "amd64", "https://example.com/win.exe"},
+		{"windows", "amd64", "https://example.com/win.zip"},
 		{"linux", "amd64", "https://example.com/linux"},
-		{"darwin", "arm64", "https://example.com/darwin"},
-		{"darwin", "amd64", ""},  // no matching asset
+		// the desktop archive sorts BEFORE the server archive: a bare
+		// substring match installs the Wails binary on a headless host
+		// (proven live on the Pi, v0.19.2 release day)
+		{"linux", "arm64", "https://example.com/linux-arm64-server"},
+		{"darwin", "amd64", "https://example.com/darwin-amd64"},
 		{"freebsd", "amd64", ""}, // no matching asset
 	}
 	for _, tt := range tests {
