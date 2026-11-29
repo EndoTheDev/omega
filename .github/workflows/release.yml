@@ -263,8 +263,132 @@ jobs:
           if-no-files-found: error
 
 
+  desktop-darwin:
+    # every tag ships the macOS desktop assets. arm64 (Apple Silicon) is the native
+    # build and carries the copy-boot gate; amd64 is the same tree built for Intel, and
+    # the packer's Mach-O read refuses a binary that is not the slice the asset names.
+    # Both are built, packaged and gated BEFORE the release job can publish: the release
+    # job needs this job, so a red smoke here means no release. The app ships UNSIGNED
+    # (no Apple developer account): no codesign, no notarization, and the Gatekeeper
+    # consequence is in the asset's install notes and in the release body.
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+    # macos-latest is the arm64 standard image. A pinned numeric macOS label is
+    # retired on GitHub's schedule with no redirect: the job cancels at
+    # scheduling with zero steps and takes the whole tag's publish with it.
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Determine version
+        id: version
+        shell: bash
+        run: echo "VERSION=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Build webui (embedded SPA)
+        shell: bash
+        run: |
+          cd webui
+          npm ci
+          sh scripts/build.sh
+
+      - name: Test the shell on this OS
+        # the shell's platform-neutral contract (message grammar, the page door's trust
+        # gate, the connection list, the frame policy) and the shell tool family run here
+        # for real: the Windows gate cannot execute darwin tests. The pty half skips
+        # itself on darwin - this build has no pty door - while the detached shell, its
+        # kill and the registry run. The amd64 slice is a cross build and cannot execute
+        # on this arm64 runner, so only the native leg runs the suite.
+        if: matrix.arch == 'arm64'
+        shell: bash
+        run: go test ./cmd/omega ./harness/terminal ./scripts/desktopbundle ./scripts/desktopicon
+
+      - name: Build desktop
+        # the runner is arm64, so amd64 is a cgo CROSS build: GOARCH alone leaves
+        # CGO_ENABLED=0, which Wails' buildguard refuses at compile time (the guard's
+        # whole point - a window with no Cocoa bridge). Apple clang cross-compiles its
+        # own platform, so the Intel slice is the same clang with -arch x86_64 on every
+        # compile and link.
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          export CGO_ENABLED=1
+          if [ "$ARCH" != "$(go env GOHOSTARCH)" ]; then
+            case "$ARCH" in
+              amd64) CROSS=x86_64 ;;
+              *) CROSS="$ARCH" ;;
+            esac
+            export GOARCH="$ARCH"
+            export CC="clang -arch $CROSS"
+            export CGO_CFLAGS="-arch $CROSS"
+            export CGO_LDFLAGS="-arch $CROSS"
+          fi
+          go build -ldflags "-X main.omegaVersion=$VERSION" -o "dist/omega-$ARCH" ./cmd/omega
+
+      - name: Package desktop asset
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/desktop-package-darwin.sh -v "$VERSION" -a "$ARCH" -b "dist/omega-$ARCH" -o dist
+
+      - name: Copy-boot the packaged asset
+        # the gate: extract the shipped zip, boot the bundle's own executable headless
+        # against a seeded home, require a healthy /health. The unsigned ruling is a
+        # receipt too: a signed bundle would fail here.
+        if: matrix.arch == 'arm64'
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          ZIP="dist/omega-$VERSION-desktop-darwin-arm64.zip"
+          test -f "$ZIP" || { echo "::error::$ZIP was not packaged"; exit 1; }
+          EXTRACT="$RUNNER_TEMP/omega-desktop-extract"
+          rm -rf "$EXTRACT"
+          mkdir -p "$EXTRACT"
+          ditto -x -k "$ZIP" "$EXTRACT"
+          APP="$EXTRACT/omega-$VERSION-desktop-darwin-arm64/omega.app"
+          BIN="$APP/Contents/MacOS/omega"
+          test -d "$APP" || { echo "::error::the asset carries no omega.app"; exit 1; }
+          test -x "$BIN" || { echo "::error::the bundle's executable is missing or not executable"; exit 1; }
+          if codesign -dvv "$APP" >/dev/null 2>&1; then
+            echo "::error::$APP carries a code signature; the asset ships unsigned by ruling"
+            exit 1
+          fi
+
+          HOME_DIR="$RUNNER_TEMP/omega-home"
+          rm -rf "$HOME_DIR"
+          mkdir -p "$HOME_DIR/config"
+          printf 'provider:\n  model_name: smoke-model\n  type: ollama\n  host: http://127.0.0.1:11434\nserver:\n  port: 18247\n' > "$HOME_DIR/config/config.yaml"
+
+          OUT="$(OMEGA_HOME="$HOME_DIR" "$BIN" desktop --headless-health 2>&1)"
+          echo "$OUT"
+          echo "$OUT" | grep -q '"status":"ok"' || { echo "::error::health body carries no status ok"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-darwin-${{ matrix.arch }}
+          path: dist/omega-${{ steps.version.outputs.VERSION }}-desktop-darwin-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
+
   release:
-    needs: [desktop-windows, desktop-linux]
+    needs: [desktop-windows, desktop-linux, desktop-darwin]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -417,6 +541,8 @@ jobs:
           ### Downloads
           - **Linux desktop** (app window, tray, settings): `omega-${{ steps.version.outputs.VERSION }}-desktop-linux-arm64.tar.gz` (arm64 / Raspberry Pi), `omega-${{ steps.version.outputs.VERSION }}-desktop-linux-amd64.tar.gz` (amd64)
           - **Windows desktop** (app window, tray, start with Windows): `omega-${{ steps.version.outputs.VERSION }}-windows-desktop.zip`
+          - **macOS desktop, Apple Silicon** (app window, tray, start at login): `omega-${{ steps.version.outputs.VERSION }}-desktop-darwin-arm64.zip`
+          - **macOS desktop, Intel**: `omega-${{ steps.version.outputs.VERSION }}-desktop-darwin-amd64.zip`
           - **Windows**: `omega-${{ steps.version.outputs.VERSION }}-windows_amd64.zip`
           - **Linux**: `omega-${{ steps.version.outputs.VERSION }}-linux_amd64.tar.gz`
           - **Linux (arm64, e.g. Raspberry Pi)**: `omega-${{ steps.version.outputs.VERSION }}-linux_arm64.tar.gz`
@@ -439,6 +565,21 @@ jobs:
           `install.ps1` (copies to `%LOCALAPPDATA%\Programs\omega`, adds the Start
           Menu shortcut and an uninstall entry), then launch omega from the Start
           Menu. `uninstall.ps1` in the same folder removes it.
+
+          The macOS desktop archive holds `omega.app`: extract it, drag the app into
+          `/Applications`, then launch it. **omega is unsigned** - there is no Apple
+          developer account behind this build - so the FIRST launch needs the
+          Gatekeeper path:
+
+          1. In Finder, **right-click** `omega.app` and choose **Open**.
+          2. Click **Open** in the "macOS cannot verify the developer" dialog.
+
+          Every later launch is a normal double-click. If the dialog offers only
+          Cancel, clear the download quarantine once and open it again:
+          `xattr -dr com.apple.quarantine /Applications/omega.app`.
+          `uninstall.sh` in the same folder removes the app and its login item.
+          Apple Silicon wants the `desktop-darwin-arm64` asset; Intel Macs take
+          `desktop-darwin-amd64`.
 
 
           ### Update
@@ -475,6 +616,8 @@ jobs:
           files: |
             dist/omega-${{ steps.version.outputs.VERSION }}-desktop-linux-arm64.tar.gz
             dist/omega-${{ steps.version.outputs.VERSION }}-desktop-linux-amd64.tar.gz
+            dist/omega-${{ steps.version.outputs.VERSION }}-desktop-darwin-arm64.zip
+            dist/omega-${{ steps.version.outputs.VERSION }}-desktop-darwin-amd64.zip
             dist/omega-${{ steps.version.outputs.VERSION }}-windows-desktop.zip
             dist/omega-${{ steps.version.outputs.VERSION }}-windows_amd64.zip
             dist/omega-${{ steps.version.outputs.VERSION }}-linux_amd64.tar.gz
@@ -521,4 +664,27 @@ jobs:
           if (-not (Test-Path $omega)) { throw "omega.cmd missing from the windows asset" }
           & $omega --version; if ($LASTEXITCODE -ne 0) { throw "omega --version exited $LASTEXITCODE" }
           & $omega run --help; if ($LASTEXITCODE -ne 0) { throw "omega run --help exited $LASTEXITCODE" }
+
+  darwin-smoke:
+    # ponytail: prove the PUBLISHED mac asset executes, the way windows-smoke
+    # does - version + one help call, not a suite. The copy-boot gate already
+    # ran the bundle headless before the release existed; this one downloads the
+    # release the user downloads.
+    # same image rule as desktop-darwin: it runs the arm64 asset natively.
+    runs-on: macos-latest
+    needs: release
+    permissions:
+      contents: read
+    steps:
+      - name: Download and smoke the mac asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "$GITHUB_REF_NAME" -R EndoTheDev/omega --pattern "omega-*-desktop-darwin-arm64.zip"
+          ditto -x -k omega-*-desktop-darwin-arm64.zip smoke
+          BIN="$(echo smoke/omega-*-desktop-darwin-arm64/omega.app/Contents/MacOS/omega)"
+          test -x "$BIN" || { echo "::error::the mac asset carries no runnable omega"; exit 1; }
+          "$BIN" --version
+          "$BIN" run --help >/dev/null
 

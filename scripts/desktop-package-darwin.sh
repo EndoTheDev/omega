@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Packages the macOS desktop asset: dist/omega-<version>-darwin_<arch>-desktop.zip
+# Packages the macOS desktop asset: dist/omega-<version>-desktop-darwin-<arch>.zip
 #
 # Shape: a real .app bundle (omega.app/Contents/{MacOS/omega, Info.plist, Resources/
-# icon.icns, PkgInfo}) plus install.txt, uninstall.sh and the example configs. The packer
-# (scripts/desktopbundle) reads the binary's Mach-O header before it stages anything, so a
-# slice built for the other arch never ships under this asset's name.
+# icon.icns, PkgInfo}) plus install.txt, uninstall.sh and the example configs. The
+# family token leads and the platform keeps its hyphen: no bare goos_goarch token
+# appears in the name, so no updater that matches on one can pick a desktop asset.
+# The packer (scripts/desktopbundle) reads the binary's Mach-O header before it stages
+# anything, so a slice built for the other arch never ships under this asset's name.
 #
 # The app is UNSIGNED by ruling (no Apple developer account): no codesign, no notarization.
 # The install notes and the release body carry the Gatekeeper path a first launch needs
 # (right-click > Open).
 #
-# Usage: scripts/desktop-package-darwin.sh -v v0.19.2 -a arm64 -b dist/omega-arm64
+# Usage: scripts/desktop-package-darwin.sh -v v0.19.3 -a arm64 -b dist/omega-arm64
 set -euo pipefail
 
 usage() {
@@ -61,7 +63,9 @@ zip="$(go run ./scripts/desktopbundle -version "$version" -arch "$arch" -binary 
 	-icns "$work/icon.icns" -out "$out" -examples "$examples")"
 zip="${zip##*packaged }"
 
-stage="$out/omega-$version-darwin_$arch-desktop"
+# the stage is the zip's own name: one place derives it, so a rename never leaves the
+# receipt below pointing at a tree the packer no longer writes
+stage="${zip%.zip}"
 
 # On a Mac, the receipt that the bundle is well-formed and that it carries no signature:
 # the ruling is unsigned, so an identity here would be a regression, not a nicety.

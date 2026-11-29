@@ -73,8 +73,10 @@ Linux users take `omega-vX.Y.Z-desktop-linux-arm64.tar.gz` (arm64;
 `desktop-linux-amd64` for x86), unpack it, and run the bundled binary - the
 same window, tray, and settings as on Windows.
 
-The macOS desktop app builds (Apple Silicon, unsigned) and arrives in a
-coming release; today the darwin server archives ship as usual
+The macOS desktop ships too: `omega-vX.Y.Z-desktop-darwin-arm64.zip` for
+Apple Silicon, `desktop-darwin-amd64` for Intel. The app is unsigned - the
+first launch is right-click > Open (the archive's `install.txt` carries the
+steps); the darwin server archives ship as always
 (`omega-vX.Y.Z-darwin_arm64.tar.gz`).
 
 ### Runtime layout & update
