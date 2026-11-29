@@ -1101,10 +1101,14 @@ dot, reset link, draft star, live note).
   refusal - the parser's `line N: <fault>` or the host's own sentence -
   renders as ONE row under the textarea (the whole sentence rides that
   row's title). An empty document is a fault, exactly as the host refuses
-  one. The check is structural only (grammar, duplicate keys) and loads
+  one. A save owns the text it took: keystrokes typed while the host is
+  answering are not on disk, so the editor stays dirty and the next save
+  carries them - the baseline is never the live prop. The check is
+  structural only (grammar, duplicate keys) and loads
   as its own chunk: what the keys MEAN stays the host's call. Pinned by
-  `webui/test/yamleditor.test.ts`, which also mounts the SFC through vite
-  and renders it server-side - the suite's one real component mount. The
+  `webui/test/yamleditor.test.ts`, which mounts the SFC through vite both
+  ways - server-rendered for the markup, and on a node host for a real
+  save round-trip (the suite has no DOM). The
   band's `edit as yaml` dialog predates the component and keeps its own
   path until a card moves it.
 - **The desktop window's own options sit in the same section.** The desktop
