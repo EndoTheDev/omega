@@ -145,10 +145,11 @@ describe("agent rows: New agent, Sleep, Delete", () => {
   });
 });
 
-describe("cron rows: Run now or Stop run, Pause or Resume, Delete", () => {
+describe("cron rows: Run now or Stop run, Edit as yaml, Pause or Resume, Delete", () => {
   const deps = (log?: string[]) => ({
     runNow: () => log?.push("run"),
     stopRun: () => log?.push("stop"),
+    editYaml: () => log?.push("edit"),
     toggle: () => log?.push("toggle"),
     remove: () => log?.push("delete"),
   });
@@ -161,19 +162,38 @@ describe("cron rows: Run now or Stop run, Pause or Resume, Delete", () => {
     assert.equal((live[0] as { danger?: boolean }).danger, true, "a stop wears the danger color");
   });
 
-  it("reads Pause on an enabled job and Resume on a paused one", () => {
-    const enabled = cronMenuItems({ name: "digest", enabled: true }, deps());
-    assert.equal((enabled[1] as { label: string }).label, "Pause");
-    const paused = cronMenuItems({ name: "digest", enabled: false }, deps());
-    assert.equal((paused[1] as { label: string }).label, "Resume");
+  it("carries Edit as yaml on every row, live or idle, main or agent-owned", () => {
+    for (const job of [
+      { name: "digest", enabled: true },
+      { name: "digest", enabled: true, running: true },
+      { name: "wake", enabled: true, agent_owned: true },
+    ]) {
+      const row = cronMenuItems(job, deps()).find(
+        (e) => (e as { id?: string }).id === "cron:edit-yaml",
+      ) as { label: string } | undefined;
+      assert.equal(row?.label, "Edit as yaml", `no Edit as yaml on ${JSON.stringify(job)}`);
+    }
   });
 
-  it("wires the row's own run, toggle and delete writers", () => {
+  it("reads Pause on an enabled job and Resume on a paused one", () => {
+    const enabled = cronMenuItems({ name: "digest", enabled: true }, deps());
+    assert.equal((enabled[2] as { label: string }).label, "Pause");
+    const paused = cronMenuItems({ name: "digest", enabled: false }, deps());
+    assert.equal((paused[2] as { label: string }).label, "Resume");
+  });
+
+  it("wires the row's own run, edit, toggle and delete writers", () => {
     const log: string[] = [];
     const items = cronMenuItems({ name: "digest", enabled: true }, deps(log));
-    assert.deepEqual(ids(items), ["cron:run-now", "cron:toggle", "separator", "cron:delete"]);
+    assert.deepEqual(ids(items), [
+      "cron:run-now",
+      "cron:edit-yaml",
+      "cron:toggle",
+      "separator",
+      "cron:delete",
+    ]);
     for (const item of items) (item as { run?: () => void }).run?.();
-    assert.deepEqual(log, ["run", "toggle", "delete"]);
+    assert.deepEqual(log, ["run", "edit", "toggle", "delete"]);
   });
 
   it("hides Delete on an agent-owned job - that file is not main's to delete", () => {
@@ -181,7 +201,7 @@ describe("cron rows: Run now or Stop run, Pause or Resume, Delete", () => {
       { name: "wake", enabled: true, agent_owned: true },
       deps(),
     );
-    assert.deepEqual(ids(items), ["cron:run-now", "cron:toggle"]);
+    assert.deepEqual(ids(items), ["cron:run-now", "cron:edit-yaml", "cron:toggle"]);
   });
 });
 
@@ -212,9 +232,29 @@ describe("the wiring: each row surface registers into the ONE shared menu", () =
   it("the cron row right-clicks into the cron builder and shows the status dot", () => {
     assert.match(cron, /@contextmenu="onRowMenu\(\$event, j\)"/);
     assert.match(cron, /cronMenuItems\(/);
-    assert.match(cron, /runNow: \(\) => void applyRun\(j, runCronJobNow\)/);
-    assert.match(cron, /stopRun: \(\) => void applyRun\(j, stopCronRun\)/);
+    assert.match(
+      cron,
+      /runNow: \(\) => void applyRun\(j, triggerJob\)/,
+      "Run now IS the settings section's instant trigger, never a second fire path",
+    );
+    assert.match(cron, /stopRun: \(\) => void applyRun\(j, \(job\) => stopCronRun\(cronKeyOf\(job\)\)\)/);
+    assert.match(
+      cron,
+      /import \{ triggerJob, triggerLine \} from "\.\/settingsTrigger"/,
+      "one fire path and one result voice: the settings section's own module",
+    );
+    assert.ok(!/runCronJobNow/.test(cron), "the row no longer reaches the run route itself");
+    assert.match(
+      cron,
+      /editYaml: \(\) => openConfigDocument\("cron"\)/,
+      "Edit as yaml opens the crons.yaml tab through the ONE config-document door",
+    );
     assert.match(cron, /cron-dot-\$\{cronDotOf\(j\)\}/, "the row wears its last fire's dot");
+  });
+
+  it("the cron row prints the result line the settings section prints, one shape", () => {
+    assert.match(cron, /\{\{ triggerLine\(j\) \}\}/, "the row prints the fire's outcome");
+    assert.match(cron, /:class="`is-\$\{cronRowState\(j\)\}`"/, "and colors it by the same state");
   });
 
   it("a surface with no rows registered leaves the browser's menu alone", () => {

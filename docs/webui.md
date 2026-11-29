@@ -301,14 +301,19 @@ the store does the rest.
   wake) and Delete (never the locked default); a cron row menus Run
   now (`POST /cron/run`, one fire the schedule did not order) or Stop
   run (`POST /cron/stop`, only while the row carries the live mark),
-  Pause or Resume (the `enabled` flag) and Delete (never an agent-owned
+  Edit as yaml (the crons.yaml tab through the config-document door -
+  a document the tab cannot write still opens, read-only), Pause or
+  Resume (the `enabled` flag) and Delete (never an agent-owned
   job, whose file main's delete route cannot touch). Every row is an
   existing verb - a route or a client intent the surface already
   carried - so the menu is a second door to the same paths.
   `RegistryList` takes the builder as `row-menu`; a row surface that
   registers nothing keeps the browser's own menu. The cron console
   row also wears its last fire's status dot (green ok / red error /
-  orange never fired), pulsing while a fire is live.
+  orange never fired), pulsing while a fire is live, and prints the
+  result line in the same voice the settings cron section uses
+  (`triggerLine`: `ok - <stamp>`, `error - <stamp>: <note>`, `running`
+  while a fire is in flight) - one shape on both surfaces.
 - **The statusbar is the third** (`components/shell/statusStats.ts`):
   every stat with a check state, one click hiding or showing it, then
   Reset statusbar - the last row, and the one write that clears the

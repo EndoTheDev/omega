@@ -123,6 +123,11 @@ test("the trigger has no confirmation step - the click IS the decision", () => {
 
 test("a row shows the run result line, live while its fire is in flight", () => {
   assert.match(sectionSource, /\{\{ triggerLine\(row\) \}\}/, "the row prints the outcome");
+  assert.match(
+    sectionSource,
+    /:class="`is-\$\{cronRowState\(row\)\}`"/,
+    "the state vocabulary is the shared helper the console row reads too",
+  );
   assert.match(sectionSource, /pollRunning\(\)/, "the row re-reads while a fire is in flight");
   assert.match(sectionSource, /:disabled="busy !== null \|\| row\.running === true"/, "a second click cannot overlap the fire");
 });

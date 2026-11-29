@@ -3,7 +3,7 @@
 // outcome is not a success).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { cronDotLabel, cronDotOf } from "../../harness/cron/ui/statusDot.ts";
+import { cronDotLabel, cronDotOf, cronRowState } from "../../harness/cron/ui/statusDot.ts";
 
 describe("cron status dot", () => {
   it("reads the three outcomes", () => {
@@ -24,5 +24,12 @@ describe("cron status dot", () => {
       /failed: provider exploded/,
     );
     assert.equal(cronDotLabel({ status: "" }), "never fired");
+  });
+
+  it("the result-line state is the live mark over the last outcome", () => {
+    assert.equal(cronRowState({ status: "ok" }), "ok");
+    assert.equal(cronRowState({ status: "error" }), "error");
+    assert.equal(cronRowState({}), "never");
+    assert.equal(cronRowState({ status: "ok", running: true }), "live", "a fire in flight outranks");
   });
 });
