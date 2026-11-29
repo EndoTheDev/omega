@@ -3313,6 +3313,12 @@ labels stopped short of the right edge. */
   white-space: nowrap;
 }
 
+/* a stale bundle: the word carries the fact, the tint only underlines it (never the
+   only carrier). The chip reads as a warning state, beside the server's own version. */
+.statusbar .build-seg.stale {
+  color: var(--err);
+}
+
 /* the CLOSED clickable set: workdir (the picker chip), health, pending.
    A bar segment that happens to be a button reads exactly like its
    neighbours - the browser chrome is stripped, never restyled into a

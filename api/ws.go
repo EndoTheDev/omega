@@ -97,6 +97,7 @@ func (s *Server) healthState() agentapi.HealthState {
 		Status:        "ok",
 		UptimeSeconds: int(time.Since(s.startedAt).Seconds()),
 		Version:       s.version,
+		Bundle:        s.bundleStamp(),
 		Provider:      s.providerHealth(),
 		Database:      s.databaseHealth(),
 		LastError:     s.lastErrorFact(),

@@ -118,6 +118,19 @@
         :title="`server build - ${version}`">
         <span class="build-text">{{ shortVersion(version) }}</span>
       </span>
+      <!--
+        the BUNDLE beside the server's version: this page's own build stamp, which /health
+        can never speak for (it describes the server, not the tab). When the server serves a
+        different bundle the segment reads `stale <sha>` - the mismatch at a glance.
+      -->
+      <span
+        v-if="bundle.page"
+        class="seg hide-sm build-seg"
+        :class="{ stale: bundle.stale }"
+        :title="bundleTitle(bundle)"
+        :aria-label="`Bundle build: ${bundleText(bundle)}`">
+        <span class="build-text">{{ bundleText(bundle) }}</span>
+      </span>
       </template>
 
       <div
@@ -302,6 +315,13 @@
   } from "../../composables/omega";
   import { openContextMenu } from "../../composables/contextMenu";
   import { formatCacheShare } from "../../composables/tokenstat";
+  import { BUNDLE_BUILD } from "../../composables/buildstamp.generated.ts";
+  import {
+    bundleIdentity,
+    bundleText,
+    bundleTitle,
+    type BundleIdentity,
+  } from "../../composables/buildstamp.ts";
   import { statMenuItems, statVisible } from "./statusStats";
   import {
     INSTANCE_CHANGED_EVENT,
@@ -339,6 +359,8 @@
     liveDeltasPerSecond: number;
     lastChunksPerSecond: number;
     version: string;
+    /** the bundle the server says it serves (/health.bundle); absent on an older build */
+    servedBundle?: string;
     upSeconds: number;
     // the workdir segment's value: the focused chat's EFFECTIVE workdir (the
     // never-blank law, composables/defaultWorkspace.ts).
@@ -369,6 +391,13 @@
   const NOT_REPORTED = "not reported";
 
   const shows = (id: string) => statVisible(props.hiddenStats ?? [], id);
+
+  // the bundle this page RUNS, beside the version the server REPORTS. The stamp is
+  // compiled in at build time, so it survives a cached server answer - which is the whole
+  // point: /health describes the server, never the tab.
+  const bundle = computed<BundleIdentity>(() =>
+    bundleIdentity(BUNDLE_BUILD, props.servedBundle ?? ""),
+  );
 
   // the bar's whole inventory in one menu; a right-click is always the same door. The
   // Reset row rides the SAME toggle writer - one emit per hidden id, so the host's single

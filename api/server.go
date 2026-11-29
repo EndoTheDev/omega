@@ -39,6 +39,10 @@ type Server struct {
 	logSeeded chan struct{}
 	// update is the host's update engine behind /updates; nil answers 501.
 	update core.UpdateSurface
+	// bundleOnce guards the one read of the embedded bundle's own build stamp; the value
+	// is build output, so it never changes while the process runs.
+	bundleOnce sync.Once
+	bundle     string
 }
 
 // NewServer creates the shell server.

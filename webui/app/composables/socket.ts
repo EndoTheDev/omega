@@ -51,6 +51,8 @@ export interface HealthPush {
   status?: string;
   uptime_seconds?: number;
   version?: string;
+  /** the build stamp of the bundle the server serves */
+  bundle?: string;
   provider?: HealthProviderFact;
   database?: HealthDatabaseFact;
   last_error?: HealthErrorFact;

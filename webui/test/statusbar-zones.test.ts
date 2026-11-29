@@ -153,10 +153,13 @@ describe("the bar's zones and the closed clickable set", () => {
     const messages = right.indexOf("{{ messageCount }} messages");
     assert.ok(version > 0, "the version segment is still in the bar");
     assert.ok(messages > 0 && messages < version, "moved AFTER the messages segment");
-    assert.doesNotMatch(
-      right.slice(version),
-      /class="seg( |")/,
-      "the version is the last segment in the right zone",
+    // the BUILD PAIR closes the bar: the server's version, then the bundle the page runs,
+    // and no third segment after them - the two build identities read together at the edge.
+    const pairAt = right.lastIndexOf('class="seg hide-sm"', version);
+    assert.deepEqual(
+      [...right.slice(pairAt).matchAll(/class="(seg[^"]*)"/g)].map((m) => m[1]),
+      ["seg hide-sm", "seg hide-sm build-seg"],
+      "the version then its bundle, and nothing else after them",
     );
     // the segment reads the short version ALONE - the uptime the bar used to repeat ("·
     // up 8m 20s") moved into the health popover, so formatUp must not render in this

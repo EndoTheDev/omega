@@ -75,6 +75,7 @@ type HealthState struct {
 	Status        string `json:"status"`
 	UptimeSeconds int    `json:"uptime_seconds"`
 	Version       string `json:"version,omitempty"`
+	Bundle        string `json:"bundle,omitempty"`
 	Provider *HealthProvider `json:"provider,omitempty"`
 	Database *HealthDatabase `json:"database,omitempty"`
 	LastError *HealthError `json:"last_error,omitempty"`

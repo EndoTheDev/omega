@@ -56,6 +56,10 @@ webui/dist/
 webui/.data/
 # generated at config-eval time by nuxt.config.ts (module-panels)
 webui/app/composables/module-panels.generated.ts
+# generated at config-eval time by nuxt.config.ts (buildstamp): the bundle's build
+# identity, one value written to the JS constant and to public/build.json
+webui/app/composables/buildstamp.generated.ts
+webui/public/build.json
 *.log
 npm-debug.log*
 

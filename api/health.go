@@ -6,6 +6,8 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -127,4 +129,37 @@ func clampOneLine(s string, n int) string {
 		return string(r[:n]) + "…"
 	}
 	return s
+}
+
+// bundleStampCap bounds the stamp /health will echo. The value is build output, but a
+// health body must never carry an arbitrary payload from build.json.
+const bundleStampCap = 64
+
+// bundleStamp is the build identity of the SPA this process SERVES, read once from the
+// embedded bundle's build.json (the webui build writes it beside index.html). The page
+// compiles the same value into its own JS, so a cached page beside a newer server reads
+// stale. Empty on a bundle that carries none (an older lane): no claim beats a guess.
+func (s *Server) bundleStamp() string {
+	s.bundleOnce.Do(func() { s.bundle = readBundleStamp(webuiFS) })
+	return s.bundle
+}
+
+// readBundleStamp reads build.json from a bundle FS: absent, unreadable or malformed all
+// mean the bundle names no build, which reads as no claim rather than as a mismatch.
+func readBundleStamp(fsys fs.FS) string {
+	b, err := fs.ReadFile(fsys, "build.json")
+	if err != nil {
+		return ""
+	}
+	var body struct {
+		Build string `json:"build"`
+	}
+	if err := json.Unmarshal(b, &body); err != nil {
+		return ""
+	}
+	stamp := strings.TrimSpace(body.Build)
+	if stamp == "" || len(stamp) > bundleStampCap {
+		return ""
+	}
+	return stamp
 }
