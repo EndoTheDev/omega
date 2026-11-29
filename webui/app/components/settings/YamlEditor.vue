@@ -1,10 +1,4 @@
 <template>
-  <!--
-    The settings surface's one YAML editor: a plain textarea, no schema opinions and no
-    form widgets - the document IS the truth. `writer` is the only door out, and it is
-    reached through the shared save path (composables/yaml.ts), so a document that will
-    not parse never travels.
-  -->
   <div class="yaml-editor">
     <div class="yaml-editor-head">
       <span class="yaml-editor-label">{{ label }}</span>
@@ -86,12 +80,15 @@
 
   async function save() {
     if (!props.writer || busy.value || !dirty.value) return;
+    // the document in flight: the baseline is what the writer took, so keystrokes
+    // typed during the round-trip stay dirty instead of being called saved
+    const text = props.modelValue;
     busy.value = true;
     error.value = null;
-    const result = await saveYamlText(props.modelValue, props.writer);
+    const result = await saveYamlText(text, props.writer);
     error.value = result.line;
     if (result.saved) {
-      baseline.value = props.modelValue;
+      baseline.value = text;
       emit("saved", result.value);
     }
     busy.value = false;

@@ -5,7 +5,16 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createSSRApp } from "vue";
+import {
+  createRenderer,
+  createSSRApp,
+  defineComponent,
+  h,
+  nextTick,
+  ref,
+  ssrContextKey,
+  type Ref,
+} from "vue";
 import { renderToString } from "vue/server-renderer";
 import vue from "@vitejs/plugin-vue";
 import { createServer, type ViteDevServer } from "vite";
@@ -136,6 +145,134 @@ async function mount(props: Record<string, unknown>) {
   return await renderToString(createSSRApp(await module(), props));
 }
 
+// --- the save in flight --------------------------------------------------------
+// The suite has no DOM, so the mounted component gets a node host of its own: enough
+// for a real v-model round-trip (type, save, type again), no rendering to look at.
+
+interface HostNode {
+  type: string;
+  props: Record<string, unknown>;
+  children: HostNode[];
+  text: string;
+  parent: HostNode | null;
+}
+
+function hostNode(type: string): HostNode {
+  return { type, props: {}, children: [], text: "", parent: null };
+}
+
+const renderer = createRenderer<HostNode, HostNode>({
+  createElement: (type) => hostNode(type),
+  createText: (text) => ({ ...hostNode("#text"), text }),
+  createComment: (text) => ({ ...hostNode("#comment"), text }),
+  setText: (node, text) => {
+    node.text = text;
+  },
+  setElementText: (node, text) => {
+    node.children = [];
+    node.text = text;
+  },
+  insert: (child, parent, anchor) => {
+    child.parent = parent;
+    const at = anchor ? parent.children.indexOf(anchor) : -1;
+    if (at < 0) parent.children.push(child);
+    else parent.children.splice(at, 0, child);
+  },
+  remove: (child) => {
+    const at = child.parent ? child.parent.children.indexOf(child) : -1;
+    if (at >= 0) child.parent!.children.splice(at, 1);
+  },
+  parentNode: (node) => node.parent,
+  nextSibling: (node) => {
+    const at = node.parent ? node.parent.children.indexOf(node) : -1;
+    return at >= 0 ? (node.parent!.children[at + 1] ?? null) : null;
+  },
+  patchProp: (node, key, _previous, next) => {
+    node.props[key] = next;
+  },
+});
+
+// vite serves this SFC in its SSR build: it reaches for the SSR context at setup and
+// carries no client render function, so the host provides the context and drops the
+// "missing render" warning.
+
+test("a keystroke during the save round-trip stays dirty - the writer took the document in flight", async () => {
+  const Editor = await module();
+  const doc = ref(CONFIG_DOC);
+  const written: string[] = [];
+  let release: (value: unknown) => void = () => {};
+  const answer = new Promise((resolve) => {
+    release = resolve;
+  });
+
+  const parent = defineComponent({
+    setup() {
+      return () =>
+        h(Editor, {
+          modelValue: doc.value,
+          label: "config.yaml",
+          writer: (text: string) => {
+            written.push(text);
+            return answer;
+          },
+          "onUpdate:modelValue": (text: string) => {
+            doc.value = text;
+          },
+        });
+    },
+  });
+
+  const app = renderer.createApp(parent);
+  app.provide(ssrContextKey, { modules: new Set<string>() });
+  app.config.warnHandler = () => {};
+  app.mount(hostNode("#test"));
+
+  const editor = (
+    app._instance as unknown as {
+      subTree: {
+        component: {
+          exposed: unknown;
+          setupState: { onInput: (event: { target: { value: string } }) => void };
+        };
+      };
+    }
+  ).subTree.component;
+  const api = editor.exposed as {
+    save: () => Promise<void>;
+    dirty: Ref<boolean>;
+    error: Ref<string | null>;
+  };
+  const type = (text: string) => editor.setupState.onInput({ target: { value: text } });
+
+  const inFlight = CONFIG_DOC.replace("monitor: 5", "monitor: 30");
+  const typedLater = CONFIG_DOC.replace("monitor: 5", "monitor: 45");
+
+  type(inFlight);
+  await nextTick();
+  assert.equal(api.dirty.value, true, "an edit is dirty before the save is asked for");
+
+  const flight = api.save();
+  type(typedLater);
+  await nextTick();
+  release({ ok: true });
+  await flight;
+  await nextTick();
+
+  assert.deepEqual(written, [inFlight], "the writer got the document that was in flight, once");
+  assert.equal(api.error.value, null, "a save that went through shows no fault");
+  assert.equal(
+    api.dirty.value,
+    true,
+    "the trailing keystrokes are not on disk, so the editor stays dirty",
+  );
+  assert.match(doc.value, /monitor: 45/, "the parent still holds what the user last typed");
+
+  await api.save();
+  assert.deepEqual(written, [inFlight, typedLater], "and the next save takes the rest");
+  assert.equal(api.dirty.value, false, "only then is the editor clean");
+  app.unmount();
+});
+
 after(async () => {
   await server?.close();
 });
@@ -168,7 +305,7 @@ test("the editor is YAML text, not a form: one textarea and no widgets", async (
 
 test("the component saves through the shared path and never touches the network itself", () => {
   assert.match(editorSource, /import \{ saveYamlText, type YamlWriter \} from "\.\.\/\.\.\/composables\/yaml"/);
-  assert.match(editorSource, /const result = await saveYamlText\(props\.modelValue, props\.writer\)/);
+  assert.match(editorSource, /await saveYamlText\(text, props\.writer\)/, "the shared path gets the text the editor captured");
   assert.ok(!/fetch\(|XMLHttpRequest/.test(editorSource), "the writer prop is the only door out");
   assert.match(editorSource, /emit\("update:modelValue", text\)/, "the edit leaves as the parent's text");
 });
