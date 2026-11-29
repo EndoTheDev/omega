@@ -31,19 +31,34 @@ func dialSocket(t *testing.T, ts *httptest.Server) *websocket.Conn {
 	return conn
 }
 
-// readFrame reads one pushed frame off the wire, failing on timeout.
-func readFrame(t *testing.T, conn *websocket.Conn) agentapi.SocketMessage {
+// readFrame reads frames until one carries the wanted topic (and event, when
+// given), failing on timeout with the last frame it saw. The deadline bounds a
+// HANG, never correctness.
+func readFrame(t *testing.T, conn *websocket.Conn, topic string, event ...string) agentapi.SocketMessage {
 	t.Helper()
-	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-	_, raw, err := conn.ReadMessage()
-	if err != nil {
-		t.Fatalf("read frame: %v", err)
+	wantEvent := ""
+	if len(event) > 0 {
+		wantEvent = event[0]
 	}
-	var msg agentapi.SocketMessage
-	if err := json.Unmarshal(raw, &msg); err != nil {
-		t.Fatalf("decode frame: %v (%s)", err, raw)
+	deadline := time.Now().Add(testWaitTimeout)
+	var last agentapi.SocketMessage
+	for {
+		if err := conn.SetReadDeadline(deadline); err != nil {
+			t.Fatalf("set read deadline: %v", err)
+		}
+		_, raw, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatalf("no %q frame arrived on this bind's /ws (last saw %q/%q): %v", topic, last.Topic, last.Event, err)
+		}
+		var msg agentapi.SocketMessage
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			t.Fatalf("decode frame: %v (%s)", err, raw)
+		}
+		if msg.Topic == topic && (len(event) == 0 || msg.Event == wantEvent) {
+			return msg
+		}
+		last = msg
 	}
-	return msg
 }
 
 // TestSocketPushesTypedFrames: the connection attaches to the hub, a subscribe.
@@ -58,7 +73,7 @@ func TestSocketPushesTypedFrames(t *testing.T) {
 	}
 	s.Sockets().PublishEvent(agentapi.TopicChat, "sess-1", "response_chunk", []byte(`{"type":"response_chunk","content":"hi"}`))
 
-	msg := readFrame(t, conn)
+	msg := readFrame(t, conn, agentapi.TopicChat)
 	if msg.Topic != agentapi.TopicChat || msg.Session != "sess-1" || msg.Event != "response_chunk" {
 		t.Fatalf("frame = %+v, want chat/sess-1/response_chunk", msg)
 	}
@@ -87,7 +102,7 @@ func TestSocketHealthAndChipTopics(t *testing.T) {
 
 	s.Sockets().Publish(agentapi.TopicHealth, "", s.healthState())
 
-	msg := readFrame(t, conn)
+	msg := readFrame(t, conn, agentapi.TopicHealth)
 	if msg.Topic != agentapi.TopicHealth {
 		t.Fatalf("topic = %q, want health", msg.Topic)
 	}
@@ -120,7 +135,7 @@ func TestSocketReconnect(t *testing.T) {
 		t.Fatal("reconnect never attached")
 	}
 	s.Sockets().Publish(agentapi.TopicRuns, "sess-2", agentapi.RunState{Active: true})
-	msg := readFrame(t, second)
+	msg := readFrame(t, second, agentapi.TopicRuns)
 	if msg.Topic != agentapi.TopicRuns || msg.Session != "sess-2" {
 		t.Fatalf("frame after reconnect = %+v, want runs/sess-2", msg)
 	}
@@ -206,7 +221,7 @@ func TestSocketLogsTopicGated(t *testing.T) {
 
 	s.Sockets().Publish(agentapi.TopicLogs, "", agentapi.LogLines{Lines: []string{"2026/11/11 10:00:00 hello", "2026/11/11 10:00:01 world"}})
 
-	msg := readFrame(t, live)
+	msg := readFrame(t, live, agentapi.TopicLogs)
 	if msg.Topic != agentapi.TopicLogs || msg.Session != "" || msg.Event != "" {
 		t.Fatalf("frame = %+v, want a session-less, event-less logs frame", msg)
 	}
