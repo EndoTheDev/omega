@@ -100,8 +100,16 @@
     emit("update:modelValue", baseline.value);
   }
 
+  // applyText replaces the document as an EDIT: the baseline stays what the file holds,
+  // so the change is dirty and the next save carries it. A tab that splices text in (the
+  // mcp section's add) uses this - writing modelValue directly reads as a refetch above.
+  function applyText(next: string) {
+    emitted = next;
+    emit("update:modelValue", next);
+  }
+
   // a tab that saves the whole document at once drives this instead of the button
-  defineExpose({ save, revert, dirty, error, busy });
+  defineExpose({ save, revert, applyText, dirty, error, busy });
 </script>
 
 <style scoped>

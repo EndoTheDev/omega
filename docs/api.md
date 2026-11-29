@@ -101,6 +101,7 @@ rebinding attacker's Host is its own domain, not the machine's name.
 | `/mcp/toggle`                             | POST               | the live MCP toggle through the module seam                                                                                                                                                                                                                 |
 | `/mcp/save`                               | POST               | upsert one full MCP server entry into mcp.yaml (schema-validated, node-spliced, atomic), swap the live bridge; returns the fresh server list. A submitted `****` env/header value KEEPS the value on disk (a mask with nothing to keep is 400, never a mask written out as the credential) |
 | `/mcp/delete`                             | POST               | remove one MCP server entry from mcp.yaml and swap the bridge (the removed entry's connections close in the swap); unknown name 404                                                                                                                         |
+| `/mcp/yaml`                               | GET, PUT           | the whole mcp.yaml document, for the settings pane's edit-as-YAML tab: GET answers `{path, source, writable, reason?, text}` with every env/header VALUE masked (`****`) and comments intact, or `writable: false` + `reason` when the live config is not a writable file (MCP_SERVERS, mcp.json); PUT takes the document as raw text (1 MiB cap, 413 above it), parse-checks it with the loader's own parser, restores submitted masks from the file, writes atomically and swaps the bridge - a document the loader cannot read is 400 and the file stays untouched |
 | `/cron/jobs`                              | GET                | cron job list (empty when unmounted - not 501); rows carry the authored `prompt`, the fire-pinned `skills`, the last fire's `status` + `last` + `status_note`, and `agent_owned` (the file-ownership mark: true only on an agent home's own wake row)       |
 | `/cron/save`                              | POST               | upsert one full job definition into the main crons.yaml (schema-validated, hot-reloaded); returns the fresh job set                                                                                                                                         |
 | `/cron/delete`                            | POST               | remove one job from the main crons.yaml; unknown name 404                                                                                                                                                                                                   |
@@ -558,6 +559,37 @@ schema, one validator and one writer:
 
 A host with no settings seam answers **501** on all three, like
 `/settings`.
+
+### GET/PUT /mcp/yaml (the servers document)
+
+The MCP dock tab's form and the settings pane's MCP section are two doors
+onto ONE file: `mcp.yaml` (`<home>/mcp.yaml`, else
+`<home>/config/mcp.yaml`). `/mcp/yaml` is the text door, so a tab can
+edit the document as YAML with no schema standing between the operator
+and the fields.
+
+- `GET /mcp/yaml` - answers `{path, source, writable, reason?, text}`.
+  `text` is the file parsed to YAML nodes and re-rendered with every
+  `env`/`headers` VALUE under `servers` masked (`****`): comments and key
+  order survive, and the unauthenticated wire never carries a token.
+  `writable: false` + `reason` means there is no mcp.yaml to write -
+  `MCP_SERVERS` supplies the list from the environment, or the config
+  came from `mcp.json` (edit that source directly). A file that will not
+  parse answers the reason with NO text (an unmaskable document is a
+  leak, not a read); fix it in an editor, then reload. A home with no
+  mcp.yaml answers an empty document and the path the first save will
+  create.
+- `PUT /mcp/yaml` - body: the whole document as raw text, capped at
+  1 MiB (**413** above the cap, refused before it is parsed). It is
+  parsed with the loader's own parser (what `omega mcp list` could not
+  read is **400**, and the file stays untouched), every submitted `****`
+  is swapped for the value the file holds now (a mask with nothing to
+  keep is **400** - the mask is never written as the credential), and
+  the document is written atomically and hot-swapped into the live
+  bridge. Answers the re-read document, so the editor adopts what
+  actually landed. Like every raw document save, the write is
+  normalized: key order and comments ride the nodes, but layout is the
+  encoder's.
 
 ### /updates (the update channel)
 
