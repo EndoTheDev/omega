@@ -51,7 +51,7 @@ func TestNoticeReachesSocketAsCanvasToast(t *testing.T) {
 		t.Fatalf("emit: %v", err)
 	}
 
-	msg := readFrame(t, conn)
+	msg := readFrame(t, conn, agentapi.TopicCanvas, "view_model_delta")
 	if msg.Topic != agentapi.TopicCanvas || msg.Event != "view_model_delta" {
 		t.Fatalf("frame = %s/%s, want canvas/view_model_delta", msg.Topic, msg.Event)
 	}
