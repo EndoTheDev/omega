@@ -15,6 +15,7 @@ import (
 	"github.com/EndoTheDev/omega/harness/skills"
 	"github.com/EndoTheDev/omega/harness/store"
 	"github.com/EndoTheDev/omega/harness/trust"
+	"github.com/EndoTheDev/omega/harness/verdict"
 )
 
 // TestRunChdirError verifies a non-subcommand argument that is not a directory.
@@ -299,7 +300,7 @@ func TestConfigSectionTable(t *testing.T) {
 		{"notifications", "notifications"},
 		{"prompt", ""},
 		{"tools", ""},
-		{"verdict", ""},
+		{"verdict", "verdicts"},
 		{"mcp", ""},
 		{"delegate", ""},
 		{"http_channel", "http_channel"},
@@ -382,12 +383,12 @@ func TestBuildConfigs(t *testing.T) {
 	}
 	configs := agent.RouteConfigs(plugins, cfg)
 
-	// All 13 expected keys must be present.
+	// All 14 expected keys must be present.
 	wantKeys := []string{
 		"store", "provider", "http_channel", "skills",
 		"memory", "logging", "compactor", "trust",
 		"kanban", "continuous", "approvals", "process",
-		"files",
+		"files", "verdicts",
 	}
 	for _, k := range wantKeys {
 		if _, ok := configs[k]; !ok {
@@ -497,6 +498,15 @@ func TestBuildConfigs(t *testing.T) {
 	// trust: trust.Config{Home} must equal omegaHome (i.e. OMEGA_HOME) on canon spelling.
 	if tc.Home != filepath.ToSlash(home) {
 		t.Errorf("trust.Home = %q, want %q (omegaHome)", tc.Home, filepath.ToSlash(home))
+	}
+
+	// verdicts: verdict.Config{TimeoutSeconds} - the auto-verdict timer the hub reads.
+	vc, ok := configs["verdicts"].(verdict.Config)
+	if !ok {
+		t.Fatalf("verdicts config is %T, want verdict.Config", configs["verdicts"])
+	}
+	if vc.TimeoutSeconds != cfg.Verdicts.TimeoutS {
+		t.Errorf("verdicts.TimeoutSeconds = %d, want %d", vc.TimeoutSeconds, cfg.Verdicts.TimeoutS)
 	}
 }
 

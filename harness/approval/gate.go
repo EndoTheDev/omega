@@ -331,7 +331,7 @@ func (g *Gate) humanCard(ctx context.Context, command string, o Outcome) (Outcom
 			{Label: "deny", Description: "refuse; the agent is told the command did not run"},
 		},
 		AllowText: true, // the follow-up surface
-		TimeoutS:  0,    // the hub's 20-minute default
+		TimeoutS:  0,    // the hub's configured auto-verdict timer (20-minute default)
 	}
 	verdict, err := hub.Ask(ctx, card)
 	if err != nil {

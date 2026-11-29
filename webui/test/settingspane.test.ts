@@ -192,6 +192,41 @@ test("knobDiffersFromDefault: identity, the empty/unset pair, structural content
   assert.equal(knobDiffersFromDefault([{ name: "a" }], []), true);
 });
 
+// The auto-verdict timer's 0 is a REAL value: the card never fires on its own, so the
+// pane must ship 0 (never an empty draft) and light the modified dot against 1200.
+test("a numeric zero is a value: the verdict timer saves 0, not an empty draft", () => {
+  const out = normalizeSettingsPayload({
+    groups: [
+      group("verdicts", [
+        {
+          key: "verdicts.timeout_s",
+          label: "auto-verdict timer (s; 0 = no timer)",
+          type: "number",
+          value: 1200,
+          default: 1200,
+          min: 0,
+          step: 1,
+        },
+      ]),
+    ],
+  });
+  const k = out.groups[0].knobs[0];
+  assert.equal(k.type, "number");
+  assert.equal(k.min, 0);
+  assert.equal(knobDiffersFromDefault(1200, k.default), false);
+  assert.equal(knobDiffersFromDefault(0, k.default), true);
+  assert.equal(knobHasDefault(0), true);
+  // the number field yields 0, and the diff ships it - an empty string would be "unset"
+  assert.deepEqual(
+    settingsDiff({ "verdicts.timeout_s": 1200 }, { "verdicts.timeout_s": 0 }),
+    { "verdicts.timeout_s": 0 },
+  );
+  assert.deepEqual(
+    settingsDiff({ "verdicts.timeout_s": 0 }, { "verdicts.timeout_s": 0 }),
+    {},
+  );
+});
+
 test("a knob with no known default is never modified (no dot, no reset)", () => {
   assert.equal(knobHasDefault(null), false);
   assert.equal(knobHasDefault(undefined), false);
