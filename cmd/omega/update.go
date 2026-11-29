@@ -45,7 +45,11 @@ func assetNameForOS(goos, goarch string) string {
 func findAsset(assets []githubAsset, goos, goarch string) string {
 	target := assetNameForOS(goos, goarch)
 	for _, a := range assets {
-		if strings.Contains(a.Name, target) {
+		// ponytail: the "." anchor excludes the -desktop assets (the linux
+		// desktop archive sorts before the server archive and a bare
+		// substring match installs a Wails binary on headless hosts);
+		// anchor on the archive suffix, not a name list.
+		if strings.Contains(a.Name, target+".") {
 			return a.BrowserDownloadURL
 		}
 	}
