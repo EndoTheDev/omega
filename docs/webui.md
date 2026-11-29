@@ -475,7 +475,10 @@ Everything else animates through `transition`, not keyframes.
   tabs right, the bottom host under the main pane) plus the main-pane
   tabs: chat (multi, closable), the viewer (multi, closable,
   row-click only), the browser (singleton main tab, closable - the
-  menu opener focuses the one instance), the terminal (bottom host,
+  menu opener focuses the one instance), the config documents
+  (mcp.yaml and crons.yaml; singleton main tabs, closable, named
+  after the file - the config-document door opens and focuses them,
+  the `+` menu never mints one), the terminal (bottom host,
   unclosable), the Logs tab (bottom host, unclosable - the
   structured run-event stream over the raw log tail; see its own
   section), the notifications feed (right pane, unclosable,
