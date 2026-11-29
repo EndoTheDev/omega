@@ -14,6 +14,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// ptySupported: the linux build carries the pty door.
+const ptySupported = true
+
 func spawnProcess(workdir string) (process, error) {
 	shell := shellPath()
 	masterFD, slave, err := openpty()

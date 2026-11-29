@@ -29,6 +29,10 @@ const DefaultLogMaxBytes = 5 * 1024 * 1024
 
 const DefaultKillGraceSeconds = 10
 
+// termSettle is how long a refused group signal waits for this registry's own reaper to
+// say whether the child is gone. Bounded: a real refusal costs this once, then errors.
+const termSettle = 2 * time.Second
+
 // retainExited is how long an exited entry (and its log generations) survive after the
 // process finished: one week, then the load sweep drops them - the registry GC, so
 // shell.list must not accumulate every command the instance ever spawned.
@@ -499,14 +503,24 @@ func (r *Registry) Kill(id string) (string, error) {
 	if owned {
 		termErr = watcher.tree.term(pid)
 	}
+	r.mu.Unlock()
+	if termErr != nil && owned && groupRefused(termErr) {
+		// a group signal the kernel refused is not proof the shell still runs: darwin
+		// answers EPERM when nobody in the group can take it (a zombie leader, an empty
+		// group) where linux answers ESRCH. The reaper is this registry's authority on
+		// its own child, so a refusal waits for that verdict before it becomes a failure.
+		select {
+		case <-watcher.done:
+			termErr = nil
+		case <-time.After(termSettle):
+		}
+	}
 	if termErr != nil {
-		r.mu.Unlock()
 		if cur, ok := r.Find(id); ok && cur.Exited {
 			return fmt.Sprintf("shell %q already exited before the TERM landed (%s)", id, stateOf(&cur)), nil
 		}
 		return "", fmt.Errorf("TERM pid %d: %w", pid, termErr)
 	}
-	r.mu.Unlock()
 	if owned {
 		select {
 		case <-watcher.done: // the reaper records before it closes

@@ -581,12 +581,20 @@ installer is its own card, with its toolchain decided there.
 
 ## The macOS desktop assets (unsigned, copy-boot before publish)
 
-Every tag also ships `omega-<version>-darwin_<arch>-desktop.zip`, arm64
+Every tag also ships `omega-<version>-desktop-darwin-<arch>.zip`, arm64
 (Apple Silicon) and amd64. The `desktop-darwin` job in `release.yml`
-(`macos-latest`, one matrix leg per arch) builds the SPA, cross-builds the tag
-into the slice (`GOARCH=<arch> go build`), and hands the binary to
-`scripts/desktop-package-darwin.sh`, which renders the icon set
-(`scripts/desktopicon -icns`) and runs `scripts/desktopbundle`.
+(`macos-latest`, one matrix leg per arch) builds the SPA, builds the tag into
+the slice, and hands the binary to `scripts/desktop-package-darwin.sh`, which
+renders the icon set (`scripts/desktopicon -icns`) and runs
+`scripts/desktopbundle`.
+
+arm64 is the runner's own slice, a plain `go build`. amd64 is a cgo CROSS
+build on the same arm64 runner: `GOARCH` alone leaves cgo off, and Wails'
+buildguard refuses a window with no Cocoa bridge at compile time, so the leg
+runs `CGO_ENABLED=1` with `CC` and the cgo flags carrying `-arch x86_64` -
+Apple clang cross-compiles its own platform, so no extra SDK is needed. The
+cross slice can only be read, never booted, on that runner: its test suite
+runs on the native leg.
 
 The packer reads the Mach-O header before it stages anything: a binary whose
 cputype is not the asset's arch, a fat/universal file, or a non-Mach-O image
@@ -594,7 +602,7 @@ is a red step with nothing staged - the same invariant `desktopicon
 -subsystem` enforces on the Windows image. What it writes is a real bundle:
 
 ```
-omega-<version>-darwin_<arch>-desktop/
+omega-<version>-desktop-darwin-<arch>/
   omega.app/Contents/MacOS/omega          (0755)
   omega.app/Contents/Info.plist           (bundle id dev.omega.desktop)
   omega.app/Contents/Resources/icon.icns
@@ -620,15 +628,16 @@ slice is verified by the packer's Mach-O read, not booted):
 3. boot the bundle's own `Contents/MacOS/omega desktop --headless-health`
    against a seeded home (`OMEGA_HOME=<dir>`) and require `"status":"ok"`.
 
-A red step fails `desktop-darwin`; the `release` job needs both desktop jobs,
-so a red smoke means no release at all. The release job downloads both
-artifacts into `dist/` before the checksum step, so
+A red step fails `desktop-darwin`; the `release` job needs all three desktop
+jobs, so a red smoke means no release at all. The release job downloads every
+desktop artifact into `dist/` before the checksum step, so
 `scripts/release-checksums.sh` writes each zip's full filename line plus its
-alias (`windows_desktop`, `darwin_arm64_desktop`, `darwin_amd64_desktop` -
-derived from the filename's stem, so the families never collide), and the
-`files:` list publishes them. The `darwin-smoke` job then downloads the
-published zip and runs `--version` and `run --help` from the bundle, the mac
-sibling of `windows-smoke`.
+bare-platform alias, and the `files:` list publishes them. The asset name
+carries no `goos_goarch` token (`desktop-darwin-arm64`, never `darwin_arm64`),
+so no updater that matches on the platform tag can pick a desktop archive over
+the server one. The `darwin-smoke` job then downloads the published zip and
+runs `--version` and `run --help` from the bundle, the mac sibling of
+`windows-smoke`.
 
 ## The prod deploy leg (copy-boot)
 

@@ -42,6 +42,13 @@ type process interface {
 
 type spawnFunc func(workdir string) (process, error)
 
+// SupportsPTY reports whether this build can spawn a terminal session at all: linux
+// carries the pty door, windows carries ConPTY, every other platform compiles the stub
+// that refuses every spawn. Callers that need a live shell gate on this, never on a
+// device path - /dev/ptmx exists on darwin, where this build has no pty.
+func SupportsPTY() bool { return ptySupported }
+
+
 type event struct {
 	kind byte
 	data []byte

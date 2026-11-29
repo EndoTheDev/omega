@@ -1,12 +1,12 @@
 // Command desktopbundle assembles the macOS desktop asset:
 //
-//	dist/omega-<version>-darwin_<arch>-desktop/
+//	dist/omega-<version>-desktop-darwin-<arch>/
 //	  omega.app/Contents/MacOS/omega
 //	  omega.app/Contents/Info.plist
 //	  omega.app/Contents/Resources/icon.icns
 //	  omega.app/Contents/PkgInfo
 //	  install.txt, uninstall.sh, the example configs
-//	dist/omega-<version>-darwin_<arch>-desktop.zip
+//	dist/omega-<version>-desktop-darwin-<arch>.zip
 //
 // The Windows packer's sibling, and the same rule: the image is read before anything is
 // staged, so a binary built for the other slice never ships under this arch's name.
@@ -124,7 +124,7 @@ func pack(opts packOptions) (string, error) {
 		return "", fmt.Errorf("%s is not an .icns container", opts.icnsPath)
 	}
 
-	name := "omega-" + version + "-darwin_" + opts.arch + "-desktop"
+	name := "omega-" + version + "-desktop-darwin-" + opts.arch
 	stage := filepath.Join(opts.outDir, name)
 	if err := os.RemoveAll(stage); err != nil {
 		return "", err
@@ -270,8 +270,8 @@ options and Updates.
 Uninstall: run ./uninstall.sh, or drag omega.app to the Trash and remove the login item
 in System Settings > General > Login Items.
 
-Intel Macs: use the darwin_amd64 asset; Apple Silicon uses darwin_arm64 (an Intel asset
-runs under Rosetta, slowly, if you pick the wrong one).
+Intel Macs: use the desktop-darwin-amd64 asset; Apple Silicon uses desktop-darwin-arm64
+(an Intel asset runs under Rosetta, slowly, if you pick the wrong one).
 `
 }
 

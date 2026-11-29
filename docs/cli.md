@@ -144,7 +144,7 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
   with no tray the close and minimize presses go to the OS instead of hiding a window
   behind an icon nobody drew. The same copy-boot gate runs on each arch's native runner
   before publish.
-- macOS asset: `omega-vX.Y.Z-darwin_<arm64|amd64>-desktop.zip` carries a real `omega.app`
+- macOS asset: `omega-vX.Y.Z-desktop-darwin-<arm64|amd64>.zip` carries a real `omega.app`
   (`Contents/MacOS/omega`, `Info.plist` with `dev.omega.desktop` as the bundle id,
   `Resources/icon.icns`), plus `install.txt`, `uninstall.sh` and the example configs.
   Apple Silicon takes the `arm64` asset, Intel Macs the `amd64` one. The bundle's own

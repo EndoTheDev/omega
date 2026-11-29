@@ -72,11 +72,11 @@ func TestPackWritesTheBundleAndTheZip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pack: %v", err)
 	}
-	if want := filepath.Join(out, "omega-v0.19.2-darwin_arm64-desktop.zip"); zipPath != want {
+	if want := filepath.Join(out, "omega-v0.19.2-desktop-darwin-arm64.zip"); zipPath != want {
 		t.Fatalf("zip path = %q, want %q", zipPath, want)
 	}
 
-	root := "omega-v0.19.2-darwin_arm64-desktop/"
+	root := "omega-v0.19.2-desktop-darwin-arm64/"
 	want := map[string]os.FileMode{
 		root + "omega.app/Contents/MacOS/omega":         0o755,
 		root + "omega.app/Contents/Info.plist":          0o644,
@@ -136,7 +136,7 @@ func TestPackWritesTheBundleAndTheZip(t *testing.T) {
 	}
 
 	// the stage on disk is the same tree the zip carries
-	if _, err := os.Stat(filepath.Join(out, "omega-v0.19.2-darwin_arm64-desktop", "omega.app", "Contents", "MacOS", "omega")); err != nil {
+	if _, err := os.Stat(filepath.Join(out, "omega-v0.19.2-desktop-darwin-arm64", "omega.app", "Contents", "MacOS", "omega")); err != nil {
 		t.Errorf("the staged binary is missing: %v", err)
 	}
 }

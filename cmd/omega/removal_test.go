@@ -1492,9 +1492,9 @@ func terminalMuxOf(ctx *core.Context) *http.ServeMux {
 //
 //  1. WITH shell: the four tool verbs land on the one-tenant ledger, the
 //     six routes claim the /terminal root under the shell tenant, a
-//     claim+kill cycle works against a REAL pty shell (this box has
-//     /dev/ptmx; without one the spawn route answers 503 and the
-//     proof degrades to the route surface), and the lifecycle stop
+//     claim+kill cycle works against a REAL pty shell (on a platform
+//     build with a pty door; without one the spawn route answers 503 and
+//     the proof degrades to the route surface), and the lifecycle stop
 //     reaps every live shell (the toggle-off contract).
 //  2. WITHOUT shell: no /terminal route is left registered and no
 //     shell.* tool survives - the webui's Terminal tab has no data path
@@ -1562,7 +1562,7 @@ func TestTerminalRemovalProof(t *testing.T) {
 	t.Log("PROOF mount=full: the six /terminal routes and the four shell.* tools registered from the one capsule")
 
 	// the live face against a REAL pty shell.
-	if _, err := os.Stat("/dev/ptmx"); err == nil {
+	if terminal.SupportsPTY() {
 		mux := terminalMuxOf(ctx)
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("POST", "/terminal/sessions", nil))
@@ -1582,10 +1582,10 @@ func TestTerminalRemovalProof(t *testing.T) {
 			t.Log("PROOF spawn+kill cycle: a live shell claimed and reaped through the routes")
 		}
 	}
-	// the lifecycle fence: the toggle-off reaps the shells. A box with
-	// no pty (windows in this build) cannot claim a shell - the fence
-	// proof is gated exactly like the spawn+kill route face above.
-	if _, err := os.Stat("/dev/ptmx"); err == nil {
+	// the lifecycle fence: the toggle-off reaps the shells. A platform build
+	// with no pty door cannot claim a shell - the fence proof is gated exactly
+	// like the spawn+kill route face above.
+	if terminal.SupportsPTY() {
 		st := termPlugin.Store()
 		for range 2 {
 			if _, _, err := st.Claim(""); err != nil {

@@ -20,6 +20,9 @@ func (stubProcess) ExitCode() int               { return -1 }
 
 var errNoPTY = errors.New("terminal: pty is not supported on this platform build")
 
+// ptySupported: no pty door on this platform build.
+const ptySupported = false
+
 func spawnProcess(workdir string) (process, error) {
 	return nil, errNoPTY
 }
