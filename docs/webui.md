@@ -1403,7 +1403,9 @@ entry - the tab hosts nothing, same shape as a removed panel capsule.
   connected instance's name - whose one panel leads with the home row and
   the saved-instance list, and keeps the health facts below it;
   token/ctx/rate telemetry, build
-  version), `SearchInput`,
+  version + the bundle's own build stamp - `/health` speaks for the
+  server, never for a cached page, so the page's stamp sits beside it
+  and a disagreement reads `stale <sha>`), `SearchInput`,
   `PaneDivider`, `TabBand` (the universal panel top bar: title left,
   actions right, outside every scrollport), `TogglePill` (the one
   switch, see above), `BandSelect` (the themed select - chip button +
@@ -1546,6 +1548,22 @@ reactive-proxy binding an in-place id/content write must invalidate),
   static SPA) and syncs to `../api/static/`. Run it before
   `go build`.
 - Never hand-resolve `static/` conflicts - regenerate.
+- **The bundle names its own build.** `nuxt.config.ts` stamps it at
+  config-eval time with the commit it builds from (`git rev-parse
+  --short=8 HEAD`; `OMEGA_BUILD_STAMP` pins it, a dev server stamps
+  `dev`, a tree with no git stamps `unknown`) and writes that one value
+  twice: `app/composables/buildstamp.generated.ts` (compiled into the
+  JS, so a loaded page knows which bundle it RUNS) and
+  `public/build.json` (rides into `dist/`, so the shell reads it from
+  its embedded copy and serves it as `bundle` on `/health`). Both files
+  are generated and gitignored. The statusbar renders that stamp beside
+  the server's version; when the page's stamp and the served one
+  disagree the segment reads `stale <sha>` - `/health`'s version can
+  never speak for a cached page, because it describes the SERVER. A dev
+  page and a bundle with no stamp never claim staleness (no claim beats
+  a false alarm). Pinned by `webui/test/buildstamp.test.ts` (the
+  compare rules, the config's stamp writer, the bar's pair) and
+  `api/health_bundle_test.go` (the reader).
 
 ### Poisoned-bundle diagnosis
 

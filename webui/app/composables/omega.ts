@@ -1994,6 +1994,8 @@ export function createRenderScheduler(
 export interface HealthInfo {
   version?: string;
   uptime_seconds?: number;
+  /** the build stamp of the bundle this server serves (the SPA stamps its own to compare) */
+  bundle?: string;
   provider?: {
     reachable?: boolean;
     checked_at?: number;

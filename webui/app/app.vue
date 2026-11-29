@@ -392,6 +392,7 @@
       :live-deltas-per-second="liveDeltasPerSecond"
       :last-chunks-per-second="lastChunksPerSecond"
       :version="healthVersion"
+      :served-bundle="healthBundle"
       :up-seconds="upSeconds"
       :workdir="barWorkdir"
       :workdir-target="barWorkdirTarget"
@@ -617,6 +618,9 @@
     (t) => t.module === "notifications",
   )?.component;
   const healthVersion = ref("");
+  // the build stamp the server SAYS it serves; the bar compares it against the stamp
+  // compiled into this page to name a stale bundle
+  const healthBundle = ref("");
   const upSeconds = ref(0);
   const healthProviderReachable = ref<boolean | null>(null);
   const healthProviderCheckedAt = ref(0);
@@ -629,6 +633,7 @@
   // function for all three read paths (boot fetch, reconnect catch-up, pushed frame) so
   // they can never disagree.
   function noteHealthFacts(h: HealthPush): void {
+    if (typeof h.bundle === "string") healthBundle.value = h.bundle;
     if (h.provider && typeof h.provider.reachable === "boolean") {
       healthProviderReachable.value = h.provider.reachable;
       healthProviderCheckedAt.value = h.provider.checked_at ?? 0;
