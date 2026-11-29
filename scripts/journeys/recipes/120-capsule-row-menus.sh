@@ -10,10 +10,11 @@
 #                 tab editor's ONE confirm (POST /skills/delete) which removes the seed.
 #   tools         a row menus Disable (PUT /disabled/tools) and the menu reads Enable again
 #                 once the row is off.
-#   mcp           a seeded server row menus Open / Edit / Disable / Delete. Edit opens the
-#                 entry form and saves through POST /mcp/save - the args and the masked
-#                 env token survive the edit (the lossless proof). Delete unfolds the row
-#                 detail's one confirm and POST /mcp/delete empties the entry.
+#   mcp           a seeded server row menus Open / Edit / edit as yaml / Disable / Delete.
+#                 Edit opens the entry form and saves through POST /mcp/save - the args and
+#                 the masked env token survive the edit (the lossless proof); edit as yaml
+#                 opens the whole mcp.yaml document in the row's own tab. Delete unfolds the
+#                 row detail's one confirm and POST /mcp/delete empties the entry.
 #   files         a file row menus New / Rename / Open / Copy / Copy path / Add file to
 #                 chat / Delete. Open mints the viewer tab, New opens the tab's own
 #                 create form, and Copy's own answer (copied, or refused where the page
@@ -268,7 +269,7 @@ wait_js "(() => [...document.querySelectorAll('.mcp-row')].some((r)=>r.innerText
 mcp_row="(() => {const row=[...document.querySelectorAll('.mcp-row')].find((r)=>r.innerText.includes('$MCP')); if(!row) return ''; const r=row.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
 right_click_js "$mcp_row"
 menu_wait "Open"
-assert_eq "$(menu_rows)" "Open|Edit|Disable|Delete" "an MCP server row menus Open, Edit, Disable and Delete"
+assert_eq "$(menu_rows)" "Open|Edit|edit as yaml|Disable|Delete" "an MCP server row menus Open, Edit, edit as yaml, Disable and Delete"
 step "ok: the MCP row's right-click opens the shared menu"
 
 # Edit: the entry form reads the WHOLE entry off the wire (args plain, env masked) and
