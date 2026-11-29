@@ -1132,6 +1132,24 @@ dot, reset link, draft star, live note).
   appended next to the MODULES one. Pinned by
   `webui/test/settingsmcp.test.ts`; the file round trip is a Go pin
   (`harness/mcp/rawdoc_test.go`).
+- **The cron section is the jobs document plus its trigger.** The pane
+  appends a `cron` category (`cronNavCategory`, like MODULES: a jump
+  target with no knob rows) rendering `harness/cron/ui/CronSettings.vue`.
+  The rows are the scheduler's own `GET /cron/jobs` set - name, cadence,
+  the last fire's result line, and ONE `instant trigger` button per job.
+  The trigger rides the same `POST /cron/run {key}` the dock tab's menu
+  calls, with the row's STATE key (`<agent>/<name>` for an agent home's
+  wake); there is no confirmation step, because the click is the
+  decision. A fire is detached on the host, so the row reads `running`
+  while it is in flight and the tab re-reads the job set until the
+  outcome lands, then prints `ok - <stamp>` or `error - <stamp>: <note>`.
+  Below the rows, ONE `YamlEditor` holds the whole main `crons.yaml`
+  through `GET`/`PUT /cron/yaml`: the operator's bytes are the document,
+  so comments and key order survive the save, and a file that will not
+  parse renders read-only with the parser's own reason. Pinned by
+  `webui/test/settingscron.test.ts` (the trigger's wire path, the result
+  line, the pane's nav/section wiring) and `harness/cron/rawdoc_test.go`
+  (the document round trip and every refusal).
 - **The desktop window's own options sit in the same section.** The desktop
   section carries four rows - start with system, start minimized, minimize to
   tray, close to tray - rendered by `DesktopWindowField.vue` from ONE source
