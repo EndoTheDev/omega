@@ -1111,6 +1111,27 @@ dot, reset link, draft star, live note).
   save round-trip (the suite has no DOM). The
   band's `edit as yaml` dialog predates the component and keeps its own
   path until a card moves it.
+- **The MCP servers section** (the pane's `mcp` category, rendered by
+  `harness/mcp/ui/ServersSettings.vue` - a capsule's view lives in its
+  own `ui/`) is the document tab the shared editor was built for. It
+  reads `GET /mcp/yaml` and does three things: it LISTS the servers the
+  document carries (name, transport from `url`/`command`, disabled
+  state), it splices a skeleton entry into the text on `add server`, and
+  it hands the whole document to ONE `YamlEditor` whose writer is `PUT
+  /mcp/yaml`. The list is a summary, never a form: the textarea is where
+  an entry is added or changed, so nothing the file holds is hidden,
+  reordered or renamed. The add splice is text surgery at the `servers`
+  list's own column (comments survive; a flow-style list is refused with
+  one row rather than guessed at) and arrives as an EDIT - the component
+  keeps its baseline, so the spliced entry is unsaved until the operator
+  saves it. A save adopts the document the host answers, so the masks
+  come back. A source the tab cannot write (`MCP_SERVERS`, `mcp.json`, a
+  file that will not parse) renders read-only with the reason as the
+  caption. The section follows the pane's filter and spy like MODULES:
+  a live query or `modified only` hides it, and its nav entry is
+  appended next to the MODULES one. Pinned by
+  `webui/test/settingsmcp.test.ts`; the file round trip is a Go pin
+  (`harness/mcp/rawdoc_test.go`).
 - **The desktop window's own options sit in the same section.** The desktop
   section carries four rows - start with system, start minimized, minimize to
   tray, close to tray - rendered by `DesktopWindowField.vue` from ONE source
