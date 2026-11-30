@@ -16,7 +16,11 @@ command -v codesign >/dev/null 2>&1 || exit 0
 
 # -dvv reports to stderr; a failing codesign means no signature at all, which is legal
 signature="$(codesign -dvv "$app" 2>&1 || true)"
-if printf '%s\n' "$signature" | grep -qE '^(Authority|TeamIdentifier)='; then
+# Ad-hoc prints the sentinel "TeamIdentifier=not set"; a real identity names a
+# 10-char TeamID. The sentinel tripped the bare = grep on the first real arm64
+# run (2026-11-30, run 46499836167) - the fixture never printed it.
+if printf '%s\n' "$signature" | grep -q '^Authority=' ||
+   printf '%s\n' "$signature" | grep -qE '^TeamIdentifier=[A-Z0-9]{10}$'; then
 	echo "desktop-signature-gate: $app carries a signing identity; the asset ships unsigned" >&2
 	printf '%s\n' "$signature" >&2
 	exit 1

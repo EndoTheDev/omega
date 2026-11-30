@@ -102,7 +102,10 @@ trap 'rm -rf "$stub"' EXIT
 mkdir -p "$stub/tools" "$stub/signature-adhoc" "$stub/signature-identity" "$stub/signature-none"
 
 # codesign -dvv writes its report to stderr; each fixture is one real shape.
-printf '#!/usr/bin/env bash\necho "Signature=adhoc" >&2\n' >"$stub/signature-adhoc/codesign"
+# The ad-hoc fixture carries the "not set" sentinel the real tool prints beside
+# Signature=adhoc - a fixture without it passed the gate bug that tripped the
+# first real arm64 run (2026-11-30).
+printf '#!/usr/bin/env bash\nprintf "Signature=adhoc\\nTeamIdentifier=not set\\n" >&2\n' >"$stub/signature-adhoc/codesign"
 printf '#!/usr/bin/env bash\nprintf "Authority=Developer ID Application: Example Corp (ABCDE12345)\\nTeamIdentifier=ABCDE12345\\n" >&2\n' \
 	>"$stub/signature-identity/codesign"
 printf '#!/usr/bin/env bash\necho "code object is not signed at all" >&2\nexit 1\n' >"$stub/signature-none/codesign"
