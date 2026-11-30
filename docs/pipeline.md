@@ -432,18 +432,24 @@ timeout firing, a body `gh` cannot parse) is `unknown` - it proceeds with its
 own `tip CI: WARN` line, because a failed read is not a green tip. The
 verdict's `why` names the jobs behind it (every job read, on green), so a
 reader can see the union is real. The hold
-itself carries one door: a ready card whose declared `FILES:` surface is
+itself carries one two-ended door: a card whose declared `FILES:` surface is
 entirely under `scripts/journeys/recipes/` may still spawn while the tip is
-red. Recipe bytes touch no runtime, so that card class is the only one that
-can be fixed from inside the hold; every other candidate, and the review lane,
-stays held. The door covers the TIP hold and nothing else: a recipe-only card
+red, and a recipe-only card that has finished into `review` may still be
+reviewed - the same exemption read at both ends, so a fix the hold allowed to
+start can also land. Recipe bytes touch no runtime, so that card class is the
+only one the door releases; every other candidate, and every product-surface
+review row, stays held. The review end rides the review lane's own bounds: no
+live review run, a free seat, and the lane cap of one - a second recipe-only
+row waits for the next pass exactly as a second review does on a green tip.
+The door covers the TIP hold and nothing else: a recipe-only card
 the same pass already held for an independent reason (a same-file,
 go-beside-go or unprovable-surface capacity hold, or a head card the pair
 verdict declined - that card is parked by the same pass, before the inner
 dispatch) stays held, and the door line names it as locked or declined rather
 than announcing a release it cannot perform. The door also names exactly the
-cards it releases - a card past the verdict cap is parked and printed as over
-cap, never left unlocked behind an announcement that omits it.
+cards it releases on both ends - a card past the verdict cap is parked and
+printed as over cap, and a review row the door keeps is printed as review held,
+never left unlocked behind an announcement that omits it.
 
 # Round 4: nightly channel, drift gate, soak automation
 
