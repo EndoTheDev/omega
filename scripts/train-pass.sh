@@ -245,6 +245,13 @@ gates_pass() {
     echo "FIN"
     return 0
   fi
+  # The row-menu ratchet on the LANDING tree: a UI change that moves a menu
+  # builder without its recipe pin otherwise reds the tip on first CI contact
+  # and freezes both lanes until a hand-land. Static, under a second, pre-push.
+  # The fixtures (menu-pin_test.sh) guard only the pin's own branches, never
+  # this tree's builders. First gate: a stale pin refuses in <1s, no go run.
+  echo "==> row-menu ratchet (tree)"
+  bash scripts/menu-pin.sh
   if [ -f go.mod ] && command -v go >/dev/null 2>&1; then
     pkglist="$(go list ./... | grep -v '/bin/' || true)"
     if [ -n "$pkglist" ]; then
