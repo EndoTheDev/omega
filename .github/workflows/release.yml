@@ -292,6 +292,10 @@ jobs:
     # consequence is in the asset's install notes and in the release body.
     strategy:
       fail-fast: false
+      # max-parallel 1: two concurrent arm64-mac requests starved in the hosted
+      # fleet across four tag attempts (2026-11-30/12-01) while single-leg runs
+      # acquired fine - the matrix runs sequentially, one host at a time.
+      max-parallel: 1
       matrix:
         arch: [arm64, amd64]
     # macos-latest is the arm64 standard image. A pinned numeric macOS label is
