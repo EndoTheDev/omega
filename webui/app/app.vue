@@ -105,6 +105,10 @@
             class="pane"
             doc="cron" />
         </template>
+        <!-- the machine's effective truth: one read-only screen of GET /config/resolved -->
+        <template #pane-state>
+          <StateTab class="pane" />
+        </template>
         <template #pane-cron>
           <InspectorPanel
             v-if="!isMobile"
@@ -598,6 +602,7 @@
   } from "./composables/commandRegistry";
   import SettingsTab from "./components/settings/SettingsTab.vue";
   import ConfigDocumentTab from "./components/settings/ConfigDocumentTab.vue";
+  import StateTab from "./components/StateTab.vue";
   // the MODULES category id + the palette's jump signal.
   import { MODULES_CATEGORY } from "./components/settings/settingsNav";
   import { jumpToSettingsSection } from "./composables/settingsJump";

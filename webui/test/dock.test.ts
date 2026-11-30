@@ -482,6 +482,7 @@ describe("tab ops", () => {
       "mcpdoc",
       "crondoc",
       "browser",
+      "state",
     ]);
   });
 });

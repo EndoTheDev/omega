@@ -167,6 +167,9 @@ export default defineNuxtConfig({
       [
         "/health", "/models", "/tools", "/chat", "/sessions", "/tasks",
         "/files", "/cron", "/skills", "/logs", "/settings", "/themes",
+        // the resolved-state surface (GET /config/resolved): without this route the
+        // state tab's read falls through to SSR HTML and the tab reports no JSON
+        "/config",
         // the terminal tab's claim/stream/input/resize/kill face: without this the dev
         // lane answers the SPA's terminal calls with SSR HTML and the pane never leaves
         // "connecting...", so no journey can exercise the shell in dev

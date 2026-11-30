@@ -94,6 +94,8 @@ export const DRAWER_UNBRANCHED: readonly DockComponentName[] = [
   // the narrow viewport never collapses - no drawer has a branch to give them
   "mcpdoc",
   "crondoc",
+  // the resolved-state surface is a main member too: same law, no drawer branch
+  "state",
 ];
 
 /**
