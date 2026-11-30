@@ -129,6 +129,10 @@
     <div
       v-else-if="rows.length === 0 && !query.trim()"
       class="mcp-empty">
+      <Icon
+        class="mcp-empty-icon"
+        name="mcp"
+        :size="20" />
       <p class="mcp-empty-text">{{ MCP_EMPTY_TEXT }}</p>
       <p class="mcp-empty-hint">{{ MCP_EMPTY_HINT }}</p>
     </div>
@@ -251,9 +255,9 @@
   } from "~/composables/configDocument";
   import { mcpMenuItems } from "./mcpMenu";
   import { uniqueServerName } from "./serversDocument";
+  // the empty-state copy lives in its own PURE module.
+  import { MCP_EMPTY_HINT, MCP_EMPTY_TEXT } from "./emptyState";
   import {
-    MCP_EMPTY_HINT,
-    MCP_EMPTY_TEXT,
     MCP_DETAIL_NOTE,
     serverEnabled,
     serverRows,
@@ -515,6 +519,9 @@
     overflow-y: auto;
     overflow-x: hidden;
     padding: 4px 12px 14px;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
   }
   .panel-status {
     font-size: 11px;
@@ -528,17 +535,29 @@
     overflow-wrap: anywhere;
   }
   .mcp-empty {
-    margin-top: 6px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 24px 12px;
+    text-align: center;
+  }
+  .mcp-empty-icon {
+    color: var(--text-dim, #8a8a92);
+    opacity: 0.8;
+    margin-bottom: 6px;
   }
   .mcp-empty-text {
     margin: 0;
-    font-size: 12px;
+    font-size: 12.5px;
     opacity: 0.75;
   }
   .mcp-empty-hint {
     margin: 2px 0 0;
     font-size: 11px;
-    opacity: 0.55;
+    color: var(--text-dim, #8a8a92);
   }
   .mcp-rows {
     list-style: none;
