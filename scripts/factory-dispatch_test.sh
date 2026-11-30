@@ -2252,7 +2252,7 @@ grep -qxF 'kanban dispatch --max 1' "$(splog tip-door-live)" \
 [ "$(sql "$(spdb tip-door-live)" "SELECT status FROM tasks WHERE id='t_rt';")" = "ready" ] \
 	&& ok || bad "T31b: the runtime card did not stay held (status: $(sql "$(spdb tip-door-live)" "SELECT status FROM tasks WHERE id='t_rt';"))"
 [ "$(sql "$(spdb tip-door-live)" "SELECT status FROM tasks WHERE id='t_rev';")" = "review" ] \
-	&& ok || bad "T31b: the review row spawned under the door - the review lane was not held (status: $(sql "$(spdb tip-door-live)" "SELECT status FROM tasks WHERE id='t_rev';"))"
+	&& ok || bad "T31b: a product-surface review row spawned under the door - the review lane was not held (status: $(sql "$(spdb tip-door-live)" "SELECT status FROM tasks WHERE id='t_rev';"))"
 
 # T31c: CONTROLS - the door refuses every broader class. A runtime-only card,
 # a MIXED surface (recipe + runtime bytes) and an undeclared surface whose
@@ -2357,6 +2357,109 @@ grep -qF 'fix-forward door OPEN - spawn set under the hold: t_rec4 - held: t_doc
 out=$(SPAWNRUN tip-door-declined-next-live "$DECL2SEED" --max 2)
 grep -qF 'Spawned: 1 (t_rec4)' <<<"$out" \
 	&& ok || bad "T31f: the pass spawned something other than the one card it announced (out: $out)"
+
+# T32: the door's REVIEW end. The door used to release a recipe-only SPAWN only:
+# a recipe fix the hold allowed to start became invisible to its own exemption
+# the moment it FINISHED into `review`, because a held pass parks the review lane
+# whole - so the red it fixes could clear only by an operator merge (three
+# firings, each operator-landed). The SAME narrow test now reads a review row's
+# own declared FILES: surface: a recipe-only row spawns under the hold, a
+# product-surface row does not, and a green tip is untouched.
+REVDOOR_SEED="INSERT INTO tasks VALUES('t_rec','review','recipe fix','FILES: scripts/journeys/recipes/103_clear_grade.sh',NULL,NULL,9,'2026-11-22T12:00',NULL,NULL);
+INSERT INTO tasks VALUES('t_rt','ready','runtime card','FILES: modules/kanban/store.go',NULL,NULL,5,'2026-11-22T12:01',NULL,NULL);"
+GH_STUB_LIST=12345; GH_STUB_JOBS="$JOB_RED"; GH_STUB_FAIL=""
+export GH_STUB_LIST GH_STUB_JOBS GH_STUB_FAIL
+out=$(SPAWNRUN tip-door-rev "$REVDOOR_SEED" --dry-run)
+doorline=$(grep -F 'fix-forward door OPEN' <<<"$out")
+grep -qF 'tip CI: HOLD' <<<"$out" \
+	&& ok || bad "T32a: the review door must not hide the hold (out: $out)"
+grep -qF 'spawn set under the hold: none' <<<"$doorline" \
+	&& ok || bad "T32a: no ready card is recipe-only, so the ready set must read none (door line: $doorline)"
+grep -qF -- '- review release: t_rec' <<<"$doorline" \
+	&& ok || bad "T32a: the recipe-only review row must be named as the release (door line: $doorline)"
+grep -qF -- '- review held:' <<<"$doorline" \
+	&& bad "T32a: the released review row was also named held (door line: $doorline)" || ok
+out=$(SPAWNRUN tip-door-rev-live "$REVDOOR_SEED" --max 2)
+grep -qF 'Spawned: 1 (t_rec)' <<<"$out" \
+	&& ok || bad "T32a: a held pass must spawn exactly the recipe-only review row (out: $out)"
+grep -qxF 'kanban dispatch --max 1' "$(splog tip-door-rev-live)" \
+	&& ok || bad "T32a: the review door must budget one run (got: $(tr '\n' ';' <"$(splog tip-door-rev-live)"))"
+[ "$(sql "$(spdb tip-door-rev-live)" "SELECT status FROM tasks WHERE id='t_rec';")" = "running" ] \
+	&& ok || bad "T32a: the recipe-only review row did not spawn (status: $(sql "$(spdb tip-door-rev-live)" "SELECT status FROM tasks WHERE id='t_rec';"))"
+[ "$(sql "$(spdb tip-door-rev-live)" "SELECT status FROM tasks WHERE id='t_rt';")" = "ready" ] \
+	&& ok || bad "T32a: the runtime ready card did not stay held (status: $(sql "$(spdb tip-door-rev-live)" "SELECT status FROM tasks WHERE id='t_rt';"))"
+
+# T32b: NEGATIVE CONTROL - the case that must not move. A review row whose
+# declared surface is product bytes keeps the hold, exactly like a product ready
+# card: a red caused by product bytes still needs an operator or a green tip.
+REVPROD_SEED="INSERT INTO tasks VALUES('t_revp','review','product fix','FILES: modules/kanban/store.go',NULL,NULL,9,'2026-11-22T12:00',NULL,NULL);
+INSERT INTO tasks VALUES('t_rt','ready','runtime card','FILES: modules/kanban/board.go',NULL,NULL,5,'2026-11-22T12:01',NULL,NULL);"
+out=$(SPAWNRUN tip-door-rev-prod "$REVPROD_SEED" --max 2)
+grep -qF 'fix-forward door CLOSED' <<<"$out" \
+	&& ok || bad "T32b: a PRODUCT-surface review row must keep the door CLOSED (out: $out)"
+grep -qF 'Spawned' <<<"$out" \
+	&& bad "T32b: a product-surface review row spawned under the hold (out: $out)" || ok
+grep -qF 'no dispatch (tip CI red' <<<"$out" \
+	&& ok || bad "T32b: the closed door must read as the plain hold (out: $out)"
+[ "$(sql "$(spdb tip-door-rev-prod)" "SELECT status FROM tasks WHERE id='t_revp';")" = "review" ] \
+	&& ok || bad "T32b: the product review row left the review lane (status: $(sql "$(spdb tip-door-rev-prod)" "SELECT status FROM tasks WHERE id='t_revp';"))"
+[ "$(sql "$(spdb tip-door-rev-prod)" "SELECT status FROM tasks WHERE id='t_rt';")" = "ready" ] \
+	&& ok || bad "T32b: the product ready card left the ready lane (status: $(sql "$(spdb tip-door-rev-prod)" "SELECT status FROM tasks WHERE id='t_rt';"))"
+
+# T32c: both ends at once - the door line names BOTH sets (ready spawn and review
+# release) and the seat math still bounds the pass: one implementation card plus
+# the one review seat, never a wider ask.
+BOTHSEED="INSERT INTO tasks VALUES('t_recr','review','recipe review','FILES: scripts/journeys/recipes/104.sh',NULL,NULL,8,'2026-11-22T12:00',NULL,NULL);
+INSERT INTO tasks VALUES('t_rec','ready','recipe fix','FILES: scripts/journeys/recipes/103.sh',NULL,NULL,9,'2026-11-22T12:01',NULL,NULL);
+INSERT INTO tasks VALUES('t_rt','ready','runtime card','FILES: modules/kanban/store.go',NULL,NULL,5,'2026-11-22T12:02',NULL,NULL);"
+out=$(SPAWNRUN tip-door-both "$BOTHSEED" --max 2 --dry-run)
+doorline=$(grep -F 'fix-forward door OPEN' <<<"$out")
+grep -qF 'spawn set under the hold: t_rec' <<<"$doorline" \
+	&& ok || bad "T32c: the ready recipe card must be in the spawn set (door line: $doorline)"
+grep -qF -- '- review release: t_recr' <<<"$doorline" \
+	&& ok || bad "T32c: the door line must name the review set beside the ready set (door line: $doorline)"
+grep -qF -- '- held: t_rt' <<<"$doorline" \
+	&& ok || bad "T32c: the runtime ready card must still be named held (door line: $doorline)"
+out=$(SPAWNRUN tip-door-both-live "$BOTHSEED" --max 2)
+grep -qF 'Spawned: 2 (t_rec t_recr)' <<<"$out" \
+	&& ok || bad "T32c: the two-ended door must spawn the one ready card and the one review row (out: $out)"
+grep -qxF 'kanban dispatch --max 2' "$(splog tip-door-both-live)" \
+	&& ok || bad "T32c: the two-ended ask must budget two runs (got: $(tr '\n' ';' <"$(splog tip-door-both-live)"))"
+
+# T32d: the GREEN tip is untouched. No door line, and the review lane still
+# spawns its one row exactly as before this change.
+GREENREV_SEED="INSERT INTO tasks VALUES('t_revp','review','review handoff','FILES: modules/kanban/store.go',NULL,NULL,5,'2026-11-22T12:00',NULL,NULL);"
+GH_STUB_JOBS="$JOB_DONE"; export GH_STUB_JOBS
+out=$(SPAWNRUN tip-green-rev "$GREENREV_SEED" --max 2)
+grep -qF 'tip CI: green' <<<"$out" \
+	&& ok || bad "T32d: the fixture no longer reads a green tip (out: $out)"
+grep -qF 'fix-forward' <<<"$out" \
+	&& bad "T32d: the door must stay silent on a green tip (out: $out)" || ok
+grep -qF 'review lane: live=0 cap=1 - spawn: t_revp' <<<"$out" \
+	&& ok || bad "T32d: the green review lane selection changed (out: $out)"
+grep -qF 'Spawned: 1 (t_revp)' <<<"$out" \
+	&& ok || bad "T32d: the green pass must spawn the review row exactly as before (out: $out)"
+GH_STUB_JOBS="$JOB_RED"; export GH_STUB_JOBS
+
+# T32e: the lane cap must not jail the row the door released. A product review
+# row ranks first (the lane's own pick) and a recipe-only row ranks second, so
+# the lane-cap park covers the recipe row; the door must subtract its own
+# release from that park, or it announces and funds a spawn the sentinel lock
+# makes unclaimable - door OPEN beside Spawned: 0, the livelock the door exists
+# to end. The product row keeps the hold and the released row spawns.
+LANESEED="INSERT INTO tasks VALUES('t_revp','review','product fix','FILES: modules/kanban/store.go',NULL,NULL,9,'2026-11-22T12:00',NULL,NULL);
+INSERT INTO tasks VALUES('t_recr','review','recipe review','FILES: scripts/journeys/recipes/104.sh',NULL,NULL,8,'2026-11-22T12:01',NULL,NULL);"
+out=$(SPAWNRUN tip-door-rev-lane "$LANESEED" --dry-run)
+doorline=$(grep -F 'fix-forward door OPEN' <<<"$out")
+grep -qF -- '- review release: t_recr' <<<"$doorline" \
+	&& ok || bad "T32e: the recipe row behind the lane cap must be the release (door line: $doorline)"
+grep -qF -- '- review held: t_revp' <<<"$doorline" \
+	&& ok || bad "T32e: the product row must be named held (door line: $doorline)"
+out=$(SPAWNRUN tip-door-rev-lane-live "$LANESEED" --max 2)
+grep -qF 'Spawned: 1 (t_recr)' <<<"$out" \
+	&& ok || bad "T32e: the announced row was claim-locked by the lane-cap park - the door announced a spawn it cannot perform (out: $out)"
+[ "$(sql "$(spdb tip-door-rev-lane-live)" "SELECT status FROM tasks WHERE id='t_revp';")" = "review" ] \
+	&& ok || bad "T32e: the product review row left the review lane (status: $(sql "$(spdb tip-door-rev-lane-live)" "SELECT status FROM tasks WHERE id='t_revp';"))"
 
 GUARD="$GUARD_SAVED"
 export FD_GH="$FD_GH_PIN"
