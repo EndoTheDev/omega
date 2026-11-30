@@ -794,10 +794,23 @@ dir_is_empty() {  # <dir>: empty AND listable (a failed listing proves nothing)
 }
 
 free_card_tree() {  # <task_id> <branch>
-  local tid="$1" bra="$2" ws wskind
+  local tid="$1" bra="$2" ws wskind main_root
   ws="$(task_field "$tid" "workspace_path" || true)"
   wskind="$(task_field "$tid" "workspace_kind" || true)"
   if [ -n "$ws" ] && [ -d "$ws" ]; then
+    # A hand-landed card is created from the main checkout and never spawned, so
+    # the CLI's cwd default survives as workspace_path. `git worktree list` lists
+    # the main worktree too, so the checks below would read the main tree as the
+    # card's own and refuse a removal git cannot perform - every pass, until an
+    # operator edits the row. The card has no worktree there; its commits are on
+    # $bra, and the main tree's cleanliness stays the pass-start gate's business,
+    # never a second discipline here. wt_norm folds separators, the drive form,
+    # trailing slashes and case, so no spelling can bypass the comparison.
+    main_root="$(wt_norm "$REPO")"
+    if [ "$(wt_norm "$ws")" = "$main_root" ]; then
+      note "card $tid has no card worktree (workspace_path names the main checkout - the CLI's cwd default on a hand-land); commits live on $bra"
+      return 0
+    fi
     if wt_registered "$ws"; then
       if [ -n "$(git -C "$ws" status --porcelain 2>/dev/null)" ]; then
         echo "FATAL: train-pass: done card $tid has $ws dirty - uncommitted work in a closed card;" >&2

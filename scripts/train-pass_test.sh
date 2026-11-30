@@ -12,6 +12,7 @@ set -uo pipefail
 # every actual landing run against dev.
 
 TRAIN="$(cd "$(dirname "$0")" && pwd)/train-pass.sh"
+TRAIN_LIB="$(cd "$(dirname "$0")" && pwd)/lib-wt.sh"
 BISECT="$(cd "$(dirname "$0")" && pwd)/train-bisect.sh"
 
 pass=0
@@ -576,6 +577,27 @@ GITSTUB
   chmod +x "$HOLDBIN/git"
 }
 
+# free_card_tree's own verdict, without a pass. The pass-start clean gate
+# refuses a dirty checkout BEFORE the free step runs, so that branch cannot be
+# reached end-to-end; the function is lifted out of the train's own text (never
+# copied - a copy drifts from the code it claims to test), sourced from a temp
+# file so its expansions stay lazy, and run against the fixture board with the
+# train's own helpers stubbed to the same shapes.
+free_step() {  # <task_id> -> free_card_tree's exit status, its notes on stdout
+  local f="$HARNESS/free-card-tree.sh"
+  sed -n '/^dir_is_empty() {/,/^}$/p;/^free_card_tree() {/,/^}$/p' "$TRAIN" >"$f"
+  [ -s "$f" ] || { echo "free_step: could not lift free_card_tree out of $TRAIN" >&2; return 97; }
+  (
+    cd "$REPO" || exit 98
+    . "$TRAIN_LIB"
+    die() { echo "FATAL: train-pass: $*" >&2; exit 2; }
+    note() { echo "==> train: $*"; }
+    task_field() { sqlite3 -readonly "$KANBAN_DB" "SELECT $2 FROM tasks WHERE id='$1';"; }
+    . "$f"
+    free_card_tree "$1" "wt/$1"
+  )
+}
+
 echo "== S4g: a REGISTERED worktree held by a live session frees and LANDS (review-seat shape)"
 ok
 
@@ -628,6 +650,64 @@ grep -q "could not free the card worktree" "$HARNESS/run.out" ||
 [ "$(status_of t_holddirty)" = "done" ] || badf "S4h: a free-step refusal never demotes the card"
 git -C "$REPO" show-ref --verify --quiet refs/heads/wt/t_holddirty ||
   badf "S4h: the card branch must survive"
+
+echo "== S4i: a hand-landed card's workspace_path IS the main checkout - it lands with a note, no row-edit"
+ok
+
+mk_harness
+new_board
+new_repo
+card_branch t_hand 770
+# A hand-landed card is created from the repo root and never spawned, so the
+# CLI's cwd default (the main checkout) is what the row carries. The train's
+# own checkout is a REGISTERED worktree, so the free step used to read it as
+# the card's tree, try a removal git cannot perform, and refuse forever.
+# Seeded in the dispatcher's spelling - winbtw backslashes plus a trailing
+# separator - so the fold, not a lucky string compare, must recognize it.
+if command -v cygpath >/dev/null 2>&1; then
+  main_spelling="$(cygpath -w "$REPO" 2>/dev/null || printf '%s' "$REPO")/"
+else
+  main_spelling="$REPO//"
+fi
+sqlite3 "$KANBAN_DB" "UPDATE tasks SET workspace_path='$main_spelling' WHERE id='t_hand';"
+run --no-push
+if [ "$rc" != 0 ]; then badf "S4i: a hand-landed card must land (rc 0), got $rc: $(cat "$HARNESS/run.out")"; fi
+grep -q "card t_hand has no card worktree (workspace_path names the main checkout" "$HARNESS/run.out" ||
+  badf "S4i: the free step must note the main-checkout workspace: $(cat "$HARNESS/run.out")"
+grep -q "could not free the card worktree" "$HARNESS/run.out" &&
+  badf "S4i: the main checkout must never be freed or refused"
+[ -d "$REPO/.git" ] || badf "S4i: the free step must leave the main checkout alone"
+grep -q "DONE t_hand" "$HARNESS/run.out" || badf "S4i: no landing: $(cat "$HARNESS/run.out")"
+[ -f "$REPO/t_hand.txt" ] || badf "S4i: the card's work must land on dev"
+[ "$(status_of t_hand)" = "done" ] || badf "S4i: card stays done"
+
+echo "== S4j: a DIRTY main checkout stays the pass-start gate's business, never the free step's"
+ok
+
+mk_harness
+new_board
+new_repo
+card_branch t_handdirty 775
+echo "uncommitted" >>"$REPO/base.txt"
+sqlite3 "$KANBAN_DB" "UPDATE tasks SET workspace_path='$REPO' WHERE id='t_handdirty';"
+pre="$(git -C "$REPO" rev-parse dev)"
+run --no-push
+if [ "$rc" != 2 ]; then badf "S4j: the pass-start clean gate must refuse (rc 2), got $rc: $(cat "$HARNESS/run.out")"; fi
+grep -q "main checkout is dirty" "$HARNESS/run.out" ||
+  badf "S4j: the refusal must be the pass-start clean gate: $(cat "$HARNESS/run.out")"
+grep -q "could not free the card worktree" "$HARNESS/run.out" &&
+  badf "S4j: the free step must not grow a competing main-tree discipline"
+[ "$(git -C "$REPO" rev-parse dev)" = "$pre" ] || badf "S4j: nothing may land over a dirty main checkout"
+# The free step's own verdict on that same tree: unreachable end-to-end (the
+# gate above runs first), so the function is lifted out of the train's own
+# text - never a copy, a copy drifts - and run against the fixture board. The
+# free step must land: the dirty-die belongs to real card worktrees only.
+rc=0
+free_step t_handdirty >"$HARNESS/free.out" 2>&1 || rc=$?
+if [ "$rc" != 0 ]; then badf "S4j: free_card_tree must not refuse a dirty main checkout, got $rc: $(cat "$HARNESS/free.out")"; fi
+grep -q "card t_handdirty has no card worktree" "$HARNESS/free.out" ||
+  badf "S4j: the free step must note the main-checkout workspace: $(cat "$HARNESS/free.out")"
+[ -f "$REPO/base.txt" ] || badf "S4j: the dirty file must survive the free step"
 
 echo "== S5: marker walk (train-bisect)"
 ok
