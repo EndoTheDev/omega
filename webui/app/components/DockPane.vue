@@ -109,7 +109,7 @@
           class="dock-tab-btn actions"
           aria-label="pane actions"
           title="pane actions"
-          @click.stop="menuOpen = !menuOpen">
+          @click.stop="toggleActionsMenu">
           ⋯
         </button>
       </template>
@@ -165,6 +165,14 @@
       aria-label="pane actions"
       @click.stop>
       <button
+        v-for="row in clippedRows"
+        :key="row.id"
+        class="dock-menu-btn"
+        role="menuitem"
+        @click="row.run()">
+        {{ row.label }}
+      </button>
+      <button
         v-if="canSplit('row')"
         class="dock-menu-btn"
         role="menuitem"
@@ -216,14 +224,16 @@
   } from "../composables/dock";
   import {
     COMPONENT_TITLES,
+    clippedTabMenuItems,
     dockTabMenuItems,
     dockableIcon,
     dockableOf,
     hiddenTabMenuItems,
     isClosableTab,
     type DockComponentName,
+    type StripChip,
   } from "../composables/dockables";
-  import { openContextMenu } from "../composables/contextMenu";
+  import { openContextMenu, type ContextMenuEntry, type ContextMenuItem } from "../composables/contextMenu";
   import { endGesture, onGestureEnd, tabDrag, zoneForPointer, zoneRectFractions, type DragZone, type ZoneRect } from "../composables/dockdnd";
   import { splitFitsZone, paneMenuItems, type SplitDirection } from "../composables/panes";
   import { ghostPreview, ghostRegistry, type GhostPreview } from "../composables/dockghost";
@@ -332,16 +342,21 @@
     if (openContextMenu(e.clientX, e.clientY, rows)) e.preventDefault();
   }
 
-  // THE SIDEBAR TITLE BAR: a sidebar's strip is the surface that stays visible when its
-  // chips go, so it holds the restore list. Nothing hidden = no menu (the browser's own).
-  function onStripContextMenu(e: MouseEvent) {
-    if (paneZone.value !== "right") return;
-    const rows = hiddenTabMenuItems(
+  // THE SIDEBAR TITLE BAR holds the HIDDEN chips' restore list (hiding is the secondary
+  // sidebar's axis); every strip also offers the chips its scroll band cuts off, because a
+  // clipped chip has no other door. Nothing to offer keeps the browser's own menu.
+  function hiddenStripRows(): ContextMenuEntry[] {
+    if (paneZone.value !== "right") return [];
+    return hiddenTabMenuItems(
       props.node,
       api.hiddenTabs.value,
       (component) => COMPONENT_TITLES[component],
       (component) => api.setTabHidden(component, false),
     );
+  }
+
+  function onStripContextMenu(e: MouseEvent) {
+    const rows: ContextMenuEntry[] = [...hiddenStripRows(), ...clippedRowsNow()];
     if (rows.length === 0) return;
     e.preventDefault();
     void openContextMenu(e.clientX, e.clientY, rows);
@@ -373,7 +388,10 @@
     else api.setComponent(props.node.id, "chat"); // unreachable: app always provides the opener
   }
 
-  const iconTabs = computed(() => inSidebarZone.value);
+  // THE ONE PIN PREDICATE, both ways: the edge marker OR the sidebar zone IS the pinned
+  // identity, and a pinned strip collapses to icon chips - so every pinned tab renders the
+  // glyph alone, named by aria-label and title.
+  const iconTabs = computed(() => pinned.value);
   function tabIcon(tab: DockTab): string | null {
     if (tab.component === "viewer" && tab.viewer) {
       if (tab.viewer.kind === "dir") return "folder";
@@ -453,23 +471,66 @@
     return { x: pr.left, y: top, w: pr.width, h: Math.max(0, pr.bottom - top) };
   }
   const menuOpen = ref(false); // the pane-actions (split / remove) menu
+  // the pane-actions menu's clipped-tab rows, measured when it opens
+  const clippedRows = ref<ContextMenuItem[]>([]);
   const tabsEl = ref<HTMLElement | null>(null);
   const paneEl = ref<HTMLElement | null>(null); // the pane root (zone-math measurements)
+
+  function toggleActionsMenu(): void {
+    if (menuOpen.value) {
+      menuOpen.value = false;
+      return;
+    }
+    clippedRows.value = clippedRowsNow();
+    menuOpen.value = true;
+  }
 
   // active-tab reachability: the strip scrolls at narrow widths, so a selection can land
   // outside the visible band. Scroll just enough to bring the chip fully into view and never
   // touch the vertical axis.
-  function scrollActiveIntoView(): void {
-    const bar = tabsEl.value;
-    if (!bar) return;
-    const strip = bar.querySelector<HTMLElement>(".dock-tabs");
-    if (!strip || strip.scrollWidth <= strip.clientWidth) return;
-    const el = strip.querySelector<HTMLElement>(".dock-tab.active");
-    if (!el) return;
+  function revealChip(el: HTMLElement | null): void {
+    const strip = tabsEl.value?.querySelector<HTMLElement>(".dock-tabs");
+    if (!strip || !el) return;
     const sr = strip.getBoundingClientRect();
     const r = el.getBoundingClientRect();
     if (r.left < sr.left) strip.scrollLeft += r.left - sr.left;
     else if (r.right > sr.right) strip.scrollLeft += r.right - sr.right;
+  }
+  function scrollActiveIntoView(): void {
+    const strip = tabsEl.value?.querySelector<HTMLElement>(".dock-tabs");
+    revealChip(strip?.querySelector<HTMLElement>(".dock-tab.active") ?? null);
+  }
+
+  // A chip the band cuts off is unreachable without hand-scrolling, so both strip menus list
+  // it. Measured at menu-open time: the band is a snapshot, so a chip that has scrolled away
+  // by the time the menu closes never leaves a row that acts on the wrong tab.
+  function clippedRowsNow(): ContextMenuItem[] {
+    const strip = tabsEl.value?.querySelector<HTMLElement>(".dock-tabs");
+    if (!strip) return [];
+    const sr = strip.getBoundingClientRect();
+    const chips: StripChip[] = [];
+    for (const el of strip.querySelectorAll<HTMLElement>(".dock-tab")) {
+      const index = Number.parseInt(el.dataset.index ?? "-1", 10);
+      if (index < 0 || index >= props.node.tabs.length) continue;
+      const r = el.getBoundingClientRect();
+      // the strip's SCROLL coordinates: the rect delta plus where the strip is scrolled to
+      chips.push({ index, left: r.left - sr.left + strip.scrollLeft, width: r.width });
+    }
+    return clippedTabMenuItems(
+      chips,
+      { scrollLeft: strip.scrollLeft, clientWidth: strip.clientWidth },
+      (index) => tabTitle(props.node.tabs[index]!),
+      (index) => revealTab(index),
+    );
+  }
+
+  // a clipped row SELECTS the tab it shows: focus is the strip's own scroll door (the watcher
+  // moves the active chip into the band), and the explicit scroll covers the one chip that
+  // was already active when the band scrolled away from it.
+  function revealTab(index: number): void {
+    const strip = tabsEl.value?.querySelector<HTMLElement>(".dock-tabs");
+    api.focus(props.node.id, index);
+    revealChip(strip?.querySelector<HTMLElement>(`.dock-tab[data-index="${index}"]`) ?? null);
   }
   watch(
     () => [props.node.active, props.node.tabs.map((t) => t.component).join("\u0000")],

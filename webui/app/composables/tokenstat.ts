@@ -45,8 +45,7 @@ export function cacheShare(cachedTokens: number | null, promptTokens: number): n
   return Math.round(pct) / 10;
 }
 
-/** the bar's rendering: "8.9%", "0%", "100%"; "not reported" when absent. */
-export function formatCacheShare(share: number | null): string {
-  if (share === null) return "not reported";
+/** the bar's rendering: "8.9%", "0%", "100%" - a null share has no row, so it has no text. */
+export function formatCacheShare(share: number): string {
   return `${Number.isInteger(share) ? share : share.toFixed(1)}%`;
 }

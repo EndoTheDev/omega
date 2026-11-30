@@ -192,11 +192,10 @@ describe("gate: pane tabs carry a readable min-width", () => {
     const css = src("app/assets/css/main.css");
     assert.match(css, /\.dock-tab\s*\{[^}]*min-width: 72px/,
       "the base text tab floors at 72px");
-    // the pinned TEXT strip (the bottom pane's tabs) must not zero the floor again.
-    const pinned = css.match(/\.dock-pane\.pinned \.dock-tab\s*\{[^}]*\}/);
-    assert.ok(pinned, "the pinned tab shape exists");
-    assert.doesNotMatch(pinned[0], /min-width:\s*0/,
-      "the pinned text strip keeps the base floor");
+    // one pinned shape (the 32px icon chip): no pinned text-tab block survives to zero the
+    // floor, and the strip still scrolls rather than crushing a chip
+    assert.doesNotMatch(css, /\.dock-pane\.pinned \.dock-tab\s*\{/,
+      "no pinned text-tab shape survives");
     // overflow rides the EXISTING pattern: the strip scrolls
     assert.match(css, /\.dock-tabs \{[^}]*overflow-x: auto/, "the strip scrolls, never crushes");
   });

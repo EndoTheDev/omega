@@ -113,11 +113,12 @@ describe("the prompt-cache share", () => {
     assert.equal(formatCacheShare(cacheShare(1, 3)), "33.3%");
   });
 
-  it("a nil cache figure renders 'not reported', never 0%", () => {
+  it("a nil cache figure takes the row with it - never 0%, never a word", () => {
     const share = cacheShare(null, 90000);
     assert.equal(share, null, "absence stays absence");
-    assert.equal(formatCacheShare(share), "not reported");
-    assert.notEqual(formatCacheShare(share), formatCacheShare(cacheShare(0, 90000)));
+    // the bar renders the chip only off a reported share, so null never reaches the formatter
+    assert.match(barSrc, /v-if="cachePercent != null"/, "no figure, no row");
+    assert.doesNotMatch(barSrc, /cache \$\{NOT_REPORTED\}/, "the bar never says it in words");
   });
 
   it("no denominator, no percent", () => {
@@ -134,8 +135,9 @@ describe("the prompt-cache share", () => {
     assert.equal(paints.length, 2, "the reattach path and the send path both paint");
     assert.match(chat, /cachePercent: number \| null/);
     assert.match(appSrc, /:cache-percent="cachePercent"/);
-    assert.match(barSrc, /formatCacheShare\(props\.cachePercent\)/);
-    assert.match(barSrc, /cache \$\{NOT_REPORTED\}/, "the absent figure says so in words");
+    assert.match(barSrc, /formatCacheShare\(cachePercent\)/);
+    assert.match(barSrc, /v-if="cachePercent != null"/, "the absent figure renders no row");
+    assert.doesNotMatch(barSrc, /cache \$\{NOT_REPORTED\}/, "the absent figure is never a word");
     assert.doesNotMatch(barSrc, /cached_count as number\) \|\| 0/, "no zero fallback in the bar");
   });
 });
