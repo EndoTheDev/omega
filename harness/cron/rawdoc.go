@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -56,8 +57,13 @@ func (r *Runner) rawDocument() (RawDocument, error) {
 }
 
 // writeRawDocument writes the operator's text verbatim - tmp+rename, because the file is
-// hand-owned and a crash mid-write must never truncate it to zero bytes.
+// hand-owned and a crash mid-write must never truncate it to zero bytes. The directory is
+// created on demand: a fresh home has no config/ yet, and the first save is what
+// materializes it (the structured writers' first-save law).
 func writeRawDocument(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
+	}
 	mode := os.FileMode(0o644)
 	if fi, err := os.Stat(path); err == nil {
 		mode = fi.Mode()
