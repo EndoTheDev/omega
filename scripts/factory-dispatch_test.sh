@@ -8,8 +8,11 @@ set -uo pipefail
 # died silently, exit 1, no verdicts, whenever no card was running).
 # Every seed board carries the FULL tasks shape the guard reads today
 # (worker_pid + last_heartbeat_at, guard bug #14's running-snapshot mirror
-# rule): a narrower fixture table made every DB read die 'no such column'
-# and red 26 checks that had nothing to do with the change under test.
+# rule; assignee, the eligibility scan's read): a narrower fixture table made
+# every DB read die 'no such column' and red 26 checks that had nothing to do
+# with the change under test. sqlex widens a LEGACY seed with the assignee
+# column and assigns its rows, so an existing case keeps testing its own
+# subject; a case that needs the UNASSIGNED shape declares the column itself.
 # T16 pins the dry-run's PAIR VERDICT - the head set's pairing law, stated
 # outright so the tick's --max decision is mechanical (go+go at running=0 is
 # the live miss it was written for).
@@ -176,6 +179,17 @@ sqlex() {  # multi-statement fixture seed (executescript)
 import sqlite3, sys
 con = sqlite3.connect(sys.argv[1], timeout=10)
 con.executescript(sys.argv[2])
+# Every fixture carries the tasks shape the guard reads TODAY - that law is at
+# the top of this file, and the assignee column joined it with the eligibility
+# scan. A LEGACY seed (one written before that column existed) gets the column
+# here, and every row it seeded is assigned, so the case under test stays the
+# subject and the spawner-eligibility gate reads the same on every fixture. A
+# seed that declares `assignee` itself keeps every value it wrote - that is how
+# a case opts into the UNASSIGNED shape (T33).
+cols = {r[1] for r in con.execute("PRAGMA table_info(tasks)")}
+if cols and "assignee" not in cols:
+    con.execute("ALTER TABLE tasks ADD COLUMN assignee TEXT")
+    con.execute("UPDATE tasks SET assignee = ?", ("fixture-worker",))
 con.commit()
 ' "$1" "$2"; }
 sql() { "$PY" -c "$DBPY" "$1" q "$2"; }
@@ -342,10 +356,12 @@ import sqlite3, sys
 con = sqlite3.connect(sys.argv[1], timeout=10)
 for s in (
     "UPDATE tasks SET status='ready', claim_lock=NULL WHERE id='t_move';",
-    "INSERT INTO tasks VALUES('t_new1','running','x','',NULL,NULL,0,'2026-10-28T03:00',NULL,NULL);",
-    "INSERT INTO tasks VALUES('t_new2','running','x','',NULL,NULL,0,'2026-10-28T03:01',NULL,NULL);",
-    "INSERT INTO tasks VALUES('t_new3','running','x','',NULL,NULL,0,'2026-10-28T03:02',NULL,NULL);",
-    "INSERT INTO tasks VALUES('t_new4','running','x','',NULL,NULL,0,'2026-10-28T03:03',NULL,NULL);",
+    # 11 values: the fixture's legacy seed is widened with the assignee column
+    # (sqlex), and a positional VALUES list must cover every column.
+    "INSERT INTO tasks VALUES('t_new1','running','x','',NULL,NULL,0,'2026-10-28T03:00',NULL,NULL,'fixture-worker');",
+    "INSERT INTO tasks VALUES('t_new2','running','x','',NULL,NULL,0,'2026-10-28T03:01',NULL,NULL,'fixture-worker');",
+    "INSERT INTO tasks VALUES('t_new3','running','x','',NULL,NULL,0,'2026-10-28T03:02',NULL,NULL,'fixture-worker');",
+    "INSERT INTO tasks VALUES('t_new4','running','x','',NULL,NULL,0,'2026-10-28T03:03',NULL,NULL,'fixture-worker');",
 ):
     con.execute(s)
 con.commit()
@@ -975,8 +991,12 @@ order = "ORDER BY priority DESC, created_at"
 # and its assertion would blame the guard for the stub's arithmetic.
 running = con.execute("SELECT COUNT(*) FROM tasks WHERE status='running'").fetchone()[0]
 room = max(mx - running, 0)
+# The assignee gate is the spawner's own: dispatch_once skips a ready row with
+# no assignee (`Skipped (unassigned)`) rather than assigning it, so a stub that
+# spawned one would let a guard verdict disagree with this count unnoticed.
 rows = [r[0] for r in con.execute(
-    "SELECT id FROM tasks WHERE status='ready' AND claim_lock IS NULL " + order)]
+    "SELECT id FROM tasks WHERE status='ready' AND claim_lock IS NULL "
+    "AND assignee IS NOT NULL AND assignee != '' " + order)]
 # the review lane: dispatch_once claims `status='review' AND claim_lock IS
 # NULL` through claim_review_task (review -> running), sharing the same budget
 # after the ready lane. Mirrored here so a review-only board's spawn is real.
@@ -1479,7 +1499,7 @@ import sqlite3, sys
 con = sqlite3.connect(sys.argv[1], timeout=10)
 con.execute("""CREATE TABLE tasks(id TEXT, status TEXT, title TEXT DEFAULT "", body TEXT DEFAULT "",
   claim_lock TEXT, claim_expires INTEGER, priority INTEGER DEFAULT 0, created_at TEXT,
-  worker_pid INTEGER, last_heartbeat_at INTEGER)""")
+  worker_pid INTEGER, last_heartbeat_at INTEGER, assignee TEXT)""")
 con.commit(); con.close()' "$HERMES_KANBAN_HOME/kanban/boards/$4/kanban.db"
 fi
 if [ "$1" = kanban ] && [ "$2" = init ]; then
@@ -1489,7 +1509,7 @@ import sqlite3, sys
 con = sqlite3.connect(sys.argv[1], timeout=10)
 con.execute("""CREATE TABLE tasks(id TEXT, status TEXT, title TEXT DEFAULT "", body TEXT DEFAULT "",
   claim_lock TEXT, claim_expires INTEGER, priority INTEGER DEFAULT 0, created_at TEXT,
-  worker_pid INTEGER, last_heartbeat_at INTEGER)""")
+  worker_pid INTEGER, last_heartbeat_at INTEGER, assignee TEXT)""")
 con.commit(); con.close()' "$HERMES_KANBAN_HOME/kanban.db"
 fi
 echo "Spawned: 0"
@@ -2460,6 +2480,65 @@ grep -qF 'Spawned: 1 (t_recr)' <<<"$out" \
 	&& ok || bad "T32e: the announced row was claim-locked by the lane-cap park - the door announced a spawn it cannot perform (out: $out)"
 [ "$(sql "$(spdb tip-door-rev-lane-live)" "SELECT status FROM tasks WHERE id='t_revp';")" = "review" ] \
 	&& ok || bad "T32e: the product review row left the review lane (status: $(sql "$(spdb tip-door-rev-lane-live)" "SELECT status FROM tasks WHERE id='t_revp';"))"
+
+# T33 (card t_9dce506b): a ready card with NO assignee is INELIGIBLE, not
+# legal. `hermes kanban dispatch` skips it (`Skipped (unassigned)`) because
+# assignment is authoring, and the guard disagreed with it twice in one
+# afternoon (2026-11-30 17:45 and 18:14: both cards printed `legal:`, the pair
+# verdict counted them, the real pass spawned neither). A guard-legal card the
+# spawner never takes also inflates the candidate set the pair verdict and the
+# cap math read, which is how a "sanctioned pair" gets a leg that never starts.
+#
+# The seed DECLARES `assignee` itself, so sqlex leaves its values alone (the
+# legacy-seed widening in sqlex is what every other fixture rides). The bare
+# card RANKS FIRST (priority 6 over 5) so the case proves the ineligible line
+# lands in dispatch order and that the card takes no head slot. Against the old
+# guard this reds twice: `legal: t_bare` prints, and the pair verdict names two
+# cards.
+ELIG_SEED="ALTER TABLE tasks ADD COLUMN assignee TEXT;
+INSERT INTO tasks(id,status,title,body,claim_lock,claim_expires,priority,created_at,worker_pid,last_heartbeat_at,assignee)
+  VALUES('t_bare','ready','unassigned candidate','FILES: harness/cron/runner.go',NULL,NULL,6,'2026-11-30T18:00',NULL,NULL,NULL);
+INSERT INTO tasks(id,status,title,body,claim_lock,claim_expires,priority,created_at,worker_pid,last_heartbeat_at,assignee)
+  VALUES('t_assigned','ready','assigned candidate','FILES: scripts/factory-dispatch.sh',NULL,NULL,5,'2026-11-30T18:01',NULL,NULL,'cody');"
+GH_STUB_JOBS="$JOB_RED"; export GH_STUB_JOBS
+out=$(SPAWNRUN elig-unassigned "$ELIG_SEED" --dry-run)
+grep -qF 'candidates: 2 ready, unclaimed' <<<"$out" \
+	&& ok || bad "T33a: the queue count must still name both ready cards (out: $out)"
+grep -qF 'ineligible: t_bare  no assignee - the spawner skips unassigned (assignment is authoring, not a mechanical repair)' <<<"$out" \
+	&& ok || bad "T33a: an unassigned ready card must print the ineligible line (out: $out)"
+grep -q "legal: t_bare" <<<"$out" \
+	&& bad "T33a: an unassigned ready card was called legal - the spawner skips it (out: $out)" || ok
+grep -q "^legal: t_assigned" <<<"$out" \
+	&& ok || bad "T33a: the assigned card must stay legal (out: $out)"
+grep -qF 'pair: sanctioned (t_assigned, single would-spawn candidate)' <<<"$out" \
+	&& ok || bad "T33a: the pair verdict must name the one spawnable card (out: $out)"
+[ "$(sql "$(spdb elig-unassigned)" "SELECT count(*) FROM tasks WHERE id='t_bare' AND assignee IS NULL;")" = "1" ] \
+	&& ok || bad "T33a: the guard WROTE an assignee - assignment is authoring, not a mechanical repair"
+
+# T33b: the CAP MATH and the spawn agree with the verdict. Two slots asked for
+# (--max 2), one eligible card: the pass must budget ONE run, not two, and the
+# inner must spawn only the assigned card (its stub mirrors the assignee gate).
+GH_STUB_JOBS="$JOB_DONE"; export GH_STUB_JOBS
+out=$(SPAWNRUN elig-unassigned-live "$ELIG_SEED" --max 2)
+grep -qF 'Spawned: 1 (t_assigned)' <<<"$out" \
+	&& ok || bad "T33b: only the assigned card may spawn (out: $out)"
+grep -qxF 'kanban dispatch --max 1' "$(splog elig-unassigned-live)" \
+	&& ok || bad "T33b: --max 2 over one eligible card must budget one run (got: $(tr '\n' ';' <"$(splog elig-unassigned-live)"))"
+
+# T33c: the fix-forward door is a SPAWN door - an unassigned recipe-only card
+# can never spawn, so the red-tip hold must not open for it, and the pass says
+# which card it left out rather than reading "no ready card at all".
+GH_STUB_JOBS="$JOB_RED"; export GH_STUB_JOBS
+RBARE_SEED="ALTER TABLE tasks ADD COLUMN assignee TEXT;
+INSERT INTO tasks(id,status,title,body,claim_lock,claim_expires,priority,created_at,worker_pid,last_heartbeat_at,assignee)
+  VALUES('t_rbare','ready','recipe fix','FILES: scripts/journeys/recipes/103.sh',NULL,NULL,9,'2026-11-30T18:05',NULL,NULL,NULL);"
+out=$(SPAWNRUN tip-door-unassigned "$RBARE_SEED" --dry-run)
+grep -qF 'tip CI: HOLD' <<<"$out" \
+	&& ok || bad "T33c: the fixture no longer reads a red tip (out: $out)"
+grep -q 'fix-forward door OPEN' <<<"$out" \
+	&& bad "T33c: the door released an unassigned card the spawner skips (out: $out)" || ok
+grep -qF 'unassigned ready card(s) cannot spawn this pass: t_rbare' <<<"$out" \
+	&& ok || bad "T33c: the held door must name the unassigned card it left out (out: $out)"
 
 GUARD="$GUARD_SAVED"
 export FD_GH="$FD_GH_PIN"

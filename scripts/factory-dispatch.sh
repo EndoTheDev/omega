@@ -58,9 +58,14 @@ dispatches the legal remainder through the fence-stamped inner dispatcher
 candidate, followed by the head verdict for the would-spawn set (seats
 minus running, in dispatch order) - `pair: sanctioned|forbidden (<ids>,
 <why>)` for two head cards - so the --max decision reads off the log
-instead of judgment. A forbidden pair means at most one of those cards
-may run, and the guard ENFORCES the verdict: a live pass against a
-forbidden pair is clamped to ONE card, loudly, with the ids it declined.
+instead of judgment. A ready card with NO assignee is `ineligible:` and
+takes no slot at all: the inner dispatcher skips it (`Skipped
+(unassigned)`), so counting it legal would inflate the candidate set the
+pair verdict and the cap math read. Assignment is authoring - the guard
+names the gap and never writes an assignee. A forbidden pair means at most
+one of those cards may run, and the guard ENFORCES the verdict: a live
+pass against a forbidden pair is clamped to ONE card, loudly, with the ids
+it declined.
 A card with NO `FILES:` line is UNPROVABLE for a multi-card spawn (its
 prose tokens still make it legal for a single dispatch) - the verdict
 names it. The would-spawn set is bounded by the implementation seats (2),
@@ -794,9 +799,32 @@ fi
 # jump a queued refactor chain. Higher priority number = more urgent
 # (10 = release-blocking class, 5 = standing queue, 0 = default).
 # Ties stay oldest-first (FIFO preserved for the default mass).
-CAND_RAW=$(dbq "SELECT id FROM tasks WHERE status='ready' AND claim_lock IS NULL ORDER BY priority DESC, created_at;")
-CAND=()
-[ -n "$CAND_RAW" ] && mapfile -t CAND <<<"$CAND_RAW"
+#
+# ELIGIBILITY (assignee) is the spawner's OWN gate, read here so the verdict
+# cannot disagree with it: `hermes kanban dispatch` skips a ready row that
+# carries no assignee (`Skipped (unassigned)`) - assignment is AUTHORING, not a
+# mechanical repair this guard may perform, so the guard never writes one. A
+# card counted `legal:` that the spawner then skips is worse than a missing
+# line: it inflates the candidate set the pair verdict and the cap math are
+# computed over, so a "sanctioned pair" can have a leg that never starts (live
+# 2026-11-30 17:45 and 18:14: two unassigned ready cards printed `legal:` and
+# `pair: sanctioned` while the real dispatch answered `Skipped (unassigned)`
+# for both). ONE ordered read, split here, so the ineligible line lands in
+# dispatch order beside the legal/hold lines.
+READY_RAW=$(dbq "SELECT id||'|'||coalesce(assignee,'') FROM tasks WHERE status='ready' AND claim_lock IS NULL ORDER BY priority DESC, created_at;")
+ALL_READY=(); CAND=(); UNASSIGNED=()
+while IFS='|' read -r rid rassignee; do
+  [ -n "$rid" ] || continue
+  ALL_READY+=("$rid")
+  if [ -z "${rassignee//[[:space:]]/}" ]; then UNASSIGNED+=("$rid"); else CAND+=("$rid"); fi
+done <<<"$READY_RAW"
+unassigned_has() {  # id -> 0 when its ready row carries no assignee
+  local u
+  for u in "${UNASSIGNED[@]:-}"; do
+    [ -n "$u" ] && [ "$u" = "$1" ] && return 0
+  done
+  return 1
+}
 # guard bug #7 (2026-10-30): a ready card carrying a NAMED claim_lock
 # (deliberate holds like 'pibtw:v0.14.0-hold') is INVISIBLE to the
 # dispatcher (its claim filter is claim_lock IS NULL) - as a candidate
@@ -877,7 +905,7 @@ corpse_readout() {
 }
 corpse_readout
 
-echo "candidates: ${#CAND[@]} ready, unclaimed"
+echo "candidates: ${#ALL_READY[@]} ready, unclaimed"
 # implementation-seat state: the live implementation runs, the cap, and what is
 # left. Mirrors the review-lane line below in the SAME shape (2+1 law,
 # 2026-11-17): a refused third implementation run reads as a clamp in the pass
@@ -948,8 +976,16 @@ PASS_CLASS=""   # classes of candidates already marked legal THIS pass
 # in DISPATCH ORDER that this pass did NOT hold - the cards the inner
 # dispatcher can actually take - their classes and their token files.
 HEAD=(); HEADCLS=(); HEADDIR=$(mktemp -d)
-for c in "${CAND[@]:-}"; do
+for c in "${ALL_READY[@]:-}"; do
   [ -z "$c" ] && continue
+  # Ineligible, in dispatch order and in the shape the operator reads: the
+  # spawner will skip this row whatever the guard decides, so it takes no
+  # legal line, no pair slot, no cap slot and no fix-forward release. The
+  # card is LEFT ALONE - no park, no assign (assignment is authoring).
+  if unassigned_has "$c"; then
+    echo "ineligible: $c  no assignee - the spawner skips unassigned (assignment is authoring, not a mechanical repair)"
+    continue
+  fi
   # ponytail: no early break at 2 legal - the dispatcher may skip a legal
   # candidate and fall through to an unevaluated one, spawning a same-file
   # pair (proven live 2026-10-21: nuxt.config.ts collision via t_67fc1905).
@@ -1417,6 +1453,13 @@ declined_has() {  # id -> 0 when the pair verdict declines it this pass
 }
 FIXFWD=(); FIXREV=(); FIXFWD_HOLD=0; TIP_DOOR=0; FIXN=0; FIXRN=0
 FIXHELD=""; FIXLOCK=""; FIXCAP=""; FIXDECL=""; FIXREVHELD=""
+# The door exempts cards that CAN spawn; an unassigned ready card cannot (the
+# spawner skips it), so it is named apart from the held set rather than folded
+# into it - "no eligible ready card" must not read as "no ready card at all".
+NOASSIGN_NOTE=""
+if [ "${#UNASSIGNED[@]}" -gt 0 ]; then
+  NOASSIGN_NOTE=" - unassigned ready card(s) cannot spawn this pass: ${UNASSIGNED[*]} (the spawner skips them; assignment is authoring)"
+fi
 # One exemption test, read at both ends of the door: a card qualifies only on a
 # DECLARED `FILES:` line whose every surface token sits under the recipes dir.
 # surface_of_card unions the worktree evidence, so a resumed card whose branch
@@ -1487,7 +1530,7 @@ if [ "$TIP_HOLD" = 1 ]; then
     elif [ -n "$FIXDECL" ]; then
       echo "tip CI: fix-forward door CLOSED - recipe-only card(s) declined by the pair verdict this pass:$FIXDECL (the decline park claim-locks them before the inner dispatch, so the door exempts the tip hold alone and cannot release them)${FIXREVHELD:+ - review row(s) held:${FIXREVHELD}}"
     else
-      echo "tip CI: fix-forward door CLOSED - no ready card declares a recipe-only FILES: surface, so the hold stands for every candidate${FIXREVHELD:+ - review row(s) held:${FIXREVHELD}}"
+      echo "tip CI: fix-forward door CLOSED - no eligible ready card declares a recipe-only FILES: surface, so the hold stands for every candidate${FIXREVHELD:+ - review row(s) held:${FIXREVHELD}}${NOASSIGN_NOTE}"
     fi
   fi
 fi
@@ -1573,7 +1616,11 @@ trap 'unpark "${PARKED[@]:-}"' EXIT
 # it (probed, see the review-lane block above). Nothing else moves: the cap,
 # the park/restore of named holds, the pair verdict and the fence stamp are
 # untouched, and review rows never enter the candidate/pair accounting.
-CLAIMABLE=$(dbq "SELECT (SELECT COUNT(*) FROM tasks WHERE status='ready') + (SELECT COUNT(*) FROM tasks WHERE status='review' AND claim_lock IS NULL);")
+# The ready term carries the spawner's own eligibility gate (assignee): an
+# unassigned ready row is `Skipped (unassigned)` by the inner, so it is not
+# work this pass can claim - counting it kept the gate open for a dispatch
+# that could only answer `Spawned: 0`.
+CLAIMABLE=$(dbq "SELECT (SELECT COUNT(*) FROM tasks WHERE status='ready' AND assignee IS NOT NULL AND assignee != '') + (SELECT COUNT(*) FROM tasks WHERE status='review' AND claim_lock IS NULL);")
 # The gate's ceiling is the FACTORY SEATS, not the implementation knob: with
 # 2 implementation cards running, a third run may still be the review lane's
 # one seat (2 + 1 = 3). Past TOTAL_SEATS nothing can spawn, whatever the
