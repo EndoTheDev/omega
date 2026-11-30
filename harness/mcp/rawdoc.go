@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"gopkg.in/yaml.v3"
 )
@@ -256,8 +257,8 @@ func serversSequence(root *yaml.Node) *yaml.Node {
 }
 
 // saveRawDocument writes a submitted document whole: the loader's own parse decides
-// whether it may land, masks are settled against the file on disk, and the operator's
-// comments and key order ride the nodes into the write.
+// whether it may land, masks are settled against the file on disk, and the write lands
+// the canonical layout (block style, fixed field order, comments only at the header).
 func saveRawDocument(path, text string) error {
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
@@ -302,8 +303,104 @@ func storedDocument(path string) (*yaml.Node, error) {
 	return doc.Content[0], nil
 }
 
+// mcpFieldOrder is the fixed field order every servers entry lands in. Unknown keys
+// keep their relative order behind the known ones.
+var mcpFieldOrder = []string{"name", "enabled", "command", "url", "args", "env", "headers"}
+
+// canonicalServersDocument is the one layout law every mcp.yaml write lands: block
+// style, one entry per line, the fixed field order, and no comments inside an entry.
+// A flow-styled or drift-ordered file self-heals on the first write.
+func canonicalServersDocument(root *yaml.Node) {
+	if root == nil || root.Kind != yaml.MappingNode {
+		return
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key, val := root.Content[i], root.Content[i+1]
+		if key.Kind != yaml.ScalarNode || key.Value != "servers" || val.Kind != yaml.SequenceNode {
+			continue
+		}
+		forceBlockStyle(val)
+		stripComments(val)
+		for _, item := range val.Content {
+			if item.Kind == yaml.MappingNode {
+				orderFields(item, mcpFieldOrder)
+			}
+		}
+	}
+}
+
+// forceBlockStyle clears the flow style from every collection in the subtree, so a
+// flow-styled list re-emits as one item (and one field) per line.
+func forceBlockStyle(node *yaml.Node) {
+	if node == nil {
+		return
+	}
+	if node.Kind == yaml.MappingNode || node.Kind == yaml.SequenceNode {
+		node.Style = 0
+	}
+	for _, child := range node.Content {
+		forceBlockStyle(child)
+	}
+}
+
+// stripComments removes comment nodes from the subtree: in mcp.yaml comments live above
+// the file's top-level keys, never inside an entry body.
+func stripComments(node *yaml.Node) {
+	if node == nil {
+		return
+	}
+	node.HeadComment, node.LineComment, node.FootComment = "", "", ""
+	for _, child := range node.Content {
+		stripComments(child)
+	}
+}
+
+// orderFields sorts one entry's key/value pairs into the canonical order.
+func orderFields(entry *yaml.Node, order []string) {
+	rank := make(map[string]int, len(order))
+	for i, name := range order {
+		rank[name] = i
+	}
+	type pair struct{ key, value *yaml.Node }
+	pairs := make([]pair, 0, len(entry.Content)/2)
+	for i := 0; i+1 < len(entry.Content); i += 2 {
+		pairs = append(pairs, pair{entry.Content[i], entry.Content[i+1]})
+	}
+	sort.SliceStable(pairs, func(a, b int) bool {
+		return fieldRank(pairs[a].key, rank) < fieldRank(pairs[b].key, rank)
+	})
+	entry.Content = entry.Content[:0]
+	for _, p := range pairs {
+		entry.Content = append(entry.Content, p.key, p.value)
+	}
+}
+
+func fieldRank(key *yaml.Node, rank map[string]int) int {
+	if key.Kind == yaml.ScalarNode {
+		if r, ok := rank[key.Value]; ok {
+			return r
+		}
+	}
+	return len(rank)
+}
+
+// marshalServersDocument is the structured writer's marshal: the layout law runs first,
+// then the document lands as YAML.
+func marshalServersDocument(doc *yaml.Node) ([]byte, error) {
+	canonicalServersDocument(documentBody(doc))
+	return yaml.Marshal(doc)
+}
+
+func documentBody(doc *yaml.Node) *yaml.Node {
+	if doc != nil && doc.Kind == yaml.DocumentNode && len(doc.Content) == 1 {
+		return doc.Content[0]
+	}
+	return doc
+}
+
 // encodeYAML renders a document node at the file's own two-space nesting.
 func encodeYAML(root *yaml.Node) (string, error) {
+	canonicalServersDocument(root)
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)

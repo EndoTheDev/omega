@@ -263,3 +263,23 @@ func TestRawDocumentMasksEveryEnvAndHeaderValue(t *testing.T) {
 		t.Fatalf("both values must stand masked:\n%s", doc.Text)
 	}
 }
+
+// TestRawSaveRefusesDuplicateNames: the loader's duplicate-name law rides the PUT door -
+// a submitted document with two same-name entries is 400 and the file stays identical.
+func TestRawSaveRefusesDuplicateNames(t *testing.T) {
+	home := crudHome(t)
+	path := filepath.Join(home, "mcp.yaml")
+	original := "servers:\n  - name: keep\n    command: /bin/true\n"
+	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := mountReloadPlugin(t, NewPlugin(nil))
+	body := "servers:\n  - name: twin\n    command: /bin/true\n  - name: twin\n    command: /bin/true\n"
+	w := serveRaw(t, ctx, "PUT /mcp/yaml", "PUT", body)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "duplicate server name") {
+		t.Fatalf("got %d %s, want a 400 naming the duplicate", w.Code, w.Body.String())
+	}
+	if got := readFileString(t, path); got != original {
+		t.Fatalf("a refused document touched the file:\n%s", got)
+	}
+}

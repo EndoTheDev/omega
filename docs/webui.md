@@ -1140,12 +1140,13 @@ dot, reset link, draft star, live note).
   list's own column (comments survive; a flow-style list is refused with
   one row rather than guessed at) and arrives as an EDIT - the component
   keeps its baseline, so the spliced entry is unsaved until the operator
-  saves it. The MCP dock tab's band carries the same add as a `+` beside
-  refresh: it reads the document at the click, splices the skeleton into
-  that text, and opens mcp.yaml with the splice as an unsaved draft
-  through the config-document door, so the panel is the document's home.
-  A document the tab cannot write disables the `+` and prints the source's
-  own refusal as the band's hint line. A save adopts the document the host
+  saves it. The MCP dock tab's band carries the add as a `+` beside
+  refresh: it opens the tab's entry form in create mode (an empty draft
+  under a fresh unique name) and posts through `POST /mcp/save`, so the
+  schema is checked before any byte lands and the yaml editor stays on
+  the row menu's `edit as yaml`. A document the tab cannot write disables
+  the `+` and prints the source's own refusal as the band's hint line. A
+  save adopts the document the host
   answers, so the masks
   come back. A source the tab cannot write (`MCP_SERVERS`, `mcp.json`, a
   file that will not parse) renders read-only with the reason as the

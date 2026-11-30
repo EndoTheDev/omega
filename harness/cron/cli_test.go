@@ -70,9 +70,13 @@ func TestCronsCLIRoundTrip(t *testing.T) {
 			t.Fatalf("after add, crons.yaml missing %q:\n%s", want, text)
 		}
 	}
-	// The fold-write law survives the CLI: the operator's comment stays.
-	if !strings.Contains(text, "# the owner's note rides the entry") {
-		t.Fatalf("add normalized the file, lost the entry comment:\n%s", text)
+	// The canonical layout law: the file header survives every write, an entry comment
+	// does not (comments live above the top-level keys only).
+	if !strings.Contains(text, "# the human-authored file") {
+		t.Fatalf("add lost the file header comment:\n%s", text)
+	}
+	if strings.Contains(text, "# the owner's note rides the entry") {
+		t.Fatalf("an entry comment survived the canonical write:\n%s", text)
 	}
 
 	jobs := p.runner.Jobs()

@@ -74,7 +74,6 @@ func TestSaveJobAppendsNewJobAndReloads(t *testing.T) {
 	}
 	for _, want := range []string{
 		"# the human-authored file",
-		"# the owner's note rides the entry",
 		"minutes: 30",
 		"kind: interval",
 	} {
@@ -118,6 +117,43 @@ func TestSaveJobReplacesEntryInPlaceKeepsSiblingStyle(t *testing.T) {
 	r2, _ := newSaveTestRunner(t, s)
 	if got := len(r2.jobsSnapshot()); got != 2 {
 		t.Errorf("job count after replace = %d, want 2:\n%s", got, s)
+	}
+}
+
+// TestSaveOnAFlowSeedWritesCanonicalBlockLayout: a `jobs: []` seed is the flow-style
+// trap; one structured save must land block style, one job per line, fixed field order.
+func TestSaveOnAFlowSeedWritesCanonicalBlockLayout(t *testing.T) {
+	r, path := newSaveTestRunner(t, "# the header note\njobs: []\n")
+	if _, err := r.SaveJob(Job{
+		Name:    "added",
+		Kind:    kindInterval,
+		Minutes: 30,
+		Prompt:  "hello",
+		Enabled: boolPtr(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(text)
+	if strings.ContainsAny(s, "[]{}") {
+		t.Fatalf("the seed's flow style survived the save:\n%s", s)
+	}
+	if !strings.Contains(s, "# the header note") {
+		t.Fatalf("the header comment did not survive:\n%s", s)
+	}
+	if !strings.Contains(s, "- name: added") {
+		t.Fatalf("the job does not land one item per line:\n%s", s)
+	}
+	last := -1
+	for _, needle := range []string{"name: added", "kind: interval", "minutes: 30", "prompt: hello", "enabled: true"} {
+		at := strings.Index(s, needle)
+		if at < 0 || at < last {
+			t.Fatalf("field order drifted at %q:\n%s", needle, s)
+		}
+		last = at
 	}
 }
 

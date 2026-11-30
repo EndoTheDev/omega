@@ -11,6 +11,9 @@ export async function setMcpServerEnabled(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name, enabled }),
   });
-  if (!res.ok) throw new Error(`POST /mcp/toggle: ${res.status}`);
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(`POST /mcp/toggle: ${res.status}${detail ? ` - ${detail.trim()}` : ""}`);
+  }
   return (await res.json()) as McpStatusWire;
 }

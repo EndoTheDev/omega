@@ -321,3 +321,90 @@ func TestUpsertMaskedHeaderResolvesAndReplaces(t *testing.T) {
 		t.Fatalf("new header not written:\n%s", text)
 	}
 }
+
+// TestLoadRefusesDuplicateNames: the loader's own law - two entries sharing a name are
+// refused at load, naming both lines, so no bridge ever serves an ambiguous name.
+func TestLoadRefusesDuplicateNames(t *testing.T) {
+	seedHome(t, "mcp.yaml", `servers:
+  - name: docs
+    url: http://a/mcp
+  - name: docs
+    url: http://b/mcp
+`)
+	cfg, _, err := loadConfig()
+	if err == nil || cfg != nil {
+		t.Fatalf("loadConfig: cfg=%+v err=%v, want the duplicate refusal", cfg, err)
+	}
+	for _, want := range []string{`duplicate server name "docs"`, "lines 2 and 4"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("load error misses %q: %v", want, err)
+		}
+	}
+}
+
+// TestUpsertWritesCanonicalBlockLayout: a flow seed self-heals on the first structured
+// write - block style, one entry per line, the fixed field order.
+func TestUpsertWritesCanonicalBlockLayout(t *testing.T) {
+	_, path := seedHome(t, "mcp.yaml", `# the header note
+servers: []
+`)
+	enabled := true
+	err := upsertServerEntry(path, serverConfig{
+		Name:    "docs",
+		Command: "npx",
+		Args:    []string{"-y", "pkg"},
+		Env:     map[string]string{"TOKEN": "s3cret"},
+		Enabled: &enabled,
+	})
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	text := readFileString(t, path)
+	if strings.ContainsAny(text, "[]{}") {
+		t.Fatalf("the write kept a flow style:\n%s", text)
+	}
+	if !strings.Contains(text, "# the header note") {
+		t.Fatalf("the header comment did not survive:\n%s", text)
+	}
+	if !strings.Contains(text, "- name: docs") {
+		t.Fatalf("the entry does not land one item per line:\n%s", text)
+	}
+	last := -1
+	for _, needle := range []string{"name: docs", "enabled: true", "command: npx", "args:", "env:"} {
+		at := strings.Index(text, needle)
+		if at < 0 || at < last {
+			t.Fatalf("field order drifted at %q:\n%s", needle, text)
+		}
+		last = at
+	}
+}
+
+// TestToggleWritesCanonicalBlockLayout: a flow-styled entry with comment debris re-emits
+// block, in the fixed field order, with the debris gone and the header kept.
+func TestToggleWritesCanonicalBlockLayout(t *testing.T) {
+	_, path := seedHome(t, "mcp.yaml", `# the header note
+servers:
+  - {name: echo, command: cat}  # debris
+`)
+	if err := setServerEnabled(path, "echo", false); err != nil {
+		t.Fatalf("toggle: %v", err)
+	}
+	text := readFileString(t, path)
+	if strings.Contains(text, "debris") {
+		t.Fatalf("an entry comment survived the canonical write:\n%s", text)
+	}
+	if strings.ContainsAny(text, "{}") {
+		t.Fatalf("the write kept a flow style:\n%s", text)
+	}
+	if !strings.Contains(text, "# the header note") {
+		t.Fatalf("the header comment did not survive:\n%s", text)
+	}
+	last := -1
+	for _, needle := range []string{"name: echo", "enabled: false", "command: cat"} {
+		at := strings.Index(text, needle)
+		if at < 0 || at < last {
+			t.Fatalf("field order drifted at %q:\n%s", needle, text)
+		}
+		last = at
+	}
+}

@@ -38,7 +38,7 @@ func newToggleTestRunner(t *testing.T, mainYAML string) (*Runner, string) {
 	return NewRunner(cfg, home), path
 }
 
-func TestToggleJobWritesFlagAndKeepsStyle(t *testing.T) {
+func TestToggleJobWritesFlagAndCanonicalLayout(t *testing.T) {
 	r, path := newToggleTestRunner(t, toggleTestCrons)
 	before, err := os.ReadFile(path)
 	if err != nil {
@@ -73,13 +73,18 @@ func TestToggleJobWritesFlagAndKeepsStyle(t *testing.T) {
 	text := string(after)
 	for _, want := range []string{
 		"# the human-authored file: a comment that must survive every write",
-		"# the owner's note rides the entry",
 		`schedule: "0 8 * * *"`,
 		"enabled: false",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("written file lost %s:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "# the owner's note rides the entry") {
+		t.Errorf("an entry comment survived the canonical write:\n%s", text)
+	}
+	if strings.Contains(text, "{") {
+		t.Errorf("the write kept a flow style:\n%s", text)
 	}
 	if got := strings.Count(text, "enabled:"); got != 2 {
 		t.Errorf("enabled: count = %d, want 2 (one per entry, no duplicate)", got)
@@ -233,5 +238,45 @@ func TestHandleToggleWire(t *testing.T) {
 	}
 	if res4 := serve("PUT", `{"key": "daily-journal", "enabled": false}`); res4.Code != http.StatusMethodNotAllowed {
 		t.Errorf("PUT status = %d, want 405", res4.Code)
+	}
+}
+
+// TestToggleCanonicalizesAFlowStyledEntry: a flow-styled entry with comment debris
+// re-emits block, in the fixed field order, with the debris gone and the header kept.
+func TestToggleCanonicalizesAFlowStyledEntry(t *testing.T) {
+	r, path := newToggleTestRunner(t, `# the header note
+jobs:
+  - {name: flow-job, schedule: "0 8 * * *", prompt: p}  # debris
+  - name: sibling
+    schedule: "0 9 * * *"
+    prompt: q
+`)
+	if _, err := r.ToggleJob("flow-job", false); err != nil {
+		t.Fatal(err)
+	}
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(text)
+	if strings.Contains(s, "debris") {
+		t.Errorf("an entry comment survived the canonical write:\n%s", s)
+	}
+	if strings.Contains(s, "{") {
+		t.Errorf("the write kept a flow style:\n%s", s)
+	}
+	if !strings.Contains(s, "# the header note") {
+		t.Errorf("the header comment did not survive:\n%s", s)
+	}
+	last := -1
+	for _, needle := range []string{"name: flow-job", "schedule:", "prompt: p", "enabled: false"} {
+		at := strings.Index(s, needle)
+		if at < 0 || at < last {
+			t.Errorf("field order drifted at %q:\n%s", needle, s)
+		}
+		last = at
+	}
+	if !strings.Contains(s, "name: sibling") {
+		t.Errorf("the untouched sibling entry vanished:\n%s", s)
 	}
 }

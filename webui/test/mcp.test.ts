@@ -256,8 +256,8 @@ test("setMcpServerEnabled: a refused write throws and never re-fetches", async (
   try {
     await assert.rejects(
       setMcpServerEnabled("echo", false),
-      /POST \/mcp\/toggle: 400/,
-      "the refusal is what the panel's error line shows",
+      /POST \/mcp\/toggle: 400 - mcp toggle: config came from MCP_SERVERS/,
+      "the refusal and its body text are what the panel's error line shows",
     );
     assert.equal(calls.length, 1, "no re-fetch after a refused toggle - the prior rows stand");
   } finally {
@@ -432,6 +432,21 @@ test("saveMcpServer: one POST /mcp/save round trip, the body IS the fresh listin
     assert.equal(calls[0].url, "/mcp/save");
     assert.equal(calls[0].method, "POST");
     assert.equal(rep.servers?.[0]?.args?.[0], "--flag", "the fresh listing carries the saved entry");
+  } finally {
+    globalThis.fetch = savedFetch;
+  }
+});
+
+test("saveMcpServer: a refused save surfaces the response body text", async () => {
+  savedFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response('mcp save: duplicate server name "echo" (lines 2 and 4)', { status: 400 })) as typeof globalThis.fetch;
+  try {
+    await assert.rejects(
+      saveMcpServer({ name: "echo", command: "/bin/echo" }),
+      /POST \/mcp\/save: 400 - mcp save: duplicate server name/,
+      "the refusal detail rides the thrown error",
+    );
   } finally {
     globalThis.fetch = savedFetch;
   }

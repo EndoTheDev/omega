@@ -301,12 +301,24 @@ func TestToggleRouteRefusals(t *testing.T) {
 }
 
 func TestToggleDuplicateNamedServerRefused(t *testing.T) {
-	path := writeHome(t, "servers:\n  - name: twin\n    command: cat\n  - name: twin\n    command: cat\n")
+	// the hand edit the bridge has not reloaded yet: a second entry reusing twin's name.
+	dupTwinServers := `servers:
+  - name: twin
+    command: cat
+  - name: twin
+    command: cat
+`
+	path := writeHome(t, "servers:\n  - name: twin\n    command: cat\n")
 	p, err := NewPluginFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := mountPlugin(t, p)
+	// the file gains the duplicate after the mount: the toggle's own ambiguity guard
+	// still refuses before any byte lands.
+	if err := os.WriteFile(path, []byte(dupTwinServers), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	w := serveToggleRoute(t, ctx, "twin", false)
 	if w.Code != 400 {
 		t.Errorf("duplicate names: got %d, want 400 (%s)", w.Code, w.Body.String())

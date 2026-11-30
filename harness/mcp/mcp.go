@@ -522,13 +522,66 @@ func configFile() (path string, name string, ok bool) {
 	return "", "", false
 }
 
+// parseConfig parses mcp.yaml (YAML is a superset of JSON, so the MCP_SERVERS env var
+// rides the same door). Two servers sharing a name are refused here: the bridge resolves
+// one name, so two rows would lie about which entry a toggle or a tool call reaches.
 func parseConfig(data []byte) (*mcpConfig, error) {
-	// YAML is a superset of JSON, so yaml.Unmarshal handles.
-	var cfg mcpConfig
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
+	var cfg mcpConfig
+	if doc.Kind == 0 {
+		return &cfg, nil
+	}
+	body, err := configBody(&doc)
+	if err != nil {
+		return nil, err
+	}
+	if err := body.Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	if err := checkDuplicateServers(body); err != nil {
+		return nil, err
+	}
 	return &cfg, nil
+}
+
+// configBody is the document's top-level mapping; an empty document reads as one.
+func configBody(doc *yaml.Node) (*yaml.Node, error) {
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return nil, fmt.Errorf("parse config: expected a yaml document")
+	}
+	body := doc.Content[0]
+	if body.Tag == "!!null" {
+		return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}, nil
+	}
+	if body.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("parse config: top level must be a mapping")
+	}
+	return body, nil
+}
+
+// checkDuplicateServers rejects two servers sharing a name, naming both entry lines.
+func checkDuplicateServers(body *yaml.Node) error {
+	seen := make(map[string]int)
+	for i := 0; i+1 < len(body.Content); i += 2 {
+		key, val := body.Content[i], body.Content[i+1]
+		if key.Kind != yaml.ScalarNode || key.Value != "servers" || val.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, item := range val.Content {
+			name := entryName(item)
+			if name == "" {
+				continue
+			}
+			if first, exists := seen[name]; exists {
+				return fmt.Errorf("duplicate server name %q (lines %d and %d)", name, first, item.Line)
+			}
+			seen[name] = item.Line
+		}
+	}
+	return nil
 }
 
 type toolMapping struct {
