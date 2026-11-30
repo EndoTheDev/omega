@@ -239,7 +239,7 @@ step "ok: Pause runs the row's own toggle route"
 
 right_click_js "$row_js"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
-assert_eq "$(menu_rows)" "Run now|Edit as yaml|Resume|Delete" "a paused cron row menus Edit as yaml then Resume - the toggle verb follows the state (Run now stays offered)"
+assert_eq "$(menu_rows)" "Run now|Edit as yaml|Resume|Delete" "a paused cron row menus Resume - Edit as yaml sits above it (the toggle verb follows the state, Run now stays offered)"
 click_row "Delete"
 if ! wait_js '(() => {const b=document.querySelector(".cron-editor-btn.danger"); return !!b && (b.textContent||"").includes("confirm delete?")})()' 10; then
   die "the Delete row did not open the editor's armed confirm"
