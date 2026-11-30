@@ -74,11 +74,47 @@ func TestRawDocumentMissingFileReadsAsAnEmptyJobSet(t *testing.T) {
 	if res.Code != http.StatusOK {
 		t.Fatalf("GET status = %d, want 200", res.Code)
 	}
-	if doc := decodeRawDoc(t, res); !strings.Contains(doc.Text, "jobs: []") {
+	if doc := decodeRawDoc(t, res); doc.Text != emptyJobsDocument {
 		t.Errorf("a missing crons.yaml reads as the empty job set: %+v", doc)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("the read must not create the file: %v", err)
+	}
+}
+
+// TestRawDocumentFirstSaveOnABareHomeCreatesTheFile: the first-use shape - no config/
+// directory at all. The read answers the empty document without touching the disk, and
+// the first save is what materializes config/crons.yaml.
+func TestRawDocumentFirstSaveOnABareHomeCreatesTheFile(t *testing.T) {
+	home := t.TempDir()
+	cfg, err := LoadAllConfigs(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Plugin{runner: NewRunner(cfg, home)}
+	path := filepath.Join(home, "config", "crons.yaml")
+
+	res := serveRawDoc(p, http.MethodGet, "")
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET status = %d, want 200 (%s)", res.Code, res.Body.String())
+	}
+	if doc := decodeRawDoc(t, res); doc.Text != emptyJobsDocument {
+		t.Errorf("a bare home reads as the empty job set: %+v", doc)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the read must not create the file: %v", err)
+	}
+
+	res = serveRawDoc(p, http.MethodPut, emptyJobsDocument)
+	if res.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d, want 200 (%s)", res.Code, res.Body.String())
+	}
+	onDisk, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("the first save must materialize the file: %v", err)
+	}
+	if string(onDisk) != emptyJobsDocument {
+		t.Errorf("the file holds the operator's bytes: %q", onDisk)
 	}
 }
 

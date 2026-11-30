@@ -20,6 +20,10 @@ import (
 // truncated: a YAML document cut at a key boundary still parses.
 const maxRawDocumentBytes = 1 << 20
 
+// emptyServersDocument is what a missing mcp.yaml reads as: the loader treats a missing
+// file as an empty server list, so the tab starts from the same truth the bridge holds.
+const emptyServersDocument = "servers: []\n"
+
 // RawDocument is the GET/PUT /mcp/yaml body. Text is the file with every env/header
 // value standing as the mask; Writable false carries the reason the door is shut
 // (MCP_SERVERS, mcp.json, an unparseable file).
@@ -56,6 +60,7 @@ func readRawDocument() (RawDocument, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
+			out.Text = emptyServersDocument
 			return out, nil
 		}
 		return out, fmt.Errorf("read %s: %w", path, err)

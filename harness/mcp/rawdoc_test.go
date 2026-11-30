@@ -102,20 +102,23 @@ func TestRawDocumentRoundTrip(t *testing.T) {
 	}
 }
 
-// TestRawDocumentFirstSaveCreatesTheFile: a home with no mcp.yaml answers an empty
-// editor and the first save bootstraps config/mcp.yaml - the same file `omega mcp add`
-// would create.
+// TestRawDocumentFirstSaveCreatesTheFile: a home with no mcp.yaml answers the empty
+// document and the first save bootstraps config/mcp.yaml - the same file `omega mcp add`
+// would create. The read itself writes nothing.
 func TestRawDocumentFirstSaveCreatesTheFile(t *testing.T) {
 	home := crudHome(t)
 	srv := mockMCPServer(t, "raw-new-session")
 	ctx := mountReloadPlugin(t, NewPlugin(nil))
 
 	doc := decodeRawDocument(t, serveRoute(t, ctx, "GET /mcp/yaml", "GET", "/mcp/yaml"))
-	if doc.Text != "" || !doc.Writable {
-		t.Fatalf("an empty home answers an empty editable document: %+v", doc)
+	if doc.Text != emptyServersDocument || !doc.Writable {
+		t.Fatalf("an empty home answers the empty document: %+v", doc)
 	}
 	if want := filepath.Join(home, "config", "mcp.yaml"); doc.Path != want {
 		t.Fatalf("path: got %q, want %q", doc.Path, want)
+	}
+	if _, err := os.Stat(doc.Path); !os.IsNotExist(err) {
+		t.Fatalf("the read must not create the file: %v", err)
 	}
 	submitted := "servers:\n  - name: fresh\n    url: " + srv.URL + "\n"
 	if w := serveRaw(t, ctx, "PUT /mcp/yaml", "PUT", submitted); w.Code != 200 {
