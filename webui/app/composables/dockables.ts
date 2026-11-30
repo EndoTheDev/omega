@@ -24,6 +24,7 @@ export const DOCK_COMPONENTS = [
   "settings",
   "mcpdoc",
   "crondoc",
+  "state",
   "kanban",
   "insights",
   "mcp",
@@ -264,6 +265,15 @@ export const DOCKABLE_INVENTORY: readonly (Omit<DockableComponent, "minPx" | "ar
     class: "secondary-sidebar",
     closable: false,
   },
+  {
+    // the machine's effective truth, rendered read-only: GET /config/resolved (StateTab)
+    id: "state",
+    title: "state",
+    icon: "activity",
+    policy: "singleton",
+    class: "main",
+    closable: true,
+  },
 ];
 
 const DOCKABLE_MIN_PX: Record<DockComponentName, number> = {
@@ -278,6 +288,7 @@ const DOCKABLE_MIN_PX: Record<DockComponentName, number> = {
   settings: MIN_PANE_PX,
   mcpdoc: MIN_PANE_PX,
   crondoc: MIN_PANE_PX,
+  state: MIN_PANE_PX,
   kanban: MIN_PANE_PX,
   insights: MIN_PANE_PX,
   mcp: MIN_PANE_PX,

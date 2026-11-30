@@ -486,7 +486,11 @@ Everything else animates through `transition`, not keyframes.
   (mcp.yaml and crons.yaml; singleton main tabs, closable, named
   after the file - the config-document door opens and focuses them,
   and may hand the tab unsaved text in the same call, which mounts
-  as a dirty edit - the `+` menu never mints one), the terminal
+  as a dirty edit - the `+` menu never mints one), the state tab
+  (singleton main tab, closable, a `+` menu entry - the machine's
+  effective config truth from GET /config/resolved, rendered
+  read-only: the serving pick, the masked provider stack, the model
+  seats, and the written-vs-served hash pair), the terminal
   (bottom host,
   unclosable), the Logs tab (bottom host, unclosable - the
   structured run-event stream over the raw log tail; see its own

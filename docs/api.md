@@ -123,6 +123,7 @@ rebinding attacker's Host is its own domain, not the machine's name.
 | `/settings`                               | GET, PUT           | config knobs schema / diff-only save (`GET ?key=<dotted path>` = one knob, 404 on a miss; `GET ?scopes=1` = the per-agent scopes with the knob groups empty)                                                                                                  |
 | `/settings/raw`                           | GET, PUT           | the config file as YAML, secrets masked / write a whole document through the same validator + writer + hot-apply                                                                                                                                            |
 | `/settings/reset`                         | POST               | restore the host's defaults for every knob that has one (the config.yaml-only doors are kept)                                                                                                                                                               |
+| `/config/resolved`                        | GET                | the resolved-state surface, read-only: the post-normalize config truth - `serving` (the pick's row name, "" when none) + `serving_row` (null when the pick names no row), `provider_rows` (name/type/host, keys reduced to `****`/empty), `seats` (the model slots as resolved), and `effective_hash` (sha256 of the normalized config re-serialized) beside `raw_hash` (sha256 of config.yaml as written) - equal hashes mean the file IS what the machine serves, a difference is drift; no-store, no write half, 501 without the host's resolved face |
 | `/instances`                              | GET, PUT           | the connection switcher's saved-instance list (`config.yaml desktop.instances`): `{"instances":[{name,url}]}`, PUT replaces it whole and answers the normalized list; 400 on a bad row, 501 without the host's list face                                                                                                       |
 | `/instances/probe`                        | GET                | the add-time check: `?url=<address>` answers one JSON envelope - `{ok:true,url,state:"omega",facts}` or `{ok:false,url,failure,reason}` with `failure` in `syntax\|unreachable\|not-omega\|guard`; never writes, never caches                                                                                                    |
 | `/instances/status`                       | GET                | the list's dot batch: `?urls=<a>&urls=<b>` answers `{"rows":[{url,state,failure?,reason?,facts?}]}` with `state` in `healthy\|warning\|error` (the pane softens an unanswered hatched row to `unverified`), one row per unique address in ask order, four probes in flight, no-store, never writes                                                                                                  |
@@ -131,7 +132,8 @@ rebinding attacker's Host is its own domain, not the machine's name.
 
 Optional seams degrade with a status code, never a panic: no store ->
 `/sessions*` and `/sessions/search` answer 501; no settings seam ->
-`/settings` answers 501. Module REST (`/tasks*`, `/boards`) is
+`/settings` answers 501 (with no resolved face beside it,
+`/config/resolved` does too). Module REST (`/tasks*`, `/boards`) is
 capsule-registered (v0.12 phase F): the shell serves it from the live
 registry (`module_routes.go`) - a registered-pattern miss answers 404,
 and with the module absent its paths fall to the SPA catch-all (the
@@ -565,6 +567,52 @@ schema, one validator and one writer:
 
 A host with no settings seam answers **501** on all three, like
 `/settings`.
+
+### GET /config/resolved (the resolved-state surface)
+
+The read-only mirror of the config the serve actually runs: what a human
+otherwise learns only by reading `config.yaml`, `LoadConfig` and the
+provider capsule side by side. One GET, no write half, `Cache-Control:
+no-store`; the webui's state tab renders it and re-reads on focus.
+
+```json
+{
+  "config_path": "/home/omega/config/config.yaml",
+  "serving": "work",
+  "serving_row": {"name": "work", "type": "openai", "host": "http://work:1234", "api_key_mask": "****", "serving": true},
+  "provider_rows": [
+    {"name": "work", "type": "openai", "host": "http://work:1234", "api_key_mask": "****", "serving": true},
+    {"name": "local", "type": "ollama", "host": "http://localhost:11434", "api_key_mask": "", "serving": false}
+  ],
+  "seats": [
+    {"seat": "main", "key": "provider.model_name", "model": "gpt-5"},
+    {"seat": "vision", "key": "provider.vision_model", "model": ""}
+  ],
+  "effective_hash": "<sha256 hex>",
+  "raw_hash": "<sha256 hex>"
+}
+```
+
+- `serving` is `provider.serving` verbatim (a row NAME); `serving_row` is
+  the row it names, `null` when the pick names no row (removed or renamed
+  away, or an empty stack) - the state in which the next run fails loudly.
+- `provider_rows` is the whole stack in config order. `api_key_mask` is
+  the mask token (`****`) when a credential is set and `""` when none;
+  the key itself never rides this wire.
+- `seats` lists the model slots as the config resolves them (`main`,
+  `vision`, `title`, `compaction`, `summarizer`, `skills`, `approvals`).
+  `model` is the configured word: `""` means the seat inherits (the
+  surface renders each seat's own meaning), `"default"` means it follows
+  the model the run serves - neither is a missing value.
+- `effective_hash` is sha256 over the normalized config re-serialized
+  through the same encoder a settings save writes; `raw_hash` is sha256
+  over `config.yaml` as it sits on disk. Equal hashes mean the file IS
+  what the machine serves; a difference is normalization, an `OMEGA_*`
+  env override, or a hand edit - the drift a code read cannot see.
+
+A host whose settings implementation carries no resolved face answers
+**501** (`resolved config not configured`) - the same optional-seam floor
+as `/instances` and `/settings`.
 
 ### GET/PUT /mcp/yaml (the servers document)
 

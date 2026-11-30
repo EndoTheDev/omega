@@ -23,6 +23,7 @@ var censusPin = map[string]string{
 	"server_images.go":      "chat - image serving + /attach-image (chat renders images)",
 	"server_instances.go":   "settings - the connection switcher's list (GET/PUT /instances): saved instances live in config.yaml, the route is the browser-safe door",
 	"server_settings.go":    "settings - the third shell-ring face (GET/PUT /settings)",
+	"resolved.go":           "settings - the resolved-state surface (GET /config/resolved): the effective config truth, read-only (the post-normalize pick, the masked stack, the seats, the two hashes)",
 	"server_transcript.go":  "chat - the transcript serving (live + store-backed restore)",
 	"sockets.go":            "chat - the push channel's fan-out (the /ws hub, the typed topic set and the broadcast hooks at the run/wake/canvas seams; card t_7624bab1) - the chat floor's live transport, retired polling",
 	"server_variants.go":    "chat - message variants on the live run (regenerate/branch selection)",

@@ -181,8 +181,9 @@ describe("the dockable registry", () => {
           d.id === "browser" ||
           d.id === "settings" ||
           d.id === "mcpdoc" ||
-          d.id === "crondoc",
-        `${d.id}: closable == chat|viewer|browser|settings|mcpdoc|crondoc`,
+          d.id === "crondoc" ||
+          d.id === "state",
+        `${d.id}: closable == chat|viewer|browser|settings|mcpdoc|crondoc|state`,
       );
     }
   });
@@ -197,6 +198,7 @@ describe("the dockable registry", () => {
       "crondoc",
       "mcpdoc",
       "settings",
+      "state",
       "viewer",
     ]);
   });
@@ -231,7 +233,7 @@ describe("the dockable registry", () => {
     );
     assert.deepEqual(
       DOCKABLES.filter((d) => d.area === "main").map((d) => d.id),
-      ["chat", "viewer", "settings", "mcpdoc", "crondoc", "browser"],
+      ["chat", "viewer", "settings", "mcpdoc", "crondoc", "browser", "state"],
     );
     assert.deepEqual(
       DOCKABLES.filter((d) => d.area === "bottom").map((d) => d.id),
@@ -292,6 +294,7 @@ describe("the dockable registry", () => {
       "mcpdoc",
       "crondoc",
       "browser",
+      "state",
     ]);
     assert.ok(MAIN_DOCKABLES.includes("browser"), "browser IS a main-area tab");
     assert.ok(!MENU_DOCKABLES.includes("settings"), "no settings menu entry");
@@ -390,6 +393,7 @@ describe("the dockable registry", () => {
       "mcpdoc",
       "crondoc",
       "browser",
+      "state",
     ]);
     assert.equal(COMPONENT_TITLES.sidebar, "Sessions");
     assert.equal(COMPONENT_TITLES.insights, "Insights");
