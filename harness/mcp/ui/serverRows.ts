@@ -19,11 +19,6 @@ export interface McpStatusWire {
   servers?: McpServerWire[];
 }
 
-// the empty state's voice: what the config is, where to fix it, never a blank pane.
-export const MCP_EMPTY_TEXT = "no MCP servers configured";
-export const MCP_EMPTY_HINT =
-  "add a servers: array to mcp.yaml (or set MCP_SERVERS)";
-
 // the row detail's edit note: Edit saves the WHOLE entry through POST /mcp/save, so the
 // detail says what a masked value means instead of letting a silent overwrite happen.
 export const MCP_DETAIL_NOTE =

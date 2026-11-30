@@ -17,14 +17,13 @@ import {
 } from "../app/composables/dockables.ts";
 import { ICONS } from "../app/composables/icons.ts";
 import {
-  MCP_EMPTY_HINT,
-  MCP_EMPTY_TEXT,
   serverEnabled,
   serverRows,
   statusDot,
   statusLabel,
   type McpServerWire,
 } from "../../harness/mcp/ui/serverRows.ts";
+import { MCP_EMPTY_HINT, MCP_EMPTY_TEXT } from "../../harness/mcp/ui/emptyState.ts";
 import { reloadMcpServers } from "../../harness/mcp/ui/reload.ts";
 import { setMcpServerEnabled } from "../../harness/mcp/ui/toggle.ts";
 import {
@@ -86,7 +85,9 @@ test("statusLabel: the recorded failure wins, then the connection truth", () => 
 test("the empty state is named in the helpers' voice (never composed ad hoc in the SFC)", () => {
   assert.equal(MCP_EMPTY_TEXT, "no MCP servers configured");
   assert.ok(MCP_EMPTY_HINT.includes("mcp.yaml"), "the hint names the config file");
-  assert.ok(MCP_EMPTY_HINT.includes("MCP_SERVERS"), "the hint names the env var");
+  assert.ok(MCP_EMPTY_HINT.includes("add one"), "the hint names the editor's add affordance");
+  assert.ok(MCP_EMPTY_HINT.includes("+ tool"), "the hint points at the band's +");
+  assert.ok(MCP_EMPTY_HINT.includes("connect external tools"), "the hint says what activating does");
 });
 
 // the panel source wiring (the composition-test convention) -------
