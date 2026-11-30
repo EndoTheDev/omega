@@ -176,6 +176,16 @@ new_repo() {
   printf '.worktrees/\n' >"$REPO/.gitignore"
   echo "shared unchanged" >"$REPO/shared.txt"
   echo "base" >"$REPO/base.txt"
+  # The row-menu ratchet stub: the battery runs the tree pin before any push,
+  # and a fixture carries no menu builders for the real pin to judge. The stub
+  # witnesses the call and honours MENU_PIN_RC like the pin's own exit status.
+  mkdir -p "$REPO/scripts"
+  cat >"$REPO/scripts/menu-pin.sh" <<'MP'
+#!/usr/bin/env bash
+printf 'menu-pin %s\n' "$*" >>"${MENU_PIN_WITNESS:-/dev/null}"
+exit "${MENU_PIN_RC:-0}"
+MP
+  chmod +x "$REPO/scripts/menu-pin.sh"
   git -C "$REPO" add -A
   git -C "$REPO" commit -qm "base"
   git -C "$REPO" branch -M dev
@@ -992,6 +1002,37 @@ if [ "$rc" != 6 ]; then badf "S12c: a race red must exit 6, got $rc: $(cat "$HAR
 [ "$(git -C "$REPO" rev-parse dev)" = "$pre" ] || badf "S12c: dev must be un-landed"
 [ "$(status_of t_racerace)" = "ready" ] || badf "S12c: card back to ready, got $(status_of t_racerace)"
 grep -q "race leg skipped" "$HARNESS/run.out" && badf "S12c: a cgo host must never print the skip receipt"
+
+echo "== S12d: the battery runs the tree row-menu pin; its red refuses the landing"
+ok
+
+mk_harness
+new_board
+new_repo
+fixture_go_module
+go_stub
+go_card t_menupin 830
+export TRAIN_CGO_PROBE_CMD="exit 0"
+export MENU_PIN_WITNESS="$HARNESS/menu-pin.witness"
+run_go_gate 0
+unset TRAIN_CGO_PROBE_CMD MENU_PIN_WITNESS
+if [ "$rc" != 0 ]; then badf "S12d: a green tree pin must still land (rc 0), got $rc: $(cat "$HARNESS/run.out")"; fi
+grep -q '^menu-pin' "$HARNESS/menu-pin.witness" 2>/dev/null ||
+  badf "S12d: the battery never ran the tree row-menu pin"
+
+mk_harness
+new_board
+new_repo
+fixture_go_module
+go_stub
+go_card t_menured 840
+pre="$(git -C "$REPO" rev-parse dev)"
+export MENU_PIN_RC=1
+run_go_gate 0
+unset MENU_PIN_RC
+if [ "$rc" != 6 ]; then badf "S12d: a stale-pin red must un-land the batch (exit 6), got $rc: $(cat "$HARNESS/run.out")"; fi
+[ "$(git -C "$REPO" rev-parse dev)" = "$pre" ] || badf "S12d: dev must be un-landed on a stale pin"
+[ "$(status_of t_menured)" = "ready" ] || badf "S12d: the card must go back to ready, got $(status_of t_menured)"
 
 echo "== S13a: branch_name NULL + a live wt/<id> branch LANDS (scratch-spawned card)"
 ok
