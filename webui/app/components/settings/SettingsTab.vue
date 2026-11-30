@@ -193,7 +193,7 @@
       :class="{ 'settings-readonly': scopeReadOnly }"
       @scroll.passive="onBodyScroll">
       <p
-      v-if="!loadError && totalCount === 0 && !modulesShown && !mcpShown && !cronShown"
+      v-if="!loadError && totalCount === 0 && !modulesShown"
       class="settings-empty">
         {{ emptyText }}
       </p>
@@ -359,43 +359,6 @@
     </section>
     </template>
     <!--
-      the MCP section is the servers document, not knobs: the tab lists what mcp.yaml
-      holds and edits the whole file through the shared YAML editor. Its nav entry is
-      appended like MODULES, so the jump/anchor/spy machinery treats it the same, and a
-      live query or "modified only" HIDES it.
-    -->
-    <section
-      v-if="mcpShown"
-      class="settings-category settings-mcp-category"
-      data-category="mcp"
-      data-section="mcp">
-      <h2 class="settings-section-title">
-        mcp
-        <span class="settings-knob-count">{{ mcpCount }}</span>
-      </h2>
-      <McpServersSection :narrow="narrow" @count="mcpCount = $event" />
-    </section>
-    <!--
-      the CRON section edits crons.yaml, not knobs: the tab lists the jobs the scheduler
-      holds and edits the whole document through the shared YAML editor, each row
-      carrying its own instant trigger. Its nav entry is appended like MODULES, so the
-      jump/anchor/spy machinery treats it the same, and a live query or "modified only"
-      HIDES it.
-    -->
-    <section
-      v-if="cronShown"
-      class="settings-category settings-cron-category"
-      data-category="cron"
-      data-section="cron">
-      <h2 class="settings-section-title">
-        cron
-        <span class="settings-knob-count">{{ cronCount }}</span>
-      </h2>
-      <CronSettingsSection
-        :narrow="narrow"
-        @count="cronCount = $event" />
-    </section>
-    <!--
       the MODULES section is the pane's TAIL, and its nav entry (settingsNav's
       modulesNavCategory) is a jump link like any other: it carries .settings-category +
       data-section, so the jump/anchor/spy machinery treats it the same. No module row
@@ -535,19 +498,15 @@
   import {
     NAV_STORAGE_KEY,
     MODULES_CATEGORY,
-    CRON_CATEGORY,
     anchorSelection,
     buildNav,
     categoryCount,
     clampEndFollow,
     clampedRange,
-    cronNavCategory,
     documentFor,
     expandedCategoryIds,
     groupBySurface,
-    MCP_CATEGORY,
     matchingCategoryIds,
-    mcpNavCategory,
     modulesNavCategory,
     paneScrollIsUser,
     paneScrollOwns,
@@ -574,8 +533,6 @@
     type SurfaceGroup,
   } from "./settingsNav";
   import ModulesSection from "./ModulesSection.vue";
-  import McpServersSection from "../../../../harness/mcp/ui/ServersSettings.vue";
-  import CronSettingsSection from "../../../../harness/cron/ui/CronSettings.vue";
   import UpdatesSection from "./UpdatesSection.vue";
   import { useSettingsJump } from "~/composables/settingsJump";
   import { useNarrow } from "~/composables/narrow";
@@ -1032,19 +989,15 @@
     ownerMap.value.get(knob.key) ?? { key: "", label: "", knobs: [] };
 
   // The nav builds itself from the per-knob subgroup DATA; empty categories never enter.
-  // The CRON and MODULES entries are APPENDED - document sections, pinned at the tail -
-  // and their counts are the live row totals the sections report. The sections are
-  // GROUPED by surface class, and those groups decide the order as well as the headers:
-  // `nav` is the flattened group list, so jump links, document and spy all walk ONE order.
+  // The MODULES entry is APPENDED - a document section pinned at the tail - and its count
+  // is the live row total the section reports. The sections are GROUPED by surface class,
+  // and those groups decide the order as well as the headers: `nav` is the flattened group
+  // list, so jump links, document and spy all walk ONE order.
   const moduleCount = ref(0);
-  const mcpCount = ref(0);
-  const cronCount = ref(0);
   const navGroups = computed<SurfaceGroup<NavCategory>[]>(() =>
     groupBySurface(
       [
         ...buildNav(withSubgroups(allGroups.value)),
-        mcpNavCategory(mcpCount.value),
-        cronNavCategory(cronCount.value),
         modulesNavCategory(moduleCount.value),
       ],
       (cat) => cat.surface,
@@ -1319,8 +1272,6 @@
       return false;
     }
     // a non-knob section the filter hid has no node to land on
-    if (id === MCP_CATEGORY && !mcpShown.value) return false;
-    if (id === CRON_CATEGORY && !cronShown.value) return false;
     if (id === MODULES_CATEGORY && !modulesShown.value) return false;
     const root = bodyEl.value;
     if (!root || !root.querySelector(`.settings-category[data-section="${id}"]`)) {
@@ -1722,22 +1673,6 @@
       (filterSection.value === null || filterSection.value === MODULES_CATEGORY),
   );
 
-  // the MCP section edits a whole config file - also not a knob, and hidden the same way.
-  const mcpShown = computed(
-    () =>
-      !searching.value &&
-      !modifiedOnly.value &&
-      (filterSection.value === null || filterSection.value === MCP_CATEGORY),
-  );
-
-  // the CRON section edits a whole config file - also not a knob, and hidden the same way.
-  const cronShown = computed(
-    () =>
-      !searching.value &&
-      !modifiedOnly.value &&
-      (filterSection.value === null || filterSection.value === CRON_CATEGORY),
-  );
-
   // predicate: the SAME modified test the rows carry, asked through the knob's own
   // domain (the dot and the switch can never disagree about which knobs are modified).
   const knobModified = (knob: SettingKnob): boolean =>
@@ -1768,8 +1703,6 @@
 
   const spyOrder = computed<string[]>(() => [
     ...spyTargetIds(docSections.value),
-    ...(mcpShown.value ? [MCP_CATEGORY] : []),
-    ...(cronShown.value ? [CRON_CATEGORY] : []),
     ...(modulesShown.value ? [MODULES_CATEGORY] : []),
   ]);
   let spyObserver: IntersectionObserver | null = null;
