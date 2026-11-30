@@ -121,6 +121,94 @@ func TestSaveJobReplacesEntryInPlaceKeepsSiblingStyle(t *testing.T) {
 	}
 }
 
+// The create dialog may not land on a name the main home already owns: the upsert's
+// replace is the edit row's act, so the create intent is a loud refusal with no write.
+func TestCreateJobRefusesExistingMainHomeName(t *testing.T) {
+	r, path := newSaveTestRunner(t, saveTestCrons)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.CreateJob(Job{
+		Name:     "daily-journal",
+		Schedule: "0 9 * * *",
+		Prompt:   "overwrite",
+		Enabled:  boolPtr(),
+	})
+	if err == nil {
+		t.Fatal("a create over an existing main-home name was accepted")
+	}
+	for _, want := range []string{`"daily-journal"`, "already exists", "edit the row instead"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want it to name %q", err, want)
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Errorf("a refused create moved the file:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	// the intent is what discriminates: the edit row's own face still replaces in place.
+	if _, err := r.SaveJob(Job{
+		Name:     "daily-journal",
+		Schedule: "0 9 * * *",
+		Prompt:   "edited",
+		Enabled:  boolPtr(),
+	}); err != nil {
+		t.Fatalf("the edit face was refused on an existing name: %v", err)
+	}
+	edited, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(edited), "0 9 * * *") || strings.Contains(string(edited), "name: added") {
+		t.Errorf("the edit face did not replace in place:\n%s", edited)
+	}
+	if got := len(r.jobsSnapshot()); got != 2 {
+		t.Errorf("job count after the edit replace = %d, want 2:\n%s", got, edited)
+	}
+}
+
+// expect_new is the wire form of the create intent; absent keeps the edit row's upsert.
+func TestHandleSaveJobCreateIntent(t *testing.T) {
+	r, path := newSaveTestRunner(t, saveTestCrons)
+	p := &Plugin{runner: r}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	p.handleSaveJob(rec, httptest.NewRequest("POST", "/cron/save",
+		strings.NewReader(`{"name":"pulse","kind":"interval","minutes":9,"prompt":"p","enabled":true,"expect_new":true}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("create over an existing name status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "already exists") {
+		t.Errorf("refusal body does not say the job exists:\n%s", rec.Body.String())
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Errorf("a refused create moved the file:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	rec2 := httptest.NewRecorder()
+	p.handleSaveJob(rec2, httptest.NewRequest("POST", "/cron/save",
+		strings.NewReader(`{"name":"pulse","kind":"interval","minutes":9,"prompt":"p","enabled":true}`)))
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("edit-intent save over an existing name status = %d, want 200: %s", rec2.Code, rec2.Body.String())
+	}
+	rec3 := httptest.NewRecorder()
+	p.handleSaveJob(rec3, httptest.NewRequest("POST", "/cron/save",
+		strings.NewReader(`{"name":"fresh","kind":"interval","minutes":9,"prompt":"p","enabled":true,"expect_new":true}`)))
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("create over a free name status = %d, want 200: %s", rec3.Code, rec3.Body.String())
+	}
+}
+
 func TestSaveJobRefusesAgentHomeName(t *testing.T) {
 	r, _ := newSaveTestRunner(t, saveTestCrons)
 	r.mu.Lock()
