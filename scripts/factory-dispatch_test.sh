@@ -1966,7 +1966,7 @@ rm -rf "$CAPBASE"
 # silently produce two different onboarding comments for the same law.
 SPAWN_BASE=$(mktemp -d); SPAWN_BASE_N=$(mixpath "$SPAWN_BASE")
 SPAWN_BASE_U=$(cygpath -u "$SPAWN_BASE" 2>/dev/null || printf '%s' "$SPAWN_BASE")
-ONBOARD_LIT='Load skill worker-onboarding at run start - you are one of up to 2 concurrent workers. When your card is done, request review with --reviewer vera (rule 7).'
+ONBOARD_LIT='Load skill worker-onboarding at run start - you are one of up to 2 concurrent workers. A file named in the FILES: line of another card is not yours to edit: post "SAME-FILE: <path> overlaps card <other_id> - stopped, needs serial order" and finish the rest. When your card is done, request review with --reviewer vera (rule 7).'
 T28CARD="INSERT INTO tasks VALUES('t_law','ready','onboard me','FILES: scripts/factory-dispatch.sh',NULL,NULL,5,'2026-11-18T12:00',NULL,NULL);"
 out=$(SPAWNRUN onboard-fresh "$T28CARD" --max 1)
 grep -qF 'Spawned: 1 (t_law)' <<<"$out" \

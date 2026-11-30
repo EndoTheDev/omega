@@ -1707,7 +1707,7 @@ if { [ "$TIP_HOLD" = 0 ] || [ "$TIP_DOOR" = 1 ]; } && [ "${#RUNNING[@]}" -lt "$T
   #
   # Review-seat cards get it too: the text is the standing law for a card in
   # this factory, and the tick has never drawn a lane distinction.
-  ONBOARD_TEXT='Load skill worker-onboarding at run start - you are one of up to 2 concurrent workers. When your card is done, request review with --reviewer vera (rule 7).'
+  ONBOARD_TEXT='Load skill worker-onboarding at run start - you are one of up to 2 concurrent workers. A file named in the FILES: line of another card is not yours to edit: post "SAME-FILE: <path> overlaps card <other_id> - stopped, needs serial order" and finish the rest. When your card is done, request review with --reviewer vera (rule 7).'
   ONBOARDED=0; ONBOARD_IDS=""
   for oid in $NEWRUN; do
     [ -n "$oid" ] || continue
