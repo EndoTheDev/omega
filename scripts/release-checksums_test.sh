@@ -194,5 +194,22 @@ chk "C10: checksums.txt lists itself" no_entry "$fx" checksums.txt
 leftover=$(find "$fx" -maxdepth 1 -name '.checksums.*' | wc -l | tr -d '[:space:]')
 chk "C10: the temp file survived the run ($leftover found)" test "$leftover" -eq 0
 
+# --- C11: a RELATIVE dist path verifies (the release job invokes `dist`) -----
+# The CI step calls `release-checksums.sh dist` from the workspace root: after
+# the gate cd's into dist, a workspace-relative temp path no longer resolves
+# and sha256sum -c dies on the checksum file itself. The absolute-path fixtures
+# above cannot see this - only the relative shape bites (run 46517027252,
+# 2026-12-01: five earlier attempts died on the darwin acquisition before this
+# step ever executed).
+relparent="$(mktemp -d "${TMPDIR:-/tmp}/relcs-rel.XXXXXX")"
+mkdir -p "$relparent/dist"
+printf 'rel\n' >"$relparent/dist/omega-v0.19.3-linux_arm64.tar.gz"
+relRC=0
+( cd "$relparent" && bash "$SUT" dist >/dev/null 2>&1 ) || relRC=$?
+chk "C11: a relative dist invocation exited $relRC (the CI shape)" test "$relRC" -eq 0
+chk "C11: checksums.txt not written on the relative shape" test -e "$relparent/dist/checksums.txt"
+chk "C11: checksums.txt does not verify on the relative shape" verifies "$relparent/dist"
+rm -rf "$relparent"
+
 echo "release-checksums_test.sh: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

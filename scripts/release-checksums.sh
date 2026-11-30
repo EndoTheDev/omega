@@ -69,7 +69,10 @@ fi
 
 # The gate: the file must verify against the tree it describes, so an entry
 # with no matching file (an alias, a nested path, a stale name) fails here.
-if ! (cd "$dist" && sha256sum -c --quiet --strict "$tmp"); then
+# The checksum file is read by its basename inside the cd: the release job
+# invokes this script with a RELATIVE dist path, and a workspace-relative
+# temp path does not resolve after the cd (run 46517027252).
+if ! (cd "$dist" && sha256sum -c --quiet --strict "$(basename "$tmp")"); then
 	echo "release-checksums.sh: the checksums it wrote do not verify in $dist" >&2
 	exit 1
 fi
