@@ -180,6 +180,16 @@ surface) is its sibling: `docs/migrating-a-module.md`.
      double - `_test.go` is fixture vocabulary, never host vocabulary.
      Fixtures 16-19 in `scripts/nm-purity_test.sh` pin the strands, the
      over-kill teeth and the struct boundary.
+   - A switch's case ARM dies with its guard. A `case` head that reads
+     the module's config routes the module's rows, so every statement
+     under it is wiring - killing the head alone left a statement with
+     no module word of its own (`inst.Name = LegacyProviderInstance`)
+     as a bare line inside the switch, and the scrubbed tree refused
+     to parse. The switch follows the arms when no arm keeps a body,
+     and an ALWAYS-EMPTY arm (`case c >= 'a':` falling through to
+     `default:`) is not an orphan: adjacency to another label is not a
+     wire. Fixture 21 in `scripts/nm-purity_test.sh` pins the arm, the
+     follow-on switch and the teeth.
 
 8. **Run the gates in the worktree**: `go build ./...`, `go vet ./...`,
    `go test ./...`. The journey suite proves the board behavior green
