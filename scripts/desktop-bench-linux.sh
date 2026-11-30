@@ -17,7 +17,7 @@ set -euo pipefail
 # Receipts: $BENCH_OUT/<run-id>/ (default D:/dev/bench; set BENCH_OUT on a linux host),
 # with window.png and RESULT.txt. Exit 0 only when every assertion passes.
 
-asset="${1:?usage: desktop-bench-linux.sh <omega-<version>-linux_<arch>-desktop.tar.gz> [arch]}"
+asset="${1:?usage: desktop-bench-linux.sh <omega-<version>-desktop-linux-<arch>.tar.gz> [arch]}"
 arch="${2:-arm64}"
 asset="$(cd "$(dirname "$asset")" && pwd)/$(basename "$asset")"
 [ -f "$asset" ] || { echo "desktop-bench: no such asset: $asset" >&2; exit 2; }

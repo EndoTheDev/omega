@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# desktop-package-linux.sh <version> <arch> <binary> [out-dir]
+# desktop-package-linux.sh [--print-name] <version> <arch> <binary> [out-dir]
 #
-# Packages the linux desktop asset: dist/omega-<version>-linux_<arch>-desktop.tar.gz
+# Packages the linux desktop asset: dist/omega-<version>-desktop-linux-<arch>.tar.gz
+#
+# --print-name prints the `packaged <path>` line a real run ends on and exits before it
+# reads the binary: the asset name has ONE spelling, and scripts/desktop-package_test.sh
+# compares that line with the paths release.yml consumes.
 #
 # Shape: the window-capable binary plus install.sh / uninstall.sh, the .desktop entry and
 # the omega mark, and the example configs. install.sh copies the tree into
@@ -15,10 +19,20 @@ set -euo pipefail
 # an asset named desktop whose binary cannot open a window is the failure this gate
 # exists to catch.
 
-version="${1:?usage: desktop-package-linux.sh <version> <arch> <binary> [out-dir]}"
-arch="${2:?usage: desktop-package-linux.sh <version> <arch> <binary> [out-dir]}"
-binary="${3:?usage: desktop-package-linux.sh <version> <arch> <binary> [out-dir]}"
+print_name=0
+if [ "${1:-}" = "--print-name" ]; then
+	print_name=1
+	shift
+fi
+
+version="${1:?usage: desktop-package-linux.sh [--print-name] <version> <arch> <binary> [out-dir]}"
+arch="${2:?usage: desktop-package-linux.sh [--print-name] <version> <arch> <binary> [out-dir]}"
+binary="${3:-}"
 outdir="${4:-dist}"
+if [ "$print_name" = 0 ] && [ -z "$binary" ]; then
+	echo "desktop-package-linux: no binary named" >&2
+	exit 2
+fi
 examples="cmd/omega/examples"
 icon="cmd/omega/assets/omega.png"
 
@@ -31,6 +45,16 @@ machine_of() {
 }
 
 want_machine="$(machine_of "$arch")"
+
+name="omega-$version-desktop-linux-$arch"
+stage="$outdir/$name"
+tarball="$outdir/$name.tar.gz"
+
+if [ "$print_name" = 1 ]; then
+	echo "packaged $tarball"
+	exit 0
+fi
+
 if ! readelf -h "$binary" 2>/dev/null | grep -q "Machine:.*$want_machine"; then
 	echo "desktop-package-linux: refusing $binary (not an ELF for $arch / $want_machine)" >&2
 	exit 1
@@ -39,10 +63,6 @@ if ! readelf -d "$binary" 2>/dev/null | grep -q 'webkit2gtk'; then
 	echo "desktop-package-linux: refusing $binary (no WebKitGTK link: this is not a desktop build)" >&2
 	exit 1
 fi
-
-name="omega-$version-linux_$arch-desktop"
-stage="$outdir/$name"
-tarball="$outdir/$name.tar.gz"
 
 rm -rf "$stage"
 mkdir -p "$stage"

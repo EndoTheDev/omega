@@ -163,11 +163,13 @@ jobs:
         run: go test -tags "desktop,gtk3" ./cmd/omega
 
       - name: Build desktop
+        id: package
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
           ARCH: ${{ matrix.arch }}
         run: |
+          set -euo pipefail
           mkdir -p dist
           # "desktop" is the shell's own tag (the plain linux build has no window),
           # "gtk3" picks Wails' GTK3 backend: the one with the drag/resize bridge
@@ -175,8 +177,14 @@ jobs:
           CGO_ENABLED=1 go build -tags "desktop,gtk3" \
             -ldflags "-X main.omegaVersion=$VERSION" \
             -o "dist/omega-$ARCH" ./cmd/omega
-          # the packer reads the ELF: right machine, WebKitGTK linked
-          bash scripts/desktop-package-linux.sh "$VERSION" "$ARCH" "dist/omega-$ARCH" dist
+          # the packer reads the ELF (right machine, WebKitGTK linked) and answers the
+          # path it wrote. Every consumer below reads that line, so the asset name has
+          # one spelling and a rename cannot leave a step opening the old path.
+          out="$(bash scripts/desktop-package-linux.sh "$VERSION" "$ARCH" "dist/omega-$ARCH" dist)"
+          printf '%s\n' "$out"
+          asset="${out##*packaged }"
+          test -f "$asset" || { echo "::error::the packer printed $asset and wrote no file"; exit 1; }
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
 
       - name: Copy-boot the packaged asset
         # the gate: install the extracted tree for real, boot the INSTALLED binary
@@ -184,12 +192,9 @@ jobs:
         # settings + instances surfaces, then open the window on a virtual display
         # and require a real GTK window titled omega.
         shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.VERSION }}
-          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          tarball="dist/omega-$VERSION-desktop-linux-$ARCH.tar.gz"
+          tarball="${{ steps.package.outputs.asset }}"
           extract="$RUNNER_TEMP/omega-desktop-extract"
           mkdir -p "$extract"
           tar xzf "$tarball" -C "$extract"
@@ -259,7 +264,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-linux-${{ matrix.arch }}
-          path: dist/omega-${{ steps.version.outputs.VERSION }}-desktop-linux-${{ matrix.arch }}.tar.gz
+          path: ${{ steps.package.outputs.asset }}
           if-no-files-found: error
 
 
@@ -340,36 +345,42 @@ jobs:
           go build -ldflags "-X main.omegaVersion=$VERSION" -o "dist/omega-$ARCH" ./cmd/omega
 
       - name: Package desktop asset
+        id: package
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
           ARCH: ${{ matrix.arch }}
-        run: bash scripts/desktop-package-darwin.sh -v "$VERSION" -a "$ARCH" -b "dist/omega-$ARCH" -o dist
-
-      - name: Copy-boot the packaged asset
-        # the gate: extract the shipped zip, boot the bundle's own executable headless
-        # against a seeded home, require a healthy /health. The unsigned ruling is a
-        # receipt too: a signed bundle would fail here.
-        if: matrix.arch == 'arm64'
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
           set -euo pipefail
-          ZIP="dist/omega-$VERSION-desktop-darwin-arm64.zip"
+          # the packer answers the zip path it wrote; the gate and the upload below read
+          # that line, so the darwin asset name has one home too
+          out="$(bash scripts/desktop-package-darwin.sh -v "$VERSION" -a "$ARCH" -b "dist/omega-$ARCH" -o dist)"
+          printf '%s\n' "$out"
+          zip="${out##*packaged }"
+          test -f "$zip" || { echo "::error::the packer printed $zip and wrote no file"; exit 1; }
+          echo "asset=$zip" >> "$GITHUB_OUTPUT"
+
+      - name: Copy-boot the packaged asset
+        # the gate: extract the shipped zip, require the bundle's executable and no
+        # signing identity (the ad-hoc signature arm64 needs to execute at all is
+        # legal), then boot it headless against a seeded home and require a healthy
+        # /health.
+        if: matrix.arch == 'arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="${{ steps.package.outputs.asset }}"
           test -f "$ZIP" || { echo "::error::$ZIP was not packaged"; exit 1; }
           EXTRACT="$RUNNER_TEMP/omega-desktop-extract"
           rm -rf "$EXTRACT"
           mkdir -p "$EXTRACT"
           ditto -x -k "$ZIP" "$EXTRACT"
-          APP="$EXTRACT/omega-$VERSION-desktop-darwin-arm64/omega.app"
+          base="${ZIP##*/}"
+          APP="$EXTRACT/${base%.zip}/omega.app"
           BIN="$APP/Contents/MacOS/omega"
           test -d "$APP" || { echo "::error::the asset carries no omega.app"; exit 1; }
           test -x "$BIN" || { echo "::error::the bundle's executable is missing or not executable"; exit 1; }
-          if codesign -dvv "$APP" >/dev/null 2>&1; then
-            echo "::error::$APP carries a code signature; the asset ships unsigned by ruling"
-            exit 1
-          fi
+          bash scripts/desktop-signature-gate.sh "$APP"
 
           HOME_DIR="$RUNNER_TEMP/omega-home"
           rm -rf "$HOME_DIR"
@@ -383,7 +394,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-darwin-${{ matrix.arch }}
-          path: dist/omega-${{ steps.version.outputs.VERSION }}-desktop-darwin-${{ matrix.arch }}.zip
+          path: ${{ steps.package.outputs.asset }}
           if-no-files-found: error
 
 
@@ -555,7 +566,7 @@ jobs:
           3. Run `omega setup` on first install, then `omega` to start the CLI loop
 
           The Linux desktop archive is its own install: extract it and run
-          `./omega-${{ steps.version.outputs.VERSION }}-linux_<arch>-desktop/install.sh`
+          `./omega-${{ steps.version.outputs.VERSION }}-desktop-linux-<arch>/install.sh`
           (copies to `~/.local/share/omega`, links `~/.local/bin/omega`, adds the app-menu
           entry), then launch omega from the menu. It needs a graphical session and the
           distro's `libgtk-3` + `libwebkit2gtk-4.1` packages - both default on desktop
@@ -613,11 +624,12 @@ jobs:
         with:
           generate_release_notes: true
           prerelease: ${{ steps.version.outputs.PRERELEASE == 'true' }}
+          # a family glob that matches nothing is a rename that left the publish list
+          # behind: red the job instead of shipping a release without that asset
+          fail_on_unmatched_files: true
           files: |
-            dist/omega-${{ steps.version.outputs.VERSION }}-desktop-linux-arm64.tar.gz
-            dist/omega-${{ steps.version.outputs.VERSION }}-desktop-linux-amd64.tar.gz
-            dist/omega-${{ steps.version.outputs.VERSION }}-desktop-darwin-arm64.zip
-            dist/omega-${{ steps.version.outputs.VERSION }}-desktop-darwin-amd64.zip
+            dist/omega-${{ steps.version.outputs.VERSION }}-desktop-linux-*.tar.gz
+            dist/omega-${{ steps.version.outputs.VERSION }}-desktop-darwin-*.zip
             dist/omega-${{ steps.version.outputs.VERSION }}-windows-desktop.zip
             dist/omega-${{ steps.version.outputs.VERSION }}-windows_amd64.zip
             dist/omega-${{ steps.version.outputs.VERSION }}-linux_amd64.tar.gz

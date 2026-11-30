@@ -131,7 +131,7 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
   `uninstall.ps1`, which removes all three. Every tag is copy-booted before
   publish: the installed exe serves a copy of a seeded home through
   `--headless-health` or the release is not shipped ([pipeline.md](pipeline.md)).
-- Linux asset: `omega-vX.Y.Z-linux_<arch>-desktop.tar.gz` (arm64 first, then amd64)
+- Linux asset: `omega-vX.Y.Z-desktop-linux-<arch>.tar.gz` (arm64 first, then amd64)
   carries `omega` plus `install.sh` / `uninstall.sh`, the `.desktop` entry, the mark and
   the example configs. `install.sh` copies the tree into
   `${XDG_DATA_HOME:-~/.local/share}/omega`, links `~/.local/bin/omega` and installs the

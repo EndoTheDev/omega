@@ -13,12 +13,24 @@
 # (right-click > Open).
 #
 # Usage: scripts/desktop-package-darwin.sh -v v0.19.3 -a arm64 -b dist/omega-arm64
+#
+# --print-name prints the `packaged <path>` line a real run ends on and exits before it
+# stages anything; scripts/desktop-package_test.sh compares that line with the paths
+# release.yml consumes.
 set -euo pipefail
 
+self="$(cd "$(dirname "$0")" && pwd)"
+
 usage() {
-	echo "usage: $0 -v VERSION -a ARCH -b BINARY [-o OUTDIR] [-e EXAMPLES]" >&2
+	echo "usage: $0 [--print-name] -v VERSION -a ARCH -b BINARY [-o OUTDIR] [-e EXAMPLES]" >&2
 	exit 2
 }
+
+print_name=0
+if [ "${1:-}" = "--print-name" ]; then
+	print_name=1
+	shift
+fi
 
 version=""
 arch=""
@@ -37,7 +49,7 @@ while getopts "v:a:b:o:e:h" opt; do
 	esac
 done
 
-[ -n "$version" ] && [ -n "$arch" ] && [ -n "$binary" ] || usage
+[ -n "$version" ] && [ -n "$arch" ] || usage
 
 case "$arch" in
 arm64 | amd64) ;;
@@ -46,6 +58,15 @@ arm64 | amd64) ;;
 	exit 1
 	;;
 esac
+
+# the zip's name is desktopbundle's own derivation; ask it for the path rather than
+# spelling the name a second time here
+if [ "$print_name" = 1 ]; then
+	go run ./scripts/desktopbundle -version "$version" -arch "$arch" -out "$out" -print-name
+	exit 0
+fi
+
+[ -n "$binary" ] || usage
 
 if [ ! -f "$binary" ]; then
 	echo "desktop-package-darwin: no binary at $binary" >&2
@@ -67,16 +88,12 @@ zip="${zip##*packaged }"
 # receipt below pointing at a tree the packer no longer writes
 stage="${zip%.zip}"
 
-# On a Mac, the receipt that the bundle is well-formed and that it carries no signature:
-# the ruling is unsigned, so an identity here would be a regression, not a nicety.
+# On a Mac, the receipt that the bundle is well-formed, and that it carries no signing
+# identity: an ad-hoc signature is the one the arm64 Go linker writes and arm64 macOS
+# needs to execute the bundle at all, so it ships; a certificate is the regression.
 if command -v plutil >/dev/null 2>&1; then
 	plutil -lint "$stage/omega.app/Contents/Info.plist" >/dev/null
 fi
-if command -v codesign >/dev/null 2>&1; then
-	if codesign -dvv "$stage/omega.app" >/dev/null 2>&1; then
-		echo "desktop-package-darwin: $stage/omega.app carries a code signature; the asset ships unsigned" >&2
-		exit 1
-	fi
-fi
+bash "$self/desktop-signature-gate.sh" "$stage/omega.app"
 
 echo "packaged $zip"

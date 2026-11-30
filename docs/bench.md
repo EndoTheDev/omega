@@ -58,7 +58,7 @@ dev work); the Pi proves Linux things (this bench, and native arm64 from the sam
 
 ## The desktop asset bench
 
-`scripts/desktop-bench-linux.sh <omega-<version>-linux_<arch>-desktop.tar.gz> [arm64|amd64]`
+`scripts/desktop-bench-linux.sh <omega-<version>-desktop-linux-<arch>.tar.gz> [arm64|amd64]`
 runs the PACKAGED asset - the file a user downloads, not a dev build - inside one
 throwaway container on this host's engine, from the repository root:
 
@@ -83,7 +83,7 @@ throwaway container on this host's engine, from the repository root:
 On the Pi, the same command the deploy uses:
 
     ssh pibtw 'cd /home/endo/dev/omega && BENCH_OUT=/home/endo/dev/bench \
-      bash scripts/desktop-bench-linux.sh dist/omega-v0.19.2-linux_arm64-desktop.tar.gz arm64'
+      bash scripts/desktop-bench-linux.sh dist/omega-v0.19.2-desktop-linux-arm64.tar.gz arm64'
 
 A bare Xvfb session has no StatusNotifier host, so the tray registers its D-Bus object
 and is not drawn - that is the container's limit, not the asset's. The window, the

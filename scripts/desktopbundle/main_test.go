@@ -239,6 +239,35 @@ func TestShortVersion(t *testing.T) {
 	}
 }
 
+// TestPrintNameAnswersThePathPackWrites: -print-name is the packer's dry run, so the name
+// it reports must be the file pack writes - the workflow captures this line and the
+// consistency test holds release.yml to it.
+func TestPrintNameAnswersThePathPackWrites(t *testing.T) {
+	dir := t.TempDir()
+	var stdout, stderr strings.Builder
+	if code := run([]string{"-print-name", "-version", "v0.19.2-nightly.20261129", "-arch", "arm64", "-out", filepath.Join(dir, "dist")}, &stdout, &stderr); code != 0 {
+		t.Fatalf("run -print-name = %d, stderr %q", code, stderr.String())
+	}
+	want := "packaged " + filepath.Join(dir, "dist", "omega-v0.19.2-nightly.20261129-desktop-darwin-arm64.zip") + "\n"
+	if got := stdout.String(); got != want {
+		t.Fatalf("stdout = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dist")); err == nil {
+		t.Fatal("the dry run staged a dist tree")
+	}
+
+	// the same refusals pack makes, before it touches a binary
+	for _, args := range [][]string{
+		{"-print-name", "-version", "latest", "-arch", "arm64"},
+		{"-print-name", "-version", "v0.19.2", "-arch", "riscv64"},
+	} {
+		var out, errOut strings.Builder
+		if code := run(args, &out, &errOut); code == 0 {
+			t.Fatalf("run %v answered %q, want a refusal", args, out.String())
+		}
+	}
+}
+
 // TestPackRefusesAnUnknownArch: the asset names two slices, not three.
 func TestPackRefusesAnUnknownArch(t *testing.T) {
 	_, err := pack(packOptions{version: "v0.19.2", arch: "riscv64"})
