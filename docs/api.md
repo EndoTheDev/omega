@@ -182,8 +182,9 @@ Body: `{"messages": [...], "session_id": "...?", "model": "...?",
   collapses nor receives a summary of turns it never saw.
 - **`provider`**: the named provider
   INSTANCE the run serves through (a `provider.instances` row; the webui
-  provider picker sends it). Empty = the row named `default`, the
-  primary. An unknown name - the
+  provider picker sends it). Empty = the serving row the config picks
+  (`provider.serving`); a stack with no pick runs nothing and answers the
+  loud "no provider configured" error. An unknown name - the
   instance was removed, or never existed - is a loud 400, NEVER a
   silent fallback to the default. A wire name WINS and sticks on the
   session like the model pin: the next send resolves the pinned name
@@ -512,8 +513,10 @@ unknown keys are 400; `server.bind` and the agent scope's
 shape required) and its api key is write-only: the mask (`****`) or an
 empty cell keeps the stored secret, a plain value overwrites it, and a
 row renamed to a new name inherits the one dropped row's key. The
-list itself REPLACES the config's rows on a save, and the row named
-`default` must be in it. Knob
+list itself REPLACES the config's rows on a save - any count, zero
+included; `provider.serving` names the row the agent serves, and a save
+that drops the picked row clears the pick (no serving provider - the next
+run fails loudly, never a fallback). Knob
 help lines note which apply on
 restart vs hot-apply live (the provider rows, the http timeout and
 compaction hot-apply; context

@@ -16,7 +16,7 @@ func slotConfig(slot string) Config {
 	cfg := DefaultConfig()
 	cfg.Provider.ModelName = "main-model"
 	cfg.Provider.setInstance(ProviderInstance{
-		Name: PrimaryProviderInstance, Type: "ollama", APIKey: "default-key",
+		Name: LegacyProviderInstance, Type: "ollama", APIKey: "default-key",
 	})
 	cfg.Provider.setInstance(ProviderInstance{
 		Name: "big", Type: "openai", Host: "http://big.internal", APIKey: "big-key",
@@ -27,7 +27,7 @@ func slotConfig(slot string) Config {
 
 // primaryHost is the primary row's endpoint - the wiring a bare slot rides.
 func primaryHost(c Config) string {
-	inst, _ := c.defaultInstance()
+	inst, _ := c.servingInstance()
 	return inst.Host
 }
 

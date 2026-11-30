@@ -198,6 +198,14 @@ type ProviderInstanceNames interface {
 	InstanceNames() []string
 }
 
+// ProviderServing is the optional upgrade for provider seams that carry an explicit
+// serving row. The shell asks for it before every run: (nil, false) is the honest answer
+// for a stack with no pick (or a pick whose row was removed), and the run then fails
+// loudly - never a silent fallback to another row.
+type ProviderServing interface {
+	Serving() (Provider, bool)
+}
+
 // ApprovalProvider is the smart-approval seam: the implementation may consult a decision
 // model, but the returned contract is the deterministic outcome.
 type ApprovalProvider interface {

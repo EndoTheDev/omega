@@ -112,7 +112,7 @@ func ApplyAgentLayer(cfg *Config, home, name string) error {
 			if !ok {
 				return fmt.Errorf("agent config %s references provider instance %q, which settings does not define (want one of: %s, or %q)", name, inst, providerInstanceNames(cfg), agent.DefaultProviderInstance)
 			}
-			cfg.setDefaultInstance(resolved)
+			cfg.setServingInstance(resolved)
 		}
 	}
 	// INHERIT-AS-DISABLED: a hand-edited flag materializes the same way a written one does

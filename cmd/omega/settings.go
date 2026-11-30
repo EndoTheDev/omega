@@ -182,7 +182,13 @@ func settingGroups(cfg *Config) []core.SettingsGroup {
 					// The default is the same single row rendered through the same function, so the
 					// shapes (and the modified-dot comparison) cannot drift.
 					Default: providerInstancesKnob(&def), Live: true,
-					Help: "every provider is a named instance: the name is the instance id the model pickers and slots speak (instance:model), so two accounts of one type are two rows; the row named \"default\" is the provider the agent serves. Rows carry a name, a type, a host and an api key, all editable here: the host is free text the operator owns (no scheme forced), and the api key is write-only - a saved key shows as a mask, typing a new one replaces it, an empty cell keeps it. Changes apply live"},
+					Help: "every provider is a named instance: the name is the instance id the model pickers and slots speak (instance:model), so two accounts of one type are two rows. Rows carry a name, a type, a host and an api key, all editable here: the host is free text the operator owns (no scheme forced), and the api key is write-only - a saved key shows as a mask, typing a new one replaces it, an empty cell keeps it. Every row is free: any name, any count, rename or remove any row at any time - the last one included. Changes apply live"},
+				{Key: "provider.serving", Label: "serving provider", Type: "select",
+					Value:   cfg.Provider.Serving,
+					Default: def.Provider.Serving,
+					Options: providerServingOptions(cfg),
+					Live:    true,
+					Help:    "the provider the agent serves: one row of the stack, picked by name. the pick is a free reference - rename or remove any row and the pick follows nothing; a pick whose row is gone (or an empty stack) leaves no serving provider and the next run fails loudly, never a silent fallback. applies live"},
 				{Key: "provider.model_name", Label: "model name", Type: "model",
 					Value: cfg.Provider.ModelName,
 					Help:  "default model the agent serves; the webui model picker overrides per chat; applies on restart"},
@@ -469,8 +475,8 @@ func compactionKnobs(cfg, def *Config) []core.SettingsKnob {
 func ptrF(n float64) *float64 { return &n }
 
 // providerInstancesKnob renders the provider instances as the list editor's value. The
-// list order is the config.yaml order (the primary first), so the pane never reshuffles
-// its rows between reloads.
+// list order is the config.yaml order, so the pane never reshuffles its rows between
+// reloads.
 func providerInstancesKnob(cfg *Config) []map[string]any {
 	out := make([]map[string]any, 0, len(cfg.Provider.Instances))
 	for _, inst := range cfg.Provider.Instances {
@@ -482,6 +488,17 @@ func providerInstancesKnob(cfg *Config) []map[string]any {
 		})
 	}
 	return out
+}
+
+// providerServingOptions lists the stack's row names for the serving picker: one option
+// per row, in config order. The stored value is a row NAME - the same reference shape the
+// auxiliary model slots speak, so renaming a row is renaming the pick's target.
+func providerServingOptions(cfg *Config) []string {
+	names := make([]string, 0, len(cfg.Provider.Instances))
+	for _, inst := range cfg.Provider.Instances {
+		names = append(names, inst.Name)
+	}
+	return names
 }
 
 // desktopInstancesKnob renders the saved connections as the list editor's value. The
@@ -586,8 +603,13 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 		case "provider.model_name", "provider.vision_model", "provider.title_model":
 			err = setStringField(cfg, key, raw)
 		case "provider.instances":
-			// The provider instances: the ONE list every provider lives in, the primary row.
+			// The provider instances: the ONE list every provider lives in, any count down to zero.
 			err = applyProviderInstances(cfg, key, raw)
+		case "provider.serving":
+			// The serving pick: a name reference into the stack. The instances apply clears it
+			// when this save drops the row it names, so the two knobs agree whichever order
+			// they arrive in (the values map is unordered).
+			err = setStringField(cfg, key, raw)
 		case "desktop.instances":
 			// The connection switcher's list. The rows are validated by cfg.Validate on the
 			// same stroke (one validator with a hand edit of config.yaml).
@@ -734,6 +756,8 @@ func setStringField(cfg *Config, key string, raw any) error {
 	switch key {
 	case "provider.model_name":
 		cfg.Provider.ModelName = v
+	case "provider.serving":
+		cfg.Provider.Serving = v
 	case "provider.vision_model":
 		cfg.VisionModel = v
 	case "provider.title_model":
@@ -858,14 +882,13 @@ func applyProviderInstances(cfg *Config, key string, raw any) error {
 		}
 		instances = append(instances, inst)
 	}
-	if !seen[PrimaryProviderInstance] {
-		// Every provider is a row now: without the primary row there is no provider the agent
-		// can serve, and a RENAME of it is exactly this error - the primary keeps its name,
-		// its endpoint is what may change.
-		return fmt.Errorf("%s: the row named %q is required - it is the provider the agent serves (rename it by editing config.yaml, never away)", key, PrimaryProviderInstance)
-	}
+	// Every row is a free member, zero rows included: the list is the whole stack, kept in
+	// the submitted order. A pick whose row this save removes (a rename, a delete) clears -
+	// no serving provider, never a fallback to another row.
 	cfg.Provider.Instances = instances
-	cfg.Provider.primaryFirst()
+	if cfg.Provider.Serving != "" && !seen[cfg.Provider.Serving] {
+		cfg.Provider.Serving = ""
+	}
 	return nil
 }
 

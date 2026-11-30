@@ -226,8 +226,14 @@ type LoggingConfig struct {
 }
 
 type ProviderConfig struct {
-	ModelName string             `yaml:"model_name"`
-	Instances []ProviderInstance `yaml:"instances,omitempty"`
+	ModelName string `yaml:"model_name"`
+	// Serving names the row the agent serves through: a free pick into Instances, and
+	// empty is the legal no-provider state. A legacy document without the key migrates
+	// to the row named "default" when that row exists.
+	Serving string `yaml:"serving"`
+	// Instances is the whole provider stack: any name, any count, zero allowed. No
+	// omitempty - an empty list is a real state and must reload as one.
+	Instances []ProviderInstance `yaml:"instances"`
 }
 
 type ProviderInstance struct {
@@ -237,10 +243,14 @@ type ProviderInstance struct {
 	APIKey string `yaml:"api_key"`
 }
 
-const PrimaryProviderInstance = "default"
+// LegacyProviderInstance is the row name the pre-pick shapes materialize as: the flat
+// provider trio, an env override on a stack with no pick, and a legacy config's serving
+// row. It names a row; it is not magic - a row with any other name serves just as well.
+const LegacyProviderInstance = "default"
 
 type legacyProviderConfig struct {
 	ModelName string             `yaml:"model_name"`
+	Serving   *string            `yaml:"serving"`
 	Instances []ProviderInstance `yaml:"instances"`
 	Type      string             `yaml:"type"`
 	Host      string             `yaml:"host"`
@@ -250,7 +260,10 @@ type legacyProviderConfig struct {
 // UnmarshalYAML reads a provider. A flat trio becomes the "default" row; an absent
 // instances key keeps whatever the value already held (the caller decoded over
 // DefaultConfig, so a config that sets only provider.model_name keeps the default
-// instance).
+// instance). An ABSENT serving key is a legacy document: it picks the row named
+// "default" when that row exists, so no upgrade strands the agent. A PRESENT serving
+// key - even empty - is the operator's pick and is never overridden, so removing the
+// picked row can never silently fall back to another one.
 func (p *ProviderConfig) UnmarshalYAML(node *yaml.Node) error {
 	prev := *p
 	var raw legacyProviderConfig
@@ -267,11 +280,19 @@ func (p *ProviderConfig) UnmarshalYAML(node *yaml.Node) error {
 	}
 	if raw.Type != "" || raw.Host != "" || raw.APIKey != "" {
 		out.setInstance(ProviderInstance{
-			Name:   PrimaryProviderInstance,
+			Name:   LegacyProviderInstance,
 			Type:   raw.Type,
 			Host:   raw.Host,
 			APIKey: raw.APIKey,
 		})
+	}
+	switch {
+	case raw.Serving != nil:
+		out.Serving = *raw.Serving
+	case out.instanceIndex(LegacyProviderInstance) >= 0:
+		out.Serving = LegacyProviderInstance
+	default:
+		out.Serving = ""
 	}
 	*p = out
 	return nil
@@ -293,32 +314,39 @@ func (p ProviderConfig) instance(name string) (ProviderInstance, bool) {
 	return ProviderInstance{}, false
 }
 
+// setInstance replaces the row with inst's name, or appends it. Row order is the
+// operator's: nothing is moved.
 func (p *ProviderConfig) setInstance(inst ProviderInstance) {
 	if i := p.instanceIndex(inst.Name); i >= 0 {
 		p.Instances[i] = inst
-	} else {
-		p.Instances = append(p.Instances, inst)
-	}
-	p.primaryFirst()
-}
-
-func (p *ProviderConfig) primaryFirst() {
-	i := p.instanceIndex(PrimaryProviderInstance)
-	if i <= 0 {
 		return
 	}
-	primary := p.Instances[i]
-	copy(p.Instances[1:i+1], p.Instances[0:i])
-	p.Instances[0] = primary
+	p.Instances = append(p.Instances, inst)
 }
 
-func (c Config) defaultInstance() (ProviderInstance, bool) {
-	return c.Provider.instance(PrimaryProviderInstance)
+// servingInstance is the row the agent serves through, and whether one exists. The pick
+// is a name reference: a removed (or renamed) row leaves no serving provider, never a
+// fallback to a neighbour.
+func (c Config) servingInstance() (ProviderInstance, bool) {
+	if c.Provider.Serving == "" {
+		return ProviderInstance{}, false
+	}
+	return c.Provider.instance(c.Provider.Serving)
 }
 
-// setDefaultInstance replaces the primary row's endpoint fields.
-func (c *Config) setDefaultInstance(inst ProviderInstance) {
-	inst.Name = PrimaryProviderInstance
+// setServingInstance points the serving pick at inst's endpoint: an existing row keeps
+// its name, an env override on a stack with no pick materializes the legacy row, and
+// otherwise the current pick's row takes the fields.
+func (c *Config) setServingInstance(inst ProviderInstance) {
+	switch {
+	case inst.Name != "" && c.Provider.instanceIndex(inst.Name) >= 0:
+		c.Provider.Serving = inst.Name
+	case c.Provider.Serving == "":
+		c.Provider.Serving = LegacyProviderInstance
+		inst.Name = LegacyProviderInstance
+	default:
+		inst.Name = c.Provider.Serving
+	}
 	c.Provider.setInstance(inst)
 }
 
@@ -433,8 +461,9 @@ type ProcessConfig struct {
 func DefaultConfig() Config {
 	return Config{
 		Provider: ProviderConfig{
+			Serving: LegacyProviderInstance,
 			Instances: []ProviderInstance{{
-				Name: PrimaryProviderInstance,
+				Name: LegacyProviderInstance,
 				Host: "http://localhost:11434",
 			}},
 		},
@@ -750,8 +779,8 @@ func writeDisabled(path string, fold DisabledNamespaces) error {
 }
 
 func applyEnv(cfg *Config) {
-	primary, _ := cfg.defaultInstance()
-	envProvider := primary
+	serving, _ := cfg.servingInstance()
+	envProvider := serving
 	overridden := false
 	if v := os.Getenv("OMEGA_PROVIDER"); v != "" {
 		envProvider.Type = v
@@ -766,7 +795,7 @@ func applyEnv(cfg *Config) {
 		overridden = true
 	}
 	if overridden {
-		cfg.setDefaultInstance(envProvider)
+		cfg.setServingInstance(envProvider)
 	}
 
 	for _, s := range []struct {
@@ -837,10 +866,10 @@ func (c Config) Validate() error {
 	if c.Server.Port <= 0 {
 		return fmt.Errorf("config: server.port must be > 0, got %d", c.Server.Port)
 	}
-	// The provider INSTANCES: every provider is a row, the primary is the row named. The
-	// names must survive every consumer that records one (session pins, model slots), and
-	// a config with no primary row has no provider the agent can serve - both are loud
-	// here, never a silent fallback mid-run.
+	// The provider INSTANCES: every provider is a free row of the stack - any name, any
+	// count, zero allowed. The serving row is an explicit pick, so no name is required
+	// here; a config whose pick names no row simply has no provider to serve and fails
+	// loudly at the next run, never with a silent fallback.
 	providerTypes := map[string]string{
 		"ollama": "ollama", "openai": "openai", "anthropic": "anthropic", "mock": "mock",
 	}
@@ -858,9 +887,6 @@ func (c Config) Validate() error {
 		}
 		// the host is free text: no scheme forced, no URL shape required - the operator
 		// decides the endpoint, and a host nothing answers fails at the request, loudly.
-	}
-	if !seenInstances[PrimaryProviderInstance] {
-		return fmt.Errorf("config: provider.instances must carry the row named %q - it is the provider the agent serves", PrimaryProviderInstance)
 	}
 	if c.Memory.Enabled && c.Memory.CharLimit <= 0 {
 		return fmt.Errorf("config: memory.char_limit must be > 0 when memory is enabled")
@@ -934,8 +960,8 @@ func (c Config) ConfigSection(name string) (any, bool) {
 	case "provider":
 		return providerSection(c), true
 	case "http_channel":
-		primary, _ := c.defaultInstance()
-		return api.Config{Port: c.Server.Port, Bind: c.Server.Bind, RunTimeout: c.Server.RunTimeout, DefaultWorkspace: c.Server.DefaultWorkspace, TitleModel: c.TitleModel, PublicHosts: c.Server.PublicHosts, WebTools: agentapi.WebToolsConfig{APIKey: primary.APIKey, BaseURL: webBaseURL(c.Web.BaseURL, primary.Host)}}, true
+		serving, _ := c.servingInstance()
+		return api.Config{Port: c.Server.Port, Bind: c.Server.Bind, RunTimeout: c.Server.RunTimeout, DefaultWorkspace: c.Server.DefaultWorkspace, TitleModel: c.TitleModel, PublicHosts: c.Server.PublicHosts, WebTools: agentapi.WebToolsConfig{APIKey: serving.APIKey, BaseURL: webBaseURL(c.Web.BaseURL, serving.Host)}}, true
 	case "skills":
 		return skillsSection(c), true
 	case "memory":
@@ -969,11 +995,11 @@ func (c Config) ConfigSection(name string) (any, bool) {
 }
 
 func providerSection(c Config) provider.Config {
-	primary, _ := c.defaultInstance()
+	serving, has := c.servingInstance()
 	instances := make(map[string]provider.Config, len(c.Provider.Instances))
 	for _, inst := range c.Provider.Instances {
-		if inst.Name == PrimaryProviderInstance {
-			continue // the primary is the base provider itself
+		if has && inst.Name == serving.Name {
+			continue // the serving row IS the base provider
 		}
 		instances[inst.Name] = provider.Config{
 			Type:   inst.Type,
@@ -982,12 +1008,23 @@ func providerSection(c Config) provider.Config {
 		}
 	}
 	return provider.Config{
-		Type:      primary.Type,
+		Type:      serving.Type,
 		ModelName: c.Provider.ModelName,
-		Host:      primary.Host,
-		APIKey:    primary.APIKey,
+		Host:      serving.Host,
+		APIKey:    serving.APIKey,
+		// the pick rides as the row NAME only when that row exists: a dangling pick has
+		// no serving provider, and the shell fails the next run loudly.
+		Serving:   pickOrEmpty(has, serving.Name),
 		Instances: instances,
 	}
+}
+
+// pickOrEmpty answers the row name when the pick resolved, "" otherwise.
+func pickOrEmpty(resolved bool, name string) string {
+	if !resolved {
+		return ""
+	}
+	return name
 }
 
 func approvalSection(c Config) approval.Config {
@@ -1031,16 +1068,18 @@ func compactionSection(c Config) agent.CompactionConfig {
 }
 
 func approvalSlot(c Config) (host, key, model string) {
-	primary, _ := c.defaultInstance()
-	host = primary.Host
-	key = primary.APIKey
+	serving, _ := c.servingInstance()
+	host = serving.Host
+	key = serving.APIKey
 	model = c.ApprovalsModel
 	name, m := agent.ParseModelSlot(c.ApprovalsModel)
-	if name == "" {
+	if name == "" || name == agent.DefaultModelSlot {
+		// a bare slot (or the inherit word) rides the serving wiring; the inherit word
+		// with a model part keeps that model.
+		if name != "" {
+			model = m
+		}
 		return host, key, model
-	}
-	if name == PrimaryProviderInstance {
-		return host, key, m
 	}
 	if inst, ok := c.Provider.instance(name); ok {
 		// A prefix with no model part names an ENDPOINT only (an instance carries no model of

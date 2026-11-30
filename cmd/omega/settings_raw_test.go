@@ -268,7 +268,7 @@ func TestSaveRawKeepsAnEnvOnlySecretOutOfTheFile(t *testing.T) {
 func TestSettleSecretsRefusesAnUnreadableDocument(t *testing.T) {
 	cfg := DefaultConfig()
 	doc := DefaultConfig()
-	doc.setDefaultInstance(ProviderInstance{Name: PrimaryProviderInstance, APIKey: maskedSecret})
+	doc.setServingInstance(ProviderInstance{Name: LegacyProviderInstance, APIKey: maskedSecret})
 	path := writeTestConfig(t, testConfigYAML) + ".absent"
 	if err := settleSecretsFromDisk(path, &cfg, &doc); err == nil {
 		t.Fatal("expected a refusal when the on-disk document cannot be read")

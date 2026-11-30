@@ -18,13 +18,44 @@ test("the editor opens with the visible row explainer", () => {
   assert.match(field,
     /every provider is a named instance[\s\S]*?api key[\s\S]*?model pickers[\s\S]*?under its name/,
     "the explainer names what a row IS (named endpoint - name, type, host, api key) and how the models reach the pickers");
-  assert.match(field, /row\s+named "default" is the provider the agent serves/,
-    "the explainer names the primary row (no more flat provider above the list)");
   // the explainer renders BEFORE the v-for rows (visible without scrolling)
   const hintAt = field.indexOf('class="provider-hint"');
   const rowsAt = field.indexOf("v-for=");
   assert.ok(hintAt >= 0 && rowsAt > hintAt,
     "the explainer precedes the row list in template order");
+});
+
+// FULL ROW FREEDOM: any name, any count, zero allowed. No row is locked.
+
+test("the hint states the pick and the loud no-provider state", () => {
+  assert.match(field, /every row is free: any name, any count/,
+    "the explainer says the stack is free");
+  assert.match(field, /rename or remove any row at[\s\S]{0,20}?any time, the row that serves and the last row included/,
+    "the serving row and the last row are removable/renamable");
+  assert.match(field, /"serving provider" pick above names the row the agent serves/,
+    "the explainer points at the pick that decides what serves");
+  assert.match(field, /no row picked \(or the picked row removed\) there is no serving[\s\S]*?fails loudly/,
+    "the explainer states the loud no-provider state, never a fallback");
+  // the lock's words are gone for good
+  assert.doesNotMatch(field, /may not\s+be renamed or removed/,
+    "the 'may not be renamed or removed' clause is deleted");
+  assert.doesNotMatch(field, /named "default" is the (primary|provider the agent serves)/,
+    "the default row is not magic any more");
+});
+
+test("no readonly name and no disabled remove - every row is editable", () => {
+  assert.doesNotMatch(field, /isPrimary/,
+    "the primary predicate is deleted, not adapted");
+  assert.doesNotMatch(field, /const PRIMARY =/,
+    "the magic row name is gone");
+  assert.doesNotMatch(field, /:readonly=/,
+    "the name cell is live on every row");
+  assert.doesNotMatch(field, /:disabled=/,
+    "the remove button is live on every row");
+  assert.match(field, /function setRow\(i: number, key: keyof ProviderInstanceRow, value: string\) \{\s*\n\s*emit\(/,
+    "setRow writes every field, the name included");
+  assert.match(field, /function removeRow\(i: number\) \{\s*\n\s*emit\(/,
+    "removeRow filters the row with no predicate in front of it");
 });
 
 // a fresh row shows what to type
@@ -97,44 +128,46 @@ test("the api key cell is write-only: masked on render, typed over", () => {
     "an example host would push one scheme on the operator");
 });
 
-// --- the knob help and the editor copy agree ---
+// --- the pick and the editor copy agree ----------------------------------
+
+test("the serving selector is a knob over the stack's row names", () => {
+  assert.match(settings,
+    /Key: "provider\.serving", Label: "serving provider", Type: "select"/,
+    "the providers section carries the serving picker");
+  assert.match(settings,
+    /Key: "provider\.serving"[\s\S]{0,400}?Options: providerServingOptions\(cfg\)/,
+    "the picker offers the stack's row names, live from the config");
+  assert.match(settings,
+    /func providerServingOptions\(cfg \*Config\) \[\]string \{\s*\n\s*names := make\(\[\]string, 0, len\(cfg\.Provider\.Instances\)\)\s*\n\s*for _, inst := range cfg\.Provider\.Instances \{\s*\n\s*names = append\(names, inst\.Name\)/,
+    "one option per row, in config order - the pick is a name reference into the stack");
+  assert.match(settings,
+    /the pick is a free reference[\s\S]*?the next run fails loudly, never a silent fallback/,
+    "the picker help states the loud no-provider state");
+});
 
 test("the provider.instances knob help carries the same flow facts", () => {
   assert.match(settings,
     /Key: "provider\.instances"[\s\S]{0,600}Help: +?"every provider is a named instance: the name is the instance id/,
     "the server-side help keeps saying the name is the instance id");
   assert.match(settings,
-    /the row named .{0,18}default.{0,18} is the provider the agent serves[\s\S]{0,400}apply live/,
-    "the help names the primary row and that the list applies live");
+    /Every row is free: any name, any count, rename or remove any row at any time - the last one included/,
+    "the help names the free stack");
+  assert.match(settings,
+    /Every row is free[\s\S]{0,200}?apply live/,
+    "the help says the list applies live");
+  assert.doesNotMatch(settings,
+    /the row named \\"default\\" is the provider the agent serves/,
+    "the help drops the primary-by-name clause");
 });
 
-// ONE section: every instance renders, the primary included -----
+// ONE section: every instance renders, the serving row included -----
 
-test("the providers section renders every instance, the primary included", () => {
+test("the providers section renders every instance, the serving row included", () => {
   // the old connection form and the instances list merged into ONE list.
   assert.match(field, /v-for="\(inst, i\) in rows"/,
-    "one row per instance, the primary included (there is no separate connection form)");
+    "one row per instance, the serving row included (there is no separate connection form)");
   assert.doesNotMatch(field, /provider\.(type|host|api_key)/,
     "the flat connection trio is gone from the editor");
-  // the primary row is found by NAME - no flag, no index special case
-  assert.match(field, /const PRIMARY = "default"/,
-    "the primary is the row named default, resolved by name");
-  assert.match(field, /:readonly="isPrimary\(inst\)"/,
-    "the primary row's name is the contract: not renamable from the pane");
-  assert.match(field, /:disabled="isPrimary\(inst\)"/,
-    "the primary row cannot be removed: the agent would have no provider");
-});
-
-test("editing the primary row writes the default row", () => {
-  // the type/api_key cells of the primary row emit their row like any other.
-  assert.match(field,
-    /if \(key === "name" && isPrimary\(rows\.value\[i\]!\)\) return;/,
-    "the primary's name edit is refused, every other field writes through");
-  assert.match(field,
-    /rows\.value\.map\(\(row, j\) => \(j === i \? \{ \.\.\.row, \[key\]: value \} : row\)\)/,
-    "an edit replaces exactly the edited row - the primary edits its own row");
-  assert.match(field, /function removeRow\(i: number\) \{\s*\n\s*if \(isPrimary\(rows\.value\[i\]!\)\) return;/,
-    "remove refuses the primary row before it filters anything");
 });
 
 test("the type ladder is the listbox's {value,label} shape", () => {
@@ -142,7 +175,7 @@ test("the type ladder is the listbox's {value,label} shape", () => {
   assert.match(field, /const types: \{ value: string; label: string \}\[\] = \[/,
     "the type ladder is object-shaped, or the popup renders blank rows");
   for (const type of ["ollama", "openai", "anthropic"]) {
-    assert.match(field, new RegExp(`\{ value: "${type}", label: "${type}" \}`),
+    assert.match(field, new RegExp(`\\{ value: "${type}", label: "${type}" \\}`),
       `the ladder offers ${type}`);
   }
 });

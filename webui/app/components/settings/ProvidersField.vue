@@ -1,12 +1,14 @@
 <template>
   <!--
-    Named provider instances. The list REPLACES the server's list on save. Four fields
-    per row: name, type, host, api key. The host is free text - the operator decides what
-    endpoint a row names, in whatever shape they use. The key is write-only: the stored
-    secret never comes back, the cell renders the wire's mask, a typed value overwrites
-    it, and an empty cell keeps it. The row named "default" is the primary and never
-    leaves the list; a removed instance strands its sessions - their next send fails
-    loudly, never a silent fallback.
+    Named provider instances: the stack. The list REPLACES the server's list on save. Four
+    fields per row: name, type, host, api key. Every row is a free member - any name,
+    renamed or removed at any time, the last row included; zero rows is the legal
+    no-provider state. The host is free text - the operator decides what endpoint a row
+    names, in whatever shape they use. The key is write-only: the stored secret never
+    comes back, the cell renders the wire's mask, a typed value overwrites it, and an
+    empty cell keeps it. Which row SERVES is the explicit pick above this editor; a
+    removed instance strands its sessions - their next send fails loudly, never a silent
+    fallback.
   -->
   <div class="providers-editor">
     <p class="provider-hint">
@@ -16,9 +18,11 @@
       whatever you type is the endpoint omega calls. the api key is
       write-only - a saved key renders masked, typing a new one replaces
       it, an empty cell keeps it.
-      the row named "default" is the provider the agent serves: it may not
-      be renamed or removed here (edit config.yaml), its type is yours to
-      change
+      every row is free: any name, any count - rename or remove any row at
+      any time, the row that serves and the last row included. the
+      "serving provider" pick above names the row the agent serves: with
+      no row picked (or the picked row removed) there is no serving
+      provider, and the next run fails loudly - never a silent fallback
     </p>
     <div
       v-for="(inst, i) in rows"
@@ -35,7 +39,6 @@
             spellcheck="false"
             placeholder="my-ollama"
             :value="inst.name"
-            :readonly="isPrimary(inst)"
             :aria-label="`instance ${i + 1} name`"
             @input="setRow(i, 'name', ($event.target as HTMLInputElement).value)" />
         </label>
@@ -82,7 +85,6 @@
         <button
           class="provider-remove"
           type="button"
-          :disabled="isPrimary(inst)"
           :aria-label="`remove instance ${inst.name || i + 1}`"
           @click="removeRow(i)">
           remove
@@ -125,11 +127,6 @@
 
   const rows = computed<ProviderInstanceRow[]>(() => props.value ?? []);
 
-  // The primary is the row named "default": its name is the contract, and the server
-  // refuses a list without it.
-  const PRIMARY = "default";
-  const isPrimary = (row: ProviderInstanceRow): boolean => row.name === PRIMARY;
-
   // The wire's secret marker (cmd/omega's maskedSecret): the server never sends the
   // plain key, so a stored row's api_key IS this string and the cell renders it as dots.
   const MASKED_KEY = "****";
@@ -142,7 +139,6 @@
   }
 
   function setRow(i: number, key: keyof ProviderInstanceRow, value: string) {
-    if (key === "name" && isPrimary(rows.value[i]!)) return;
     emit(
       "update",
       rows.value.map((row, j) => (j === i ? { ...row, [key]: value } : row)),
@@ -157,7 +153,6 @@
   }
 
   function removeRow(i: number) {
-    if (isPrimary(rows.value[i]!)) return;
     emit(
       "update",
       rows.value.filter((_, j) => j !== i),

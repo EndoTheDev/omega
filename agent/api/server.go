@@ -552,9 +552,11 @@ func listOneSection(name string, inst agent.Provider) ModelSection {
 	return sec
 }
 
-// modelSections builds the grouped catalog: every provider INSTANCE, primary first.
-// Each listing rides its own provider copy, so no shared state mutates; a listing error
-// lands IN the section (the picker shows it), never a 500 of the whole payload.
+// modelSections builds the grouped catalog: every provider INSTANCE, the serving row
+// first, then the named rows. A stack with no serving pick still lists its rows (the
+// pickers keep their shape); a stack with no rows lists nothing. Each listing rides its
+// own provider copy, so no shared state mutates; a listing error lands IN the section
+// (the picker shows it), never a 500 of the whole payload.
 func (s *Server) modelSections() []ModelSection {
 	prov := s.agent.Provider()
 	if prov == nil {
@@ -565,17 +567,28 @@ func (s *Server) modelSections() []ModelSection {
 		inst agent.Provider
 	}
 	var jobs []job
-	if ir, ok := prov.(agent.ProviderInstances); ok {
-		if listed, ok := prov.(agent.ProviderInstanceNames); ok {
-			for _, n := range listed.InstanceNames() {
+	namedList, hasNames := prov.(agent.ProviderInstanceNames)
+	if hasNames {
+		if ir, ok := prov.(agent.ProviderInstances); ok {
+			for _, n := range namedList.InstanceNames() {
 				if inst, ok2 := ir.Instance(n); ok2 {
 					jobs = append(jobs, job{name: n, inst: inst})
 				}
 			}
 		}
 	}
-	if len(jobs) == 0 || jobs[0].name != "default" {
+	if sp, ok := prov.(agent.ProviderServing); ok {
+		// the capsule names its base: the serving row leads InstanceNames, and a stack
+		// with no pick lists the named rows only (the pickers still offer the stack).
+		if _, served := sp.Serving(); !served && len(jobs) == 0 {
+			return nil
+		}
+	} else if !hasNames || len(jobs) == 0 || jobs[0].name != "default" {
+		// a provider with no serving upgrade: its one base section keeps the legacy label
 		jobs = append([]job{{name: "default", inst: prov}}, jobs...)
+	}
+	if len(jobs) == 0 {
+		return nil
 	}
 	// every fetch goroutine sends exactly once on a buffered channel,
 	// so a section that reaches the deadline never blocks the late
@@ -1300,6 +1313,15 @@ func (s *Server) pinProvider(req *chatRequest) (agent.Provider, *runError) {
 	prov := s.baseProvider(req)
 	if prov == nil {
 		return nil, &runError{http.StatusInternalServerError, "no provider configured"}
+	}
+	// The stack picks the serving row explicitly: a stack with no pick (or a pick whose
+	// row was removed) has no provider the agent can serve. Loud here, never a fallback.
+	if sp, ok := prov.(agent.ProviderServing); ok {
+		serving, ok := sp.Serving()
+		if !ok {
+			return nil, &runError{http.StatusInternalServerError, "no provider configured"}
+		}
+		prov = serving
 	}
 	if req.Provider != "" {
 		// Instance resolution: the run serves through the NAMED provider instance. Unknown

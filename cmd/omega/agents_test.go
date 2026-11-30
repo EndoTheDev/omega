@@ -13,14 +13,14 @@ import (
 
 func agentLayerBase() Config {
 	cfg := DefaultConfig()
-	cfg.setDefaultInstance(ProviderInstance{Name: PrimaryProviderInstance, Host: "http://localhost:11434"})
+	cfg.setServingInstance(ProviderInstance{Name: LegacyProviderInstance, Host: "http://localhost:11434"})
 	cfg.Provider.ModelName = "glm-5.3"
 	return cfg
 }
 
 // primaryOf is the primary provider row.
 func primaryOf(cfg Config) ProviderInstance {
-	inst, _ := cfg.defaultInstance()
+	inst, _ := cfg.servingInstance()
 	return inst
 }
 

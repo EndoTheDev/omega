@@ -32,6 +32,7 @@ func settingsKnobKeys(t *testing.T) map[string]bool {
 		"provider.skills_model":          true,
 		"provider.approvals_model":       true,
 		"provider.instances":             true,
+		"provider.serving":               true,
 		"desktop.instances":              true,
 		"desktop.start_minimized":        true,
 		"desktop.minimize_to_tray":       true,
@@ -211,9 +212,9 @@ func TestApplySettingValuesTyped(t *testing.T) {
 	if len(cfg.Provider.Instances) != 1 {
 		t.Fatalf("instances: got %d rows, want 1", len(cfg.Provider.Instances))
 	}
-	inst, ok := cfg.Provider.instance(PrimaryProviderInstance)
+	inst, ok := cfg.Provider.instance(LegacyProviderInstance)
 	if !ok {
-		t.Fatalf("the primary row %q is missing", PrimaryProviderInstance)
+		t.Fatalf("the primary row %q is missing", LegacyProviderInstance)
 	}
 	if inst.Type != "openai" {
 		t.Errorf("type not trimmed and lowercased: %q", inst.Type)
@@ -394,7 +395,7 @@ func TestSchemaMasksAPIKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := keyOf(payload, PrimaryProviderInstance); got != maskedSecret {
+	if got := keyOf(payload, LegacyProviderInstance); got != maskedSecret {
 		t.Errorf("GET schema api_key %q, want masked", got)
 	}
 	refreshed, err := saveSettings(path, nil, nil, nil, nil, nil, map[string]any{
@@ -403,7 +404,7 @@ func TestSchemaMasksAPIKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := keyOf(refreshed, PrimaryProviderInstance); got != maskedSecret {
+	if got := keyOf(refreshed, LegacyProviderInstance); got != maskedSecret {
 		t.Errorf("save-refresh api_key %q, want masked", got)
 	}
 	path = writeTestConfig(t, testConfigYAML)
@@ -411,7 +412,7 @@ func TestSchemaMasksAPIKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := keyOf(payload, PrimaryProviderInstance); got != "" {
+	if got := keyOf(payload, LegacyProviderInstance); got != "" {
 		t.Errorf("api_key without a stored key %q, want empty", got)
 	}
 }
@@ -516,7 +517,7 @@ func TestApplyProviderInstancesKnob(t *testing.T) {
 	newCfg := func() Config {
 		cfg := DefaultConfig()
 		cfg.Provider.ModelName = "m"
-		cfg.Provider.setInstance(ProviderInstance{Name: PrimaryProviderInstance, Type: "ollama"})
+		cfg.Provider.setInstance(ProviderInstance{Name: LegacyProviderInstance, Type: "ollama"})
 		return cfg
 	}
 
@@ -531,16 +532,30 @@ func TestApplyProviderInstancesKnob(t *testing.T) {
 	if !ok || backup.APIKey != "" || backup.Type != "openai" {
 		t.Fatalf("the added row did not land: %+v", backup)
 	}
-	if first := cfg.Provider.Instances[0]; first.Name != PrimaryProviderInstance {
-		t.Fatalf("list does not lead with %q: %+v", PrimaryProviderInstance, cfg.Provider.Instances)
+	// the submitted order is the stored order - nothing reshuffles the operator's stack
+	if first := cfg.Provider.Instances[0]; first.Name != LegacyProviderInstance {
+		t.Fatalf("rows are not in submitted order: %+v", cfg.Provider.Instances)
 	}
 
-	// the primary row cannot be renamed away
-	if err := add(&cfg, inst("primary", "ollama")); err == nil || !strings.Contains(err.Error(), PrimaryProviderInstance) {
-		t.Fatalf("expected the missing-primary refusal, got %v", err)
+	// EVERY row is free, the serving one included: a rename is an ordinary edit, and the
+	// pick clears because the row it named is gone - no fallback to another row.
+	cfg = newCfg() // Serving: "default", rows [default]
+	if err := add(&cfg, inst("prod", "ollama")); err != nil {
+		t.Fatalf("renaming the serving row was refused: %v", err)
 	}
-	if err := add(&cfg); err == nil || !strings.Contains(err.Error(), PrimaryProviderInstance) {
-		t.Fatalf("expected the empty-list refusal, got %v", err)
+	if _, ok := cfg.Provider.instance("prod"); !ok {
+		t.Fatalf("the renamed row did not land: %+v", cfg.Provider.Instances)
+	}
+	if cfg.Provider.Serving != "" {
+		t.Fatalf("the pick followed a removed name: %q (want none)", cfg.Provider.Serving)
+	}
+	// zero rows is a legal save: no rows, no serving provider, no write-side wall
+	cfg = newCfg()
+	if err := add(&cfg); err != nil {
+		t.Fatalf("an empty stack was refused: %v", err)
+	}
+	if len(cfg.Provider.Instances) != 0 || cfg.Provider.Serving != "" {
+		t.Fatalf("empty stack landed as %+v serving %q", cfg.Provider.Instances, cfg.Provider.Serving)
 	}
 
 	// a model_name row is a loud refusal, never silently dropped
@@ -610,7 +625,7 @@ providers:
 	if !ok || len(list) != 3 {
 		t.Fatalf("instances knob value: %v", knob.Value)
 	}
-	if list[0]["name"] != PrimaryProviderInstance || list[1]["name"] != "alpha" || list[2]["name"] != "zeta" {
+	if list[0]["name"] != LegacyProviderInstance || list[1]["name"] != "alpha" || list[2]["name"] != "zeta" {
 		t.Fatalf("rows not primary-first then name order: %v", list)
 	}
 	if list[0]["host"] != "http://localhost:11434" {
@@ -641,13 +656,13 @@ func TestApplyProviderInstancesFreeFields(t *testing.T) {
 	stored := func() *Config {
 		cfg := DefaultConfig()
 		cfg.Provider.Instances = []ProviderInstance{
-			{Name: PrimaryProviderInstance, Type: "openai", Host: "", APIKey: "sk-default"},
+			{Name: LegacyProviderInstance, Type: "openai", Host: "", APIKey: "sk-default"},
 			{Name: "alpha", Type: "openai", Host: sharedHost, APIKey: "sk-alpha"},
 			{Name: "beta", Type: "openai", Host: sharedHost, APIKey: "sk-beta"},
 		}
 		return &cfg
 	}
-	primary := row(PrimaryProviderInstance, "", maskedSecret)
+	primary := row(LegacyProviderInstance, "", maskedSecret)
 	dkey := func(cfg *Config, name string) string {
 		inst, _ := cfg.Provider.instance(name)
 		return inst.APIKey
@@ -722,8 +737,8 @@ func TestApplyProviderInstancesFreeFields(t *testing.T) {
 	); err != nil {
 		t.Fatalf("name-level edit refused: %v", err)
 	}
-	if dkey(cfg, PrimaryProviderInstance) != "sk-default" {
-		t.Fatalf("masked round trip wiped the primary secret: %q", dkey(cfg, PrimaryProviderInstance))
+	if dkey(cfg, LegacyProviderInstance) != "sk-default" {
+		t.Fatalf("masked round trip wiped the primary secret: %q", dkey(cfg, LegacyProviderInstance))
 	}
 	if dkey(cfg, "alpha") != "sk-alpha" {
 		t.Fatalf("masked round trip wiped the secret: %q", dkey(cfg, "alpha"))
@@ -799,20 +814,20 @@ func TestProviderKeyIsWriteOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	list := []any{map[string]any{"name": PrimaryProviderInstance, "type": "openai", "host": "", "api_key": ""}}
+	list := []any{map[string]any{"name": LegacyProviderInstance, "type": "openai", "host": "", "api_key": ""}}
 	if err := applySettingValues(&cfg, map[string]any{"provider.instances": list}); err != nil {
 		t.Fatalf("empty-key save refused: %v", err)
 	}
-	inst, _ := cfg.Provider.instance(PrimaryProviderInstance)
+	inst, _ := cfg.Provider.instance(LegacyProviderInstance)
 	if inst.APIKey != "sk-stored" {
 		t.Fatalf("an empty edit changed the stored key: %q", inst.APIKey)
 	}
 	// ...and a typed value replaces it
-	list = []any{map[string]any{"name": PrimaryProviderInstance, "type": "openai", "host": "", "api_key": "sk-fresh"}}
+	list = []any{map[string]any{"name": LegacyProviderInstance, "type": "openai", "host": "", "api_key": "sk-fresh"}}
 	if err := applySettingValues(&cfg, map[string]any{"provider.instances": list}); err != nil {
 		t.Fatalf("plain-key save refused: %v", err)
 	}
-	if inst, _ = cfg.Provider.instance(PrimaryProviderInstance); inst.APIKey != "sk-fresh" {
+	if inst, _ = cfg.Provider.instance(LegacyProviderInstance); inst.APIKey != "sk-fresh" {
 		t.Fatalf("a typed key did not overwrite the stored one: %q", inst.APIKey)
 	}
 }
@@ -1198,7 +1213,7 @@ func TestHotApplyPushesProviderLanes(t *testing.T) {
 
 	cfg := DefaultConfig()
 	cfg.Provider.setInstance(ProviderInstance{
-		Name: PrimaryProviderInstance, Type: "openai", Host: "http://moved:9000", APIKey: "sk-primary",
+		Name: LegacyProviderInstance, Type: "openai", Host: "http://moved:9000", APIKey: "sk-primary",
 	})
 	cfg.Provider.setInstance(ProviderInstance{
 		Name: "work", Type: "openai", Host: "http://work:9000", APIKey: "sk-work",

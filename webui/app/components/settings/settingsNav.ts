@@ -99,6 +99,7 @@ export function groupBySurface<T>(
 
 export const KNOB_SUBGROUPS: Readonly<Record<string, string>> = {
   "provider.instances": "providers",
+  "provider.serving": "providers",
   "provider.model_name": "models",
   "provider.vision_model": "models",
   "provider.title_model": "models",
