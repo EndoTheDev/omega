@@ -244,7 +244,7 @@ describe("divider law (t_bc321318 through-lines; t_e539ba29 + t_4e2ceca1 BOTH or
     );
   });
 
-  it("the pane header's seam is GONE - the strip carries three sides", () => {
+  it("the pane header's seam is GONE - the strip carries its top hairline and two sides", () => {
     const bar = find(MAIN, ".dock-tabbar")
       .body.replace(/\/\*[\s\S]*?\*\//g, " ")
       .replace(/\s+/g, " ");
@@ -256,7 +256,10 @@ describe("divider law (t_bc321318 through-lines; t_e539ba29 + t_4e2ceca1 BOTH or
       !/(?:^|[\s;])border:/.test(bar),
       "no border shorthand - its bottom edge would re-draw the hairline",
     );
-    assert.match(bar, /border-top:\s*1px solid var\(--stroke\)/);
+    // the top hairline is an INSET SHADOW: a border would own the strip's outer row, and the
+    // active tab's accent sits flush on that row
+    assert.match(bar, /box-shadow:\s*inset 0 1px 0 var\(--stroke\)/);
+    assert.ok(!bar.includes("border-top"), "no top border - the accent owns the outer edge");
     assert.match(bar, /border-left:\s*1px solid var\(--stroke\)/);
     assert.match(bar, /border-right:\s*1px solid var\(--stroke\)/);
     assert.match(bar, /background:\s*var\(--z1-raised\)/, "the fill tone shift carries the boundary");

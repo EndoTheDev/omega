@@ -2,7 +2,7 @@
 // never dockable; dock.ts re-exports this inventory.
 
 import type { PaneZone } from "./panes.ts";
-import type { ContextMenuEntry } from "./contextMenu.ts";
+import type { ContextMenuEntry, ContextMenuItem } from "./contextMenu.ts";
 
 // Component names a dock pane may host, in tab order. nuxt.config.ts's module-tabs scan
 // generates the manifest app.vue's outlets bind from.
@@ -448,6 +448,47 @@ export function hiddenTabMenuItems(
         run: () => show(component),
       };
     });
+}
+
+/** how far a chip may sit outside the band and still read as fully visible */
+const STRIP_EDGE_EPSILON_PX = 0.5;
+
+/** a rendered chip, measured in the strip's own SCROLL coordinates */
+export interface StripChip {
+  /** the tab's index in the pane (the writer's coordinate) */
+  index: number;
+  /** offset from the strip's content origin: chip left minus strip left, plus scrollLeft */
+  left: number;
+  width: number;
+}
+
+/** the strip's visible band, in the same scroll coordinates as the chips */
+export interface StripBand {
+  scrollLeft: number;
+  clientWidth: number;
+}
+
+/**
+ * THE STRIP'S CLIPPED LIST: the chips the scrolled band cuts off, one "Show" row each, in
+ * strip order. A clipped chip is neither hidden nor reachable without hand-scrolling, so the
+ * strip's menu is its door - the same row shape the hidden chips get. Measured at menu-open
+ * time: the band is a snapshot, so a chip that scrolls away cannot leave a stale row behind.
+ */
+export function clippedTabMenuItems(
+  chips: readonly StripChip[],
+  band: StripBand,
+  title: (index: number) => string,
+  show: (index: number) => void,
+): ContextMenuItem[] {
+  const from = band.scrollLeft - STRIP_EDGE_EPSILON_PX;
+  const to = band.scrollLeft + band.clientWidth + STRIP_EDGE_EPSILON_PX;
+  return chips
+    .filter((c) => c.left < from || c.left + c.width > to)
+    .map((c) => ({
+      id: "tab:clip:" + c.index,
+      label: "Show " + title(c.index),
+      run: () => show(c.index),
+    }));
 }
 
 export const COMPONENT_TITLES: Record<DockComponentName, string> =

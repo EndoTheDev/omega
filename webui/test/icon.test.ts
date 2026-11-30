@@ -167,12 +167,10 @@ test("sidebar icon chips are 32px centered (t_a3b28c37, tuned t_b53dc6e0)", () =
     assert.match(rule[0], new RegExp(needle.replace(/[:()]/g, "\\$&")),
       `the chip rule carries "${needle}"`);
   }
-  // ordering: the ic-only block sits AFTER the pinned text-tab shape, so its 4-class.
-  const pinned = css.indexOf(".dock-pane.pinned .dock-tab {");
-  assert.ok(pinned !== -1 && css.indexOf(".dock-tab.ic-only") > pinned,
-    "the ic-only rule follows the pinned text-tab rule");
+  // one pinned shape: the pinned text-tab block the ic-only rule used to outrank is gone with
+  // the unified predicate (a pinned strip renders no label, so no text shape is needed)
+  assert.doesNotMatch(css, /\.dock-pane\.pinned \.dock-tab\s*\{/,
+    "no pinned text-tab shape survives");
   assert.match(css, /\.dock-tab\s*\{[^}]*min-width: 72px/,
     "the base tab keeps its 72px text-tab min-width");
-  assert.match(css, /\.dock-pane\.pinned \.dock-tab\s*\{[^}]*padding: 0 4px 0 8px/,
-    "the pinned text-tab shape keeps its asymmetric padding");
 });

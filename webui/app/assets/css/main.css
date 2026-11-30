@@ -587,12 +587,14 @@ body {
   gap: 2px;
   padding-right: 4px;
   background: var(--z1-raised);
-  /* t_063e3ced: THREE sides. The bottom stroke was t_bc321318's seam and
-     is gone with that ruling - the pane's card tucks its top edge under a
-     strip that has no lower edge to break the two into separate surfaces */
-  border-top: 1px solid var(--stroke);
+  /* t_063e3ced: the bottom stroke was t_bc321318's seam and is gone with that ruling - the
+     pane's card tucks its top edge under a strip that has no lower edge to break the two
+     into separate surfaces. The TOP hairline is an INSET SHADOW, not a border: the strip's
+     outer edge is the first row a chip may paint, so the active tab's accent sits flush on
+     it instead of one border-width below (a border would own that row). */
   border-left: 1px solid var(--stroke);
   border-right: 1px solid var(--stroke);
+  box-shadow: inset 0 1px 0 var(--stroke);
   border-radius: var(--r-pane) var(--r-pane) 0 0;
   /* paint above the tucked pane card so its hidden top curve never bleeds */
   position: relative;
@@ -639,7 +641,9 @@ body {
 /* inactive tabs blend into the raised strip; hover lifts a step (z2, the
    layer above chrome - on the strip it reads as the hover lift) */
 .dock-tab:hover { color: var(--text); background: var(--z2); }
-/* active tab: the existing accent, as an inset top bar (zero layout churn) */
+/* active tab: the accent is the strip's own top edge for this tab's width - the bar's first
+   two rows, flush with the pane's outer edge (the hairline above is an inset shadow, never a
+   border row the accent would sit below) */
 .dock-tab.active {
   color: var(--text);
   background: var(--z1);
@@ -748,25 +752,12 @@ button.door-dimmed[aria-disabled="true"] {
   opacity: 0.4;
   cursor: default;
 }
-/* card t_80775d15: the pinned TEXT strip (the bottom pane's tabs) keeps
-   the base 72px floor - a strip that runs out of room SCROLLS (the
-   t_aca53fee pattern: .dock-tabs overflow-x + DockPane's active-tab
-   resolver), it never crushes a tab into a glyph sliver. The old
-   min-width: 0 here served t_49d0b308's seven-tab inspector column, a
-   shape retired by t_a3b28c37's 28px icon chips (left/right shells never
-   render text tabs now - .ic-only below carries their fixed width). */
-.dock-pane.pinned .dock-tab {
-  flex: 0 1 auto;
-  padding: 0 4px 0 8px;
-  font-size: 12px;
-}
 /* card t_b53dc6e0: the PINNED strip's tuned geometry (Endo's 2026-11-15
    numbers): 1px shorter than the base contract and edge-to-edge chips.
    Gap 0 is deliberate - the icon chips sit flush and their hover/active
    fills read as one continuous band (no padding or border is added to
    "fix" it). SCOPE: .dock-pane.pinned only - every pinned pane takes it
-   (the two edge stripes AND the bottom terminal strip); the main panes
-   keep the base 35px / 2px contract above. */
+   (the two edge stripes AND the bottom strip, which is icon-only too). */
 .dock-pane.pinned .dock-tabbar {
   height: 34px;
   gap: 0px;
@@ -943,12 +934,12 @@ button.door-dimmed[aria-disabled="true"] {
    active tab's icon lights with the orange state like the old label */
 .dock-tab-ic { flex: none; opacity: 0.75; }
 .dock-tab.active .dock-tab-ic, .dock-tab:hover .dock-tab-ic { opacity: 1; }
-/* card t_a3b28c37: the icon-only sidebar chip gets its own shape - a fixed
-   32px chip (the tuned 2026-11-15 number; it was 28px) with the glyph
-   optically centered (zero padding, centered
-   packing). Scoped to .ic-only so the pinned text-tab rules above (the
-   shrink + ellipsis shape main/bottom tabs wear) stay untouched. The
-   tabbar's zero gap + four chips still fit a 320px column with room. */
+/* card t_a3b28c37: the icon-only chip's own shape - a fixed 32px chip (the
+   tuned 2026-11-15 number; it was 28px) with the glyph optically centered
+   (zero padding, centered packing). Every pinned strip takes it (the
+   predicate that pins a pane is the one that collapses its chips), so no
+   text-tab shape survives for the pinned shell. The tabbar's zero gap plus
+   four chips still fit a 320px column with room. */
 .dock-pane.pinned .dock-tab.ic-only {
   flex: none;
   width: 32px;

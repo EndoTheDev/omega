@@ -170,8 +170,8 @@ describe("the wiring: the chip renders only when visible, the strip holds the re
     assert.match(pane, /hiddenTabMenuItems\(/);
     assert.match(
       pane,
-      /if \(paneZone\.value !== "right"\) return;/,
-      "the rule is the secondary sidebar's strip",
+      /if \(paneZone\.value !== "right"\) return \[\];/,
+      "the hidden chips stay the secondary sidebar's strip",
     );
   });
 

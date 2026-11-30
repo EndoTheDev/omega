@@ -57,11 +57,13 @@
       </span>
       </template>
       <template v-if="shows('cache')">
+      <!-- the provider's own figure, and NO row when it reported none: a slot reading
+           "not reported" is noise on the bar -->
       <span
+        v-if="cachePercent != null"
         class="seg hide-sm"
-        :class="{ muted: cachePercent == null }"
-        :title="cacheTitle">
-        {{ cacheLabel }}
+        title="prompt cache hit share of the latest response">
+        {{ formatCacheShare(cachePercent) }} cache
       </span>
       </template>
       <template v-if="shows('context')">
@@ -412,19 +414,6 @@
       }),
     );
   }
-
-  // the prompt-cache segment: the provider's own report, or the plain word for
-  // its absence - a nil cache figure never renders as a measured zero.
-  const cacheLabel = computed(() =>
-    props.cachePercent == null
-      ? `cache ${NOT_REPORTED}`
-      : `${formatCacheShare(props.cachePercent)} cache`,
-  );
-  const cacheTitle = computed(() =>
-    props.cachePercent == null
-      ? "prompt cache: the provider reported no cache figure for the latest response"
-      : "prompt cache hit share of the latest response",
-  );
 
   const providerSourced = computed(() => typeof props.providerReachable === "boolean");
   const databaseSourced = computed(() => typeof props.databaseHealthy === "boolean");

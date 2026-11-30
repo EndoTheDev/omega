@@ -96,7 +96,7 @@ export interface ChatState {
   // the last STORE-reported cumulative total: the base a live run counts onto
   tokensDurable: number;
   // the latest response's prompt-cache share (percent, one decimal); null = the
-  // provider reported no cache figure - the bar says "not reported", never 0%
+  // provider reported no cache figure - the bar leaves the slot empty, never 0%
   cachePercent: number | null;
   tokensPerSecond: number;
   liveDeltasPerSecond: number;
