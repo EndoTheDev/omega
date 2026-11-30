@@ -270,6 +270,8 @@ The webui Cron tab edits every field through `POST /cron/save` +
 An agent-home wake job is refused by the editor (the cross-home law);
 the refusal reads the row's `agent_owned` mark, so a main-home job
 that authors its own `agent:` stays editable.
+The create dialog refuses a name the main home already uses (edit the
+row to change it); the edit row keeps the in-place replace.
 omega can propose jobs in conversation but never writes the file
 itself.
 
