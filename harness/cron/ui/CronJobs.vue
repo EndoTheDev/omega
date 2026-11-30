@@ -713,7 +713,7 @@
     editor.value.busy = true;
     editor.value.error = "";
     try {
-      jobs.value = await saveCronJob(editor.value.draft);
+      jobs.value = await saveCronJob(editor.value.draft, editor.value.creating);
       editor.value = null;
       error.value = "";
     } catch (e) {

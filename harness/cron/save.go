@@ -22,6 +22,7 @@ import (
 // cronSaver is the write face the job editor rides, separate from the reader.
 type cronSaver interface {
 	SaveJob(job Job) ([]JobInfo, error)
+	CreateJob(job Job) ([]JobInfo, error)
 	DeleteJob(name string) ([]JobInfo, error)
 }
 
@@ -38,6 +39,11 @@ type jobWire struct {
 	Agent    string   `json:"agent,omitempty"`
 	Model    string   `json:"model,omitempty"`
 	Enabled  bool     `json:"enabled"`
+
+	// ExpectNew carries the create dialog's intent: a name the MAIN home
+	// already owns is refused, because replacing it is the edit row's job.
+	// Absent (false) keeps the upsert - the edit row's replace.
+	ExpectNew bool `json:"expect_new,omitempty"`
 }
 
 func (w jobWire) toJob() Job {
@@ -61,6 +67,17 @@ func (w jobWire) toJob() Job {
 // unknown or reload-failing write leaves the file untouched - server truth never fakes
 // a swap.
 func (r *Runner) SaveJob(job Job) ([]JobInfo, error) {
+	return r.saveJob(job, false)
+}
+
+// CreateJob is the create dialog's face: a name the MAIN home already owns is a loud
+// refusal, never the upsert's silent replace. Replacing an existing job is the edit
+// row's act, and its request never carries the create intent.
+func (r *Runner) CreateJob(job Job) ([]JobInfo, error) {
+	return r.saveJob(job, true)
+}
+
+func (r *Runner) saveJob(job Job, expectNew bool) ([]JobInfo, error) {
 	// The inheritance chain is applied to the editor's job BEFORE it is marshalled, so the
 	// file the operator reads carries the chain's own shape: an absent field where the
 	// value is inherited, never a resolved copy pinned as authored.
@@ -86,6 +103,15 @@ func (r *Runner) SaveJob(job Job) ([]JobInfo, error) {
 	for _, e := range r.jobsSnapshot() {
 		if e.Name == job.Name && e.IsAgent() {
 			return nil, fmt.Errorf("job %q belongs to agent home %s; edit its config/crons.yaml", job.Name, e.Agent)
+		}
+	}
+	// The create dialog may not land on a name the main home already owns:
+	// same error voice as the ownership guard, and nothing is written.
+	if expectNew {
+		for _, e := range r.jobsSnapshot() {
+			if e.Name == job.Name {
+				return nil, fmt.Errorf("job %q already exists - edit the row instead", job.Name)
+			}
 		}
 	}
 	path := homeFile(r.home)
@@ -293,8 +319,9 @@ func namedEntry(item *yaml.Node, name string) bool {
 }
 
 // handleSaveJob serves POST /cron/save. A job name the editor may not touch (an agent
-// home's wake) is a loud 400, never a silent cross-home overwrite; a missing saver is
-// the mount posture's 501 (the toggle route's shape).
+// home's wake, or a main-home name under the create intent) is a loud 400, never a
+// silent overwrite; a missing saver is the mount posture's 501 (the toggle route's
+// shape).
 func (p *Plugin) handleSaveJob(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -316,7 +343,11 @@ func (p *Plugin) handleSaveJob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cron save: name is required", http.StatusBadRequest)
 		return
 	}
-	jobs, err := saver.SaveJob(req.toJob())
+	save := saver.SaveJob
+	if req.ExpectNew {
+		save = saver.CreateJob
+	}
+	jobs, err := save(req.toJob())
 	if err != nil {
 		http.Error(w, "cron save: "+err.Error(), http.StatusBadRequest)
 		return

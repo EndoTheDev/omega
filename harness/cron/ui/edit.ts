@@ -447,8 +447,13 @@ export function skillsVoice(skills: string[]): string {
 // saveCronJob POSTs the full job definition (the /cron/save route: the server validates
 // through the loader's own ParseConfig, upserts at the yaml.Node level, hot-reloads)
 // and answers the fresh listing in the toggle's wire contract - one response carries
-// the state it landed, then the listing re-fetches.
-export async function saveCronJob(d: JobDraft): Promise<CronJobWireFull[]> {
+// the state it landed, then the listing re-fetches. `creating` is the create dialog's
+// intent: the server refuses a name the main home already owns, and only the edit row
+// (creating false) may replace one.
+export async function saveCronJob(
+  d: JobDraft,
+  creating = false,
+): Promise<CronJobWireFull[]> {
   const body = {
     name: d.name.trim(),
     kind: d.kind,
@@ -461,6 +466,7 @@ export async function saveCronJob(d: JobDraft): Promise<CronJobWireFull[]> {
     agent: d.agent,
     model: d.model.trim(),
     enabled: d.enabled,
+    ...(creating ? { expect_new: true } : {}),
   };
   const res = await fetch("/cron/save", {
     method: "POST",

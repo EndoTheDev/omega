@@ -134,6 +134,26 @@ test("saveCronJob throws with the server detail and never re-fetches on failure"
   }
 });
 
+test("saveCronJob's create intent rides only the create dialog's request", async () => {
+  const calls = recordFetch((call) => {
+    if (call.url === "/cron/save") {
+      return { status: 200, payload: JSON.stringify([]), contentType: "application/json" };
+    }
+    if (call.url === "/cron/jobs") return { status: 200, payload: LISTING, contentType: "application/json" };
+    return { status: 404, payload: "wrong lane" };
+  });
+  try {
+    await saveCronJob(draft(), true);
+    const create = JSON.parse(calls.filter((c) => c.url === "/cron/save")[0]!.body!) as Record<string, unknown>;
+    assert.equal(create.expect_new, true, "the create dialog must carry its intent");
+    await saveCronJob(draft());
+    const edit = JSON.parse(calls.filter((c) => c.url === "/cron/save")[1]!.body!) as Record<string, unknown>;
+    assert.equal("expect_new" in edit, false, "the edit row must keep the plain upsert");
+  } finally {
+    restoreFetch();
+  }
+});
+
 test("deleteCronJob POSTs the name and answers the fresh listing; unknown is loud", async () => {
   let respond: (call: SaveCall) => FetchResponse = () =>
     ({ status: 200, payload: JSON.stringify([]), contentType: "application/json" });
