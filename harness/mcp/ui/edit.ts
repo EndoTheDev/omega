@@ -42,6 +42,21 @@ export function draftOf(s: McpServerWire): McpDraft {
   };
 }
 
+/** emptyDraft is the create form's seed: a fresh name, the stdio transport, empty
+    fields. The operator picks the transport; nothing is guessed. */
+export function emptyDraft(name = ""): McpDraft {
+  return {
+    name,
+    transport: "stdio",
+    command: "",
+    args: "",
+    env: "",
+    url: "",
+    headers: "",
+    enabled: true,
+  };
+}
+
 export function pairsToText(map: Record<string, string> | undefined, sep: string): string {
   if (!map) return "";
   return Object.keys(map)
@@ -105,6 +120,9 @@ export async function saveMcpServer(body: McpSaveBody): Promise<McpStatusWire> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`POST /mcp/save: ${res.status}`);
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(`POST /mcp/save: ${res.status}${detail ? ` - ${detail.trim()}` : ""}`);
+  }
   return (await res.json()) as McpStatusWire;
 }

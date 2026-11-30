@@ -286,9 +286,10 @@ The terminal face of the webui's Cron tab, on the same job set and the
 same writer: every verb below rides `Runner.SaveJob` /
 `Runner.DeleteJob`, the functions `POST /cron/save` and
 `POST /cron/delete` call. An `omega crons add` and an editor save land
-identically in the main home's `crons.yaml` (yaml.Node splice: file
-comments and untouched siblings survive; a replaced entry re-marshals
-clean). Validation is the loader's own schema law - a missing prompt,
+identically in the main home's `crons.yaml` (yaml.Node splice: the
+file's header comment and untouched siblings survive; every write lands
+the canonical block layout - one job per line, fixed field order, no
+comments inside an entry). Validation is the loader's own schema law - a missing prompt,
 a malformed schedule, a schedule on an interval job are refused before
 anything reaches the disk. An agent home's wake job belongs to
 `<home>/agents/<name>/config/crons.yaml` and is refused here, naming
@@ -540,10 +541,12 @@ tab's editor. Entries live in the `mcp.yaml` the loader reads
 (`<home>/mcp.yaml` legacy location first, then `<home>/config/mcp.yaml`)
 
 - the file is the store, and every write is the same law the wire
-  rides: validate, splice the one entry at the `yaml.Node` level
-  (comments and keys survive), write atomically, then swap the live
-  bridge. No restart, and a removed or disabled server's connections
-  close in the swap.
+  rides: validate, splice the one entry at the `yaml.Node` level, write
+  atomically, then swap the live bridge. Every write lands the canonical
+  block layout (one entry per line, fixed field order, comments only
+  above the top-level keys). No restart, and a removed or disabled
+  server's connections close in the swap. Two entries sharing a name are
+  a load error naming both lines - the bridge resolves one name.
 
 ```bash
 omega mcp                                      # same as `omega mcp list`

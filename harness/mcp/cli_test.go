@@ -52,10 +52,13 @@ func TestMCPCLIRoundTrip(t *testing.T) {
 		t.Fatalf("add: %v", err)
 	}
 	text := readFileString(t, mcpConfigPath(home))
-	for _, want := range []string{"name: mock", "url: " + srv.URL, "X-Key: v", "# the owner's note"} {
+	for _, want := range []string{"name: mock", "url: " + srv.URL, "X-Key: v", "# the human-authored file"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("after add, mcp.yaml missing %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "# the owner's note") {
+		t.Fatalf("an entry comment survived the canonical write:\n%s", text)
 	}
 
 	var buf bytes.Buffer

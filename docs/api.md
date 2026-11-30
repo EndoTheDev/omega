@@ -624,8 +624,10 @@ and the fields.
 
 - `GET /mcp/yaml` - answers `{path, source, writable, reason?, text}`.
   `text` is the file parsed to YAML nodes and re-rendered with every
-  `env`/`headers` VALUE under `servers` masked (`****`): comments and key
-  order survive, and the unauthenticated wire never carries a token.
+  `env`/`headers` VALUE under `servers` masked (`****`): the top-level
+  keys and the file header comments survive, entries render in the
+  canonical block layout, and the unauthenticated wire never carries a
+  token.
   `writable: false` + `reason` means there is no mcp.yaml to write -
   `MCP_SERVERS` supplies the list from the environment, or the config
   came from `mcp.json` (edit that source directly). A file that will not
@@ -641,9 +643,11 @@ and the fields.
   keep is **400** - the mask is never written as the credential), and
   the document is written atomically and hot-swapped into the live
   bridge. Answers the re-read document, so the editor adopts what
-  actually landed. Like every raw document save, the write is
-  normalized: key order and comments ride the nodes, but layout is the
-  encoder's.
+  actually landed. Like every mcp.yaml write, the save lands the
+  canonical layout: block style, the fixed field order (name, enabled,
+  command/url, env, headers), and comments only above the top-level
+  keys. A submitted document with two servers sharing a name is **400**
+  (the loader's duplicate-name law), file untouched.
 
 ### /updates (the update channel)
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sort"
 
 	"gopkg.in/yaml.v3"
 )
@@ -183,10 +184,96 @@ func enabledValue(enabled bool) string {
 	return "false"
 }
 
-// writeJobsYAML replaces the whole document node. The write is the caller's
-// responsibility to surface: a parse or lookup failure never reaches this point (the
-// file stays untouched).
+// cronFieldOrder is the fixed field order every job entry lands in. Unknown keys keep
+// their relative order behind the known ones.
+var cronFieldOrder = []string{"name", "kind", "schedule", "minutes", "prompt", "deliver", "file", "model", "enabled", "skills", "agent"}
+
+// canonicalJobsDocument is the one layout law every crons.yaml write lands: block
+// style, one job per line, the fixed field order, and no comments inside an entry. A
+// file seeded `jobs: []` or drift-ordered self-heals on the first write.
+func canonicalJobsDocument(doc *yaml.Node) {
+	body := doc
+	if doc != nil && doc.Kind == yaml.DocumentNode && len(doc.Content) == 1 {
+		body = doc.Content[0]
+	}
+	if body == nil || body.Kind != yaml.MappingNode {
+		return
+	}
+	for i := 0; i+1 < len(body.Content); i += 2 {
+		key, val := body.Content[i], body.Content[i+1]
+		if key.Kind != yaml.ScalarNode || key.Value != "jobs" || val.Kind != yaml.SequenceNode {
+			continue
+		}
+		forceBlockStyle(val)
+		stripComments(val)
+		for _, item := range val.Content {
+			if item.Kind == yaml.MappingNode {
+				orderFields(item, cronFieldOrder)
+			}
+		}
+	}
+}
+
+// forceBlockStyle clears the flow style from every collection in the subtree, so a
+// flow-styled list re-emits as one job (and one field) per line.
+func forceBlockStyle(node *yaml.Node) {
+	if node == nil {
+		return
+	}
+	if node.Kind == yaml.MappingNode || node.Kind == yaml.SequenceNode {
+		node.Style = 0
+	}
+	for _, child := range node.Content {
+		forceBlockStyle(child)
+	}
+}
+
+// stripComments removes comment nodes from the subtree: in crons.yaml comments live
+// above the file's top-level keys, never inside a job entry.
+func stripComments(node *yaml.Node) {
+	if node == nil {
+		return
+	}
+	node.HeadComment, node.LineComment, node.FootComment = "", "", ""
+	for _, child := range node.Content {
+		stripComments(child)
+	}
+}
+
+// orderFields sorts one entry's key/value pairs into the canonical order.
+func orderFields(entry *yaml.Node, order []string) {
+	rank := make(map[string]int, len(order))
+	for i, name := range order {
+		rank[name] = i
+	}
+	type pair struct{ key, value *yaml.Node }
+	pairs := make([]pair, 0, len(entry.Content)/2)
+	for i := 0; i+1 < len(entry.Content); i += 2 {
+		pairs = append(pairs, pair{entry.Content[i], entry.Content[i+1]})
+	}
+	sort.SliceStable(pairs, func(a, b int) bool {
+		return fieldRank(pairs[a].key, rank) < fieldRank(pairs[b].key, rank)
+	})
+	entry.Content = entry.Content[:0]
+	for _, p := range pairs {
+		entry.Content = append(entry.Content, p.key, p.value)
+	}
+}
+
+func fieldRank(key *yaml.Node, rank map[string]int) int {
+	if key.Kind == yaml.ScalarNode {
+		if r, ok := rank[key.Value]; ok {
+			return r
+		}
+	}
+	return len(rank)
+}
+
+// writeJobsYAML replaces the whole document node under the canonical layout. The write
+// is the caller's responsibility to surface: a parse or lookup failure never reaches
+// this point (the file stays untouched).
 func writeJobsYAML(path string, doc *yaml.Node) error {
+	canonicalJobsDocument(doc)
 	out, err := yaml.Marshal(doc)
 	if err != nil {
 		return fmt.Errorf("marshal %s: %w", path, err)

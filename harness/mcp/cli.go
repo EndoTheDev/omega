@@ -39,8 +39,9 @@ Entry flags (add/edit):
   --enabled[=false]    whether the bridge connects this server (add default: true)
 
 A command entry and a url entry are exclusive; args/env belong to stdio,
-headers to http. Writes land in the mcp.yaml the loader reads (comments and
-style survive the splice), atomically, then the live bridge swaps - no
+headers to http. Writes land in the mcp.yaml the loader reads under the
+canonical layout (block style, fixed field order, comments only above the
+top-level keys), atomically, then the live bridge swaps - no
 restart. Adding on a home with no mcp.yaml creates <home>/config/mcp.yaml.
 `
 

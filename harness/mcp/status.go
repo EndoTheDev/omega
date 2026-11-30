@@ -332,7 +332,7 @@ func enabledValue(enabled bool) string {
 // the caller's responsibility to surface: a parse or lookup failure never reaches this
 // point (the file stays untouched).
 func writeYAML(path string, doc *yaml.Node) error {
-	out, err := yaml.Marshal(doc)
+	out, err := marshalServersDocument(doc)
 	if err != nil {
 		return fmt.Errorf("marshal %s: %w", path, err)
 	}

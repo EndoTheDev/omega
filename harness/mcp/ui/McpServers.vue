@@ -23,14 +23,96 @@
         class="band-tool"
         :title="addTitle"
         aria-label="add mcp server"
-        :disabled="!docWritable || addBusy"
-        @click="addServer">
+        :disabled="!docWritable"
+        @click="startNew">
         <Icon
           name="plus"
           :size="13" />
       </button>
     </TabBand>
     <div class="mcp-body">
+    <!--
+      THE ENTRY FORM: the band's + opens it in create mode, the row menu's Edit opens it
+      on the whole entry off GET /mcp/servers. One write face for both - POST /mcp/save,
+      the route `omega mcp add|edit` already rides - so the yaml editor is never the
+      create path.
+    -->
+    <div
+      v-if="editor"
+      class="mcp-editor">
+      <p class="mcp-editor-title">{{ editor.creating ? "add mcp server" : `edit ${editor.draft.name}` }}</p>
+      <label class="mcp-editor-field">
+        <span class="mcp-editor-label">name</span>
+        <input
+          v-model="editor.draft.name"
+          :readonly="!editor.creating"
+          class="mcp-editor-input" />
+      </label>
+      <label
+        v-if="editor.creating"
+        class="mcp-editor-field">
+        <span class="mcp-editor-label">transport</span>
+        <select
+          v-model="editor.draft.transport"
+          class="mcp-editor-input">
+          <option value="stdio">stdio (command)</option>
+          <option value="http">http (url)</option>
+        </select>
+      </label>
+      <template v-if="editor.draft.transport === 'stdio'">
+        <label class="mcp-editor-field">
+          <span class="mcp-editor-label">command</span>
+          <input
+            v-model="editor.draft.command"
+            class="mcp-editor-input" />
+        </label>
+        <label class="mcp-editor-field">
+          <span class="mcp-editor-label">args (one per line)</span>
+          <textarea
+            v-model="editor.draft.args"
+            class="mcp-editor-input"
+            rows="2"></textarea>
+        </label>
+        <label class="mcp-editor-field">
+          <span class="mcp-editor-label">env (KEY=VALUE per line)</span>
+          <textarea
+            v-model="editor.draft.env"
+            class="mcp-editor-input"
+            rows="2"></textarea>
+        </label>
+      </template>
+      <template v-else>
+        <label class="mcp-editor-field">
+          <span class="mcp-editor-label">url</span>
+          <input
+            v-model="editor.draft.url"
+            class="mcp-editor-input" />
+        </label>
+        <label class="mcp-editor-field">
+          <span class="mcp-editor-label">headers (key: value per line)</span>
+          <textarea
+            v-model="editor.draft.headers"
+            class="mcp-editor-input"
+            rows="2"></textarea>
+        </label>
+      </template>
+      <p
+        v-if="editorError"
+        class="mcp-detail-error">{{ editorError }}</p>
+      <div class="mcp-editor-actions">
+        <button
+          type="button"
+          class="mcp-editor-save"
+          :disabled="busy !== null"
+          @click="saveEditor">
+          {{ editor.creating ? "add server" : "save entry" }}
+        </button>
+        <button
+          type="button"
+          class="mcp-editor-cancel"
+          @click="cancelEditor">cancel</button>
+      </div>
+    </div>
     <p
       v-if="docHint"
       class="mcp-doc-hint">{{ docHint }}</p>
@@ -118,83 +200,13 @@
           </p>
           <!--
             THE ROW DETAIL (the menu's Open): the recorded failure in full - the state
-            label ellipsizes it - and where the entry is authored. The panel writes the
-            enabled flag and a delete only; the config's args/env/headers never reach the
-            wire, so editing here would drop them.
+            label ellipsizes it - and the delete arm. The entry form is the panel's one
+            editor, above the rows.
           -->
           <div
             v-if="openName === s.name"
             class="mcp-detail">
             <p class="mcp-detail-note">{{ MCP_DETAIL_NOTE }}</p>
-            <!--
-              THE ENTRY FORM (the menu's Edit): the whole entry comes off GET /mcp/servers,
-              so the save through POST /mcp/save cannot drop an arg or an env-carried token.
-              Name and transport are identity (the CLI's edit law): neither changes here.
-            -->
-            <div
-              v-if="editing === s.name && draft"
-              class="mcp-editor">
-              <label class="mcp-editor-field">
-                <span class="mcp-editor-label">name</span>
-                <input
-                  :value="draft.name"
-                  class="mcp-editor-input"
-                  readonly />
-              </label>
-              <template v-if="draft.transport === 'stdio'">
-                <label class="mcp-editor-field">
-                  <span class="mcp-editor-label">command</span>
-                  <input
-                    v-model="draft.command"
-                    class="mcp-editor-input" />
-                </label>
-                <label class="mcp-editor-field">
-                  <span class="mcp-editor-label">args (one per line)</span>
-                  <textarea
-                    v-model="draft.args"
-                    class="mcp-editor-input"
-                    rows="2"></textarea>
-                </label>
-                <label class="mcp-editor-field">
-                  <span class="mcp-editor-label">env (KEY=VALUE per line)</span>
-                  <textarea
-                    v-model="draft.env"
-                    class="mcp-editor-input"
-                    rows="2"></textarea>
-                </label>
-              </template>
-              <template v-else>
-                <label class="mcp-editor-field">
-                  <span class="mcp-editor-label">url</span>
-                  <input
-                    v-model="draft.url"
-                    class="mcp-editor-input" />
-                </label>
-                <label class="mcp-editor-field">
-                  <span class="mcp-editor-label">headers (key: value per line)</span>
-                  <textarea
-                    v-model="draft.headers"
-                    class="mcp-editor-input"
-                    rows="2"></textarea>
-                </label>
-              </template>
-              <p
-                v-if="editorError"
-                class="mcp-detail-error">{{ editorError }}</p>
-              <div class="mcp-editor-actions">
-                <button
-                  type="button"
-                  class="mcp-editor-save"
-                  :disabled="busy !== null"
-                  @click="saveEdit(s)">
-                  {{ busy === s.name ? "saving..." : "save entry" }}
-                </button>
-                <button
-                  type="button"
-                  class="mcp-editor-cancel"
-                  @click="cancelEdit">cancel</button>
-              </div>
-            </div>
             <p
               v-if="s.error"
               class="mcp-detail-error">{{ s.error }}</p>
@@ -228,7 +240,7 @@
   import { reloadMcpServers } from "./reload";
   import { deleteMcpServer } from "./remove";
   import { setMcpServerEnabled } from "./toggle";
-  import { draftOf, draftToBody, saveMcpServer, type McpDraft } from "./edit";
+  import { emptyDraft, draftOf, draftToBody, saveMcpServer, type McpDraft } from "./edit";
   import { openContextMenu } from "~/composables/contextMenu";
   import {
     CONFIG_DOCUMENTS,
@@ -238,7 +250,7 @@
     type ConfigDocumentWire,
   } from "~/composables/configDocument";
   import { mcpMenuItems } from "./mcpMenu";
-  import { documentRows, uniqueServerName, withServer } from "./serversDocument";
+  import { uniqueServerName } from "./serversDocument";
   import {
     MCP_EMPTY_HINT,
     MCP_EMPTY_TEXT,
@@ -278,8 +290,6 @@
   // can write (and, when it cannot, the source's own sentence says why)
   const doc = ref<ConfigDocumentWire | null>(null);
   const docFault = ref("");
-  const addBusy = ref(false);
-  const addFault = ref("");
 
   const docWritable = computed(() => doc.value?.writable === true);
   const docView = computed(() =>
@@ -287,7 +297,6 @@
   );
   /** the one honest line under the band: the refusal when the door is shut, else "" */
   const docHint = computed(() => {
-    if (addFault.value) return addFault.value;
     if (docFault.value) return docFault.value;
     const view = docView.value;
     if (!view || view.writable) return "";
@@ -308,79 +317,59 @@
     }
   }
 
-  /** The "+": splice a skeleton entry into the file's CURRENT text and hand the tab the
-      spliced document unsaved. Text surgery rides serversDocument's withServer, so the
-      operator's comments and key order survive the add. */
-  async function addServer(): Promise<void> {
-    if (addBusy.value || !docWritable.value) return;
-    addBusy.value = true;
-    try {
-      const fresh = await fetchConfigDocument("mcp");
-      doc.value = fresh;
-      if (!docWritable.value) return;
-      const spliced = withServer(fresh.text, uniqueServerName(await documentRows(fresh.text)));
-      if (!spliced.added) {
-        addFault.value = spliced.fault ?? "";
-        return;
-      }
-      addFault.value = "";
-      openConfigDocument("mcp", spliced.text);
-    } catch (e) {
-      addFault.value = e instanceof Error ? e.message : String(e);
-    } finally {
-      addBusy.value = false;
-    }
-  }
+  // THE ONE ENTRY FORM: the band's + opens it on an empty draft, a row's Edit opens it
+  // on the whole wire entry. Both save through POST /mcp/save - the yaml editor is never
+  // the create path.
+  const editor = ref<{ creating: boolean; draft: McpDraft } | null>(null);
+  const editorError = ref("");
 
   // the per-server toggle POSTs /mcp/toggle: ONE click commits. busy holds the
   // committing row's name so a stacked double-click cannot overlap writes.
   const busy = ref<string | null>(null);
 
   // the row detail (the menu's Open) is one at a time; `confirming` is the delete arm
-  // that detail carries, so a delete is never one click from a menu row. `editing` holds
-  // the one open entry form and `draft` its unsaved values.
+  // that detail carries, so a delete is never one click from a menu row.
   const openName = ref("");
   const confirming = ref("");
-  const editing = ref("");
-  const draft = ref<McpDraft | null>(null);
-  const editorError = ref("");
 
   function openDetail(s: McpServerWire) {
-    const closing = openName.value === s.name;
-    openName.value = closing ? "" : s.name;
+    openName.value = openName.value === s.name ? "" : s.name;
     confirming.value = "";
-    if (closing || editing.value !== s.name) cancelEdit();
+  }
+
+  /** The "+": the create form. The draft starts on a name the listing does not carry,
+      and the save is the schema-checked POST /mcp/save. */
+  function startNew() {
+    if (!docWritable.value) return;
+    editor.value = { creating: true, draft: emptyDraft(uniqueServerName(rows.value)) };
+    editorError.value = "";
   }
 
   function startEdit(s: McpServerWire) {
-    openName.value = s.name;
     confirming.value = "";
-    editing.value = s.name;
-    draft.value = draftOf(s);
+    editor.value = { creating: false, draft: draftOf(s) };
     editorError.value = "";
   }
 
-  function cancelEdit() {
-    editing.value = "";
-    draft.value = null;
+  function cancelEditor() {
+    editor.value = null;
     editorError.value = "";
   }
 
-  /** The entry form's one write: POST /mcp/save answers the fresh listing, so the panel
+  /** The form's one write: POST /mcp/save answers the fresh listing, so the panel
       re-renders from server truth. A refusal keeps the draft (and its message) on screen. */
-  async function saveEdit(s: McpServerWire): Promise<void> {
-    if (busy.value !== null || !draft.value) return;
-    const { body, error: problem } = draftToBody(draft.value);
+  async function saveEditor(): Promise<void> {
+    if (busy.value !== null || !editor.value) return;
+    const { body, error: problem } = draftToBody(editor.value.draft);
     if (!body) {
       editorError.value = problem;
       return;
     }
-    busy.value = s.name;
+    busy.value = editor.value.draft.name;
     try {
       rows.value = serverRows(await saveMcpServer(body));
       error.value = "";
-      openName.value = "";
-      cancelEdit();
+      cancelEditor();
     } catch (e) {
       editorError.value = e instanceof Error ? e.message : String(e);
     } finally {
@@ -393,7 +382,7 @@
     apply(s);
   }
 
-  /** THE ROW MENU: Open unfolds the detail, Edit unfolds the entry form, edit as yaml opens
+  /** THE ROW MENU: Open unfolds the detail, Edit opens the entry form, edit as yaml opens
       the document tab, Enable/Disable IS the pill, Delete arms the detail's one confirm. */
   function onRowMenu(e: MouseEvent, s: McpServerWire) {
     const items = mcpMenuItems(
@@ -404,7 +393,7 @@
         openYaml: () => openConfigDocument("mcp"),
         toggle: () => onToggle(s),
         remove: () => {
-          cancelEdit();
+          cancelEditor();
           openName.value = s.name;
           confirming.value = s.name;
         },
@@ -688,6 +677,14 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+    margin-bottom: 8px;
+    padding: 6px 0 8px;
+    border-bottom: 1px solid color-mix(in srgb, currentcolor 10%, transparent);
+  }
+  .mcp-editor-title {
+    margin: 0;
+    font-size: 11px;
+    opacity: 0.7;
   }
   .mcp-editor-field {
     display: flex;
