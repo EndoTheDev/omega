@@ -25,11 +25,15 @@ import (
 type finalizeRequest struct {
 	ExePath    string
 	StagedPath string
-	NewVersion string
-	ConfigPath string
-	Origin     string
-	PortAddr   string
-	Window     time.Duration
+	// StagedTwinPath / TwinPath are the Windows console twin's staged and installed
+	// paths; both empty when the release carried no twin or the platform has none.
+	StagedTwinPath string
+	TwinPath       string
+	NewVersion     string
+	ConfigPath     string
+	Origin         string
+	PortAddr       string
+	Window         time.Duration
 
 	// Stop gracefully stops the serving runtime (the parent must release the port and the
 	// store before the child boots). Unix exec needs none: the image is replaced.
@@ -136,6 +140,14 @@ func (m *updateManager) Finalize(ctx context.Context, force bool) (core.UpdateSt
 		Sleep:      m.sleep,
 		Logf:       m.logf,
 	}
+	// The twin is a staged sibling of the exe; an older asset staged none, and the
+	// platform half then installs the exe alone.
+	if twin := consoleTwinPath(exePath); twin != "" {
+		if _, err := os.Stat(twin + stagedSuffix); err == nil {
+			req.TwinPath = twin
+			req.StagedTwinPath = twin + stagedSuffix
+		}
+	}
 	go m.finalizeRun(req, snap, active, done)
 	return m.Status(), nil
 }
@@ -153,6 +165,7 @@ func (m *updateManager) finalizeRun(req finalizeRequest, snap *updateSnapshot, a
 		// The staged artifact is the installed binary's duplicate now: drop it so a later
 		// check cannot finalize the same release twice.
 		_ = os.Remove(req.StagedPath)
+		_ = os.Remove(req.StagedTwinPath)
 		resumed := m.resumedRuns(req.Origin)
 		m.logf("update %s: window passed (health ok, version confirmed); resume receipt: %d active at shutdown, %d running after boot",
 			req.NewVersion, activeAtShutdown, resumed)
@@ -169,6 +182,7 @@ func (m *updateManager) finalizeRun(req finalizeRequest, snap *updateSnapshot, a
 	}
 	m.recordReceipt(receipt)
 	os.Remove(req.StagedPath)
+	os.Remove(req.StagedTwinPath)
 	m.logf("update %s rolled back: %v (restored: %s)", req.NewVersion, err, strings.Join(restored, ", "))
 	if restoreErr != nil {
 		m.logf("update %s rollback: the store restore failed: %v", req.NewVersion, restoreErr)

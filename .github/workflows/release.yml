@@ -43,11 +43,16 @@ jobs:
           # after, so the shipped desktop asset never shows a faceless exe
           go run ./scripts/desktopicon -syso
           go build -ldflags "-H=windowsgui -X main.omegaVersion=$VERSION" -o dist/omega.exe ./cmd/omega
+          # the console twin PATHEXT resolves the typed word to: same binary, console
+          # subsystem, so cmd.exe and PowerShell wait for it instead of racing the prompt
+          go build -ldflags "-X main.omegaVersion=$VERSION" -o dist/omega.com ./cmd/omega
           go run ./scripts/desktopicon -check dist/omega.exe
+          go run ./scripts/desktopicon -subsystem dist/omega.exe
+          go run ./scripts/desktopicon -console dist/omega.com
 
       - name: Package desktop asset
         shell: pwsh
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/desktop-package.ps1 -Version "${{ steps.version.outputs.VERSION }}" -Exe dist/omega.exe -OutDir dist
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/desktop-package.ps1 -Version "${{ steps.version.outputs.VERSION }}" -Exe dist/omega.exe -ConsoleExe dist/omega.com -OutDir dist
 
       - name: Copy-boot the packaged asset
         # the gate: install the extracted tree for real, then boot the
@@ -67,12 +72,21 @@ jobs:
 
           $dest = Join-Path $env:LOCALAPPDATA 'Programs\omega'
           $exe = Join-Path $dest 'omega.exe'
+          # the console twin: the image the typed word `omega` resolves to in cmd.exe
+          # and PowerShell, installed beside the windowed exe
+          $twin = Join-Path $dest 'omega.com'
           $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\omega.lnk'
           $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\omega'
           if (-not (Test-Path $exe)) { throw "install.ps1 left no $exe" }
+          if (-not (Test-Path $twin)) { throw "install.ps1 left no $twin" }
           if (-not (Test-Path $lnk)) { throw "install.ps1 left no Start Menu shortcut" }
           if (-not (Test-Path $key)) { throw "install.ps1 left no uninstall entry" }
           if (-not (Get-ItemProperty -Path $key).UninstallString) { throw "uninstall entry carries no UninstallString" }
+
+          # the twin is the image a shell waits on: it must execute and answer
+          $out = & $twin --version 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "installed omega.com --version exited $LASTEXITCODE`n$out" }
+          Write-Host $out.Trim()
 
           $seedHome = Join-Path $env:RUNNER_TEMP 'omega-home'
           New-Item -ItemType Directory -Force -Path (Join-Path $seedHome 'config') | Out-Null
@@ -446,10 +460,14 @@ jobs:
           # the icon group is a PE resource: the cross build needs the syso too
           go run ./scripts/desktopicon -syso
           GOOS=windows GOARCH=amd64 go build -ldflags "-H=windowsgui -X main.omegaVersion=$VERSION" -o dist/omega-$VERSION-windows_amd64/omega.exe ./cmd/omega
+          # the console twin: PATHEXT checks .COM before .EXE, so the typed word
+          # `omega` runs this image and cmd.exe/PowerShell wait for it
+          GOOS=windows GOARCH=amd64 go build -ldflags "-X main.omegaVersion=$VERSION" -o dist/omega-$VERSION-windows_amd64/omega.com ./cmd/omega
           # the packer's invariant, on the zip this build makes: a console image
-          # allocates a terminal behind every windowed start
+          # allocates a terminal behind every windowed start, and a windowed twin
+          # would race the prompt the twin exists to fix
           go run ./scripts/desktopicon -subsystem dist/omega-$VERSION-windows_amd64/omega.exe
-          cp cmd/omega/omega.cmd dist/omega-$VERSION-windows_amd64/
+          go run ./scripts/desktopicon -console dist/omega-$VERSION-windows_amd64/omega.com
           cp cmd/omega/examples/config.yaml.example dist/omega-$VERSION-windows_amd64/
           cp cmd/omega/examples/mcp.yaml.example dist/omega-$VERSION-windows_amd64/
           cd dist && zip -r "omega-$VERSION-windows_amd64.zip" "omega-$VERSION-windows_amd64/"
@@ -671,9 +689,10 @@ jobs:
           Expand-Archive -Path "omega-*windows_amd64.zip" -DestinationPath smoke
           $exe = Get-ChildItem -Path smoke -Recurse -Filter omega.exe | Select-Object -First 1
           if (-not $exe) { throw "omega.exe not found in the windows asset" }
-          # the wrapper waits for the GUI-subsystem exe; pwsh alone does not
-          $omega = Join-Path $exe.DirectoryName 'omega.cmd'
-          if (-not (Test-Path $omega)) { throw "omega.cmd missing from the windows asset" }
+          # the console twin is what a shell waits on; a zip without it leaves the
+          # typed word on the windowed image, racing the prompt
+          $omega = Join-Path $exe.DirectoryName 'omega.com'
+          if (-not (Test-Path $omega)) { throw "omega.com missing from the windows asset" }
           & $omega --version; if ($LASTEXITCODE -ne 0) { throw "omega --version exited $LASTEXITCODE" }
           & $omega run --help; if ($LASTEXITCODE -ne 0) { throw "omega run --help exited $LASTEXITCODE" }
 

@@ -41,20 +41,21 @@ LDFLAGS="-X main.omegaVersion=$VERSION"
 HOST_OS=$(go env GOOS)
 if [ "$HOST_OS" = "windows" ]; then
 	BIN=bin/omega.exe
-	LDFLAGS="-H=windowsgui $LDFLAGS"
 	# The icon group lives in the PE resource table: generate it before the build,
 	# prove it landed after, or every shell surface shows a faceless exe.
 	echo "==> icon resource"
 	go run ./scripts/desktopicon -syso
+	# The pair is the contract: omega.exe is the windowed image a double-click lands
+	# on, omega.com the console image the typed word resolves to (PATHEXT checks .COM
+	# before .EXE), so cmd.exe and PowerShell wait for the loop instead of racing it.
+	go build -ldflags "-H=windowsgui $LDFLAGS" -o "$BIN" ./cmd/omega
+	go build -ldflags "$LDFLAGS" -o bin/omega.com ./cmd/omega
+	go run ./scripts/desktopicon -check "$BIN"
+	go run ./scripts/desktopicon -subsystem "$BIN"
+	go run ./scripts/desktopicon -console bin/omega.com
 else
 	BIN=bin/omega
-fi
-go build -ldflags "$LDFLAGS" -o "$BIN" ./cmd/omega
-if [ "$HOST_OS" = "windows" ]; then
-	go run ./scripts/desktopicon -check "$BIN"
-	# cmd.exe and PowerShell do not wait for a GUI-subsystem exe; the wrapper waits.
-	cp cmd/omega/omega.cmd bin/omega.cmd
-	echo "    bin/omega.cmd (the cmd.exe and PowerShell entry)"
+	go build -ldflags "$LDFLAGS" -o "$BIN" ./cmd/omega
 fi
 echo "    $BIN (version: $VERSION)"
 echo "==> done"

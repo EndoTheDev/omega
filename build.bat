@@ -26,9 +26,15 @@ REM -H=windowsgui: no console on a shell double-click; AttachConsole at startup 
 REM the terminal launch (CLI loop) from the shell launch (window).
 go build -ldflags "-H=windowsgui -X main.omegaVersion=%VERSION%" -o bin\omega.exe .\cmd\omega
 if errorlevel 1 exit /b 1
+REM The console twin: PATHEXT checks .COM before .EXE, so the typed word `omega` runs
+REM this image and cmd.exe/PowerShell wait for it instead of racing the prompt.
+go build -ldflags "-X main.omegaVersion=%VERSION%" -o bin\omega.com .\cmd\omega
+if errorlevel 1 exit /b 1
 go run .\scripts\desktopicon -check bin\omega.exe
 if errorlevel 1 exit /b 1
-REM cmd.exe and PowerShell do not wait for a GUI-subsystem exe; the wrapper waits.
-copy /y cmd\omega.cmd bin\omega.cmd >nul
-echo    bin\omega.exe (version: %VERSION%)
+go run .\scripts\desktopicon -subsystem bin\omega.exe
+if errorlevel 1 exit /b 1
+go run .\scripts\desktopicon -console bin\omega.com
+if errorlevel 1 exit /b 1
+echo    bin\omega.exe + bin\omega.com (version: %VERSION%)
 echo ==^> done

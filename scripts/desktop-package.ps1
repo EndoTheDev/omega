@@ -1,20 +1,21 @@
 #!/usr/bin/env pwsh
 # Packages the Windows desktop asset: dist/omega-<version>-windows-desktop.zip
 #
-# Shape: the portable tree (omega.exe, omega.cmd, the example configs) plus install.ps1 /
-# uninstall.ps1, which copy into %LOCALAPPDATA%\Programs\omega, create the Start
-# Menu shortcut and write the HKCU uninstall entry. Wails v3's own packaging
-# targets (nsis/msix) plan from a wails.yaml project manifest this repo does not
-# carry, so the installer is the two scripts, not an external toolchain.
+# Shape: the portable tree (omega.exe the windowed image, omega.com the console twin,
+# the example configs) plus install.ps1 / uninstall.ps1, which copy into
+# %LOCALAPPDATA%\Programs\omega, create the Start Menu shortcut and write the HKCU
+# uninstall entry. Wails v3's own packaging targets (nsis/msix) plan from a wails.yaml
+# project manifest this repo does not carry, so the installer is the two scripts, not an
+# external toolchain.
 #
-# Usage: pwsh scripts/desktop-package.ps1 -Version v0.19.0 -Exe dist/omega.exe
+# Usage: pwsh scripts/desktop-package.ps1 -Version v0.19.0 -Exe dist/omega.exe -ConsoleExe dist/omega.com
 [CmdletBinding()]
 param(
 	[Parameter(Mandatory = $true)][string]$Version,
 	[Parameter(Mandatory = $true)][string]$Exe,
+	[Parameter(Mandatory = $true)][string]$ConsoleExe,
 	[string]$OutDir = 'dist',
-	[string]$ExamplesDir = 'cmd/omega/examples',
-	[string]$Shim = 'cmd/omega/omega.cmd'
+	[string]$ExamplesDir = 'cmd/omega/examples'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,17 +26,22 @@ $zip = Join-Path $OutDir "$name.zip"
 
 # The image itself is the contract: a console subsystem allocates a terminal
 # behind every windowed start, so refuse one before anything is staged. The
-# reader is the same tool that proves the icon group - one header walk.
+# reader is the same tool that proves the icon group - one header walk. The twin
+# is the opposite gate: a windowed omega.com would race the prompt again.
 & go run ./scripts/desktopicon -subsystem $Exe
 if ($LASTEXITCODE -ne 0) {
 	throw "desktop-package: refusing to pack $Exe (windowed-subsystem gate exited $LASTEXITCODE)"
+}
+& go run ./scripts/desktopicon -console $ConsoleExe
+if ($LASTEXITCODE -ne 0) {
+	throw "desktop-package: refusing to pack $ConsoleExe (console-subsystem gate exited $LASTEXITCODE)"
 }
 
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
 Copy-Item -Path $Exe -Destination (Join-Path $stage 'omega.exe') -Force
-Copy-Item -Path $Shim -Destination $stage -Force
+Copy-Item -Path $ConsoleExe -Destination (Join-Path $stage 'omega.com') -Force
 Copy-Item -Path (Join-Path $ExamplesDir 'config.yaml.example') -Destination $stage -Force
 Copy-Item -Path (Join-Path $ExamplesDir 'mcp.yaml.example') -Destination $stage -Force
 
@@ -50,7 +56,7 @@ $dest = if ($env:OMEGA_INSTALL_DIR) { $env:OMEGA_INSTALL_DIR } else { Join-Path 
 
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 Copy-Item -Path (Join-Path $src 'omega.exe') -Destination $dest -Force
-Copy-Item -Path (Join-Path $src 'omega.cmd') -Destination $dest -Force
+Copy-Item -Path (Join-Path $src 'omega.com') -Destination $dest -Force
 Copy-Item -Path (Join-Path $src 'uninstall.ps1') -Destination $dest -Force
 Get-ChildItem -Path $src -Filter '*.example' -File | Copy-Item -Destination $dest -Force
 
@@ -76,7 +82,7 @@ Set-ItemProperty -Path $key -Name NoRepair -Value 1 -Type DWord
 
 Write-Host "omega desktop @@VERSION@@ installed to $dest"
 Write-Host "Start Menu: $lnk"
-Write-Host "First run: 'omega setup', then launch omega from the Start Menu."
+Write-Host "First run: omega.com setup in the install dir, then launch omega from the Start Menu."
 '@ -replace '@@VERSION@@', $displayVersion
 
 $uninstall = @'
