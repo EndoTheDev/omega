@@ -4,8 +4,6 @@ import type { SettingGroup, SettingKnob } from "../../composables/omega";
 export const GENERAL_SUBGROUP = "general";
 export const COMMON_CATEGORY = "common";
 export const MODULES_CATEGORY = "modules";
-export const MCP_CATEGORY = "mcp";
-export const CRON_CATEGORY = "cron";
 export const NAV_STORAGE_KEY = "omega.settings-category";
 
 // The pane's sections are classified in DATA. A reclassification edits one
@@ -205,35 +203,6 @@ export interface NavCategory {
 
 export function categoryCount(cat: NavCategory): number {
   return cat.count ?? cat.knobs.length;
-}
-
-/** the MCP servers entry the pane APPENDS to the nav: its rows are the parsed document,
-    not knobs, so documentFor never emits it - this entry is what makes it a jump
-    target. */
-export function mcpNavCategory(count = 0): NavCategory {
-  return {
-    id: MCP_CATEGORY,
-    label: "mcp",
-    flat: true,
-    surface: SURFACE_BACKEND,
-    knobs: [],
-    subgroups: [],
-    count,
-  };
-}
-
-/** the CRON entry the pane APPENDS to the nav: its rows are a document section, not
-    knobs, so documentFor never emits it - this entry is what makes it a jump target. */
-export function cronNavCategory(count = 0): NavCategory {
-  return {
-    id: CRON_CATEGORY,
-    label: "cron",
-    flat: true,
-    surface: SURFACE_BACKEND,
-    knobs: [],
-    subgroups: [],
-    count,
-  };
 }
 
 /** the MODULES entry the pane APPENDS to the nav: documentFor walks knobs and never
