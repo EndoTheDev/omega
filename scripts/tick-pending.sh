@@ -181,12 +181,45 @@ NEGATED = re.compile(r"\b(not[ \t-]+(settled|decided)|unsettled|undecided)\b", r
 # word still owed, an awaited answer, or an unsettled/negated verdict. Fourteen
 # settled rulings on the live board read "verbatim from the vault" / "option A"
 # and never say SETTLED; treating "no verdict word" as pending re-asked every
-# one of them - the exact loop this script exists to end.
+# one of them - the exact loop this script exists to end. A quote is not an ask:
+# the probe is stripped of quoted spans first (unquoted, below).
 OPEN = re.compile(
     r"\?|\bowed\b|\bawait\w*\b|\bpending\b|\bunsettled\b"
     r"|\bneeds?[ \t]+(his|endo)\b|\bto[ \t]+be[ \t]+ruled\b|\bnot[ \t]+yet\b",
     re.I,
 )
+
+QUOTES = "\"'`"
+
+
+def unquoted(probe):
+    """The probe with quoted spans removed, so the verdict tests read the ruling's
+    OWN words and never text it quotes. A ruling that records the question it
+    answered ("what did the asker actually want?") is a decision, not an ask -
+    testing the raw probe re-asked such a card on every pass, forever.
+
+    One rule for all three tests (NEGATED/DECIDED/OPEN), no per-test edges: a
+    span runs to its own closing quote, an unterminated one to the end of the
+    probe. An apostrophe inside a word opens nothing - `don't` half-opening a
+    span would swallow the real question mark that follows it, and a false
+    SETTLED is the dangerous direction."""
+    out = []
+    quote = ""
+    for i, ch in enumerate(probe):
+        if quote:
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in QUOTES:
+            if ch == "'" and i and probe[i - 1].isalnum():
+                out.append(ch)  # an apostrophe, not a quote
+                continue
+            quote = ch
+            out.append(" ")  # a stripped span must not fuse its neighbours
+            continue
+        out.append(ch)
+    return "".join(out)
+
 
 # A body/comment that ASKS for his word (the triage shape).
 ASKS = re.compile(
@@ -246,11 +279,12 @@ def markers(body):
             probe = lines[0]
             if len(lines) > 1:  # a verdict on the marker's next line still counts
                 probe = probe + " " + lines[1].strip()[:120]
-            if NEGATED.search(probe):
+            own = unquoted(probe)  # quoted spans never carry the verdict
+            if NEGATED.search(own):
                 found.append(("unsettled", one_line(head, 90)))
-            elif DECIDED.search(probe):
+            elif DECIDED.search(own):
                 found.append(("settled", one_line(head, 90)))
-            elif OPEN.search(probe):
+            elif OPEN.search(own):
                 found.append(("unsettled", one_line(head, 90)))
             else:
                 found.append(("settled", one_line(head, 90)))
