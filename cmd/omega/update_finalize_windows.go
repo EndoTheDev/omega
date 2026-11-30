@@ -9,6 +9,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"time"
 )
 
@@ -21,20 +22,16 @@ func finalizePlatform(req finalizeRequest) (finalizeOutcome, error) {
 	}
 	// The console twin installs with its exe or not at all: a newer omega.com beside a
 	// reverted exe would resolve the typed word to a release nobody accepted.
-	twinInstalled := false
+	twinHadPrior := req.TwinPath != "" && fileExists(req.TwinPath)
 	if req.TwinPath != "" {
 		if err := req.Swap(req.StagedTwinPath, req.TwinPath); err != nil {
+			revertTwinSlot(req, twinHadPrior)
 			_ = req.Rollback(req.ExePath, req.ExePath+".bak")
 			return finalizeOutcome{Serving: true}, fmt.Errorf("swap the console twin: %w", err)
 		}
-		twinInstalled = true
 	}
 	revert := func() {
-		if twinInstalled {
-			if err := req.Rollback(req.TwinPath, req.TwinPath+".bak"); err != nil && req.Logf != nil {
-				req.Logf("update: reverting the console twin: %v", err)
-			}
-		}
+		revertTwinSlot(req, twinHadPrior)
 		_ = req.Rollback(req.ExePath, req.ExePath+".bak")
 	}
 	if req.Stop != nil {
@@ -66,6 +63,26 @@ func finalizePlatform(req finalizeRequest) (finalizeOutcome, error) {
 		return finalizeOutcome{}, err
 	}
 	return finalizeOutcome{}, nil
+}
+
+// revertTwinSlot returns the twin slot to its pre-install state. A twin the update
+// replaced comes back from omega.com.bak; a twin the update introduced - a first
+// install leaves no .bak - is REMOVED, because a newer omega.com beside a reverted exe
+// resolves the typed word to a release nobody accepted, and with no twin the typed word
+// falls back to the restored omega.exe.
+func revertTwinSlot(req finalizeRequest, hadPrior bool) {
+	if req.TwinPath == "" {
+		return
+	}
+	if hadPrior {
+		if err := req.Rollback(req.TwinPath, req.TwinPath+".bak"); err != nil && req.Logf != nil {
+			req.Logf("update: reverting the console twin: %v", err)
+		}
+		return
+	}
+	if err := os.Remove(req.TwinPath); err != nil && !os.IsNotExist(err) && req.Logf != nil {
+		req.Logf("update: removing the first-install console twin: %v", err)
+	}
 }
 
 // spawnFinalizeChild starts the installed binary detached, exactly like the desktop's

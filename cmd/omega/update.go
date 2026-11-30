@@ -590,12 +590,11 @@ var rollbackTo = func(req rollbackRequest) error {
 		return fmt.Errorf("rollback: %w", err)
 	}
 	// The console twin carries its own one-generation backup; a rollback that left the
-	// typed word on the failed release would undo the exe half only.
+	// typed word on the failed release would undo the exe half only. A first install has
+	// no backup to restore, so the twin this rollback rejects is removed instead.
 	if twin := consoleTwinPath(req.ExePath); twin != "" {
-		if _, err := os.Stat(twin + ".bak"); err == nil {
-			if err := rollbackSwap(twin, twin+".bak"); err != nil {
-				fmt.Fprintf(os.Stderr, "omega: warning - the console twin was not rolled back: %v\n", err)
-			}
+		if err := revertInstalledTwin(twin); err != nil {
+			fmt.Fprintf(os.Stderr, "omega: warning - the console twin was not rolled back: %v\n", err)
 		}
 	}
 
@@ -629,6 +628,20 @@ var (
 		return nil
 	}
 )
+
+// revertInstalledTwin is the manual rollback's twin half. A twin with a .bak was
+// replaced by the rejected release: swap the old one back. No .bak means the release
+// introduced the twin (a first install), so there is nothing to restore and the twin
+// goes - left in place, the typed word would keep resolving to the rejected release.
+func revertInstalledTwin(twin string) error {
+	if _, err := os.Stat(twin + ".bak"); err == nil {
+		return rollbackSwap(twin, twin+".bak")
+	}
+	if err := os.Remove(twin); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove the first-install twin: %w", err)
+	}
+	return nil
+}
 
 // probeLiveServe reports whether an omega serve answers on origin and how many runs it
 // holds. Reachability is the fact the store half needs - the serve owns the sqlite handle -
