@@ -419,6 +419,26 @@ def scrub(text, modules, carried=None, carried_methods=None):
                     # t_4a1ed765) - anchoring it kills live lines.
                     if not re.match(r"^\s*(if|for|switch)\b", ln):
                         collect_anchors(ln)
+                    # a dying case GUARD takes its arm with it: the guard
+                    # reads the module, so every statement under it routes
+                    # the module's rows. Killing the head alone strands a
+                    # live-looking body as a bare statement inside the
+                    # switch - a syntax error, not a wire (the provider
+                    # proof's setServingInstance arm).
+                    am = re.match(r"^(\s*)(case\b|default:)", ln)
+                    if am:
+                        arm_indent = len(am.group(1))
+                        j3 = i + 1
+                        while j3 < n:
+                            l3 = chunk[j3]
+                            if l3.strip() and len(l3) - len(l3.lstrip()) <= arm_indent:
+                                break
+                            j3 += 1
+                        for b in chunk[i + 1:j3]:
+                            collect_anchors(b)
+                        kill.update(range(i, j3))
+                        i = j3
+                        continue
                     delta = ln.count("{") - ln.count("}")
                     if ln.rstrip().endswith("{"):
                         # a wire-headed conditional dies WITH its block:
@@ -535,6 +555,17 @@ def scrub(text, modules, carried=None, carried_methods=None):
                             kill.update(range(i, j))
                             i = j
                             continue
+                        # (d) a switch whose every arm is a bare label is
+                        # module routing with the bodies gone: the
+                        # leftover `default:` compiles but routes
+                        # nothing, and it keeps the dead function (and
+                        # the module-shaped signature) alive. An arm with
+                        # any statement under it keeps the switch.
+                        if re.match(r"^\s*switch\b", ln) and all(
+                                re.match(r"^\s*(case\b|default:)", b) for b in code):
+                            kill.update(range(i, j))
+                            i = j
+                            continue
                         # none of (a)(b)(c) fired, or the block never closed
                         # inside this chunk: the head lives, and the scan
                         # reaches its body lines one by one
@@ -569,10 +600,16 @@ def scrub(text, modules, carried=None, carried_methods=None):
                         kill.add(i)
                         i += 1
                         continue
-                # orphaned switch case: its body is gone
+                # orphaned switch case: its body is gone. The head must
+                # still NAME the module (`case "memory":` - the string is
+                # the wire mark_word reads): an arm that merely sits next
+                # to another arm or the closing brace was always empty
+                # (`case <charset>:` falling through to `default:`), and
+                # adjacency alone is not a wire - the chunk may have been
+                # entered by orphaned prose above it.
                 m = re.match(r"^(\s*)(case\b|default:)", ln)
                 nxt = chunk[i + 1].strip() if i + 1 < len(chunk) else "}"
-                if m and (nxt.startswith("case ") or nxt.startswith("default:") or nxt.startswith("}")):
+                if m and mark_word(ln) and (nxt.startswith("case ") or nxt.startswith("default:") or nxt.startswith("}")):
                     kill.add(i)
                     i += 1
                     continue

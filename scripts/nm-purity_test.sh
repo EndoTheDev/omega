@@ -1141,6 +1141,91 @@ else
 fi
 rm -rf "$TESTDIR" "$SCRUBPY"
 
+# 21. the case-ARM strand (the provider proof, the nightly red): a switch
+# whose case GUARDS read the module's config is module routing. Killing
+# the guard line alone left the arm's statements behind - one of them
+# (`inst.Name = "default"`) carries no module word, so it survived as a
+# bare statement inside the switch and the scrubbed tree refused to
+# parse. The arm dies with its guard, the armless switch dies with it,
+# and the dead function takes its call sites.
+# TEETH: an always-empty arm is not an orphan. `case c >= 'a' ...:`
+# falling through to `default:` sits next to a label by construction;
+# adjacency alone must never kill it, even when orphaned prose above
+# entered the chunk.
+TESTDIR="$(mktemp -d)"
+cat > "$TESTDIR/config.go" <<'EOF'
+package main
+
+type ProviderConfig struct {
+	Serving   string
+	Instances []ProviderInstance
+}
+
+type ProviderInstance struct {
+	Name string
+	Host string
+}
+
+type Config struct {
+	Provider ProviderConfig
+}
+EOF
+cat > "$TESTDIR/serving.go" <<'EOF'
+package main
+
+func (c *Config) setServing(inst ProviderInstance) {
+	switch {
+	case inst.Name != "" && c.Provider.instanceIndex(inst.Name) >= 0:
+		c.Provider.Serving = inst.Name
+	case c.Provider.Serving == "":
+		c.Provider.Serving = "default"
+		inst.Name = "default"
+	default:
+		inst.Name = c.Provider.Serving
+	}
+	c.Provider.setInstance(inst)
+}
+
+// provider names are free rows the operator picks: the charset check is
+// host vocabulary and must survive the scrub.
+func validName(name string) bool {
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'a' && c <= 'z', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+EOF
+SCRUBPY="$(mktemp)"
+awk '/^cat > "\$TMP\/scrub.py"/{f=1;next} /^PYEOF$/{f=0} f' "$PURITY" > "$SCRUBPY"
+scrub "config.go,serving.go" provider >/dev/null || bad "scrub pass exited nonzero (case-arm fixture) - see stderr above"
+if [ -s "$TESTDIR/serving.go" ] \
+  && [ -s "$TESTDIR/config.go" ] \
+  && ! grep -q 'inst.Name = "default"' "$TESTDIR/serving.go" \
+  && ! grep -q 'c.Provider' "$TESTDIR/serving.go"; then
+  ok
+else
+  bad "a dying case guard stranded its arm's statements: $(cat "$TESTDIR/serving.go" 2>/dev/null)"
+fi
+if grep -q "case c >= 'a' && c <= 'z', c == '-', c == '_':" "$TESTDIR/serving.go" \
+  && grep -q 'c := name\[i\]' "$TESTDIR/serving.go"; then
+  ok
+else
+  bad "the arm rule ate a live always-empty case (adjacency read as a wire): $(cat "$TESTDIR/serving.go" 2>/dev/null)"
+fi
+for f in "$TESTDIR/config.go" "$TESTDIR/serving.go"; do
+  if ! gofmt -e "$f" > /dev/null 2>"$TESTDIR/gofmt.err"; then
+    bad "scrubbed fixture does not parse: $(cat "$TESTDIR/gofmt.err")"
+  else
+    ok
+  fi
+done
+rm -rf "$TESTDIR" "$SCRUBPY"
+
 if [ "$fail" -gt 0 ]; then
   echo "nm-purity_test: $pass ok, $fail FAIL" >&2
   exit 1
