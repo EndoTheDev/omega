@@ -21,9 +21,10 @@ for AGENTS.md project context and tool file operations.
 ```yaml
 provider:
   model_name: # required - e.g. llama3, gpt-4o, claude-sonnet-4-20250514
-  # Every provider is a named instance. The row named "default" is the
-  # primary - the provider the agent serves. Adding a provider is
-  # adding a row.
+  # The row the agent serves, picked by name from the stack below. Empty =
+  # no serving provider: the next run fails loudly ("no provider
+  # configured"). Every row is free - any name, any count, zero included.
+  serving: default
   instances:
     - name: default
       type: ollama # ollama, openai, anthropic, or mock (deterministic, no network - tests and journeys)
@@ -40,31 +41,35 @@ provider:
 > find them and report "provider.model_name is required".
 
 **Provider instances.** Every provider is one row of `provider.instances`
-(name, type, host, api_key) - there is no second shape for the primary.
-The row named `default` is the primary: it is looked up by name like any
-other row, it must exist (`config: provider.instances must carry the row
-named "default"`), and its name is not renamable from the settings pane.
-`model_name` stays on the `provider:` section - it is the model the agent
-serves, not a property of a row. Adding a provider is adding a row.
+(name, type, host, api_key) - the stack is free: any name, any count, and
+zero rows is a legal state (no provider configured; the next run fails
+loudly). No row name is magic. `provider.serving` names the row the agent
+serves - an explicit pick, the same name reference the model slots speak.
+Removing (or renaming) the picked row leaves no serving provider; nothing
+falls back to another row. `model_name` stays on the `provider:` section -
+it is the model the agent serves, not a property of a row. Adding a
+provider is adding a row.
 
 Older configs keep loading: the pre-merge flat trio (`provider.type`,
 `provider.host`, `provider.api_key`) and the pre-merge top-level
-`providers:` map are folded into the instance list in memory, and the
-first save writes the all-instances shape - no migration step, no user
-action.
+`providers:` map are folded into the instance list in memory, and a config
+without a `serving:` key picks the row named `default` when that row exists
+- no config breaks on upgrade. Nothing renames or reorders user rows on
+load.
 
 The settings pane maintains the list through the `provider.instances`
-editor (rows can be added, renamed, retyped and removed; a row's name is
-the instance id). A row's host is free text the operator owns - whatever
-it names is the endpoint omega calls, no scheme forced - and its api key
-is write-only: a saved key renders only as a mask (`****`), typing a new
-value replaces it, and an empty cell keeps the stored key. A session
-pinned to an instance that is later removed fails its next send LOUDLY
-(400, "not configured") - it never falls back silently to the default;
-clearing the pin restores the default. Send a run through an instance
-with the `/chat` `provider` field (see [api.md](api.md)). A provider save
-re-points the running server on the spot - the list is live, no
-restart.
+editor (rows can be added, renamed, retyped and removed - the serving row
+and the last row included; a row's name is the instance id) and picks the
+serving row with the `provider.serving` selector. A row's host is free text
+the operator owns - whatever it names is the endpoint omega calls, no scheme
+forced - and its api key is write-only: a saved key renders only as a mask
+(`****`), typing a new value replaces it, and an empty cell keeps the stored
+key. A session pinned to an instance that is later removed fails its next
+send LOUDLY (400, "not configured") - it never falls back silently to the
+default; clearing the pin restores the serving provider. Send a run through
+an instance with the `/chat` `provider` field (see [api.md](api.md)). A
+provider save re-points the running server on the spot - the list and the
+pick are live, no restart.
 
 ## Module toggles
 
@@ -118,7 +123,8 @@ desktop launched from that home reads at its next launch.
 | Key                               | Env var                                           | Default                                                 | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | --------------------------------- | ------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- |
 | -                                 | `OMEGA_HOME`                                      | Binary directory                                        | Omega home: config, db, skills, modules live here                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `provider.instances`              | `OMEGA_PROVIDER` / `OMEGA_HOST` / `OMEGA_API_KEY` | one `default` row: `ollama` at `http://localhost:11434` | The named provider rows (`name`, `type`, `host`, `api_key`). The row named `default` is the primary - the provider the agent serves. Types: `ollama`, `openai`, `anthropic`, `mock`. The three env vars re-point the `default` row's type/host/key; `OMEGA_API_KEY` falls back to `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `provider.instances`              | `OMEGA_PROVIDER` / `OMEGA_HOST` / `OMEGA_API_KEY` | one `default` row: `ollama` at `http://localhost:11434` | The named provider rows (`name`, `type`, `host`, `api_key`) - the stack is free: any name, any count, zero rows allowed. Types: `ollama`, `openai`, `anthropic`, `mock`. The three env vars re-point the SERVING row's type/host/key (an unpicked stack materializes a `default` row for them); `OMEGA_API_KEY` falls back to `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`                                                                                                                                                                                                                                                                                                                                                        |
+| `provider.serving`                | -                                                 | `default` (the default row)                             | The name of the row the agent serves. Empty = no serving provider (the next run fails loudly with "no provider configured"), never a fallback to another row. A legacy config without this key picks the row named `default` when that row exists. Applies live                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `provider.model_name`             | `OMEGA_MODEL`                                     | (required)                                              | Model name                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `server.port`                     | `OMEGA_PORT`                                      | `8099`                                                  | HTTP listen port                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `server.bind`                     | -                                                 | `127.0.0.1`                                             | Addresses to listen on (one channel each). Loopback only by default - the API is unauthenticated; extra addresses (e.g. a Tailscale IP) are an explicit opt-in for reverse-proxy routing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |     |
@@ -372,9 +378,9 @@ Ollama supports three connection modes:
   `api_key: <your-key>`. omega sends a Bearer token in the
   Authorization header.
 
-Provider rows (`provider.instances`) and the model slots apply live: a
-settings save re-points the running provider, the captioner and the
-title lane on the spot. Per-run model changes ride
+Provider rows (`provider.instances`) and the serving pick (`provider.serving`),
+like the model slots, apply live: a settings save re-points the running
+provider, the captioner and the title lane on the spot. Per-run model changes ride
 the webui: the composer's model chip and each `/chat` request's
 `model` field build a provider copy for that run - the running
 sessions never share model state (see [api.md](api.md)).

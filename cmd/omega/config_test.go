@@ -25,8 +25,8 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if primary.Host != "http://localhost:11434" {
 		t.Errorf("default host = %q, want http://localhost:11434", primary.Host)
 	}
-	if primary.Name != PrimaryProviderInstance {
-		t.Errorf("default row name = %q, want %q", primary.Name, PrimaryProviderInstance)
+	if primary.Name != LegacyProviderInstance {
+		t.Errorf("default row name = %q, want %q", primary.Name, LegacyProviderInstance)
 	}
 	if cfg.Server.Port != 8099 {
 		t.Errorf("default port = %d, want 8099", cfg.Server.Port)
@@ -53,9 +53,9 @@ store:
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	primary, ok := cfg.Provider.instance(PrimaryProviderInstance)
+	primary, ok := cfg.Provider.instance(LegacyProviderInstance)
 	if !ok {
-		t.Fatalf("the flat trio did not normalize to the %q instance: %+v", PrimaryProviderInstance, cfg.Provider.Instances)
+		t.Fatalf("the flat trio did not normalize to the %q instance: %+v", LegacyProviderInstance, cfg.Provider.Instances)
 	}
 	if primary.Type != "openai" {
 		t.Errorf("type = %q, want openai", primary.Type)
@@ -100,8 +100,8 @@ providers:
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if _, ok := cfg.Provider.instance(PrimaryProviderInstance); !ok {
-		t.Fatalf("the flat trio did not normalize to the %q row: %+v", PrimaryProviderInstance, cfg.Provider.Instances)
+	if _, ok := cfg.Provider.instance(LegacyProviderInstance); !ok {
+		t.Fatalf("the flat trio did not normalize to the %q row: %+v", LegacyProviderInstance, cfg.Provider.Instances)
 	}
 
 	if err := writeConfigFile(path, &cfg); err != nil {
@@ -143,7 +143,7 @@ providers:
 		t.Fatalf("reload: %v", err)
 	}
 	primary := primaryOf(reloaded)
-	if primary.Name != PrimaryProviderInstance || primary.Type != "openai" ||
+	if primary.Name != LegacyProviderInstance || primary.Type != "openai" ||
 		primary.Host != "http://openai-proxy:8080" || primary.APIKey != "sk-test" {
 		t.Errorf("reloaded primary = %+v, want the flat trio's endpoint", primary)
 	}
@@ -263,12 +263,12 @@ providers:
     api_key: sk-test
     host: https://api.openai.example
 `, ""},
-		{"merged list without the primary", `
+		{"a stack with no default row", `
   instances:
     - name: backup
       type: openai
       host: https://api.openai.example
-`, "must carry the row named"},
+`, ""},
 		{"merged list with the primary", `
   instances:
     - name: default

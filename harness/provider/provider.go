@@ -27,19 +27,33 @@ type Provider struct {
 	baseURL       string
 	apiKey        string
 	thinkingLevel string
+	// servingName is the config row the base fields came from. The run surface asks
+	// Serving() before every run: "" is a stack with no pick, and the shell fails the
+	// run loudly - never a fallback to another row.
+	servingName string
+	// unserved marks THIS provider as the mounted base of a stack with no pick. Named
+	// instances are built by NewProvider and never carry it. Stream answers the loud
+	// "no provider configured" error instead of calling a fabricated endpoint.
+	unserved  bool
 	instances map[string]*Provider
 }
 
-// DefaultInstance is the instance id of the primary provider.
-const DefaultInstance = "default"
+// Serving returns the base provider when the config names a serving row, and (nil,
+// false) when it does not. Implements agent.ProviderServing.
+func (p *Provider) Serving() (agent.Provider, bool) {
+	cp := p.snapshot()
+	if cp.servingName == "" {
+		return nil, false
+	}
+	return cp, true
+}
 
-// Instance returns the named provider instance and whether it exists. "default" is the
-// receiver: the primary is an instance like any other, and a copy resolves it to itself
-// so a run's pinned model never drifts to another copy's. Implements
-// agent.ProviderInstances: the shell fails a run pinned to an unknown name loudly,
-// never silently falling back to the primary.
+// Instance returns the named provider instance and whether it exists. The serving row
+// resolves to the receiver; every other row (a row literally named "default" included)
+// resolves through the named set, and an unknown name answers (nil, false) so the shell
+// fails a run pinned to a removed row loudly, never silently rerouting it.
 func (p *Provider) Instance(name string) (agent.Provider, bool) {
-	if name == DefaultInstance {
+	if name != "" && name == p.servingName {
 		return p, true
 	}
 	inst, ok := p.snapshot().instances[name]
@@ -49,19 +63,24 @@ func (p *Provider) Instance(name string) (agent.Provider, bool) {
 	return inst, true
 }
 
-// InstanceNames lists the configured instance ids: the primary first, then the named
-// rows sorted.
+// InstanceNames lists the configured instance ids: the serving row first (it is the
+// base), then every named row sorted. A stack with no serving row lists its named rows
+// only, so the pickers still offer the stack.
 func (p *Provider) InstanceNames() []string {
-	instances := p.snapshot().instances
-	names := make([]string, 0, len(instances)+1)
-	names = append(names, DefaultInstance)
-	for n := range instances {
-		if n == DefaultInstance {
+	cp := p.snapshot()
+	names := make([]string, 0, len(cp.instances)+1)
+	start := 0
+	if cp.servingName != "" {
+		names = append(names, cp.servingName)
+		start = 1
+	}
+	for n := range cp.instances {
+		if n == cp.servingName {
 			continue
 		}
 		names = append(names, n)
 	}
-	sort.Strings(names[1:])
+	sort.Strings(names[start:])
 	return names
 }
 
@@ -77,6 +96,8 @@ func (p *Provider) snapshot() *Provider {
 		baseURL:       p.baseURL,
 		apiKey:        p.apiKey,
 		thinkingLevel: p.thinkingLevel,
+		servingName:   p.servingName,
+		unserved:      p.unserved,
 		instances:     p.instances,
 	}
 }
@@ -90,8 +111,8 @@ func (p *Provider) SetConfig(cfg Config) {
 	snapshot := p.snapshot()
 	instances := make(map[string]*Provider, len(cfg.Instances))
 	for name, inst := range cfg.Instances {
-		if name == DefaultInstance {
-			continue // the primary IS the base provider
+		if name == cfg.Serving {
+			continue // the serving row IS the base provider
 		}
 		instances[name] = NewProvider(inst.Type, "", inst.Host, inst.APIKey)
 	}
@@ -100,6 +121,8 @@ func (p *Provider) SetConfig(cfg Config) {
 	p.typ = next.typ
 	p.baseURL = next.baseURL
 	p.apiKey = next.apiKey
+	p.servingName = cfg.Serving
+	p.unserved = cfg.Serving == ""
 	p.instances = instances
 	p.modelName = snapshot.modelName
 	p.thinkingLevel = snapshot.thinkingLevel
@@ -155,6 +178,10 @@ func (p *Provider) Stream(ctx context.Context, messages []core.Message, tools []
 	events := make(chan core.ProviderStreamEvent, 64)
 	go func() {
 		defer close(events)
+		if s.unserved {
+			events <- core.StreamEnd{Type: "stream_end", FinishReason: "error", Error: "no provider configured"}
+			return
+		}
 		msgJSON := messagesToJSON(messages, s.typ == "openai")
 		if s.typ == "ollama" {
 			imagesToOllamaWire(msgJSON)

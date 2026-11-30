@@ -353,8 +353,8 @@ func TestBuildConfigs(t *testing.T) {
 	cfg := DefaultConfig()
 	// Customize the fields the router is expected to propagate so a wrong mapping.
 	cfg.Store.DBPath = "/tmp/store-test.db"
-	cfg.setDefaultInstance(ProviderInstance{
-		Name:   PrimaryProviderInstance,
+	cfg.setServingInstance(ProviderInstance{
+		Name:   LegacyProviderInstance,
 		Type:   "ollama",
 		Host:   "http://unit-host:1234",
 		APIKey: "secret-key",

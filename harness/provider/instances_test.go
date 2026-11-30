@@ -7,13 +7,14 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-// TestInstanceResolution: the resolver serves configured names (each
-// its own model/host), refuses unknown ones (false, never a default
-// fallback), and copies derive without losing the set.
+// TestInstanceResolution: the resolver serves the serving row as the receiver and every
+// other configured row by name; an unknown name answers (nil, false) - the shell turns
+// that into a loud failure, never a fallback to another row.
 func TestInstanceResolution(t *testing.T) {
 	prov := (&Plugin{}).mountForTest(t, Config{
 		Type:      "ollama",
 		ModelName: "main",
+		Serving:   "home",
 		Instances: map[string]Config{
 			"backup": {Type: "openai", Host: "https://api.openai.example", APIKey: "k"},
 		},
@@ -35,6 +36,18 @@ func TestInstanceResolution(t *testing.T) {
 	if got, ok := inst.Instance("gone"); ok || got != nil {
 		t.Fatal("unknown instance must answer (nil, false) - the shell turns that into a loud failure")
 	}
+	// the serving row resolves to the receiver itself
+	if self, ok := inst.Instance("home"); !ok || self == nil || self.ModelName() != "main" {
+		t.Fatal("the serving row must resolve to the base provider")
+	}
+	// the run gate: a served stack answers the base
+	served, ok := prov.(agent.ProviderServing)
+	if !ok {
+		t.Fatal("mounted provider must satisfy agent.ProviderServing")
+	}
+	if got, ok := served.Serving(); !ok || got == nil || got.ModelName() != "main" {
+		t.Fatalf("Serving() = %v, %v; want the base provider", got, ok)
+	}
 	copied, ok := prov.WithModel("other").(agent.ProviderInstances)
 	if !ok {
 		t.Fatal("WithModel copy lost the instances resolver shape")
@@ -42,31 +55,76 @@ func TestInstanceResolution(t *testing.T) {
 	if inst2, ok := copied.Instance("backup"); !ok || inst2.ModelName() != "" {
 		t.Fatal("derived copy does not resolve the named instance")
 	}
-	// InstanceNames: the serving shell's grouped catalog reads the id list here
+	// InstanceNames: the serving row first, then the named rows sorted
 	names, ok := prov.(agent.ProviderInstanceNames)
 	if !ok {
 		t.Fatal("mounted provider must satisfy agent.ProviderInstanceNames")
 	}
-	if got := names.InstanceNames(); len(got) != 2 || got[0] != DefaultInstance || got[1] != "backup" {
-		t.Fatalf("InstanceNames() = %v, want [default backup]", got)
+	if got := names.InstanceNames(); len(got) != 2 || got[0] != "home" || got[1] != "backup" {
+		t.Fatalf("InstanceNames() = %v, want [home backup]", got)
 	}
-	// the primary IS an instance: "default" resolves to the receiver
-	if self, ok := inst.Instance(DefaultInstance); !ok || self == nil {
-		t.Fatal("the primary row must resolve by name like any other instance")
+}
+
+// A row literally named "default" is an ordinary row - the name is not magic. Only the
+// config's pick decides what serves.
+func TestDefaultNameIsNotMagic(t *testing.T) {
+	prov := (&Plugin{}).mountForTest(t, Config{
+		Type:    "ollama",
+		Serving: "work",
+		Instances: map[string]Config{
+			"default": {Type: "openai", Host: "https://api.openai.example", APIKey: "k"},
+		},
+	})
+	inst := prov.(agent.ProviderInstances)
+	named, ok := inst.Instance("default")
+	if !ok || named == nil || named.ModelName() != "" {
+		t.Fatal("a row named default must resolve as the named row, not the receiver")
 	}
-	// no configured instances: unknown names stay (nil, false), and the primary is still.
-	bare := (&Plugin{}).mountForTest(t, Config{Type: "ollama", ModelName: "main"})
-	if ir, ok := bare.(agent.ProviderInstances); ok {
-		if got, ok2 := ir.Instance("anything"); ok2 || got != nil {
-			t.Fatal("instance-free provider must not resolve anything but the primary")
+	if self, ok := inst.Instance("work"); !ok || self == nil {
+		t.Fatal("the picked row must resolve to the receiver")
+	}
+	if names := prov.(agent.ProviderInstanceNames).InstanceNames(); len(names) != 2 || names[0] != "work" || names[1] != "default" {
+		t.Fatalf("InstanceNames() = %v, want [work default]", names)
+	}
+}
+
+// A stack with no pick has no serving provider: Serving() answers false, the named rows
+// still list for the pickers, and a stream fails loudly instead of calling an endpoint.
+func TestNoServingPickFailsLoudly(t *testing.T) {
+	prov := (&Plugin{}).mountForTest(t, Config{
+		Type: "ollama",
+		Instances: map[string]Config{
+			"backup": {Type: "openai", Host: "https://api.openai.example"},
+		},
+	})
+	if _, ok := prov.(agent.ProviderServing).Serving(); ok {
+		t.Fatal("an unpicked stack must answer Serving() false")
+	}
+	if names := prov.(agent.ProviderInstanceNames).InstanceNames(); len(names) != 1 || names[0] != "backup" {
+		t.Fatalf("InstanceNames() = %v, want [backup] (the stack still lists)", names)
+	}
+	if inst, ok := prov.(agent.ProviderInstances).Instance("backup"); !ok || inst == nil {
+		t.Fatal("a named row must stay resolvable with no pick")
+	}
+	var end core.StreamEnd
+	for ev := range prov.Stream(t.Context(), nil, nil) {
+		if e, ok := ev.(core.StreamEnd); ok {
+			end = e
 		}
 	}
-	bareNames, ok := bare.(agent.ProviderInstanceNames)
-	if !ok {
-		t.Fatal("instance-free provider must still satisfy ProviderInstanceNames")
+	if end.FinishReason != "error" || end.Error != "no provider configured" {
+		t.Fatalf("unserved stream end = %+v, want the loud no-provider error", end)
 	}
-	if got := bareNames.InstanceNames(); len(got) != 1 || got[0] != DefaultInstance {
-		t.Fatalf("instance-free InstanceNames() = %v, want [default]", got)
+}
+
+// A zero-row stack: nothing serves, nothing lists, and the picker sees no provider.
+func TestEmptyStackHasNoServingProvider(t *testing.T) {
+	prov := (&Plugin{}).mountForTest(t, Config{Type: "ollama"})
+	if _, ok := prov.(agent.ProviderServing).Serving(); ok {
+		t.Fatal("an empty stack must answer Serving() false")
+	}
+	if names := prov.(agent.ProviderInstanceNames).InstanceNames(); len(names) != 0 {
+		t.Fatalf("InstanceNames() = %v, want none", names)
 	}
 }
 

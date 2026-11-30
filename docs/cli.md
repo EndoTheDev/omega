@@ -621,10 +621,10 @@ integers below their minimum are ignored (the YAML/default value stays).
 
 | Env var                            | Config key                                      | Default                  |
 | ---------------------------------- | ----------------------------------------------- | ------------------------ |
-| `OMEGA_PROVIDER`                   | `provider.instances` (the `default` row's type) | `ollama`                 |
-| `OMEGA_API_KEY`                    | `provider.instances` (the `default` row's key)  | (empty)                  |
+| `OMEGA_PROVIDER`                   | `provider.instances` (the serving row's type)   | `ollama`                 |
+| `OMEGA_API_KEY`                    | `provider.instances` (the serving row's key)    | (empty)                  |
 | `OMEGA_MODEL`                      | `provider.model_name`                           | (required)               |
-| `OMEGA_HOST`                       | `provider.instances` (the `default` row's host) | `http://localhost:11434` |
+| `OMEGA_HOST`                       | `provider.instances` (the serving row's host)   | `http://localhost:11434` |
 | `OMEGA_VISION_MODEL`               | `vision_model`                                  | (empty)                  |
 | `OMEGA_TITLE_MODEL`                | `title_model`                                   | (empty)                  |
 | `OMEGA_DB_PATH`                    | `store.db_path`                                 | `<home>/data/omega.db`   |
