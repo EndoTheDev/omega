@@ -134,7 +134,7 @@ case "$*" in
 *) exit 0 ;;
 esac
 STUB
-chmod +x "$stub/tools/go"
+chmod +x "$stub/tools/go" "$stub/tools/plutil"
 
 gate() {  # gate <codesign fixture dir> <app path>
 	PATH="$stub/$1:$stub/tools:$PATH" bash scripts/desktop-signature-gate.sh "$2"
