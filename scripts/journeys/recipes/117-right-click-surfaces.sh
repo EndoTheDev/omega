@@ -10,8 +10,9 @@
 #   rows      a session row menus New session / Rename / Branch / Export / Copy id /
 #             Archive / Delete (Stop only on a running row), an agent row menus New
 #             agent (+ Sleep while it is awake, Delete only off the locked default), a
-#             cron row menus Run now-or-Stop run / Pause-or-Resume / Delete - and Branch,
-#             Pause, Delete and New agent each DO their thing.
+#             cron row menus Run now-or-Stop run / Edit-as-yaml (the crons.yaml tab) /
+#             Pause-or-Resume / Delete - and Branch, Pause, Delete and New agent each DO
+#             their thing.
 #   statusbar every stat is a checked row, then the Reset row; a click hides one, a reload
 #             keeps it hidden, and the menu that stays on the bar shows it again.
 #   tabs      a secondary-sidebar chip hides (the strip keeps the rest), the hide
@@ -229,7 +230,7 @@ wait_js "(() => {const c=document.querySelector('.cron-list'); return !!c && (c.
 row_js="(() => {const row=[...document.querySelectorAll('.cron-row')].find(r=>(r.innerText||'').includes('$JOB')); if(!row) return ''; const r=row.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
 right_click_js "$row_js"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
-assert_eq "$(menu_rows)" "Run now|Pause|Delete" "an enabled cron row menus Run now, Pause and Delete"
+assert_eq "$(menu_rows)" "Run now|Edit as yaml|Pause|Delete" "an enabled cron row menus Run now, Edit as yaml, Pause and Delete"
 click_row "Pause"
 if ! wait_js "(() => [...document.querySelectorAll('.cron-row.disabled')].some((r)=>(r.innerText||'').includes('$JOB')))()" 15; then
   die "the Pause row did not pause $JOB"
@@ -238,7 +239,7 @@ step "ok: Pause runs the row's own toggle route"
 
 right_click_js "$row_js"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
-assert_eq "$(menu_rows)" "Run now|Resume|Delete" "a paused cron row menus Resume - the verb follows the state (Run now stays offered)"
+assert_eq "$(menu_rows)" "Run now|Edit as yaml|Resume|Delete" "a paused cron row menus Edit as yaml then Resume - the toggle verb follows the state (Run now stays offered)"
 click_row "Delete"
 if ! wait_js '(() => {const b=document.querySelector(".cron-editor-btn.danger"); return !!b && (b.textContent||"").includes("confirm delete?")})()' 10; then
   die "the Delete row did not open the editor's armed confirm"
