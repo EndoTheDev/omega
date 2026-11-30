@@ -102,16 +102,14 @@ Usage:
   omega setup           write the first config (provider, model, api key)
   omega run <prompt>    run one prompt to stdout
   omega serve           start the HTTP server (SSE streaming; serves the webui)
-  omega desktop         open the desktop window over the home's agent (starts one if
-                        none answers; a windowless double-click lands here)
+  omega desktop         open the desktop window over the home's agent (starts one; windowless double-clicks land here)
   omega export <id|label>  export a session as JSONL
   omega insights [--days N]  show session usage analytics (default: 30 days)
   omega agents         list agents; ` + "`omega agents create <name>`" + ` scaffolds one
   omega tools          list wire tools; ` + "`omega tools disable <name>`" + ` takes one off the model
   omega settings [get [<key>]]   read config knobs (all, or one dotted key)
   omega settings set <key> <value>   write one knob (the webui's own validation)
-  omega update              report N versions behind + prompt y/N; nothing
-                            installs without an explicit y (or --yes)
+  omega update              report N versions behind + prompt y/N; nothing installs without an explicit y (or --yes)
   omega update --yes        install the latest stable release without a prompt
   omega update --nightly    check the newest -nightly.* prerelease channel instead
   omega update --rollback   restore the store snapshot, swap omega.bak back, verify it runs
@@ -128,10 +126,8 @@ Flags:
 
 Update flags:
   --nightly             nightly channel: newest prerelease tag
-  --allow-downgrade     permit installing a version lower than the running one
-                        (a stale mirror must never quietly revert a box)
-  --yes                 auto-accept the install prompt (unattended-safe: a
-                        non-tty stdin or EOF always declines a bare update)
+  --allow-downgrade     permit installing a lower version (a stale mirror must never quietly revert a box)
+  --yes                 auto-accept the install prompt (a non-tty stdin or EOF always declines a bare update)
 `
 
 // run parses the subcommand and dispatches.
