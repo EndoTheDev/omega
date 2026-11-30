@@ -290,14 +290,12 @@ jobs:
     # job needs this job, so a red smoke here means no release. The app ships UNSIGNED
     # (no Apple developer account): no codesign, no notarization, and the Gatekeeper
     # consequence is in the asset's install notes and in the release body.
-    strategy:
-      fail-fast: false
-      # max-parallel 1: two concurrent arm64-mac requests starved in the hosted
-      # fleet across four tag attempts (2026-11-30/12-01) while single-leg runs
-      # acquired fine - the matrix runs sequentially, one host at a time.
-      max-parallel: 1
-      matrix:
-        arch: [arm64, amd64]
+    # ONE arm64 host builds both slices sequentially. The Intel slice is a cgo
+    # CROSS build on this same machine: Apple clang cross-compiles its own
+    # platform, so the same runner produces both assets. Two hosted-runner
+    # acquisitions starved in the arm64-mac fleet across four tag attempts
+    # (2026-11-30/12-01) while single-host runs always acquired - one host
+    # per release is the shape the fleet can actually serve.
     # macos-latest is the arm64 standard image. A pinned numeric macOS label is
     # retired on GitHub's schedule with no redirect: the job cancels at
     # scheduling with zero steps and takes the whole tag's publish with it.
@@ -330,49 +328,24 @@ jobs:
         # gate, the connection list, the frame policy) and the shell tool family run here
         # for real: the Windows gate cannot execute darwin tests. The pty half skips
         # itself on darwin - this build has no pty door - while the detached shell, its
-        # kill and the registry run. The amd64 slice is a cross build and cannot execute
-        # on this arm64 runner, so only the native leg runs the suite.
-        if: matrix.arch == 'arm64'
+        # kill and the registry run. Only the native arm64 slice can execute on this
+        # runner, which is the only slice this host tests.
         shell: bash
         run: go test ./cmd/omega ./harness/terminal ./scripts/desktopbundle ./scripts/desktopicon
 
-      - name: Build desktop
-        # the runner is arm64, so amd64 is a cgo CROSS build: GOARCH alone leaves
-        # CGO_ENABLED=0, which Wails' buildguard refuses at compile time (the guard's
-        # whole point - a window with no Cocoa bridge). Apple clang cross-compiles its
-        # own platform, so the Intel slice is the same clang with -arch x86_64 on every
-        # compile and link.
+      - name: Build + package desktop (arm64, native)
+        id: package_arm64
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
-          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           mkdir -p dist
           export CGO_ENABLED=1
-          if [ "$ARCH" != "$(go env GOHOSTARCH)" ]; then
-            case "$ARCH" in
-              amd64) CROSS=x86_64 ;;
-              *) CROSS="$ARCH" ;;
-            esac
-            export GOARCH="$ARCH"
-            export CC="clang -arch $CROSS"
-            export CGO_CFLAGS="-arch $CROSS"
-            export CGO_LDFLAGS="-arch $CROSS"
-          fi
-          go build -ldflags "-X main.omegaVersion=$VERSION" -o "dist/omega-$ARCH" ./cmd/omega
-
-      - name: Package desktop asset
-        id: package
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.VERSION }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          set -euo pipefail
-          # the packer answers the zip path it wrote; the gate and the upload below read
+          go build -ldflags "-X main.omegaVersion=$VERSION" -o dist/omega-arm64 ./cmd/omega
+          # the packer answers the zip path it wrote; the gate and the upload read
           # that line, so the darwin asset name has one home too
-          out="$(bash scripts/desktop-package-darwin.sh -v "$VERSION" -a "$ARCH" -b "dist/omega-$ARCH" -o dist)"
+          out="$(bash scripts/desktop-package-darwin.sh -v "$VERSION" -a arm64 -b dist/omega-arm64 -o dist)"
           printf '%s\n' "$out"
           zip="${out##*packaged }"
           test -f "$zip" || { echo "::error::the packer printed $zip and wrote no file"; exit 1; }
@@ -383,11 +356,10 @@ jobs:
         # signing identity (the ad-hoc signature arm64 needs to execute at all is
         # legal), then boot it headless against a seeded home and require a healthy
         # /health.
-        if: matrix.arch == 'arm64'
         shell: bash
         run: |
           set -euo pipefail
-          ZIP="${{ steps.package.outputs.asset }}"
+          ZIP="${{ steps.package_arm64.outputs.asset }}"
           test -f "$ZIP" || { echo "::error::$ZIP was not packaged"; exit 1; }
           EXTRACT="$RUNNER_TEMP/omega-desktop-extract"
           rm -rf "$EXTRACT"
@@ -411,8 +383,38 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-darwin-${{ matrix.arch }}
-          path: ${{ steps.package.outputs.asset }}
+          name: desktop-darwin-arm64
+          path: ${{ steps.package_arm64.outputs.asset }}
+          if-no-files-found: error
+
+      - name: Build + package desktop (amd64, cross)
+        id: package_amd64
+        # amd64 is a cgo CROSS build: GOARCH alone leaves CGO_ENABLED=0, which
+        # Wails' buildguard refuses at compile time (the guard's whole point -
+        # a window with no Cocoa bridge). The Intel slice is the same clang
+        # with -arch x86_64 on every compile and link.
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          export CGO_ENABLED=1
+          export GOARCH=amd64
+          export CC="clang -arch x86_64"
+          export CGO_CFLAGS="-arch x86_64"
+          export CGO_LDFLAGS="-arch x86_64"
+          go build -ldflags "-X main.omegaVersion=$VERSION" -o dist/omega-amd64 ./cmd/omega
+          out="$(bash scripts/desktop-package-darwin.sh -v "$VERSION" -a amd64 -b dist/omega-amd64 -o dist)"
+          printf '%s\n' "$out"
+          zip="${out##*packaged }"
+          test -f "$zip" || { echo "::error::the packer printed $zip and wrote no file"; exit 1; }
+          echo "asset=$zip" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-darwin-amd64
+          path: ${{ steps.package_amd64.outputs.asset }}
           if-no-files-found: error
 
 
