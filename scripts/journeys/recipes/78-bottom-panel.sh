@@ -43,7 +43,7 @@ assert_eq "$height" "200" "fresh bottom panel height = the default rung 200"
 tab=$(jsq '(() => {
   const pane = document.querySelector(".dock-pane.edge-bottom");
   if (!pane) return "";
-  return Array.from(pane.querySelectorAll(".dock-tab .dock-tab-title")).map((t) => t.textContent.trim()).join(",");
+  return Array.from(pane.querySelectorAll(".dock-tab")).map((t) => (t.getAttribute("title") || "").trim()).join(",");
 })()' 2>/dev/null | tr -d '"')
 # the fresh bottom strip's pinned roster, in order: the terminal first
 # (t_55a3fc4b seated it beside the logs home), then the Logs tab - card
@@ -52,7 +52,9 @@ tab=$(jsq '(() => {
 # tabs, terminal first. Both are unclosable (the pinned-bottom shape), so
 # nothing here can close a tab. A third "Observability" chip is the
 # RETIRED shape - strict equality keeps that regression (or a missing
-# tab) loud instead of silently green.
+# tab) loud instead of silently green. Each chip names itself in its
+# title attribute: the bottom strip is an EDGE strip, so its chips are
+# icon-only and render no visible title text (t_72ca4805).
 assert_eq "$tab" "Terminal,Logs" "the bottom strip seats the pinned roster Terminal, Logs (t_01c53e78: the observability tab renamed Logs, the raw-tail pane retired), terminal first"
 
 # the Logs tab still streams: the surviving logs surface reads its raw
@@ -60,7 +62,7 @@ assert_eq "$tab" "Terminal,Logs" "the bottom strip seats the pinned roster Termi
 # the capsule's REFRESH_MS). The terminal is the ACTIVE tab on a fresh
 # strip, so the Logs view is not mounted yet - click its chip first, then
 # the tail chip, then let the read paint.
-js 'Array.from(document.querySelectorAll(".dock-pane.edge-bottom .dock-tab")).find((t) => (t.querySelector(".dock-tab-title")?.textContent || "").trim() === "Logs")?.click()' >/dev/null 2>&1
+js 'Array.from(document.querySelectorAll(".dock-pane.edge-bottom .dock-tab")).find((t) => t.getAttribute("title") === "Logs")?.click()' >/dev/null 2>&1
 poll_js 'document.querySelectorAll(".dock-pane.edge-bottom .obs-pane").length === 1' 12 \
   || die "the Logs tab mounts no view (the observability capsule's obs-pane is missing)"
 js 'document.querySelector(".dock-pane.edge-bottom .obs-tail")?.click()' >/dev/null 2>&1
@@ -146,12 +148,13 @@ height=$(jsq 'Math.round(document.querySelector(".dock-pane.edge-bottom")?.getBo
 assert_eq "$height" "300" "reload restores the resized bottom panel"
 # the ACTIVE tab, not the first chip: step 1 activated the Logs tab, and
 # the reload must restore that selection (the persisted strip's active
-# index). The first chip is the terminal since t_01c53e78.
+# index). The first chip is the terminal since t_01c53e78. The strip is
+# icon-only, so the name rides the chip's title attribute (t_72ca4805).
 tab=$(jsq '(() => {
   const pane = document.querySelector(".dock-pane.edge-bottom");
   if (!pane) return "";
   const active = Array.from(pane.querySelectorAll(".dock-tab")).find((t) => t.getAttribute("aria-selected") === "true");
-  return (active?.querySelector(".dock-tab-title")?.textContent ?? "").trim();
+  return (active?.getAttribute("title") ?? "").trim();
 })()' 2>/dev/null | tr -d '"')
 assert_eq "$tab" "Logs" "reload keeps the Logs tab the bottom panel's active tab"
 

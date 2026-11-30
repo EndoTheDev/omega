@@ -116,8 +116,10 @@ ab wait --load networkidle >/dev/null 2>&1 || true
 wait_booted
 
 # the bottom strip is the Logs tab's home (t_01c53e78: the observability tab
-# renamed "Logs", the raw-tail http_channel pane retired)
-js 'Array.from(document.querySelectorAll(".dock-pane.edge-bottom .dock-tab")).find((t) => (t.querySelector(".dock-tab-title")?.textContent || "").trim() === "Logs")?.click()' >/dev/null 2>&1
+# renamed "Logs", the raw-tail http_channel pane retired). The strip is an
+# EDGE strip, so its chips collapse icon-only (t_72ca4805): the name rides the
+# chip's title attribute, never a title text node.
+js 'Array.from(document.querySelectorAll(".dock-pane.edge-bottom .dock-tab")).find((t) => t.getAttribute("title") === "Logs")?.click()' >/dev/null 2>&1
 poll_js 'document.querySelectorAll(".dock-pane.edge-bottom .obs-pane").length === 1' 15 \
   || die "the Logs tab mounts no view (the observability capsule's obs-pane is missing)"
 
