@@ -27,6 +27,14 @@ Rules for the text:
 - Do not restate the stats line - the script prints it from the commit log.
 - User-facing omega changes only (Endo 2026-11-23): factory, pipeline and internal-hygiene lines stay out of the hook and the bullets; the mechanical changelog block stays complete.
 
+## v0.19.3
+hook: A real settings window arrives and the macOS desktop app ships - omega gains a proper control surface and its third desktop platform.
+- The macOS desktop app (Apple Silicon, unsigned) is on the releases page - unpack it and the window, tray and setup wizard open like the Windows app.
+- A settings window: add, rename and remove provider entries in a simple form, edit MCP servers and cron jobs as YAML in place, and set the verdict timer (0 turns it off).
+- A read-only resolved view shows the machine's effective config - every override visible in one place.
+- On Windows, omega run from a terminal now behaves like a console program: help and version print in place and tool runs no longer flash a console window.
+- Cron and MCP panels open empty-handed gracefully: a missing config file shows an empty document to fill in, and duplicate names are refused up front.
+
 ## v0.19.2
 
 hook: The platform release: the omega desktop app comes to Linux - the same window, tray, and settings, now on your server desk too.
