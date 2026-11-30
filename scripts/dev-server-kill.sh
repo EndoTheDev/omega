@@ -278,7 +278,7 @@ def devserver_token(name, cmdline):
 
 
 def is_serve(name, cmdline):
-  if (name or "").lower() != "omega.exe" and (name or "").lower() != "omega":
+  if (name or "").lower() not in ("omega.exe", "omega.com", "omega"):
     return False
   return any(tok.lower() == "serve" for tok in tokens(cmdline))
 
@@ -510,7 +510,7 @@ def live_rows():
   rows = []
   for pid, ppid, name in snapshot():
     low = (name or "").lower()
-    if low not in ("node.exe", "omega.exe"):
+    if low not in ("node.exe", "omega.exe", "omega.com"):
       continue
     cmdline, cwd, err = identity(pid)
     rows.append(
