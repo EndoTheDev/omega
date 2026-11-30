@@ -165,8 +165,11 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
   task or service that runs bare `omega` with no parent console also fails the attach
   and opens the window; give automation an argument (`omega serve`, `omega run`) to
   keep it on the CLI. cmd.exe and PowerShell do not wait for a GUI-subsystem child, so
-  from those shells run `omega.cmd` (it ships beside the exe and waits for it);
-  git-bash runs `omega.exe` directly.
+  the release ships `omega.com` beside the exe - the same binary built console
+  subsystem. PATHEXT resolves `.COM` before `.EXE`, so the typed word `omega` runs it
+  and both shells wait for the loop (history and the prompt stay ordered); a
+  double-click still lands on `omega.exe` and the window. git-bash runs either image
+  directly.
 - On linux and macOS the discriminator is stdin: a terminal launch has a character device
   behind it and keeps the CLI loop; a launcher start (the app menu, `omega.desktop`, a
   Finder or Dock launch) has none and a bare `omega` opens the window. A service or cron

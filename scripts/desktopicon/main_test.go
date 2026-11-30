@@ -362,3 +362,31 @@ func TestTrayTemplateIsAlphaOnlyInk(t *testing.T) {
 		t.Fatal("no pixel is fully inked: the glyph did not land in the canvas")
 	}
 }
+
+func TestConsoleGateAcceptsTheConsoleImage(t *testing.T) {
+	exe := writePEFixture(t, pe.IMAGE_SUBSYSTEM_WINDOWS_CUI)
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"-console", exe}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("-console exited %d on a console image; stderr: %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "subsystem 3 (IMAGE_SUBSYSTEM_WINDOWS_CUI)") {
+		t.Fatalf("subsystem report is %q", stdout.String())
+	}
+}
+
+func TestConsoleGateRefusesAWindowedImage(t *testing.T) {
+	exe := writePEFixture(t, pe.IMAGE_SUBSYSTEM_WINDOWS_GUI)
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"-console", exe}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("-console exited %d on a windowed image, want 1; stderr: %s", code, stderr.String())
+	}
+	for _, want := range []string{"subsystem 2", "IMAGE_SUBSYSTEM_WINDOWS_GUI", exe, "omega.com"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr does not carry %q: %s", want, stderr.String())
+		}
+	}
+}

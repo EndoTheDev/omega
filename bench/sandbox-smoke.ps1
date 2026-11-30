@@ -242,16 +242,16 @@ try {
     Write-Host $install.Output
     if ($install.ExitCode -ne 0) { throw "install.ps1 exited $($install.ExitCode)" }
 
-    # The install shape the release workflow gates on: exe, shim, Start Menu shortcut
-    # and an HKCU uninstall entry carrying an UninstallString.
+    # The install shape the release workflow gates on: exe, console twin, Start Menu
+    # shortcut and an HKCU uninstall entry carrying an UninstallString.
     $dest = Join-Path $env:LOCALAPPDATA 'Programs\omega'
     $exe = Join-Path $dest 'omega.exe'
-    $shim = Join-Path $dest 'omega.cmd'
+    $twin = Join-Path $dest 'omega.com'
     $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\omega.lnk'
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\omega'
 
     $missing = @()
-    foreach ($p in @($exe, $shim, $lnk)) { if (-not (Test-Path $p)) { $missing += $p } }
+    foreach ($p in @($exe, $twin, $lnk)) { if (-not (Test-Path $p)) { $missing += $p } }
     $props = $null
     if (Test-Path $key) {
         $props = Get-ItemProperty -Path $key
@@ -459,13 +459,13 @@ approvals:
     Write-Host $uninstall.Output
 
     $left = @()
-    foreach ($p in @($exe, $shim, $lnk, $key, $dest)) { if (Test-Path $p) { $left += $p } }
+    foreach ($p in @($exe, $twin, $lnk, $key, $dest)) { if (Test-Path $p) { $left += $p } }
     if ($uninstall.ExitCode -ne 0) {
         Add-Result 'uninstall' $false "uninstall.ps1 exited $($uninstall.ExitCode)"
     } elseif ($left.Count -gt 0) {
         Add-Result 'uninstall' $false ("left behind: " + ($left -join ', '))
     } else {
-        Add-Result 'uninstall' $true 'exe, shim, shortcut, uninstall entry and install dir all gone'
+        Add-Result 'uninstall' $true 'exe, console twin, shortcut, uninstall entry and install dir all gone'
     }
 } catch {
     Add-Result $phase $false $_.Exception.Message

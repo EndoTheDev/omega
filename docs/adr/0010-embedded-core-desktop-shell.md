@@ -79,8 +79,13 @@ first window and exits without starting anything.
 - The check is per launch and needs no process list, so there is no file-manager list
   to keep current and no image name to miss.
 - cmd.exe and PowerShell do not wait for a GUI-subsystem child, so the release tree
-  carries `omega.cmd` beside the exe: two lines that run the sibling binary, which is
-  what makes those shells wait for the loop. git-bash waits on its own.
+  carries `omega.com` beside the exe: the same binary built WITHOUT `-H=windowsgui`,
+  console subsystem. PATHEXT resolves `.COM` before `.EXE`, so the typed word `omega`
+  runs the twin, both shells wait for it, stdio binds natively (no `AttachConsole`
+  rebind) and line editing/history behave; `omega.exe` keeps the double-click path.
+  (The earlier `omega.cmd` shim could not do this: the typed word resolved the sibling
+  exe first, so the shim only ever ran on an explicit `omega.cmd`.) git-bash waits on
+  its own and runs either image directly.
 
 ## Why not the Wails asset server
 

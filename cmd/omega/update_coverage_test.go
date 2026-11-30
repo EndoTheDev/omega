@@ -308,3 +308,23 @@ func TestCopyFileEmptyReader(t *testing.T) {
 		t.Errorf("copyFile empty size = %d, want 0", info.Size())
 	}
 }
+
+// TestFindFileInArchiveExactName: the console twin arrives as "omega.com", which the
+// exe/extensionless probes of findInArchive never match.
+func TestFindFileInArchiveExactName(t *testing.T) {
+	tmp := t.TempDir()
+	nested := filepath.Join(tmp, "omega-v9.9.9")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := findFileInArchive(tmp, "omega.com"); got != "" {
+		t.Fatalf("findFileInArchive found %q in an archive carrying no twin", got)
+	}
+	twin := filepath.Join(nested, "omega.com")
+	if err := os.WriteFile(twin, []byte("twin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := findFileInArchive(tmp, "omega.com"); got != twin {
+		t.Fatalf("findFileInArchive = %q, want %q", got, twin)
+	}
+}

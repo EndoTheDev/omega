@@ -7,6 +7,7 @@
 //	desktopicon -syso             embed cmd/omega/assets/omega.ico as a resource
 //	desktopicon -check <exe>      report the executable's icon group
 //	desktopicon -subsystem <exe>  refuse an executable that is not a windowed image
+//	desktopicon -console <exe>    refuse an executable that is not a console image
 package main
 
 import (
@@ -81,6 +82,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	syso := flags.Bool("syso", false, "write "+sysoPath+" from "+assetPath)
 	check := flags.String("check", "", "report the icon group of this executable")
 	subsystem := flags.String("subsystem", "", "refuse this executable unless it is a windowed image")
+	console := flags.String("console", "", "refuse this executable unless it is a console image")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -106,6 +108,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case *subsystem != "":
 		var report string
 		report, err = checkSubsystem(*subsystem)
+		if err == nil {
+			fmt.Fprint(stdout, report)
+		}
+	case *console != "":
+		var report string
+		report, err = checkConsoleSubsystem(*console)
 		if err == nil {
 			fmt.Fprint(stdout, report)
 		}
@@ -474,27 +482,47 @@ func checkExe(path string) (string, error) {
 // windowed one. A console subsystem allocates a terminal behind every windowed
 // start, so the packaging gate stages only an image this accepts.
 func checkSubsystem(path string) (string, error) {
-	file, err := pe.Open(path)
+	subsystem, err := readSubsystem(path)
 	if err != nil {
-		return "", fmt.Errorf("%s: not a PE image: %w", path, err)
+		return "", err
 	}
-	defer file.Close()
-
-	var subsystem uint16
-	switch header := file.OptionalHeader.(type) {
-	case *pe.OptionalHeader64:
-		subsystem = header.Subsystem
-	case *pe.OptionalHeader32:
-		subsystem = header.Subsystem
-	default:
-		return "", fmt.Errorf("%s carries no PE optional header", path)
-	}
-
 	report := fmt.Sprintf("subsystem %d (%s)\n", subsystem, subsystemName(subsystem))
 	if subsystem != pe.IMAGE_SUBSYSTEM_WINDOWS_GUI {
 		return "", fmt.Errorf("%s: PE subsystem %d (%s), want 2 (IMAGE_SUBSYSTEM_WINDOWS_GUI): a desktop asset must not allocate a console - rebuild with -ldflags \"-H=windowsgui\"", path, subsystem, subsystemName(subsystem))
 	}
 	return report, nil
+}
+
+// checkConsoleSubsystem refuses anything but a console image: the omega.com twin
+// must be one cmd.exe and PowerShell wait on, and a windowed image would hand the
+// typed word straight back to the async-prompt defect.
+func checkConsoleSubsystem(path string) (string, error) {
+	subsystem, err := readSubsystem(path)
+	if err != nil {
+		return "", err
+	}
+	report := fmt.Sprintf("subsystem %d (%s)\n", subsystem, subsystemName(subsystem))
+	if subsystem != pe.IMAGE_SUBSYSTEM_WINDOWS_CUI {
+		return "", fmt.Errorf("%s: PE subsystem %d (%s), want 3 (IMAGE_SUBSYSTEM_WINDOWS_CUI): the console twin must be a console image - build omega.com WITHOUT -ldflags \"-H=windowsgui\"", path, subsystem, subsystemName(subsystem))
+	}
+	return report, nil
+}
+
+// readSubsystem walks the PE optional header for the image's subsystem field.
+func readSubsystem(path string) (uint16, error) {
+	file, err := pe.Open(path)
+	if err != nil {
+		return 0, fmt.Errorf("%s: not a PE image: %w", path, err)
+	}
+	defer file.Close()
+
+	switch header := file.OptionalHeader.(type) {
+	case *pe.OptionalHeader64:
+		return header.Subsystem, nil
+	case *pe.OptionalHeader32:
+		return header.Subsystem, nil
+	}
+	return 0, fmt.Errorf("%s carries no PE optional header", path)
 }
 
 func subsystemName(subsystem uint16) string {

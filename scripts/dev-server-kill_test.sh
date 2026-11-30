@@ -86,6 +86,8 @@ cat >"$WORK/table-main.txt" <<'TABLE'
 112|omega.exe|"C:/Users/user/omega.exe" serve|C:/WINDOWS/system32/|-|
 # omega serve left behind in a done card's worktree -> KILL
 113|omega.exe|"D:/Code/omega/bin/omega.exe" serve|C:/fake/repo/.worktrees/t_done7/|done|18311
+# the console twin is the image a typed `omega serve` runs -> same KILL class
+116|omega.com|"D:/Code/omega/bin/omega.com" serve|C:/fake/repo/.worktrees/t_done7/|done|18312
 # --- the tree rule: a child of a KILL verdict rides the kill ---------------
 # an esbuild/vite service child (no nuxt/vite in its OWN argv) orphaned under
 # a KILL dev server -> KILL, named through its parent
@@ -112,6 +114,7 @@ check ":8098 lane serve = KEEP" contains "KEEP 110 " "$OUT"
 check ":8099 prod = KEEP" contains "KEEP 111 " "$OUT"
 check "ownerless omega serve = KEEP" contains "KEEP 112 " "$OUT"
 check "omega serve in a done worktree = KILL" contains "KILL 113 " "$OUT"
+check "omega.com serve in a done worktree = KILL" contains "KILL 116 " "$OUT"
 check "tree child of a KILL dev server = KILL" contains "KILL 114 " "$OUT"
 check "tree kill names its parent" contains "tree child of KILL 101" "$OUT"
 check "a child of a KEEP process stays UNKNOWN" contains "UNKNOWN 115 " "$OUT"
@@ -123,11 +126,11 @@ check "every stdout line is a verdict line or the summary" \
   bash -c "! grep -vE '^(KILL|KEEP|UNKNOWN) [0-9]+ .+|^KILL-STEP: [0-9]+ kill / [0-9]+ keep / [0-9]+ unknown\$' '$OUT' | grep -q ."
 
 # Summary line: `KILL-STEP: <n> kill / <k> keep / <u> unknown`, counted from
-# the table above (KILL: 101 102 108 113 114; KEEP: 103 104 105 110 111 112;
+# the table above (KILL: 101 102 108 113 114 116; KEEP: 103 104 105 110 111 112;
 # UNKNOWN: 106 107 109 115).
-check "summary line format + counts" contains "KILL-STEP: 5 kill / 6 keep / 4 unknown" "$OUT"
+check "summary line format + counts" contains "KILL-STEP: 6 kill / 6 keep / 4 unknown" "$OUT"
 check "summary counts match the verdict lines" \
-  bash -c "[ \"\$(grep -c '^KILL ' '$OUT')\" = 5 ] && [ \"\$(grep -c '^KEEP ' '$OUT')\" = 6 ] && [ \"\$(grep -c '^UNKNOWN ' '$OUT')\" = 4 ]"
+  bash -c "[ \"\$(grep -c '^KILL ' '$OUT')\" = 6 ] && [ \"\$(grep -c '^KEEP ' '$OUT')\" = 6 ] && [ \"\$(grep -c '^UNKNOWN ' '$OUT')\" = 4 ]"
 
 # --- a live card owning webui work flips the main-checkout verdict ---------
 cat >"$WORK/table-webui-live.txt" <<'TABLE'

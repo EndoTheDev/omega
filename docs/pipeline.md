@@ -552,25 +552,35 @@ container on the Pi's Docker engine - the same asset a user downloads, not a dev
 Every tag also ships `omega-<version>-windows-desktop.zip`. The
 `desktop-windows` job in `release.yml` (windows-latest) builds the SPA,
 compiles `omega.exe` with the tag baked in and the windowed subsystem
-(`-ldflags "-H=windowsgui"`), then
-`scripts/desktop-package.ps1` packs the portable tree with
+(`-ldflags "-H=windowsgui"`), and `omega.com` with the same tag and the
+console subsystem (no `-H` flag), then
+`scripts/desktop-package.ps1` packs the pair with
 `install.ps1` and `uninstall.ps1`: install copies into
 `%LOCALAPPDATA%\Programs\omega`, writes a Start Menu shortcut that runs
 `omega desktop`, and writes the HKCU uninstall entry; uninstall removes
 all three.
 
-The packer reads the image before it stages anything:
+The pair is the shell contract: `omega.exe` keeps the double-click path
+(a windowed image never paints a console), `omega.com` is what PATHEXT
+resolves the typed word `omega` to (`.COM` before `.EXE`), and both
+cmd.exe and PowerShell wait on it instead of racing the prompt.
+
+The packer reads both images before it stages anything:
 `scripts/desktopicon -subsystem` refuses a PE whose subsystem is not 2
 (`IMAGE_SUBSYSTEM_WINDOWS_GUI`), naming the subsystem it found and the
-`-ldflags "-H=windowsgui"` fix. A console image allocates a terminal behind
-every windowed start, so handing the packer one is a red step with nothing
-staged, not a release note. The `windows_amd64` cross build does not use the
-packer, so its step runs the same read on its own exe before the zip.
+`-ldflags "-H=windowsgui"` fix, and `-console` refuses a twin whose
+subsystem is not 3 (`IMAGE_SUBSYSTEM_WINDOWS_CUI`). A console image
+allocates a terminal behind every windowed start, and a windowed twin
+races the prompt it exists to fix, so handing the packer either is a red
+step with nothing staged, not a release note. The `windows_amd64` cross
+build does not use the packer, so its step runs the same reads on its own
+two images before the zip.
 
 The copy-boot gate runs BEFORE anything publishes:
 
 1. extract the zip and run `install.ps1` for real,
-2. require the installed `omega.exe`, the Start Menu shortcut and the
+2. require the installed `omega.exe`, the installed `omega.com` (run it
+   with `--version`), the Start Menu shortcut and the
    uninstall entry, with an `UninstallString`,
 3. boot the INSTALLED exe against a copy of a seeded home
    (`OMEGA_HOME=<copy> omega.exe desktop --headless-health`) and require

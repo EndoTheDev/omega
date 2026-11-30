@@ -24,11 +24,16 @@ var (
 // shell launch (Explorer, a file manager) has no parent console, so the attach fails
 // and a bare `omega` opens the window instead.
 //
-// The answer is memoized. main attaches before its first write and the bare-launch
-// routing asks again; AttachConsole fails once the process is attached, so a second
-// attempt would read a terminal launch as a shell launch.
+// The answer is memoized: main attaches before its first write and the bare-launch
+// routing asks again, while AttachConsole fails once attached. A console-subsystem
+// image (omega.com) starts attached and answers from the console it owns - without
+// that branch the twin would read a terminal launch as a shell launch.
 func attachCallerConsole() bool {
 	callerConsoleOnce.Do(func() {
+		if hasAttachedConsole() {
+			callerConsoleAttached = true
+			return
+		}
 		// Sampled BEFORE the attach: AttachConsole fills the process's own std handle
 		// table on success, while os.Stdin/Stdout/Stderr keep the values captured at
 		// startup. A redirect or a pipe is already a usable handle and must be kept;
@@ -43,6 +48,14 @@ func attachCallerConsole() bool {
 		rebindConsoleStdio(missingIn, missingOut, missingErr)
 	})
 	return callerConsoleAttached
+}
+
+// hasAttachedConsole reports whether a console is already attached: kernel32!GetConsoleWindow.
+// A GUI-subsystem launch has none until the attach; a console-subsystem launch has its
+// launcher's (or its own, on a double-click).
+func hasAttachedConsole() bool {
+	hwnd, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleWindow").Call()
+	return hwnd != 0
 }
 
 // attachParentProcessConsole is kernel32!AttachConsole(ATTACH_PARENT_PROCESS), which

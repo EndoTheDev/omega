@@ -77,6 +77,22 @@ func TestInstanceJobKillOnClose(t *testing.T) {
 	}
 }
 
+// TestDesktopConsoleTwinReadsAsATerminalLaunch pins the console-subsystem image's
+// routing: a process that already owns a console is a terminal launch, never the
+// desktop branch. Without it omega.com (PATHEXT's pick for the typed word) would open
+// the window on a bare `omega` in cmd.exe and PowerShell.
+func TestDesktopConsoleTwinReadsAsATerminalLaunch(t *testing.T) {
+	if !hasAttachedConsole() {
+		t.Skip("no console behind this test process; the attach path is covered by the answer-stable test")
+	}
+	if !attachCallerConsole() {
+		t.Fatal("a process with a console attached read as a shell launch: the console twin would open the window")
+	}
+	if bareLaunchWantsDesktop() {
+		t.Fatal("bareLaunchWantsDesktop = true with a console attached")
+	}
+}
+
 // TestDesktopAttachAnswerIsStable pins the memo behind the routing: main attaches
 // before its first write and bareLaunchWantsDesktop asks again, while a second
 // AttachConsole on an attached process fails. One answer per process keeps a terminal

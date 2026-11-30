@@ -392,7 +392,7 @@ func (m *updateManager) stageRun(ctx context.Context, cfg Config, nightly bool) 
 		m.logf("warning: no checksums.txt in %s, skipping verification", rel.TagName)
 	}
 
-	staged, err := extractStagedBinary(archivePath, exePath)
+	staged, stagedTwin, err := extractStagedBinary(archivePath, exePath)
 	if err != nil {
 		return err
 	}
@@ -401,10 +401,12 @@ func (m *updateManager) stageRun(ctx context.Context, cfg Config, nightly bool) 
 	out, err := m.runBinary(staged)
 	if err != nil {
 		os.Remove(staged)
+		os.Remove(stagedTwin)
 		return fmt.Errorf("staged binary does not run: %w", err)
 	}
 	if !strings.Contains(out, rel.TagName) {
 		os.Remove(staged)
+		os.Remove(stagedTwin)
 		return fmt.Errorf("staged binary reports %q, expected %s", strings.TrimSpace(out), rel.TagName)
 	}
 
@@ -425,6 +427,9 @@ func (m *updateManager) stageRun(ctx context.Context, cfg Config, nightly bool) 
 func (m *updateManager) preflightGate(ctx context.Context, staged, want string) error {
 	if err := m.preflightBoot(ctx, staged, want); err != nil {
 		os.Remove(staged)
+		if twin := consoleTwinPath(staged); twin != "" {
+			os.Remove(twin + stagedSuffix)
+		}
 		m.set(func(s *core.UpdateStatus) {
 			s.State = updateFailed
 			s.StagedVer = ""
@@ -497,35 +502,47 @@ func downloadReleaseAsset(ctx context.Context, url string, progress func(read, t
 }
 
 // extractStagedBinary unpacks the release archive and copies its omega binary beside the
-// running one as <exe>.staged. The archive's extension files are NOT installed here: the
-// finalize's replaceBinary is the install, exactly like the CLI's.
-func extractStagedBinary(archivePath, exePath string) (string, error) {
+// running one as <exe>.staged, plus the Windows console twin as omega.com.staged. The
+// archive's extension files are NOT installed here: the finalize's replaceBinary is the
+// install, exactly like the CLI's.
+func extractStagedBinary(archivePath, exePath string) (staged, stagedTwin string, err error) {
 	archiveFile, err := os.Open(archivePath)
 	if err != nil {
-		return "", fmt.Errorf("open archive: %w", err)
+		return "", "", fmt.Errorf("open archive: %w", err)
 	}
 	defer archiveFile.Close()
 	extractDir, err := os.MkdirTemp("", "omega-extract-")
 	if err != nil {
-		return "", fmt.Errorf("create extract dir: %w", err)
+		return "", "", fmt.Errorf("create extract dir: %w", err)
 	}
 	defer os.RemoveAll(extractDir)
 	if runtime.GOOS == "windows" {
 		if err := extractZip(archiveFile, extractDir); err != nil {
-			return "", fmt.Errorf("extract zip: %w", err)
+			return "", "", fmt.Errorf("extract zip: %w", err)
 		}
 	} else if err := extractTarGz(archiveFile, extractDir); err != nil {
-		return "", fmt.Errorf("extract tar.gz: %w", err)
+		return "", "", fmt.Errorf("extract tar.gz: %w", err)
 	}
 	bin := findInArchive(extractDir, "omega")
 	if bin == "" {
-		return "", fmt.Errorf("omega binary not found in release archive")
+		return "", "", fmt.Errorf("omega binary not found in release archive")
 	}
-	staged := exePath + stagedSuffix
+	staged = exePath + stagedSuffix
 	if err := copyFile(bin, staged); err != nil {
-		return "", fmt.Errorf("write staged binary: %w", err)
+		return "", "", fmt.Errorf("write staged binary: %w", err)
 	}
-	return staged, nil
+	// The twin stages beside the exe and installs only at finalize: a release whose
+	// pre-flight fails must never leave a newer omega.com resolving the typed word.
+	if twinSrc := findFileInArchive(extractDir, consoleTwinName); twinSrc != "" {
+		if twinPath := consoleTwinPath(exePath); twinPath != "" {
+			stagedTwin = twinPath + stagedSuffix
+			if err := copyFile(twinSrc, stagedTwin); err != nil {
+				os.Remove(staged)
+				return "", "", fmt.Errorf("write staged console twin: %w", err)
+			}
+		}
+	}
+	return staged, stagedTwin, nil
 }
 
 // Discard drops the staged artifacts and returns to idle.
@@ -540,6 +557,9 @@ func (m *updateManager) Discard() (core.UpdateStatus, error) {
 	exePath, err := m.exePath()
 	if err == nil {
 		os.Remove(exePath + stagedSuffix)
+		if twin := consoleTwinPath(exePath); twin != "" {
+			os.Remove(twin + stagedSuffix)
+		}
 	}
 	st := m.set(func(s *core.UpdateStatus) {
 		s.State = updateIdle

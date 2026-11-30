@@ -133,6 +133,35 @@ var githubAPIBase = "https://api.github.com"
 // repoSlug is the repo whose releases omega installs.
 const repoSlug = "EndoTheDev/omega"
 
+// consoleTwinName is the Windows console-subsystem twin shipped beside omega.exe.
+// PATHEXT resolves .COM before .EXE, so the typed word `omega` runs the twin, which
+// cmd.exe and PowerShell wait on; the windowed exe keeps the double-click path.
+const consoleTwinName = "omega.com"
+
+// consoleTwinPath is the twin's install slot beside the exe, or "" off Windows.
+func consoleTwinPath(exePath string) string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(exePath), consoleTwinName)
+}
+
+// installConsoleTwin lands the release's console twin beside the installed exe. An
+// older release that carries no twin is not an error: the exe keeps working, just
+// without the wait, and the next update installs both.
+func installConsoleTwin(archiveDir, installDir string) {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	src := findFileInArchive(archiveDir, consoleTwinName)
+	if src == "" {
+		return
+	}
+	if err := replaceBinary(src, filepath.Join(installDir, consoleTwinName)); err != nil {
+		fmt.Fprintf(os.Stderr, "omega: warning - the console twin was not installed (%v): cmd.exe and PowerShell will not wait for `omega` until the next update\n", err)
+	}
+}
+
 // fetchStable resolves the LATEST STABLE release via the /releases/latest endpoint.
 func fetchStable() (githubRelease, error) {
 	resp, err := http.Get(githubAPIBase + "/repos/" + repoSlug + "/releases/latest")
@@ -422,6 +451,9 @@ func installArchive(rel githubRelease, nightly bool) error {
 	if err := replaceBinary(omegaBin, exePath); err != nil {
 		return fmt.Errorf("replace omega binary: %w", err)
 	}
+	// The console twin lands beside it: the update to a twin-carrying release is the last
+	// one that resolves the typed word to a windowed image.
+	installConsoleTwin(filepath.Dir(omegaBin), installDir)
 
 	extSrcDir := filepath.Join(filepath.Dir(omegaBin), "extensions")
 	extDstDir := filepath.Join(installDir, "extensions")
@@ -557,6 +589,14 @@ var rollbackTo = func(req rollbackRequest) error {
 	if err := rollbackSwap(req.ExePath, bakPath); err != nil {
 		return fmt.Errorf("rollback: %w", err)
 	}
+	// The console twin carries its own one-generation backup; a rollback that left the
+	// typed word on the failed release would undo the exe half only. A first install has
+	// no backup to restore, so the twin this rollback rejects is removed instead.
+	if twin := consoleTwinPath(req.ExePath); twin != "" {
+		if err := revertInstalledTwin(twin); err != nil {
+			fmt.Fprintf(os.Stderr, "omega: warning - the console twin was not rolled back: %v\n", err)
+		}
+	}
 
 	out, err := verifyBinaryHealth(req.ExePath)
 	if err != nil {
@@ -588,6 +628,20 @@ var (
 		return nil
 	}
 )
+
+// revertInstalledTwin is the manual rollback's twin half. A twin with a .bak was
+// replaced by the rejected release: swap the old one back. No .bak means the release
+// introduced the twin (a first install), so there is nothing to restore and the twin
+// goes - left in place, the typed word would keep resolving to the rejected release.
+func revertInstalledTwin(twin string) error {
+	if _, err := os.Stat(twin + ".bak"); err == nil {
+		return rollbackSwap(twin, twin+".bak")
+	}
+	if err := os.Remove(twin); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove the first-install twin: %w", err)
+	}
+	return nil
+}
 
 // probeLiveServe reports whether an omega serve answers on origin and how many runs it
 // holds. Reachability is the fact the store half needs - the serve owns the sqlite handle -
@@ -753,6 +807,31 @@ func findInArchive(dir, name string) string {
 	return ""
 }
 
+// findFileInArchive searches dir, then one level of subdirectories, for a file with
+// exactly this name - the console twin arrives as "omega.com", which findInArchive's
+// exe/extensionless probes never match.
+func findFileInArchive(dir, name string) string {
+	if p := filepath.Join(dir, name); fileExists(p) {
+		return p
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if p := filepath.Join(dir, e.Name(), name); fileExists(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+// fileExists reports whether path is an existing non-directory.
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
 // replaceBinary installs src over dst atomically, preserving the
 // replaced binary as dst+".bak" (one generation, overwritten on every
 // update — the rollback target for omega update --rollback).
@@ -760,9 +839,10 @@ func replaceBinary(src, dst string) error {
 	bakPath := dst + ".bak"
 	if runtime.GOOS == "windows" {
 		// Windows locks the running binary. The rename itself moves the old binary into
-		// the.bak slot (overwrites fail if an old.bak lingers, so remove it first).
+		// the.bak slot (overwrites fail if an old.bak lingers, so remove it first). A
+		// first install has nothing to preserve - the console twin's first update.
 		os.Remove(bakPath)
-		if err := os.Rename(dst, bakPath); err != nil {
+		if err := os.Rename(dst, bakPath); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("back up current exe (omega.bak): %w", err)
 		}
 		return copyFile(src, dst)
