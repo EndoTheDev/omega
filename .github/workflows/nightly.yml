@@ -79,6 +79,17 @@ jobs:
         # package-lock.json.
         run: scripts/dep-drift.sh
 
+      - name: Rules gate (advisory)
+        # One engine, one table: scripts/rules.table.tsv holds the census rules
+        # that are mechanically checkable today, and scripts/rules-gate.sh
+        # prints RULE OK/WARNING/SKIP per row plus a summary line. Phase 1
+        # blocks nothing - findings exit 0, exactly like the docs-health and
+        # dependency-drift steps above. Hermes and vault rows skip on this host
+        # because that state lives on the dev box; the skip count makes the
+        # empty run visible. The table lands on the run page through
+        # GITHUB_STEP_SUMMARY.
+        run: scripts/rules-gate.sh
+
       - name: Binary-purity rotation (every capsule must leave the binary whole)
         run: scripts/nm-purity.sh --all
 
