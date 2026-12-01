@@ -1436,17 +1436,20 @@ if [ "$TIP_WARN" = 1 ]; then
   echo "tip CI: WARN - the tip's CI verdict could NOT be read: this pass proceeds WITHOUT the CI gate, which is not the same as a green tip - verify dev by hand"
 fi
 
-# ---- fix-forward door: the hold exempts recipe-only bytes --------------------
+# ---- fix-forward door: the hold exempts fix-forward-only bytes ---------------
 # The hold used to close on the one card class that fixes a red recipe: nothing
 # could spawn while the tip was red, so a red recipe held its own fix card at
 # the door and only an operator landing could clear it. The door is NARROW by
 # design - a card qualifies ONLY when it declares a `FILES:` line and EVERY
-# token on it sits under scripts/journeys/recipes/. Recipe bytes touch no
+# token on it is a journey recipe, a shell test suite under scripts/, or the
+# fixture data such a suite owns. Those bytes gate the tip and touch no
 # runtime, which is why they can be fixed from inside the hold; a red gate
 # caused by product bytes keeps the hold, and a card with no declared surface
-# is unprovable, never exempt.
-# The door is TWO-ENDED: the same exemption releases a recipe-only card that is
-# READY (spawn) and a recipe-only card that has FINISHED into `review` (land).
+# is unprovable, never exempt. The test class is the door's second half: a
+# stale pin reds the tip from a surface no product card can touch, so admitting
+# it is what keeps a test-only red from needing an operator landing.
+# The door is TWO-ENDED: the same exemption releases a door-eligible card that
+# is READY (spawn) and one that has FINISHED into `review` (land).
 # Spawn-only, the door released the fix but not its landing: the finished fix
 # sat in the review lane while the tip stayed red on the very recipe it fixed,
 # and only an operator merge could break that circle.
@@ -1484,22 +1487,28 @@ if [ "${#UNASSIGNED[@]}" -gt 0 ]; then
   NOASSIGN_NOTE=" - unassigned ready card(s) cannot spawn this pass: ${UNASSIGNED[*]} (the spawner skips them; assignment is authoring)"
 fi
 # One exemption test, read at both ends of the door: a card qualifies only on a
-# DECLARED `FILES:` line whose every surface token sits under the recipes dir.
-# surface_of_card unions the worktree evidence, so a resumed card whose branch
-# already carries runtime writes is not recipe-only whatever its FILES: line
-# promises - the same proof the spawn end has always demanded.
-recipe_only_surface() {  # id -> 0 when its declared FILES: surface is recipe-only
+# DECLARED `FILES:` line whose every surface token is inside one of the door's
+# classes. surface_of_card unions the worktree evidence, so a resumed card whose
+# branch already carries runtime writes is not door-eligible whatever its
+# FILES: line promises - the same proof the spawn end has always demanded.
+# One token outside the classes (a single runtime file on an otherwise test
+# line) keeps the whole card out: the door releases whole cards, never paths.
+# A `..` segment is a runtime path wearing a class prefix
+# (scripts/../modules/x_test.sh), so traversal is outside the door too.
+FIX_SURFACE_RE='^scripts/journeys/recipes/|^scripts/.*_test\.sh$|^scripts/.*_testdata/'
+fix_forward_surface() {  # id -> 0 when its declared FILES: surface is door-eligible
   local tok
   files_line_absent "$1" && return 1
   tok=$(surface_of_card "$1")
   [ -n "$tok" ] || return 1
-  grep -qvE '^scripts/journeys/recipes/' <<<"$tok" && return 1
+  grep -qE '(^|/)\.\.(/|$)' <<<"$tok" && return 1
+  grep -qvE "$FIX_SURFACE_RE" <<<"$tok" && return 1
   return 0
 }
 if [ "$TIP_HOLD" = 1 ]; then
   for c in "${CAND[@]:-}"; do
     [ -n "$c" ] || continue
-    if recipe_only_surface "$c"; then
+    if fix_forward_surface "$c"; then
       if parked_has "$c"; then FIXLOCK="$FIXLOCK $c"
       elif declined_has "$c"; then FIXDECL="$FIXDECL $c"
       else FIXFWD+=("$c"); fi
@@ -1507,16 +1516,17 @@ if [ "$TIP_HOLD" = 1 ]; then
       FIXHELD="$FIXHELD $c"
     fi
   done
-  # The review end. A finished recipe fix is claimable by the review lane alone,
-  # so the lane's own bounds are the release conditions: no live review run, a
-  # free seat in BUDGET, and the lane cap of ONE - a second recipe-only row waits
-  # for the next pass exactly as a second review does on a green tip. Rows are
-  # read in REV order (priority, then oldest); a product-surface row keeps the
-  # hold, which is what keeps a product red needing an operator or a green tip.
+  # The review end. A finished fix-forward card is claimable by the review lane
+  # alone, so the lane's own bounds are the release conditions: no live review
+  # run, a free seat in BUDGET, and the lane cap of ONE - a second door-eligible
+  # row waits for the next pass exactly as a second review does on a green tip.
+  # Rows are read in REV order (priority, then oldest); a product-surface row
+  # keeps the hold, which is what keeps a product red needing an operator or a
+  # green tip.
   for c in "${REV[@]:-}"; do
     [ -n "$c" ] || continue
     if [ "${#FIXREV[@]}" -lt 1 ] && [ "$RUNREV_N" -eq 0 ] && [ "$BUDGET" -gt 0 ] \
-       && recipe_only_surface "$c"; then
+       && fix_forward_surface "$c"; then
       FIXREV+=("$c")
     else
       FIXREVHELD="$FIXREVHELD $c"
@@ -1535,25 +1545,25 @@ if [ "$TIP_HOLD" = 1 ]; then
       # Slice to the sanctioned prefix BEFORE anything reads FIXFWD: the door
       # echo and the spawn path's unlock test must name the same set, or a card
       # the echo never named can be the one the inner claims (the cap is often
-      # narrower than the recipe-only count).
+      # narrower than the eligible count).
       if [ "$FIXN" -lt "${#FIXFWD[@]}" ]; then
         FIXCAP=" ${FIXFWD[*]:$FIXN}"
         FIXFWD=("${FIXFWD[@]:0:$FIXN}")
       fi
       TIP_DOOR=1
-      echo "tip CI: fix-forward door OPEN - spawn set under the hold: ${FIXFWD[*]:-none}${FIXHELD:+ - held:${FIXHELD}}${FIXDECL:+ - declined:${FIXDECL}}${FIXCAP:+ - over cap:${FIXCAP}}${FIXLOCK:+ - locked:${FIXLOCK}}${FIXRN:+ - review release: ${FIXREV[*]}}${FIXREVHELD:+ - review held:${FIXREVHELD}} (every FILES: token under scripts/journeys/recipes/; nothing else spawns)"
+      echo "tip CI: fix-forward door OPEN - spawn set under the hold: ${FIXFWD[*]:-none}${FIXHELD:+ - held:${FIXHELD}}${FIXDECL:+ - declined:${FIXDECL}}${FIXCAP:+ - over cap:${FIXCAP}}${FIXLOCK:+ - locked:${FIXLOCK}}${FIXRN:+ - review release: ${FIXREV[*]}}${FIXREVHELD:+ - review held:${FIXREVHELD}} (every FILES: token a journey recipe, a shell test suite or its fixture data; nothing else spawns)"
     else
-      echo "tip CI: fix-forward door BLOCKED - ${FIXFWD[*]}${FIXLOCK:+ $FIXLOCK}${FIXDECL:+ $FIXDECL} declares a recipe-only FILES: surface but no slot sanctions it this pass (verdict cap $VERDICT_CAP)"
+      echo "tip CI: fix-forward door BLOCKED - ${FIXFWD[*]}${FIXLOCK:+ $FIXLOCK}${FIXDECL:+ $FIXDECL} declares a fix-forward FILES: surface but no slot sanctions it this pass (verdict cap $VERDICT_CAP)"
     fi
   else
     if [ -n "$FIXLOCK" ] && [ -n "$FIXDECL" ]; then
-      echo "tip CI: fix-forward door CLOSED - recipe-only card(s) held by an independent lock this pass:$FIXLOCK - declined by the pair verdict:$FIXDECL (the door exempts the tip hold alone, and a claim-locked card cannot spawn)${FIXREVHELD:+ - review row(s) held:${FIXREVHELD}}"
+      echo "tip CI: fix-forward door CLOSED - fix-forward card(s) held by an independent lock this pass:$FIXLOCK - declined by the pair verdict:$FIXDECL (the door exempts the tip hold alone, and a claim-locked card cannot spawn)${FIXREVHELD:+ - review row(s) held:${FIXREVHELD}}"
     elif [ -n "$FIXLOCK" ]; then
-      echo "tip CI: fix-forward door CLOSED - recipe-only card(s) held by an independent lock this pass:$FIXLOCK (the door exempts the tip hold alone, and a claim-locked card cannot spawn)${FIXREVHELD:+ - review row(s) held:${FIXREVHELD}}"
+      echo "tip CI: fix-forward door CLOSED - fix-forward card(s) held by an independent lock this pass:$FIXLOCK (the door exempts the tip hold alone, and a claim-locked card cannot spawn)${FIXREVHELD:+ - review row(s) held:${FIXREVHELD}}"
     elif [ -n "$FIXDECL" ]; then
-      echo "tip CI: fix-forward door CLOSED - recipe-only card(s) declined by the pair verdict this pass:$FIXDECL (the decline park claim-locks them before the inner dispatch, so the door exempts the tip hold alone and cannot release them)${FIXREVHELD:+ - review row(s) held:${FIXREVHELD}}"
+      echo "tip CI: fix-forward door CLOSED - fix-forward card(s) declined by the pair verdict this pass:$FIXDECL (the decline park claim-locks them before the inner dispatch, so the door exempts the tip hold alone and cannot release them)${FIXREVHELD:+ - review row(s) held:${FIXREVHELD}}"
     else
-      echo "tip CI: fix-forward door CLOSED - no eligible ready card declares a recipe-only FILES: surface, so the hold stands for every candidate${FIXREVHELD:+ - review row(s) held:${FIXREVHELD}}${NOASSIGN_NOTE}"
+      echo "tip CI: fix-forward door CLOSED - no eligible ready card declares a fix-forward FILES: surface, so the hold stands for every candidate${FIXREVHELD:+ - review row(s) held:${FIXREVHELD}}${NOASSIGN_NOTE}"
     fi
   fi
 fi
@@ -1651,12 +1661,12 @@ CLAIMABLE=$(dbq "SELECT (SELECT COUNT(*) FROM tasks WHERE status='ready' AND ass
 if { [ "$TIP_HOLD" = 0 ] || [ "$TIP_DOOR" = 1 ]; } && [ "${#RUNNING[@]}" -lt "$TOTAL_SEATS" ] && [ "$CLAIMABLE" -gt 0 ]; then
   DOUT=$(mktemp)
   # THE DOOR'S NARROWNESS, enforced in the spawn path: the hold exempts
-  # recipe-only cards, nothing else. Every other candidate and every review row
+  # fix-forward cards, nothing else. Every other candidate and every review row
   # the door did not release joins the sentinel park for this pass (the EXIT trap
   # releases them), so the inner dispatcher cannot claim work the hold still
-  # covers. The review lane is released at most one row - the recipe-only one the
-  # door block named - and a product-surface row stays parked exactly as it does
-  # on any held pass.
+  # covers. The review lane is released at most one row - the door-eligible one
+  # the door block named - and a product-surface row stays parked exactly as it
+  # does on any held pass.
   if [ "$TIP_DOOR" = 1 ]; then
     for c in "${CAND[@]:-}"; do
       [ -n "$c" ] || continue
@@ -1674,7 +1684,7 @@ if { [ "$TIP_HOLD" = 0 ] || [ "$TIP_DOOR" = 1 ]; } && [ "${#RUNNING[@]}" -lt "$T
     VERDICT_CAP=$FIXN
     REV_SLOTS=$FIXRN
     SLOTS=$FIXN
-    echo "tip CI: fix-forward dispatch - $FIXN recipe-only card(s) and $FIXRN review row(s) released past the hold, every other lane held"
+    echo "tip CI: fix-forward dispatch - $FIXN fix-forward card(s) and $FIXRN review row(s) released past the hold, every other lane held"
   fi
   # BUDGET-derived, and CLAMPED below by the head verdict: an explicit --max N
   # is a TRUE concurrency cap (running + spawns), a bare pass fills the factory
