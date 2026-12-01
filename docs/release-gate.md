@@ -128,6 +128,12 @@ the pins that each past red must never trip again.
   migration. It IS the v0.18.0 boot-kill eval, and its red-proof is the
   d382f256 run: health never answers and the log names the read-back
   divergence.
+- **Tag time, the code-health ratchet**: the `code-health` job in
+  `.github/workflows/release.yml` runs `scripts/code-health.sh` - the deadcode
+  and gocyclo budgets recorded in `scripts/code-health.baseline`, DOWN-only -
+  and the fixture that proves a grown number reds. The `release` job needs
+  it, so a grown number blocks the publish. The per-merge train leg carries
+  the sub-second gocyclo budget alone (`docs/pipeline.md`).
 - **Pin tests** (compile-time shapes a browser cannot witness) run in
   `go test ./...` and in the train gate list. The set's current pins:
   the shared-fold toggle race (`TestToggleConcurrentSharedFoldLock`),

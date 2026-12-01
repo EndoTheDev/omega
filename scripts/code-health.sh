@@ -1,0 +1,316 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# code-health.sh - the ratchet on the tree's code-health numbers.
+#
+# WHY: a cleaning pass without a gate is an event, and the sediment returns -
+# a tree cleaned to zero one release carries the sediment again the next. Two
+# numbers are budgeted here, and each may only ever move DOWN.
+#
+#   deadcode    whole-program reachability over the module's own package
+#               roots (`go run golang.org/x/tools/cmd/deadcode@<pinned>`),
+#               counted as `unreachable` result lines. The tool version is
+#               PINNED so two runs are comparable; bumping it is a baseline
+#               re-record, not a free edit.
+#   gocyclo40   production functions over cyclomatic 40, non-test
+#               (`gocyclo -over 40 -ignore '_test\.go'`), counted as results.
+#
+# THE NUMBER NEVER GROWS SILENTLY. Above baseline is a RED: the fix is a
+# cleanup, or an explicit card that raises the baseline WITH a ruling quote. A
+# drop is ratcheted with --update in the same pass as the cleanup that earned
+# it - --update writes only LOWER numbers and refuses a raise (exit 1), so the
+# baseline cannot be talked upward by this tool.
+#
+# AN UNMEASURABLE BUDGET IS RED, NEVER ZERO. A missing tool, a failed build or
+# an output shape this script does not recognize exits 2: a tool that prints
+# nothing must never read as a perfect score, which is the exact false green
+# the ratchet exists to stop.
+#
+# HOOKS: per-merge, train-pass.sh runs `--leg gocyclo` (sub-second - the rot
+# starts in one function); per-release, the `code-health` job in
+# .github/workflows/release.yml runs both legs (deadcode is a whole-program
+# build, tens of seconds, too heavy for every landing) plus the fixture
+# scripts/code-health_test.sh that proves both directions bite.
+#
+# Usage:
+#   scripts/code-health.sh                  both budgets against the baseline
+#   scripts/code-health.sh --leg gocyclo    one budget: gocyclo | deadcode
+#   scripts/code-health.sh --update         ratchet the baseline DOWN
+#
+# Environment:
+#   CH_BASELINE      baseline file (default: scripts/code-health.baseline)
+#   CH_DIRS          package roots measured (default: cmd agent core harness api llm)
+#   CH_OVER          gocyclo threshold (default: 40)
+#   CH_DEADCODE_VER  pinned deadcode module version (default: v0.53.0)
+#   CH_GOCYCLO_VER   pinned gocyclo module version (default: v0.6.0)
+#   CH_DEADCODE_CMD  test override: command printing deadcode output
+#   CH_GOCYCLO_CMD   test override: command printing gocyclo results
+#
+# Output is one greppable line per budget, then one verdict line:
+#   code-health: deadcode 40 (baseline 40) ok
+#   code-health: gocyclo>40 6 (baseline 6) ok
+#   code-health: GREEN (deadcode 40/40, gocyclo>40 6/6)
+# A red prints CODE-HEALTH RED plus the measured results that owe a cleanup.
+#
+# Exit codes: 0 every measured budget holds or sits under its baseline,
+# 1 a budget GREW, 2 unmeasurable (tool, IO, output shape, baseline rot) or a
+# refused baseline raise.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DIRS="${CH_DIRS:-cmd agent core harness api llm}"
+OVER="${CH_OVER:-40}"
+DEADCODE_VER="${CH_DEADCODE_VER:-v0.53.0}"
+GOCYCLO_VER="${CH_GOCYCLO_VER:-v0.6.0}"
+# CH_BASELINE is resolved from the checkout root (below), so a relative
+# spelling means the same file wherever the caller stood.
+BASELINE="${CH_BASELINE:-$SCRIPT_DIR/code-health.baseline}"
+
+LEG=both
+UPDATE=0
+
+die() {
+  echo "code-health: $*" >&2
+  exit 2
+}
+
+usage() {
+  awk 'NR == 1 { next } /^#/ { started = 1; sub(/^# ?/, ""); print; next } started { exit }' "${BASH_SOURCE[0]}"
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --leg)
+      [ $# -ge 2 ] || die "--leg needs a value (gocyclo|deadcode|both)"
+      LEG="$2"
+      shift
+      ;;
+    --leg=*) LEG="${1#--leg=}" ;;
+    --update) UPDATE=1 ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *) die "unknown arg '$1' (try --help)" ;;
+  esac
+  shift
+done
+
+case "$LEG" in
+  both | deadcode | gocyclo) ;;
+  *) die "--leg must be gocyclo, deadcode or both (got '$LEG')" ;;
+esac
+
+case "$OVER" in
+  '' | *[!0-9]*) die "CH_OVER must be an integer (got '$OVER')" ;;
+esac
+
+# Measure from the checkout root: the package roots are relative, and a run
+# from a subdirectory finds nothing - a false zero that passes.
+if ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+  cd "$ROOT" || die "cannot enter the checkout root $ROOT"
+fi
+for d in $DIRS; do
+  [ -d "$d" ] || die "package root '$d' does not exist in $(pwd) - run this from the checkout"
+done
+
+[ -f "$BASELINE" ] || die "no baseline file at $BASELINE (it records the budgets; without it nothing is bounded)"
+[ -r "$BASELINE" ] || die "baseline $BASELINE is unreadable"
+
+# baseline_of <key>: the recorded budget. A missing key is baseline rot - the
+# leg would otherwise be unbounded, which is the gate silently switching off.
+baseline_of() {
+  local key="$1" val
+  val="$(awk -v k="$key" '$1 == k { print $2; found = 1; exit } END { if (!found) exit 1 }' "$BASELINE")"
+  [ -n "$val" ] || die "baseline $BASELINE has no '$key' line - a budget with no baseline is a gate with no bite"
+  case "$val" in
+    *[!0-9]*) die "baseline $BASELINE: '$key' is not an integer (got '$val')" ;;
+  esac
+  printf '%s' "$val"
+}
+
+want_deadcode() { [ "$LEG" = both ] || [ "$LEG" = deadcode ]; }
+want_gocyclo() { [ "$LEG" = both ] || [ "$LEG" = gocyclo ]; }
+
+# ---- measurement -------------------------------------------------------
+# Each measure_* sets DEAD_N/CYC_N (the count) and DEAD_LINES/CYC_LINES (the
+# recognized result lines), and returns 2 (cause on stderr) when the tool did
+# not produce a measurement. Never 0 on failure. These are globals, not echo
+# returns: the result lines feed the red receipt, and a $( ) call would drop
+# them with its subshell.
+
+DEAD_LINES=()
+CYC_LINES=()
+DEAD_N=""
+CYC_N=""
+
+measure_deadcode() {
+  local out rc errf pats=() d line
+  DEAD_LINES=()
+  DEAD_N=""
+  errf="$(mktemp "${TMPDIR:-/tmp}/code-health-dead.XXXXXX")" || die "mktemp failed (no scratch dir)"
+  if [ -n "${CH_DEADCODE_CMD:-}" ]; then
+    out="$(bash -c "$CH_DEADCODE_CMD" 2>"$errf")"
+    rc=$?
+  else
+    command -v go >/dev/null 2>&1 || {
+      rm -f "$errf"
+      echo "code-health: deadcode leg needs go on PATH (or CH_DEADCODE_CMD)" >&2
+      return 2
+    }
+    for d in $DIRS; do pats+=("./$d/..."); done
+    out="$(go run "golang.org/x/tools/cmd/deadcode@$DEADCODE_VER" "${pats[@]}" 2>"$errf")"
+    rc=$?
+  fi
+  if [ "$rc" != 0 ]; then
+    echo "code-health: deadcode leg did not run (rc $rc):" >&2
+    sed 's/^/    /' "$errf" >&2 || true
+    rm -f "$errf"
+    return 2
+  fi
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    case "$line" in
+      *": unreachable "*)
+        DEAD_LINES+=("$line")
+        DEAD_N=$((DEAD_N + 1))
+        ;;
+      *)
+        echo "code-health: deadcode leg printed an unrecognized line - the tool's output shape changed and this gate no longer counts it: $line" >&2
+        rm -f "$errf"
+        return 2
+        ;;
+    esac
+  done <<<"$out"
+  DEAD_N="${DEAD_N:-0}"
+  rm -f "$errf"
+  return 0
+}
+
+measure_gocyclo() {
+  local out rc errf line
+  CYC_LINES=()
+  CYC_N=""
+  errf="$(mktemp "${TMPDIR:-/tmp}/code-health-cyc.XXXXXX")" || die "mktemp failed (no scratch dir)"
+  if [ -n "${CH_GOCYCLO_CMD:-}" ]; then
+    out="$(bash -c "$CH_GOCYCLO_CMD" 2>"$errf")"
+    rc=$?
+  elif command -v gocyclo >/dev/null 2>&1; then
+    out="$(gocyclo -over "$OVER" -ignore '_test\.go' $DIRS 2>"$errf")"
+    rc=$?
+  elif command -v go >/dev/null 2>&1; then
+    out="$(go run "github.com/fzipp/gocyclo/cmd/gocyclo@$GOCYCLO_VER" -over "$OVER" -ignore '_test\.go' $DIRS 2>"$errf")"
+    rc=$?
+  else
+    rm -f "$errf"
+    echo "code-health: gocyclo leg needs gocyclo or go on PATH (or CH_GOCYCLO_CMD)" >&2
+    return 2
+  fi
+  # gocyclo exits 1 whenever it FOUND results - a non-zero status is only a
+  # failure when no result line came back (a build error, a bad flag).
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    if [[ "$line" =~ ^[0-9]+[[:space:]].*\.go:[0-9]+:[0-9]+$ ]]; then
+      CYC_LINES+=("$line")
+      CYC_N=$((CYC_N + 1))
+    else
+      echo "code-health: gocyclo leg printed an unrecognized line - the tool's output shape changed and this gate no longer counts it: $line" >&2
+      rm -f "$errf"
+      return 2
+    fi
+  done <<<"$out"
+  if [ "${CYC_N:-0}" -eq 0 ] && [ "$rc" != 0 ]; then
+    echo "code-health: gocyclo leg did not run (rc $rc):" >&2
+    sed 's/^/    /' "$errf" >&2 || true
+    rm -f "$errf"
+    return 2
+  fi
+  CYC_N="${CYC_N:-0}"
+  rm -f "$errf"
+  return 0
+}
+
+# ---- the verdict -------------------------------------------------------
+REDS=0
+PARTS=()
+
+# judge <label> <count> <baseline> <lines...>: one greppable receipt line and
+# a RED counter. Under baseline is a pass that OWES a ratchet, named here so
+# the cleanup that earned it carries the --update.
+judge() {
+  local label="$1" count="$2" base="$3"
+  shift 3
+  if [ "$count" -gt "$base" ]; then
+    printf 'code-health: %s %s (baseline %s) GREW +%s\n' "$label" "$count" "$base" "$((count - base))"
+    REDS=$((REDS + 1))
+    local line shown=0
+    for line in "$@"; do
+      printf '    %s\n' "$line"
+      shown=$((shown + 1))
+      [ "$shown" -lt 60 ] || {
+        printf '    ... (%s more, output capped at 60)\n' "$(($# - shown))"
+        break
+      }
+    done
+  else
+    if [ "$count" -lt "$base" ]; then
+      printf 'code-health: %s %s (baseline %s) DOWN %s - ratchet it: scripts/code-health.sh --update\n' \
+        "$label" "$count" "$base" "$((base - count))"
+    else
+      printf 'code-health: %s %s (baseline %s) ok\n' "$label" "$count" "$base"
+    fi
+  fi
+}
+
+if want_deadcode; then
+  DEAD_BASE="$(baseline_of deadcode)" || exit 2
+  measure_deadcode || exit 2
+fi
+if want_gocyclo; then
+  CYC_BASE="$(baseline_of gocyclo40)" || exit 2
+  measure_gocyclo || exit 2
+fi
+
+# ---- --update: ratchet DOWN only ---------------------------------------
+# A raise is refused here, not written: raising a budget is a card with a
+# ruling quote, never a tool run.
+if [ "$UPDATE" = 1 ]; then
+  grew=0
+  if want_deadcode && [ "$DEAD_N" -gt "$DEAD_BASE" ]; then
+    echo "code-health: refusing --update - deadcode grew $DEAD_BASE -> $DEAD_N; raise that budget in a card with a ruling quote" >&2
+    grew=1
+  fi
+  if want_gocyclo && [ "$CYC_N" -gt "$CYC_BASE" ]; then
+    echo "code-health: refusing --update - gocyclo>$OVER grew $CYC_BASE -> $CYC_N; raise that budget in a card with a ruling quote" >&2
+    grew=1
+  fi
+  [ "$grew" = 0 ] || exit 1
+  tmp="$(mktemp "${TMPDIR:-/tmp}/code-health-base.XXXXXX")" || die "mktemp failed (no scratch dir)"
+  awk -v d="$DEAD_N" -v g="$CYC_N" '
+    { if ($1 == "deadcode" && d != "") { print $1, d; next }
+      if ($1 == "gocyclo40" && g != "") { print $1, g; next }
+      print }' "$BASELINE" >"$tmp" || { rm -f "$tmp"; die "could not write $tmp"; }
+  mv "$tmp" "$BASELINE" || { rm -f "$tmp"; die "could not replace $BASELINE"; }
+  if want_deadcode; then echo "code-health: baseline deadcode -> $DEAD_N"; fi
+  if want_gocyclo; then echo "code-health: baseline gocyclo40 -> $CYC_N"; fi
+  exit 0
+fi
+
+if want_deadcode; then
+  judge deadcode "$DEAD_N" "$DEAD_BASE" "${DEAD_LINES[@]+"${DEAD_LINES[@]}"}"
+  PARTS+=("deadcode $DEAD_N/$DEAD_BASE")
+fi
+if want_gocyclo; then
+  judge "gocyclo>$OVER" "$CYC_N" "$CYC_BASE" "${CYC_LINES[@]+"${CYC_LINES[@]}"}"
+  PARTS+=("gocyclo>$OVER $CYC_N/$CYC_BASE")
+fi
+
+joined="$(printf '%s, ' "${PARTS[@]}")"
+joined="${joined%, }"
+
+if [ "$REDS" -gt 0 ]; then
+  printf 'CODE-HEALTH RED: %s budget(s) grew past baseline (%s) - clean up, or raise the baseline in a card with a ruling quote\n' \
+    "$REDS" "$joined"
+  exit 1
+fi
+printf 'code-health: GREEN (%s)\n' "$joined"
+exit 0
