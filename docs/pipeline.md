@@ -431,17 +431,20 @@ no run; a read that never reached GitHub (curl exit nonzero, the bounded
 timeout firing, a body `gh` cannot parse) is `unknown` - it proceeds with its
 own `tip CI: WARN` line, because a failed read is not a green tip. The
 verdict's `why` names the jobs behind it (every job read, on green), so a
-reader can see the union is real. The hold
-itself carries one two-ended door: a card whose declared `FILES:` surface is
-entirely under `scripts/journeys/recipes/` may still spawn while the tip is
-red, and a recipe-only card that has finished into `review` may still be
-reviewed - the same exemption read at both ends, so a fix the hold allowed to
-start can also land. Recipe bytes touch no runtime, so that card class is the
-only one the door releases; every other candidate, and every product-surface
-review row, stays held. The review end rides the review lane's own bounds: no
-live review run, a free seat, and the lane cap of one - a second recipe-only
-row waits for the next pass exactly as a second review does on a green tip.
-The door covers the TIP hold and nothing else: a recipe-only card
+reader can see the union is real. The hold itself carries one two-ended door: a
+card whose declared `FILES:` surface is entirely inside the door's classes - a
+journey recipe (`scripts/journeys/recipes/`), a shell test suite under scripts/
+(`*_test.sh`), or the fixture data such a suite owns (`*_testdata/`) - may
+still spawn while the tip is red, and a card of the same classes that has
+finished into `review` may still be reviewed - the same exemption read at both
+ends, so a fix the hold allowed to start can also land. Those bytes gate the
+tip and touch no runtime, so they are the only classes the door releases; a
+single runtime file on the same `FILES:` line keeps the whole card out, and
+every product-surface review row stays held. The review end rides the review
+lane's own bounds: no live review run, a free seat, and the lane cap of one - a
+second door-eligible row waits for the next pass exactly as a second review does
+on a green tip.
+The door covers the TIP hold and nothing else: a door-eligible card
 the same pass already held for an independent reason (a same-file,
 go-beside-go or unprovable-surface capacity hold, or a head card the pair
 verdict declined - that card is parked by the same pass, before the inner

@@ -2257,8 +2257,10 @@ grep -qF 'tip CI: WARN' <<<"$out" \
 # the very card that fixes the red recipe (proven live 2026-11-24: recipe 103
 # red held t_bbd3d3d0 at the spawn door until an operator landing cleared the
 # tip by hand). The door is NARROW: only a card whose DECLARED `FILES:`
-# surface is entirely under scripts/journeys/recipes/ spawns under the hold;
-# runtime bytes, mixed surfaces and undeclared surfaces all keep the hold.
+# surface is entirely inside the door's classes - a journey recipe, a shell
+# test suite under scripts/, or the fixture data such a suite owns - spawns
+# under the hold; runtime bytes, mixed surfaces and undeclared surfaces all
+# keep the hold.
 RECSEED="INSERT INTO tasks VALUES('t_rec','ready','recipe fix','FILES: scripts/journeys/recipes/103_clear_grade.sh',NULL,NULL,9,'2026-11-22T12:00',NULL,NULL);
 INSERT INTO tasks VALUES('t_rt','ready','runtime card','FILES: modules/kanban/store.go',NULL,NULL,5,'2026-11-22T12:01',NULL,NULL);
 INSERT INTO tasks VALUES('t_rev','review','review card','FILES: docs/x.md',NULL,NULL,5,'2026-11-22T12:02',NULL,NULL);"
@@ -2327,7 +2329,7 @@ grep -qF 'hold: t_rec2' <<<"$out" \
 	&& ok || bad "T31d: fixture no longer reproduces the independent hold - the leg tests nothing (out: $out)"
 grep -qF 'fix-forward door OPEN' <<<"$out" \
 	&& bad "T31d: a claim-locked recipe card was announced as released past the hold (out: $out)" || ok
-grep -qF 'fix-forward door CLOSED - recipe-only card(s) held by an independent lock this pass: t_rec2' <<<"$out" \
+grep -qF 'fix-forward door CLOSED - fix-forward card(s) held by an independent lock this pass: t_rec2' <<<"$out" \
 	&& ok || bad "T31d: the door must read CLOSED and name the independently held recipe card (out: $out)"
 out=$(SPAWNRUN tip-door-locked-live "$LOCKSEED" --max 2)
 grep -qF 'Spawned' <<<"$out" \
@@ -2372,7 +2374,7 @@ grep -qF 'pair: forbidden' <<<"$out" \
 	&& ok || bad "T31f: fixture no longer reproduces the pair-decline - the leg tests nothing (out: $out)"
 grep -qF 'fix-forward door OPEN' <<<"$out" \
 	&& bad "T31f: a pair-declined recipe card was announced as released past the hold (out: $out)" || ok
-grep -qF 'fix-forward door CLOSED - recipe-only card(s) declined by the pair verdict this pass: t_rec3' <<<"$out" \
+grep -qF 'fix-forward door CLOSED - fix-forward card(s) declined by the pair verdict this pass: t_rec3' <<<"$out" \
 	&& ok || bad "T31f: the door must read CLOSED and name the pair-declined recipe card (out: $out)"
 grep -qF 'released past the hold' <<<"$out" \
 	&& bad "T31f: the dry-run claimed a release the decline park forbids (out: $out)" || ok
@@ -2395,6 +2397,54 @@ grep -qF 'fix-forward door OPEN - spawn set under the hold: t_rec4 - held: t_doc
 out=$(SPAWNRUN tip-door-declined-next-live "$DECL2SEED" --max 2)
 grep -qF 'Spawned: 1 (t_rec4)' <<<"$out" \
 	&& ok || bad "T31f: the pass spawned something other than the one card it announced (out: $out)"
+
+# T31g: the door's TEST class. A stale test pin reds the tip from a surface no
+# product card can touch, and while the hold stands no worker can spawn to fix
+# it - so a test-only red waited on an operator landing. Pinned: a ready card
+# whose whole declared surface is a shell test suite under scripts/ is eligible
+# (the dry-run names it, the live pass spawns exactly it).
+TSTSEED="INSERT INTO tasks VALUES('t_tst','ready','stale pin fix','FILES: scripts/desktop-package_test.sh',NULL,NULL,9,'2026-12-01T22:40',NULL,NULL);"
+GH_STUB_LIST=12345; GH_STUB_JOBS="$JOB_RED"; GH_STUB_FAIL=""
+export GH_STUB_LIST GH_STUB_JOBS GH_STUB_FAIL
+out=$(SPAWNRUN tip-door-testfile "$TSTSEED" --dry-run)
+doorline=$(grep -F 'fix-forward door OPEN' <<<"$out")
+grep -qF 'tip CI: HOLD' <<<"$out" \
+	&& ok || bad "T31g: a red tip must still say HOLD (out: $out)"
+grep -qF 'spawn set under the hold: t_tst' <<<"$doorline" \
+	&& ok || bad "T31g: a *_test.sh card must be in the dry-run's spawn set (out: $out)"
+out=$(SPAWNRUN tip-door-testfile-live "$TSTSEED" --max 1)
+grep -qF 'Spawned: 1 (t_tst)' <<<"$out" \
+	&& ok || bad "T31g: a red tip must spawn the test-only card the door released (out: $out)"
+
+# T31h: the fixture half of the test class - a suite's own fixture bytes cannot
+# cause a red any more than the suite can, so they ride the same door.
+FXSEED="INSERT INTO tasks VALUES('t_fx','ready','pin fixture fix','FILES: scripts/gate-deps_testdata/bad.txt',NULL,NULL,9,'2026-12-01T22:41',NULL,NULL);"
+out=$(SPAWNRUN tip-door-fixture "$FXSEED" --dry-run)
+grep -q 'fix-forward door OPEN' <<<"$out" \
+	&& ok || bad "T31h: a *_testdata/ fixture card must be door-eligible (out: $out)"
+grep -qF 'spawn set under the hold: t_fx' <<<"$out" \
+	&& ok || bad "T31h: the fixture card must be in the spawn set (out: $out)"
+
+# T31i: the NEAR MISS - an ordinary script under scripts/ is not a test,
+# whatever its directory. The widened pattern must not swallow it.
+RTSEED="INSERT INTO tasks VALUES('t_scr','ready','runtime script','FILES: scripts/embed-lane.sh',NULL,NULL,9,'2026-12-01T22:42',NULL,NULL);"
+out=$(SPAWNRUN tip-door-runtime-script "$RTSEED" --dry-run)
+grep -qF 'fix-forward door CLOSED' <<<"$out" \
+	&& ok || bad "T31i: a runtime script under scripts/ must keep the hold (out: $out)"
+
+# T31j: MIXED - one test file beside one runtime file is a runtime card. The
+# door releases whole cards, never paths.
+MIXTSEED="INSERT INTO tasks VALUES('t_mixt','ready','mixed fix','FILES: scripts/desktop-package_test.sh modules/kanban/store.go',NULL,NULL,9,'2026-12-01T22:43',NULL,NULL);"
+out=$(SPAWNRUN tip-door-test-mixed "$MIXTSEED" --dry-run)
+grep -qF 'fix-forward door CLOSED' <<<"$out" \
+	&& ok || bad "T31j: a test file beside a runtime file must keep the hold (out: $out)"
+
+# T31k: TRAVERSAL - a runtime path wearing a class prefix. '..' is a segment,
+# not a class, and the door is a path-class test, so it keeps the hold.
+TRVSEED="INSERT INTO tasks VALUES('t_trv','ready','spoofed surface','FILES: scripts/../modules/kanban/x_test.sh',NULL,NULL,9,'2026-12-01T22:44',NULL,NULL);"
+out=$(SPAWNRUN tip-door-traversal "$TRVSEED" --dry-run)
+grep -qF 'fix-forward door CLOSED' <<<"$out" \
+	&& ok || bad "T31k: a '..' segment must not earn the door's class prefix (out: $out)"
 
 # T32: the door's REVIEW end. The door used to release a recipe-only SPAWN only:
 # a recipe fix the hold allowed to start became invisible to its own exemption
