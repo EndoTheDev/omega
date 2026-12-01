@@ -1,0 +1,122 @@
+# rules.table.tsv - the seeded rule table for scripts/rules-gate.sh (advisory phase 1).
+# Columns: id, target, shape, where, pattern, warning.
+# target: repo | hermes | vault | none. none = not mechanically checkable on this
+#   pass; the pattern column carries the skip reason so the backlog stays countable.
+# shape: repo-grep (ERE, recursive) | lint-regex (ERE, first hit as evidence) |
+#   lint-text (fixed string) | file-exists (path or glob).
+# where: space-separated paths/globs relative to the target root. Entries starting
+#   with -- pass through to grep (--include=*, --exclude=*). A leading ! on a
+#   file-exists entry means the path must NOT match (stray-file sweep).
+# pattern: the search text. A leading ! means the law requires NO match.
+#   file-exists reads !<literal> as "matched files must not contain this text".
+#   The dash rows carry the literal glyphs on purpose: this file is machine
+#   data, and the no-unicode-dash law scopes to public docs, not this table.
+# ids are census ids from the 807-rule triage; never renumber a row.
+#id	target	shape	where	pattern	warning
+111	repo	file-exists	AGENTS.md	-	repo checkout path existence
+112	repo	lint-text	go.mod	go 1.26	go.mod go directive version
+113	repo	lint-text	go.mod	module github.com/EndoTheDev/omega	module path in go.mod
+115	repo	repo-grep	cmd/omega harness	RegisterSubcommand	cmd/omega subcommand census
+117	repo	repo-grep	harness --include=*.go	!^type [A-Z][A-Za-z0-9_]* = core\.	intermediate re-export grep
+118	repo	repo-grep	. --include=*.go --include=*.yaml	!provider_model	provider ref model_name sweep
+120	repo	repo-grep	. --include=*.go --include=*.ts --include=*.vue --include=*.js	!//nolint|eslint-disable|@ts-ignore	suppression comment sweep
+122	repo	repo-grep	.gitignore	.env	secret file tracked sweep
+123	repo	file-exists	harness/*/*.go	-	extensions under harness dir
+126	repo	file-exists	!*/AGENTS.md !*/*/AGENTS.md !*/*/*/AGENTS.md	-	stray AGENTS.md sweep
+133	repo	repo-grep	core --include=*.go	!harness/(kanban|compactor|continuous|delegate)	core module-noun grep sweep
+134	repo	repo-grep	harness --include=*.go	api\.RegisterRoute	routes via api.RegisterRoute only
+136	repo	file-exists	docs/webui.md	-	docs/webui.md exists
+137	repo	repo-grep	. --include=*.go	!charmbracelet|bubbletea|tea\.Model|tview\.|tcell	retired TUI code sweep
+139	repo	repo-grep	cmd/omega/main.go	case "serve"	entry surface census cmd/omega
+146	repo	repo-grep	scripts .github	!go (test|build)[^#]*-count=1	count=1 absence in gate scripts
+148	repo	repo-grep	. --include=*.go --include=*.sh --include=*.yml	!(//|#)[^#]*t_[0-9a-f]{8}	card id pattern comment sweep
+155	none	lint-text	-	duplicate-constant detection is judgment, no single grep shape	constant one-home duplicate sweep
+182	none	lint-text	-	commit voice is linted from git history, not a tree file	commit message style lint
+187	hermes	file-exists	skills/devops/factory/references/b-reauthor-runbook.md	-	b-reauthor-runbook.md exists
+217	none	lint-regex	-	enforced out of band by the card write guard (FILES/REVERT blocks)	FILES REVERT line-start format
+231	repo	lint-text	scripts/embed-lane.sh	api/static	build.sh embeds api/static as-is
+234	none	repo-grep	-	pin liveness needs per-pin journey semantics, not one grep	stale-pin sweep across UI roots
+249	none	lint-regex	-	enforced out of band by the card write guard (FILES path shapes)	FILES path-shape format check
+260	none	repo-grep	-	per-change: needs the diff's flipped key	changed-key consumer grep
+261	none	repo-grep	-	per-change: needs the old constant from the diff	old-value reference sweep
+282	none	lint-regex	-	enforced out of band by the card write guard (REVERT presence)	FILES REVERT presence all authors
+292	none	lint-regex	-	enforced out of band by the card write guard (REVERT line start)	FILES REVERT line-start format
+312	none	lint-text	-	one-home duplicate detection is judgment, not a single grep	cap restatement grep in references
+326	none	lint-regex	-	log-content signature: only meaningful against a live desktop.log	plugin-burst log signature grep
+327	none	lint-regex	-	log-content signature: only meaningful against a live desktop.log	death-chain log signature grep
+332	none	lint-regex	-	log-content signature: only meaningful against a live desktop.log	desktop.log connection-error signature
+356	none	file-exists	-	host PATH check; no file target exists	bun jq absent from PATH
+365	none	lint-text	-	host gitconfig; outside every target root	system gitconfig helper-selector grep
+395	none	repo-grep	-	purged token is incident-specific; no stable literal in the tree	embedded-content grep in binaries
+414	none	repo-grep	-	release-time census comparison, no stable tree target	counts match commit census
+415	repo	lint-text	scripts/release-notes.sh	hook:	segment schema in notes script
+416	none	lint-regex	-	bullet-class ordering includes a judgment call (internal-tooling)	bullet class ordering check
+417	repo	lint-regex	docs/*.md README.md CONTRIBUTING.md	!—|–	em-dash sweep in shipped text
+430	repo	lint-regex	docs/*.md README.md CONTRIBUTING.md	!—|–	unicode dash sweep
+431	none	lint-text	-	version-ref consistency needs the release window value	version-ref consistency grep
+437	none	repo-grep	-	release-time census comparison, no stable tree target	notes counts vs commit log
+456	none	lint-text	-	todo file lives in the vault; no stable checkout path	omega-todo QUEUE-line sweep
+479	none	lint-text	-	one-home duplicate detection is judgment	law duplication across files sweep
+480	none	lint-text	-	one-home duplicate detection is judgment	cap restatement grep in caselaw
+498	none	lint-text	-	commit voice is linted from git history, not a tree file	commit message style lint
+523	none	lint-text	-	one-home duplicate detection is judgment	cap restatement grep
+530	none	repo-grep	-	cross-file CSS custom-property resolution, not a single grep	undefined CSS var fallback audit
+547	hermes	lint-text	skills/**/SKILL.md	Use when	anti-trigger phrase in descriptions
+548	none	lint-text	-	one-home live-value detection is fuzzy, no single grep shape	duplicated live-value sweep
+556	repo	repo-grep	. --include=*.go	!wait_for_event	wait_for_event absence sweep
+567	repo	repo-grep	. --include=*.go --include=*.ts --include=*.vue	!"jobs\.	toolcalls.X domain-name sweep
+612	repo	repo-grep	harness/compactor --include=*.go	compact	compact-term naming sweep
+614	repo	repo-grep	. --include=*.go --include=*.ts --include=*.vue	!"jobs\.	dead-job-term sweep
+646	repo	repo-grep	cmd/omega --include=update*.go	!api_key|private_key	no key-material migration grep
+650	repo	repo-grep	cmd/omega/config.go	[Hh]ygiene	config keys at cited lines
+651	repo	repo-grep	cmd/omega/config.go	DefaultHygiene	DefaultHygiene wiring grep
+653	repo	repo-grep	harness/store/hygiene.go	incremental_vacuum	vacuum shape literals grep
+761	repo	repo-grep	. --include=*.go	omega/ai	ai package inventory check
+762	repo	repo-grep	. --include=*.go	omega/agent	agent package inventory check
+763	repo	repo-grep	. --include=*.go	!omega/gateway	gateway config-only check
+764	repo	repo-grep	. --include=*.go	omega/agent/loop	agent_loop inventory check
+765	repo	repo-grep	. --include=*.go	omega/harness/provider	provider inventory check
+766	repo	repo-grep	. --include=*.go	omega/harness/store	store inventory check
+767	repo	repo-grep	. --include=*.go	omega/harness/skills	skills inventory check
+768	repo	repo-grep	. --include=*.go	omega/harness/compactor	compactor inventory check
+769	repo	repo-grep	. --include=*.go	omega/harness/logging	logging inventory check
+770	repo	repo-grep	. --include=*.go	omega/harness/memory	memory inventory check
+771	repo	repo-grep	. --include=*.go	omega/harness/prompt	prompt inventory check
+772	repo	repo-grep	. --include=*.go	omega/harness/tools	tools inventory check
+773	repo	repo-grep	. --include=*.go	omega/harness/mcp	mcp inventory check
+774	repo	repo-grep	. --include=*.go	omega/harness/delegate	delegate inventory check
+775	repo	repo-grep	. --include=*.go --include=*.ts --include=*.vue	webui/app	web inventory check
+776	repo	repo-grep	api --include=*.go	http_channel	http_channel inventory check
+777	repo	repo-grep	. --include=*.go	omega/harness/(terminal|browser)	terminal browser panes check
+778	repo	repo-grep	harness/store --include=*.go	RegisterCommand	store command ownership check
+779	repo	repo-grep	harness/provider --include=*.go	RegisterCommand	provider command ownership check
+780	repo	repo-grep	harness/tools --include=*.go	"/tools"	tools command ownership check
+781	repo	repo-grep	harness/compactor --include=*.go	"/compact"	compactor command ownership check
+782	repo	repo-grep	harness/skills --include=*.go	"/skills"	skills command ownership check
+783	repo	repo-grep	cmd/omega/main.go	case "serve"	serve subcommand exists
+784	repo	repo-grep	cmd/omega/main.go	case "run"	run subcommand exists
+785	repo	repo-grep	cmd/omega/main.go	case "health"	health subcommand exists
+786	repo	repo-grep	cmd/omega/loop.go	omega setup	bare entry plus setup wizard
+787	repo	repo-grep	cmd/omega/main.go	case "export"	export subcommand exists
+788	repo	repo-grep	cmd/omega/main.go	case "update"	update subcommand exists
+789	repo	repo-grep	cmd/omega/main.go	case "insights"	insights subcommand exists
+795	repo	file-exists	docs/pipeline.md	-	factory pipeline artifacts exist
+848	repo	file-exists	.agents/ISSUES.md	-	ISSUES.md plus internal-issues exist
+849	repo	repo-grep	docs --include=*.md	!t_[0-9a-f]{8}	card-id-free public markdown sweep
+861	repo	file-exists	api/static/index.html	-	built SPA committed in static
+864	repo	file-exists	api/static/index.html	!webui not built	no placeholder in embedded SPA
+950	repo	repo-grep	. --include=*.go --include=*.ts --include=*.vue	!"jobs\.	toolcalls.X domain sweep
+956	repo	repo-grep	. --include=*.go --include=*.ts --include=*.vue	!"jobs\.	toolcalls.X domain sweep
+966	repo	repo-grep	agent/agent.go	sort\.(Strings|Slice)	native tools plus sort in build
+968	none	repo-grep	-	cited gate file is not carried in the rule text	tools-as-text capability gate
+995	repo	repo-grep	cmd/omega/config.go	AutoCheck: true	updater defaults in config
+44	hermes	lint-regex	memories/USER.md	Bangkok|Chiang Mai	public content city-name sweep
+50	repo	lint-regex	docs/*.md README.md CONTRIBUTING.md	!—|–	em-dash ban sweep
+67	hermes	lint-text	config/config.yaml	mcp_servers	MCP config key check
+75	hermes	lint-regex	skills/**/*.py	!^(from|import) [a-z0-9]+-[a-z0-9-]+	skill script import name check
+82	hermes	file-exists	!pending/memory/*	-	pending memory flush sweep
+86	none	file-exists	-	host absolute path (D:/Desktop); not in any target root	real Desktop path check
+88	none	repo-grep	-	counts posts against git tags; a release-time shape	release post vs minor count check
+90	none	lint-text	-	todo file lives in the vault; no stable checkout path	omega-todo item format check
+92	none	file-exists	-	host absolute path (D:/ wallpapers); not in any target root	live-wallpapers file hooks check
+94	none	file-exists	-	host binary path (ffmpeg-9.0.1); not in any target root	ffmpeg binary path check
