@@ -401,7 +401,7 @@ if [ "$MAXARG" -gt 0 ]; then
   CAP="$MAXARG"; CAPSRC="--max $MAXARG"   # --max overrides: N stays a live concurrency cap
 fi
 
-move_paths() {  # stdin -> both sides of every move-shaped line, path tokens only
+move_paths() {  # stdin -> both sides of every move-shaped clause, path tokens only
   # A MOVE card writes BOTH sides of every move it declares: the target and
   # the source. The rooted prefix scan in tokens_of can never see sources
   # like webui/ or engine/ (proven live 2026-10-28: the engine-ring move card
@@ -409,13 +409,31 @@ move_paths() {  # stdin -> both sides of every move-shaped line, path tokens onl
   # settings card t_8ac225f1; the token check read them disjoint and the
   # worker was killed at ~2 min). Shapes: "A -> B", "A => B", bare source
   # lists after "moves" ("moves agent/ ai/ webui/"), "A dissolves into B".
-  # Move-shaped detection is LINE-wide: a line that declares a move names its
-  # whole write surface. Each extracted token must carry a slash, so prose
-  # arrows ("an arrow (`->`, `=>`)") and the literal phrase "moves X to Y"
-  # produce nothing. Inflation is the safe direction: extra tokens can only
-  # HOLD more cards, never free one.
-  grep -Ei '\->|=>|\bmoves\b|\bdissolves? into\b' \
-    | grep -oE '[a-zA-Z0-9_.{}-]+/[a-zA-Z0-9_./{}-]*' || true
+  # A clause ends at ";", " - " or ". ". An arrow or "dissolves into" names
+  # its sides anywhere in its clause; the bare "moves" keyword arms only its
+  # own clause, from the keyword to that clause's end, so a neighbouring
+  # sentence's paths are neither a source nor a target ("this card moves the
+  # chip; the status bar rides webui/app/app.vue" donates no webui token).
+  # Each extracted token must carry a slash, so prose arrows ("an arrow
+  # (`->`, `=>`)") and the literal phrase "moves X to Y" produce nothing.
+  # Inflation is the safe direction: an ambiguous move clause keeps every
+  # token in it, and extra tokens can only HOLD more cards, never free one.
+  local line clause lc buf=''
+  while IFS= read -r line; do
+    line=${line//;/$'\n'}
+    line=${line// - /$'\n'}
+    line=${line//. /$'\n'}
+    while IFS= read -r clause; do
+      lc=${clause,,}
+      if [[ $clause == *'->'* || $clause == *'=>'* \
+            || $lc == *'dissolve into'* || $lc == *'dissolves into'* ]]; then
+        buf+="$clause"$'\n'
+      elif [[ $lc =~ (^|[^a-z0-9_])moves([^a-z0-9_]|$) ]]; then
+        buf+="${clause#*[Mm][Oo][Vv][Ee][Ss]}"$'\n'
+      fi
+    done <<<"$line"
+  done
+  printf '%s' "$buf" | grep -oE '[a-zA-Z0-9_.{}-]+/[a-zA-Z0-9_./{}-]*' || true
 }
 
 tokens_of() {  # extract repo paths from free text (body or diff)

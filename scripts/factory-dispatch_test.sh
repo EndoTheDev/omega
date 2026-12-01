@@ -2561,6 +2561,69 @@ grep -qF 'unassigned ready card(s) cannot spawn this pass: t_rbare' <<<"$out" \
 GUARD="$GUARD_SAVED"
 export FD_GH="$FD_GH_PIN"
 unset GH_STUB_LIST GH_STUB_JOBS GH_STUB_LOG GH_STUB_FAIL
+# T34 (local + CI): the bare "moves" keyword arms only its OWN clause. Before
+# this fix the keyword armed a LINE-WIDE scan, so a prose sentence containing
+# the word donated every path on the line, including paths that were neither a
+# move source nor a target - and paths outside the rooted prefix list, which
+# no other leg of tokens_of can see. An arrow or "dissolves into" still names
+# its sides anywhere in its clause; a clause ends at ";", " - " or ". ".
+#
+# T34a: the harm shape - two sentences, one keyword, one unrelated path. The
+# keyword clause names no path, so the move scan must emit nothing, and the
+# neighbouring engine/ path (unwatched by the rooted scan) must not reach the
+# card surface through tokens_of.
+tok=$(GUARD="$GUARD" bash -c '
+source <(sed -n "/^move_paths()/,/^}/p" "$GUARD")
+printf "%s\n" "this card moves the chip; the status bar rides webui/app/app.vue" | move_paths
+' 2>/dev/null)
+grep -q "webui" <<<"$tok" \
+	&& bad "T34a: a prose clause containing 'moves' donated the neighbouring webui path (got: $tok)" || ok
+surf=$(GUARD="$GUARD" bash -c '
+source <(sed -n "/^move_paths()/,/^}/p; /^tokens_of()/,/^}/p" "$GUARD")
+printf "%s\n" "this card moves the chip; the status bar rides engine/dock/x.ts" | tokens_of
+' 2>/dev/null)
+grep -qx "engine/dock/x.ts" <<<"$surf" \
+	&& bad "T34a: the neighbouring prose path joined the card surface through tokens_of (got: $surf)" || ok
+
+# T34b: the regression guard - a TRUE move line still names both sides.
+tok=$(GUARD="$GUARD" bash -c '
+source <(sed -n "/^move_paths()/,/^}/p" "$GUARD")
+printf "%s\n" "webui/ -> engine/webui/" | move_paths
+' 2>/dev/null)
+for want in "webui/" "engine/webui/"; do
+	grep -qx "$want" <<<"$tok" && ok || bad "T34b: move side '$want' missing (got: $tok)"
+done
+
+# T34c: a bare source list after the keyword IS the clause - every member holds.
+tok=$(GUARD="$GUARD" bash -c '
+source <(sed -n "/^move_paths()/,/^}/p" "$GUARD")
+printf "%s\n" "moves agent/ ai/ webui/" | move_paths
+' 2>/dev/null)
+for want in "agent/" "ai/" "webui/"; do
+	grep -qx "$want" <<<"$tok" && ok || bad "T34c: keyword-list token '$want' missing (got: $tok)"
+done
+
+# T34d: an arrow clause followed by a prose sentence keeps its declared sides
+# only - the trailing clause names no move, so its path is not a surface token.
+tok=$(GUARD="$GUARD" bash -c '
+source <(sed -n "/^move_paths()/,/^}/p" "$GUARD")
+printf "%s\n" "webui/ -> engine/webui/ - the status bar rides tui/dock/x.ts" | move_paths
+' 2>/dev/null)
+for want in "webui/" "engine/webui/"; do
+	grep -qx "$want" <<<"$tok" && ok || bad "T34d: arrow side '$want' missing (got: $tok)"
+done
+grep -q "tui/" <<<"$tok" \
+	&& bad "T34d: the trailing prose clause donated its path (got: $tok)" || ok
+
+# T34e: ambiguity still inflates - an arrow with an UNSEPARATED trailing path
+# sits in the arrow's own clause, so the whole clause keeps holding its paths.
+tok=$(GUARD="$GUARD" bash -c '
+source <(sed -n "/^move_paths()/,/^}/p" "$GUARD")
+printf "%s\n" "webui/ -> engine/webui/ the dock rides tui/dock/x.ts" | move_paths
+' 2>/dev/null)
+grep -qx "tui/dock/x.ts" <<<"$tok" \
+	&& ok || bad "T34e: an unseparated ambiguous arrow clause must keep holding its paths (got: $tok)"
+
 rm -rf "$TIPBASE" "${TIPROOT}"
 
 echo
