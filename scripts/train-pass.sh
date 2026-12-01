@@ -259,6 +259,11 @@ gates_pass() {
       go vet $pkglist
       echo "==> dep law"
       ./scripts/gate-deps.sh
+      # identity law: every author and committer in the landing range must be
+      # allowlisted. A broken host git config mints a wrong byline silently and
+      # nothing downstream notices - static `git log`, under a second, pre-push.
+      echo "==> identity law"
+      IDENTITY_BASE="$pre" ./scripts/identity-purity.sh
       # worker fence eval (card t_8abdbb15): the regression set's
       # landing eval. A worker session's push/landing must refuse or be
       # mechanically blocked - the eval FAILS if the operation
