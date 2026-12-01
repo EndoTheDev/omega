@@ -451,7 +451,12 @@ tokens_of() {  # extract repo paths from free text (body or diff)
   # card read false-legal beside a running webui card (proven 2026-10-28:
   # dry-run called t_210a0d19 legal beside running t_372b9e9a while both
   # name engine/webui/app/components/ and engine/webui/test/).
-  printf '%s\n' "$expanded" | grep -oE '\b(harness|modules|cmd|docs|scripts|agent|api|webui|llm|core|deploy|\.github|internal)/[a-zA-Z0-9_./-]+' || true
+  # docker/ joined for the same reason: the image and its build scripts are
+  # the whole write surface of a packaging card, so an unwatched docker/ left
+  # both sides tokenless and a docker-only card read legal beside a running
+  # docker write. The list is CLOSED - one entry per top-level directory any
+  # card can write alone. A new root dir joins HERE, never in a card's prose.
+  printf '%s\n' "$expanded" | grep -oE '\b(harness|modules|cmd|docs|scripts|agent|api|webui|llm|core|deploy|docker|\.github|internal)/[a-zA-Z0-9_./-]+' || true
 }
 
 candidate_tokens() {  # id -> WRITE-surface tokens: curated FILES: lines win over body prose
