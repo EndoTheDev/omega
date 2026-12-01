@@ -83,8 +83,8 @@ done <<<"$(globbed_families)"
 
 has() { grep -qF -- "$2" "$1"; }
 chk "P5: the linux copy-boot opens the packer's path" has "$workflow" 'tarball="${{ steps.package.outputs.asset }}"'
-chk "P5: the darwin copy-boot opens the packer's path" has "$workflow" 'ZIP="${{ steps.package.outputs.asset }}"'
-chk "P5: both uploads take the packer's path" test "$(grep -cF 'path: ${{ steps.package.outputs.asset }}' "$workflow" | tr -d ' ')" -ge 2
+chk "P5: the darwin copy-boot opens the packer's path" bash -c 'grep -qE "$2" "$1"' _ "$workflow" 'ZIP="\$\{\{ steps\.package(_arm64|_amd64)?\.outputs\.asset \}\}"'
+chk "P5: every upload takes the packer's path" test "$(grep -cE 'path: \$\{\{ steps\.package(_arm64|_amd64)?\.outputs\.asset \}\}' "$workflow" | tr -d ' ')" -ge 3
 chk "P5: no copy-boot restates a linux path" bash -c '! grep -qF "tarball=\"dist/omega-" "$1"' _ "$workflow"
 chk "P5: no copy-boot restates a darwin path" bash -c '! grep -qF "ZIP=\"dist/omega-" "$1"' _ "$workflow"
 
