@@ -27,14 +27,18 @@ bad() { fail=$((fail + 1)); echo "FAIL: $1" >&2; }
 PY=$(command -v python3 || command -v python)
 [ -n "$PY" ] || { echo "tick-pending_test: no python on PATH" >&2; exit 1; }
 mixpath() { cygpath -m "$1" 2>/dev/null || printf '%s' "$1"; }
+# SQL goes over stdin, never argv: MSYS hands a native python a command line it
+# re-quotes, and a long fixture carrying an embedded double quote loses its tail
+# there (the whole suite fails on a token split mid-string). A pipe has no such
+# layer, so a fixture may quote freely.
 sqlex() {
-  "$PY" -c '
+  printf '%s' "$2" | "$PY" -c '
 import sqlite3, sys
 con = sqlite3.connect(sys.argv[1], timeout=10)
-con.executescript(sys.argv[2])
+con.executescript(sys.stdin.read())
 con.commit()
 con.close()
-' "$1" "$2"
+' "$1"
 }
 
 TPHOME=$(mktemp -d)
@@ -131,6 +135,35 @@ INSERT INTO tasks VALUES('t_ask_then_settled','ready','asked, then answered',
   'PENDING (Endo): does the dock fold before the sort?',117);
 INSERT INTO task_comments(task_id,author,body,created_at) VALUES('t_ask_then_settled','default',
   'RULING (2026-11-17): SETTLED - option B, fold first.',902);
+
+-- 18. a ruling that QUOTES the question it answers: decided (no verdict word -
+-- the \"verbatim from the vault\" shape), never re-asked.
+INSERT INTO tasks VALUES('t_quoted_q','ready','quoted question, answered',
+  'RULING (Endo, 2026-12-01, verbatim): \"the grill line asked what did the asker actually want? option C.\"',120);
+
+-- 19. the control direction: the ruling's OWN sentence ends in a bare \"?\"
+INSERT INTO tasks VALUES('t_own_q','ready','unquoted question',
+  'RULING (2026-12-01): the dock folds - do we also fold the second tab?',121);
+
+-- 20. a ruling that quotes the negation word: still decided
+INSERT INTO tasks VALUES('t_quoted_neg','ready','quotes the negation',
+  'RULING (2026-12-01): SETTLED - the earlier read called the fork \"unsettled\" and this closes it.',122);
+
+-- 21. an apostrophe in the ruling's own prose must not swallow the bare \"?\"
+INSERT INTO tasks VALUES('t_apostrophe','ready','apostrophe prose',
+  'RULING (2026-12-01): the dock folds - don''t re-ask; does the second tab ride it?',123);
+
+-- 22. a quoted span carrying an apostrophe: the span strips, the question stays
+INSERT INTO tasks VALUES('t_quoted_apos','ready','quoted apostrophe',
+  'RULING (2026-12-01): \"don''t re-ask\" - do we fold first?',124);
+
+-- 23. the skill marker with a quoted question: still owed (marker grammar)
+INSERT INTO tasks VALUES('t_pendmark_quoted','ready','quoted pending question',
+  'PENDING (Endo): \"what did the asker want?\"',125);
+
+-- 24. the other two quote characters strip the same way
+INSERT INTO tasks VALUES('t_quote_chars','ready','other quote characters',
+  'RULING (2026-12-01): the note read ''is it owed?'' and the code says \`still owed?\` - option C.',126);
 "
 
 # A BLOB body carrying a settled marker (8 live rows carry BLOB bodies; a TEXT
@@ -260,6 +293,33 @@ cout=$(run_check t_body_then_ask); rc=$?
 [ "$rc" -eq 1 ] && ok || bad "T9h: --check on the body-ruled re-ask exited $rc, not 1"
 cout=$(run_check t_ask_then_settled); rc=$?
 [ "$rc" -eq 0 ] && ok || bad "T9i: --check on the answered card exited $rc, not 0"
+
+# -- quoted spans never trip the verdict tests (the re-ask loop) -----------
+# A ruling RECORDS the question it answered. Testing the raw probe re-asked
+# such a card on every pass, forever; the probe now tests its own words only.
+out=$(run_list)
+has "$out" "SETTLED t_quoted_q" && ok \
+  || bad "T12a: a ruling that quotes a question mark read as owed - the re-ask loop (out: $out)"
+hasnt "$out" "PENDING t_quoted_q" && ok \
+  || bad "T12b: a settled card was re-asked because it quoted a question"
+has "$out" "PENDING t_own_q" && ok \
+  || bad "T12c: a ruling whose OWN sentence ends in '?' read settled - a false SETTLED hides a real question (out: $out)"
+has "$out" "SETTLED t_quoted_neg" && ok \
+  || bad "T12d: quoting the word 'unsettled' flipped a decided ruling to owed (out: $out)"
+has "$out" "PENDING t_apostrophe" && ok \
+  || bad "T12e: an apostrophe opened a span and ate the ruling's bare '?' - a false SETTLED (out: $out)"
+has "$out" "PENDING t_quoted_apos" && ok \
+  || bad "T12f: a quoted span carrying an apostrophe broke the stripper (out: $out)"
+has "$out" "PENDING t_pendmark_quoted PENDING (Endo) marker" && ok \
+  || bad "T12g: a PENDING (Endo) marker lost to the stripper (out: $out)"
+has "$out" "SETTLED t_quote_chars" && ok \
+  || bad "T12k: single-quote or backtick spans leaked an owed word (out: $out)"
+cout=$(run_check t_quoted_q); rc=$?
+[ "$rc" -eq 0 ] && ok || bad "T12h: --check on a ruling that quotes a question exited $rc, not 0"
+cout=$(run_check t_own_q); rc=$?
+[ "$rc" -eq 1 ] && ok || bad "T12i: --check on an unquoted question exited $rc, not 1"
+cout=$(run_check t_apostrophe); rc=$?
+[ "$rc" -eq 1 ] && ok || bad "T12j: --check on a ruling with an apostrophe ate its question (rc $rc)"
 out=$(run_list)  # T4/T5 below read the LIST output; --check clobbered it above
 
 # -- what must NOT be a marker --------------------------------------------
@@ -268,7 +328,7 @@ hasnt "$out" "NOMARKER" && ok || bad "T4b: NOMARKER belongs to --check only"
 hasnt "$out" "t_archived_owed" && ok || bad "T4c: an archived card appeared in the derivation"
 
 # -- summary line and counts ----------------------------------------------
-has "$out" "TICK-PENDING: 8 pending, 5 settled, 18 cards read" && ok \
+has "$out" "TICK-PENDING: 12 pending, 8 settled, 25 cards read" && ok \
   || bad "T5: the summary line is wrong or missing (out: $out)"
 
 # -- --check: 0 settled, 1 pending, 2 no evidence -------------------------
