@@ -748,6 +748,24 @@ grep -q "^hold: t_d2  (same-file: webui/app/components/dock.vue" <<<"$out" \
 grep -qF 'pair: sanctioned (t_d1, single would-spawn candidate)' <<<"$out" \
 	&& ok || bad "T16d: held card leaked into the pair verdict (out: $out)"
 
+# T16d2: a docker-only surface. docker/ sat outside the rooted scan, so a card
+# whose writes all live there produced ZERO tokens on both sides - the empty
+# token set can never overlap, which is the same false-legal class the engine/
+# miss recorded above. The running card is webui-class on purpose: a go-class
+# sibling would hold on the class leg alone (unprovable go pair) and hide
+# whether the docker token exists at all, so the hold below is the surface leg.
+# The docs candidate is the control - it proves the docker token holds, not a
+# blanket surface.
+out=$(PAIRRUN "INSERT INTO tasks VALUES('t_dockrun','running','image bump','FILES: webui/app/pages/dock.vue docker/Dockerfile','pibtw:1',NULL,5,'2026-12-01T10:00',NULL,NULL);
+INSERT INTO tasks VALUES('t_dockcand','ready','image tag','FILES: docker/Dockerfile',NULL,NULL,5,'2026-12-01T10:01',NULL,NULL);
+INSERT INTO tasks VALUES('t_doccand','ready','docs touch','FILES: docs/cli.md',NULL,NULL,5,'2026-12-01T10:02',NULL,NULL);")
+grep -qF 'hold: t_dockcand  (same-file: docker/Dockerfile)' <<<"$out" \
+	&& ok || bad "T16d2: a docker-only FILES line produced no token - the candidate held nothing beside a running docker write (out: $out)"
+grep -q "^legal: t_dockcand" <<<"$out" \
+	&& bad "T16d2: the docker candidate leaked as legal (out: $out)" || ok
+grep -q "^legal: t_doccand" <<<"$out" \
+	&& ok || bad "T16d2: the docs candidate must stay legal - the fix watches docker/ alone (out: $out)"
+
 # T16e: a single head slot forms no pair - sanctioned, and it names the card.
 out=$(PAIRRUN "$GO1")
 grep -qF 'pair: sanctioned (t_go1, single would-spawn candidate)' <<<"$out" \
