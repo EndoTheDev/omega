@@ -159,6 +159,15 @@ grep -qE 'clean - [1-9][0-9]* commit' <<<"$OUT" \
 # (no checkout: the fixture needs refs, not a working tree)
 CLONE="$ROOTDIR/clone"
 git clone -q --shared --no-checkout "$REPO" "$CLONE" || bad "could not clone the repo for the local-branch leg"
+# git clone copies the SOURCE's local branches, not its remote-tracking refs.
+# actions/checkout leaves master only as refs/remotes/origin/master, so a clone of
+# that checkout has origin/dev but no origin/master and --refs refuses (correctly).
+for r in dev master; do
+  git -C "$CLONE" rev-parse --verify -q "refs/remotes/origin/$r" >/dev/null && continue
+  git -C "$CLONE" update-ref "refs/remotes/origin/$r" \
+    "$(git -C "$REPO" rev-parse "refs/remotes/origin/$r")" \
+    || bad "the fixture could not seed origin/$r from the checkout"
+done
 TREE="$(git -C "$CLONE" rev-parse 'origin/dev^{tree}')"
 BAD="$(GIT_AUTHOR_NAME="user.email" GIT_AUTHOR_EMAIL="endothedev@gmail.com" \
   GIT_COMMITTER_NAME="user.email" GIT_COMMITTER_EMAIL="endothedev@gmail.com" \
