@@ -13,7 +13,7 @@ set -uo pipefail
 #   - each rule class in both directions: a fixture that MUST WARN and one
 #     that MUST stay OK (a check that cannot fire is not a check);
 #   - the degradation law: an absent store, a locked store, and a store
-#     missing a table read SKIP, never a false OK;
+#     missing a table or an optional column read SKIP, never a false OK;
 #   - read-only: the fixture hash is unchanged by a run, the connection is
 #     opened mode=ro, and the script carries no write verb.
 
@@ -263,6 +263,24 @@ con.close()
 
 # a heartbeat written in milliseconds: not epoch seconds
 db("stamp_bad", tasks=[{"id": "t_00000bad", "cols": {"last_heartbeat_at": NOW * 1000}}])
+
+# a store whose tasks table lacks the optional completed_at column: the
+# imagery and perf rules cannot tell a recent close from history, so they
+# must SKIP rather than skip every done card and call the result OK
+SHORT = SCHEMA.replace(
+    "created_at INTEGER NOT NULL, started_at INTEGER, completed_at INTEGER,",
+    "created_at INTEGER NOT NULL, started_at INTEGER,")
+assert SHORT != SCHEMA, "column-short schema did not strip completed_at"
+path = os.path.join(OUT, "no_completed.db")
+con = sqlite3.connect(path)
+con.executescript(SHORT)
+con.execute("INSERT INTO tasks (id, title, body, status, workspace_kind,"
+            " created_at) VALUES (?,?,?,?,?,?)",
+            ("t_00000bad", "perf: the list render",
+             "FILES: webui/app/components/ui/Panel.vue", "done", "scratch",
+             NOW - 86400))
+con.commit()
+con.close()
 PY
 
 "$PY" "$BUILD" "$TMP" || { echo "FAIL: fixture build"; exit 1; }
@@ -537,6 +555,18 @@ printf '%s\n' "$NOPY" | grep -q '^BOARD SUMMARY 41 rules: 0 ok, 0 warning, 41 sk
   || bad "T25 no-python summary shape: [$(printf '%s\n' "$NOPY" | grep SUMMARY)]"
 printf '%s\n' "$NOPY" | grep -q 'no python3/python on PATH' && ok \
   || bad "T25 no-python reason is not named"
+
+# T26 - a column-short store reads SKIP, never a vacuous OK
+run "$TMP/no_completed.db" "$HOME_FULL"
+expect_skip 212 "T26 tasks without completed_at skips the imagery rule"
+expect_skip 288 "T26 dup row"
+expect_skip 473 "T26 dup row"
+expect_skip 475 "T26 dup row"
+expect_skip 213 "T26 tasks without completed_at skips the perf rule"
+expect_skip 289 "T26 dup row"
+if printf '%s\n' "$OUT_TXT" | grep -qE '^BOARD (OK|WARNING) (212|213|288|289|473|475) '; then
+  bad "T26 a done-card rule answered a store with no completed_at column"
+else ok; fi
 
 echo
 echo "board-invariants_test: $pass ok, $fail fail"

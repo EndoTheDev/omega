@@ -399,6 +399,9 @@ IMG_RE = re.compile(r"screenshot|imagery|\.png|\.jpe?g|capture", re.I)
 
 
 def ui_merge_imagery(ctx):
+    ctx.tasks()
+    if "completed_at" not in ctx.cols("tasks"):
+        raise Skip("tasks has no completed_at")
     cutoff = ctx.now - ctx.recent_days * 86400
     bad = []
     for task in ctx.tasks().values():
@@ -421,6 +424,9 @@ PERF_RE = re.compile(r"^\s*(?:perf|benchmark|latency)\b", re.I)
 
 
 def perf_merge_numbers(ctx):
+    ctx.tasks()
+    if "completed_at" not in ctx.cols("tasks"):
+        raise Skip("tasks has no completed_at")
     cutoff = ctx.now - ctx.recent_days * 86400
     bad = []
     for task in ctx.tasks().values():
