@@ -1,0 +1,13 @@
+# code-health ratchet baseline (scripts/code-health.sh).
+#
+# Each number is a CEILING: the tree may sit under it, never above.
+# MOVES DOWN ONLY. A drop is recorded in the same pass as the cleanup that
+# earned it - scripts/code-health.sh --update. A raise needs an explicit card
+# whose body carries a ruling quote; the tool refuses to write one.
+#
+# deadcode    unreachable functions/methods over the module's package roots,
+#             `go run golang.org/x/tools/cmd/deadcode@v0.53.0` (pinned).
+# gocyclo40   production functions over cyclomatic 40, non-test,
+#             `gocyclo -over 40 -ignore '_test\.go'`.
+deadcode 40
+gocyclo40 6

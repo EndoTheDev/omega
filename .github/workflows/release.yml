@@ -418,8 +418,34 @@ jobs:
           if-no-files-found: error
 
 
+  code-health:
+    # The ratchet (scripts/code-health.sh): two budgets that may only move
+    # DOWN. Both legs run here, once per release round, before anything is
+    # published; the per-merge train leg carries the sub-second gocyclo
+    # budget alone because the deadcode leg is a whole-program build. The
+    # fixture runs too: a ratchet nobody has watched bite is not proven.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Install the code-health tools
+        run: |
+          go install github.com/fzipp/gocyclo/cmd/gocyclo@v0.6.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: The fixture proves the gate bites
+        run: bash scripts/code-health_test.sh
+
+      - name: Code-health ratchet (deadcode + gocyclo budgets)
+        run: bash scripts/code-health.sh
+
   release:
-    needs: [desktop-windows, desktop-linux, desktop-darwin]
+    needs: [desktop-windows, desktop-linux, desktop-darwin, code-health]
     runs-on: ubuntu-latest
     permissions:
       contents: write
