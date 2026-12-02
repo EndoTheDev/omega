@@ -164,7 +164,7 @@ face: the test resolves `"logger"` and asserts
 shows the whole recipe against a bare `&core.Context{}`:
 
 1. `agent.MountAllAPI([]agent.Plugin{hellocapsule.NewPlugin("hello")}, ctx, nil, nil)`
-   returns the registry and a Context carrying the live surface.
+   returns the registry; the Context you passed now carries the live surface.
 2. Find the tool in `ctx.ToolProviders` and call `tool.Run` directly; the same call the
    model would trigger.
 3. Dispatch the command through `ctx.CommandHandler`.
@@ -276,7 +276,7 @@ line a capsule adds silently; `agent/seams_test.go` scans every `Offer` and
 | Key         | The need                   | Supplied by                      |
 | ----------- | -------------------------- | -------------------------------- |
 | `provider`  | the model client           | `harness/provider`               |
-| `store`     | session persistence        | `harness/store` (the host offers an in-memory fallback) |
+| `store`     | session persistence        | `harness/store` (with the capsule absent, the host opens a disk-backed default supply at `<home>/data/omega.db`) |
 | `loop`      | the multi-turn loop        | `agent/loop` (replaceable)       |
 | `logger`    | operational logging        | `harness/observability`          |
 | `compactor` | context compaction         | `harness/compactor`              |
