@@ -40,6 +40,19 @@ light | dark` (`ThemeMode`, composables/omega.ts) plus `theme:<name>`
   (`GET /themes`, hot-reloaded from the folder poll), applied live from
   the theme picker - tokens map 1:1 to module components' styling, so
   overrides recolor modules for free.
+- The bridge: `webui/app/composables/tokens.ts` is the single
+  programmatic view of the `:root` set. Each property carries its
+  `:root` value, its light-ladder value where the light block overrides
+  it, its kind (`color`, `radius`, `shadow`, `font`, `layout`), and
+  whether a user theme may override it. The overridable half is exactly
+  the `api/themes.go` `themeTokenKeys` allowlist (14 keys: the twelve
+  color tokens including `warn`, plus the two layer shadows); radii,
+  fonts and `--menubar-h` are structural and never overridable.
+  Primitives read the bridge (`cssVar()`); styles name the same tokens,
+  and `webui/test/tokens.test.ts` pins both directions - a `main.css`
+  rename or a Go allowlist change without the bridge is a red test, and
+  no kit component may carry a literal color or an unregistered
+  `var(--x)`.
 
 ## Geometry contracts
 
@@ -671,6 +684,56 @@ The per-surface reference - chat, composer, tabs, kanban, Settings, panes - move
 
 ## Component map
 
+### The kit (the shell-foundation home)
+
+`webui/app/components/ui/` is the shared-component home: capsules consume
+its instances and may never import another capsule's UI (the promotion
+path is MOVE + IMPORT BACK). The foundation is vercel-labs/ui's behavior
+library, added as the exact-pinned beta dependencies `@ui-sdk/core` and
+`@ui-sdk/vue` (Apache-2.0, Vercel Labs): a behavior package, not a
+component home - the look, the tokens and the public props stay omega's.
+It is a dependency rather than a vendored fork because the tree already
+builds from the npm lock and an exact pin keeps a beta from floating; it
+is imported per entry (no Nuxt module, no auto-import globals), so the
+SPA bundles only the parts the kit uses.
+
+- `BandButton.vue` - the action seat's native button, built on the
+  foundation's `Button`. Public props: `label` (required accessible name;
+  `title` defaults to it), `title`, `icon` (Icon vocabulary name),
+  `iconSize` (13 by default, the band/row-action size), `text` (visible
+  text when no default slot), `pressed` (renders `aria-pressed`),
+  `disabled`, `tone: "plain" | "danger"` (danger rides `--err` through
+  the bridge). A disabled button reports `aria-disabled` and keeps focus
+  (DESIGN.md's a11y law). Enter/Space are the native click; no key
+  handler exists. It emits one `click`.
+- `SegmentControl.vue` - a row of pressed toggles, built on the
+  foundation's `ToggleGroup`. Public props: `label` (required group
+  name), `options` (`{ value, label, icon?, hint?, disabled? }`),
+  `modelValue` (a string in single mode, a string list with `multiple`),
+  `multiple`, `disabled`, `orientation`, `loop` (the roving wrap, default
+  on), `showLabels` (false for icon-only segments), `iconSize`. One tab
+  stop, arrow keys move between segments, `aria-pressed` carries each
+  state; in single mode `deselectable` is false, so a chosen value never
+  clears itself. The group's array wire is adapted to the consumer's
+  string v-model. Escape is not owned (no popup), and the host owns
+  dismissal.
+- `TabBand.vue` - the universal panel top bar (title left, actions
+  right, outside every scrollport). `ContextMenu.vue` - the one menu
+  surface (store-fed, injected by `CONTEXT_MENU_KEY`). `Icon.vue` - the
+  icon wrapper (lucide by name, unknown name throws). `TogglePill.vue` -
+  the one switch. `BandSelect.vue` - the themed select (chip + listbox).
+  These five keep their current behavior and public props until their
+  adopt-on-touch rewrite; the new pair is built on the foundation now.
+
+The band seat's paint is the `.kit-tool` class in `main.css`, carried only
+by the kit's primitives, so pre-kit capsule markup keeps its current look
+(a bare `.band-tool` element outside a `TabBand` still paints nothing).
+`TabBand`'s scoped `.band-tool` copy stays until the last plain-button
+consumer migrates, and the token test pins the two copies equal so the
+look cannot drift - and pins that no global `.band-tool` rule exists.
+The token bridge binds every primitive to the one token set (see Design
+tokens).
+
 - `app.vue` - orchestrator: open/create routing (open in the main pane,
   focus-existing), URL sync (`/chat/<id>` vs `/`, plus the settings claim
   `/settings/` - written on every open/focus of that tab and handed back on
@@ -808,7 +871,10 @@ python3 scripts/stream_check.py http://127.0.0.1:8098   # transport probe (dev o
 `knip.json` roots the analyzer at `webui/`, so a shell export whose only
 consumers are capsule UIs (`harness/<name>/ui`) reads as dead there; the
 census in `test/capsulecensus.test.ts` names those imports in-workspace and
-asserts every capsule-imported shell name is still exported.
+asserts every capsule-imported shell name is still exported. The kit's
+primitives (`app/components/ui/*.vue`) are knip entries for the same
+reason: their consumers live outside `webui/`, so the analyzer cannot see
+the import.
 
 `stream_check.py` exit codes: 0 healthy (incremental chunks), 1 buffered
 (no incremental arrival), 2 no stream at all.
