@@ -84,9 +84,11 @@ die() {
 mapping_table() {
   cat <<'MAP'
 docs/api.md|agent/|api/|cmd/
+docs/api-config.md|agent/|api/|cmd/|harness/
 docs/cli.md|cmd/
 docs/configuration.md|cmd/omega/config.go|agent/
 docs/webui.md|webui/
+docs/webui-tabs.md|webui/|harness/
 docs/bench.md|docker/|scripts/bench-run.sh
 docs/modules.md,docs/migrating-a-module.md,docs/removing-a-module.md|harness/
 docs/pipeline.md|scripts/|.github/workflows/
