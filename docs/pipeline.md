@@ -110,7 +110,7 @@ bash scripts/factory-merge.sh <task_id>      # the review seat's entry
   `scripts/train-pass.sh` to the named card (`TRAIN_CARD`) and lets it
   land: rebase onto the dev tip, the full gate list green ON THAT TREE,
   `merge --no-ff`, push, marker ref, then `scripts/factory-prune.sh
-  <id>`. Strike, demote and un-land laws are the train's own, because the
+<id>`. Strike, demote and un-land laws are the train's own, because the
   code is the train's own.
 - **The approval proof is mechanical.** The pin only lands a card the
   board shows as `done` with a live branch, so an unreviewed or running
@@ -217,7 +217,7 @@ nightly keeps its full-suite soak unchanged.
   `CGO_ENABLED=0`). Ruling 2026-11-10 (card t_7cc44bf1): the leg is
   SKIPPED there, permanently, with one receipt line naming the skip -
   `race leg skipped: no cgo toolchain on this host (t_7cc44bf1, Endo
-  2026-11-10)` - and the pass keeps gating. The signal stays on the
+2026-11-10)` - and the pass keeps gating. The signal stays on the
   nightly and CI, where cgo exists; a cgo host keeps the hard-fail
   exactly as before, so the skip can never hide a real race. The probe
   is a trivial cgo compile, not `go env CGO_ENABLED` (a file-list build
@@ -529,11 +529,11 @@ The copy-boot gate runs BEFORE anything publishes, on each runner:
 1. extract the tarball and run `install.sh` for real,
 2. require the installed binary, the `~/.local/bin` link, the menu entry and the icon,
 3. boot the INSTALLED binary against a seeded home (`OMEGA_HOME=<seed> omega desktop
-   --headless-health`) and require `"status":"ok"`,
+--headless-health`) and require `"status":"ok"`,
 4. serve that home and require `/settings` to carry the three desktop knobs and
    `/instances` to answer - the surfaces the settings section and the tray read,
 5. `xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session --
-   scripts/desktop-window-smoke.sh` boots the window on a virtual display with
+scripts/desktop-window-smoke.sh` boots the window on a virtual display with
    `scripts/desktop-sni-watcher.py` holding `org.kde.StatusNotifierWatcher` on that
    session bus, so the tray registers for real: the runner requires the item in the
    host's log and a real `omega` window, MAPPED (Wails keeps an unmapped 10x10 helper
@@ -760,29 +760,29 @@ stable channel from ever seeing a nightly.
 
 ## The wiring pieces
 
-| Piece                           | Job                                                                         |
-| ------------------------------- | --------------------------------------------------------------------------- |
-| `docs/release-gate.md`          | the gate's operating law: round cap, noise tags, lens brief, regression set |
-| `scripts/embed-lane.sh`         | the ONE owner of committed `api/static/`                                    |
-| `scripts/train-pass.sh`         | one mechanical landing PASS (the batch) + marker refs + strikes + bisect attribution + the `--gate-only` probe seam |
-| `scripts/factory-merge.sh`      | the review seat's merge entry: train pinned to one APPROVED card, then prune |
-| `scripts/train-bisect.sh`       | the marker-chain walk: --list, or bisect by check (--chain for a batch's merges) |
-| `scripts/review-at-close.sh`    | fresh review worktree + cold diff vs merge-base                             |
-| `scripts/train-dry-run.sh`      | stale wt/\* sweep preview (stage 1, report/apply)                           |
-| `scripts/drift-gate.sh`         | hard-fail drift check, dev vs master (10 commits / 7 days)                  |
-| `scripts/release-suggest.sh`    | suggested bump + evidence commits, never tags                               |
-| `scripts/release-post.sh`       | the blog lane's semver hook: a major or minor tag mints one draft card on `omega-blog`, a patch mints none (dry-run at publish, mint on the host) |
-| `.github/workflows/nightly.yml` | nightly prerelease tag on green dev tip + the soak ff                       |
-| `.github/workflows/fixtures.yml` | the tag-time store-migration eval: boot a release binary over the real-shape fixture |
-| `scripts/fixture-boot.sh`       | boot a binary over a copied legacy-store fixture; health + green migration  |
-| `scripts/store-fixture-extract.py` | sanitize a real legacy store into a committable fixture + its manifest    |
-| `scripts/prod-deploy.sh`        | the push word's deploy leg: eight steps, copy-boot before the flip          |
-| `.github/workflows/release.yml` | the tag push's release: the platform assets + the copy-booted desktop assets (Windows, linux arm64/amd64), checksums, publish |
-| `scripts/desktop-package.ps1`   | packs the Windows desktop asset: portable tree + `install.ps1`/`uninstall.ps1`, refusing an exe that is not a windowed image |
+| Piece                              | Job                                                                                                                                                               |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `docs/release-gate.md`             | the gate's operating law: round cap, noise tags, lens brief, regression set                                                                                       |
+| `scripts/embed-lane.sh`            | the ONE owner of committed `api/static/`                                                                                                                          |
+| `scripts/train-pass.sh`            | one mechanical landing PASS (the batch) + marker refs + strikes + bisect attribution + the `--gate-only` probe seam                                               |
+| `scripts/factory-merge.sh`         | the review seat's merge entry: train pinned to one APPROVED card, then prune                                                                                      |
+| `scripts/train-bisect.sh`          | the marker-chain walk: --list, or bisect by check (--chain for a batch's merges)                                                                                  |
+| `scripts/review-at-close.sh`       | fresh review worktree + cold diff vs merge-base                                                                                                                   |
+| `scripts/train-dry-run.sh`         | stale wt/\* sweep preview (stage 1, report/apply)                                                                                                                 |
+| `scripts/drift-gate.sh`            | hard-fail drift check, dev vs master (10 commits / 7 days)                                                                                                        |
+| `scripts/release-suggest.sh`       | suggested bump + evidence commits, never tags                                                                                                                     |
+| `scripts/release-post.sh`          | the blog lane's semver hook: a major or minor tag mints one draft card on `omega-blog`, a patch mints none (dry-run at publish, mint on the host)                 |
+| `.github/workflows/nightly.yml`    | nightly prerelease tag on green dev tip + the soak ff                                                                                                             |
+| `.github/workflows/fixtures.yml`   | the tag-time store-migration eval: boot a release binary over the real-shape fixture                                                                              |
+| `scripts/fixture-boot.sh`          | boot a binary over a copied legacy-store fixture; health + green migration                                                                                        |
+| `scripts/store-fixture-extract.py` | sanitize a real legacy store into a committable fixture + its manifest                                                                                            |
+| `scripts/prod-deploy.sh`           | the push word's deploy leg: eight steps, copy-boot before the flip                                                                                                |
+| `.github/workflows/release.yml`    | the tag push's release: the platform assets + the copy-booted desktop assets (Windows, linux arm64/amd64), checksums, publish                                     |
+| `scripts/desktop-package.ps1`      | packs the Windows desktop asset: portable tree + `install.ps1`/`uninstall.ps1`, refusing an exe that is not a windowed image                                      |
 | `scripts/desktop-package-linux.sh` | packs the linux desktop asset: binary + `install.sh`/`uninstall.sh`, the `.desktop` entry and mark, refusing an ELF of the wrong machine or one without WebKitGTK |
-| `scripts/desktop-window-smoke.sh` | the window gate: boot the desktop on the current display and require a MAPPED omega window at its own size, plus a painted screenshot |
-| `scripts/desktop-sni-watcher.py`  | the bench's tray host: claims `org.kde.StatusNotifierWatcher` so the StatusNotifierItem registers on a bare X session |
-| `scripts/desktop-bench-linux.sh`   | runs the packaged linux asset through the same gate inside a container on the bench host |
+| `scripts/desktop-window-smoke.sh`  | the window gate: boot the desktop on the current display and require a MAPPED omega window at its own size, plus a painted screenshot                             |
+| `scripts/desktop-sni-watcher.py`   | the bench's tray host: claims `org.kde.StatusNotifierWatcher` so the StatusNotifierItem registers on a bare X session                                             |
+| `scripts/desktop-bench-linux.sh`   | runs the packaged linux asset through the same gate inside a container on the bench host                                                                          |
 
 Journeys (run 3b) wire their suite in as `scripts/journeys/run.sh`;
 train-pass already calls that path when it exists.

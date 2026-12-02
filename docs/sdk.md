@@ -9,13 +9,13 @@ and `go test ./...`.
 
 ## 1. What "the SDK" is
 
-| Package              | What you get                                                                 |
-| -------------------- | ---------------------------------------------------------------------------- |
-| `core/`              | wire types, events, messages, the mount machinery and the `Services` registry |
-| `agent/`             | the `Plugin` contract, `MountAllAPI`, `ExtensionAPI`, the loop runtime       |
-| `llm/`               | shared provider transport (SSE, retry, think levels)                         |
-| `agent/loop/`        | the default multi-turn loop, offered under the `loop` need                   |
-| `harness/*/`         | the capsules: one `agent.Plugin` each, the reference implementations        |
+| Package       | What you get                                                                  |
+| ------------- | ----------------------------------------------------------------------------- |
+| `core/`       | wire types, events, messages, the mount machinery and the `Services` registry |
+| `agent/`      | the `Plugin` contract, `MountAllAPI`, `ExtensionAPI`, the loop runtime        |
+| `llm/`        | shared provider transport (SSE, retry, think levels)                          |
+| `agent/loop/` | the default multi-turn loop, offered under the `loop` need                    |
+| `harness/*/`  | the capsules: one `agent.Plugin` each, the reference implementations          |
 
 There is no versioned "SDK surface" beyond the module itself. The contract is
 `agent.Plugin` plus the universal mount surface (`agent.ExtensionAPI`, reached through
@@ -29,10 +29,10 @@ need, mount).
 
 ## 2. The two doors
 
-| Door       | You are                              | You write                                             | This page               |
-| ---------- | ------------------------------------ | ----------------------------------------------------- | ----------------------- |
-| **Capsule** | extending omega from inside          | an in-process `agent.Plugin` under `harness/<name>/`  | the full worked example |
-| **Embed**   | driving omega from your own program  | a `main` that mounts a plugin set and runs a turn     | the short quickstart    |
+| Door        | You are                             | You write                                            | This page               |
+| ----------- | ----------------------------------- | ---------------------------------------------------- | ----------------------- |
+| **Capsule** | extending omega from inside         | an in-process `agent.Plugin` under `harness/<name>/` | the full worked example |
+| **Embed**   | driving omega from your own program | a `main` that mounts a plugin set and runs a turn    | the short quickstart    |
 
 The capsule door is omega's own extension mechanism: every capability the binary ships
 (beyond the shell) is a capsule mounted through it. The embed door is thinner: you get
@@ -86,7 +86,7 @@ capsule-scoped `*agent.ExtensionAPI`. The additive rails are
    closed keys (section 5). One owner per key per mount.
 5. **Consume other capsules.** Resolve the key and assert to your OWN local interface,
    never a shared type: `if m, ok := ctx.Services().Resolve("memory").(memoryStore); ok
-   { ... }`. A missing offer resolves nil, and nil is handled.
+{ ... }`. A missing offer resolves nil, and nil is handled.
 6. **Do not start background work in Mount.** Register a lifecycle handle instead:
 
    ```go
@@ -97,6 +97,7 @@ capsule-scoped `*agent.ExtensionAPI`. The additive rails are
 
    The host calls `StartAll` after the mount commits and `StopAll` walks the handles in
    reverse. A blocking `Start` is a fence violation.
+
 7. **Mount end and teardown.** After every capsule mounts, `MountAllAPI` delivers
    emitter hooks against the live notifications service. `agent.DismountAll(reg, ctx)`
    (or a single `reg.Dismount(ctx, name)`) replays each journal backwards: tools leave
@@ -251,14 +252,14 @@ What each step is:
 `NewFromContext` binds six needs. A missing supply is a documented floor, never a
 lazy nil discovered mid-turn; a wrong-shaped offer panics at bind naming the need.
 
-| Need        | No supply means                                                              |
-| ----------- | ---------------------------------------------------------------------------- |
-| `provider`  | the run ends at once with `AgentEnd.Error == "no provider configured"`        |
+| Need        | No supply means                                                                               |
+| ----------- | --------------------------------------------------------------------------------------------- |
+| `provider`  | the run ends at once with `AgentEnd.Error == "no provider configured"`                        |
 | `loop`      | the run ends with `"no loop configured"` - mount `loop.NewPlugin()` or call `SetLoopProvider` |
-| `prompt`    | no system prompt is built; the model sees the conversation only              |
-| `logger`    | nothing is logged                                                            |
-| `compactor` | no compaction; an overlong context surfaces the provider's own overflow error |
-| `approvals` | no gate; tools execute unchanged                                             |
+| `prompt`    | no system prompt is built; the model sees the conversation only                               |
+| `logger`    | nothing is logged                                                                             |
+| `compactor` | no compaction; an overlong context surfaces the provider's own overflow error                 |
+| `approvals` | no gate; tools execute unchanged                                                              |
 
 `store` is not in that list: `NewFromContext` does not bind it. Persistence is the
 host's job. Mount `harness/store` and wire the session faces yourself if you want
@@ -273,28 +274,28 @@ line a capsule adds silently; `agent/seams_test.go` scans every `Offer` and
 **Need keys** - the loop's shopping list, declared as interfaces in
 `agent/seams.go`, resolved and shape-asserted at bind:
 
-| Key         | The need                   | Supplied by                      |
-| ----------- | -------------------------- | -------------------------------- |
-| `provider`  | the model client           | `harness/provider`               |
+| Key         | The need                   | Supplied by                                                                                                      |
+| ----------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `provider`  | the model client           | `harness/provider`                                                                                               |
 | `store`     | session persistence        | `harness/store` (with the capsule absent, the host opens a disk-backed default supply at `<home>/data/omega.db`) |
-| `loop`      | the multi-turn loop        | `agent/loop` (replaceable)       |
-| `logger`    | operational logging        | `harness/observability`          |
-| `compactor` | context compaction         | `harness/compactor`              |
-| `prompt`    | system prompt + guidelines | `harness/prompt`                 |
-| `approvals` | the smart approval gate    | `harness/approval`               |
+| `loop`      | the multi-turn loop        | `agent/loop` (replaceable)                                                                                       |
+| `logger`    | operational logging        | `harness/observability`                                                                                          |
+| `compactor` | context compaction         | `harness/compactor`                                                                                              |
+| `prompt`    | system prompt + guidelines | `harness/prompt`                                                                                                 |
+| `approvals` | the smart approval gate    | `harness/approval`                                                                                               |
 
 **Capsule-service keys** - capsule-to-capsule sharing, reached through the consumer's
 own local interface:
 
-| Key             | Service                                     | Owned by              |
-| --------------- | ------------------------------------------- | --------------------- |
-| `skills`        | skill loading                               | `harness/skills`      |
-| `memory`        | persistent memory                           | `harness/memory`      |
-| `trust`         | project trust gate                          | `harness/trust`       |
-| `cron`          | scheduled prompts                           | `harness/cron`        |
-| `notifications` | the finished-things store                   | `harness/notifications` |
-| `verdicts`      | verdict cards                               | `harness/verdict`     |
-| `chat-runs`     | live-run state for a session                | the serving shell (`api/`), not a capsule |
+| Key             | Service                      | Owned by                                  |
+| --------------- | ---------------------------- | ----------------------------------------- |
+| `skills`        | skill loading                | `harness/skills`                          |
+| `memory`        | persistent memory            | `harness/memory`                          |
+| `trust`         | project trust gate           | `harness/trust`                           |
+| `cron`          | scheduled prompts            | `harness/cron`                            |
+| `notifications` | the finished-things store    | `harness/notifications`                   |
+| `verdicts`      | verdict cards                | `harness/verdict`                         |
+| `chat-runs`     | live-run state for a session | the serving shell (`api/`), not a capsule |
 
 Fourteen keys, one owner each. `harness/README.md` is the authoring guide for the
 capsules that own them; this table is the flat view.

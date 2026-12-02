@@ -47,15 +47,15 @@ Constants in `main.css`. They are contracts, not suggestions - tuned
 over many measured rounds, and changing one requires re-checking all
 the others:
 
-| Constant          | Value |
-| ----------------- | ----- |
-| MenuBar height    | 35px  |
+| Constant            | Value                            |
+| ------------------- | -------------------------------- |
+| MenuBar height      | 35px                             |
 | Window control cell | 46px wide, the bar's full height |
-| StatusBar height  | 29px  |
-| Tool pane floor   | 128px |
-| Chat pane floor   | 320px |
-| Gutter (divider)  | 8px   |
-| Mobile breakpoint | 768px |
+| StatusBar height    | 29px                             |
+| Tool pane floor     | 128px                            |
+| Chat pane floor     | 320px                            |
+| Gutter (divider)    | 8px                              |
+| Mobile breakpoint   | 768px                            |
 
 **The document root never scrolls.** `.shell` is the app frame: the
 root (`html, body, #__nuxt`), `.shell` and `.pane-area` each clip, and
@@ -574,7 +574,7 @@ Everything else animates through `transition`, not keyframes.
   time and there is NO runtime registry. `harness/tools/ui/ToolsList.vue`
   is the canary.
 - **Mobile drawers resolve views, not panels**: below the 768px breakpoint
-every edge shell becomes an
+  every edge shell becomes an
   overlay drawer, and each drawer's tab chain ends in the generic
   `InspectorPanel` catch-all - which reads the PANEL manifest. A TAB
   capsule (terminal, notifications, observability) and a shell-owned view
@@ -1134,7 +1134,7 @@ dot, reset link, draft star, live note).
   document carries (name, transport from `url`/`command`, disabled
   state), it splices a skeleton entry into the text on `add server`, and
   it hands the whole document to ONE `YamlEditor` whose writer is `PUT
-  /mcp/yaml`. The list is a summary, never a form: the textarea is where
+/mcp/yaml`. The list is a summary, never a form: the textarea is where
   an entry is added or changed, so nothing the file holds is hidden,
   reordered or renamed. The add splice is text surgery at the `servers`
   list's own column (comments survive; a flow-style list is refused with
@@ -1211,10 +1211,10 @@ dot, reset link, draft star, live note).
   - An older serve answers its SPA shell where the probe route would be: a
     non-envelope body reads as `no-route` - "this server cannot check
     addresses (its build predates the check)" - never as a pass.
-  Pinned by `webui/test/instances.test.ts` (the probe envelopes, the add
-  and hatch rows, the cache keeping the flag) and
-  `webui/test/settingspane.test.ts` (the source pins), walked live by
-  `scripts/journeys/recipes/121-instance-add-validation.journey.sh`.
+    Pinned by `webui/test/instances.test.ts` (the probe envelopes, the add
+    and hatch rows, the cache keeping the flag) and
+    `webui/test/settingspane.test.ts` (the source pins), walked live by
+    `scripts/journeys/recipes/121-instance-add-validation.journey.sh`.
 - **Every connection row wears a state dot, and the word rides its name.**
   The status-bar panel's rows and the pane's rows both paint one dot from
   ONE batch read of the health body (`GET /instances/status`, documented in
@@ -1249,12 +1249,12 @@ dot, reset link, draft star, live note).
     in the same idiom - "states not checked here (this page cannot see
     the home's network)". At home, and in a browser tab, the dots are
     unchanged.
-  Pinned by `webui/test/instancesstatus.test.ts` (the state table, the
-  precedence and flag rules, the poll lifecycle) and
-  `webui/test/statusbar-zones.test.ts` (the dot markup, the accessible
-  names, the no-batch page and its note); journey 112 asserts the green /
-  red / ring rows live (the orange branch needs a broken provider on the
-  lane, so the node suite owns it).
+    Pinned by `webui/test/instancesstatus.test.ts` (the state table, the
+    precedence and flag rules, the poll lifecycle) and
+    `webui/test/statusbar-zones.test.ts` (the dot markup, the accessible
+    names, the no-batch page and its note); journey 112 asserts the green /
+    red / ring rows live (the orange branch needs a broken provider on the
+    lane, so the node suite owns it).
 - **Home is the app's own row, marked default wherever the list renders.**
   In a desktop window the app's answer also carries the local home's
   origin. The panel then leads its switches with that row - labelled with
@@ -1341,11 +1341,11 @@ summary, error}` (level is DERIVED server-side: error on a failure field
   loop is most rows, so it is the quietest), gateway a derivation of two
   ladder tokens (`color-mix(in srgb, var(--accent) 55%, var(--text-dim))`)
   - the palette carries no fifth hue and the accent's dimmed variant is
-  the serving layer's: it sits beside the stream it carries, and a theme
-  override recolors it for free. `--unread` and `--err` are
-  semantic-only and never decorate a source. The accent paints the
-  chip's dot/border and the row's type cell; the level rail above it
-  keeps its own meaning (error `--err`, warn `--accent`).
+    the serving layer's: it sits beside the stream it carries, and a theme
+    override recolors it for free. `--unread` and `--err` are
+    semantic-only and never decorate a source. The accent paints the
+    chip's dot/border and the row's type cell; the level rail above it
+    keeps its own meaning (error `--err`, warn `--accent`).
 - **Filters differ by kind, on purpose**: the session scope is a SERVER
   parameter (the ring's `Page()` selects the newest N of that session;
   filtering the newest N of everything would starve a quiet session),
@@ -1573,7 +1573,7 @@ reactive-proxy binding an in-place id/content write must invalidate),
 - Never hand-resolve `static/` conflicts - regenerate.
 - **The bundle names its own build.** `nuxt.config.ts` stamps it at
   config-eval time with the commit it builds from (`git rev-parse
-  --short=8 HEAD`; `OMEGA_BUILD_STAMP` pins it, a dev server stamps
+--short=8 HEAD`; `OMEGA_BUILD_STAMP` pins it, a dev server stamps
   `dev`, a tree with no git stamps `unknown`) and writes that one value
   twice: `app/composables/buildstamp.generated.ts` (compiled into the
   JS, so a loaded page knows which bundle it RUNS) and

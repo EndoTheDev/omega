@@ -110,10 +110,10 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
   of the OS minimize, and `desktop.start_minimized` makes the launch a tray icon
   alone: the window is created without a show and never draws. The four window options
   - start with system, start minimized, minimize to tray, close to tray - sit in one
-  settings section; inside the window the desktop answers them from its own
-  config.yaml, and the tray keeps its row ("Start with Windows" / "Start at login",
-  which Wails registers as the Run key on Windows and a login item on macOS). A boot
-  launch arrives as `omega desktop`.
+    settings section; inside the window the desktop answers them from its own
+    config.yaml, and the tray keeps its row ("Start with Windows" / "Start at login",
+    which Wails registers as the Run key on Windows and a login item on macOS). A boot
+    launch arrives as `omega desktop`.
 - A second launch focuses the running window (one instance lock) and starts nothing.
 - The tray's toasts follow the window: the notice consumer subscribes to the ACTIVE
   instance's push channel (`/ws`, see [api.md](api.md)), so a saved remote's notes
@@ -174,7 +174,7 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
   behind it and keeps the CLI loop; a launcher start (the app menu, `omega.desktop`, a
   Finder or Dock launch) has none and a bare `omega` opens the window. A service or cron
   start reads as a launcher too, so give automation an argument (`omega serve`, `omega
-  run`).
+run`).
 - No `config.yaml`: the launch spawns `omega setup` in a new console (Windows), in a
   terminal emulator (linux, `$TERMINAL` first) or in Terminal via osascript (macOS, with
   an alert naming `omega setup` if Terminal automation is refused) and exits 0. With no
@@ -511,12 +511,12 @@ checksum handling).
 
 Config knobs (`config.yaml`, live unless noted):
 
-| key | default | meaning |
-| --- | --- | --- |
-| `updates.channel` | `stable` | `stable` follows the latest stable release, `nightly` the newest `-nightly.*` prerelease (a nightly sorts below its stable target, so switching back never reads as a downgrade) |
-| `updates.auto_check` | `true` | read the channel every six hours |
-| `updates.auto_update` | `false` | install and restart when the system is quiet (no active runs); with a run live the release stays staged and the pane asks |
-| `updates.managed` | `auto` | release-managed scope: `auto` derives it from the build stamp (a release tag with no local build hash is managed), `on` and `off` declare it. A dev build never self-updates - the tick builds it |
+| key                   | default  | meaning                                                                                                                                                                                           |
+| --------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `updates.channel`     | `stable` | `stable` follows the latest stable release, `nightly` the newest `-nightly.*` prerelease (a nightly sorts below its stable target, so switching back never reads as a downgrade)                  |
+| `updates.auto_check`  | `true`   | read the channel every six hours                                                                                                                                                                  |
+| `updates.auto_update` | `false`  | install and restart when the system is quiet (no active runs); with a run live the release stays staged and the pane asks                                                                         |
+| `updates.managed`     | `auto`   | release-managed scope: `auto` derives it from the build stamp (a release tag with no local build hash is managed), `on` and `off` declare it. A dev build never self-updates - the tick builds it |
 
 The settings pane, the status bar chip and the desktop tray drive this
 same engine over `/updates` ([api.md](api.md)). There is no second
@@ -625,31 +625,31 @@ tool file operations.
 Applied after config.yaml, before validation. Booleans accept `1`/`true`;
 integers below their minimum are ignored (the YAML/default value stays).
 
-| Env var                            | Config key                                      | Default                  |
-| ---------------------------------- | ----------------------------------------------- | ------------------------ |
-| `OMEGA_PROVIDER`                   | `provider.instances` (the serving row's type)   | `ollama`                 |
-| `OMEGA_API_KEY`                    | `provider.instances` (the serving row's key)    | (empty)                  |
-| `OMEGA_MODEL`                      | `provider.model_name`                           | (required)               |
-| `OMEGA_HOST`                       | `provider.instances` (the serving row's host)   | `http://localhost:11434` |
-| `OMEGA_VISION_MODEL`               | `vision_model`                                  | (empty)                  |
-| `OMEGA_TITLE_MODEL`                | `title_model`                                   | (empty)                  |
-| `OMEGA_DB_PATH`                    | `store.db_path`                                 | `<home>/data/omega.db`   |
-| `OMEGA_SKILLS_DIR`                 | `skills.dir`                                    | `<home>/skills`          |
-| `OMEGA_LOGGING_FILE`               | `logging.file`                                  | `<home>/omega.log`       |
-| `OMEGA_COMPACTION_ENABLED`         | `compaction.enabled`                            | `true`                   |
-| `OMEGA_MEMORY_ENABLED`             | `memory.enabled`                                | `true`                   |
-| `OMEGA_USER_PROFILE_ENABLED`       | `memory.user_profile_enabled`                   | `true`                   |
-| `OMEGA_LOGGING_ENABLED`            | `logging.enabled`                               | `true`                   |
-| `OMEGA_PORT`                       | `server.port`                                   | `8099`                   |
-| `OMEGA_COMPACTION_CONTEXT_WINDOW`  | `compaction.context_window`                     | `32768` (0 = auto-probe) |
-| `OMEGA_COMPACTION_KEEP_LAST`       | `compaction.keep_last`                          | `10`                     |
-| `OMEGA_COMPACTION_RESERVE_TOKENS`  | `compaction.reserve_tokens`                     | `16384`                  |
-| `OMEGA_COMPACTION_MAX_TOOL_OUTPUT` | `compaction.max_tool_output`                    | `32768`                  |
-| `OMEGA_HTTP_TIMEOUT`               | `http_timeout`                                  | `300` (seconds)          |
-| `OMEGA_MAX_TURNS`                  | `max_turns`                                     | `100`                    |
-| `OMEGA_MEMORY_CHAR_LIMIT`          | `memory.char_limit`                             | `2200`                   |
-| `OMEGA_USER_CHAR_LIMIT`            | `memory.user_char_limit`                        | `1375`                   |
-| `OMEGA_COMPACTION_THRESHOLD`       | `compaction.threshold`                          | `0.6` (0 < t <= 1)       |
+| Env var                            | Config key                                    | Default                  |
+| ---------------------------------- | --------------------------------------------- | ------------------------ |
+| `OMEGA_PROVIDER`                   | `provider.instances` (the serving row's type) | `ollama`                 |
+| `OMEGA_API_KEY`                    | `provider.instances` (the serving row's key)  | (empty)                  |
+| `OMEGA_MODEL`                      | `provider.model_name`                         | (required)               |
+| `OMEGA_HOST`                       | `provider.instances` (the serving row's host) | `http://localhost:11434` |
+| `OMEGA_VISION_MODEL`               | `vision_model`                                | (empty)                  |
+| `OMEGA_TITLE_MODEL`                | `title_model`                                 | (empty)                  |
+| `OMEGA_DB_PATH`                    | `store.db_path`                               | `<home>/data/omega.db`   |
+| `OMEGA_SKILLS_DIR`                 | `skills.dir`                                  | `<home>/skills`          |
+| `OMEGA_LOGGING_FILE`               | `logging.file`                                | `<home>/omega.log`       |
+| `OMEGA_COMPACTION_ENABLED`         | `compaction.enabled`                          | `true`                   |
+| `OMEGA_MEMORY_ENABLED`             | `memory.enabled`                              | `true`                   |
+| `OMEGA_USER_PROFILE_ENABLED`       | `memory.user_profile_enabled`                 | `true`                   |
+| `OMEGA_LOGGING_ENABLED`            | `logging.enabled`                             | `true`                   |
+| `OMEGA_PORT`                       | `server.port`                                 | `8099`                   |
+| `OMEGA_COMPACTION_CONTEXT_WINDOW`  | `compaction.context_window`                   | `32768` (0 = auto-probe) |
+| `OMEGA_COMPACTION_KEEP_LAST`       | `compaction.keep_last`                        | `10`                     |
+| `OMEGA_COMPACTION_RESERVE_TOKENS`  | `compaction.reserve_tokens`                   | `16384`                  |
+| `OMEGA_COMPACTION_MAX_TOOL_OUTPUT` | `compaction.max_tool_output`                  | `32768`                  |
+| `OMEGA_HTTP_TIMEOUT`               | `http_timeout`                                | `300` (seconds)          |
+| `OMEGA_MAX_TURNS`                  | `max_turns`                                   | `100`                    |
+| `OMEGA_MEMORY_CHAR_LIMIT`          | `memory.char_limit`                           | `2200`                   |
+| `OMEGA_USER_CHAR_LIMIT`            | `memory.user_char_limit`                      | `1375`                   |
+| `OMEGA_COMPACTION_THRESHOLD`       | `compaction.threshold`                        | `0.6` (0 < t <= 1)       |
 
 ### Plumbing (set or read by the binary itself)
 

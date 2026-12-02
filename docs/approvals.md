@@ -7,11 +7,11 @@ cloud call or a prompt.
 
 ## Modes (`approvals.mode`)
 
-| mode     | behavior                                                                                                                        |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `off`    | The gate is fully absent: no detection, no calls, no logging. The seam mounts nothing (proved by `TestApprovalRemovalProof`).   |
-| `manual` | Default (ship dark). Every flagged command asks YOU via a verdict card - approve/deny (+ a typed follow-up answer). |
-| `smart`  | A decision model reviews flagged commands first; the deterministic ladder decides from its answers.                             |
+| mode     | behavior                                                                                                                      |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `off`    | The gate is fully absent: no detection, no calls, no logging. The seam mounts nothing (proved by `TestApprovalRemovalProof`). |
+| `manual` | Default (ship dark). Every flagged command asks YOU via a verdict card - approve/deny (+ a typed follow-up answer).           |
+| `smart`  | A decision model reviews flagged commands first; the deterministic ladder decides from its answers.                           |
 
 Empty config value = `manual`. Reviewer unreachable, timed out, or
 malformed = fail-closed: the command escalates, it never auto-runs.
@@ -196,10 +196,12 @@ approvals:
   mode: manual # off | manual | smart (default manual)
   smart_policy: | # trusted operator policy the reviewer reads
     ...
-  monitor: log-only # log-only (default) | enforce - the request-only
-                    # detector set's rollout: soak first, then enforce
-  judge_fail_closed: false # the evidence-only judge unreachable:
-                           # false = fail open, the human still decides
+  monitor:
+    log-only # log-only (default) | enforce - the request-only
+    # detector set's rollout: soak first, then enforce
+  judge_fail_closed:
+    false # the evidence-only judge unreachable:
+    # false = fail open, the human still decides
 ```
 
 The decision model moved to provider settings: the

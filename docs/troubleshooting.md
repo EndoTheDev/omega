@@ -91,7 +91,7 @@ open. Recovery is file surgery on the offending line:
 
 1. Start the home and read the error, which names the file and the
    failing line (`store: recover <id>.jsonl: store: corrupt jsonl
-   line`).
+line`).
 2. Open `<home>/data/sessions/<id>.jsonl` and find the line. The lines
    before and after it are intact; a terminated line that does not parse
    is usually an interleaved write from a second writer process against

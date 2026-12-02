@@ -74,7 +74,7 @@ stays in `docs/removing-a-module.md`; the two recipes compose.
    `module.verb` pair per verb (`kanban.list`, `memory.add`,
    `skills.curate` - the registry unification B ruling;
    no flat domain tool survives); panel action ids
-     stay namespace pairs (`kanban.complete_task`).
+   stay namespace pairs (`kanban.complete_task`).
 
    This is not a rename of convenience - the
    registration API refuses anything else. Alias shims that cannot

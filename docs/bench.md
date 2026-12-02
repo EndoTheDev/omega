@@ -93,21 +93,21 @@ no release.
 
 ## Receipts
 
-| file | what it proves |
-| --- | --- |
-| `00-meta.txt` | the tree, base image, tool versions and built image digest the run tested |
-| `01-build.log` | the linux binary built from this checkout |
-| `02-health.json` | `omega serve` came up on a fresh home and reported healthy |
-| `03-webui.html` | the committed SPA bundle is served |
-| `04-entry.txt` | the entry script the shell loads is fetchable |
-| `05-chat.sse` | one mock round trip: session, tool call, answer, stop |
-| `06-settings.json` | a settings write was accepted |
-| `06-settings-readback.json` | the same knob reads back the new value |
-| `07-config.yaml` | the value landed in the container's `config.yaml` |
-| `08-settings-after-restart.json` | the value survived a process restart |
-| `09-serve.log` | the server log of the run |
-| `10-residue.txt` | no container, volume or network survived |
-| `11-sessions.json` | the home started fresh: one session, the run's own |
+| file                             | what it proves                                                            |
+| -------------------------------- | ------------------------------------------------------------------------- |
+| `00-meta.txt`                    | the tree, base image, tool versions and built image digest the run tested |
+| `01-build.log`                   | the linux binary built from this checkout                                 |
+| `02-health.json`                 | `omega serve` came up on a fresh home and reported healthy                |
+| `03-webui.html`                  | the committed SPA bundle is served                                        |
+| `04-entry.txt`                   | the entry script the shell loads is fetchable                             |
+| `05-chat.sse`                    | one mock round trip: session, tool call, answer, stop                     |
+| `06-settings.json`               | a settings write was accepted                                             |
+| `06-settings-readback.json`      | the same knob reads back the new value                                    |
+| `07-config.yaml`                 | the value landed in the container's `config.yaml`                         |
+| `08-settings-after-restart.json` | the value survived a process restart                                      |
+| `09-serve.log`                   | the server log of the run                                                 |
+| `10-residue.txt`                 | no container, volume or network survived                                  |
+| `11-sessions.json`               | the home started fresh: one session, the run's own                        |
 
 `RESULT.txt` is the verdict: one PASS/FAIL line per assertion plus the receipt it rests
 on. The script exits 0 only when every line passes.

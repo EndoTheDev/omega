@@ -113,7 +113,7 @@ runs forever: `scripts/journeys/regression.list` names the recipes and
 the pins that each past red must never trip again.
 
 - **Gate time** (every push to dev, in CI): `scripts/journeys/run.sh
-  --regression` in the `Journeys regression` job of
+--regression` in the `Journeys regression` job of
   `.github/workflows/ci.yml` - the named set IS the merge gate's browser
   leg, and it never runs on the landing host (a local chrome battery
   starves itself beside the lane, the workers and the gateway; see
