@@ -219,5 +219,5 @@ test("the chip is a real button with its expanded state exposed", () => {
   const band = bandSlice();
   assert.match(band, /aria-haspopup="menu"/, "the chip announces the menu");
   assert.match(band, /:aria-expanded="configMenuOpen"/, "the expanded state is bound, not styled only");
-  assert.match(band, /aria-label="config file actions"/, "the chip carries an accessible name");
+  assert.match(band, /label="config file actions"/, "the chip carries an accessible name");
 });

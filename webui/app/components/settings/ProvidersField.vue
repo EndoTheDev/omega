@@ -82,21 +82,16 @@
             @focus="selectMasked"
             @input="setRow(i, 'api_key', ($event.target as HTMLInputElement).value)" />
         </label>
-        <button
+        <BandButton
           class="provider-remove"
-          type="button"
-          :aria-label="`remove instance ${inst.name || i + 1}`"
-          @click="removeRow(i)">
-          remove
-        </button>
+          :label="`remove instance ${inst.name || i + 1}`"
+          @click="removeRow(i)">remove</BandButton>
       </div>
     </div>
-    <button
+    <BandButton
       class="provider-add"
-      type="button"
-      @click="addRow">
-      add instance
-    </button>
+      label="add instance"
+      @click="addRow">add instance</BandButton>
     <p class="provider-add-note">
       a new instance saves with whatever its row carries - name, type, host
       and key ride together
@@ -109,6 +104,7 @@
   import type { SettingKnob, ProviderInstanceRow } from "~/composables/omega";
   // THE shared listbox - never a native select popup (OS chrome over the panes)
   import BandSelect from "../ui/BandSelect.vue";
+  import BandButton from "../ui/BandButton.vue";
 
   const props = defineProps<{
     knob: SettingKnob;
@@ -213,7 +209,11 @@
     color: inherit;
     border-radius: 6px;
     padding: 0.25rem 0.55rem;
+    /* the kit seat sets the mono band face; this row keeps the pane's sans and its
+       compact line box */
+    font-family: inherit;
     font-size: 0.8em;
+    line-height: 1.2;
     cursor: pointer;
   }
 

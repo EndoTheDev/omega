@@ -17,39 +17,35 @@
       <SearchInput
         v-model="query"
         placeholder="filter settings" />
-      <button
+      <BandButton
         class="settings-modified"
         :class="{ on: modifiedOnly }"
-        type="button"
-        :aria-pressed="modifiedOnly"
+        :pressed="modifiedOnly"
+        label="modified only"
         title="show only knobs that differ from the default"
-        @click="modifiedOnly = !modifiedOnly">
-        modified only
-      </button>
-      <button
+        @click="modifiedOnly = !modifiedOnly">modified only</BandButton>
+      <BandButton
         v-if="narrow"
         ref="jumpEl"
         class="settings-jump"
-        type="button"
+        label="settings categories"
         :aria-expanded="drawerOpen"
-        aria-label="settings categories"
         @click="drawerOpen ? closeDrawer() : openDrawer()">
         <Icon class="settings-jump-icon" name="chevron-down" :size="12" />
         <span>categories</span>
-      </button>
+      </BandButton>
       <div ref="configMenuEl" class="settings-config">
-        <button
+        <BandButton
           class="settings-config-btn"
-          type="button"
+          label="config file actions"
+          :title="configChipHint"
           :aria-expanded="configMenuOpen"
           aria-haspopup="menu"
-          aria-label="config file actions"
-          :title="configChipHint"
           :disabled="configBusy"
           @click="toggleConfigMenu()">
           <span>config</span>
           <Icon class="settings-config-caret" name="chevron-down" :size="10" />
-        </button>
+        </BandButton>
         <div
           v-if="configMenuOpen"
           class="settings-config-menu"
@@ -113,15 +109,14 @@
           </div>
           <template v-for="cat in group.items" :key="cat.id">
           <div class="settings-nav-row">
-            <button
+            <BandButton
               v-if="navChildren(cat).length"
               class="settings-nav-chev"
-              type="button"
+              :label="`${expandedIds.has(cat.id) ? 'collapse' : 'expand'} ${cat.label}`"
               :aria-expanded="expandedIds.has(cat.id)"
-              :aria-label="`${expandedIds.has(cat.id) ? 'collapse' : 'expand'} ${cat.label}`"
               @click="selectCategory(cat.id)">
               <Icon class="settings-nav-chevron" name="chevron-down" :size="10" />
-            </button>
+            </BandButton>
             <span
               v-else
               class="settings-nav-chev-gap"
@@ -159,7 +154,9 @@
         <div v-if="scopeTabs.length > 1" class="settings-content-head">
     <!-- zero agent scopes render no strip at all; one or more materialize Main + one tab
          per agent name, and a tab switches the WHOLE pane - its groups, its search, the
-         dot's base, the reset target -->
+         dot's base, the reset target. The strip is a real tablist over the document, so it
+         keeps its own roles; the kit's strip is the DOCK's chip row (drag + close), a
+         different surface. -->
     <div
       class="settings-scopes"
       role="tablist"
@@ -254,14 +251,11 @@
               role="img"
               :aria-label="dotLabel"
               :title="dotLabel" />
-            <button
+            <BandButton
               v-if="canReset(owner(knob), knob)"
               class="setting-reset"
-              type="button"
-              :title="resetLabel"
-              @click.stop.prevent="resetKnob(owner(knob), knob)">
-              reset
-            </button>
+              :label="resetLabel"
+              @click.stop.prevent="resetKnob(owner(knob), knob)">reset</BandButton>
           </span>
         </div>
         <div v-else-if="knob.type !== 'toggle'" class="setting-item">
@@ -278,14 +272,11 @@
                 v-if="serverKnobDirty(knob)"
                 class="setting-dirty"
                 title="edited, not saved">*</span>
-              <button
+              <BandButton
                 v-if="canReset(owner(knob), knob)"
                 class="setting-reset"
-                type="button"
-                :title="resetLabel"
-                @click.stop.prevent="resetKnob(owner(knob), knob)">
-                reset
-              </button>
+                :label="resetLabel"
+                @click.stop.prevent="resetKnob(owner(knob), knob)">reset</BandButton>
             </span>
           </div>
           <BandSelect
@@ -380,16 +371,16 @@
     </section>
     </div>
     <div v-if="dirtyCount > 0 && !scopeReadOnly" class="settings-save-row">
-      <button
+      <BandButton
         class="settings-save"
-        type="button"
+        :label="saveLabel"
         :disabled="saving"
-        @click="save">
-        {{ saving ? "saving…" : `save ${dirtyCount} change${dirtyCount === 1 ? "" : "s"}` }}
-      </button>
-      <button class="settings-revert" type="button" :disabled="saving" @click="resetDraft">
-        discard
-      </button>
+        @click="save">{{ saveLabel }}</BandButton>
+      <BandButton
+        class="settings-revert"
+        label="discard the unsaved changes"
+        :disabled="saving"
+        @click="resetDraft">discard</BandButton>
     </div>
     <p v-if="saveError && !inlineErrorShown" class="settings-error" role="alert">{{ saveError }}</p>
     <p class="settings-note">
@@ -407,13 +398,10 @@
       @keydown.meta.enter.prevent="saveYaml()">
       <div class="settings-yaml-head">
         <span class="settings-yaml-title">config.yaml</span>
-        <button
+        <BandButton
           class="settings-yaml-close"
-          type="button"
-          aria-label="close the config editor"
-          @click="closeYamlEditor()">
-          close
-        </button>
+          label="close the config editor"
+          @click="closeYamlEditor()">close</BandButton>
       </div>
       <textarea
         v-model="yamlText"
@@ -423,20 +411,16 @@
         autocomplete="off" />
       <p v-if="yamlError" class="settings-yaml-error">{{ yamlError }}</p>
       <div class="settings-yaml-actions">
-        <button
+        <BandButton
           class="settings-save"
-          type="button"
+          label="save"
           :disabled="yamlSaving || !yamlDirty"
-          @click="saveYaml()">
-          {{ yamlSaving ? "saving…" : "save" }}
-        </button>
-        <button
+          @click="saveYaml()">{{ yamlSaving ? "saving…" : "save" }}</BandButton>
+        <BandButton
           class="settings-revert"
-          type="button"
+          label="revert"
           :disabled="yamlSaving || !yamlDirty"
-          @click="yamlText = yamlLoaded">
-          revert
-        </button>
+          @click="yamlText = yamlLoaded">revert</BandButton>
         <span class="settings-yaml-hint">ctrl+enter saves (cmd+enter on mac)</span>
       </div>
     </dialog>
@@ -541,6 +525,7 @@
   import { DEFAULT_TOOL_DISPLAY, type ToolDisplay } from "~/composables/toolDisplay";
   import { DEFAULT_THINKING_DISPLAY, type ThinkingDisplay } from "~/composables/thinkingDisplay";
   import Icon from "../ui/Icon.vue";
+  import BandButton from "../ui/BandButton.vue";
   import WorkspaceSelect from "../chat/WorkspaceSelect.vue";
   import {
     DEFAULT_BOTTOM_WIDTH_MODE,
@@ -1020,7 +1005,8 @@
   // the document behind the scrim, Escape closes it, and closing hands focus back to the
   // toggle that opened it.
   const drawerEl = ref<HTMLElement | null>(null);
-  const jumpEl = ref<HTMLButtonElement | null>(null);
+  // the kit button's host element is what closeDrawer hands focus back to
+  const jumpEl = ref<InstanceType<typeof BandButton> | null>(null);
 
   const FOCUSABLE =
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -1042,7 +1028,7 @@
   function closeDrawer() {
     if (!drawerOpen.value) return;
     drawerOpen.value = false;
-    void nextTick(() => jumpEl.value?.focus());
+    void nextTick(() => (jumpEl.value?.$el as HTMLElement | undefined)?.focus());
   }
 
   /** Escape closes; Tab and Shift+Tab WRAP inside the drawer - a boundary check on the
@@ -1968,6 +1954,14 @@
     return Object.keys(settingsDiff(loaded.value, draft.value)).length;
   });
 
+  // the save seat's name and its visible text are ONE string, so the button cannot
+  // announce a different count than it prints
+  const saveLabel = computed(() =>
+    saving.value
+      ? "saving…"
+      : `save ${dirtyCount.value} change${dirtyCount.value === 1 ? "" : "s"}`,
+  );
+
   function resetDraft() {
     setSaveError(null);
     if (activeScope.value !== null) {
@@ -2314,7 +2308,10 @@
     color: var(--text);
     border-color: var(--accent);
   }
-  .settings-config-btn:disabled {
+  /* the kit's seat reports disabled as aria-disabled (it keeps focus), so the
+     :disabled face is spelled for both shapes */
+  .settings-config-btn:disabled,
+  .settings-config-btn[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;
   }
@@ -2463,6 +2460,27 @@
     color: var(--text-dim);
     font-size: 10.5px;
   }
+  /*
+   * the shared sheet's .settings-save/.settings-revert pairs match :disabled; the kit's
+   * seat reports aria-disabled instead (it stays focusable), so the dim face and the
+   * hover guard are mirrored for that shape here.
+   */
+  .settings-save[aria-disabled="true"],
+  .settings-revert[aria-disabled="true"],
+  .settings-save[aria-disabled="true"]:hover,
+  .settings-revert[aria-disabled="true"]:hover {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .settings-save[aria-disabled="true"]:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .settings-revert[aria-disabled="true"]:hover {
+    border-color: var(--stroke);
+    color: var(--text);
+  }
+
   /* the knob select is the shared BandSelect chip - never wider than its row */
   .setting-select {
     max-width: 100%;
@@ -2487,6 +2505,8 @@
     background: none;
     border: 0;
     padding: 0;
+    /* the kit seat's 20px floor would grow this text link inside the row */
+    min-height: 0;
     font: inherit;
     font-size: 11px;
     line-height: 1.2;
@@ -2551,6 +2571,8 @@
     justify-content: center;
     width: 20px;
     padding: 4px 0;
+    /* the kit seat's 20px floor would lift the 18px row glyph */
+    min-height: 0;
     border: 0;
     background: transparent;
     color: var(--text-dim);

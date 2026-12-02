@@ -16,25 +16,26 @@
         class="extension-row reg-row"
         :class="{ 'module-off': row.state === 'disabled' }">
         <div class="extension-head reg-row-head">
-          <button
+          <BandButton
             class="extension-expand reg-row-lead"
-            type="button"
-            :aria-expanded="isExpanded(row.name)"
+            :label="`${isExpanded(row.name) ? 'collapse' : 'expand'} ${row.name}`"
             :title="isExpanded(row.name) ? 'Collapse' : 'Expand'"
+            :aria-expanded="isExpanded(row.name)"
             @click="toggleExpand(row.name)">
             <Icon
               class="extension-chevron"
               :class="{ open: isExpanded(row.name) }"
               name="chevron-down"
               :size="12" />
-          </button>
+          </BandButton>
           <div class="reg-row-main">
             <!-- a module with UI opens through its name. -->
-            <button
+            <BandButton
               v-if="row.hasUi"
               class="extension-name extension-open-name reg-row-name"
+              :label="row.name"
               :title="`open ${row.name} panel`"
-              @click="$emit('open-module', row.name)">{{ row.name }}</button>
+              @click="$emit('open-module', row.name)">{{ row.name }}</BandButton>
             <span
               v-else
               class="extension-name reg-row-name"
@@ -169,6 +170,7 @@
   import { modulePanels } from "../../composables/module-panels.generated";
   import Icon from "../ui/Icon.vue";
   import TogglePill from "../ui/TogglePill.vue";
+  import BandButton from "../ui/BandButton.vue";
 
   const props = defineProps<{
     narrow?: boolean;
@@ -336,6 +338,8 @@
     background: none;
     color: var(--text-dim);
     font: inherit;
+    /* the kit seat's 20px floor would grow the head row's glyph box */
+    min-height: 0;
     cursor: pointer;
     padding: 0;
   }
@@ -344,6 +348,8 @@
   .extension-chevron.open { transform: rotate(90deg); }
   .extension-name {
     font-family: var(--mono);
+    /* the row's size is inherited; the kit face would drop it to its 12px base */
+    font-size: inherit;
   }
   .extension-open-name {
     border: none;

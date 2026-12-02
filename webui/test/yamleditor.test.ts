@@ -342,7 +342,7 @@ test("the editor mounts alone and renders the document in one labelled textarea"
 
 test("a writer prop turns on the save row; without one the editor is a viewer", async () => {
   const withWriter = await mount({ modelValue: CONFIG_DOC, writer: async () => ({}) });
-  assert.match(withWriter, /class="yaml-editor-save"/, "the shared path is reachable from the UI");
+  assert.match(withWriter, /class="[^"]*yaml-editor-save"/, "the shared path is reachable from the UI");
   assert.match(withWriter, /ctrl\+enter saves/, "the keyboard door is named");
   assert.ok(!/readonly/.test(withWriter), "an editable document is editable");
 
