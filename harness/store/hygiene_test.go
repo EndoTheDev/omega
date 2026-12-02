@@ -5,10 +5,11 @@ package store
 // leaves a zero-byte WAL on disk; a legacy two-column index rebuilds at open.
 
 import (
-	"github.com/EndoTheDev/omega/agent"
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
 	"strings"
 	"testing"
 	"time"
@@ -17,8 +18,8 @@ import (
 )
 
 // fakeSummary answers every consult with one fixed paragraph.
-func fakeSummary(text string) *agent.FakeProvider {
-	return agent.NewFakeProvider("test-model",
+func fakeSummary(text string) *testutil.Fake[agent.Provider] {
+	return testutil.New[agent.Provider]("test-model",
 		core.ResponseChunk{Type: "response.chunk", Content: text},
 		core.StreamEnd{Type: "stream.end", FinishReason: "stop"})
 }

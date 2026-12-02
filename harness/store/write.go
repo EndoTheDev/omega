@@ -141,15 +141,7 @@ func (s *Store) writeLines(ctx context.Context, sessionID string, lines []fileLi
 	return nil
 }
 
-// applyAndWatermark folds one already-appended line into the index and advances the
-// file's watermark when - and only when - the file is exactly where our append left it.
-// A foreign append in between leaves the watermark alone; the next catch-up re-reads
-// those bytes, and applyLine is idempotent.
-func (s *Store) applyAndWatermark(ctx context.Context, path, id string, line fileLine, wrote int64) error {
-	return s.applyLinesAndWatermark(ctx, path, id, []fileLine{line}, wrote)
-}
-
-// applyLinesAndWatermark is applyAndWatermark for an appended group: every line is applied
+// applyLinesAndWatermark folds an appended group into the index: every line is applied
 // in one transaction, and the watermark moves by the group's total bytes.
 func (s *Store) applyLinesAndWatermark(ctx context.Context, path, id string, lines []fileLine, wrote int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)

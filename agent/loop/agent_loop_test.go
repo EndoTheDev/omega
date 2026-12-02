@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/core"
 )
 
@@ -19,7 +21,7 @@ var _ agent.Plugin = (*Plugin)(nil)
 
 // TestLoopBasic verifies the loop runs a simple one-turn conversation.
 func TestLoopBasic(t *testing.T) {
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "hello"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)
@@ -115,7 +117,7 @@ func TestPluginMount(t *testing.T) {
 
 // TestLoopWithToolCalls verifies a two-turn loop with a tool call.
 func TestLoopWithToolCalls(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "echo", Arguments: map[string]any{"msg": "hi"}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -171,7 +173,7 @@ func TestLoopWithToolCalls(t *testing.T) {
 // dispatch - a memory tool riding a ToolProvider vanishes for a denied run, and a tool
 // the model still cannot help calling errors as an IsError result instead of executing.
 func TestLoopDeniedTool(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "memory", Arguments: map[string]any{"action": "add"}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -228,7 +230,7 @@ func TestLoopDeniedTool(t *testing.T) {
 // subagents) is absent from the schema list and the dispatch map, and a model that
 // still cannot help calling it errors as an IsError result instead of executing.
 func TestLoopToolless(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "delegate.task", Arguments: map[string]any{"goal": "spawn"}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -397,7 +399,7 @@ func TestLoopToolsBlockStableAcrossTurns(t *testing.T) {
 
 	run := func(t *testing.T) *recordingProvider {
 		t.Helper()
-		inner := agent.NewFakeProviderScripts("test",
+		inner := testutil.NewScripts[agent.Provider]("test",
 			[]core.ProviderStreamEvent{
 				core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "shell.run", Arguments: map[string]any{"command": "true"}}},
 				core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -468,7 +470,7 @@ func TestLoopToolsBlockStableAcrossTurns(t *testing.T) {
 // provider was handed.
 func systemPromptFor(t *testing.T, pb agent.PromptBuilder) string {
 	t.Helper()
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "ok"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)

@@ -6,7 +6,6 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 
 	"github.com/EndoTheDev/omega/core"
 )
@@ -153,14 +152,4 @@ func (s *Server) handleUpdateDiscard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeUpdateStatus(w, st)
-}
-
-// updateChannelValid names the two channels the API accepts; empty means "the config
-// channel".
-func updateChannelValid(channel string) bool {
-	switch strings.ToLower(strings.TrimSpace(channel)) {
-	case "", "stable", "nightly":
-		return true
-	}
-	return false
 }

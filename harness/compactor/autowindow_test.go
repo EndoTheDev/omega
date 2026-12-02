@@ -6,6 +6,7 @@ import (
 
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
 	"github.com/EndoTheDev/omega/llm"
 )
 
@@ -94,7 +95,7 @@ func TestSetConfigKeepsAutoWindow(t *testing.T) {
 func TestCompactUsesProbedWindow(t *testing.T) {
 	summary := "summary text"
 	provider := &contextWindowProvider{
-		Provider: agent.NewFakeProvider("test",
+		Provider: testutil.New[agent.Provider]("test",
 			core.ResponseChunk{Type: "response_chunk", Content: summary},
 			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 		),

@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/core"
 )
@@ -29,7 +31,7 @@ func TestDottedToolsEndToEndThroughTheLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	prov := agent.NewFakeProviderScripts("test",
+	prov := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{
 				ID: "c1", Name: "kanban.list", Arguments: map[string]any{},

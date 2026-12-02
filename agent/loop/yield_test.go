@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/core"
 )
 
@@ -140,7 +142,7 @@ func yieldOpts(provider agent.Provider, tools map[string]core.Tool, ledger agent
 // (provider calls stay at one, FinishReason is yielded, the wake
 // carries the settled result, the ledger settled before injecting).
 func TestLoopYieldCallEndsTurn(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "echo", Arguments: map[string]any{"msg": "hi"}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -183,7 +185,7 @@ func TestLoopYieldCallEndsTurn(t *testing.T) {
 
 // TestLoopYieldResultStartsNewTurn: the settled result re-enters the home input path.
 func TestLoopYieldResultStartsNewTurn(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ResponseChunk{Type: "response_chunk", Content: "woke up"},
 			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
@@ -235,7 +237,7 @@ func TestLoopYieldResultStartsNewTurn(t *testing.T) {
 
 // TestLoopTwoPendingWakeIndependently: two yield-class calls in one completion.
 func TestLoopTwoPendingWakeIndependently(t *testing.T) {
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "echo", Arguments: map[string]any{"msg": "a"}}},
 		core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c2", Name: "echo", Arguments: map[string]any{"msg": "b"}}},
 		core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -268,7 +270,7 @@ func TestLoopTwoPendingWakeIndependently(t *testing.T) {
 
 // TestLoopYieldMixedWithLoopback: a completion mixing loop-back and yield calls runs.
 func TestLoopYieldMixedWithLoopback(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "fast", Name: "fast", Arguments: map[string]any{"msg": "now"}}},
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "slow", Name: "slow", Arguments: map[string]any{"msg": "later"}}},
@@ -310,7 +312,7 @@ func TestLoopYieldMixedWithLoopback(t *testing.T) {
 // session - every degradation (each nil) keeps the tool loop-back, so
 // one-shot hosts and the CLI stay exactly what they were.
 func TestLoopYieldWithoutHarnessRunsLoopBack(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "echo", Arguments: map[string]any{"msg": "hi"}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -356,7 +358,7 @@ func TestLoopYieldWithoutHarnessRunsLoopBack(t *testing.T) {
 // ends the turn yielded (never the loop-back degrade) and the settled result wakes
 // re-entry through whatever home input path the host owns.
 func TestLoopYieldDispatchesForEphemeralHome(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "echo", Arguments: map[string]any{"msg": "hi"}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -447,7 +449,7 @@ func slowEcho(d time.Duration, runs *int32) core.Tool {
 // settle-then-inject.
 func TestLoopEscalationConvertsRunningCall(t *testing.T) {
 	shrinkBudget(t, 20*time.Millisecond)
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "slow", Arguments: map[string]any{"msg": "hi"}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -496,7 +498,7 @@ func TestLoopEscalationConvertsRunningCall(t *testing.T) {
 // exactly today's fast path.
 func TestLoopFastToolRunsInlineZeroOverhead(t *testing.T) {
 	shrinkBudget(t, 20*time.Millisecond)
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "fast", Name: "fast", Arguments: map[string]any{"msg": "now"}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -540,7 +542,7 @@ func TestLoopFastToolRunsInlineZeroOverhead(t *testing.T) {
 // wording sent a live agent to spawn a duplicate).
 func TestLoopEscalatedPendingMarkerWording(t *testing.T) {
 	shrinkBudget(t, 20*time.Millisecond)
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "fast", Name: "fast", Arguments: map[string]any{"msg": "now"}}},
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "slow", Name: "slow", Arguments: map[string]any{"msg": "later"}}},
@@ -597,7 +599,7 @@ func TestLoopEscalatedPendingMarkerWording(t *testing.T) {
 // TestLoopStopCancelsStillInlineCall: a run stop inside the inline window still kills.
 func TestLoopStopCancelsStillInlineCall(t *testing.T) {
 	shrinkBudget(t, 100*time.Millisecond)
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "slow", Arguments: map[string]any{"msg": "hi"}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -674,7 +676,7 @@ func (f failingRegisterLedger) Register(_ agent.PendingCall) error {
 // fails stays inline - blocking beats a result with nowhere to go.
 func TestLoopEscalationRegisterFailureStaysInline(t *testing.T) {
 	shrinkBudget(t, 20*time.Millisecond)
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "slow", Arguments: map[string]any{"msg": "hi"}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},

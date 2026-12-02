@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/core"
 )
 
@@ -20,7 +22,7 @@ func stampCtx(sessionID string, day time.Time) context.Context {
 // runStampedTurn runs one turn and returns the wire the provider saw.
 func runStampedTurn(t *testing.T, ctx context.Context, fold, input []core.Message, sink *memSink) []core.Message {
 	t.Helper()
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "ok"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)

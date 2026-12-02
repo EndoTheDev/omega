@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/core"
 )
 
@@ -144,7 +146,7 @@ func TestAttachmentContextNoAttachments(t *testing.T) {
 // sees the rendered entry, and the messages the caller handed in do not grow it.
 func TestLoopSurfacesAttachmentsToProvider(t *testing.T) {
 	att := attachmentFixture(t, "report.csv", []byte("a,b\n1,2\n"))
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "columns a and b"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)
@@ -183,7 +185,7 @@ func TestLoopSurfacesAttachmentsToProvider(t *testing.T) {
 // once to the loop's own history would double it on turn two.
 func TestLoopAttachmentsRenderOnceAcrossTurns(t *testing.T) {
 	att := attachmentFixture(t, "notes.md", []byte("# hi\n"))
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "echo", Arguments: map[string]any{"msg": "hi"}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},

@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/core"
 )
@@ -20,7 +22,7 @@ func TestDottedToolsEndToEndThroughTheLoop(t *testing.T) {
 	}
 	p := &FileProvider{}
 
-	prov := agent.NewFakeProviderScripts("test",
+	prov := testutil.NewScripts[agent.Provider]("test",
 		// Turn 1: the model exercises every dotted tool back to back. Each call targets its
 		// own file: the loop executes tool calls concurrently, so no call may depend on
 		// another call's landing first.

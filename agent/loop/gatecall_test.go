@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/core"
 )
 
@@ -54,7 +56,7 @@ func (g *provenanceGate) snapshot() []core.Message {
 
 // toolCallProvider scripts one tool call then a final answer.
 func toolCallProvider() agent.Provider {
-	return agent.NewFakeProviderScripts("test",
+	return testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "echo", Arguments: map[string]any{"msg": "hi"}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},

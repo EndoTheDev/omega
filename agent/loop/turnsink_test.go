@@ -7,6 +7,7 @@ import (
 
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
 )
 
 // recordingSink captures the loop's turn-copy writes in order.
@@ -41,7 +42,7 @@ func TestLoopPersistsTurnCopiesOnce(t *testing.T) {
 		core.ResponseChunk{Type: "response_chunk", Content: "two"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	}
-	prov := agent.NewFakeProviderScripts("test", script1, script2).WithDelay(5 * time.Millisecond)
+	prov := testutil.NewScripts[agent.Provider]("test", script1, script2).WithDelay(5 * time.Millisecond)
 
 	events := make(chan core.Event, 64)
 	opts := agent.LoopOptions{

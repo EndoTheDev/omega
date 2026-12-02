@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/core"
 )
 
@@ -28,8 +30,8 @@ func longWire(n, size int) []core.Message {
 	return out
 }
 
-func summarizer(summary string) *agent.FakeProvider {
-	return agent.NewFakeProvider("test",
+func summarizer(summary string) *testutil.Fake[agent.Provider] {
+	return testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: summary},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)
@@ -37,7 +39,7 @@ func summarizer(summary string) *agent.FakeProvider {
 
 
 // summarizerPrompt returns the single user prompt the compactor handed its provider.
-func summarizerPrompt(t *testing.T, provider *agent.FakeProvider) string {
+func summarizerPrompt(t *testing.T, provider *testutil.Fake[agent.Provider]) string {
 	t.Helper()
 	if len(provider.LastMessages) != 1 {
 		t.Fatalf("expected 1 message to the summarizer, got %d", len(provider.LastMessages))
@@ -375,7 +377,7 @@ func TestPluginInterface(t *testing.T) {
 func TestCompactCommand(t *testing.T) {
 	p := NewPlugin()
 	ctx := &core.Context{}
-	ctx.ApplyOffer("provider", "test", agent.NewFakeProvider("test"))
+	ctx.ApplyOffer("provider", "test", testutil.New[agent.Provider]("test"))
 	if _, err := agent.MountAllAPI([]agent.Plugin{stubProvides{plugin: p, seam: "provider"}, p}, ctx, nil, nil); err != nil {
 		t.Fatalf("api mount: %v", err)
 	}

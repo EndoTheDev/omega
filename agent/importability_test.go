@@ -15,7 +15,9 @@ import (
 // allowedPath reports whether an import path is legal inside the mechanism tier. Then
 // the tier's omega allowance {core, llm, agent}, then the vetted third-party list - a
 // new third-party dep lands only by adding it here (in review, on its own), never by
-// the side door.
+// the side door. agent/testutil is the tier's own test-only package: it imports core
+// alone, so the edge adds no tier, and every suite that drives the mechanism needs the
+// same scripted provider.
 func allowedPath(path string) bool {
 	first := path
 	if i := strings.IndexByte(path, '/'); i >= 0 {
@@ -28,6 +30,7 @@ func allowedPath(path string) bool {
 	case "github.com/EndoTheDev/omega/core",
 		"github.com/EndoTheDev/omega/llm",
 		"github.com/EndoTheDev/omega/agent",
+		"github.com/EndoTheDev/omega/agent/testutil",
 		"gopkg.in/yaml.v3":
 		return true
 	}

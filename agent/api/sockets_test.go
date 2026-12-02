@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
+
 	"github.com/EndoTheDev/omega/agent/loop"
+	"github.com/EndoTheDev/omega/agent/testutil"
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/store"
 )
@@ -334,7 +336,7 @@ func TestReleaseEdgePublishesAfterTheSlotFrees(t *testing.T) {
 	pause := &pauseOnPersist{StoreProvider: st, entered: make(chan struct{}), release: make(chan struct{})}
 
 	// Empty script: the run streams no provider events, so what it publishes never.
-	prov := agent.NewFakeProviderScripts("fake", nil)
+	prov := testutil.NewScripts[agent.Provider]("fake", nil)
 	a := agent.NewAgent(prov, nil, 0)
 	a.SetLoopProvider(loop.Loop{})
 	s := NewServer(a, nil, pause, nil, nil, nil)

@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/core"
 )
@@ -27,7 +29,7 @@ func TestSearchToolsRunInScriptedSession(t *testing.T) {
 		t.Fatalf("ToolProviders = %d, want 1", len(mctx.ToolProviders))
 	}
 
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{
 				ID: "c1", Name: "files.grep",

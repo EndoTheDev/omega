@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/core"
 )
@@ -33,7 +35,7 @@ func TestDottedRequestEndToEndThroughTheLoop(t *testing.T) {
 		answerErr <- nil
 	}()
 
-	prov := agent.NewFakeProviderScripts("test",
+	prov := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{
 				ID: "c1", Name: "verdict.request", Arguments: map[string]any{
