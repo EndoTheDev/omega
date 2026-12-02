@@ -5,7 +5,7 @@
     so the button keeps focus; the Icon wrapper keeps the glyph aria-hidden.
   -->
   <Button
-    class="band-tool"
+    class="band-tool kit-tool"
     type="button"
     :disabled="disabled"
     :focusable-when-disabled="disabled || undefined"

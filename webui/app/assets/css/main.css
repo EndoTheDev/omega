@@ -106,12 +106,14 @@ body {
   font-size: 15px;
 }
 
-/* ---- the kit: the band seat's action-button paint. The shell primitives render
-   .band-tool (BandButton, SegmentControl); TabBand keeps its scoped copy for pre-kit
-   capsule markup until those cards migrate, and tokens.test.ts pins the two copies
-   equal so the look cannot drift. --band-tool-tone is the primitive's one paint slot
-   (danger rides --err through the token bridge); no tone means the quiet dim text. ---- */
-.band-tool {
+/* ---- the kit: the band seat's action-button paint, kit-owned. Only the shell
+   primitives (BandButton, SegmentControl) carry .kit-tool; pre-kit capsule markup
+   keeps its own look, so a bare .band-tool element outside a TabBand still paints
+   nothing. TabBand keeps its scoped copy for that markup until those cards migrate,
+   and tokens.test.ts pins the two copies equal so the look cannot drift.
+   --band-tool-tone is the primitive's one paint slot (danger rides --err through the
+   token bridge); no tone means the quiet dim text. ---- */
+.kit-tool {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -125,12 +127,12 @@ body {
   font-family: var(--mono);
   font-size: 12px;
 }
-.band-tool:hover:not(:disabled):not([aria-disabled="true"]) {
+.kit-tool:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--z2);
   color: var(--band-tool-tone, var(--text));
 }
-.band-tool:disabled,
-.band-tool[aria-disabled="true"] {
+.kit-tool:disabled,
+.kit-tool[aria-disabled="true"] {
   opacity: 0.4;
   cursor: default;
 }

@@ -6,7 +6,8 @@
 //   - every light-ladder override is registered;
 //   - every themeTokenKeys entry is flagged overridable (and nothing else is);
 //   - no kit component carries a literal color or an unregistered var(--x);
-//   - the band seat's two copies of the .band-tool paint cannot drift;
+//   - the kit's .kit-tool paint and TabBand's scoped copy cannot drift, and no
+//     bare .band-tool rule exists (it would repaint pre-kit capsule markup);
 //   - the new primitives are built on the adopted @ui-sdk foundation.
 // The node suite has no DOM, so the component pins are source contracts (the
 // same convention as tabband.test.ts / togglepill.test.ts).
@@ -118,7 +119,7 @@ test("every light-ladder override is registered, and only real overrides are", (
 // ------------------------------------------------------- the theme allowlist
 
 // api/themes.go themeTokenKeys is the user theme's allowlist. The map is the
-// authority; its refusal message at :147 is a hand-written copy that has drifted
+// authority; the refusal message is a hand-written copy that has drifted
 // (it omits warn) - this test reads the MAP, never the message.
 const themesGo = read(repo, "api", "themes.go");
 const allowlistBlock = blockBody(themesGo, /var themeTokenKeys\s*=\s*map\[string\]bool\s*\{/);
@@ -235,8 +236,8 @@ test("the script side of a kit component never spells a bare var(--x) string", (
 
 // ------------------------------------------------------- the band seat's paint
 
-test("the band seat's two .band-tool copies carry the same look", () => {
-  const globalBase = declarations(blockBody(mainCss, /(^|\n)\.band-tool\s*\{/));
+test("the kit's .kit-tool paint and TabBand's scoped copy carry the same look", () => {
+  const globalBase = declarations(blockBody(mainCss, /(^|\n)\.kit-tool\s*\{/));
   const tabBand = stripComments(read(kitDir, "TabBand.vue"));
   const bandBase = declarations(
     blockBody(tabBand, /\.tab-band-actions :deep\(\.band-tool\)[^{]*\{/),
@@ -247,12 +248,23 @@ test("the band seat's two .band-tool copies carry the same look", () => {
     assert.equal(
       globalBase.get(prop),
       value,
-      `main.css .band-tool keeps TabBand's ${prop} (the pre-kit copy cannot drift)`,
+      `main.css .kit-tool keeps TabBand's ${prop} (the pre-kit copy cannot drift)`,
     );
   }
   // the one deliberate extension: the primitive's tone slot.
   assert.equal(globalBase.get("color"), "var(--band-tool-tone, var(--text-dim))");
   assert.equal(bandBase.get("color"), "var(--text-dim)");
+});
+
+test("the paint is kit-owned: no bare .band-tool rule repaints pre-kit markup", () => {
+  // Pre-kit capsule buttons carry .band-tool outside any TabBand (BrowserTab's URL
+  // row, CronJobs' and SkillsList's row edit). A global .band-tool rule would repaint
+  // them; the kit's look rides .kit-tool, which only the primitives carry.
+  assert.doesNotMatch(
+    mainCss,
+    /(^|\n)\s*\.band-tool(?=[\s,{:])/,
+    "a bare .band-tool selector would repaint capsule controls that paint nothing today",
+  );
 });
 
 // ------------------------------------------------------ the adopted foundation
@@ -276,7 +288,7 @@ const segmentControl = stripComments(read(kitDir, "SegmentControl.vue"));
 
 test("BandButton is the foundation's native button with the kit's name law", () => {
   assert.match(bandButton, /import \{ Button \} from "@ui-sdk\/vue\/button"/);
-  assert.match(bandButton, /<Button[\s\S]*?class="band-tool"/, "it wears the band seat's class");
+  assert.match(bandButton, /<Button[\s\S]*?class="band-tool kit-tool"/, "it wears the band seat's class and the kit's paint");
   assert.match(bandButton, /:aria-label="label"/, "the host carries the accessible name");
   assert.match(bandButton, /:title="title \?\? label"/, "the tooltip never drifts from the name");
   assert.match(bandButton, /:aria-pressed="pressed"/, "a pressed button reports its state");
@@ -303,7 +315,7 @@ test("SegmentControl is the foundation's toggle group, single-select by default"
     /emit\("update:modelValue", props\.multiple \? value : \(value\[0\] \?\? ""\)\)/,
     "the array wire is adapted to the consumer's single value",
   );
-  assert.match(segmentControl, /class="band-tool segment"/, "the segments wear the band paint");
+  assert.match(segmentControl, /class="band-tool kit-tool segment"/, "the segments wear the band paint");
   assert.match(
     segmentControl,
     /:deep\(\.band-tool\[aria-pressed="true"\]\)/,

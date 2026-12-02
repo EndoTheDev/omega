@@ -16,7 +16,7 @@
     <Toggle
       v-for="option in options"
       :key="option.value"
-      class="band-tool segment"
+      class="band-tool kit-tool segment"
       :value="option.value"
       :disabled="option.disabled || undefined"
       :aria-label="accessibleName(option)"

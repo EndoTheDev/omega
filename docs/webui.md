@@ -725,11 +725,14 @@ SPA bundles only the parts the kit uses.
   These five keep their current behavior and public props until their
   adopt-on-touch rewrite; the new pair is built on the foundation now.
 
-The band seat's paint is the `.band-tool` class in `main.css`, shared by
-the primitives and the pre-kit capsule markup. `TabBand`'s scoped copy
-stays until the last plain-button consumer migrates, and the token test
-pins the two copies equal so the look cannot drift. The token bridge
-binds every primitive to the one token set (see Design tokens).
+The band seat's paint is the `.kit-tool` class in `main.css`, carried only
+by the kit's primitives, so pre-kit capsule markup keeps its current look
+(a bare `.band-tool` element outside a `TabBand` still paints nothing).
+`TabBand`'s scoped `.band-tool` copy stays until the last plain-button
+consumer migrates, and the token test pins the two copies equal so the
+look cannot drift - and pins that no global `.band-tool` rule exists.
+The token bridge binds every primitive to the one token set (see Design
+tokens).
 
 - `app.vue` - orchestrator: open/create routing (open in the main pane,
   focus-existing), URL sync (`/chat/<id>` vs `/`, plus the settings claim
