@@ -57,13 +57,10 @@
             :aria-label="`connection ${i + 1} address`"
             @input="setRow(i, 'url', ($event.target as HTMLInputElement).value)" />
         </label>
-        <button
+        <BandButton
           class="instance-remove"
-          type="button"
-          :aria-label="`remove connection ${row.name || i + 1}`"
-          @click="removeRow(i)">
-          remove
-        </button>
+          :label="`remove connection ${row.name || i + 1}`"
+          @click="removeRow(i)">remove</BandButton>
       </div>
       <span
         v-if="row.unverified"
@@ -108,26 +105,24 @@
           aria-label="new connection address"
           @input="refusal = null" />
       </label>
-      <button
+      <BandButton
         class="instance-add-btn"
-        type="button"
+        label="add connection"
         :disabled="checking"
         @click="addRow">
         {{ checking ? "checking..." : "add connection" }}
-      </button>
+      </BandButton>
     </div>
     <p
       v-if="refusal"
       class="instance-error instance-probe-error"
       role="alert">
       <span class="instance-probe-reason">{{ refusal.reason }}</span>
-      <button
+      <BandButton
         v-if="canAddAnyway"
         class="instance-anyway"
-        type="button"
-        @click="addAnyway">
-        add anyway
-      </button>
+        label="add anyway"
+        @click="addAnyway">add anyway</BandButton>
     </p>
     <p
       v-if="error"
@@ -161,6 +156,7 @@
     stateView,
     type InstanceState,
   } from "~/composables/instancesStatus";
+  import BandButton from "../ui/BandButton.vue";
 
   const props = defineProps<{
     knob: SettingKnob;
@@ -345,7 +341,10 @@
     color: inherit;
     border-radius: 6px;
     padding: 0.15rem 0.45rem;
+    /* the kit seat would set the mono band face; this row speaks the pane's sans */
+    font-family: inherit;
     font-size: 0.9em;
+    line-height: 1.2;
     cursor: pointer;
     white-space: nowrap;
   }
@@ -369,7 +368,8 @@
     cursor: help;
   }
 
-  .instance-add-btn[disabled] {
+  .instance-add-btn[disabled],
+  .instance-add-btn[aria-disabled="true"] {
     opacity: 0.6;
     cursor: default;
   }
@@ -381,7 +381,11 @@
     color: inherit;
     border-radius: 6px;
     padding: 0.25rem 0.55rem;
+    /* the kit seat sets the mono band face; this row keeps the pane's sans and its
+       compact line box */
+    font-family: inherit;
     font-size: 0.8em;
+    line-height: 1.2;
     cursor: pointer;
     white-space: nowrap;
   }

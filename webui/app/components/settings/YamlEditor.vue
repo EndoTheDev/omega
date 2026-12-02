@@ -17,12 +17,16 @@
       @keydown.meta.enter.prevent="save" />
     <p v-if="error" class="yaml-editor-error" role="alert" :title="error">{{ error }}</p>
     <div v-if="writer" class="yaml-editor-actions">
-      <button class="yaml-editor-save" type="button" :disabled="busy || !dirty" @click="save">
-        {{ busy ? "saving…" : "save" }}
-      </button>
-      <button class="yaml-editor-revert" type="button" :disabled="busy || !dirty" @click="revert">
-        revert
-      </button>
+      <BandButton
+        class="yaml-editor-save"
+        label="save"
+        :disabled="busy || !dirty"
+        @click="save">{{ busy ? "saving…" : "save" }}</BandButton>
+      <BandButton
+        class="yaml-editor-revert"
+        label="revert"
+        :disabled="busy || !dirty"
+        @click="revert">revert</BandButton>
       <span class="yaml-editor-hint">{{ hint }}</span>
     </div>
   </div>
@@ -31,6 +35,7 @@
 <script setup lang="ts">
   import { computed, ref, watch } from "vue";
   import { saveYamlText, type YamlWriter } from "../../composables/yaml";
+  import BandButton from "../ui/BandButton.vue";
 
   const props = withDefaults(
     defineProps<{
@@ -185,10 +190,11 @@
     font-size: 11px;
     cursor: pointer;
   }
-  .yaml-editor-actions > button:hover:not(:disabled) {
+  .yaml-editor-actions > button:hover:not(:disabled):not([aria-disabled="true"]) {
     border-color: var(--accent);
   }
-  .yaml-editor-actions > button:disabled {
+  .yaml-editor-actions > button:disabled,
+  .yaml-editor-actions > button[aria-disabled="true"] {
     color: var(--text-dim);
     cursor: default;
   }

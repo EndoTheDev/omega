@@ -768,7 +768,7 @@ test("the two-screen drill-down is GONE: narrow is a drawer over the same docume
   for (const dead of ["drilled", "settings-back", 'v-if="!narrow || drilled"']) {
     assert.ok(!tab.includes(dead), `the narrow two-screen state is gone (${dead})`);
   }
-  assert.match(tab, /<button[\s\S]{0,220}class="settings-jump"/, "narrow carries the drawer toggle");
+  assert.match(tab, /<BandButton[\s\S]{0,220}class="settings-jump"/, "narrow carries the drawer toggle (the kit's action seat)");
   assert.match(tab, /:class="\{ drawer: narrow \}"/, "the nav becomes the drawer");
   assert.match(tab, /v-if="!narrow \|\| drawerOpen"/, "wide keeps the nav always on screen");
   assert.match(
@@ -818,7 +818,7 @@ test("the modified-only switch is a pane-wide control beside the search", () => 
   assert.ok(bar.includes("<SearchInput"), "the filter bar carries the search");
   assert.match(
     bar,
-    /class="settings-modified"[\s\S]{0,200}:aria-pressed="modifiedOnly"/,
+    /class="settings-modified"[\s\S]{0,200}:pressed="modifiedOnly"/,
     "the modified-only switch lives in the filter bar, still a pressed-state control",
   );
   assert.ok(
@@ -1428,8 +1428,8 @@ test("the settings drawer honours Escape, holds focus, and returns it to the tog
   );
   assert.match(
     tab,
-    /function closeDrawer\(\) \{\s*if \(!drawerOpen\.value\) return;[\s\S]{0,320}nextTick\(\(\) => jumpEl\.value\?\.focus\(\)\);/,
-    "closing hands focus back to the toggle that opened it",
+    /function closeDrawer\(\) \{\s*if \(!drawerOpen\.value\) return;[\s\S]{0,320}nextTick\(\(\) => \(jumpEl\.value\?\.\$el as HTMLElement \| undefined\)\?\.focus\(\)\);/,
+    "closing hands focus back to the toggle that opened it (the kit seat's host element)",
   );
   // EVERY close lands in closeDrawer: a jump link, a deselect, the scrim.
   // Exactly one assignment means no path can bypass the focus return.
@@ -1543,4 +1543,56 @@ test("the desktop group classifies as backend", () => {
     "the single-knob section renders one flat block",
   );
   assert.equal(documentFor(nav)[0].blocks[0].heading, false, "no subgroup line");
+});
+
+// the CAPSULE'S ACTION SEATS are the kit's ---------------------------------------
+//
+// The settings surface renders every action through the kit's BandButton (the
+// foundation Button with the band seat's paint). The structures the kit does not
+// model stay native, and they are named below so a later pass cannot hand-roll a
+// second action button or trade the document tablist for the dock's chip row.
+
+test("every settings action seat is the kit's BandButton", () => {
+  const files = [
+    "app/components/settings/SettingsTab.vue",
+    "app/components/settings/ProvidersField.vue",
+    "app/components/settings/InstancesField.vue",
+    "app/components/settings/ModulesSection.vue",
+    "app/components/settings/UpdatesSection.vue",
+    "app/components/settings/YamlEditor.vue",
+  ];
+  for (const file of files)
+    assert.match(
+      read(file),
+      /import BandButton from "\.\.\/ui\/BandButton\.vue"/,
+      `${file} imports the kit's action seat`,
+    );
+  const pane = read("app/components/settings/SettingsTab.vue");
+  for (const seat of [
+    "settings-modified",
+    "settings-jump",
+    "settings-config-btn",
+    "settings-nav-chev",
+    "setting-reset",
+    "settings-save",
+    "settings-revert",
+    "settings-yaml-close",
+  ]) {
+    const at = pane.indexOf(`class="${seat}"`);
+    assert.ok(at > 0, `${seat} renders in the pane`);
+    assert.ok(
+      pane.lastIndexOf("<BandButton", at) > pane.lastIndexOf("</BandButton>", at),
+      `${seat} rides the kit's action seat`,
+    );
+  }
+});
+
+test("the structures the kit does not model stay native and named", () => {
+  const pane = read("app/components/settings/SettingsTab.vue");
+  // the scope strip is a document tablist over the whole pane, not the dock's chip row
+  assert.match(pane, /class="settings-scopes"[\s\S]{0,120}role="tablist"/);
+  // the jump-link rows carry their count in their own accessible name
+  assert.match(pane, /class="settings-nav-cat"/);
+  // the anchored config menu names the document it writes above its verbs
+  assert.match(pane, /class="settings-config-target"/);
 });

@@ -29,39 +29,34 @@
     </div>
 
     <div class="updates-actions">
-      <button class="updates-btn" type="button" :disabled="busy" @click="check">
-        check now
-      </button>
-      <button
+      <BandButton class="updates-btn" label="check now" title="check for an update now" :disabled="busy" @click="check">check now</BandButton>
+      <BandButton
         v-if="status?.state === 'available'"
         class="updates-btn primary"
-        type="button"
+        :label="`stage ${status?.available || 'the release'}`"
         :disabled="busy"
         @click="stage">
         stage {{ status?.available || "the release" }}
-      </button>
-      <button
+      </BandButton>
+      <BandButton
         v-if="canFinalize"
         class="updates-btn primary"
-        type="button"
+        label="restart to update"
         :disabled="busy"
-        @click="restart">
-        restart to update
-      </button>
-      <button v-if="canFinalize" class="updates-btn" type="button" :disabled="busy" @click="discard">
-        discard
-      </button>
+        @click="restart">restart to update</BandButton>
+      <BandButton
+        v-if="canFinalize"
+        class="updates-btn"
+        label="discard"
+        :disabled="busy"
+        @click="discard">discard</BandButton>
     </div>
 
     <div v-if="prompt" class="updates-confirm" role="alertdialog" aria-label="restart confirmation">
       <p>{{ prompt }}</p>
       <div class="updates-actions">
-        <button class="updates-btn primary" type="button" :disabled="busy" @click="confirmRestart">
-          restart anyway
-        </button>
-        <button class="updates-btn" type="button" :disabled="busy" @click="prompt = false">
-          cancel
-        </button>
+        <BandButton class="updates-btn primary" label="restart anyway" :disabled="busy" @click="confirmRestart">restart anyway</BandButton>
+        <BandButton class="updates-btn" label="cancel" :disabled="busy" @click="prompt = false">cancel</BandButton>
       </div>
     </div>
 
@@ -85,6 +80,7 @@
     updateRestartPrompt,
     type UpdateStatus,
   } from "../../composables/updates";
+  import BandButton from "../ui/BandButton.vue";
 
   const status = ref<UpdateStatus | null>(null);
   const error = ref("");
@@ -212,10 +208,11 @@
     font-size: 11px;
     cursor: pointer;
   }
-  .updates-btn:hover:not(:disabled) {
+  .updates-btn:hover:not(:disabled):not([aria-disabled="true"]) {
     background: var(--z1-raised);
   }
-  .updates-btn:disabled {
+  .updates-btn:disabled,
+  .updates-btn[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;
   }
