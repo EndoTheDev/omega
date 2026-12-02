@@ -212,10 +212,15 @@ test("lane rails: the rail renders the dot, the name and the count", () => {
   // the dot row sits at the EXPANDED header row's height - that is the
   // alignment contract across folded and unfolded lanes
   assert.match(boardVue, /\.lane-dot-row \{[\s\S]*?height: var\(--lane-head-h/, "the rail's dot row is a header row tall");
+  assert.match(
+    boardVue,
+    /\.lane-rail \{[\s\S]*?justify-content: flex-start;/,
+    "the rail packs from the top - the kit's seat would centre the dot row",
+  );
   assert.match(boardVue, /\.col-head \{[\s\S]*?height: var\(--lane-head-h/, "the header row is that same height");
   assert.match(boardVue, /--lane-head-h: 24px;/, "one constant drives both");
   assert.match(boardVue, /class="lane-rail"[\s\S]{0,400}@click="toggleLane\(BOARD_STATUSES\[i\], col\.length\)"/, "the rail is the unfold control");
-  assert.match(boardVue, /:aria-label="`unfold \$\{BOARD_STATUSES\[i\]\} lane`"/, "and names what it does");
+  assert.match(boardVue, /:label="`unfold \$\{BOARD_STATUSES\[i\]\} lane`"/, "and names what it does");
   // .AND a drop target: the rail lives inside the same.board-col the drag machinery.
   assert.match(boardVue, /closest\("\.board-col"\)/, "drops resolve the lane element");
   const railAt = boardVue.indexOf('class="lane-rail"');
@@ -958,4 +963,66 @@ test("the canvas store announces every applied delta; a snapshot is not an annou
     if (priorCustomEvent === undefined) delete g.CustomEvent;
     else g.CustomEvent = priorCustomEvent;
   }
+});
+
+// -- the kit: every action seat is the foundation's button ------------------
+// The board is the kit's worked example of a module consumer: a surface never
+// hand-rolls a button (its own type, its own disabled state, its own name), and the
+// one seat shape it cannot borrow is a FORM SUBMIT - the kit's seat is type=button.
+
+test("the board and its drawer render their action seats on the kit", () => {
+  const boardVue = readFileSync(join(uiRoot, "..", "harness", "kanban", "ui", "Board.vue"), "utf8");
+  const drawerVue = readFileSync(join(uiRoot, "..", "harness", "kanban", "ui", "board", "DetailDrawer.vue"), "utf8");
+
+  // imported, never an auto-import global (the kit is composed per entry)
+  assert.match(boardVue, /import TabBand from "~\/components\/ui\/TabBand\.vue"/, "the band is the kit's");
+  assert.match(boardVue, /import BandSelect from "~\/components\/ui\/BandSelect\.vue"/, "the select is the kit's");
+  for (const [name, src] of [["Board.vue", boardVue], ["DetailDrawer.vue", drawerVue]]) {
+    assert.match(src, /import BandButton from "~\/components\/ui\/BandButton\.vue"/, `${name}: the action seat is the kit's`);
+  }
+
+  // every seat but the form submits is the kit's
+  assert.equal((boardVue.match(/<BandButton/g) ?? []).length, 11, "band + lane + card seats all ride the kit");
+  assert.equal((drawerVue.match(/<BandButton/g) ?? []).length, 11, "the drawer's seats ride the kit");
+  for (const [name, src] of [["Board.vue", boardVue], ["DetailDrawer.vue", drawerVue]]) {
+    const natives = src.match(/<button/g) ?? [];
+    assert.equal(natives.length, 2, `${name}: only its two form submits stay native buttons`);
+    assert.equal(
+      (src.match(/<button[\s\S]{0,140}?type="submit"/g) ?? []).length,
+      2,
+      `${name}: and both carry type=submit (the kit's seat is type=button)`,
+    );
+  }
+
+  // the accessible names survive the swap: the label IS the name, the visible text the slot
+  const names = [
+    "save the new name",
+    "keep the old name",
+    "filtering every board - click to filter this board only",
+    "filtering this board - click to filter every board",
+    "open the linked conversation",
+    "close",
+    "edit title",
+    "delete this card",
+    "keep",
+    "reply",
+  ];
+  for (const name of names) {
+    assert.ok(`${boardVue}\n${drawerVue}`.includes(name), `the accessible name "${name}" survives the seat swap`);
+  }
+  assert.match(boardVue, /:label="`fold \$\{BOARD_STATUSES\[i\]\} lane`"/, "the lane header is named through the primitive");
+  assert.match(boardVue, /:label="`new card in \$\{BOARD_STATUSES\[i\]\}`"/, "and so is every lane's create seat");
+  assert.match(boardVue, /:label="`move to \$\{step\(BOARD_STATUSES\[i\], -1\)\}`"/, "the card's move seats keep their names");
+
+  // the kit owns the states: a pressed toggle is aria-pressed, a disabled seat aria-disabled
+  assert.match(boardVue, /:pressed="scope === 'all'"/, "the scope chip reports its pressed state through the kit");
+  assert.match(boardVue, /\.col-fold-btn\[aria-disabled="true"\]/, "the narrowed fold seat dims through the kit's disabled law");
+  assert.match(drawerVue, /\.comment-send\[aria-disabled="true"\]/, "the empty reply seat dims through the same law");
+
+  // the reply seat left the form's submit path: its click carries the body the form used to send
+  assert.match(
+    drawerVue,
+    /@click="\$emit\('comment', commentDraft\), \(commentDraft = ''\)"/,
+    "the reply seat sends the draft itself, not the form's submit",
+  );
 });

@@ -4,13 +4,11 @@
     role="dialog"
     aria-modal="false">
     <header class="drawer-head">
-      <button
+      <BandButton
         v-if="prevStatus"
         class="icon-btn"
-        :title="`move to ${prevStatus}`"
-        @click="$emit('move', prevStatus)">
-        ◀
-      </button>
+        :label="`move to ${prevStatus}`"
+        @click="$emit('move', prevStatus)">◀</BandButton>
       <!-- the status selector is the shared BandSelect listbox. -->
       <BandSelect
         class="drawer-status"
@@ -19,31 +17,25 @@
         label="task status"
         drop="down"
         @update:model-value="$emit('move', $event)" />
-      <button
+      <BandButton
         v-if="nextStatus"
         class="icon-btn"
-        :title="`move to ${nextStatus}`"
-        @click="$emit('move', nextStatus)">
-        ▶
-      </button>
-      <button
+        :label="`move to ${nextStatus}`"
+        @click="$emit('move', nextStatus)">▶</BandButton>
+      <BandButton
         class="icon-btn drawer-close"
-        title="close"
-        @click="$emit('close')">
-        ✕
-      </button>
+        label="close"
+        @click="$emit('close')">✕</BandButton>
     </header>
 
     <div
       v-if="!editingTitle"
       class="drawer-title-row">
       <h3 class="drawer-title">{{ task.title }}</h3>
-      <button
+      <BandButton
         class="icon-btn drawer-edit"
-        title="edit title"
-        @click="beginTitleEdit">
-        ✎
-      </button>
+        label="edit title"
+        @click="beginTitleEdit">✎</BandButton>
     </div>
     <form
       v-else
@@ -59,10 +51,10 @@
         type="submit"
         class="drawer-save"
         :disabled="!titleDraft.trim()">save</button>
-      <button
-        type="button"
+      <BandButton
         class="drawer-cancel"
-        @click="cancelTitleEdit">cancel</button>
+        label="cancel"
+        @click="cancelTitleEdit">cancel</BandButton>
     </form>
 
     <div class="drawer-meta">
@@ -77,13 +69,13 @@
         v-if="task.assignee"
         class="drawer-assignee">@{{ task.assignee }}</span>
       <span class="drawer-age">{{ age(task.created_at) }}</span>
-      <button
+      <BandButton
         v-if="task.session_id"
         class="drawer-session"
-        title="open the linked conversation"
+        label="open the linked conversation"
         @click="$emit('open-session', task.session_id)">
         ↗ transcript
-      </button>
+      </BandButton>
     </div>
 
     <form
@@ -100,10 +92,10 @@
         <button
           type="submit"
           class="drawer-save">save</button>
-        <button
-          type="button"
+        <BandButton
           class="drawer-cancel"
-          @click="cancelBodyEdit">cancel</button>
+          label="cancel"
+          @click="cancelBodyEdit">cancel</BandButton>
       </div>
     </form>
     <pre
@@ -162,24 +154,26 @@
           class="comment-input"
           placeholder="add comment"
           aria-label="add comment" />
-        <button
+        <BandButton
           class="comment-send"
-          :disabled="!commentDraft.trim()">
+          label="reply"
+          :disabled="!commentDraft.trim()"
+          @click="$emit('comment', commentDraft), (commentDraft = '')">
           reply
-        </button>
+        </BandButton>
       </form>
     </div>
 
     <!-- the card DELETE rides the drawer, never the board canvas: a destructive act must not
          sit one stray click away on the grid. There is deliberately NO undo. -->
     <div class="drawer-danger">
-      <button
+      <BandButton
         v-if="!confirmingDelete"
         class="drawer-delete"
-        title="delete this card"
+        label="delete this card"
         @click="armDelete">
         delete card
-      </button>
+      </BandButton>
       <div
         v-else
         class="drawer-confirm"
@@ -187,16 +181,18 @@
         aria-label="confirm card delete">
         <p class="drawer-confirm-text">{{ deleteConfirmLabel }}</p>
         <div class="drawer-confirm-actions">
-          <button
+          <BandButton
             class="drawer-delete armed"
+            label="delete"
             @click="confirmDelete">
             delete
-          </button>
-          <button
+          </BandButton>
+          <BandButton
             class="drawer-cancel"
+            label="keep"
             @click="disarmDelete">
             keep
-          </button>
+          </BandButton>
         </div>
       </div>
     </div>
@@ -205,6 +201,8 @@
 
 <script setup lang="ts">
   import { computed, nextTick, ref, watch } from "vue";
+  import BandButton from "~/components/ui/BandButton.vue";
+  import BandSelect from "~/components/ui/BandSelect.vue";
   import {
     BOARD_STATUSES as STATUSES,
     age,
@@ -589,7 +587,7 @@
     border-radius: var(--r-chip);
     background: none;
   }
-  .comment-send:disabled {
+  .comment-send[aria-disabled="true"] {
     opacity: 0.4;
     cursor: default;
   }
