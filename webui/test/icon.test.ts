@@ -131,34 +131,39 @@ test("the chat blocks wear their vocabulary glyphs", () => {
 
 test("sidebar tab strips are ICON-ONLY chips with accessible names", () => {
   const pane = read("app/components/DockPane.vue");
+  const strip = read("app/components/ui/TabStrip.vue");
   assert.match(pane, /iconTabs\s*=/, "the icon-tabs rule exists");
   // canvas C2: the ZONE decides (a sidebar stack leaf takes the same strip), not.
   assert.match(pane, /inSidebarZone/, "the sidebar zone drives the strip");
   assert.match(pane, /const pinned = computed\(\(\) => props\.node\.edge !== undefined \|\| inSidebarZone\.value\)/,
     "both sidebars - and their stack leaves - iconified");
-  // the icon no longer rides the iconTabs gate.
-  assert.match(pane, /v-if="tabIcon\(t\)"/, "the chip is the icon");
-  assert.match(pane, /:aria-label="iconTabs \? tabTitle\(t\) : undefined"/,
+  // the chips are the kit's data read: the icon no longer rides the iconTabs gate.
+  assert.match(pane, /icon: tabIcon\(t\)/, "the chip gets the resolved glyph");
+  assert.match(strip, /v-if="tab\.icon"/, "the chip is the icon");
+  assert.match(pane, /iconOnly: iconTabs\.value/, "the pinned rule reaches the kit");
+  assert.match(strip, /:aria-label="tab\.iconOnly \? tab\.title : undefined"/,
     "aria-label carries the tab name");
-  assert.match(pane, /:title="tabTitle\(t\)"/, "the tooltip stays");
+  assert.match(strip, /:title="tab\.title"/, "the tooltip stays");
 });
 
 test("main/bottom tabs show the glyph leading the session name", () => {
-  const pane = read("app/components/DockPane.vue");
-  assert.match(pane, /v-if="!iconTabs"\s*class="dock-tab-title"/s,
+  const strip = read("app/components/ui/TabStrip.vue");
+  assert.match(strip, /v-if="!tab\.iconOnly"\s*class="dock-tab-title"/s,
     "sidebars keep icon-only, main/bottom keep the label");
-  const ic = pane.indexOf('class="dock-tab-ic"');
-  const tx = pane.indexOf('class="dock-tab-title"');
+  const ic = strip.indexOf('class="dock-tab-ic"');
+  const tx = strip.indexOf('class="dock-tab-title"');
   assert.ok(ic !== -1 && tx !== -1 && ic < tx,
     "the icon vnode leads the title span");
 });
 
 test("sidebar icon chips are 32px centered (t_a3b28c37, tuned t_b53dc6e0)", () => {
   const pane = read("app/components/DockPane.vue");
+  const strip = read("app/components/ui/TabStrip.vue");
   const css = read("app/assets/css/main.css");
-  // the chip shape rides the ICON-TABS gate only: main/bottom text tabs never take.
-  assert.match(pane, /'ic-only':\s*iconTabs/,
-    "the ic-only class is gated on the iconTabs computed");
+  // the chip shape rides the ICON-ONLY flag only: main/bottom text tabs never take.
+  assert.match(strip, /'ic-only':\s*tab\.iconOnly/,
+    "the ic-only class is gated on the kit's icon-only flag");
+  assert.match(pane, /iconOnly: iconTabs\.value/, "resolved from the pin predicate");
   // the css companion: fixed width, symmetric (zero) padding, centered packing.
   const rule = css.match(/\.dock-pane\.pinned \.dock-tab\.ic-only\s*\{[^}]*\}/);
   assert.ok(rule, "the ic-only css companion exists");

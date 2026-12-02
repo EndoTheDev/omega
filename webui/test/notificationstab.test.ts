@@ -57,15 +57,17 @@ test("notifications is a registered inspector component: singleton, pinned right
 
 test("the badge lives on the dockable's icon chip, not on dead window chrome", () => {
   const pane = read("app/components/DockPane.vue");
-  assert.match(pane, /v-if="tabBadge\(t\)"/, "zero renders no chip element");
-  assert.match(pane, /class="dock-tab-badge"/, "the chip is the tab's badge span");
-  assert.match(pane, /tabBadge\(t\) \+ ' unread'/, "an accessible name rides the chip");
+  const strip = read("app/components/ui/TabStrip.vue");
+  assert.match(strip, /v-if="tab\.badge"/, "zero renders no chip element");
+  assert.match(strip, /class="dock-tab-badge"/, "the chip is the tab's badge span");
+  assert.match(strip, /tab\.badge \+ ' unread'/, "an accessible name rides the chip");
   // the badge reads the page-lifetime feed store and ONLY the notifications tab.
   assert.match(
     pane,
     /tab\.component === "notifications" \? notificationsBadgeText\.value : ""/,
     "the badge is the notifications tab's, nobody else's",
   );
+  assert.match(pane, /badge: tabBadge\(t\)/, "the resolved badge reaches the chip");
   const css = read("app/assets/css/main.css");
   const rule = css.match(/\.dock-tab-badge\s*\{[^}]*\}/);
   assert.ok(rule, "the badge rule exists in main.css");
