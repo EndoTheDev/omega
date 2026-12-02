@@ -756,6 +756,9 @@ by the kit's primitives, so pre-kit capsule markup keeps its current look
 `TabBand`'s scoped `.band-tool` copy stays until the last plain-button
 consumer migrates, and the token test pins the two copies equal so the
 look cannot drift - and pins that no global `.band-tool` rule exists.
+The files band is the first consumer: its four action seats
+(`harness/files/ui/FilesTab.vue`) ride `BandButton`, so they paint
+`band-tool kit-tool` with the same labels, titles and 20px row as before.
 The token bridge binds every primitive to the one token set (see Design
 tokens).
 
@@ -857,7 +860,10 @@ tokens).
   pin/status affordance, archive/trash hover actions,
   branch/rename/export row actions, archived group, order law above).
 - Files: `FileTree` + `FilesTab` + `InspectorPanel` (module panels slot
-  in). See the Files tab section below. Settings: `SettingsTab` (the
+  in). The band's four action seats ride the kit's `BandButton`, the
+  tree declares its row verbs through the injected `CONTEXT_MENU_KEY`
+  (never the shell's opener), and the rows keep their 24px density law.
+  See the Files tab section below. Settings: `SettingsTab` (the
   config knobs as a dock-tab singleton; the theme picker is TWO knobs -
   color mode and the custom theme; model slots ride
   `ModelField`, the BandSelect listbox with capability filters).

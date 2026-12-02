@@ -69,7 +69,7 @@
   import type { FileEntry } from "~/composables/omega";
   import { FOCUSED_SESSION_KEY } from "~/composables/viewer";
   import { CHAT_HOST_KEY } from "~/composables/chat";
-  import { openContextMenu } from "~/composables/contextMenu";
+  import { CONTEXT_MENU_KEY } from "~/composables/contextMenu";
   import { copyText } from "~/composables/clipboard";
   import { folderIcon, glyphKindFor, glyphIcon } from "./rowicon";
   import { fileMenuItems } from "./fileMenu";
@@ -79,6 +79,8 @@
   const focusedSession = inject(FOCUSED_SESSION_KEY, null);
   // the chat lanes (Add file to chat) land in the focused session's own tab.
   const chatHost = inject(CHAT_HOST_KEY, null);
+  // the shell's ONE menu service (CONTEXT_MENU_KEY): the tree declares rows, never opens one
+  const contextMenu = inject(CONTEXT_MENU_KEY, null);
 
   const props = defineProps<{
     entries: FileEntry[];
@@ -283,8 +285,7 @@
       },
     );
     if (items.length === 0) return;
-    e.preventDefault();
-    void openContextMenu(e.clientX, e.clientY, items);
+    if (contextMenu?.open(items, e)) e.preventDefault();
   }
 </script>
 
