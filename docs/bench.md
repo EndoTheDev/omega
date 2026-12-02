@@ -108,7 +108,9 @@ sandbox through the `wsb` CLI instead - `start` (the config string carries the .
 sandbox's SYSTEM account, `stop` - because the CLI is the one surface that returns a
 guest exit code. The classic Windows Sandbox build without `wsb.exe` is refused by name
 rather than silently gated natively. The host copies the runner and the smoke into the
-mapped folder, so the copy the guest loads is the one in the tree.
+mapped folder, so the copy the guest loads is the one in the tree. The `.wsb` carries
+`MemoryInMB` 8192: the Go suite runs its packages in parallel, and the battery is
+proven at that size.
 
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sandbox-tests.ps1 `
       -Worktree D:\Code\omega\.worktrees\<task> -Gates go-vet,go-test,webui
