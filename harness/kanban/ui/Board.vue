@@ -18,14 +18,14 @@
               placeholder="new name"
               @keydown.enter.prevent="submitRename"
               @keydown.esc.prevent="cancelRename" />
-            <button
-              class="band-tool board-rename-save"
-              title="save the new name"
-              @click="submitRename">save</button>
-            <button
-              class="band-tool board-rename-cancel"
-              title="keep the old name"
-              @click="cancelRename">cancel</button>
+            <BandButton
+              class="board-rename-save"
+              label="save the new name"
+              @click="submitRename">save</BandButton>
+            <BandButton
+              class="board-rename-cancel"
+              label="keep the old name"
+              @click="cancelRename">cancel</BandButton>
           </template>
           <!-- the switcher is the shared BandSelect listbox. -->
           <BandSelect
@@ -49,16 +49,17 @@
           type="search"
           placeholder="filter cards"
           aria-label="filter cards" />
-        <button
+        <BandButton
           v-if="filtering"
-          class="band-tool board-scope-chip"
+          class="board-scope-chip"
           :class="{ on: scope === 'all' }"
-          :title="scope === 'all'
+          :pressed="scope === 'all'"
+          :label="scope === 'all'
             ? 'filtering every board - click to filter this board only'
             : 'filtering this board - click to filter every board'"
           @click="toggleScope">
           {{ scope === "all" ? "all boards" : "this board" }}
-        </button>
+        </BandButton>
       </template>
     </TabBand>
     <p
@@ -108,11 +109,10 @@
         <div
           v-if="isLaneFolded(BOARD_STATUSES[i], col.length)"
           class="lane-rail-wrap">
-          <button
+          <BandButton
             class="lane-rail"
             :aria-expanded="false"
-            :aria-label="`unfold ${BOARD_STATUSES[i]} lane`"
-            :title="`unfold ${BOARD_STATUSES[i]} lane`"
+            :label="`unfold ${BOARD_STATUSES[i]} lane`"
             @click="toggleLane(BOARD_STATUSES[i], col.length)">
             <span class="lane-dot-row">
               <span
@@ -123,22 +123,20 @@
             <span
               v-if="col.length"
               class="lane-rail-count">{{ col.length }}</span>
-          </button>
-          <button
+          </BandButton>
+          <BandButton
             class="icon-btn col-create-btn rail-create-btn"
-            :title="`new card in ${BOARD_STATUSES[i]}`"
-            :aria-label="`new card in ${BOARD_STATUSES[i]}`"
-            @click.stop="toggleCreate(BOARD_STATUSES[i])">
-            +
-          </button>
+            :label="`new card in ${BOARD_STATUSES[i]}`"
+            @click.stop="toggleCreate(BOARD_STATUSES[i])">+</BandButton>
         </div>
 
         <template v-else>
           <header class="col-head">
-            <button
+            <BandButton
               class="col-fold-btn"
               :aria-expanded="true"
               :disabled="narrow"
+              :label="`fold ${BOARD_STATUSES[i]} lane`"
               :title="narrow
                 ? 'lane folding is a horizontal-scroll view affordance'
                 : `fold ${BOARD_STATUSES[i]} lane`"
@@ -147,15 +145,12 @@
                 class="lane-dot"
                 :style="{ background: laneTone(BOARD_STATUSES[i]) }" />
               <span class="col-name">{{ BOARD_STATUSES[i] }}</span>
-            </button>
+            </BandButton>
             <span class="col-count">{{ col.length }}</span>
-            <button
+            <BandButton
               class="icon-btn col-create-btn"
-              :title="`new card in ${BOARD_STATUSES[i]}`"
-              :aria-label="`new card in ${BOARD_STATUSES[i]}`"
-              @click.stop="toggleCreate(BOARD_STATUSES[i])">
-              +
-            </button>
+              :label="`new card in ${BOARD_STATUSES[i]}`"
+              @click.stop="toggleCreate(BOARD_STATUSES[i])">+</BandButton>
           </header>
 
           <!-- the full create form: open under exactly one column at a time -->
@@ -228,10 +223,10 @@
                 class="col-add-btn"
                 type="submit"
                 :disabled="!createTitle.trim()">add</button>
-              <button
+              <BandButton
                 class="col-create-cancel"
-                type="button"
-                @click="closeCreate">cancel</button>
+                label="cancel"
+                @click="closeCreate">cancel</BandButton>
             </div>
           </form>
 
@@ -278,27 +273,21 @@
                   class="card-age">{{ age(t.created_at) }}</span>
                 <span class="card-moves">
                   <!-- a mixed list (all-boards scope) is a READING surface. -->
-                  <button
+                  <BandButton
                     v-if="scope !== 'all' && step(BOARD_STATUSES[i], -1)"
                     class="icon-btn"
-                    :title="`move to ${step(BOARD_STATUSES[i], -1)}`"
-                    @click.stop="moveBoard(t, step(BOARD_STATUSES[i], -1) as string)">
-                    ◀
-                  </button>
-                  <button
+                    :label="`move to ${step(BOARD_STATUSES[i], -1)}`"
+                    @click.stop="moveBoard(t, step(BOARD_STATUSES[i], -1) as string)">◀</BandButton>
+                  <BandButton
                     v-if="scope !== 'all' && step(BOARD_STATUSES[i], +1)"
                     class="icon-btn"
-                    :title="`move to ${step(BOARD_STATUSES[i], +1)}`"
-                    @click.stop="moveBoard(t, step(BOARD_STATUSES[i], +1) as string)">
-                    ▶
-                  </button>
-                  <button
+                    :label="`move to ${step(BOARD_STATUSES[i], +1)}`"
+                    @click.stop="moveBoard(t, step(BOARD_STATUSES[i], +1) as string)">▶</BandButton>
+                  <BandButton
                     v-if="t.session_id"
                     class="icon-btn card-link"
-                    title="open the linked conversation"
-                    @click.stop="$emit('open-session', t.session_id)">
-                    ↗
-                  </button>
+                    label="open the linked conversation"
+                    @click.stop="$emit('open-session', t.session_id)">↗</BandButton>
                 </span>
               </div>
             </article>
@@ -330,6 +319,9 @@
   import { computed, inject, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from "vue";
   import { copyText } from "~/composables/clipboard";
   import { CONTEXT_MENU_KEY } from "~/composables/contextMenu";
+  import TabBand from "~/components/ui/TabBand.vue";
+  import BandButton from "~/components/ui/BandButton.vue";
+  import BandSelect from "~/components/ui/BandSelect.vue";
   import DetailDrawer from "./board/DetailDrawer.vue";
   import { cardMenuItems } from "./board/cardMenu";
   import { boardMenuItems } from "./board/boardMenu";
@@ -1505,6 +1497,9 @@
     width: 100%;
     display: flex;
     flex-direction: column;
+    /* the kit's seat centres its content; a rail packs from the top so its dot row
+       sits on the expanded headers' line */
+    justify-content: flex-start;
     align-items: center;
     gap: 8px;
     border: none;
@@ -1566,7 +1561,7 @@
   .col-fold-btn:hover .col-name {
     opacity: 0.95;
   }
-  .col-fold-btn:disabled {
+  .col-fold-btn[aria-disabled="true"] {
     cursor: default;
   }
   .col-name {
