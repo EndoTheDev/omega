@@ -1,0 +1,6 @@
+PKG github.com/EndoTheDev/omega/harness/browser|github.com/EndoTheDev/omega/harness/datadir github.com/EndoTheDev/omega/core||
+PKG github.com/EndoTheDev/omega/harness/continuous|github.com/EndoTheDev/omega/harness/store github.com/EndoTheDev/omega/harness/datadir||
+PKG github.com/EndoTheDev/omega/harness/files|github.com/EndoTheDev/omega/harness/store github.com/EndoTheDev/omega/agent||
+PKG github.com/EndoTheDev/omega/api|github.com/EndoTheDev/omega/agent||
+github.com/EndoTheDev/omega/core
+github.com/EndoTheDev/omega/agent

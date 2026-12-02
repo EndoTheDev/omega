@@ -1,4 +1,9 @@
-PKG github.com/EndoTheDev/omega/agent|github.com/EndoTheDev/omega/llm||
+PKG github.com/EndoTheDev/omega/agent|github.com/EndoTheDev/omega/core github.com/EndoTheDev/omega/llm||
+PKG github.com/EndoTheDev/omega/api|github.com/EndoTheDev/omega/agent github.com/EndoTheDev/omega/core||
+PKG github.com/EndoTheDev/omega/core||
+PKG github.com/EndoTheDev/omega/api|github.com/EndoTheDev/omega/harnessx/tool||
 PKG github.com/EndoTheDev/omega/llm|encoding/json||
+github.com/EndoTheDev/omega/core
 github.com/EndoTheDev/omega/llm
 github.com/EndoTheDev/omega/agent
+github.com/EndoTheDev/omega/api
