@@ -2,6 +2,7 @@ package loop
 
 import (
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
 	"context"
 	"fmt"
 	"strings"
@@ -61,7 +62,7 @@ func drainEvents(t *testing.T, events chan core.Event) core.AgentEnd {
 // TestLoopWithLogger verifies the logger records "agent loop starting" and "agent
 // ended".
 func TestLoopWithLogger(t *testing.T) {
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "hello"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)
@@ -93,7 +94,7 @@ func TestLoopWithLogger(t *testing.T) {
 // TestLoopLoggerMaxTurns verifies the logger records "max turns reached" when the cap
 // trips.
 func TestLoopLoggerMaxTurns(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "echo", Arguments: map[string]any{}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -140,7 +141,7 @@ func TestLoopLoggerMaxTurns(t *testing.T) {
 // TestLoopLoggerStreamError verifies the logger records "stream error" when the
 // provider ends with an error.
 func TestLoopLoggerStreamError(t *testing.T) {
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.StreamEnd{Type: "stream_end", FinishReason: "error", Error: "something broke"},
 	)
 	logger := &mockLogger{}
@@ -167,7 +168,7 @@ func TestLoopLoggerStreamError(t *testing.T) {
 
 // TestLoopLoggerToolError verifies the logger records a tool error when a tool's Run.
 func TestLoopLoggerToolError(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "boom", Arguments: map[string]any{}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -215,7 +216,7 @@ func TestLoopLoggerToolError(t *testing.T) {
 
 // TestLoopLoggerOverflowNoCompactor verifies the logger records "context full, no.
 func TestLoopLoggerOverflowNoCompactor(t *testing.T) {
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.StreamEnd{Type: "stream_end", FinishReason: "error", Error: "context length exceeded"},
 	)
 	logger := &mockLogger{}

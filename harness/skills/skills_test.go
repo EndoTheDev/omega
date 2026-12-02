@@ -12,6 +12,7 @@ import (
 
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
 )
 
 var (
@@ -802,7 +803,7 @@ func (stubProviderPlugin) Requires() []string { return nil }
 
 func (s stubProviderPlugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error {
 	if s.prov == nil {
-		s.prov = agent.NewFakeProvider("test-model")
+		s.prov = testutil.New[agent.Provider]("test-model")
 	}
 	return api.Offer("provider", s.prov)
 }

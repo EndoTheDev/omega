@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/store"
@@ -297,7 +299,7 @@ func TestFirePersistsSessionAndState(t *testing.T) {
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	}
 	// WithDelay spaces the scripted events so the phase meters measure real wall-clock.
-	prov := agent.NewFakeProviderScripts("test", script, final).WithDelay(5 * time.Millisecond)
+	prov := testutil.NewScripts[agent.Provider]("test", script, final).WithDelay(5 * time.Millisecond)
 	r.ag = agent.NewAgent(prov, map[string]core.Tool{
 		"nop": {
 			Description: "test no-op",

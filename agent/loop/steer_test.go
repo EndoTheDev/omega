@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/core"
 )
 
@@ -73,7 +75,7 @@ func indexOfMessage(messages []core.Message, pred func(core.Message) bool) int {
 // TestSteerLandsAfterTheToolBatch: a steer queued WHILE a tool runs reaches the model in
 // the same turn, after that batch's results - never mid-stream, never a second run.
 func TestSteerLandsAfterTheToolBatch(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "slow", Arguments: map[string]any{}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -159,7 +161,7 @@ func TestSteerLandsAfterTheToolBatch(t *testing.T) {
 // (no tool batch to re-enter on) keeps the run alive - the human's words never wait for a
 // second run slot.
 func TestSteerAtRunEndContinuesTheRun(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ResponseChunk{Type: "response_chunk", Content: "one"},
 			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
@@ -211,7 +213,7 @@ func TestSteerAtRunEndContinuesTheRun(t *testing.T) {
 // the still-pending sibling placeholder - appending it would leave one call answered twice
 // on the wire.
 func TestWakeResultTakesItsPlaceholder(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test", []core.ProviderStreamEvent{
+	provider := testutil.NewScripts[agent.Provider]("test", []core.ProviderStreamEvent{
 		core.ResponseChunk{Type: "response_chunk", Content: "used it"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	})
@@ -263,7 +265,7 @@ func TestWakeResultTakesItsPlaceholder(t *testing.T) {
 // answer (a double settle, a reaped call) never appends a second row for it. The delivery
 // still reports, so the queue row retires instead of looping back forever.
 func TestAnsweredCallTakesNoSecondAnswer(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test", []core.ProviderStreamEvent{
+	provider := testutil.NewScripts[agent.Provider]("test", []core.ProviderStreamEvent{
 		core.ResponseChunk{Type: "response_chunk", Content: "done"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	})
@@ -313,7 +315,7 @@ func TestAnsweredCallTakesNoSecondAnswer(t *testing.T) {
 // whether the result landed before its boundary. A pin that accepts only "yielded" is a
 // settle-timing race, so the eph slice gates its probe to hold the yielded half still.
 func TestWakeResultAtRunEndJoinsTheRun(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "echo", Arguments: map[string]any{"msg": "hi"}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},

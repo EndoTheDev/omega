@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/core"
 )
@@ -253,7 +255,7 @@ func TestGuidelines(t *testing.T) {
 // any of those lines a second time under "## Extension Guidelines".
 func TestDefaultBuilderRendersEachGuidelineOnce(t *testing.T) {
 	b := NewPromptBuilder(&core.Context{})
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "ok"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)
@@ -307,7 +309,7 @@ func TestDefaultBuilderRendersEachGuidelineOnce(t *testing.T) {
 func TestPromptStableAcrossDays(t *testing.T) {
 	b := NewPromptBuilder(&core.Context{})
 	build := func(day time.Time) (string, string) {
-		provider := agent.NewFakeProvider("test",
+		provider := testutil.New[agent.Provider]("test",
 			core.ResponseChunk{Type: "response_chunk", Content: "ok"},
 			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 		)

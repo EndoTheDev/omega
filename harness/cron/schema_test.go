@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/store"
@@ -297,7 +299,7 @@ func TestFireModelOverrideAndInherit(t *testing.T) {
 	}
 	defer st.Close()
 	spawner := &streamSpy{
-		inner: agent.NewFakeProviderScripts("session-model", []core.ProviderStreamEvent{
+		inner: testutil.NewScripts[agent.Provider]("session-model", []core.ProviderStreamEvent{
 			core.ResponseChunk{Type: "response_chunk", Content: "done"},
 			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 		}),

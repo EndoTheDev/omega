@@ -2,9 +2,19 @@ package agent
 
 import (
 	"context"
+	"github.com/EndoTheDev/omega/agent/testutil"
 	"github.com/EndoTheDev/omega/core"
 	"testing"
 	"time"
+)
+
+// The fake lives in agent/testutil so production carries no fakes; these aliases
+// keep this suite's call sites reading as before.
+type FakeProvider = testutil.Fake[Provider]
+
+var (
+	NewFakeProvider        = testutil.New[Provider]
+	NewFakeProviderScripts = testutil.NewScripts[Provider]
 )
 
 func TestFakeProviderEmitsInOrder(t *testing.T) {

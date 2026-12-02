@@ -9,6 +9,7 @@ import (
 
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
 )
 
 const slotMergeScript = `{"merges":[{"source":"narrow","into":"umbrella","reason":"same job, one umbrella"}],"distills":[]}`
@@ -22,14 +23,14 @@ func slotFixture(t *testing.T) (*SkillsProvider, agent.Provider) {
 	writeAgentSkill(t, dir, "umbrella", "# umbrella\n\nexisting rules")
 	writeAgentSkill(t, dir, "narrow", "narrow insight one")
 
-	base := agent.NewFakeProviderScripts("base-model",
+	base := testutil.NewScripts[agent.Provider]("base-model",
 		[]core.ProviderStreamEvent{ // the proposal consult: no proposals
 			core.ResponseChunk{Type: "response", Content: `{"merges":[],"distills":[]}`},
 			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 		},
 		chat(""),
 	)
-	instScript := agent.NewFakeProviderScripts("inst-model",
+	instScript := testutil.NewScripts[agent.Provider]("inst-model",
 		[]core.ProviderStreamEvent{
 			core.ResponseChunk{Type: "response", Content: slotMergeScript},
 			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},

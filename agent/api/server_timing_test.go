@@ -7,6 +7,7 @@ package api
 
 import (
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
 	"bufio"
 	"bytes"
 	"context"
@@ -60,7 +61,7 @@ func timingTestAgent(t *testing.T) (*agent.Agent, *store.Store, *httptest.Server
 		core.ResponseChunk{Type: "response_chunk", Content: "done"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	}
-	prov := agent.NewFakeProviderScripts("fake", script1, script2, script3).WithDelay(eventDelay)
+	prov := testutil.NewScripts[agent.Provider]("fake", script1, script2, script3).WithDelay(eventDelay)
 	a := agent.NewAgent(prov, nil, 0)
 	a.SetLoopProvider(loop.Loop{})
 	st, err := store.Open(":memory:")

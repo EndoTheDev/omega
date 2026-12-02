@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/core"
 )
 
@@ -25,7 +27,7 @@ func pendingAnchor(callID string) core.Assistant {
 }
 
 func summarizingCompactor() *Compactor {
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "summary of the compactable middle"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)

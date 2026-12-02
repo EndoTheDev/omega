@@ -13,7 +13,8 @@ import (
 
 // TestLoopImportsAreExactlyTheAllowance fails on any agent/loop import outside. The
 // promotion added no new import rights - the loop imports the parent mechanism, the
-// substrate, and the contract layer it always did.
+// substrate, and the contract layer it always did. The parent's test-only fake package
+// imports core alone, so it adds no tier either.
 func TestLoopImportsAreExactlyTheAllowance(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -40,7 +41,8 @@ func TestLoopImportsAreExactlyTheAllowance(t *testing.T) {
 				continue // stdlib
 			case path == "github.com/EndoTheDev/omega/core",
 				path == "github.com/EndoTheDev/omega/llm",
-				path == "github.com/EndoTheDev/omega/agent":
+				path == "github.com/EndoTheDev/omega/agent",
+				path == "github.com/EndoTheDev/omega/agent/testutil":
 				continue
 			default:
 				offenders = append(offenders, e.Name()+" imports "+path)

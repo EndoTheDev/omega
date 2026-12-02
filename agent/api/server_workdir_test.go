@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/store"
@@ -21,13 +23,13 @@ import (
 )
 
 // newShellServer builds a server with the real loop and the real shell tool.
-func newShellServer(t *testing.T) (*Server, *agent.FakeProvider, string) {
+func newShellServer(t *testing.T) (*Server, *testutil.Fake[agent.Provider], string) {
 	t.Helper()
 	probe := "pwd"
 	if runtime.GOOS == "windows" {
 		probe = "cd"
 	}
-	prov := agent.NewFakeProviderScripts("mock", shellTurn(probe)...)
+	prov := testutil.NewScripts[agent.Provider]("mock", shellTurn(probe)...)
 	a := agent.NewAgent(prov, nil, 0)
 	a.SetLoopProvider(loop.Loop{})
 	reg := terminal.NewRegistry(terminal.RegistryConfig{Home: t.TempDir(), KillGraceSeconds: 1})

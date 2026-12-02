@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/compactor"
@@ -49,7 +51,7 @@ func TestChatAutoCompactsThroughTheGrowthGate(t *testing.T) {
 	))
 	a := agent.NewAgent(runProvider, nil, 0)
 	a.SetLoopProvider(loop.Loop{})
-	summaryProvider := agent.NewFakeProvider("mock",
+	summaryProvider := testutil.New[agent.Provider]("mock",
 		core.ResponseChunk{Type: "response_chunk", Content: "the history in one paragraph"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)

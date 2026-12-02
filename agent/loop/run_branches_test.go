@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/core"
 )
 
@@ -51,7 +53,7 @@ func (m *mockCompactionProvider) Compact(_ context.Context, messages []core.Mess
 
 // TestRunContextCancellation covers lines 105-108: Run with a cancelled context.
 func TestRunContextCancellation(t *testing.T) {
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "hello"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)
@@ -80,7 +82,7 @@ func TestRunContextCancellation(t *testing.T) {
 
 // TestRunToolProvidersMerging covers lines 39-57.
 func TestRunToolProvidersMerging(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		// Turn 1: call a tool provided by ToolProviders.
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "merged_tool", Arguments: map[string]any{}}},
@@ -128,7 +130,7 @@ func TestRunToolProvidersMerging(t *testing.T) {
 
 // TestRunPromptBuilder covers lines 69-87.
 func TestRunPromptBuilder(t *testing.T) {
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "hello"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)
@@ -177,7 +179,7 @@ func TestRunPromptBuilder(t *testing.T) {
 
 // TestRunCompactionProvider covers lines 119-131.
 func TestRunCompactionProvider(t *testing.T) {
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "hello"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)
@@ -214,7 +216,7 @@ func TestRunCompactionProvider(t *testing.T) {
 func TestRunMaxToolOutputTruncation(t *testing.T) {
 	longOutput := strings.Repeat("a", 100)
 
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "verbose", Arguments: map[string]any{}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -278,7 +280,7 @@ func TestRunMaxToolOutputTruncation(t *testing.T) {
 
 // TestRunUnknownTool covers line 219.
 func TestRunUnknownTool(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "nonexistent", Arguments: map[string]any{}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -321,7 +323,7 @@ func TestRunUnknownTool(t *testing.T) {
 
 // TestRunThinkingChunk covers lines 153-154: the provider sends ThinkingChunk events.
 func TestRunThinkingChunk(t *testing.T) {
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ThinkingChunk{Type: "thinking_chunk", Content: "Let me think..."},
 		core.ThinkingChunk{Type: "thinking_chunk", Content: " about this."},
 		core.ResponseChunk{Type: "response_chunk", Content: "Here is my answer."},
@@ -363,7 +365,7 @@ func TestRunThinkingChunk(t *testing.T) {
 
 // TestRunToolProviderSingular covers passing a single ToolProvider via ToolProviders.
 func TestRunToolProviderSingular(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "singular_tool", Arguments: map[string]any{}}},
 			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
@@ -410,7 +412,7 @@ func TestRunToolProviderSingular(t *testing.T) {
 
 // TestRunCompactionError covers lines 121-124.
 func TestRunCompactionError(t *testing.T) {
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "hello"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)
@@ -445,7 +447,7 @@ func (errorCompactor) Compact(_ context.Context, _ []core.Message) ([]core.Messa
 
 // TestRunOverflowRetryWithCompactor covers lines 174-187.
 func TestRunOverflowRetryWithCompactor(t *testing.T) {
-	provider := agent.NewFakeProviderScripts("test",
+	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.StreamEnd{Type: "stream_end", FinishReason: "error", Error: "context length exceeded"},
 		},
@@ -483,7 +485,7 @@ func TestRunOverflowRetryWithCompactor(t *testing.T) {
 // TestRunNilToolProviderEntry covers line 43: a nil entry in ToolProviders
 // should be skipped without panic.
 func TestRunNilToolProviderEntry(t *testing.T) {
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "hello"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)
@@ -509,7 +511,7 @@ func TestRunNilToolProviderEntry(t *testing.T) {
 // TestRunNilToolsMap covers lines 32-35: nil Tools map should be initialized
 // to an empty map (the loop should not panic).
 func TestRunNilToolsMap(t *testing.T) {
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "hello"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)

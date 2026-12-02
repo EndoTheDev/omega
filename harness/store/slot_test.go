@@ -6,6 +6,7 @@ import (
 
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
 )
 
 // newSlotSession seeds ONE settled aged session so the pass has one candidate.
@@ -27,7 +28,7 @@ func newSlotSession(t *testing.T) (context.Context, *Store) {
 }
 
 // slotProviders builds the default summarizer with one named instance.
-func slotProviders() *agent.FakeProvider {
+func slotProviders() *testutil.Fake[agent.Provider] {
 	base := fakeSummary("base-consult")
 	base.SetInstances(map[string]agent.Provider{"big": fakeSummary("instance-consult")})
 	return base

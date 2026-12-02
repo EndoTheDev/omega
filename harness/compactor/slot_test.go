@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/core"
 )
 
@@ -31,12 +33,12 @@ func slotConfig(model string) agent.CompactionConfig {
 
 // slotFixtures builds the default provider with one named instance.
 func slotFixtures() *Compactor {
-	base := agent.NewFakeProvider("base-model",
+	base := testutil.New[agent.Provider]("base-model",
 		core.ResponseChunk{Type: "response_chunk", Content: "base-summary"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)
 	base.SetInstances(map[string]agent.Provider{
-		"big": agent.NewFakeProvider("big-model",
+		"big": testutil.New[agent.Provider]("big-model",
 			core.ResponseChunk{Type: "response_chunk", Content: "big-summary"},
 			core.StreamEnd{Type: "stream_end", FinishReason: "stop"}),
 	})

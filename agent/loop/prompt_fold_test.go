@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/core"
 )
 
@@ -12,7 +14,7 @@ import (
 func runForPrompt(t *testing.T, ctx context.Context, infos []core.ExtensionInfo, fold []string) *mockPromptBuilder {
 	t.Helper()
 	pb := &mockPromptBuilder{prompt: "system", guidelines: []string{"guideline"}}
-	provider := agent.NewFakeProvider("test",
+	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "hi"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)

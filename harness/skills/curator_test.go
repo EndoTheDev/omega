@@ -2,6 +2,7 @@ package skills
 
 import (
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
 	"context"
 	"encoding/json"
 	"os"
@@ -150,7 +151,7 @@ func TestCuratorMergeByteExactRollback(t *testing.T) {
 	srcBefore, _ := os.ReadFile(filepath.Join(dir, "narrow", "SKILL.md"))
 	tgtBefore, _ := os.ReadFile(filepath.Join(dir, "umbrella", "SKILL.md"))
 
-	prov := agent.NewFakeProviderScripts("glm-test",
+	prov := testutil.NewScripts[agent.Provider]("glm-test",
 		chat(`{"merges":[{"source":"narrow","into":"umbrella","reason":"same job, one umbrella"}],"distills":[]}`),
 		chat(`{"title":"Narrow rules","body":"- rule one\n- rule two"}`),
 	)
@@ -313,7 +314,7 @@ func TestCuratorRefusesHandAuthoredMerge(t *testing.T) {
 	sp := NewSkillsProvider(dir)
 	writeHandSkill(t, dir, "handone", "hand body")
 	writeAgentSkill(t, dir, "umbrella2", "body")
-	prov := agent.NewFakeProvider("glm-test", chat(`{"merges":[{"source":"handone","into":"umbrella2","reason":"x"}]}`)...)
+	prov := testutil.New[agent.Provider]("glm-test", chat(`{"merges":[{"source":"handone","into":"umbrella2","reason":"x"}]}`)...)
 	rep, err := sp.RunCurator(context.Background(), prov, "")
 	if err != nil {
 		t.Fatal(err)
@@ -338,7 +339,7 @@ func TestCuratorDistillOnlyOverThreshold(t *testing.T) {
 	writeAgentSkill(t, dir, "smallskill", "tiny body")
 	bigBefore, _ := os.ReadFile(filepath.Join(dir, "bigskill", "SKILL.md"))
 
-	prov := agent.NewFakeProviderScripts("glm-test",
+	prov := testutil.NewScripts[agent.Provider]("glm-test",
 		chat(`{"merges":[],"distills":[{"name":"bigskill","reason":"oversize"},{"name":"smallskill","reason":"oversize?"}]}`),
 		chat("Concise procedures rewritten tighter with no narration."),
 	)
@@ -380,7 +381,7 @@ func TestCuratorModelOverride(t *testing.T) {
 	dir := t.TempDir()
 	sp := NewSkillsProvider(dir)
 	writeAgentSkill(t, dir, "solo", "body")
-	prov := agent.NewFakeProvider("glm-test", chat(`{}`)...)
+	prov := testutil.New[agent.Provider]("glm-test", chat(`{}`)...)
 	if _, err := sp.RunCurator(context.Background(), prov, "curator-special"); err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +450,7 @@ func TestSetCuratorModelGoesLive(t *testing.T) {
 	dir := t.TempDir()
 	sp := NewSkillsProvider(dir)
 	writeAgentSkill(t, dir, "solo", "body")
-	spy := &spySlotProvider{Provider: agent.NewFakeProvider("glm-test", chat(`{})`)...)}
+	spy := &spySlotProvider{Provider: testutil.New[agent.Provider]("glm-test", chat(`{})`)...)}
 	sp.SetProviderFn(func() agent.Provider { return spy })
 	sp.SetCuratorModel("") // the boot section: slot empty
 

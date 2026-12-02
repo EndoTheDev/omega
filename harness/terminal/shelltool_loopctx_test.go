@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
+
 	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/core"
 )
@@ -22,7 +24,7 @@ func TestLoopShellsRunInTheWorkspace(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		probe = "cd" // bare `cd` is the cmd builtin that prints the cwd
 	}
-	prov := agent.NewFakeProviderScripts("test",
+	prov := testutil.NewScripts[agent.Provider]("test",
 		// Turn 1: the model calls shell.run with no dir argument.
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "shell.run", Arguments: map[string]any{"command": probe}}},

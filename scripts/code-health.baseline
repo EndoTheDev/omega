@@ -9,5 +9,5 @@
 #             `go run golang.org/x/tools/cmd/deadcode@v0.53.0` (pinned).
 # gocyclo40   production functions over cyclomatic 40, non-test,
 #             `gocyclo -over 40 -ignore '_test\.go'`.
-deadcode 40
+deadcode 38
 gocyclo40 6

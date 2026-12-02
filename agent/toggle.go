@@ -259,4 +259,3 @@ func (r *Registry) remountForReset(ctx *core.Context, cascade []string, deps cor
 		_ = r.Mount(ctx, p, deps)
 	}
 }
-
