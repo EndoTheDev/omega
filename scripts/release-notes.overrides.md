@@ -27,6 +27,14 @@ Rules for the text:
 - Do not restate the stats line - the script prints it from the commit log.
 - User-facing omega changes only (Endo 2026-11-23): factory, pipeline and internal-hygiene lines stay out of the hook and the bullets; the mechanical changelog block stays complete.
 
+## v0.19.4
+
+hook: The authoring round: building an extension for omega gets a public step-by-step guide with a working example, and the kanban board opens the first right-click menu that extensions can define themselves.
+
+- right-click menus on the kanban board, with positioning, escape and keyboard handling
+- a step-by-step guide (docs/sdk.md) walks a newcomer from zero to a working extension that compiles and runs from the repo
+- the api and webui references split into focused files - the chat loop, the config and board surface, the webui kit, the per-surface reference - so each topic has one home
+
 ## v0.19.3
 hook: A real settings window arrives and the macOS desktop app ships - omega gains a proper control surface and its third desktop platform.
 - The macOS desktop app (Apple Silicon, unsigned) is on the releases page - unpack it and the window, tray and setup wizard open like the Windows app.
