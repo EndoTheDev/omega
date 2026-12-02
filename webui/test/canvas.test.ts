@@ -369,3 +369,101 @@ test("dockables: the registry carries no module-qualified panel id (Q5a law surv
     "no module-qualified panel id in the registry",
   );
 });
+
+// ---------------------------------------------------------------- the compositor on the kit
+// The arc's first consumer: the canvas renders on the shared primitives. These pins hold the
+// COMPOSITION (which kit owns which chrome) while the behavior pins above hold the contract.
+
+test("a pane's strip renders the kit's TabBand (strip mode) around the kit's TabStrip", () => {
+  const pane = read("webui", "app", "components", "DockPane.vue");
+  const band = read("webui", "app", "components", "ui", "TabBand.vue");
+  const strip = read("webui", "app", "components", "ui", "TabStrip.vue");
+
+  assert.match(
+    pane,
+    /<TabBand[\s\S]*?class="dock-tabbar"[\s\S]*?\bstrip\b/,
+    "the pane header is the band, in strip mode",
+  );
+  assert.match(pane, /<TabStrip[\s\S]*?:tabs="stripTabs"/, "the chips are the kit's data surface");
+  assert.match(
+    pane,
+    /const stripTabs = computed<TabStripEntry\[\]>\(\(\) =>\s*props\.node\.tabs/,
+    "the pane resolves the chips, the kit renders them",
+  );
+  assert.match(strip, /class="dock-tabs"\s*\n\s*role="tablist"/, "the kit owns the tablist");
+  assert.match(band, /<template v-if="strip">\s*<slot \/>/, "the strip row renders its slot raw");
+  // the strip must not re-declare the dock sheet's row: no height/inset/gap of its own
+  const stripBlock = band.match(/\.tab-band\.strip\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.ok(stripBlock, "the strip variant has its own block");
+  assert.doesNotMatch(
+    stripBlock,
+    /(?:^|[\s;])(?:height|min-height|margin(?:-top)?|padding(?:-right)?|gap)\s*:/,
+    "the .dock-tabbar row (35px, 2px gap, 4px inset) stays the one geometry source",
+  );
+  // the panel band's contract is untouched by the variant
+  assert.match(
+    band,
+    /\.tab-band:not\(\.strip\)\s*\{[\s\S]*?min-height: 22px[\s\S]*?margin-top: 14px[\s\S]*?padding: 0 8px;/,
+    "the panel band keeps the 22/14/8px contract",
+  );
+});
+
+test("the strip's DOM contract is unchanged: roles, aria, glyph/badge/close, drag hooks", () => {
+  const strip = read("webui", "app", "components", "ui", "TabStrip.vue");
+  for (const needle of [
+    'role="tablist"',
+    'role="tab"',
+    ':aria-selected="tab.active"',
+    ':aria-label="tab.iconOnly ? tab.title : undefined"',
+    ':title="tab.title"',
+    ':draggable="true"',
+    ':data-index="tab.index"',
+    '@dragstart="$emit(\'dragstart\', tab.index, $event)"',
+    '@dragover="$emit(\'dragover\', $event)"',
+    '@drop="$emit(\'drop\', $event)"',
+  ]) {
+    assert.ok(strip.includes(needle), `the kit renders ${needle}`);
+  }
+  assert.match(strip, /class="dock-tab"/, "the chip keeps the dock sheet's class");
+  assert.match(strip, /class="dock-tab-ic"/);
+  assert.match(strip, /class="dock-tab-badge"[\s\S]*?role="status"/);
+  assert.match(strip, /class="dock-tab-close"/);
+});
+
+test("a pane menu arrives through the injected CONTEXT_MENU_KEY service", () => {
+  const pane = read("webui", "app", "components", "DockPane.vue");
+  assert.match(pane, /inject\(CONTEXT_MENU_KEY, null\)/, "the shell's one menu handle");
+  assert.match(
+    pane,
+    /return contextMenu \? contextMenu\.open\(rows, at\) : false;/,
+    "the capsule contract: a null host degrades to the browser's own menu",
+  );
+  assert.doesNotMatch(pane, /\bopenContextMenu\(/, "no surface opens the store directly");
+  assert.doesNotMatch(
+    pane,
+    /import \{[^}]*openContextMenu[^}]*\} from "\.\.\/composables\/contextMenu"/,
+    "the module-level opener is not the dock's door",
+  );
+});
+
+test("the divider handle is the foundation's Separator; the gesture stays the shell's", () => {
+  const divider = read("webui", "app", "components", "DockDivider.vue");
+  assert.match(divider, /import \{ Separator \} from "@ui-sdk\/vue\/separator"/);
+  assert.match(divider, /<Separator[\s\S]*?class="dock-divider"/);
+  assert.match(divider, /:orientation="column \? 'horizontal' : 'vertical'"/, "the orientation is the prop");
+  assert.doesNotMatch(divider, /role="separator"/, "the behavior package owns the role");
+  assert.doesNotMatch(divider, /aria-orientation/, "the behavior package owns the aria");
+  assert.match(divider, /setPointerCapture\(e\.pointerId\)/, "the pointer capture contract survives");
+});
+
+test("the dock geometry contracts did not move", () => {
+  const css = read("webui", "app", "assets", "css", "main.css");
+  const bar = css.match(/\.dock-tabbar\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(bar, /height:\s*35px/, "the strip keeps the MenuBar row");
+  assert.match(bar, /gap:\s*2px/);
+  assert.match(bar, /padding-right:\s*4px/);
+  const pinnedBar = css.match(/\.dock-pane\.pinned \.dock-tabbar\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(pinnedBar, /height:\s*34px/, "the pinned strip keeps its one-pixel tuck");
+  const divider = css.match(/\.dock-divider\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(divider, /width:\s*4px/, "the gutter keeps its 4px handle");
+});

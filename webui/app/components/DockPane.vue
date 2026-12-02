@@ -21,69 +21,22 @@
     @dragover="onPaneDragOver"
     @dragleave="onPaneDragLeave"
     @drop="onPaneDrop">
-    <!-- the pane's tab bar IS the header (35px, MenuBar contract). -->
-    <div
-      ref="tabsEl"
-      class="dock-tabbar"
+    <!-- the pane's tab bar IS the header (35px, MenuBar contract) - the kit's band row. -->
+    <TabBand
       v-if="!node.grown"
+      ref="tabBandRef"
+      class="dock-tabbar"
+      strip
       @contextmenu="onStripContextMenu">
       <template v-if="node.tabs.length">
-        <div
-          class="dock-tabs"
-          role="tablist"
-          aria-label="pane tabs">
-          <template
-            v-for="(t, i) in node.tabs"
-            :key="i">
-          <div
-            v-if="!tabHidden(t)"
-            class="dock-tab"
-            :class="{
-              active: i === activeIndex,
-              'caret-before': dropIdx === i,
-              'drop-refused': refusedIdx === i,
-              /*
-               * sidebar strips (icon-only) get their own 28px centered chip shape -
-               * the text-tab rules never move
-               */
-              'ic-only': iconTabs,
-            }"
-            :data-index="i"
-            role="tab"
-            :aria-selected="i === activeIndex"
-            :aria-label="iconTabs ? tabTitle(t) : undefined"
-            :title="tabTitle(t)"
-            :draggable="true"
-            @click="api.focus(node.id, i)"
-            @contextmenu.prevent.stop="onTabContextMenu($event, i)"
-            @dragstart="onTabDragStart($event, i)"
-            @dragover="onTabbarDragOver"
-            @drop="onTabbarDrop">
-            <Icon
-              v-if="tabIcon(t)"
-              :name="tabIcon(t)"
-              class="dock-tab-ic" />
-            <span
-              v-if="tabBadge(t)"
-              class="dock-tab-badge"
-              role="status"
-              :aria-label="tabBadge(t) + ' unread'">{{ tabBadge(t) }}</span>
-            <span
-              v-if="!iconTabs"
-              class="dock-tab-title">{{ tabTitle(t) }}</span>
-            <button
-              v-if="tabClosable(t)"
-              class="dock-tab-close"
-              :class="{ locked: lastTabLocked }"
-              :aria-disabled="lastTabLocked || undefined"
-              :tabindex="lastTabLocked ? -1 : undefined"
-              :aria-label="'close ' + tabTitle(t) + ' tab'"
-              :title="lastTabLocked ? 'the last tab cannot close' : 'close tab'"
-              @click.stop="onTabClose(i)">
-              ×
-            </button>
-          </div>
-          </template>
+        <TabStrip
+          :tabs="stripTabs"
+          @select="(index) => api.focus(node.id, index)"
+          @tabmenu="onTabContextMenu"
+          @close="onTabClose"
+          @dragstart="onTabDragStart"
+          @dragover="onTabbarDragOver"
+          @drop="onTabbarDrop">
           <button
             v-if="!pinned"
             class="dock-tab-new"
@@ -95,7 +48,7 @@
             @click.stop="newSession()">
               +
             </button>
-        </div>
+        </TabStrip>
         <button
           v-if="node.edge === 'bottom'"
           class="dock-tab-btn"
@@ -124,7 +77,7 @@
           ×
         </button>
       </template>
-    </div>
+    </TabBand>
 
     <!-- a GROWN pinned root renders its local split tree in place of its body -->
     <DockSplitNode
@@ -233,12 +186,14 @@
     type DockComponentName,
     type StripChip,
   } from "../composables/dockables";
-  import { openContextMenu, type ContextMenuEntry, type ContextMenuItem } from "../composables/contextMenu";
+  import { CONTEXT_MENU_KEY, type ContextMenuEntry, type ContextMenuItem } from "../composables/contextMenu";
   import { endGesture, onGestureEnd, tabDrag, zoneForPointer, zoneRectFractions, type DragZone, type ZoneRect } from "../composables/dockdnd";
   import { splitFitsZone, paneMenuItems, type SplitDirection } from "../composables/panes";
   import { ghostPreview, ghostRegistry, type GhostPreview } from "../composables/dockghost";
   import DockGhost from "./DockGhost.vue";
-  import Icon from "./ui/Icon.vue";
+  import TabBand from "./ui/TabBand.vue";
+  import TabStrip from "./ui/TabStrip.vue";
+  import type { TabStripEntry } from "./ui/tabStrip";
   import { glyphKindFor, glyphIcon } from "../../../harness/files/ui/rowicon";
   import { notificationsBadgeText } from "./shell/notificationFeed";
   const DockSplitNode = defineAsyncComponent(() => import("./DockSplit.vue"));
@@ -251,6 +206,16 @@
   const api = inject(DOCK_API_KEY)!;
   const openChat = inject(DOCK_CHAT_OPEN_KEY, null);
   const draftFocus = inject(DOCK_DRAFT_FOCUS_KEY, null);
+  // the shell's ONE menu service (CONTEXT_MENU_KEY): the pane never opens a menu of its own
+  const contextMenu = inject(CONTEXT_MENU_KEY, null);
+
+  /** hand a row list to the injected menu; false when nothing fireable exists */
+  function openRows(
+    rows: readonly ContextMenuEntry[],
+    at: { clientX: number; clientY: number },
+  ): boolean {
+    return contextMenu ? contextMenu.open(rows, at) : false;
+  }
   const draftFocused = computed(() => draftFocus?.value === true);
   const tabTitleFor = inject(DOCK_TAB_TITLE_KEY, null);
 
@@ -304,12 +269,10 @@
   // The right-click SELECTS the tab it menus, so the verbs land on the tab the user pointed
   // at. The item closures capture that index, never the active tab. Hide is the secondary
   // sidebar's own axis: the strip keeps one chip, and that chip's right-click restores the rest.
-  function onTabContextMenu(e: MouseEvent, index: number) {
+  function onTabContextMenu(index: number, e: MouseEvent) {
     api.focus(props.node.id, index);
     const secondary = paneZone.value === "right";
-    void openContextMenu(
-      e.clientX,
-      e.clientY,
+    void openRows(
       dockTabMenuItems(props.node, index, {
         close: () => api.closeTab(props.node.id, index),
         closeOthers: () => closeOtherTabs(index),
@@ -320,6 +283,7 @@
             }
           : {}),
       }),
+      e,
     );
   }
 
@@ -339,7 +303,7 @@
       splitDown: canSplit("column") ? () => api.split(props.node.id, "column", "after") : null,
     });
     if (rows.length === 0) return;
-    if (openContextMenu(e.clientX, e.clientY, rows)) e.preventDefault();
+    if (openRows(rows, e)) e.preventDefault();
   }
 
   // THE SIDEBAR TITLE BAR holds the HIDDEN chips' restore list (hiding is the secondary
@@ -359,7 +323,7 @@
     const rows: ContextMenuEntry[] = [...hiddenStripRows(), ...clippedRowsNow()];
     if (rows.length === 0) return;
     e.preventDefault();
-    void openContextMenu(e.clientX, e.clientY, rows);
+    void openRows(rows, e);
   }
 
   // Descending, so every index not yet visited is still the one the store holds: closeTab
@@ -406,6 +370,26 @@
     return tab.component === "notifications" ? notificationsBadgeText.value : "";
   }
 
+  // THE STRIP'S DATA: the kit's TabStrip renders chips, never the pane's markup. Hidden chips
+  // keep their original index (a drop's caret and the menu rows address the pane's tabs).
+  const stripTabs = computed<TabStripEntry[]>(() =>
+    props.node.tabs
+      .map((t, i) => ({ t, i }))
+      .filter(({ t }) => !tabHidden(t))
+      .map(({ t, i }) => ({
+        index: i,
+        title: tabTitle(t),
+        icon: tabIcon(t),
+        badge: tabBadge(t),
+        active: i === activeIndex.value,
+        caret: dropIdx.value === i,
+        refused: refusedIdx.value === i,
+        closable: tabClosable(t),
+        locked: lastTabLocked.value,
+        iconOnly: iconTabs.value,
+      })),
+  );
+
   const TAB_MIME = "application/x-omega-dock-tab";
 
   interface DragPayload {
@@ -428,7 +412,7 @@
     return e.dataTransfer?.types.includes(TAB_MIME) ?? false;
   }
 
-  function onTabDragStart(e: DragEvent, index: number) {
+  function onTabDragStart(index: number, e: DragEvent) {
     // EVERY tab drags now - sessions too (it may reorder inside its own bar).
     const tab = props.node.tabs[index]!;
     e.dataTransfer?.setData(
@@ -473,7 +457,9 @@
   const menuOpen = ref(false); // the pane-actions (split / remove) menu
   // the pane-actions menu's clipped-tab rows, measured when it opens
   const clippedRows = ref<ContextMenuItem[]>([]);
-  const tabsEl = ref<HTMLElement | null>(null);
+  // the kit band is the strip's row: its root element is the DOM host every measurement reads
+  const tabBandRef = ref<{ $el?: HTMLElement } | null>(null);
+  const tabsEl = computed(() => tabBandRef.value?.$el ?? null);
   const paneEl = ref<HTMLElement | null>(null); // the pane root (zone-math measurements)
 
   function toggleActionsMenu(): void {

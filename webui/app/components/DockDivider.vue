@@ -1,17 +1,22 @@
 <template>
-  <div
+  <!--
+    THE SPLIT HANDLE: the kit's Separator owns the role/aria (a vertical separator divides a
+    row, a horizontal one a column), the class carries the dock sheet's handle geometry, and
+    the gesture (pointer capture, the drag/end contract) stays the shell's.
+  -->
+  <Separator
     class="dock-divider"
     :class="{ active: dragging, snap: snapped, column: column }"
+    :orientation="column ? 'horizontal' : 'vertical'"
     @pointerdown="start"
     @pointermove="move"
     @pointerup="stop"
-    @pointercancel="stop"
-    role="separator"
-    :aria-orientation="column ? 'horizontal' : 'vertical'" />
+    @pointercancel="stop" />
 </template>
 
 <script setup lang="ts">
   import { ref } from "vue";
+  import { Separator } from "@ui-sdk/vue/separator";
 
   const props = defineProps<{
     column?: boolean;

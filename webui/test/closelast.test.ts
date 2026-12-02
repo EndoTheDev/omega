@@ -379,10 +379,13 @@ describe("the pane-seat repair through reload (card t_9855a20e)", () => {
 });
 
 describe("the chrome wiring (DockPane source pins)", () => {
+  const strip = (): string => src("app/components/ui/TabStrip.vue");
+
   it("the tab X rides component closability ALONE - population no longer removes it", () => {
     const pane = src("app/components/DockPane.vue");
-    // the tab close button still renders behind tabClosable - NO census term
-    assert.match(pane, /v-if="tabClosable\(t\)"/);
+    // the chip resolves closability from the component; the kit gates the button on it
+    assert.match(pane, /closable: tabClosable\(t\)/);
+    assert.match(strip(), /v-if="tab\.closable"/);
     assert.doesNotMatch(
       pane,
       /tabClosable.*isLastMainPane/,
@@ -414,12 +417,13 @@ describe("the chrome wiring (DockPane source pins)", () => {
     assert.match(pane, /const lastTabLocked = computed\(\(\) => lastTabLockedIn\(props\.node\)\);/);
     // the surface: dimmed class, aria-disabled, OUT of the tab order (a
     // keyboard focus must never reach a close that cannot happen)
-    assert.match(pane, /:class="\{ locked: lastTabLocked \}"/);
-    assert.match(pane, /:aria-disabled="lastTabLocked \|\| undefined"/);
-    assert.match(pane, /:tabindex="lastTabLocked \? -1 : undefined"/);
+    assert.match(pane, /locked: lastTabLocked\.value/);
+    assert.match(strip(), /:class="\{ locked: tab\.locked \}"/);
+    assert.match(strip(), /:aria-disabled="tab\.locked \|\| undefined"/);
+    assert.match(strip(), /:tabindex="tab\.locked \? -1 : undefined"/);
     assert.match(
-      pane,
-      /:title="lastTabLocked \? 'the last tab cannot close' : 'close tab'"/,
+      strip(),
+      /:title="tab\.locked \? 'the last tab cannot close' : 'close tab'"/,
       "the lock explains itself on hover",
     );
     // the click path refuses before it asks the store, and the live X keeps its old.

@@ -90,9 +90,11 @@ describe("gate: session routing (open/focus, never a duplicate)", () => {
 describe("gate: sidebar tabs unclosable", () => {
   it("tab chrome follows the TAB, not the pane (t_d6b657a7)", () => {
     const pane = src("app/components/DockPane.vue");
-    assert.match(pane, /v-if="tabClosable\(t\)"/);
+    const strip = src("app/components/ui/TabStrip.vue");
+    assert.match(pane, /closable: tabClosable\(t\)/);
+    assert.match(strip, /v-if="tab\.closable"/);
     assert.doesNotMatch(src("app/assets/css/main.css"), /\.dock-pane\.pinned \.dock-tab-close/);
-    assert.match(pane, /:draggable="true"/);
+    assert.match(strip, /:draggable="true"/);
     assert.doesNotMatch(pane, /draggableTab/);
   });
   it("edge shells: no actions menu, no remove X, and no empty-pane refill menu", () => {

@@ -157,9 +157,15 @@ describe("the store: hide, keep the seat, persist", () => {
 
 describe("the wiring: the chip renders only when visible, the strip holds the restore", () => {
   const pane = read("webui", "app", "components", "DockPane.vue");
+  const strip = read("webui", "app", "components", "ui", "TabStrip.vue");
 
   it("a hidden chip does not render, and the body follows the active VISIBLE chip", () => {
-    assert.match(pane, /v-if="!tabHidden\(t\)"/);
+    assert.match(
+      pane,
+      /\.filter\(\(\{ t \}\) => !tabHidden\(t\)\)/,
+      "the strip's data drops hidden chips before the kit renders them",
+    );
+    assert.match(strip, /v-for="tab in tabs"/, "the kit renders exactly the visible set");
     assert.match(pane, /function tabHidden\(tab: DockTab\): boolean \{/);
     assert.match(pane, /const activeIndex = computed\(\(\) => \{/);
     assert.match(pane, /:tab="activeTab"/);

@@ -224,6 +224,10 @@ left, tab actions right, 22px min-height, 14px lead-in clearing the
 The band renders OUTSIDE the panel's scrollport, structurally pinned:
 scrolling the body never moves the band. Band action buttons use the
 shared `.band-tool` look (dimmed at rest, hover raises, disabled 0.4).
+The `strip` variant is the pane tab strip's header: the same component,
+no panel numbers - the `.dock-tabbar` row (35px, pinned panes 34px) is
+the one source of its geometry, and the chips render through the kit's
+`TabStrip` (see The dock model).
 The BAND POSITION CONTRACT: the tools/settings/insights
 tab roots stop sitting the band inside - the band is the host frame's
 top row, never a child of the scroll body (the 22/14 numbers above are
@@ -416,6 +420,18 @@ Everything else animates through `transition`, not keyframes.
 
 ## The dock model
 
+- **The chrome is the kit's.** `DockPane`'s header is the kit's
+  `TabBand` in `strip` mode and its chips are the kit's `TabStrip`
+  (`ui/TabStrip.vue`); the tab and pane right-clicks register rows
+  through the injected `CONTEXT_MENU_KEY` service, never a local menu
+  store; `DockDivider` renders the foundation's `Separator` (role and
+  aria from the behavior package) and keeps the shell's pointer gesture.
+  DOM roles, aria, the drop caret, the key grammar and the persisted
+  layout are unchanged - the kit owns the composition, the dock owns the
+  semantics. The drag ghost stays content markup: a preview has no
+  interaction of its own, and its glyph is the kit's `Icon`. The
+  inspector panel stays a chrome-free module host - the pane around it
+  (strip, divider, drop zones) is the compositor.
 - **The shell is a pane tree, not fixed slots.** `composables/dock.ts`
   owns the persisted tree (splits + panes, under the desktop
   persistence key); `DockSplit`/`DockPane`/`DockDivider` render it. The
@@ -718,12 +734,21 @@ SPA bundles only the parts the kit uses.
   string v-model. Escape is not owned (no popup), and the host owns
   dismissal.
 - `TabBand.vue` - the universal panel top bar (title left, actions
-  right, outside every scrollport). `ContextMenu.vue` - the one menu
-  surface (store-fed, injected by `CONTEXT_MENU_KEY`). `Icon.vue` - the
-  icon wrapper (lucide by name, unknown name throws). `TogglePill.vue` -
-  the one switch. `BandSelect.vue` - the themed select (chip + listbox).
-  These five keep their current behavior and public props until their
-  adopt-on-touch rewrite; the new pair is built on the foundation now.
+  right, outside every scrollport). Its `strip` variant is the PANE TAB
+  STRIP's row: it renders its default slot raw (the host's tablist and
+  controls stay direct children of the header) and declares none of the
+  panel numbers, so the dock sheet's `.dock-tabbar` geometry (35px, 2px
+  gap, 4px right inset) is the only source. `TabStrip.vue` - the pane
+  strip's tablist: chips are data (`TabStripEntry` in `ui/tabStrip.ts`),
+  the kit renders `role="tab"`, the selected state, the glyph/badge/label,
+  the close affordance and the drag hooks, and emits the host's dock
+  semantics (select, tabmenu, close, dragstart, dragover, drop).
+  `ContextMenu.vue` - the one menu surface (store-fed, injected by
+  `CONTEXT_MENU_KEY`). `Icon.vue` - the icon wrapper (lucide by name,
+  unknown name throws). `TogglePill.vue` - the one switch.
+  `BandSelect.vue` - the themed select (chip + listbox). These five keep
+  their current behavior and public props until their adopt-on-touch
+  rewrite; the new pair is built on the foundation now.
 
 The band seat's paint is the `.kit-tool` class in `main.css`, carried only
 by the kit's primitives, so pre-kit capsule markup keeps its current look

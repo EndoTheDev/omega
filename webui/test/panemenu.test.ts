@@ -76,7 +76,7 @@ describe("the wiring: the pane area registers into the shared store", () => {
     );
     assert.match(
       pane,
-      /openContextMenu\(e\.clientX, e\.clientY, rows\)\) e\.preventDefault\(\)/,
+      /if \(openRows\(rows, e\)\) e\.preventDefault\(\)/,
       "the native menu is suppressed only when a menu actually opens",
     );
   });

@@ -84,23 +84,25 @@ describe("dockTabMenuItems: close, close others", () => {
 
 describe("the wiring: one surface, selected row, no local menu", () => {
   const pane = read("webui", "app", "components", "DockPane.vue");
+  const strip = read("webui", "app", "components", "ui", "TabStrip.vue");
   const app = read("webui", "app", "app.vue");
   const menu = read("webui", "app", "components", "ui", "ContextMenu.vue");
 
   it("the tab's right-click prevents the native menu and opens the shared one", () => {
-    assert.match(pane, /@contextmenu\.prevent\.stop="onTabContextMenu\(\$event, i\)"/);
-    assert.match(pane, /function onTabContextMenu\(e: MouseEvent, index: number\)/);
+    assert.match(strip, /@contextmenu\.prevent\.stop="\$emit\('tabmenu', tab\.index, \$event\)"/);
+    assert.match(pane, /function onTabContextMenu\(index: number, e: MouseEvent\)/);
+    assert.match(pane, /inject\(CONTEXT_MENU_KEY, null\)/, "the 0.19.4 capsule service is the door");
     assert.match(
       pane,
-      /onTabContextMenu[\s\S]*?openContextMenu\(\s*e\.clientX,\s*e\.clientY,\s*dockTabMenuItems\(props\.node, index,/,
-      "the dock tab registers its rows into the shared store",
+      /onTabContextMenu[\s\S]*?void openRows\(\s*dockTabMenuItems\(props\.node, index,/,
+      "the dock tab registers its rows into the shared menu",
     );
   });
 
   it("the right-click selects the tab it menus", () => {
     assert.match(
       pane,
-      /function onTabContextMenu\(e: MouseEvent, index: number\) \{\s*api\.focus\(props\.node\.id, index\);/,
+      /function onTabContextMenu\(index: number, e: MouseEvent\) \{\s*api\.focus\(props\.node\.id, index\);/,
     );
   });
 

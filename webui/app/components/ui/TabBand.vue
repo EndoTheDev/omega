@@ -5,35 +5,46 @@
   -->
   <header
     class="tab-band"
-    :class="{ flush: lead === false }">
-    <span
-      class="tab-band-title"
-      :title="titleAttr ?? undefined">{{ title }}</span>
-    <!-- the LEAD seat (the kanban board selector) -->
-    <div
-      v-if="$slots.lead"
-      class="tab-band-lead">
-      <slot name="lead" />
-    </div>
-    <div
-      v-if="$slots.default"
-      class="tab-band-actions"
-      role="toolbar"
-      :aria-label="title + ' actions'">
-      <!-- the parent's buttons carry their own aria-labels; .band-tool is the shared look -->
+    :class="{ flush: lead === false, strip }">
+    <template v-if="strip">
       <slot />
-    </div>
+    </template>
+    <template v-else>
+      <span
+        class="tab-band-title"
+        :title="titleAttr ?? undefined">{{ title }}</span>
+      <!-- the LEAD seat (the kanban board selector) -->
+      <div
+        v-if="$slots.lead"
+        class="tab-band-lead">
+        <slot name="lead" />
+      </div>
+      <div
+        v-if="$slots.default"
+        class="tab-band-actions"
+        role="toolbar"
+        :aria-label="title + ' actions'">
+        <!-- the parent's buttons carry their own aria-labels; .band-tool is the shared look -->
+        <slot />
+      </div>
+    </template>
   </header>
 </template>
 
 <script setup lang="ts">
   withDefaults(
     defineProps<{
-      title: string;
+      title?: string;
       titleAttr?: string;
       lead?: boolean;
+      /**
+       * the strip variant: a pane header's composition row, not a panel band. It renders the
+       * default slot RAW (the host's tablist + controls stay direct children), so the dock
+       * sheet's .dock-tabbar row is the only source of the strip's geometry numbers.
+       */
+      strip?: boolean;
     }>(),
-    { lead: true },
+    { title: "", lead: true, strip: false },
   );
 </script>
 
@@ -42,6 +53,14 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex: none;
+  }
+  /*
+   * The PANEL band's numbers. Guarded off the strip: a strip header inherits the dock
+   * sheet's .dock-tabbar row verbatim (the 14px lead-in clears the -8px pane tuck, which a
+   * strip does not have), so none of these may reach it.
+   */
+  .tab-band:not(.strip) {
     gap: 4px;
     /*
      * min-height, not height: a band action taller than the row (the settings filter, the
@@ -50,10 +69,14 @@
     min-height: 22px;
     margin-top: 14px;
     padding: 0 8px;
-    flex: none;
   }
-  .tab-band.flush {
+  .tab-band:not(.strip).flush {
     margin-top: 0;
+  }
+  /* a strip header stretches its children (the .dock-tabbar row) and packs from the start */
+  .tab-band.strip {
+    align-items: stretch;
+    justify-content: flex-start;
   }
   .tab-band-title {
     min-width: 0;

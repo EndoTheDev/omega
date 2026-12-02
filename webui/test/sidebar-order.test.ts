@@ -81,7 +81,8 @@ describe("AppSidebar: the ruled panel order (card t_7ee0a673)", () => {
   });
 
   it("ONE ALIGNED WIDTH - the band's 8px inset is the whole stack's inset (card t_7ee0a673)", () => {
-    const bandRule = tabband.match(/\.tab-band\s*\{[^}]*\}/)?.[0] ?? "";
+    // the panel band's numbers (the strip variant carries none of them)
+    const bandRule = tabband.match(/\.tab-band:not\(\.strip\)\s*\{[^}]*\}/)?.[0] ?? "";
     assert.match(bandRule, /padding:\s*0\s+8px/, "the band title insets 8px - the reference edge");
     // the button row: same 8px sides (pinned above via.new-row)
     const newRow = sidebar.match(/\.new-row\s*\{[^}]*\}/)?.[0] ?? "";
