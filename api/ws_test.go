@@ -68,6 +68,10 @@ func TestSocketPushesTypedFrames(t *testing.T) {
 	defer ts.Close()
 
 	conn := dialSocket(t, ts)
+	// Same attach ordering as notices_toast_wiring_test.go: Dial returns before Attach.
+	if !waitSubscribers(t, s, 1) {
+		t.Fatal("connection never attached to the hub")
+	}
 	if err := conn.WriteJSON(map[string]any{"type": "subscribe", "topics": []string{"chat"}}); err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
