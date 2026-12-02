@@ -135,6 +135,27 @@ describe("the worked consumer: the kanban board declares its verbs", () => {
   });
 });
 
+describe("the second worked consumer: the files tree declares its row verbs", () => {
+  const treeVue = read("harness", "files", "ui", "FileTree.vue");
+
+  it("injects the key with a null default - never the store's opener", () => {
+    assert.match(treeVue, /import \{ CONTEXT_MENU_KEY \} from "~\/composables\/contextMenu"/);
+    assert.match(treeVue, /const contextMenu = inject\(CONTEXT_MENU_KEY, null\)/);
+    assert.doesNotMatch(treeVue, /\bopenContextMenu\b/, "no capsule opens the store itself");
+  });
+
+  it("a right-click declares the pointed row's verbs through the service", () => {
+    const fn = treeVue.slice(treeVue.indexOf("function onRowMenu"));
+    const body = fn.slice(0, fn.indexOf("\n  }"));
+    assert.match(body, /fileMenuItems\(/, "the pure builder owns the verb list");
+    assert.match(
+      body,
+      /if \(contextMenu\?\.open\(items, e\)\) e\.preventDefault\(\)/,
+      "suppress the native menu only when the kit opened one",
+    );
+  });
+});
+
 describe("the shell half: one provider, one surface", () => {
   const appVue = read("webui", "app", "app.vue");
 

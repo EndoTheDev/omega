@@ -157,23 +157,22 @@ describe("the band contract (structural pins, no DOM)", () => {
   const tree = read("../harness/files/ui/FileTree.vue");
   const icons = read("app/composables/icons.ts");
 
-  it("the Files tab renders the shared TabBand with the four actions", () => {
+  it("the Files tab renders the shared TabBand with the four kit action seats", () => {
     assert.match(tab, /<TabBand/, "the band is the shared component");
+    assert.match(tab, /import TabBand from "~\/components\/ui\/TabBand\.vue"/, "imported, never an auto-import global");
     assert.doesNotMatch(tab, /class="files-tool"/, "the private band look is gone (band-tool is the contract)");
-    for (const title of ["add file", "add folder", "refresh", "collapse folders"]) {
-      assert.match(
-        tab,
-        new RegExp(`title="${title}"`),
-        `band button "${title}" carries its title`,
-      );
-    }
+    assert.match(tab, /import BandButton from "~\/components\/ui\/BandButton\.vue"/, "the action seat is the kit's");
+    assert.equal((tab.match(/<BandButton/g) ?? []).length, 4, "exactly the four band actions ride BandButton");
     for (const label of ["add file", "add folder", "refresh files", "collapse folders"]) {
       assert.match(
         tab,
-        new RegExp(`aria-label="${label}"`),
-        `band button "${label}" is labeled`,
+        new RegExp(`label="${label}"`),
+        `band button "${label}" carries its accessible name`,
       );
     }
+    // the title/name split survives: the tooltip stays short where the door is longer
+    assert.match(tab, /title="refresh"/);
+    assert.match(tab, /label="refresh files"/);
   });
 
   it("the band is ONE row: workspace name left, actions right, tree below", () => {
@@ -192,7 +191,7 @@ describe("the band contract (structural pins, no DOM)", () => {
     assert.match(band, /\.band-tool/, "one action-button look for every tab");
   });
 
-  it("the four glyphs ride the icons.ts vocabulary", () => {
+  it("the four glyphs ride the icons.ts vocabulary through the kit's icon prop", () => {
     for (const name of ["file-plus", "folder-plus", "refresh", "unfoldless"]) {
       assert.match(
         icons,
@@ -200,10 +199,10 @@ describe("the band contract (structural pins, no DOM)", () => {
         `${name} is vocabulary`,
       );
     }
-    assert.match(tab, /name="file-plus"/);
-    assert.match(tab, /name="folder-plus"/);
-    assert.match(tab, /name="refresh"/);
-    assert.match(tab, /name="unfoldless"/);
+    assert.match(tab, /icon="file-plus"/);
+    assert.match(tab, /icon="folder-plus"/);
+    assert.match(tab, /icon="refresh"/);
+    assert.match(tab, /icon="unfoldless"/);
   });
 
   it("create buttons disable when the root listing refused to load", () => {

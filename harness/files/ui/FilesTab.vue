@@ -16,37 +16,26 @@
         v-if="headerName"
         :title="headerName"
         :title-attr="headerRoot">
-        <button
-          class="band-tool"
-          title="add file"
-          aria-label="add file"
+        <BandButton
+          label="add file"
+          icon="file-plus"
           :disabled="toolsLocked"
-          @click="startCreate('file')">
-          <Icon name="file-plus" :size="13" />
-        </button>
-        <button
-          class="band-tool"
-          title="add folder"
-          aria-label="add folder"
+          @click="startCreate('file')" />
+        <BandButton
+          label="add folder"
+          icon="folder-plus"
           :disabled="toolsLocked"
-          @click="startCreate('folder')">
-          <Icon name="folder-plus" :size="13" />
-        </button>
-        <button
-          class="band-tool"
+          @click="startCreate('folder')" />
+        <BandButton
+          label="refresh files"
           title="refresh"
-          aria-label="refresh files"
+          icon="refresh"
           :disabled="loadingRoot"
-          @click="refreshFiles">
-          <Icon name="refresh" :size="13" />
-        </button>
-        <button
-          class="band-tool"
-          title="collapse folders"
-          aria-label="collapse folders"
-          @click="collapseFiles">
-          <Icon name="unfoldless" :size="13" />
-        </button>
+          @click="refreshFiles" />
+        <BandButton
+          label="collapse folders"
+          icon="unfoldless"
+          @click="collapseFiles" />
       </TabBand>
       <div class="files-scroll">
         <form
@@ -130,7 +119,8 @@
   import { DOCK_VIEWER_OPEN_KEY, FOCUSED_SESSION_KEY } from "~/composables/viewer";
   import type { ViewerRef } from "~/composables/dockables";
   import FileTree from "./FileTree.vue";
-  import Icon from "~/components/ui/Icon.vue";
+  import TabBand from "~/components/ui/TabBand.vue";
+  import BandButton from "~/components/ui/BandButton.vue";
 
   // `open` is the mobile drawer overlay state.
   defineProps<{
