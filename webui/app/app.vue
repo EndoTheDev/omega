@@ -590,6 +590,7 @@
   import ChatTab from "./components/ChatTab.vue";
   import CommandPalette from "./components/nav/CommandPalette.vue";
   import ContextMenu from "./components/ui/ContextMenu.vue";
+  import { CONTEXT_MENU_KEY, createContextMenuService } from "./composables/contextMenu";
   import {
     createNavHistory,
     locateEntry,
@@ -1223,6 +1224,10 @@
   provide(DOCK_CHAT_OPEN_KEY, (paneId, sessionId) => openChatTab(sessionId, paneId));
 
   provide(DOCK_VIEWER_OPEN_KEY, (v) => dock.openViewer(v));
+
+  // THE context menu service: a capsule declares its rows through this one handle and the
+  // kit's single surface renders them. Imported keys, never the store, cross the boundary.
+  provide(CONTEXT_MENU_KEY, createContextMenuService());
 
   // module-owned openers (a skills row click) hand the open through this event.
   function onViewerOpenEvent(e: Event) {

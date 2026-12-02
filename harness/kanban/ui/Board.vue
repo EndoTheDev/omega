@@ -327,9 +327,9 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from "vue";
+  import { computed, inject, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from "vue";
   import { copyText } from "~/composables/clipboard";
-  import { openContextMenu } from "~/composables/contextMenu";
+  import { CONTEXT_MENU_KEY } from "~/composables/contextMenu";
   import DetailDrawer from "./board/DetailDrawer.vue";
   import { cardMenuItems } from "./board/cardMenu";
   import { boardMenuItems } from "./board/boardMenu";
@@ -1058,26 +1058,26 @@
     setNotice(`card ${t.id} stopped`);
   }
 
+  // A capsule surface declares its rows; the kit opens the one menu. Null when the host
+  // offers no service - the surface still renders and the browser's own menu stands.
+  const contextMenu = inject(CONTEXT_MENU_KEY, null);
+
   // The right-click menus the card under the pointer (the closures capture it), never the
   // drawer's selection. Archive rides moveBoard, the lane arrow's own PATCH; Stop rides the
   // same PATCH plus the session stop; Delete is the drawer's DELETE, behind the arm above.
   function onCardMenu(e: MouseEvent, t: BoardTask) {
-    e.preventDefault();
-    void openContextMenu(
-      e.clientX,
-      e.clientY,
-      cardMenuItems(
-        { id: t.id, status: t.status },
-        {
-          open: () => openDetail(t),
-          copyId: () => void copyCardId(t.id),
-          stop: () => void stopCard(t),
-          archive: () => void moveBoard(t, "archived"),
-          remove: () => onCardDeleteRow(t),
-        },
-        armedCardDelete.value === t.id,
-      ),
+    const rows = cardMenuItems(
+      { id: t.id, status: t.status },
+      {
+        open: () => openDetail(t),
+        copyId: () => void copyCardId(t.id),
+        stop: () => void stopCard(t),
+        archive: () => void moveBoard(t, "archived"),
+        remove: () => onCardDeleteRow(t),
+      },
+      armedCardDelete.value === t.id,
     );
+    if (contextMenu?.open(rows, e)) e.preventDefault();
   }
 
   // The board surface's right-click: Rename and Delete, the board dropdown's own two verbs.
@@ -1086,15 +1086,11 @@
   function onBoardMenu(e: MouseEvent) {
     const target = e.target as HTMLElement | null;
     if (target?.closest?.(".card, .drawer, input, textarea")) return;
-    e.preventDefault();
-    void openContextMenu(
-      e.clientX,
-      e.clientY,
-      boardMenuItems(
-        { name: boardName.value, armed: confirmingRemove.value },
-        { rename: startRename, remove: removeBoardClick },
-      ),
+    const rows = boardMenuItems(
+      { name: boardName.value, armed: confirmingRemove.value },
+      { rename: startRename, remove: removeBoardClick },
     );
+    if (contextMenu?.open(rows, e)) e.preventDefault();
   }
 
   const selected = ref<BoardTask | null>(null);

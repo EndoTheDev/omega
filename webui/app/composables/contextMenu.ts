@@ -2,14 +2,18 @@
 // Every chrome surface registers its item list here; browser-rendered content (chat text,
 // file previews, links, images) keeps the browser's own menu.
 //
-// Flat items with separators only: no submenus, no icons.
+// Flat items with separators only: no submenus. A row may name an iconset glyph; the kit
+// draws it, the declarer never touches markup.
 
-import { computed, ref, shallowRef } from "vue";
+import { computed, ref, shallowRef, type InjectionKey } from "vue";
+import type { IconName } from "./icons.ts";
 
 export interface ContextMenuItem {
   /** stable id ("tab:close") - the list key, never shown */
   id: string;
   label: string;
+  /** an iconset name (composables/icons.ts); the surface renders it, the declarer never draws */
+  icon?: IconName;
   /** the chord that would do the same thing; text only, never a binding */
   shortcut?: string;
   /**
@@ -227,4 +231,30 @@ export function handleContextMenuKey(key: string): boolean {
     default:
       return false;
   }
+}
+
+/** the pointer that asked for a menu: a DOM event satisfies it, so does a test stand-in */
+export interface ContextMenuPointer {
+  clientX: number;
+  clientY: number;
+}
+
+/**
+ * THE CAPSULE CONTRACT: a module surface declares its rows and the kit renders them at the
+ * pointer. The shell provides one handle; a capsule injects CONTEXT_MENU_KEY with a null
+ * default, so a surface stays usable in a host that offers no menu (it just gets the
+ * browser's own).
+ */
+export interface ContextMenuService {
+  /** false when the declaration carries nothing to fire - the right-click did nothing */
+  open(rows: readonly ContextMenuEntry[], at: ContextMenuPointer): boolean;
+}
+
+export const CONTEXT_MENU_KEY: InjectionKey<ContextMenuService> =
+  Symbol("omega-context-menu");
+
+export function createContextMenuService(): ContextMenuService {
+  return {
+    open: (rows, at) => openContextMenu(at.clientX, at.clientY, rows),
+  };
 }
