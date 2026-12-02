@@ -424,7 +424,15 @@ jobs:
     # published; the per-merge train leg carries the sub-second gocyclo
     # budget alone because the deadcode leg is a whole-program build. The
     # fixture runs too: a ratchet nobody has watched bite is not proven.
-    runs-on: ubuntu-latest
+    #
+    # windows-latest, not ubuntu: the deadcode budget counts whole-program
+    # reachability, which is GOOS-dependent - functions reachable only
+    # through Windows-tagged call sites (the desktop host) are unreachable
+    # to a Linux analysis, so the same tree measures ~59 higher there and
+    # every tag reds. The baseline is recorded on windows/amd64; this leg
+    # measures the platform the baseline names. Same runner class as
+    # desktop-windows below.
+    runs-on: windows-latest
     permissions:
       contents: read
     steps:
@@ -434,14 +442,17 @@ jobs:
           go-version: "1.26"
 
       - name: Install the code-health tools
+        shell: bash
         run: |
           go install github.com/fzipp/gocyclo/cmd/gocyclo@v0.6.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: The fixture proves the gate bites
+        shell: bash
         run: bash scripts/code-health_test.sh
 
       - name: Code-health ratchet (deadcode + gocyclo budgets)
+        shell: bash
         run: bash scripts/code-health.sh
 
   release:
