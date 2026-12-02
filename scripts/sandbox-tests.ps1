@@ -175,7 +175,9 @@ function Invoke-GuestRun([string]$specPath) {
     Write-Host "  node: $((Invoke-Native 'node' @('--version')).Output.Trim())"
     foreach ($name in @('python3', 'cat')) {
         $tool = Get-Command $name -ErrorAction SilentlyContinue
-        Write-Host "  ${name}: $(if ($tool) { $tool.Source } else { 'missing' })"
+        $where = 'missing'
+        if ($tool -and $tool.Source) { $where = $tool.Source }
+        Write-Host "  ${name}: $where"
     }
 
     $started = (Get-Date).ToUniversalTime()
