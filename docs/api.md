@@ -584,7 +584,8 @@ reports close").
 That timer is the liveness
 heartbeat, not a poller: no GET repeats on a cadence anywhere in the
 shell (the one repeated GET in the product is a module pane, the
-observability tab's 5s ring read, see above). The `chips` topic feeds
+observability tab's 5s ring read, see
+[api-config.md](api-config.md)). The `chips` topic feeds
 the pending chip's live tail; `runs`
 edges clear the pulse and wake an awaiting yielded call; `canvas` feeds
 the panel store and the toast funnel; the verdict list has no topic of

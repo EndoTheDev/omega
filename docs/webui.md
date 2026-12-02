@@ -740,7 +740,7 @@ The per-surface reference - chat, composer, tabs, kanban, Settings, panes - move
   paperclip attach; the
   retry face is retired - the newest response's action row carries the
   msg-retry chip; `/` command palette + `@` mention
-  picker, see below; the composer shape law lives in
+  picker, see [webui-tabs.md](webui-tabs.md); the composer shape law lives in
   [`.agents/DESIGN.md`](../.agents/DESIGN.md),
   pinned by the 22-composer journey and
   `webui/test/composershape.test.ts`; `ModelSelect` + the shared `BandSelect` effort chip (the dedicated
