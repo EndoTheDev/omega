@@ -2,7 +2,9 @@
 
 The harness is the opinions tier: in-process Go capsules that provide
 capabilities to omega. Each module implements the `Plugin` interface
-from `agent/plugin.go` and mounts into a shared `Context`.
+from `agent/plugin.go` and mounts into a shared `Context`. The SDK
+contract, the mount lifecycle and a worked capsule:
+[docs/sdk.md](../docs/sdk.md).
 
 ## Reading rule
 
