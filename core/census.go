@@ -120,42 +120,51 @@ func (s CensusSnapshot) Equal(o CensusSnapshot) bool {
 		slices.Equal(s.Handles, o.Handles)
 }
 
-// Diff lists the first surface names that differ between two censuses.
+// Diff lists the surfaces that differ between two censuses, item by item, in
+// either direction.
 func (s CensusSnapshot) Diff(o CensusSnapshot) []string {
+	out := s.Added(o)
+	out = append(out, o.Added(s)...)
+	slices.Sort(out)
+	return out
+}
+
+// Added lists the surfaces s carries that o does not: one "slot <name>" or
+// "<field>: <entry>" line per entry, plus the count fields s runs more of. A
+// drift check calls it from the side that must not have moved - a teardown
+// reads the post-dismount census against the pre-dismount one.
+func (s CensusSnapshot) Added(o CensusSnapshot) []string {
 	var out []string
-	if !maps.Equal(s.Slots, o.Slots) {
-		seen := map[string]bool{}
-		for k := range s.Slots {
-			seen[k] = true
-			if !o.Slots[k] {
-				out = append(out, "slot "+k)
-			}
+	for k := range s.Slots {
+		if !o.Slots[k] {
+			out = append(out, "slot "+k)
 		}
-		for k := range o.Slots {
-			if !seen[k] {
-				out = append(out, "slot "+k)
+	}
+	add := func(field string, older, newer []string) {
+		had := make(map[string]bool, len(older))
+		for _, e := range older {
+			had[e] = true
+		}
+		for _, e := range newer {
+			if !had[e] {
+				out = append(out, field+": "+e)
 			}
 		}
 	}
-	out = slices.Clone(out)
-	fail := func(name string, a, b []string) {
-		if !slices.Equal(a, b) {
-			out = append(out, name)
-		}
-	}
-	fail("tools", s.Tools, o.Tools)
-	fail("commands", s.Commands, o.Commands)
-	fail("panels", s.Panels, o.Panels)
-	fail("routes", s.Routes, o.Routes)
-	fail("handles", s.Handles, o.Handles)
-	if s.Channels != o.Channels {
+	add("tools", o.Tools, s.Tools)
+	add("commands", o.Commands, s.Commands)
+	add("panels", o.Panels, s.Panels)
+	add("routes", o.Routes, s.Routes)
+	add("handles", o.Handles, s.Handles)
+	if s.Channels > o.Channels {
 		out = append(out, "channels")
 	}
-	if s.PromptSectioners != o.PromptSectioners {
+	if s.PromptSectioners > o.PromptSectioners {
 		out = append(out, "prompt_sectioners")
 	}
-	if s.PanelProviders != o.PanelProviders {
+	if s.PanelProviders > o.PanelProviders {
 		out = append(out, "panel_providers")
 	}
+	slices.Sort(out)
 	return out
 }

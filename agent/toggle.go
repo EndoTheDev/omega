@@ -169,7 +169,7 @@ func (r *Registry) toggleOff(ctx *core.Context, name string, deps core.StartDeps
 		}
 	}
 	after := core.Census(ctx)
-	if grew := censusGrew(before, after); len(grew) > 0 {
+	if grew := after.Added(before); len(grew) > 0 {
 		err := fmt.Errorf("disable %q rejected: the census grew during teardown (%s) - the module does not fully dismount", name, strings.Join(grew, ", "))
 		r.logRefusal(name, "toggle.census", err)
 		r.remountForReset(ctx, cascade, deps)
@@ -220,7 +220,7 @@ func (r *Registry) toggleOn(ctx *core.Context, name string, deps core.StartDeps)
 		return err
 	}
 	after := core.Census(ctx)
-	if shrank := censusShrank(before, after); len(shrank) > 0 {
+	if shrank := before.Added(after); len(shrank) > 0 {
 		err := fmt.Errorf("enable %q rejected: enabling shrank the census (%s) - other surface disappeared", name, strings.Join(shrank, ", "))
 		r.logRefusal(name, "toggle.census", err)
 		return err
@@ -260,69 +260,3 @@ func (r *Registry) remountForReset(ctx *core.Context, cascade []string, deps cor
 	}
 }
 
-// censusGrew lists the surfaces after that did not exist.
-func censusGrew(before, after core.CensusSnapshot) []string {
-	var out []string
-	for k := range after.Slots {
-		if !before.Slots[k] {
-			out = append(out, "slot "+k)
-		}
-	}
-	out = append(out, listAdded("tools", before.Tools, after.Tools)...)
-	out = append(out, listAdded("commands", before.Commands, after.Commands)...)
-	out = append(out, listAdded("panels", before.Panels, after.Panels)...)
-	out = append(out, listAdded("routes", before.Routes, after.Routes)...)
-	out = append(out, listAdded("handles", before.Handles, after.Handles)...)
-	if after.Channels > before.Channels {
-		out = append(out, "channels")
-	}
-	if after.PromptSectioners > before.PromptSectioners {
-		out = append(out, "prompt_sectioners")
-	}
-	if after.PanelProviders > before.PanelProviders {
-		out = append(out, "panel_providers")
-	}
-	sort.Strings(out)
-	return out
-}
-
-// censusShrank lists the surfaces before that are gone.
-func censusShrank(before, after core.CensusSnapshot) []string {
-	var out []string
-	for k := range before.Slots {
-		if !after.Slots[k] {
-			out = append(out, "slot "+k)
-		}
-	}
-	out = append(out, listAdded("tools", after.Tools, before.Tools)...)
-	out = append(out, listAdded("commands", after.Commands, before.Commands)...)
-	out = append(out, listAdded("panels", after.Panels, before.Panels)...)
-	out = append(out, listAdded("routes", after.Routes, before.Routes)...)
-	out = append(out, listAdded("handles", after.Handles, before.Handles)...)
-	if after.Channels < before.Channels {
-		out = append(out, "channels")
-	}
-	if after.PromptSectioners < before.PromptSectioners {
-		out = append(out, "prompt_sectioners")
-	}
-	if after.PanelProviders < before.PanelProviders {
-		out = append(out, "panel_providers")
-	}
-	sort.Strings(out)
-	return out
-}
-
-// listAdded lists entries of newer that are absent from older.
-func listAdded(what string, older, newer []string) []string {
-	var out []string
-	had := map[string]bool{}
-	for _, e := range older {
-		had[e] = true
-	}
-	for _, e := range newer {
-		if !had[e] {
-			out = append(out, what+": "+e)
-		}
-	}
-	return out
-}
