@@ -63,6 +63,16 @@ gate + soak automation.
    card. A card that conflicts or replays wrong is dropped from the batch
    (strike law below) and the rest still land.
 
+   The battery's Go and webui legs can run inside Windows Sandbox instead of
+   on the host (`TRAIN_SANDBOX_TESTS=1`, default off until a real card proves
+   it green). The runner stages this tree and its toolchains into the folder
+   `bench/windows-sandbox.wsb` maps, drives the sandbox through the `wsb` CLI
+   (`start`, `share`, `exec` as SYSTEM, `stop`), runs `go vet`, `go test` and
+   the webui node suite there, and writes a receipt into that folder; its path
+   rides the gate log. The other legs stay native, and so does the Wails window
+   proof - the sandbox has no WebView2 runtime ([bench.md](bench.md), "The test
+   door").
+
    **A red battery is attributed by the bisect, not by a re-gate.**
    `scripts/train-bisect.sh --chain` walks the batch's merge commits (they
    carry no markers yet - a marker is a landing, and the battery decides
@@ -765,6 +775,7 @@ stable channel from ever seeing a nightly.
 | `docs/release-gate.md`             | the gate's operating law: round cap, noise tags, lens brief, regression set                                                                                       |
 | `scripts/embed-lane.sh`            | the ONE owner of committed `api/static/`                                                                                                                          |
 | `scripts/train-pass.sh`            | one mechanical landing PASS (the batch) + marker refs + strikes + bisect attribution + the `--gate-only` probe seam                                               |
+| `scripts/sandbox-tests.ps1`        | the sandbox test door: stage the tree + toolchains into the mapped folder, run the Go and webui gates there, write the receipt back                                |
 | `scripts/factory-merge.sh`         | the review seat's merge entry: train pinned to one APPROVED card, then prune                                                                                      |
 | `scripts/train-bisect.sh`          | the marker-chain walk: --list, or bisect by check (--chain for a batch's merges)                                                                                  |
 | `scripts/review-at-close.sh`       | fresh review worktree + cold diff vs merge-base                                                                                                                   |
