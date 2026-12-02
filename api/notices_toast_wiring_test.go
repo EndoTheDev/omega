@@ -42,6 +42,11 @@ func TestNoticeReachesSocketAsCanvasToast(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	defer ts.Close()
 	conn := dialSocket(t, ts)
+	// Dial returns on the upgrade's 101, before the handler attaches its subscriber; the
+	// hub never buffers for an absent subscriber, so the emit must not run until attached.
+	if !waitSubscribers(t, s, 1) {
+		t.Fatal("connection never attached to the hub")
+	}
 	if err := conn.WriteJSON(map[string]any{"type": "subscribe", "topics": []string{agentapi.TopicCanvas}}); err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
