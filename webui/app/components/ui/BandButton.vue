@@ -1,0 +1,66 @@
+<template>
+  <!--
+    THE BAND BUTTON: the foundation's native Button with the band seat's paint. The
+    accessible name lives on the host (title defaults to it); disabled is aria-disabled,
+    so the button keeps focus; the Icon wrapper keeps the glyph aria-hidden.
+  -->
+  <Button
+    class="band-tool"
+    type="button"
+    :disabled="disabled"
+    :focusable-when-disabled="disabled || undefined"
+    :aria-label="label"
+    :title="title ?? label"
+    :aria-pressed="pressed"
+    :style="toneStyle"
+    @click="onClick">
+    <Icon
+      v-if="icon"
+      :name="icon"
+      :size="iconSize" />
+    <slot>{{ text }}</slot>
+  </Button>
+</template>
+
+<script setup lang="ts">
+  import { computed } from "vue";
+  import { Button } from "@ui-sdk/vue/button";
+  import Icon from "./Icon.vue";
+  import { cssVar } from "../../composables/tokens";
+
+  const props = withDefaults(
+    defineProps<{
+      /** the accessible name (host title + aria-label) */
+      label: string;
+      /** the tooltip when it must differ from the name */
+      title?: string;
+      /** an Icon vocabulary name */
+      icon?: string;
+      /** 13 is the band/row-action size (DESIGN.md) */
+      iconSize?: number;
+      /** visible text when the default slot is not used */
+      text?: string;
+      /** the toggle state; a pressed button reports aria-pressed */
+      pressed?: boolean;
+      disabled?: boolean;
+      tone?: "plain" | "danger";
+    }>(),
+    { iconSize: 13, disabled: false, tone: "plain", pressed: undefined },
+  );
+
+  const emit = defineEmits<{
+    (e: "click", event: MouseEvent): void;
+  }>();
+
+  // the ONE paint slot the primitive reads from the bridge: danger is --err, and
+  // main.css consumes --band-tool-tone with the plain dim-text fallback.
+  const toneStyle = computed(() =>
+    props.tone === "danger"
+      ? { "--band-tool-tone": cssVar("err") }
+      : undefined,
+  );
+
+  function onClick(event: MouseEvent) {
+    emit("click", event);
+  }
+</script>

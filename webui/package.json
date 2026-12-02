@@ -11,6 +11,8 @@
     "knip": "npx --yes knip@5.88.1 --include exports,files,types,duplicates"
   },
   "dependencies": {
+    "@ui-sdk/core": "0.1.0-beta.23",
+    "@ui-sdk/vue": "0.1.0-beta.23",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "highlight.js": "^11.12.0",
