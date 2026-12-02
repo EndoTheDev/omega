@@ -87,7 +87,7 @@ interface for what it calls and resolves the key. Two closed
 namespaces (proposing a new key is a design event, argued in a
 card):
 
-### Need keys (8; the loop's shopping list, `agent/seams.go` faces)
+### Need keys (7; the loop's shopping list, `agent/seams.go` faces)
 
 Resolved + shape-asserted at bind; missing supply = the documented
 floor (nil-safe degradation), wrong shape = loud boot failure naming
@@ -103,7 +103,7 @@ the need:
 | `prompt`    | system prompt + guidelines | `prompt/`       |
 | `approvals` | the smart approval gate    | `approval/`     |
 
-### Capsule-service keys (6; owner-offered sharing)
+### Capsule-service keys (7; owner-offered sharing)
 
 | Key              | Service                                    | Example consumers |
 | ---------------- | ------------------------------------------ | ------------------ |
@@ -113,6 +113,7 @@ the need:
 | `cron`           | Scheduled prompts (crons.yaml)             | the jobs surface |
 | `notifications`  | Finished-things store (SQLite)             | `cron/`, `delegate/`, `kanban/` (the finished-notifier faces) |
 | `verdicts`       | Verdict cards (the blocking `verdict` tool)| `approval/` (the manual-mode card), the verdict routes |
+| `chat-runs`      | Live-run state for a session (the shell offers this one at mount, `api/http_channel.go`; no capsule owns it) | `store/`'s session list (its own `ChatRunsReader` face) |
 
 ### The additive rails (multiple tenants, appended)
 
