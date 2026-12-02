@@ -37,6 +37,11 @@
             v-if="entry.checked !== undefined"
             class="context-menu-check"
             aria-hidden="true">{{ entry.checked ? "✓" : "" }}</span>
+          <Icon
+            v-if="entry.icon"
+            class="context-menu-icon"
+            :name="entry.icon"
+            :size="13" />
           <span class="context-menu-label">{{ entry.label }}</span>
           <span
             v-if="entry.shortcut"
@@ -49,6 +54,7 @@
 
 <script setup lang="ts">
   import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+  import Icon from "./Icon.vue";
   import {
     contextMenuActive,
     contextMenuEntries,
@@ -168,6 +174,11 @@
   }
   .context-menu-label {
     flex: 1 1 auto;
+  }
+  /* a declared glyph: 13px, the row-action size, and it never takes the label's room */
+  .context-menu-icon {
+    flex: none;
+    color: var(--text-dim);
   }
   .context-menu-item:disabled {
     opacity: 0.4;

@@ -16,7 +16,7 @@ import {
   closeContextMenu,
   contextMenuEntries,
   contextMenuOpen,
-  openContextMenu,
+  createContextMenuService,
   runContextMenuItem,
 } from "../app/composables/contextMenu.ts";
 
@@ -97,10 +97,15 @@ describe("board cards: Open, Copy id, Stop, Archive, Delete", () => {
     assert.deepEqual(d.log, ["open", "copy", "stop", "archive", "delete"]);
   });
 
-  it("the row list is a menu the shared store opens (no local menu)", () => {
+  it("the row list is a menu the kit's service opens (no local menu)", () => {
     const items = cardMenuItems({ id: "t_1", status: "todo" }, calls());
     try {
-      assert.equal(openContextMenu(40, 40, items), true, "the store takes the card's rows");
+      const service = createContextMenuService();
+      assert.equal(
+        service.open(items, { clientX: 40, clientY: 40 }),
+        true,
+        "the kit takes the card's rows",
+      );
       assert.equal(contextMenuOpen.value, true);
       assert.deepEqual(ids(contextMenuEntries.value), ids(items));
       assert.equal(runContextMenuItem(0), true, "a row fires through the store, not the card");
@@ -117,8 +122,10 @@ describe("Board.vue wiring", () => {
     assert.match(boardVue, /class="card"[\s\S]{0,200}@contextmenu="onCardMenu\(\$event, t\)"/);
   });
 
-  it("rides the ONE shell store and the ONE clipboard path", () => {
-    assert.match(boardVue, /import \{ openContextMenu \} from "~\/composables\/contextMenu"/);
+  it("rides the injected kit service and the ONE clipboard path", () => {
+    assert.match(boardVue, /import \{ CONTEXT_MENU_KEY \} from "~\/composables\/contextMenu"/);
+    assert.match(boardVue, /const contextMenu = inject\(CONTEXT_MENU_KEY, null\)/, "a null default keeps the surface host-agnostic");
+    assert.doesNotMatch(boardVue, /\bopenContextMenu\b/, "the capsule declares rows; it never opens the kit's store");
     assert.match(boardVue, /import \{ copyText \} from "~\/composables\/clipboard"/);
     assert.doesNotMatch(boardVue, /new (Mouse)?Event\("contextmenu"\)/, "no synthetic menu");
   });
