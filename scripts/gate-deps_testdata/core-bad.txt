@@ -1,0 +1,2 @@
+PKG github.com/EndoTheDev/omega/core|github.com/EndoTheDev/omega/harness/datadir||
+github.com/EndoTheDev/omega/core

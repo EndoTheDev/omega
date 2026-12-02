@@ -13,6 +13,24 @@ webui (Nuxt SPA, embedded) -> HTTP channel -> agent (loop + tools) -> llm (provi
 | Desktop | `cmd/omega` | `omega desktop`: a Wails v3 window that guarantees one agent instance exists and connects to its origin (detached `omega serve` when none answers; the shell never runs a core). Windows, macOS and linux assets (linux builds with `-tags "desktop,gtk3"`; the plain linux build has no window); `--headless-health` is the portable gate surface. See [adr/0010](adr/0010-embedded-core-desktop-shell.md) |
 | Modules | `harness/`  | In-process Go packages: provider, store, datadir, skills, compactor, observability (logging + the run-event ring, the 0.17.3 fold), memory, prompt, tools, files (the files tool + the /files explorer routes, split out of tools), mcp, delegate, cron, verdict, approval, continuous, notifications, terminal (module `terminal` - the dir, the plugin name and the dockable id agree; it carries shell.run/list/read/kill + the terminal pane), browser, kanban, trust + `datadir` (the imported leaf) |
 
+### Import direction
+
+The tree splits three ways, and `scripts/gate-deps.sh` enforces the split
+(self-tested by `scripts/gate-deps_test.sh`; the gate runs in `build.sh` and
+the train battery):
+
+| Tier             | Paths                          | Import rule                                                        |
+| ---------------- | ------------------------------ | ------------------------------------------------------------------ |
+| Framework        | `core/` `agent/` `llm/` `api/` | never imports `harness/*`, directly or transitively                |
+| Opinion          | `harness/*`                    | imports the framework, and other capsules (`harness` -> `harness`) |
+| Composition root | `cmd/omega`                    | the one place that names a capsule                                 |
+
+The framework tier is the census floor: what remains when every capsule is
+deleted (`agent/api/api_census_test.go`). `harness` -> `harness` edges are
+legal opinions reading other opinions (browser -> datadir, continuous ->
+store + datadir, files -> store + datadir, kanban -> datadir), stated in
+`harness/README.md`; the gate allows them explicitly, never by accident.
+
 No layer skips another. Events are typed structs, dispatched via type
 switch. The provider layer emits events on a channel. The agent layer
 consumes them and runs the tool loop. The HTTP channel exposes
