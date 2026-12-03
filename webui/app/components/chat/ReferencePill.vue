@@ -11,7 +11,7 @@
     :title="title"
     @click="emit('open')">
     <Icon
-      :name="pill.kind === 'skill' ? 'zap' : pill.kind === 'dir' ? 'folder' : 'file-generic'"
+      :name="pill.kind === 'skill' ? 'zap' : pill.kind === 'dir' ? 'folder' : pill.kind === 'url' ? 'link' : 'file-generic'"
       :size="12" />
     <span class="ref-pill-name">{{ pillName }}</span>
   </button>
@@ -31,6 +31,8 @@
   const title = computed(() => {
     if (props.pill.kind === "skill") return "open SKILL.md";
     if (props.pill.kind === "dir") return props.pill.name + " - open the folder";
+    if (props.pill.kind === "url")
+      return props.pill.name + " - sent as text; click for its actions";
     return props.pill.name + " - open in the Files pane";
   });
 </script>

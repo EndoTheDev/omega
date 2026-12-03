@@ -451,7 +451,7 @@ describe("composer chip law wiring (source-pinned, card t_e67c372b)", () => {
 
   it("every chip call site scans with the composer's inline-skill switch", () => {
     assert.ok(
-      composer.includes("const CHIP_SCAN = { inlineSkills: true } as const;"),
+      composer.includes("const CHIP_SCAN = { inlineSkills: true, urls: true } as const;"),
       "one surface switch, named",
     );
     assert.ok(
@@ -483,8 +483,10 @@ describe("composer chip law wiring (source-pinned, card t_e67c372b)", () => {
 
   it("a dir token is pill-eligible and the dir row accept pins it", () => {
     assert.ok(
-      composer.includes('t.kind === "file" || t.kind === "dir" || skillNames.value.has(t.name)'),
-      "isPill carries the dir kind",
+      /t\.kind === "file"\s*\|\|\s*t\.kind === "dir"\s*\|\|\s*t\.kind === "url"\s*\|\|\s*skillNames\.value\.has\(t\.name\)/.test(
+        composer,
+      ),
+      "isPill carries the dir and url kinds",
     );
     assert.ok(
       composer.includes('(isDir ? "/" : "")'),

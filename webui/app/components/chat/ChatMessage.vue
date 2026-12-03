@@ -155,6 +155,8 @@
   // the pill's open: the app always provides the viewer opener (FilesTab rides it).
   const openViewerRef = inject(DOCK_VIEWER_OPEN_KEY, null);
   function openRef(t: RefToken) {
+    // a URL token is text, not a document - the viewer only opens file-shaped refs
+    if (t.kind === "url") return;
     openViewerRef?.({ kind: t.kind, name: t.name });
   }
 

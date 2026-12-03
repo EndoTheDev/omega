@@ -817,6 +817,13 @@ tokens).
   `@skill:<name>` token wears the SAME skill pill whichever door
   injected it (its click opens SKILL.md), while an opaque
   `@session:<id>` stays literal text - neither is a file reference.
+  A URL is a third chip kind (`ScanOpts.urls`, on the composer surface
+  alone): an `http(s)` address pasted or typed stands in the draft as
+  text, wears the link glyph, and its row menu - the injected
+  context-menu key - carries attach as image + remove, so a paste never
+  decides the address was an attachment; the send carries every byte
+  the draft held, which is what typing the URL produced - pinned by
+  `webui/test/composerurl.test.ts`.
   Shift+Enter writes the newline as a
   text node (the editor claims every Enter - plain sends), and Chromium
   hangs a block-final newline in pre-wrap, so every write settles one

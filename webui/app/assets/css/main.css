@@ -1922,6 +1922,13 @@ labels stopped short of the right edge. */
 .ref-pill.skill {
   color: var(--accent);
 }
+/* a URL pill reads the address itself: the chip truncates, the draft keeps every byte */
+.ref-pill.url .ref-pill-name {
+  max-width: 32ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ref-pill .ref-pill-name {
   font-family: var(--mono);
   font-size: 10px;
