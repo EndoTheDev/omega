@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -234,7 +235,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		wire := AttachmentContext(messages)
 		if line := turnPreamble(opts, sessionID); line != "" {
 			// Fresh slice: AttachmentContext may hand back the run's own history, and the
-			// preamble is wire-only (never persisted, never compacted into history).
+			// preamble is wire-only (never persisted).
 			fresh := make([]core.Message, len(wire), len(wire)+1)
 			copy(fresh, wire)
 			wire = append(fresh, core.NewSystem(line))
@@ -914,6 +915,10 @@ func dispatchYieldCall(runCtx context.Context, call core.ToolCall, tool core.Too
 		case err != nil && ctx.Err() == context.DeadlineExceeded:
 			timedOut, isErr = true, true
 			content = fmt.Sprintf("yield call timed out after %s: %v", timeout, err)
+		case err != nil && errors.Is(context.Cause(ctx), core.ErrCallCancelled):
+			// toolcalls.get on a cancelled call reads the intent, not the tool's raw
+			// context-canceled error.
+			content, isErr = core.ErrCallCancelled.Error(), true
 		case err != nil:
 			content, isErr = err.Error(), true
 		default:

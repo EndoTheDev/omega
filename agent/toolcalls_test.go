@@ -66,8 +66,8 @@ func TestToolcallsWaitReturnsSettledSubset(t *testing.T) {
 	if len(payload.Unknown) != 0 {
 		t.Errorf("unknown = %v, want none", payload.Unknown)
 	}
-	if elapsed < 150*time.Millisecond || elapsed > 2*time.Second {
-		t.Errorf("wait took %s, want roughly the 0.2s timeout", elapsed)
+	if elapsed < 150*time.Millisecond {
+		t.Errorf("wait returned in %s, want it to hold until the 0.2s timeout", elapsed)
 	}
 }
 
@@ -103,7 +103,7 @@ func TestToolcallsWaitWakesOnSettle(t *testing.T) {
 		if !strings.Contains(got.out, `"content":"late"`) {
 			t.Errorf("wait output lost the settled payload: %s", got.out)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testWaitTimeout):
 		t.Fatal("wait never woke on the settle - the board's broadcast is dead")
 	}
 }

@@ -15,11 +15,14 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-// TestLoopFlipAckShape drives one turn with an inline call beside an immediate-yield
-// call: the flipped call answers with the fixed-format ack, the ack rides the next turn's
-// wire (the turn continues on the inline half), the preamble names the running call, and
-// nothing of the ack is persisted - the settled result takes that slot instead.
+// TestLoopFlipAckShape drives one turn with an inline call beside a call held open past
+// the turn: the flipped call answers with the fixed-format ack, the ack rides the next
+// turn's wire (the turn continues on the inline half), the preamble names the running
+// call, and nothing of the ack is persisted - the settled result takes that slot instead.
 func TestLoopFlipAckShape(t *testing.T) {
+	// The flipped call blocks until the test releases it, so the running count the turn-2
+	// preamble reads cannot race the settle (the precedent: TestLoopEscalatedPendingMarkerWording).
+	release := make(chan struct{})
 	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "quick", Arguments: map[string]any{}}},
@@ -46,7 +49,14 @@ func TestLoopFlipAckShape(t *testing.T) {
 			"later": {
 				Description: "answers later",
 				Yield:       true,
-				Run:         func(context.Context, map[string]any) (string, error) { return "later:done", nil },
+				Run: func(ctx context.Context, _ map[string]any) (string, error) {
+					select {
+					case <-release:
+						return "later:done", nil
+					case <-ctx.Done():
+						return "", ctx.Err()
+					}
+				},
 			},
 		},
 		YieldLedger: ledger,
@@ -94,6 +104,8 @@ func TestLoopFlipAckShape(t *testing.T) {
 		}
 	}
 
+	// The turn-2 wire is fixed now; let the held call finish and re-enter.
+	close(release)
 	waitForWakes(t, rec, 1)
 	if res := rec.snapshot()[0]; res.ToolCallID != "c2" || res.Content != "later:done" {
 		t.Errorf("wake = %+v, want the one c2 result", res)
@@ -118,4 +130,75 @@ func TestLoopFlipAckShape(t *testing.T) {
 	if settled != 1 {
 		t.Errorf("settled-since-last-turn = %d, want 1", settled)
 	}
+}
+
+// TestLoopCancelSettleReadsAsIntent: toolcalls.cancel on a running call settles it without
+// waking, and the settle content names the cancel - not the tool's raw context error - so
+// toolcalls.get reads the intent (core.ErrCallCancelled's reader).
+func TestLoopCancelSettleReadsAsIntent(t *testing.T) {
+	provider := testutil.NewScripts[agent.Provider]("test",
+		[]core.ProviderStreamEvent{
+			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "quick", Arguments: map[string]any{}}},
+			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c2", Name: "later", Arguments: map[string]any{}}},
+			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "ok"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+	)
+	ledger := agent.NewMemYieldLedger()
+	board := agent.NewYieldBoard(ledger)
+	rec := &wakeRecorder{}
+	started := make(chan struct{}, 1)
+	opts := agent.LoopOptions{
+		Provider: provider,
+		Messages: []core.Message{core.NewUser("go")},
+		Tools: map[string]core.Tool{
+			"quick": {
+				Run: func(context.Context, map[string]any) (string, error) { return "now", nil },
+			},
+			"later": {
+				Description: "runs until cancelled",
+				Yield:       true,
+				Run: func(ctx context.Context, _ map[string]any) (string, error) {
+					started <- struct{}{}
+					<-ctx.Done()
+					return "", ctx.Err()
+				},
+			},
+		},
+		YieldLedger: ledger,
+		YieldBoard:  board,
+		YieldWake:   rec.add,
+	}
+	_, end := runLoop(t, agent.WithSessionID(context.Background(), "s1"), opts)
+	if end.finish != "stop" || end.turns != 2 {
+		t.Fatalf("end = %+v, want stop after 2 turns", end)
+	}
+	select {
+	case <-started:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("the yield call never started")
+	}
+	if err := board.Cancel("s1", "c2"); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	deadline := time.Now().Add(testWaitTimeout)
+	for time.Now().Before(deadline) {
+		if row, ok := board.Lookup("s1", "c2"); ok && row.State == "settled" {
+			if row.Content != "cancelled by toolcalls.cancel" {
+				t.Errorf("settled content = %q, want the cancel intent", row.Content)
+			}
+			if !row.IsError {
+				t.Error("a cancelled settle reads as success")
+			}
+			if n := rec.lenSync(); n != 0 {
+				t.Errorf("wakes = %d, want 0 - the cancelling turn already has its answer", n)
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the cancelled call never settled")
 }

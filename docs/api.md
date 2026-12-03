@@ -814,9 +814,8 @@ ephemeral system row at the tail of the provider wire:
 "N" is the ledger's pending count for the session; "M" counts results
 that settled after the previous turn rendered the line (a cancelled call
 does not count - the cancelling turn already saw it). The line is
-wire-only: never persisted, never part of the compacted history, and
-absent entirely when nothing is running, so a quiet lane costs no
-tokens.
+wire-only: never persisted, and absent entirely when nothing is running,
+so a quiet lane costs no tokens.
 
 ### Batched wakes
 
