@@ -27,6 +27,10 @@ type RunStop struct {
 // ErrUserStopped is the cause a user stop stamps on the work it cut.
 var ErrUserStopped = errors.New("stopped by the user")
 
+// ErrCallCancelled is the cause toolcalls.cancel stamps on the one call it stopped. Not a
+// user stop: the conversation continues and only that call ends.
+var ErrCallCancelled = errors.New("cancelled by toolcalls.cancel")
+
 // NewRunStop returns a fresh, unstopped latch.
 func NewRunStop() *RunStop { return &RunStop{done: make(chan struct{})} }
 

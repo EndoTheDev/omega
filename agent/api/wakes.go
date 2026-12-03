@@ -18,7 +18,7 @@ const maxConsecutiveWakes = 25
 
 // wakeHub is the per-home FIFO of settled results plus the runaway guard.
 type wakeHub struct {
-	mu sync.Mutex
+	mu      sync.Mutex
 	drainMu sync.Mutex
 	byID    map[string][]core.YieldResult
 	wakeSeq map[string]int  // consecutive wake launches without a human reset
@@ -40,29 +40,34 @@ func (h *wakeHub) enqueue(sessionID string, res core.YieldResult) {
 	h.byID[sessionID] = append(h.byID[sessionID], res)
 }
 
-// pushFront puts one result back as the next drain candidate - the launch lost the
-// run-slot race and the live run's finish hook will drain it again.
-func (h *wakeHub) pushFront(sessionID string, res core.YieldResult) {
+// take removes and returns everything the home has queued, in arrival order. The wake
+// path launches ONE turn for the whole batch: results that settled while a run was
+// live re-enter together instead of each spending a wake turn.
+func (h *wakeHub) take(sessionID string) []core.YieldResult {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.byID[sessionID] = append([]core.YieldResult{res}, h.byID[sessionID]...)
+	batch := h.byID[sessionID]
+	if len(batch) == 0 {
+		return nil
+	}
+	delete(h.byID, sessionID)
+	out := make([]core.YieldResult, len(batch))
+	copy(out, batch)
+	return out
 }
 
-// pop takes the home's next result, FIFO.
-func (h *wakeHub) pop(sessionID string) (core.YieldResult, bool) {
+// pushBack returns a batch that lost the launch race to the FRONT of the queue, arrival
+// order preserved, so the live run's finish hook drains it again.
+func (h *wakeHub) pushBack(sessionID string, batch []core.YieldResult) {
+	if len(batch) == 0 {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	q := h.byID[sessionID]
-	if len(q) == 0 {
-		return core.YieldResult{}, false
-	}
-	res := q[0]
-	if len(q) == 1 {
-		delete(h.byID, sessionID)
-	} else {
-		h.byID[sessionID] = q[1:]
-	}
-	return res, true
+	q := make([]core.YieldResult, 0, len(batch)+len(h.byID[sessionID]))
+	q = append(q, batch...)
+	q = append(q, h.byID[sessionID]...)
+	h.byID[sessionID] = q
 }
 
 // dropQueued throws away every queued result for the home and reports how many it
@@ -126,7 +131,7 @@ func (h *wakeHub) park(sessionID string) bool {
 // mode's own contract, not a new loss class: the whole session dies at restart anyway,
 // and a pending result cannot outlive a home that no longer exists.
 type sessionTypedLedger struct {
-	durable agent.YieldLedger
+	durable   agent.YieldLedger
 	ephemeral agent.YieldLedger
 }
 
@@ -225,18 +230,16 @@ func (s *Server) drainWakes(sessionID string) {
 			}
 			continue
 		}
-		res, ok := s.wakes.pop(sessionID)
-		if !ok {
+		batch := s.wakes.take(sessionID)
+		if len(batch) == 0 {
 			return
 		}
 		if s.runs.userStopped(sessionID) {
 			// The user stopped this home: the work the queued results belong to is ended. Drop
 			// them - a wake turn here would restart the conversation the human killed, which is
 			// exactly the bug this drain gate exists.
-			if n := s.wakes.dropQueued(sessionID); n > 0 {
-				if lgr := s.Logger(); lgr != nil {
-					lgr.Printf("session %s stopped by the user: dropped %d queued wake results", sessionID, n+1)
-				}
+			if lgr := s.Logger(); lgr != nil {
+				lgr.Printf("session %s stopped by the user: dropped %d queued wake results", sessionID, len(batch))
 			}
 			return
 		}
@@ -248,21 +251,24 @@ func (s *Server) drainWakes(sessionID string) {
 			// calls (a parked home must not pin the compactor's never-compact forever) and drop
 			// the queued results - they were counted, the note says.
 			s.parkHome(sessionID)
+			if lgr := s.Logger(); lgr != nil {
+				lgr.Printf("session %s parked: dropped %d queued wake results", sessionID, len(batch))
+			}
 			continue
 		}
 		launchCtx := context.WithoutCancel(s.bootCtx)
-		if _, err := s.launchWake(sessionID, res, launchCtx); err != nil {
+		if _, err := s.launchWake(sessionID, batch, launchCtx); err != nil {
 			if isEphemeralID(sessionID) && s.eph.get(sessionID) == nil {
 				// The eph home closed or expired before the result settled. The re-entry contract
-				// died with the home - restart-loss is the eph mode's own law - so the result is
+				// died with the home - restart-loss is the eph mode's own law - so the results are
 				// DROPPED, never re-queued: a launch against the gone registry would fail
 				// identically on every retry and pin the FIFO forever.
 				s.wakes.rollback(sessionID)
 				continue
 			}
-			// The slot was taken between pop and start (or the home has no live backing).
+			// The slot was taken between take and start (or the home has no live backing).
 			s.wakes.rollback(sessionID)
-			s.wakes.pushFront(sessionID, res)
+			s.wakes.pushBack(sessionID, batch)
 			return
 		}
 	}
@@ -271,8 +277,8 @@ func (s *Server) drainWakes(sessionID string) {
 // wakeNoteSink wraps a wake run's TurnSink: a wake run must NEVER end with zero.
 // Non-wake runs never get this wrapper, so their empty-skip is untouched.
 type wakeNoteSink struct {
-	s  *Server
-	id string
+	s     *Server
+	id    string
 	inner agent.TurnSink
 	noted bool
 	wrote bool
@@ -369,11 +375,16 @@ func (w *wakeNoteSink) logSuppressedNote(why string) {
 	}
 }
 
-// launchWake starts one wake run.
-func (s *Server) launchWake(sessionID string, res core.YieldResult, ctx context.Context) (bool, error) {
+// launchWake starts one wake run carrying every result the home had queued (one
+// turn, attributed per call - each result is its own tool row keyed by its call id).
+func (s *Server) launchWake(sessionID string, results []core.YieldResult, ctx context.Context) (bool, error) {
 	req := chatRequest{SessionID: sessionID, wake: true}
 	req.Ephemeral = isEphemeralID(sessionID)
-	cr, err := s.prepareRun(ctx, &req, []core.Message{res})
+	msgs := make([]core.Message, 0, len(results))
+	for _, res := range results {
+		msgs = append(msgs, res)
+	}
+	cr, err := s.prepareRun(ctx, &req, msgs)
 	if err != nil {
 		return false, err
 	}
@@ -443,13 +454,16 @@ func (s *Server) abandonPending(sessionID string) {
 	}
 }
 
-// recoverPendingCalls is the boot recovery sweep.
+// recoverPendingCalls is the boot recovery sweep. The lost calls of one home re-enter in
+// ONE wake run (the batch law), each row attributed by its own call id.
 func (s *Server) recoverPendingCalls() {
 	l := s.yieldLedger
 	if l == nil {
 		return
 	}
 	lgr := s.Logger()
+	batches := map[string][]core.YieldResult{}
+	var order []string
 	for _, pc := range l.All() {
 		if isEphemeralID(pc.SessionID) {
 			// Restart-loss contract: the eph lane is memory-backed, so a fresh boot holds none.
@@ -477,6 +491,15 @@ func (s *Server) recoverPendingCalls() {
 		if err := l.Settle(pc.SessionID, pc.CallID); err != nil && lgr != nil {
 			lgr.Errorf("boot settle %s (%s): %v", pc.ToolName, pc.CallID, err)
 		}
-		s.wakeHome(pc.SessionID, res)
+		if _, seen := batches[pc.SessionID]; !seen {
+			order = append(order, pc.SessionID)
+		}
+		batches[pc.SessionID] = append(batches[pc.SessionID], res)
+	}
+	for _, sessionID := range order {
+		for _, res := range batches[sessionID] {
+			s.wakes.enqueue(sessionID, res)
+		}
+		s.drainWakes(sessionID)
 	}
 }

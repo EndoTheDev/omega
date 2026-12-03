@@ -405,7 +405,7 @@ func TestLoopPendingPlaceholders(t *testing.T) {
 	if len(out) != 2 {
 		t.Fatalf("placeholders = %d appended, want 1 (2 messages total)", len(out))
 	}
-	if tr, ok := out[1].(core.ToolResult); !ok || tr.ToolCallID != "c2" || tr.Content != pendingPlaceholderContent("echo") {
+	if tr, ok := out[1].(core.ToolResult); !ok || tr.ToolCallID != "c2" || tr.Content != pendingPlaceholderContent("c2", "echo") {
 		t.Errorf("placeholder = %+v", out[1])
 	}
 	out2 := appendPendingPlaceholders(out, pending)
@@ -585,8 +585,8 @@ func TestLoopEscalatedPendingMarkerWording(t *testing.T) {
 			}
 		}
 	}
-	if marker != pendingPlaceholderContent("slow") {
-		t.Errorf("pending marker = %q, want %q", marker, pendingPlaceholderContent("slow"))
+	if marker != pendingPlaceholderContent("slow", "slow") {
+		t.Errorf("pending marker = %q, want %q", marker, pendingPlaceholderContent("slow", "slow"))
 	}
 	if !strings.Contains(marker, "Do NOT re-run, re-dispatch, or work around it") {
 		t.Errorf("marker lost the do-not-work-around instruction: %q", marker)

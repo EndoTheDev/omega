@@ -291,6 +291,18 @@ pending marker the model sees on a still-pending call is unmistakable:
 it names the tool and forbids
 re-running, re-dispatching, or working around it.
 
+The async lane is navigable while it runs. Every flip answers its call
+with that one ephemeral marker row (never persisted: the settled result
+takes the slot, so a call never carries two answers), and the turn
+carries the preamble `N tool calls running, M settled since last turn.`
+- rendered only while N is non-zero. The four `toolcalls.list/get/wait/cancel`
+verbs are the loop's own built-ins over the same pending-calls table
+(`agent.YieldBoard`, installed beside the ledger): the call ids ARE the
+ledger ids, `wait` returns the settled subset, and a settled id is
+refused by `cancel` with a structured error instead of a silent drop.
+Queued results re-enter in ONE wake run, one `yield_result` row per
+call. Wire detail: `docs/api.md` ("Yielded turns").
+
 ### The push channel (`/ws`)
 
 The transport-only arc that retired browser polling: ONE websocket per

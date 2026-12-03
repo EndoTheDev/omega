@@ -46,7 +46,12 @@ type LoopOptions struct {
 
 	// The yield harness. EITHER nil = the whole harness is off: every tool blocks to
 	// completion inline - the documented degradation for hosts that cannot re-enter a run.
-	YieldLedger  YieldLedger
+	YieldLedger YieldLedger
+	// YieldBoard is the navigation half installed over YieldLedger (call handles, the
+	// settled cache, the settled-since-last-turn count). Nil while a ledger is present
+	// still flips, acks and wakes; only the toolcalls.* surface and the preamble's M
+	// count go quiet.
+	YieldBoard   *YieldBoard
 	YieldWake    func(sessionID string, res core.YieldResult)
 	YieldTimeout time.Duration
 	// Stop is the run's user-stop latch, read off the run context by agent.Run. A dispatched

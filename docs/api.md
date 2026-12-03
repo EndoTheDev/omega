@@ -752,6 +752,79 @@ exactly once; which one a send reports depends on settle timing, so
 `stop` after a dispatch is not a lost call - the result is already in
 the conversation.
 
+### The flip ack
+
+Every tool call gets exactly one real answer on the wire. A call that
+flips to the background (immediate-yield, or converted after the 2s
+inline budget) answers with one fixed-format row:
+
+```text
+[pending: <tool> call_id=<id> is running in the background. Do NOT re-run, re-dispatch, or work around it - the result arrives as a new message. Wait with toolcalls.wait, read it with toolcalls.get, list everything with toolcalls.list.]
+```
+
+The row is EPHEMERAL, like the pending placeholder it replaces: it is
+never persisted, and every later turn of a run that still has the call
+pending re-renders the same text. When the call settles, the result
+takes that row's slot and only the result persists - one call never
+carries two answers in the stored transcript. The row names the call
+id, the owning tool and the one guidance line; the settled result comes
+back as an ordinary tool row keyed by the same `tool_call_id`.
+
+### The toolcalls surface
+
+Four built-in tools over the loop's pending-calls table. They exist
+only when the host installed the yield harness (a run with no ledger
+has no background calls to navigate), their call ids ARE the ledger's
+ids (tool call ids - no second id space), and they are filtered by the
+same `disabled.tools` fold as every other tool. The host does not need
+a capsule for them; `agent.YieldBoard` (installed by
+`Agent.SetYieldLedger`) owns them and passes them into every run.
+
+| Tool              | Arguments                 | Answers                                                                                                                                                                  |
+| ----------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `toolcalls.list`  | none                      | `{"running":[{"call_id","tool","state":"running","dispatched_at"}]}` - the session's unsettled calls in dispatch order                                                    |
+| `toolcalls.get`   | `id`                      | one call: `state:"settled"` with `content`/`is_error`/`elapsed_ms`, or `state:"running"`. Unknown ids are a structured refusal                                          |
+| `toolcalls.wait`  | `ids?`, `timeout_s?`      | `{"settled":[{call_id,tool,content,is_error,elapsed_ms}],"running":[id],"unknown":[id]}`. Omit `ids` to wait on everything running. Default 30s, capped at 600s          |
+| `toolcalls.cancel`| `id`                      | `state:"cancelled"`, or a structured refusal (see below)                                                                                                                 |
+
+`wait` returns the settled SUBSET: a call that settled before the wait
+began is served from the board's bounded settled cache (32 results per
+session; older ones read as unknown - the transcript owns the durable
+record), and the wait returns as soon as the last asked call settles or
+the timeout lapses. A wait that runs past the inline budget converts
+like any other call: the turn ends and its answer arrives as a wake.
+
+`cancel` is a refusal, never a silent drop: an id that already settled
+answers `{"error":"already_settled", ..., "message":"... toolcalls.get"}`,
+an id this process holds no live handle for (another process owns it, or
+it predates this boot) answers `"error":"no_handle"`, and an id nothing
+knows answers `"error":"unknown_call"`. Cancelling a live call settles
+it into the board's cache WITHOUT waking the home - the turn that asked
+already has its answer.
+
+### The turn preamble
+
+While at least one call of the session is unsettled, each turn sends one
+ephemeral system row at the tail of the provider wire:
+
+```text
+2 tool calls running, 1 settled since last turn.
+```
+
+"N" is the ledger's pending count for the session; "M" counts results
+that settled after the previous turn rendered the line (a cancelled call
+does not count - the cancelling turn already saw it). The line is
+wire-only: never persisted, and absent entirely when nothing is running,
+so a quiet lane costs no tokens.
+
+### Batched wakes
+
+Results that are queued for a home when its run slot frees re-enter in
+ONE wake run carrying all of them (one `yield_result` row per call, each
+keyed by its own `tool_call_id`) instead of one wake run per result. A
+result that loses the launch race goes back to the front of the queue in
+arrival order.
+
 ## Provider quirks that leak onto the wire
 
 - **finish_reason is the provider's string**, passed through: Ollama
