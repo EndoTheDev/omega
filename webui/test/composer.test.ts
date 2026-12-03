@@ -65,6 +65,7 @@ function build(
     items?: string[];
     dissolveBehindCaret?: () => boolean;
     insertAtCaret?: (text: string) => void;
+    recallKey?: (e: { key: string }) => boolean;
   } = {},
 ) {
   const sends: number[] = [];
@@ -90,7 +91,7 @@ function build(
   );
   const factory = new Function(
     "deps",
-    `const { paletteOpen, paletteItems, active, clampIndex, acceptActive, closePalette, emit, dissolveBehindCaret, insertAtCaret } = deps;
+    `const { paletteOpen, paletteItems, active, clampIndex, acceptActive, closePalette, emit, dissolveBehindCaret, insertAtCaret, recallKey, resetRecall } = deps;
      ${fnSrc}
      return onKeydown;`,
   );
@@ -104,6 +105,8 @@ function build(
     emit,
     dissolveBehindCaret: opts.dissolveBehindCaret ?? (() => false),
     insertAtCaret: opts.insertAtCaret ?? (() => {}),
+    recallKey: opts.recallKey ?? (() => false),
+    resetRecall: () => {},
   }) as (e: KE) => void;
   return { onKeydown, sends, accepted, closed, active };
 }

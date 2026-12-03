@@ -199,7 +199,13 @@
     attachmentSizeLabel,
     isImageFile,
   } from "../../composables/attachments";
-  import { composerFace } from "../../composables/chat";
+  import {
+    composerFace,
+    RECALL_IDLE,
+    recallDirection,
+    recallStep,
+    type RecallCursor,
+  } from "../../composables/chat";
   import { useComposerLadder } from "../../composables/composerladder";
   import {
     paletteCommands,
@@ -240,6 +246,8 @@
     attachments: OmegaImage[];
     files: OmegaAttachment[];
     forkAnchor?: string | null;
+    /** this chat's own sent messages, oldest first - the arrow-up recall's source */
+    history?: string[];
   }>();
 
   const emit = defineEmits<{
@@ -275,7 +283,10 @@
   );
   function onButton() {
     if (face.value === "stop") emit("cancel");
-    else emit("send");
+    else {
+      resetRecall();
+      emit("send");
+    }
   }
 
   // grow with content: 1 row at rest, up to COMPOSER_MAX, then scroll.
@@ -682,6 +693,48 @@
     sel.collapse(el, kids.length);
   }
 
+  // recall: the arrow keys walk this chat's own sent messages, terminal-style. The
+  // guard reads the LIVE selection (a chip's draft-space index is not the caret's
+  // seat), and the cursor keeps the interrupted draft to restore on the way out.
+  const recall = ref<RecallCursor>(RECALL_IDLE);
+
+  function atDraftStart(): boolean {
+    const el = ta.value;
+    if (!el) return props.draft === "";
+    const at = caretFromDom(el);
+    // a ranged selection (or a caret the editor cannot place) has no start to read
+    return at === 0;
+  }
+
+  function writeRecalled(text: string): void {
+    caretAt.value = text.length;
+    emit("update:draft", text);
+    nextTick(() => {
+      const el = ta.value;
+      if (!el) return;
+      el.focus();
+      placeCaretAt(el, text.length);
+    });
+  }
+
+  function resetRecall(): void {
+    if (recall.value.step !== 0) recall.value = RECALL_IDLE;
+  }
+
+  function recallKey(e: KeyboardEvent): boolean {
+    const dir = recallDirection(e.key, {
+      paletteOpen: paletteOpen.value,
+      recalling: recall.value.step > 0,
+      atStart: atDraftStart(),
+    });
+    if (dir === 0) return false;
+    const next = recallStep(props.history ?? [], recall.value, dir, props.draft);
+    if (!next) return false;
+    recall.value = next.cursor;
+    writeRecalled(next.draft);
+    return true;
+  }
+
   const appContext = getCurrentInstance()?.appContext ?? null;
 
   function buildChip(t: RefToken): HTMLElement {
@@ -803,6 +856,8 @@
   function absorbWrite(el: HTMLElement): void {
     const text = draftTextOf(el);
     dismissed.value = false;
+    // typing ends the recall walk: the next Up stashes the edited draft, not the old one
+    resetRecall();
     const at = caretFromDom(el);
     if (at >= 0) caretAt.value = Math.min(at, text.length);
     if (text === "" && el.hasChildNodes()) el.replaceChildren();
@@ -875,6 +930,7 @@
     if (!mention.value.active && (item.kind === "shell" || item.kind === "extension")) {
       const next = replaceSlashToken(props.draft, caretAt.value, slash.value.token, item.name);
       closePalette();
+      resetRecall();
       emit("update:draft", next.draft);
       emit("send");
       active.value = -1;
@@ -953,6 +1009,12 @@
         return;
       }
     }
+    // recall: with the palette closed, Up walks back through this chat's own sent
+    // messages and Down walks forward (recallDirection owns the caret guard).
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && recallKey(e)) {
+      e.preventDefault();
+      return;
+    }
     // Backspace ON a chip dissolves it. While the palette is open the Backspace edits
     // the running query char by char - untouched, this branch must not hijack the list.
     if (e.key === "Backspace" && !paletteOpen.value && dissolveBehindCaret()) {
@@ -968,6 +1030,7 @@
       if (e.shiftKey) {
         insertAtCaret("\n");
       } else {
+        resetRecall();
         emit("send");
       }
     }

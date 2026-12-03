@@ -823,7 +823,13 @@ tokens).
   draft-invisible sentinel `<br>` after it (AppComposer's capTail)
   that turns the break into a real line box and seats the
   caret on the new line - pinned by the 102-composer-shift-enter
-  journey and `webui/test/composershiftnl.test.ts`; ONE morphing action button -
+  journey and `webui/test/composershiftnl.test.ts`. With an empty
+  draft (or the caret at its head) Up walks back through this
+  chat's own sent messages and Down walks forward, restoring the
+  interrupted draft past the newest; a recalled message is a normal
+  draft, and a multi-line draft at a non-zero caret keeps its own
+  arrow movement - pinned by `webui/test/composerrecall.test.ts`.
+  ONE morphing action button -
   send/stop, dimmed at idle with no draft, `+` opens the file picker,
   attach-strip (image thumbnails + non-image reference chips: type
   glyph + name + size, never thumbnailed - the reference lane,

@@ -147,6 +147,7 @@
       :attachments="state.attachments"
       :files="state.files"
       :fork-anchor="forkAnchor"
+      :history="recallHistory"
       @clear-fork="host.setFork(stateKey, null)"
       @update:model="onModelChange"
       @update:thinking="emit('update:thinking', $event)"
@@ -187,6 +188,7 @@
     createCanvasTranscript,
     findMessageItem,
     sendHint,
+    sentUserTexts,
     type ChatFoldPins,
     type ChatViewState,
   } from "../composables/chat";
@@ -455,6 +457,9 @@
   // is PURE, so a landed chunk repaints one row and never re-derives the transcript.
   const restoreItems = computed(() => state.value?.restored ?? []);
   const transcript = computed(() => canvasItems.value ?? restoreItems.value);
+  // the composer's arrow-up recall reads this chat's own sent messages from the
+  // transcript already in memory - no new persistence, no cross-chat history.
+  const recallHistory = computed(() => sentUserTexts(transcript.value));
   const statusLine = computed(() => state.value?.statusLine ?? "");
   const itemKey = createItemKeySource();
   const blocks = computed(() => splitBlocks(transcript.value));
