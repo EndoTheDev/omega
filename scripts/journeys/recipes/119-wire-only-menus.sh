@@ -2,12 +2,16 @@
 # 119-wire-only-menus - the right-click arc's step 5a: the should-have rows that needed no
 # new backend verb (card t_4ff8c0d7).
 #
-# One recipe, four surfaces, each proven through the REAL input pipeline (a real
+# One recipe, five surfaces, each proven through the REAL input pipeline (a real
 # right-button press, the real rows, a real verb fired from the row):
 #
 #   board    the board surface menus Rename / Delete - the switcher's own two verbs. Delete
 #            arms on the first pick (the notice warns) and fires on the second, so one
 #            confirm governs both doors. Rename swaps the band chip for its input.
+#   lane     a lane HEADER owns its own menu (@contextmenu.stop), so the board verbs are
+#            reached on the band title instead - the header's press never bubbles. The
+#            header's menu is Rename lane, plus Reset lane name only while the label
+#            differs from the status; both relabel the header through the PUT's answer.
 #   card     Delete joins the card menu behind the same arm, and the DELETE really removes
 #            the card (server agrees).
 #   session  a session row menus Copy id; the row writes the session's id through the ONE
@@ -76,8 +80,23 @@ click_row() {
   ab mouse up >/dev/null 2>&1
 }
 
+# board_rect_js: the board SURFACE, not a lane. The lane header owns its own menu
+# (@contextmenu.stop), so the board verbs are proven on a .board descendant that is
+# neither a header/rail nor a card: the universal band's title, whose press bubbles
+# to the section's onBoardMenu.
 board_rect_js() {
-  printf '(function(){var b=document.querySelector(".board-col[data-status=todo]");if(!b) return "";var r=b.getBoundingClientRect();return Math.round(r.x+r.width/2)+" "+Math.round(r.y+18)})()'
+  printf '(function(){var b=document.querySelector(".board > .tab-band > .tab-band-title");if(!b) return "";var r=b.getBoundingClientRect();return Math.round(r.x+r.width/2)+" "+Math.round(r.y+r.height/2)})()'
+}
+
+# lane_rect_js <status>: the lane HEADER at the top of its column.
+lane_rect_js() {
+  printf '(function(){var b=document.querySelector(".board-col[data-status=%s]");if(!b) return "";var r=b.getBoundingClientRect();return Math.round(r.x+r.width/2)+" "+Math.round(r.y+18)})()' "${1:-todo}"
+}
+
+lane_head_name() {
+  local r
+  r=$(jsq '(() => {const n=document.querySelector(".board-col[data-status=todo] .col-name"); return n?(n.textContent||"").trim():"none"})()')
+  printf '%s' "${r//\"/}"
 }
 
 card_rect_js() {
@@ -146,7 +165,44 @@ wait_js '(() => !document.querySelector(".context-menu"))()' 10 ||
   die "Escape did not close the board menu"
 step "ok: Escape closes the board menu"
 
-# --- 2. the card menu's Delete: arm, then confirm -------------------------
+# --- 2. the lane header's own menu ---------------------------------------
+# The header stops the press, so this proves the LANE verbs and nothing else: Rename
+# lane swaps the header for its input, and the PUT answers the board's label map, so
+# the repainted header is the server's own receipt. Reset only exists once a label
+# differs from the status.
+right_click_js "$(lane_rect_js todo)"
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
+  die "the lane header's right-click opened no menu"
+assert_eq "$(menu_rows)" "Rename lane" "an unrenamed lane header menus Rename lane alone"
+step "ok: the lane header's right-click opens Rename lane"
+
+click_row "Rename lane"
+wait_js '(() => !!document.querySelector(".board-col[data-status=todo] .lane-rename-input"))()' 10 ||
+  die "Rename lane never opened the header's input"
+js "(function(){var i=document.querySelector('.board-col[data-status=todo] .lane-rename-input');if(!i) return 0;i.focus();i.value='Backlog';i.dispatchEvent(new Event('input',{bubbles:true}));return 1})()" >/dev/null
+ab press Enter >/dev/null 2>&1
+wait_js "(() => {const n=document.querySelector('.board-col[data-status=todo] .col-name');return !!n && (n.textContent||'').trim()==='Backlog'})()" 15 ||
+  die "the lane rename left the header reading: $(lane_head_name)"
+step "ok: Rename lane relabels the header from the server's answer"
+
+right_click_js "$(lane_rect_js todo)"
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
+  die "the renamed lane header's right-click opened no menu"
+assert_eq "$(menu_rows)" "Rename lane|Reset lane name" "a renamed lane header adds Reset lane name"
+ab press Escape >/dev/null 2>&1
+wait_js '(() => !document.querySelector(".context-menu"))()' 10 ||
+  die "Escape did not close the lane menu"
+step "ok: Escape closes the lane menu"
+
+right_click_js "$(lane_rect_js todo)"
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
+  die "the renamed lane header's second right-click opened no menu"
+click_row "Reset lane name"
+wait_js "(() => {const n=document.querySelector('.board-col[data-status=todo] .col-name');return !!n && (n.textContent||'').trim()==='todo'})()" 15 ||
+  die "Reset lane name left the header reading: $(lane_head_name)"
+step "ok: Reset lane name puts the status back"
+
+# --- 3. the card menu's Delete: arm, then confirm -------------------------
 right_click_js "$(card_rect_js "$CARD")"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
   die "card $CARD: the right-click opened no menu"
@@ -178,7 +234,7 @@ esac
 step "ok: Delete needed two picks and the server dropped the card"
 CARD=""
 
-# --- 3. the session row's Copy id ----------------------------------------
+# --- 4. the session row's Copy id ----------------------------------------
 wait_js "(() => [...document.querySelectorAll('.session-list li')].some((r)=>(r.innerText||'').includes('$LABEL')))()" 20 ||
   die "the journey session row never rendered"
 right_click_js "(() => {const row=[...document.querySelectorAll('.session-list li')].find(r=>(r.innerText||'').includes('$LABEL')); if(!row) return ''; const r=row.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
@@ -205,7 +261,7 @@ payload=$(jsq '(() => {const a=(window.__copyArgs||[]); return a.length?a[a.leng
 assert_eq "${payload//\"/}" "$JRN_ID" "Copy id wrote the row's own session id"
 step "ok: Copy id is on the session row and writes the id"
 
-# --- 4. the board's Delete: arm, then confirm ----------------------------
+# --- 5. the board's Delete: arm, then confirm ----------------------------
 # the board under the pointer must be THIS run's board: a reload (the statusbar step below)
 # re-boots the SPA onto the registry's current board, and a menu fired at the wrong board
 # would delete the wrong row.
@@ -243,7 +299,7 @@ if grep -q "\"name\":\"$BOARD\"" "$probe" 2>/dev/null; then
 fi
 step "ok: Delete needed two picks and the board left the registry"
 
-# --- 5. the statusbar's Reset row ----------------------------------------
+# --- 6. the statusbar's Reset row ----------------------------------------
 # LAST, because this step reloads the SPA - and a reload re-boots onto the registry's
 # current board, which is no longer this run's board.
 right_click_js "(() => {const b=document.querySelector('.statusbar'); if(!b) return ''; const r=b.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
