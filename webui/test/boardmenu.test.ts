@@ -90,32 +90,62 @@ describe("Board.vue wiring", () => {
   });
 });
 
-describe("lane header: Rename lane, Reset only while renamed", () => {
+describe("lane header: Rename lane, Reset only while renamed, the default-assignee seed", () => {
   const laneIds = (entries: ReturnType<typeof laneMenuItems>) =>
     entries.map((e) => (e as { id?: string }).id ?? "separator");
 
   const deps = () => {
     const log: string[] = [];
-    return { log, rename: () => log.push("rename"), reset: () => log.push("reset") };
+    return {
+      log,
+      rename: () => log.push("rename"),
+      reset: () => log.push("reset"),
+      setAssignee: () => log.push("setAssignee"),
+      clearAssignee: () => log.push("clearAssignee"),
+    };
   };
 
-  it("an unlabeled lane offers Rename only - there is nothing to reset", () => {
-    assert.deepEqual(laneIds(laneMenuItems({ status: "todo", label: "todo" }, deps())), ["lane:rename"]);
+  it("an unlabeled lane offers Rename and the assignee seat - there is nothing to reset", () => {
+    assert.deepEqual(laneIds(laneMenuItems({ status: "todo", label: "todo" }, deps())), [
+      "lane:rename",
+      "separator",
+      "lane:assignee",
+    ]);
   });
 
   it("a renamed lane offers Reset below Rename", () => {
     assert.deepEqual(
       laneIds(laneMenuItems({ status: "todo", label: "Up next" }, deps())),
-      ["lane:rename", "lane:reset"],
+      ["lane:rename", "lane:reset", "separator", "lane:assignee"],
     );
+  });
+
+  it("a lane with a default assignee names it and offers the clear", () => {
+    const entries = laneMenuItems(
+      { status: "todo", label: "todo", assignee: "cody" },
+      deps(),
+    );
+    assert.deepEqual(laneIds(entries), [
+      "lane:rename",
+      "separator",
+      "lane:assignee",
+      "lane:assignee-clear",
+    ]);
+    const labels = entries.map((e) => (e as { label?: string }).label ?? "");
+    assert.ok(labels.includes("Default assignee: cody"), "the row reads the current seed");
+    assert.ok(labels.includes("Clear default assignee"), "clearing is its own row");
   });
 
   it("each row runs the writer it names, and only that one", () => {
     const d = deps();
-    for (const item of laneMenuItems({ status: "todo", label: "Up next" }, d)) {
-      (item as { run: () => void }).run();
+    for (const item of laneMenuItems(
+      { status: "todo", label: "Up next", assignee: "cody" },
+      d,
+    )) {
+      const run = (item as { run?: () => void }).run;
+      if (run) run(); // separators carry no writer
     }
-    assert.deepEqual(d.log, ["rename", "reset"]);
+    assert.deepEqual(d.log, ["rename", "reset", "setAssignee", "clearAssignee"]);
   });
 
   it("no create and no delete row exists: a status cannot be created", () => {

@@ -153,6 +153,33 @@
                 label="keep the lane name"
                 @click="cancelLaneRename">cancel</BandButton>
             </form>
+            <template v-else-if="laneAssigning === BOARD_STATUSES[i]">
+              <form
+                class="lane-default"
+                @submit.prevent="submitLaneAssignee"
+                @keydown.esc.prevent="cancelLaneAssignee">
+                <input
+                  v-model="laneAssigneeDraft"
+                  class="lane-default-input"
+                  role="combobox"
+                  :aria-label="`default assignee for ${BOARD_STATUSES[i]} lane`"
+                  placeholder="assignee (empty clears)"
+                  list="board-lane-assignee-options"
+                  autocomplete="off"
+                  spellcheck="false" />
+                <datalist id="board-lane-assignee-options">
+                  <option v-for="o in agentOptions" :key="o.value" :value="o.value" />
+                </datalist>
+                <BandButton
+                  class="lane-default-save"
+                  label="save the lane default assignee"
+                  @click="submitLaneAssignee">save</BandButton>
+                <BandButton
+                  class="lane-default-cancel"
+                  label="keep the lane default assignee"
+                  @click="cancelLaneAssignee">cancel</BandButton>
+              </form>
+            </template>
             <template v-else>
               <BandButton
                 class="col-fold-btn"
@@ -372,6 +399,8 @@
     hasPriorityChip,
     heartbeatChip,
     isNarrowWidth,
+    laneAssignee,
+    laneAssigneePath,
     laneFolded,
     laneLabel,
     laneLabelPath,
@@ -392,6 +421,7 @@
     type BoardInfo,
     type BoardTask,
     type HeartbeatChip,
+    type LaneAssignees,
     type LaneLabels,
     type LanePins,
     type SearchScope,
@@ -432,6 +462,13 @@
     return row?.lane_labels ?? {};
   });
 
+  // Lane defaults: the same board row carries the status->default-assignee seeds a
+  // card created in that lane starts with.
+  const laneAssignees = computed<LaneAssignees>(() => {
+    const row = boards.value.find((b) => b.name === boardName.value);
+    return row?.lane_assignees ?? {};
+  });
+
   async function fetchBoards() {
     const fetched = await fetchBoardsRetry(fetch);
     if (!fetched) return; // absent capability or every attempt missed
@@ -456,6 +493,7 @@
     disarmCardDelete(); // and the card menu's arm points at a card of the old board
     cancelRename();
     cancelLaneRename();
+    cancelLaneAssignee();
     boardName.value = name;
     selected.value = null; // the drawer's card belongs to the old board
     scope.value = "board"; // a switch answers "show me THAT board"
@@ -803,12 +841,12 @@
     frozenLanes.value = frozen;
   }
 
-  // rails are a horizontal-scroll affordance only. An open create form or a lane-rename seat
-  // also holds its lane in column shape: a rail cannot be unfolded, so that seat is the ONE
-  // way to reach the lane.
+  // rails are a horizontal-scroll affordance only. An open create form or a lane seat
+  // (rename, default assignee) also holds its lane in column shape: a rail cannot be
+  // unfolded, so that seat is the ONE way to reach the lane.
   function isLaneFolded(status: string, count: number): boolean {
     if (narrow.value) return false;
-    if (laneSeatOpen(status, createOpen.value, laneRenaming.value)) return false;
+    if (laneSeatOpen(status, createOpen.value, laneRenaming.value, laneAssigning.value)) return false;
     const frozen = frozenLanes.value;
     if (frozen !== null) return frozen[status] ?? false;
     return laneFolded(status, count, lanePins.value);
@@ -826,6 +864,7 @@
 
   function startLaneRename(status: string) {
     cancelRename(); // one header editor at a time across the board chrome
+    cancelLaneAssignee();
     laneRenaming.value = status;
     laneDraft.value = laneLabel(status, laneLabels.value);
     void nextTick(() => {
@@ -883,6 +922,73 @@
     void saveLaneLabel(status, "");
   }
 
+  // Lane default assignee: the seed a new card in this lane starts with. The header
+  // menu opens the seat on the column; the PUT answers the board's whole map, so the
+  // header repaints without a second read.
+  const laneAssigning = ref("");
+  const laneAssigneeDraft = ref("");
+
+  function startLaneAssignee(status: string) {
+    cancelRename();
+    cancelLaneRename();
+    laneAssigning.value = status;
+    laneAssigneeDraft.value = laneAssignee(status, laneAssignees.value);
+    void ensureAgentOptions(); // the datalist's source, loaded on first use
+    void nextTick(() => {
+      boardEl.value
+        ?.querySelector<HTMLInputElement>(`.board-col[data-status="${status}"] .lane-default-input`)
+        ?.select();
+    });
+  }
+
+  function cancelLaneAssignee() {
+    laneAssigning.value = "";
+    laneAssigneeDraft.value = "";
+  }
+
+  function applyLaneAssignees(board: string, assignees: LaneAssignees) {
+    const row = boards.value.find((b) => b.name === board);
+    if (row) row.lane_assignees = assignees;
+  }
+
+  async function saveLaneAssignee(status: string, assignee: string) {
+    const board = boardName.value;
+    const path = laneAssigneePath(board, status);
+    try {
+      const res = await fetch(path, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ assignee }),
+      });
+      if (!res.ok) {
+        const detail = await res.text().catch(() => `PUT ${path}: ${res.status}`);
+        setNotice(detail, true);
+        return;
+      }
+      const body = await res.json().catch(() => ({}));
+      applyLaneAssignees(board, (body.assignees ?? {}) as LaneAssignees);
+      cancelLaneAssignee();
+      const clean = assignee.trim();
+      setNotice(
+        clean === ""
+          ? `lane ${status} default assignee cleared`
+          : `lane ${status} seeds new cards as ${clean}`,
+      );
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e), true);
+    }
+  }
+
+  function submitLaneAssignee() {
+    const status = laneAssigning.value;
+    if (!status) return;
+    void saveLaneAssignee(status, laneAssigneeDraft.value);
+  }
+
+  function clearLaneAssignee(status: string) {
+    void saveLaneAssignee(status, "");
+  }
+
   // create form: one column hosts it at a time, the host column is the preset.
   const createOpen = ref<string | null>(null);
   const createTitle = ref("");
@@ -898,7 +1004,7 @@
     createOpen.value = status;
     createTitle.value = "";
     createBody.value = "";
-    createAssignee.value = "";
+    createAssignee.value = laneAssignee(status, laneAssignees.value); // the lane's seed
     createPriority.value = 0;
     closeAssigneeCombo();
     void ensureAgentOptions(); // the assignee's source, loaded on first use
@@ -1186,11 +1292,21 @@
   }
 
   // The lane header's right-click: the nine statuses are fixed, so the rows are
-  // rename (and reset while a label stands) - never create or delete.
+  // rename (and reset while a label stands) plus the default-assignee seed - never
+  // create or delete.
   function onLaneMenu(e: MouseEvent, status: string) {
     const rows = laneMenuItems(
-      { status, label: laneLabel(status, laneLabels.value) },
-      { rename: () => startLaneRename(status), reset: () => resetLaneName(status) },
+      {
+        status,
+        label: laneLabel(status, laneLabels.value),
+        assignee: laneAssignee(status, laneAssignees.value),
+      },
+      {
+        rename: () => startLaneRename(status),
+        reset: () => resetLaneName(status),
+        setAssignee: () => startLaneAssignee(status),
+        clearAssignee: () => clearLaneAssignee(status),
+      },
     );
     if (contextMenu?.open(rows, e)) e.preventDefault();
   }
@@ -1657,15 +1773,18 @@
     height: var(--lane-head-h, 24px);
     cursor: default;
   }
-  /* the rename seat replaces the header's own controls while it is open. */
-  .lane-rename {
+  /* the rename seat and the default-assignee seat replace the header's own controls
+     while one is open. */
+  .lane-rename,
+  .lane-default {
     display: flex;
     align-items: center;
     gap: 4px;
     min-width: 0;
     width: 100%;
   }
-  .lane-rename-input {
+  .lane-rename-input,
+  .lane-default-input {
     font: inherit;
     font-size: 11px;
     color: inherit;

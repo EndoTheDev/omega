@@ -673,3 +673,78 @@ func TestLaneLabelEndpoint(t *testing.T) {
 		}
 	}
 }
+
+// The lane default-assignee route: one PUT per lane per board, the seed a new card
+// created in that lane starts with. An empty assignee clears it.
+
+func TestLaneAssigneeEndpoint(t *testing.T) {
+	ctx, _ := multiBoardCtx(t)
+	ts := serveRoutes(t, ctx)
+
+	put := func(path, body string) (int, map[string]any) {
+		res, err := do("PUT", ts.URL+path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var got map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&got)
+		return res.StatusCode, got
+	}
+
+	code, got := put("/boards/alpha/lanes/ready/assignee", `{"assignee":"cody"}`)
+	if code != http.StatusOK {
+		t.Fatalf("set lane default = %d (%v)", code, got)
+	}
+	assignees, _ := got["assignees"].(map[string]any)
+	if assignees["ready"] != "cody" {
+		t.Fatalf("answer assignees = %+v", got)
+	}
+
+	// GET /boards carries the map on alpha's row only
+	res, err := http.Get(ts.URL + "/boards")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var registry struct {
+		Boards []BoardInfo `json:"boards"`
+	}
+	defer res.Body.Close()
+	if err := json.NewDecoder(res.Body).Decode(&registry); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	for _, b := range registry.Boards {
+		switch b.Name {
+		case "alpha":
+			if b.LaneAssignees["ready"] != "cody" {
+				t.Fatalf("alpha lane defaults = %+v", b.LaneAssignees)
+			}
+		case DefaultBoardName, "beta":
+			if len(b.LaneAssignees) != 0 {
+				t.Fatalf("%s leaked lane defaults: %+v", b.Name, b.LaneAssignees)
+			}
+		}
+	}
+
+	// clearing stops the inheritance: the lane seeds nothing
+	code, got = put("/boards/alpha/lanes/ready/assignee", `{"assignee":""}`)
+	if code != http.StatusOK {
+		t.Fatalf("clear lane default = %d (%v)", code, got)
+	}
+	if assignees, _ := got["assignees"].(map[string]any); len(assignees) != 0 {
+		t.Fatalf("cleared assignees = %+v, want empty", got)
+	}
+
+	// refusals: status grammar, board existence, assignee grammar
+	for _, c := range []struct {
+		path, body, why string
+	}{
+		{"/boards/alpha/lanes/bogus/assignee", `{"assignee":"cody"}`, "unknown status"},
+		{"/boards/gamma/lanes/todo/assignee", `{"assignee":"cody"}`, "unknown board"},
+		{"/boards/alpha/lanes/todo/assignee", `{"assignee":"` + strings.Repeat("a", LaneAssigneeMax+1) + `"}`, "over-long assignee"},
+	} {
+		if code, _ := put(c.path, c.body); code != http.StatusBadRequest {
+			t.Fatalf("%s = %d, want 400", c.why, code)
+		}
+	}
+}

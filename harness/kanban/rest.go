@@ -340,6 +340,37 @@ func laneLabelHandler(store LaneLabeler) func(http.ResponseWriter, *http.Request
 	}
 }
 
+// laneAssigneeHandler serves PUT /boards/{name}/lanes/{status}/assignee. It sets the
+// lane's default assignee - the seed a new card in that lane starts with. An empty
+// assignee clears the default, and the answer carries the board's whole map.
+func laneAssigneeHandler(store LaneAssigner) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		name := r.PathValue("name")
+		status := r.PathValue("status")
+		if name == "" || status == "" {
+			http.Error(w, "missing board name or lane status", http.StatusBadRequest)
+			return
+		}
+		var body struct {
+			Assignee string `json:"assignee"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid request: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		assignees, err := store.SetLaneAssignee(r.Context(), name, status, body.Assignee)
+		if err != nil {
+			http.Error(w, "lane default assignee: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"assignees": assignees})
+	}
+}
+
 type restProvider interface {
 	CreateTask(ctx context.Context, board string, in KanbanTask) (KanbanTask, error)
 	ListTasks(ctx context.Context, board, status string) ([]KanbanTask, error)
@@ -414,6 +445,7 @@ func (p *Plugin) registerRoutes(api *agent.ExtensionAPI) error {
 		rows = append(rows, routeRow{"GET /boards", boardsHandler(b)})
 		if reg, ok := any(p.store).(boardRegistry); ok {
 			ll, labels := any(p.store).(LaneLabeler)
+			la, assigners := any(p.store).(LaneAssigner)
 			rows = append(rows,
 				routeRow{"POST /boards", p.pushAfterMutation(p.pushAll, boardCreateHandler(reg))},
 				routeRow{"PATCH /boards/{name}", p.pushAfterMutation(p.pushAll, boardRenameHandler(reg))},
@@ -421,6 +453,9 @@ func (p *Plugin) registerRoutes(api *agent.ExtensionAPI) error {
 			)
 			if labels {
 				rows = append(rows, routeRow{"PUT /boards/{name}/lanes/{status}", p.pushAfterMutation(p.pushAll, laneLabelHandler(ll))})
+			}
+			if assigners {
+				rows = append(rows, routeRow{"PUT /boards/{name}/lanes/{status}/assignee", p.pushAfterMutation(p.pushAll, laneAssigneeHandler(la))})
 			}
 		}
 	}

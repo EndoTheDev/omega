@@ -769,3 +769,91 @@ func TestLaneLabelsPerBoard(t *testing.T) {
 		t.Fatalf("labels survived the board delete: %+v err %v", labels, err)
 	}
 }
+
+// Lane default assignees are the per-board seeds a new card in that lane starts with:
+// per board, trimmed, cleared by an empty value, and dead with the board.
+
+func TestLaneAssigneesPerBoard(t *testing.T) {
+	s := openRegistryStore(t, tempHome(t))
+	ctx := context.Background()
+	if err := s.CreateBoardRow("alpha"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := s.LaneAssignees(ctx, "alpha"); err != nil || len(got) != 0 {
+		t.Fatalf("fresh defaults = %+v err %v, want empty", got, err)
+	}
+
+	got, err := s.SetLaneAssignee(ctx, "alpha", StatusReady, "  cody  ")
+	if err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if got[StatusReady] != "cody" {
+		t.Fatalf("defaults = %+v, want ready -> cody (trimmed)", got)
+	}
+	if other, err := s.LaneAssignees(ctx, DefaultBoardName); err != nil || len(other) != 0 {
+		t.Fatalf("main defaults = %+v err %v, want empty", other, err)
+	}
+
+	boards, err := s.Boards(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range boards {
+		if b.Name == "alpha" && b.LaneAssignees[StatusReady] != "cody" {
+			t.Fatalf("Boards() dropped alpha's defaults: %+v", b)
+		}
+		if b.Name == DefaultBoardName && len(b.LaneAssignees) != 0 {
+			t.Fatalf("Boards() leaked defaults onto main: %+v", b)
+		}
+	}
+
+	if _, err := s.SetLaneAssignee(ctx, "alpha", StatusRunning, "vera"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.SetLaneAssignee(ctx, "alpha", StatusReady, "bob")
+	if got[StatusReady] != "bob" || got[StatusRunning] != "vera" {
+		t.Fatalf("defaults = %+v, want ready=bob running=vera", got)
+	}
+
+	// an empty value clears the seed; a cleared lane seeds nothing
+	if got, err = s.SetLaneAssignee(ctx, "alpha", StatusReady, "   "); err != nil || got[StatusReady] != "" {
+		t.Fatalf("empty reset = %+v err %v", got, err)
+	}
+
+	// the status grammar and the assignee grammar are the doors
+	if _, err := s.SetLaneAssignee(ctx, "alpha", "bogus", "cody"); err == nil {
+		t.Fatal("unknown status accepted")
+	}
+	if _, err := s.SetLaneAssignee(ctx, "alpha", StatusTodo, strings.Repeat("a", LaneAssigneeMax+1)); err == nil {
+		t.Fatal("over-long assignee accepted")
+	}
+	if _, err := s.SetLaneAssignee(ctx, "alpha", StatusTodo, "a	b"); err == nil {
+		t.Fatal("control character accepted")
+	}
+	if _, err := s.SetLaneAssignee(ctx, "gamma", StatusTodo, "cody"); err == nil {
+		t.Fatal("unknown board accepted")
+	}
+
+	// the board row keeps its id, so a rename carries the defaults along
+	if _, err := s.SetLaneAssignee(ctx, "alpha", StatusReview, "qa"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RenameBoardRow("alpha", "beta"); err != nil {
+		t.Fatal(err)
+	}
+	if defaults, err := s.LaneAssignees(ctx, "beta"); err != nil || defaults[StatusReview] != "qa" {
+		t.Fatalf("defaults after board rename = %+v err %v", defaults, err)
+	}
+
+	// and deletion takes them with it
+	if err := s.DeleteBoardRow("beta"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateBoardRow("beta"); err != nil {
+		t.Fatal(err)
+	}
+	if defaults, err := s.LaneAssignees(ctx, "beta"); err != nil || len(defaults) != 0 {
+		t.Fatalf("defaults survived the board delete: %+v err %v", defaults, err)
+	}
+}
