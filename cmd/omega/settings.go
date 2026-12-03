@@ -320,10 +320,6 @@ func settingGroups(cfg *Config) []core.SettingsGroup {
 			Key:   "runtime",
 			Label: "runtime",
 			Knobs: []core.SettingsKnob{
-				{Key: "system_prompt", Label: "system prompt", Type: "textarea",
-					Value: cfg.SystemPrompt, Live: true,
-					Default: def.SystemPrompt,
-					Help:    "extra custom prompt lines appended to the system prompt; applies live - the next run reads it"},
 				{Key: "http_timeout", Label: "http timeout (s)", Type: "number",
 					Min: ptrF(1), Step: ptrF(1),
 					Value:   cfg.HTTPTimeout,
@@ -614,9 +610,10 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 			// The connection switcher's list. The rows are validated by cfg.Validate on the
 			// same stroke (one validator with a hand edit of config.yaml).
 			err = applyDesktopInstances(cfg, key, raw)
-		case "provider.api_key", "server.bind":
+		case "provider.api_key", "server.bind", "system_prompt":
 			// gated knobs: config.yaml is the only door - bind is the escalation lever for the
-			// whole LAN surface, and api_key is the provider credential.
+			// whole LAN surface, api_key is the provider credential, and the system prompt is
+			// inspected rather than edited (the prompt.inspect tool serves the effective one).
 			err = fmt.Errorf("%s: config.yaml is the only door for this knob - not settable over the API", key)
 		case "server.port":
 			err = setInt(&cfg.Server.Port, key, raw, 1, math.MaxUint16)
@@ -659,7 +656,7 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 				break
 			}
 			cfg.Server.DefaultWorkspace = canonPath(abs)
-		case "store.db_path", "system_prompt", "theme",
+		case "store.db_path", "theme",
 			"skills.dir", "memory.file", "memory.user_file", "logging.file":
 			err = setStringField(cfg, key, raw)
 		case "sessions.retention_days":
@@ -772,8 +769,6 @@ func setStringField(cfg *Config, key string, raw any) error {
 		cfg.ApprovalsModel = v
 	case "store.db_path":
 		cfg.Store.DBPath = v
-	case "system_prompt":
-		cfg.SystemPrompt = v
 	case "skills.dir":
 		cfg.Skills.Dir = v
 	case "memory.file":

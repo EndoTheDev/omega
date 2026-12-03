@@ -39,12 +39,12 @@ func TestRegistryMountRegistersSearchTools(t *testing.T) {
 		t.Fatalf("ToolProviders len = %d, want 1 (the search provider)", len(ctx.ToolProviders))
 	}
 	tools := ctx.ToolProviders[0].Tools()
-	if len(tools) != 2 {
-		t.Fatalf("search provider ships %d tools, want 2 (grep + glob)", len(tools))
+	if len(tools) != 3 {
+		t.Fatalf("capsule ships %d tools, want 3 (grep + glob + the prompt inspector)", len(tools))
 	}
-	for _, name := range []string{"files.grep", "files.glob"} {
+	for _, name := range []string{"files.grep", "files.glob", promptInspectName} {
 		if tools[name].Run == nil {
-			t.Fatalf("search tool %q missing from the mounted registry", name)
+			t.Fatalf("tool %q missing from the mounted registry", name)
 		}
 	}
 	if len(ctx.PromptSectioners) != 1 {

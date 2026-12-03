@@ -54,7 +54,6 @@ func settingsKnobKeys(t *testing.T) map[string]bool {
 		"compaction.keep_last":           true,
 		"compaction.reserve_tokens":      true,
 		"compaction.max_tool_output":     true,
-		"system_prompt":                  true,
 		"http_timeout":                   true,
 		"max_turns":                      true,
 		"skills.dir":                     true,
@@ -1652,5 +1651,37 @@ func TestDesktopInstancesOneWriter(t *testing.T) {
 	}
 	if string(cliData) != string(paneData) {
 		t.Fatalf("one writer drifted:\nCLI:\n%s\npane:\n%s", cliData, paneData)
+	}
+}
+
+// TestSystemPromptIsInspectedNotEdited pins the ruling: the settings tree carries no
+// system_prompt knob (the prompt.inspect tool serves the effective prompt), the config
+// key still loads so hand-written configs keep working, and the write lane refuses the
+// key instead of silently dropping it.
+func TestSystemPromptIsInspectedNotEdited(t *testing.T) {
+	path := writeTestConfig(t, "provider:\n  model_name: test-model\nsystem_prompt: hand-written prompt\n")
+
+	schema, err := settingsSchema(path)
+	if err != nil {
+		t.Fatalf("settingsSchema: %v", err)
+	}
+	if _, ok := schema.Knob("system_prompt"); ok {
+		t.Error("the settings tree still advertises system_prompt - the prompt is inspected, not edited")
+	}
+
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.SystemPrompt != "hand-written prompt" {
+		t.Fatalf("Config.SystemPrompt = %q, want the hand-written key to still load", cfg.SystemPrompt)
+	}
+
+	err = applySettingValues(&cfg, map[string]any{"system_prompt": "rewritten"})
+	if err == nil || !strings.Contains(err.Error(), "config.yaml is the only door") {
+		t.Fatalf("applySettingValues(system_prompt) = %v, want the config.yaml-only refusal", err)
+	}
+	if cfg.SystemPrompt != "hand-written prompt" {
+		t.Errorf("Config.SystemPrompt = %q after the refused write, want it untouched", cfg.SystemPrompt)
 	}
 }
