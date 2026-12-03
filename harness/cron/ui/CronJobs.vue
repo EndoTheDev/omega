@@ -264,8 +264,33 @@
       </div>
     </div>
     <div class="cron-body">
+      <!-- the run view: one fire's record over the listing, in this pane (a back chip
+           returns to the jobs - no second surface, no second tab). -->
+      <div
+        v-if="openedRun"
+        class="cron-run-view">
+        <div class="cron-run-head">
+          <button
+            type="button"
+            class="cron-editor-btn cron-run-back"
+            aria-label="back to cron jobs"
+            @click="closeRun">
+            back
+          </button>
+          <span class="cron-run-job">{{ openedRun.job }}</span>
+        </div>
+        <p
+          class="cron-run-meta"
+          :class="`is-${runStatusOf(openedRun)}`">
+          {{ runHeadline(openedRun) }}
+        </p>
+        <p
+          v-if="runTruncatedNote(openedRun)"
+          class="cron-field-note">{{ runTruncatedNote(openedRun) }}</p>
+        <pre class="cron-run-output">{{ runOutputText(openedRun) }}</pre>
+      </div>
       <p
-        v-if="error"
+        v-else-if="error"
         class="panel-status">
         {{ error }}
       </p>
@@ -311,6 +336,17 @@
               name="pencil"
               :size="13" />
           </button>
+          <!-- the runs expander: one click opens the job's recent fires under the row. -->
+          <button
+            class="band-tool cron-runs-ctrl"
+            :aria-expanded="expanded === cronKeyOf(j)"
+            :aria-label="`${expanded === cronKeyOf(j) ? 'hide' : 'show'} runs for ${j.name}`"
+            @click.stop="toggleRuns(j)">
+            <Icon
+              name="chevron-down"
+              :size="13"
+              :class="{ 'cron-caret-open': expanded === cronKeyOf(j) }" />
+          </button>
           <TogglePill
             class="cron-toggle reg-row-ctrl"
             :state="j.enabled"
@@ -318,6 +354,44 @@
             :label="`${j.enabled ? 'disable' : 'enable'} ${j.name}`"
             @click="onToggle(j)" />
         </div>
+        <!-- the job's recent fires: one row per record, newest first. A click opens the
+             record in this pane's run view (no new surface). -->
+        <ul
+          v-if="expanded === cronKeyOf(j)"
+          class="cron-runs">
+          <li
+            v-if="runsError(cronKeyOf(j))"
+            class="cron-runs-note">{{ runsError(cronKeyOf(j)) }}</li>
+          <li
+            v-else-if="runsLoading(cronKeyOf(j)) && !runsOf(cronKeyOf(j)).length"
+            class="cron-runs-note">loading runs</li>
+          <li
+            v-else-if="!runsOf(cronKeyOf(j)).length"
+            class="cron-runs-note">no fires recorded yet</li>
+          <li
+            v-for="run in runsOf(cronKeyOf(j))"
+            :key="run.id">
+            <button
+              type="button"
+              class="cron-run-row"
+              :aria-label="`open run ${runTimeLabel(run.started)} of ${j.name}`"
+              @click="openRun(j, run.id)">
+              <i
+                class="cron-dot"
+                :class="`cron-dot-${runStatusOf(run)}`"
+                aria-hidden="true"></i>
+              <span class="cron-run-time">{{ runTimeLabel(run.started) }}</span>
+              <span class="cron-run-dur">{{ runDurationLabel(run.duration_ms) }}</span>
+              <span
+                v-if="run.error"
+                class="cron-run-note"
+                :title="run.error">{{ run.error }}</span>
+              <span
+                v-else-if="run.manual"
+                class="cron-run-note">manual</span>
+            </button>
+          </li>
+        </ul>
       </li>
       </ul>
       <!-- the row anatomy law: the filter HIDES rows, it never changes their shape. -->
@@ -356,6 +430,21 @@
   } from "./toggle";
   import { triggerJob, triggerLine } from "./settingsTrigger";
   import { cronDotLabel, cronDotLive, cronDotOf, cronRowState } from "./statusDot";
+  import {
+    JOBS_VIEW,
+    openRunView,
+    runDurationLabel,
+    runHeadline,
+    runOutputText,
+    runStatusOf,
+    runsUrl,
+    runTimeLabel,
+    runTruncatedNote,
+    runUrl,
+    type CronRunDetail,
+    type CronRunSummary,
+    type CronView,
+  } from "./runs";
   import { filterCronJobs } from "./search";
   import {
     DELIVER_TARGETS,
@@ -391,6 +480,74 @@
   const jobs = ref<(CronJobWire & { kind?: string; minutes?: number; deliver?: string; model?: string; file?: string })[]>([]);
   const loaded = ref(false);
   const error = ref("");
+
+  // output viewing: the expanded job row's recent fires and the pane's run view. One
+  // view at a time - the pane's own detail, never a new surface.
+  const expanded = ref("");
+  const runView = ref<CronView>(JOBS_VIEW);
+  type RunsState = { loading: boolean; error: string; runs: CronRunSummary[] };
+  const runsByJob = ref<Record<string, RunsState>>({});
+
+  const openedRun = computed<CronRunDetail | null>(() =>
+    runView.value.kind === "run" ? runView.value.run : null,
+  );
+
+  function runsOf(key: string): CronRunSummary[] {
+    return runsByJob.value[key]?.runs ?? [];
+  }
+  function runsLoading(key: string): boolean {
+    return runsByJob.value[key]?.loading ?? false;
+  }
+  function runsError(key: string): string {
+    return runsByJob.value[key]?.error ?? "";
+  }
+
+  // loadRuns reads one job's records. A failed read degrades THIS row's list, never the
+  // console; the previous rows stay on screen while a refresh is in flight.
+  async function loadRuns(key: string): Promise<void> {
+    const previous = runsByJob.value[key];
+    runsByJob.value[key] = { loading: true, error: "", runs: previous?.runs ?? [] };
+    try {
+      const res = await fetch(runsUrl(key));
+      if (!res.ok) throw new Error(`GET /cron/runs: ${res.status}`);
+      const body = (await res.json()) as { job: string; runs: CronRunSummary[] };
+      runsByJob.value[key] = { loading: false, error: "", runs: body.runs ?? [] };
+    } catch (e) {
+      runsByJob.value[key] = {
+        loading: false,
+        error: e instanceof Error ? e.message : String(e),
+        runs: [],
+      };
+    }
+  }
+
+  function toggleRuns(j: CronJobWire): void {
+    const key = cronKeyOf(j);
+    if (expanded.value === key) {
+      expanded.value = "";
+      return;
+    }
+    expanded.value = key;
+    void loadRuns(key);
+  }
+
+  // openRun is the row -> pane step: the record route's answer becomes the pane's view.
+  async function openRun(j: CronJobWire, id: string): Promise<void> {
+    const key = cronKeyOf(j);
+    try {
+      const res = await fetch(runUrl(key, id));
+      if (!res.ok) throw new Error(`GET /cron/run: ${res.status}`);
+      const detail = (await res.json()) as CronRunDetail;
+      runView.value = openRunView(key, detail);
+      error.value = "";
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  function closeRun(): void {
+    runView.value = JOBS_VIEW;
+  }
 
   // the in-band search - CLIENT-SIDE on the loaded listing.
   const query = ref("");
@@ -757,6 +914,9 @@
     refreshing.value = true;
     try {
       await load();
+      // the records are server truth: a refresh re-reads the expanded row's list too.
+      runsByJob.value = {};
+      if (expanded.value) void loadRuns(expanded.value);
       error.value = "";
     } catch (e) {
       error.value = e instanceof Error ? e.message : String(e);
@@ -811,6 +971,8 @@
       } catch {
         return;
       }
+      // a fire that just ended lands its record: the expanded row re-reads it here.
+      if (expanded.value) void loadRuns(expanded.value);
       pollRunning();
     }, 2000);
   }
@@ -1058,6 +1220,115 @@
   /* a quiet fire: the row's own state word, painted the same orange as the dot */
   .cron-result.is-stale {
     color: var(--warn);
+  }
+  /* the runs expander: the row's chevron, flipped while the list is open. */
+  .cron-runs-ctrl {
+    flex: none;
+    align-self: flex-start;
+  }
+  .cron-runs-ctrl .cron-caret-open {
+    transform: rotate(180deg);
+  }
+  /* the expanded job's recent fires: one button per record, the row vocabulary reused
+     (the same dot colors, the console's mono stamps). */
+  .cron-runs {
+    list-style: none;
+    margin: 0;
+    padding: 1px 0 6px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .cron-runs-note {
+    padding: 2px 4px;
+    font-size: 10.5px;
+    color: var(--text-dim, #8a8a92);
+  }
+  .cron-run-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    padding: 2px 4px;
+    font: inherit;
+    font-size: 11px;
+    color: inherit;
+    text-align: left;
+    background: none;
+    border: none;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .cron-run-row:hover {
+    background: rgba(128, 128, 128, 0.12);
+  }
+  .cron-run-row .cron-dot {
+    margin-inline-end: 0;
+  }
+  .cron-run-time,
+  .cron-run-dur {
+    flex: none;
+    font-family: var(--mono, monospace);
+  }
+  .cron-run-dur {
+    color: var(--text-dim, #8a8a92);
+  }
+  .cron-run-note {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-dim, #8a8a92);
+  }
+  /* the pane's run view: one fire's record over the listing. The body is mono - the
+     output is the text the fire produced, so it reads as text. */
+  .cron-run-view {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-height: 0;
+  }
+  .cron-run-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .cron-run-job {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono, monospace);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .cron-run-meta {
+    margin: 0;
+    font-family: var(--mono, monospace);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+  .cron-run-meta.is-ok {
+    color: var(--ok);
+  }
+  .cron-run-meta.is-error {
+    color: var(--err);
+  }
+  .cron-run-output {
+    margin: 0;
+    padding: 6px 8px;
+    font-family: var(--mono, monospace);
+    font-size: 11.5px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: var(--bg-elev, rgba(128, 128, 128, 0.08));
+    border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
+    border-radius: 4px;
+    user-select: text;
   }
   /*
    * THE STATUS DOT: the last fire's outcome, one word per color (green ok / red error /

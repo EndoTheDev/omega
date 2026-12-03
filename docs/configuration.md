@@ -302,6 +302,13 @@ A never-fired job carries no status. A pinned skill the skills capsule
 cannot read is a fire-time error - no run on a half-set table, the
 scheduler keeps standing.
 
+**Run records**: the same write lands the fire's own record under
+`runs` - its start and finish stamps, status, manual mark and the run's
+final message, capped at the last 8 KiB. The ring keeps the 20 most
+recent fires per job (newest first) and drops a removed job's records
+with the rest of its state. The console's run rows read them through
+GET `/cron/runs` + `/cron/run`; nothing else writes the file.
+
 **The quiet mark**: a fire in flight reports progress (its heartbeat
 advances at the fire's start, on every event its turn streams, at its
 deliver and at its outcome). A live row whose heartbeat is older than

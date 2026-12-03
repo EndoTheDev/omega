@@ -117,6 +117,14 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	if err := api.RegisterRoute("POST /cron/stop", p.handleStop); err != nil {
 		return err
 	}
+	// The output-view routes: the console's run rows. Read-only, loopback posture unchanged.
+	// GET /cron/run reads one fire's record while POST starts one - one path, two verbs.
+	if err := api.RegisterRoute("GET /cron/runs", p.handleRuns); err != nil {
+		return err
+	}
+	if err := api.RegisterRoute("GET /cron/run", p.handleRunRecord); err != nil {
+		return err
+	}
 	// The whole-document door: the settings tab edits crons.yaml as text, so the file's
 	// own shape (comments, key order, fields no form knows) survives an edit.
 	if err := api.RegisterRoute("GET /cron/yaml", p.handleRawDocument); err != nil {

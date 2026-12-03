@@ -29,10 +29,12 @@ const runOriginScheduled = "cron"
 
 // cronState is the on-disk shape of cronstate.json. Jobs keys the
 // covered scheduled times (the catch-up contract); Last keys the most
-// recent fire's outcome (the next-run row's sibling: status + when).
+// recent fire's outcome (the next-run row's sibling: status + when);
+// Runs keys the bounded per-fire records the console opens.
 type cronState struct {
 	Jobs map[string]int64       `json:"jobs"` // name -> last covered scheduled time (unix)
 	Last map[string]fireOutcome `json:"last,omitempty"`
+	Runs map[string][]runRecord `json:"runs,omitempty"`
 }
 
 type fireOutcome struct {
@@ -85,6 +87,8 @@ type Runner struct {
 	sched     *cron.Cron             // active schedule; nil until started
 	lastFire  map[string]int64       // state from cronstate.json + this run
 	last      map[string]fireOutcome // state: the most recent fire's outcome
+	runs      map[string][]runRecord // state: the bounded per-fire records, newest first
+	runSeq    int64                  // monotonic mark for the run ids (mu-guarded)
 	scheduled map[string]bool        // names currently scheduled (for logs/tests)
 	stop      chan struct{}          // closed by Stop() to end Start
 
@@ -120,6 +124,7 @@ func NewRunner(cfg *Config, home string) *Runner {
 		cancels:      map[string]context.CancelFunc{},
 		lastFire:     map[string]int64{},
 		last:         map[string]fireOutcome{},
+		runs:         map[string][]runRecord{},
 		scheduled:    map[string]bool{},
 		stop:         make(chan struct{}),
 		now:          time.Now,
@@ -329,6 +334,26 @@ func (r *Runner) fire(ctx context.Context, job Job, when time.Time) {
 	r.fireHeld(ctx, job, when, false)
 }
 
+// fireRun carries one fire's accounting: the start stamp, the turn's final message and
+// the closing error, so the two records that end a fire (the row's last-status line and
+// the console's run record) agree on one clock and land in one state write.
+type fireRun struct {
+	r        *Runner
+	job      Job
+	started  time.Time
+	finished time.Time
+	manual   bool
+	output   string
+	err      error
+}
+
+// end closes the fire.
+func (f *fireRun) end(err error) {
+	f.err = err
+	f.finished = f.r.now()
+	f.r.finishFire(f)
+}
+
 // fireHeld runs one fire whose per-key guard the CALLER already holds; it always releases
 // the guard and the cancel handle. A manual run passes manual=true, which bypasses the
 // enabled flag (the operator asked for this one fire) and leaves the catch-up ledger
@@ -338,6 +363,7 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 	fireCtx, cancel := context.WithCancel(ctx)
 	r.setCancel(key, cancel)
 	r.touchHeartbeat(key)
+	f := &fireRun{r: r, job: job, started: r.now(), manual: manual}
 	defer func() {
 		r.clearHeartbeat(key)
 		r.clearCancel(key)
@@ -350,7 +376,7 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 		if !manual {
 			r.recordFire(job, when)
 		}
-		r.recordOutcome(job, wakeErr)
+		f.end(wakeErr)
 		return
 	}
 	if job.DeliverTarget() == deliverContinuous {
@@ -365,7 +391,7 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 			if !manual {
 				r.recordFire(job, when)
 			}
-			r.recordOutcome(job, fmt.Errorf("agent %q unknown: %v", name, err))
+			f.end(fmt.Errorf("agent %q unknown: %v", name, err))
 			return
 		}
 		if !prof.Continuous {
@@ -373,14 +399,14 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 			if !manual {
 				r.recordFire(job, when)
 			}
-			r.recordOutcome(job, fmt.Errorf("agent %q has no continuous session", name))
+			f.end(fmt.Errorf("agent %q has no continuous session", name))
 			return
 		}
 		wakeErr := r.fireAgentWake(job, name, key)
 		if !manual {
 			r.recordFire(job, when)
 		}
-		r.recordOutcome(job, wakeErr)
+		f.end(wakeErr)
 		return
 	}
 	// In-process targets run under the default agent. A job naming a non-default agent
@@ -391,15 +417,14 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 		if !manual {
 			r.recordFire(job, when)
 		}
-		r.recordOutcome(job, fmt.Errorf("deliver %q runs in-process as the default agent; agent %q needs deliver: continuous-agent", job.DeliverTarget(), name))
+		f.end(fmt.Errorf("deliver %q runs in-process as the default agent; agent %q needs deliver: continuous-agent", job.DeliverTarget(), name))
 		return
 	}
 
-	start := r.now()
 	sessionID, err := agent.NewSessionID()
 	if err != nil {
 		r.errorf("job %s: session id: %v", job.Name, err)
-		r.recordOutcome(job, fmt.Errorf("session id: %v", err))
+		f.end(fmt.Errorf("session id: %v", err))
 		return
 	}
 
@@ -409,7 +434,7 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 	promptText, pinErr := r.pinnedPrompt(job)
 	if pinErr != nil {
 		r.errorf("%v", pinErr)
-		r.recordOutcome(job, pinErr)
+		f.end(pinErr)
 		return
 	}
 
@@ -427,10 +452,11 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 	turnCtx = core.WithRunOrigin(turnCtx, runOriginScheduled)
 
 	final, runErr := r.runTurn(turnCtx, sessionID, job, promptText)
+	f.output = final
 	if runErr != nil {
-		r.errorf("job %s: run failed after %s: %v", job.Name, sinceStart(start, r.now()), runErr)
+		r.errorf("job %s: run failed after %s: %v", job.Name, sinceStart(f.started, r.now()), runErr)
 	} else {
-		r.logf("job %s: fired, session %s, done in %s", job.Name, shortID(sessionID), sinceStart(start, r.now()))
+		r.logf("job %s: fired, session %s, done in %s", job.Name, shortID(sessionID), sinceStart(f.started, r.now()))
 	}
 	// the turn ended: the deliver is this fire's next stage, so its tick lands here
 	r.touchHeartbeat(key)
@@ -439,7 +465,7 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 	if !manual {
 		r.recordFire(job, when)
 	}
-	r.recordOutcome(job, runErr)
+	f.end(runErr)
 	r.emitFinished(job.Name, runErr == nil)
 }
 
@@ -626,19 +652,22 @@ func (r *Runner) recordFire(job Job, when time.Time) {
 	}
 }
 
-// recordOutcome lands the fire's last-status record: ok, or error with the message.
-// Every fire return path calls it, so the tab's status line never lies about the last
-// run.
-func (r *Runner) recordOutcome(job Job, err error) {
+// finishFire lands the fire's last-status record - ok, or error with the message - and
+// its bounded run record in ONE state write. Every fire return path calls it, so the
+// tab's status line never lies about the last run and the console always has a row to
+// open for it.
+func (r *Runner) finishFire(f *fireRun) {
+	job := f.job
 	r.mu.Lock()
 	if r.last == nil {
 		r.last = map[string]fireOutcome{}
 	}
 	r.last[job.StateKey()] = fireOutcome{
-		At:    r.now().Unix(),
-		Ok:    err == nil,
-		Error: truncateNote(err),
+		At:    f.finished.Unix(),
+		Ok:    f.err == nil,
+		Error: truncateNote(f.err),
 	}
+	r.recordRunLocked(job, f)
 	r.mu.Unlock()
 	if serr := r.saveCronState(); serr != nil {
 		r.errorf("job %s: save state: %v", job.Name, serr)
@@ -889,7 +918,7 @@ func (r *Runner) sweepStaleState() {
 	for _, j := range r.jobs {
 		declared[j.StateKey()] = true
 	}
-	var droppedFire, droppedLast []string
+	var droppedFire, droppedLast, droppedRuns []string
 	for k := range r.lastFire {
 		if !declared[k] {
 			droppedFire = append(droppedFire, k)
@@ -900,7 +929,12 @@ func (r *Runner) sweepStaleState() {
 			droppedLast = append(droppedLast, k)
 		}
 	}
-	if len(droppedFire) == 0 && len(droppedLast) == 0 {
+	for k := range r.runs {
+		if !declared[k] {
+			droppedRuns = append(droppedRuns, k)
+		}
+	}
+	if len(droppedFire) == 0 && len(droppedLast) == 0 && len(droppedRuns) == 0 {
 		r.mu.Unlock()
 		return
 	}
@@ -910,12 +944,18 @@ func (r *Runner) sweepStaleState() {
 	for _, k := range droppedLast {
 		delete(r.last, k)
 	}
+	for _, k := range droppedRuns {
+		delete(r.runs, k)
+	}
 	r.mu.Unlock()
 	for _, k := range droppedFire {
 		r.logf("cronstate GC: dropped stale fire record %q (job not declared in any crons.yaml)", k)
 	}
 	for _, k := range droppedLast {
 		r.logf("cronstate GC: dropped stale fire outcome %q (job not declared in any crons.yaml)", k)
+	}
+	for _, k := range droppedRuns {
+		r.logf("cronstate GC: dropped stale run records %q (job not declared in any crons.yaml)", k)
 	}
 	if err := r.saveCronState(); err != nil {
 		r.errorf("cronstate GC: save state: %v", err)
@@ -929,6 +969,7 @@ func (r *Runner) loadCronState() {
 	r.mu.Lock()
 	r.lastFire = map[string]int64{}
 	r.last = map[string]fireOutcome{}
+	r.runs = map[string][]runRecord{}
 	r.mu.Unlock()
 	data, err := os.ReadFile(filepath.Join(r.home, cronStateFileName))
 	if err != nil {
@@ -948,6 +989,10 @@ func (r *Runner) loadCronState() {
 	if r.last == nil {
 		r.last = map[string]fireOutcome{}
 	}
+	r.runs = st.Runs
+	if r.runs == nil {
+		r.runs = map[string][]runRecord{}
+	}
 	r.mu.Unlock()
 }
 
@@ -957,12 +1002,16 @@ func (r *Runner) saveCronState() error {
 	st := cronState{
 		Jobs: make(map[string]int64, len(r.lastFire)),
 		Last: make(map[string]fireOutcome, len(r.last)),
+		Runs: make(map[string][]runRecord, len(r.runs)),
 	}
 	for k, v := range r.lastFire {
 		st.Jobs[k] = v
 	}
 	for k, v := range r.last {
 		st.Last[k] = v
+	}
+	for k, v := range r.runs {
+		st.Runs[k] = append([]runRecord(nil), v...)
 	}
 	r.mu.Unlock()
 	data, err := json.MarshalIndent(st, "", "  ")
