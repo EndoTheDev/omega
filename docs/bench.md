@@ -91,6 +91,60 @@ settings section and the instance list are the parts this bench can prove. It is
 CI gate: the release workflow runs the same shape on native runners, and red there means
 no release.
 
+## The test door (Windows Sandbox)
+
+The factory's test battery can run inside Windows Sandbox: the host stays clean, the
+tree and its toolchains are staged into the folder `bench/windows-sandbox.wsb` maps,
+and the receipt comes back there. The Wails shell stays the one thing proven on the
+native machine - the sandbox has no WebView2 runtime, which is what the smoke's
+fallback box records.
+
+At logon the sandbox runs `sandbox-tests.ps1 -Guest`: a pending spec means the battery,
+no spec hands over to `sandbox-smoke.ps1`, so opening the sandbox by hand still proves
+the desktop boot. An unattended run does not use that door: a logon command only fires
+for an interactive sign-in, which a worker session does not have. The runner drives the
+sandbox through the `wsb` CLI instead - `start` (the config string carries the .wsb's
+`Networking` and `MemoryInMB`), `share` the bench folder, `exec` the guest script as the
+sandbox's SYSTEM account, `stop` - because the CLI is the one surface that returns a
+guest exit code. The classic Windows Sandbox build without `wsb.exe` is refused by name
+rather than silently gated natively. The host copies the runner and the smoke into the
+mapped folder, so the copy the guest loads is the one in the tree. The `.wsb` carries
+`MemoryInMB` 8192: the Go suite runs its packages in parallel, and the battery is
+proven at that size.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sandbox-tests.ps1 `
+      -Worktree D:\Code\omega\.worktrees\<task> -Gates go-vet,go-test,webui
+
+A run stages `sandbox-tests\runs\<run>\tree` (the worktree minus `.git`, `bin/`,
+`dist/` and `node_modules`), mirrors the Go toolchain, node, the Go module cache,
+`webui\node_modules` and the host toolbox the suite shells out to (`python3` and the
+coreutils `cat` that `harness/mcp` starts as a stdio server) once under
+`sandbox-tests\`, writes the spec, starts the sandbox, shares the folder in, runs the
+guest, and stops the sandbox. Mirrors are reused across runs; `-RefreshToolchain`
+forces them, and a changed `go.sum` refreshes the module cache. One run at a time
+(`sandbox-tests\run.lock`).
+
+Gates are named, not free text: `go-vet` (`go vet ./...`), `go-test` (`go test ./...`)
+and `webui` (`node --test "test/*.test.ts"` in `webui\`). Journeys are not on the list:
+they are CI-owned and run nowhere locally, sandbox or not.
+
+The receipt is `sandbox-tests\out\<run>\receipt.json`: the run id, the tree's HEAD and
+dirty-file count, and one record per gate with its command, exit code, duration, log
+file name and the last 20 lines. `<gate>.log` holds the full output and `guest.log` the
+transcript. The runner exits 0 only when every gate exited 0; a red gate exits 1 with
+the receipt path printed, and a missing receipt inside the budget exits 3.
+
+`scripts/train-pass.sh` reaches the same door through `TRAIN_SANDBOX_TESTS=1` (default
+off until a real card proves it green). The Go and webui legs move into the sandbox, the
+other legs (the row-menu ratchet, dep law, identity law, the code-health gocyclo
+budget, the fence eval, the `-race` probe on touched packages, the embed lane) stay
+native, and the receipt path rides the gate log. A host without PowerShell reds that
+flag loudly rather than silently gating natively.
+
+`bash scripts/sandbox-tests_test.sh` is the door's own witness: the refusals before
+staging, a red gate reported as a failure, and the receipt parsed as JSON. It needs
+PowerShell and python3, so it SKIPs on the Linux lane like the other Windows witnesses.
+
 ## Receipts
 
 | file                             | what it proves                                                            |

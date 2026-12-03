@@ -93,6 +93,18 @@ _pin_hits="$(grep -vE '^[[:space:]]*#' "$_PIN_SELF" | grep -nE "$_PIN_SHAPE" || 
 #                              remapped host and red every review-seat merge
 #                              rc 2 before the queue)
 #   TRAIN_GATES_CMD            test override - replaces the whole gate list
+#   TRAIN_SANDBOX_TESTS=1      route the Go legs and the webui node suite through
+#                              the Windows Sandbox door (scripts/sandbox-tests.ps1,
+#                              docs/bench.md "The test door"): the runner stages the
+#                              tree and its toolchains into the folder
+#                              bench/windows-sandbox.wsb maps, runs the gates there,
+#                              and writes the receipt into that folder - its path
+#                              rides the gate log. Default OFF until a real card
+#                              proves the door green. The other legs stay native,
+#                              and so does the Wails window proof. A host without
+#                              powershell.exe reds the flag loudly; it never falls
+#                              back to a silent native pass.
+#   TRAIN_SANDBOX_TIMEOUT_MIN  sandbox run budget in minutes (default 45)
 #   TRAIN_CGO_PROBE_CMD        test override - its exit status IS the cgo
 #                              toolchain verdict the -race leg skips on
 #                              (0 = toolchain present). Unset in real passes:
@@ -164,6 +176,7 @@ HERMES_BIN="${HERMES:-hermes}"
 # chrome recreates the starvation class at smaller scale. TRAIN_JOURNEYS_CMD
 # stays as the debugging seam: ONE command, one recipe, never the suite.
 JOURNEYS_CMD="${TRAIN_JOURNEYS_CMD:-}"
+SANDBOX_TESTS="${TRAIN_SANDBOX_TESTS:-0}"
 RECONCILER_ASSIGNEE="${TRAIN_RECONCILER_ASSIGNEE:-default}"
 PIN="${TRAIN_CARD:-}"
 GATE_ONLY=0
@@ -237,8 +250,27 @@ cgo_toolchain_ok() {
   return "$rc"
 }
 
+# sandbox_gates: the Go legs and the webui node suite inside Windows Sandbox. The
+# runner stages THIS tree, so the gates measure the landing, and the receipt it
+# leaves in the mapped folder names every exit code (docs/bench.md, "The test door").
+sandbox_gates() {
+  local gates="go-vet,go-test" worktree
+  # A probe keeps the leg set the native probe runs: the webui suite is not part of
+  # the probe gate either.
+  [ "${GATE_PROBE:-0}" = "1" ] || gates="$gates,webui"
+  command -v powershell.exe >/dev/null 2>&1 \
+    || { echo "TRAIN_SANDBOX_TESTS=1 needs powershell.exe and Windows Sandbox (Windows only)" >&2; return 1; }
+  [ -f scripts/sandbox-tests.ps1 ] \
+    || { echo "TRAIN_SANDBOX_TESTS=1 but scripts/sandbox-tests.ps1 is missing" >&2; return 1; }
+  worktree="$(pwd -W 2>/dev/null || pwd)"
+  powershell.exe -NoProfile -ExecutionPolicy Bypass \
+    -File scripts/sandbox-tests.ps1 -Worktree "$worktree" -Gates "$gates" \
+    -TimeoutMinutes "${TRAIN_SANDBOX_TIMEOUT_MIN:-45}"
+}
+
 gates_pass() {
   set -e
+  sandbox_ran=0
   if [ -n "${TRAIN_GATES_CMD:-}" ]; then
     echo "TEST GATE OVERRIDE ACTIVE (TRAIN_GATES_CMD): it is the ONLY gate"
     bash -c "$TRAIN_GATES_CMD"
@@ -255,8 +287,12 @@ gates_pass() {
   if [ -f go.mod ] && command -v go >/dev/null 2>&1; then
     pkglist="$(go list ./... | grep -v '/bin/' || true)"
     if [ -n "$pkglist" ]; then
-      echo "==> go vet"
-      go vet $pkglist
+      if [ "$SANDBOX_TESTS" = "1" ]; then
+        echo "==> go vet: Windows Sandbox door (the single sandbox call sits with go test)"
+      else
+        echo "==> go vet"
+        go vet $pkglist
+      fi
       echo "==> dep law"
       ./scripts/gate-deps.sh
       # identity law: every author and committer in the landing range must be
@@ -279,8 +315,14 @@ gates_pass() {
         echo "==> worker fence eval"
         bash scripts/fence-test.sh || exit 1
       fi
-      echo "==> go test"
-      go test $pkglist
+      if [ "$SANDBOX_TESTS" = "1" ]; then
+        echo "==> go vet + go test: Windows Sandbox door (scripts/sandbox-tests.ps1)"
+        sandbox_gates
+        sandbox_ran=1
+      else
+        echo "==> go test"
+        go test $pkglist
+      fi
       # -race on the package(s) the landing actually touches.
       if grep -q '\.go$' <<<"$(git diff --name-only "$pre" HEAD)"; then
         pkgmod="$(go list -m -f '{{.Path}}')"
@@ -304,7 +346,9 @@ gates_pass() {
   fi
   # A probe checkout carries no node_modules (the main checkout does), so the
   # node suite there measures a missing install, not the tree.
-  if [ "${GATE_PROBE:-0}" = "1" ]; then
+  if [ "$sandbox_ran" = "1" ]; then
+    echo "==> webui node suite: ran in the sandbox door (the single sandbox call above)"
+  elif [ "${GATE_PROBE:-0}" = "1" ]; then
     echo "==> webui node suite: SKIPPED (probe gate: node_modules lives in the main checkout, not a probe tree)"
   elif [ -d webui/test ] && command -v node >/dev/null 2>&1; then
     echo "==> webui node suite"

@@ -4,7 +4,7 @@
   <ClipboardRedirection>Disable</ClipboardRedirection>
   <VideoInput>Disable</VideoInput>
   <AudioInput>Disable</AudioInput>
-  <MemoryInMB>4096</MemoryInMB>
+  <MemoryInMB>8192</MemoryInMB>
   <MappedFolders>
     <MappedFolder>
       <!-- edit this path for your machine -->
@@ -14,6 +14,9 @@
     </MappedFolder>
   </MappedFolders>
   <LogonCommand>
-    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\bench\sandbox-smoke.ps1</Command>
+    <!-- A pending test spec runs the battery (scripts/sandbox-tests.ps1 -Guest); with
+         none, the guest hands over to sandbox-smoke.ps1, so opening the sandbox by
+         hand still proves the desktop boot. -->
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "if (Test-Path 'C:\bench\sandbox-tests.ps1') { &amp; 'C:\bench\sandbox-tests.ps1' -Guest } else { &amp; 'C:\bench\sandbox-smoke.ps1' }"</Command>
   </LogonCommand>
 </Configuration>
