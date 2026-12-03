@@ -55,6 +55,12 @@ export function laneFolded(status: string, count: number, pins: LanePins): boole
   return count <= 0;
 }
 
+/** a seat that lives in the column body (the create form, the rename input) holds its lane
+ * open: a rail cannot host either, so the seat would be unreachable. */
+export function laneSeatOpen(status: string, createOpen: string | null, renaming: string): boolean {
+  return createOpen === status || renaming === status;
+}
+
 export function toggleLanePin(
   status: string,
   count: number,
@@ -182,6 +188,13 @@ export const LANE_LABEL_MAX = 40;
 export function laneLabel(status: string, labels: LaneLabels | undefined): string {
   const label = (labels?.[status] ?? "").trim();
   return label === "" ? status : label;
+}
+
+/** the cap counts CODE POINTS, matching the server's rune cap: String.length charges an
+ * astral glyph twice and would cut a name the server accepts. */
+export function clampLaneLabel(label: string, max: number = LANE_LABEL_MAX): string {
+  const chars = Array.from(label.trim());
+  return chars.slice(0, max).join("");
 }
 
 /** the lane rename rides the board's own row: one status, per board. */

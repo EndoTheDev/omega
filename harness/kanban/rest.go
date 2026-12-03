@@ -398,10 +398,11 @@ func (p *Plugin) pushAfterMutation(refresh func(), h func(http.ResponseWriter, *
 }
 
 func (p *Plugin) registerRoutes(api *agent.ExtensionAPI) error {
-	rows := []struct {
+	type routeRow struct {
 		pattern string
 		handler func(http.ResponseWriter, *http.Request)
-	}{
+	}
+	rows := []routeRow{
 		{"GET /tasks", tasksHandler(p.store)},
 		{"POST /tasks", p.pushAfterMutation(p.pushTasks, tasksHandler(p.store))},
 		{"GET /tasks/{id}", taskByIDHandler(p.store)},
@@ -410,28 +411,16 @@ func (p *Plugin) registerRoutes(api *agent.ExtensionAPI) error {
 		{"POST /tasks/{id}/comments", taskCommentsHandler(p.store)},
 	}
 	if b, ok := any(p.store).(BoardLister); ok {
-		rows = append(rows, struct {
-			pattern string
-			handler func(http.ResponseWriter, *http.Request)
-		}{"GET /boards", boardsHandler(b)})
+		rows = append(rows, routeRow{"GET /boards", boardsHandler(b)})
 		if reg, ok := any(p.store).(boardRegistry); ok {
-			rows = append(rows, struct {
-				pattern string
-				handler func(http.ResponseWriter, *http.Request)
-			}{"POST /boards", p.pushAfterMutation(p.pushAll, boardCreateHandler(reg))})
-			rows = append(rows, struct {
-				pattern string
-				handler func(http.ResponseWriter, *http.Request)
-			}{"PATCH /boards/{name}", p.pushAfterMutation(p.pushAll, boardRenameHandler(reg))})
-			rows = append(rows, struct {
-				pattern string
-				handler func(http.ResponseWriter, *http.Request)
-			}{"DELETE /boards/{name}", p.pushAfterMutation(p.pushAll, boardDeleteHandler(reg))})
-			if ll, ok := any(p.store).(LaneLabeler); ok {
-				rows = append(rows, struct {
-					pattern string
-					handler func(http.ResponseWriter, *http.Request)
-				}{"PUT /boards/{name}/lanes/{status}", p.pushAfterMutation(p.pushAll, laneLabelHandler(ll))})
+			ll, labels := any(p.store).(LaneLabeler)
+			rows = append(rows,
+				routeRow{"POST /boards", p.pushAfterMutation(p.pushAll, boardCreateHandler(reg))},
+				routeRow{"PATCH /boards/{name}", p.pushAfterMutation(p.pushAll, boardRenameHandler(reg))},
+				routeRow{"DELETE /boards/{name}", p.pushAfterMutation(p.pushAll, boardDeleteHandler(reg))},
+			)
+			if labels {
+				rows = append(rows, routeRow{"PUT /boards/{name}/lanes/{status}", p.pushAfterMutation(p.pushAll, laneLabelHandler(ll))})
 			}
 		}
 	}

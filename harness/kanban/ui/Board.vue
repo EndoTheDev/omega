@@ -143,9 +143,7 @@
               <input
                 v-model="laneDraft"
                 class="lane-rename-input"
-                :aria-label="`new name for ${BOARD_STATUSES[i]} lane`"
-                :maxlength="LANE_LABEL_MAX"
-                @keydown.esc.prevent="cancelLaneRename" />
+                :aria-label="`new name for ${BOARD_STATUSES[i]} lane`" />
               <BandButton
                 class="lane-rename-save"
                 label="save the lane name"
@@ -356,7 +354,6 @@
     CARD_CLAMP_LINES,
     HEARTBEAT_TICK_MS,
     LANE_EASE_MS,
-    LANE_LABEL_MAX,
     LANE_RAIL_PX,
     age,
     boardCount,
@@ -367,6 +364,7 @@
     boardRenamePath,
     bodyPreview,
     canRemoveBoard,
+    clampLaneLabel,
     columns,
     fetchAgentOptions,
     fetchBoardsRetry,
@@ -377,6 +375,7 @@
     laneFolded,
     laneLabel,
     laneLabelPath,
+    laneSeatOpen,
     laneTone,
     pickBootBoard,
     priorityLabel,
@@ -804,12 +803,12 @@
     frozenLanes.value = frozen;
   }
 
-  // rails are a horizontal-scroll affordance only. An open create form also holds its lane
-  // in column shape: a rail cannot be unfolded, so the form is the ONE way to grow a lane
-  // from nothing.
+  // rails are a horizontal-scroll affordance only. An open create form or a lane-rename seat
+  // also holds its lane in column shape: a rail cannot be unfolded, so that seat is the ONE
+  // way to reach the lane.
   function isLaneFolded(status: string, count: number): boolean {
     if (narrow.value) return false;
-    if (createOpen.value === status) return false;
+    if (laneSeatOpen(status, createOpen.value, laneRenaming.value)) return false;
     const frozen = frozenLanes.value;
     if (frozen !== null) return frozen[status] ?? false;
     return laneFolded(status, count, lanePins.value);
@@ -877,7 +876,7 @@
   function submitLaneRename() {
     const status = laneRenaming.value;
     if (!status) return;
-    void saveLaneLabel(status, laneDraft.value);
+    void saveLaneLabel(status, clampLaneLabel(laneDraft.value));
   }
 
   function resetLaneName(status: string) {

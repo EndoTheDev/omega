@@ -30,6 +30,7 @@ import {
   boardOf,
   boardRenamePath,
   canRemoveBoard,
+  clampLaneLabel,
   columns,
   fetchAgentOptions,
   fetchBoardsRetry,
@@ -40,6 +41,7 @@ import {
   laneFolded,
   laneLabel,
   laneLabelPath,
+  laneSeatOpen,
   laneTone,
   minuteLabel,
   pickBootBoard,
@@ -252,7 +254,11 @@ test("lane rails: every lane carries the fold control and no settled branch surv
     /class="icon-btn col-create-btn rail-create-btn"[\s\S]{0,300}@click\.stop="toggleCreate\(BOARD_STATUSES\[i\]\)"/,
     "the rail keeps the create control",
   );
-  assert.match(boardVue, /if \(createOpen\.value === status\) return false;/, "an open create form holds the lane open");
+  assert.match(
+    boardVue,
+    /if \(laneSeatOpen\(status, createOpen\.value, laneRenaming\.value\)\) return false;/,
+    "an open seat (create form or rename input) holds the lane open",
+  );
   // a live drag freezes the lane shapes: the optimistic reorder must never re-lay-out.
   assert.match(boardVue, /const frozenLanes = ref<Record<string, boolean> \| null>\(null\)/, "the drag holds a fold snapshot");
   assert.match(boardVue, /d\.moved = true;\s*\n\s*freezeLaneLayout\(\);/, "the snapshot is taken when a gesture turns into a drag");
@@ -1053,7 +1059,31 @@ test("the label cap is ONE number on both sides of the wire", () => {
   const go = readFileSync(join(uiRoot, "..", "harness", "kanban", "boards.go"), "utf8");
   const match = go.match(/const LaneLabelMax = (\d+)/);
   assert.ok(match, "the server declares its label cap");
-  assert.equal(LANE_LABEL_MAX, Number(match[1]), "the input's maxlength mirrors the server's cap");
+  assert.equal(LANE_LABEL_MAX, Number(match[1]), "the client's cap mirrors the server's cap");
+});
+
+test("clampLaneLabel counts CODE POINTS, like the server's rune cap", () => {
+  // the server counts runes on the trimmed label: len([]rune(l)) > LaneLabelMax
+  assert.equal(clampLaneLabel("  Queued  "), "Queued", "the draft is trimmed like the server");
+  assert.equal(clampLaneLabel("x".repeat(40)), "x".repeat(40), "exactly the cap passes");
+  assert.equal(clampLaneLabel("x".repeat(41)), "x".repeat(40), "one over the cap is cut");
+  const astral = "\u{1F680}".repeat(40); // 40 code points = 80 UTF-16 units
+  assert.equal(clampLaneLabel(astral), astral, "an astral name at the cap survives whole");
+  assert.equal(clampLaneLabel(astral + "x"), astral, "the 41st code point is cut, not the glyph");
+});
+
+test("a lane's open seat outranks its rail: create AND rename both hold the column", () => {
+  assert.equal(laneSeatOpen("todo", null, ""), false, "no seat: the fold law runs");
+  assert.equal(laneSeatOpen("todo", "todo", ""), true, "an open create form holds the lane");
+  assert.equal(laneSeatOpen("todo", null, "todo"), true, "an open rename seat holds its lane");
+  assert.equal(laneSeatOpen("todo", "review", "ready"), false, "another lane's seat is not this lane's");
+  // the rename verb is offered on the RAIL's menu too, so a folded lane must unfold for
+  // its rename input to exist: the fold decision consults both seats before the pins.
+  const boardVue = readFileSync(join(uiRoot, "..", "harness", "kanban", "ui", "Board.vue"), "utf8");
+  const fn = boardVue.slice(boardVue.indexOf("function isLaneFolded"));
+  const body = fn.slice(0, fn.indexOf("\n  }"));
+  assert.match(body, /laneSeatOpen\(status, createOpen\.value, laneRenaming\.value\)/, "isLaneFolded consults the seats");
+  assert.ok(body.indexOf("laneSeatOpen") < body.indexOf("frozenLanes"), "the seat outranks the drag freeze");
 });
 
 test("a renamed lane renders the label with the status as its identity", () => {
@@ -1076,9 +1106,14 @@ test("the lane header's menu renames the lane: PUT, never a create or a delete",
   assert.match(boardVue, /@contextmenu\.stop="onLaneMenu\(\$event, BOARD_STATUSES\[i\]\)"/, "the lane header opens its own menu");
   assert.match(boardVue, /const rows = laneMenuItems\(/, "the rows are the lane menu's");
   assert.match(boardVue, /class="lane-rename-input"/, "rename opens an inline seat on the header");
-  assert.match(boardVue, /:maxlength="LANE_LABEL_MAX"/, "the input carries the wire's cap");
+  assert.match(boardVue, /clampLaneLabel\(laneDraft\.value\)/, "the draft is clamped to the wire's cap on save");
   assert.match(boardVue, /@submit\.prevent="submitLaneRename"/, "Enter saves the lane name");
   assert.match(boardVue, /@keydown\.esc\.prevent="cancelLaneRename"/, "Esc keeps the old lane name");
+  assert.equal(
+    boardVue.match(/@keydown\.esc\.prevent="cancelLaneRename"/g)?.length,
+    1,
+    "one Esc handler: the form's, which the input's Esc event bubbles to",
+  );
   const fn = boardVue.slice(boardVue.indexOf("async function saveLaneLabel"));
   const body = fn.slice(0, fn.indexOf("\n  }"));
   assert.match(body, /method: "PUT"/, "the rename is a PUT on the board's lane row");
