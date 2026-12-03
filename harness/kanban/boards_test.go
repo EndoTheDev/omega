@@ -674,3 +674,98 @@ func TestMigrateKeepsJourneyLookalikeBoard(t *testing.T) {
 		t.Fatalf("legacy boards dir survives migration: %v", serr)
 	}
 }
+
+// Lane labels are per board display overrides over the fixed nine statuses: the
+// status stays the identity, so a rename never touches a card, and a board's map
+// follows the row through a board rename and dies with the board.
+
+func TestLaneLabelsPerBoard(t *testing.T) {
+	s := openRegistryStore(t, tempHome(t))
+	ctx := context.Background()
+	if err := s.CreateBoardRow("alpha"); err != nil {
+		t.Fatal(err)
+	}
+
+	labels, err := s.LaneLabels(ctx, "alpha")
+	if err != nil || len(labels) != 0 {
+		t.Fatalf("fresh labels = %+v err %v, want empty", labels, err)
+	}
+
+	got, err := s.SetLaneLabel(ctx, "alpha", StatusTodo, "  Up next  ")
+	if err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if got[StatusTodo] != "Up next" {
+		t.Fatalf("labels = %+v, want todo -> Up next (trimmed)", got)
+	}
+	// per board, not global
+	if other, err := s.LaneLabels(ctx, DefaultBoardName); err != nil || len(other) != 0 {
+		t.Fatalf("main labels = %+v err %v, want empty", other, err)
+	}
+	// the registry read carries the map on the board's own row
+	boards, err := s.Boards(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range boards {
+		if b.Name == "alpha" && b.LaneLabels[StatusTodo] != "Up next" {
+			t.Fatalf("Boards() dropped alpha's labels: %+v", b)
+		}
+		if b.Name == DefaultBoardName && len(b.LaneLabels) != 0 {
+			t.Fatalf("Boards() leaked labels onto main: %+v", b)
+		}
+	}
+
+	// update upserts the one status, both entries live
+	if _, err := s.SetLaneLabel(ctx, "alpha", StatusReview, "QA"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.SetLaneLabel(ctx, "alpha", StatusTodo, "Next")
+	if got[StatusTodo] != "Next" || got[StatusReview] != "QA" {
+		t.Fatalf("labels = %+v, want todo=Next review=QA", got)
+	}
+
+	// "" and the bare status both clear the override
+	if got, err = s.SetLaneLabel(ctx, "alpha", StatusTodo, ""); err != nil || got[StatusTodo] != "" {
+		t.Fatalf("empty reset = %+v err %v", got, err)
+	}
+	if got, err = s.SetLaneLabel(ctx, "alpha", StatusReview, StatusReview); err != nil || got[StatusReview] != "" {
+		t.Fatalf("status-equal reset = %+v err %v", got, err)
+	}
+
+	// the status grammar and the label grammar are the doors
+	if _, err := s.SetLaneLabel(ctx, "alpha", "bogus", "x"); err == nil {
+		t.Fatal("unknown status accepted")
+	}
+	if _, err := s.SetLaneLabel(ctx, "alpha", StatusTodo, strings.Repeat("a", LaneLabelMax+1)); err == nil {
+		t.Fatal("over-long label accepted")
+	}
+	if _, err := s.SetLaneLabel(ctx, "alpha", StatusTodo, "a\tb"); err == nil {
+		t.Fatal("control character accepted")
+	}
+	if _, err := s.SetLaneLabel(ctx, "gamma", StatusTodo, "x"); err == nil {
+		t.Fatal("unknown board accepted")
+	}
+
+	// the board row keeps its id, so a rename carries the labels along
+	if _, err := s.SetLaneLabel(ctx, "alpha", StatusReady, "Queued"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RenameBoardRow("alpha", "beta"); err != nil {
+		t.Fatal(err)
+	}
+	if labels, err := s.LaneLabels(ctx, "beta"); err != nil || labels[StatusReady] != "Queued" {
+		t.Fatalf("labels after board rename = %+v err %v", labels, err)
+	}
+
+	// and deletion takes them with it
+	if err := s.DeleteBoardRow("beta"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateBoardRow("beta"); err != nil {
+		t.Fatal(err)
+	}
+	if labels, err := s.LaneLabels(ctx, "beta"); err != nil || len(labels) != 0 {
+		t.Fatalf("labels survived the board delete: %+v err %v", labels, err)
+	}
+}

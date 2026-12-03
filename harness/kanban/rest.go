@@ -309,6 +309,37 @@ func boardDeleteHandler(store boardRegistry) func(http.ResponseWriter, *http.Req
 	}
 }
 
+// laneLabelHandler serves PUT /boards/{name}/lanes/{status}. Lanes are the nine
+// fixed statuses; this only relabels one lane's header on one board. An empty label
+// (or the bare status) clears the override, and the answer carries the whole map.
+func laneLabelHandler(store LaneLabeler) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		name := r.PathValue("name")
+		status := r.PathValue("status")
+		if name == "" || status == "" {
+			http.Error(w, "missing board name or lane status", http.StatusBadRequest)
+			return
+		}
+		var body struct {
+			Label string `json:"label"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid request: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		labels, err := store.SetLaneLabel(r.Context(), name, status, body.Label)
+		if err != nil {
+			http.Error(w, "rename lane: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"labels": labels})
+	}
+}
+
 type restProvider interface {
 	CreateTask(ctx context.Context, board string, in KanbanTask) (KanbanTask, error)
 	ListTasks(ctx context.Context, board, status string) ([]KanbanTask, error)
@@ -396,6 +427,12 @@ func (p *Plugin) registerRoutes(api *agent.ExtensionAPI) error {
 				pattern string
 				handler func(http.ResponseWriter, *http.Request)
 			}{"DELETE /boards/{name}", p.pushAfterMutation(p.pushAll, boardDeleteHandler(reg))})
+			if ll, ok := any(p.store).(LaneLabeler); ok {
+				rows = append(rows, struct {
+					pattern string
+					handler func(http.ResponseWriter, *http.Request)
+				}{"PUT /boards/{name}/lanes/{status}", p.pushAfterMutation(p.pushAll, laneLabelHandler(ll))})
+			}
 		}
 	}
 	for _, row := range rows {

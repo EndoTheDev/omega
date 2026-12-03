@@ -108,7 +108,8 @@
         <!-- ANY lane folds to a rail. -->
         <div
           v-if="isLaneFolded(BOARD_STATUSES[i], col.length)"
-          class="lane-rail-wrap">
+          class="lane-rail-wrap"
+          @contextmenu.stop="onLaneMenu($event, BOARD_STATUSES[i])">
           <BandButton
             class="lane-rail"
             :aria-expanded="false"
@@ -119,7 +120,7 @@
                 class="lane-dot"
                 :style="{ background: laneTone(BOARD_STATUSES[i]) }" />
             </span>
-            <span class="lane-rail-name">{{ BOARD_STATUSES[i] }}</span>
+            <span class="lane-rail-name">{{ laneLabel(BOARD_STATUSES[i], laneLabels) }}</span>
             <span
               v-if="col.length"
               class="lane-rail-count">{{ col.length }}</span>
@@ -131,26 +132,50 @@
         </div>
 
         <template v-else>
-          <header class="col-head">
-            <BandButton
-              class="col-fold-btn"
-              :aria-expanded="true"
-              :disabled="narrow"
-              :label="`fold ${BOARD_STATUSES[i]} lane`"
-              :title="narrow
-                ? 'lane folding is a horizontal-scroll view affordance'
-                : `fold ${BOARD_STATUSES[i]} lane`"
-              @click="toggleLane(BOARD_STATUSES[i], col.length)">
-              <span
-                class="lane-dot"
-                :style="{ background: laneTone(BOARD_STATUSES[i]) }" />
-              <span class="col-name">{{ BOARD_STATUSES[i] }}</span>
-            </BandButton>
-            <span class="col-count">{{ col.length }}</span>
-            <BandButton
-              class="icon-btn col-create-btn"
-              :label="`new card in ${BOARD_STATUSES[i]}`"
-              @click.stop="toggleCreate(BOARD_STATUSES[i])">+</BandButton>
+          <header
+            class="col-head"
+            @contextmenu.stop="onLaneMenu($event, BOARD_STATUSES[i])">
+            <form
+              v-if="laneRenaming === BOARD_STATUSES[i]"
+              class="lane-rename"
+              @submit.prevent="submitLaneRename"
+              @keydown.esc.prevent="cancelLaneRename">
+              <input
+                v-model="laneDraft"
+                class="lane-rename-input"
+                :aria-label="`new name for ${BOARD_STATUSES[i]} lane`"
+                :maxlength="LANE_LABEL_MAX"
+                @keydown.esc.prevent="cancelLaneRename" />
+              <BandButton
+                class="lane-rename-save"
+                label="save the lane name"
+                @click="submitLaneRename">save</BandButton>
+              <BandButton
+                class="lane-rename-cancel"
+                label="keep the lane name"
+                @click="cancelLaneRename">cancel</BandButton>
+            </form>
+            <template v-else>
+              <BandButton
+                class="col-fold-btn"
+                :aria-expanded="true"
+                :disabled="narrow"
+                :label="`fold ${BOARD_STATUSES[i]} lane`"
+                :title="narrow
+                  ? 'lane folding is a horizontal-scroll view affordance'
+                  : `fold ${BOARD_STATUSES[i]} lane`"
+                @click="toggleLane(BOARD_STATUSES[i], col.length)">
+                <span
+                  class="lane-dot"
+                  :style="{ background: laneTone(BOARD_STATUSES[i]) }" />
+                <span class="col-name">{{ laneLabel(BOARD_STATUSES[i], laneLabels) }}</span>
+              </BandButton>
+              <span class="col-count">{{ col.length }}</span>
+              <BandButton
+                class="icon-btn col-create-btn"
+                :label="`new card in ${BOARD_STATUSES[i]}`"
+                @click.stop="toggleCreate(BOARD_STATUSES[i])">+</BandButton>
+            </template>
           </header>
 
           <!-- the full create form: open under exactly one column at a time -->
@@ -324,13 +349,14 @@
   import BandSelect from "~/components/ui/BandSelect.vue";
   import DetailDrawer from "./board/DetailDrawer.vue";
   import { cardMenuItems } from "./board/cardMenu";
-  import { boardMenuItems } from "./board/boardMenu";
+  import { boardMenuItems, laneMenuItems } from "./board/boardMenu";
   import {
     BOARD_STATUSES,
     BOARDS_PATH,
     CARD_CLAMP_LINES,
     HEARTBEAT_TICK_MS,
     LANE_EASE_MS,
+    LANE_LABEL_MAX,
     LANE_RAIL_PX,
     age,
     boardCount,
@@ -349,6 +375,8 @@
     heartbeatChip,
     isNarrowWidth,
     laneFolded,
+    laneLabel,
+    laneLabelPath,
     laneTone,
     pickBootBoard,
     priorityLabel,
@@ -365,6 +393,7 @@
     type BoardInfo,
     type BoardTask,
     type HeartbeatChip,
+    type LaneLabels,
     type LanePins,
     type SearchScope,
   } from "./board/boardLogic";
@@ -397,6 +426,13 @@
   // the chip's dropdown ladder rides BandSelect.
   const boardMenu = computed(() => boardMenuOptions(boards.value, confirmingRemove.value));
 
+  // Lane labels: the board row carries its status->label overrides, so the nine
+  // statuses keep their identity while a board may rename their headers.
+  const laneLabels = computed<LaneLabels>(() => {
+    const row = boards.value.find((b) => b.name === boardName.value);
+    return row?.lane_labels ?? {};
+  });
+
   async function fetchBoards() {
     const fetched = await fetchBoardsRetry(fetch);
     if (!fetched) return; // absent capability or every attempt missed
@@ -420,6 +456,7 @@
     disarmRemove(); // an armed confirm points at the old board: reset it
     disarmCardDelete(); // and the card menu's arm points at a card of the old board
     cancelRename();
+    cancelLaneRename();
     boardName.value = name;
     selected.value = null; // the drawer's card belongs to the old board
     scope.value = "board"; // a switch answers "show me THAT board"
@@ -783,6 +820,70 @@
     lanePins.value = toggleLanePin(status, count, lanePins.value);
   }
 
+  // Lane rename: the header menu's one verb. The PUT answers the board's whole
+  // map, so the header repaints without a second read; the status never moves.
+  const laneRenaming = ref("");
+  const laneDraft = ref("");
+
+  function startLaneRename(status: string) {
+    cancelRename(); // one header editor at a time across the board chrome
+    laneRenaming.value = status;
+    laneDraft.value = laneLabel(status, laneLabels.value);
+    void nextTick(() => {
+      boardEl.value
+        ?.querySelector<HTMLInputElement>(`.board-col[data-status="${status}"] .lane-rename-input`)
+        ?.select();
+    });
+  }
+
+  function cancelLaneRename() {
+    laneRenaming.value = "";
+    laneDraft.value = "";
+  }
+
+  function applyLaneLabels(board: string, labels: LaneLabels) {
+    const row = boards.value.find((b) => b.name === board);
+    if (row) row.lane_labels = labels;
+  }
+
+  async function saveLaneLabel(status: string, label: string) {
+    const board = boardName.value;
+    const path = laneLabelPath(board, status);
+    try {
+      const res = await fetch(path, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label }),
+      });
+      if (!res.ok) {
+        const detail = await res.text().catch(() => `PUT ${path}: ${res.status}`);
+        setNotice(detail, true);
+        return;
+      }
+      const body = await res.json().catch(() => ({}));
+      applyLaneLabels(board, (body.labels ?? {}) as LaneLabels);
+      cancelLaneRename();
+      const clean = label.trim();
+      setNotice(
+        clean === "" || clean === status
+          ? `lane ${status} name reset`
+          : `lane ${status} renamed to "${clean}"`,
+      );
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e), true);
+    }
+  }
+
+  function submitLaneRename() {
+    const status = laneRenaming.value;
+    if (!status) return;
+    void saveLaneLabel(status, laneDraft.value);
+  }
+
+  function resetLaneName(status: string) {
+    void saveLaneLabel(status, "");
+  }
+
   // create form: one column hosts it at a time, the host column is the preset.
   const createOpen = ref<string | null>(null);
   const createTitle = ref("");
@@ -1081,6 +1182,16 @@
     const rows = boardMenuItems(
       { name: boardName.value, armed: confirmingRemove.value },
       { rename: startRename, remove: removeBoardClick },
+    );
+    if (contextMenu?.open(rows, e)) e.preventDefault();
+  }
+
+  // The lane header's right-click: the nine statuses are fixed, so the rows are
+  // rename (and reset while a label stands) - never create or delete.
+  function onLaneMenu(e: MouseEvent, status: string) {
+    const rows = laneMenuItems(
+      { status, label: laneLabel(status, laneLabels.value) },
+      { rename: () => startLaneRename(status), reset: () => resetLaneName(status) },
     );
     if (contextMenu?.open(rows, e)) e.preventDefault();
   }
@@ -1546,6 +1657,25 @@
     gap: 6px;
     height: var(--lane-head-h, 24px);
     cursor: default;
+  }
+  /* the rename seat replaces the header's own controls while it is open. */
+  .lane-rename {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    width: 100%;
+  }
+  .lane-rename-input {
+    font: inherit;
+    font-size: 11px;
+    color: inherit;
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 1px 4px;
+    background: color-mix(in srgb, currentcolor 8%, transparent);
+    border: 1px solid color-mix(in srgb, currentcolor 22%, transparent);
+    border-radius: var(--r-chip);
   }
   .col-fold-btn {
     display: flex;

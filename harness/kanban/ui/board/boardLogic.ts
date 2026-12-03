@@ -168,6 +168,25 @@ export function heartbeatChip(
 export interface BoardInfo {
   name: string;
   current: boolean;
+  // lane_labels carries the board's status->label overrides (absent when none):
+  // lanes ARE the nine fixed statuses, so this only renames their headers.
+  lane_labels?: LaneLabels;
+}
+
+export type LaneLabels = Record<string, string>;
+
+// The header's length cap, mirrored by the server's LaneLabelMax.
+export const LANE_LABEL_MAX = 40;
+
+/** the board's display name for a lane; the status is the fallback AND the identity. */
+export function laneLabel(status: string, labels: LaneLabels | undefined): string {
+  const label = (labels?.[status] ?? "").trim();
+  return label === "" ? status : label;
+}
+
+/** the lane rename rides the board's own row: one status, per board. */
+export function laneLabelPath(board: string, status: string): string {
+  return `/boards/${encodeURIComponent(board)}/lanes/${encodeURIComponent(status)}`;
 }
 
 export function isCurrentBoard(b: BoardInfo): boolean {

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/EndoTheDev/omega/harness/datadir"
 )
@@ -67,6 +68,12 @@ CREATE TABLE IF NOT EXISTS boards (
 	is_current INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_boards_one_current ON boards(is_current) WHERE is_current = 1;
+CREATE TABLE IF NOT EXISTS board_lane_labels (
+	board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+	status   TEXT NOT NULL,
+	label    TEXT NOT NULL,
+	PRIMARY KEY (board_id, status)
+);
 `); err != nil {
 		return err
 	}
@@ -119,22 +126,143 @@ func (s *Store) BoardExists(name string) bool {
 }
 
 func (s *Store) Boards(ctx context.Context) ([]BoardInfo, error) {
-	rows, err := s.q.QueryContext(ctx, `SELECT name, is_current FROM boards ORDER BY position, id`)
+	rows, err := s.q.QueryContext(ctx, `SELECT id, name, is_current FROM boards ORDER BY position, id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []BoardInfo{}
+	byRow := map[int64]int{}
 	for rows.Next() {
 		var b BoardInfo
+		var id int64
 		var cur int
-		if err := rows.Scan(&b.Name, &cur); err != nil {
+		if err := rows.Scan(&id, &b.Name, &cur); err != nil {
 			return nil, err
 		}
 		b.Current = cur == 1
+		byRow[id] = len(out)
 		out = append(out, b)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	all, err := s.laneLabelsAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for id, labels := range all {
+		if i, ok := byRow[id]; ok {
+			out[i].LaneLabels = labels
+		}
+	}
+	return out, nil
+}
+
+// LaneLabelMax is the header's length cap: a lane name renders on a 36px rail, and
+// anything longer stops being a name.
+const LaneLabelMax = 40
+
+// normalizeLaneLabel trims a label and treats "" and the bare status as RESET: the
+// status is the built-in identity, so storing it as a label would be a second truth.
+func normalizeLaneLabel(status, label string) (string, error) {
+	l := strings.TrimSpace(label)
+	if l == "" || l == status {
+		return "", nil
+	}
+	if len([]rune(l)) > LaneLabelMax {
+		return "", fmt.Errorf("lane label %q is longer than %d characters", l, LaneLabelMax)
+	}
+	for _, r := range l {
+		if unicode.IsControl(r) {
+			return "", fmt.Errorf("lane label %q carries a control character", l)
+		}
+	}
+	return l, nil
+}
+
+// LaneLabels returns the board's status->label overrides. Only renamed statuses
+// appear; every other status reads as its own name in the view.
+func (s *Store) LaneLabels(ctx context.Context, board string) (map[string]string, error) {
+	id, err := s.boardID(board)
+	if err != nil {
+		return nil, err
+	}
+	return s.laneLabelsByID(ctx, id)
+}
+
+func (s *Store) laneLabelsByID(ctx context.Context, boardID int64) (map[string]string, error) {
+	rows, err := s.q.QueryContext(ctx,
+		`SELECT status, label FROM board_lane_labels WHERE board_id = ? ORDER BY status`, boardID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var status, label string
+		if err := rows.Scan(&status, &label); err != nil {
+			return nil, err
+		}
+		out[status] = label
+	}
 	return out, rows.Err()
+}
+
+// laneLabelsAll reads every board's overrides in one query (the registry read's
+// labels ride the same answer).
+func (s *Store) laneLabelsAll(ctx context.Context) (map[int64]map[string]string, error) {
+	rows, err := s.q.QueryContext(ctx, `SELECT board_id, status, label FROM board_lane_labels`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]map[string]string{}
+	for rows.Next() {
+		var boardID int64
+		var status, label string
+		if err := rows.Scan(&boardID, &status, &label); err != nil {
+			return nil, err
+		}
+		m := out[boardID]
+		if m == nil {
+			m = map[string]string{}
+			out[boardID] = m
+		}
+		m[status] = label
+	}
+	return out, rows.Err()
+}
+
+// SetLaneLabel renames one lane on one board. The status is the fixed identity and
+// the label is the board's display name for it; an empty (or status-equal) label
+// clears the override. Returns the board's whole map, the answer the UI renders.
+func (s *Store) SetLaneLabel(ctx context.Context, board, status, label string) (map[string]string, error) {
+	if !IsStatus(status) {
+		return nil, fmt.Errorf("unknown lane status %q", status)
+	}
+	id, err := s.boardID(board)
+	if err != nil {
+		return nil, err
+	}
+	clean, err := normalizeLaneLabel(status, label)
+	if err != nil {
+		return nil, err
+	}
+	if clean == "" {
+		_, err = s.db.ExecContext(ctx, `DELETE FROM board_lane_labels WHERE board_id = ? AND status = ?`, id, status)
+	} else {
+		_, err = s.db.ExecContext(ctx, `
+INSERT INTO board_lane_labels (board_id, status, label) VALUES (?, ?, ?)
+ON CONFLICT(board_id, status) DO UPDATE SET label = excluded.label`, id, status, clean)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.laneLabelsByID(ctx, id)
 }
 
 // CurrentBoard names the current board (the is_current row). When no row claims the
@@ -258,6 +386,7 @@ func (s *Store) DeleteBoardRow(name string) error {
 		`DELETE FROM task_events WHERE board_id = ?`,
 		`DELETE FROM task_comments WHERE board_id = ?`,
 		`DELETE FROM tasks WHERE board_id = ?`,
+		`DELETE FROM board_lane_labels WHERE board_id = ?`,
 		`DELETE FROM boards WHERE id = ?`,
 	} {
 		if _, err := tx.Exec(stmt, id); err != nil {
