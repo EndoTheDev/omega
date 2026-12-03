@@ -368,11 +368,16 @@ func validInstanceName(name string) bool {
 // ServerConfig configures the HTTP listener(s). Additional addresses (the Tailscale IP so
 // Traefik can route to omega) are an explicit opt-in, never a default. RunTimeout caps each
 // detached /chat run's wall-clock time in seconds: a hung tool call must not brick the
-// session's run slot until restart.
+// session's run slot until restart. CronHeartbeatTimeout is the cron row's quiet window in
+// seconds: a live fire that reports nothing for that long paints its console row orange -
+// a flag only, nothing stops or blocks the fire.
 type ServerConfig struct {
 	Port       int      `yaml:"port"`
 	Bind       []string `yaml:"bind"`
 	RunTimeout int      `yaml:"run_timeout"`
+	// CronHeartbeatTimeout (config key cron_heartbeat_timeout) is read by the cron capsule
+	// through the host's push, like run_timeout.
+	CronHeartbeatTimeout int `yaml:"cron_heartbeat_timeout"`
 	// PublicHosts (config key public_hosts) declares the public identities this serve
 	// answers to - a tunnel forwards the browser's Host, which never matches the bind, so
 	// without the declaration the Host guard refuses it.
@@ -468,8 +473,9 @@ func DefaultConfig() Config {
 			}},
 		},
 		Server: ServerConfig{
-			Port:       8099,
-			RunTimeout: 1800,
+			Port:                 8099,
+			RunTimeout:           1800,
+			CronHeartbeatTimeout: 600,
 		},
 		Store: StoreConfig{
 			DBPath: "omega.db",

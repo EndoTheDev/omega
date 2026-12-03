@@ -254,6 +254,12 @@ func settingGroups(cfg *Config) []core.SettingsGroup {
 					Value:   cfg.Server.RunTimeout,
 					Default: def.Server.RunTimeout,
 					Help:    "wall-clock cap per detached chat run and per cron fire, in seconds; a chat run takes a change on restart, a cron fire on its next fire"},
+				{Key: "server.cron_heartbeat_timeout", Label: "cron quiet window (s)", Type: "number",
+					Min: ptrF(1), Step: ptrF(1),
+					Value:   cfg.Server.CronHeartbeatTimeout,
+					Default: def.Server.CronHeartbeatTimeout,
+					Live:    true,
+					Help:    "a live cron fire that reports no progress for this many seconds paints its console row orange (the dot turns orange, the tooltip carries the age); an advisory flag only - nothing stops, disables or blocks the fire; applies at once"},
 				{Key: "server.default_workspace", Label: "default workspace", Type: "text",
 					Value: cfg.Server.DefaultWorkspace, Live: true,
 					Default: def.Server.DefaultWorkspace,
@@ -619,6 +625,8 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 			err = setInt(&cfg.Server.Port, key, raw, 1, math.MaxUint16)
 		case "server.run_timeout":
 			err = setInt(&cfg.Server.RunTimeout, key, raw, 1, math.MaxInt32)
+		case "server.cron_heartbeat_timeout":
+			err = setInt(&cfg.Server.CronHeartbeatTimeout, key, raw, 1, math.MaxInt32)
 		case "server.default_workspace":
 			// empty clears (the law's cwd fallback stands); anything else must be absolute and
 			// an existing directory - the same shape a session workspace pin validates,
@@ -1088,6 +1096,7 @@ func hotApply(cfg Config, prevWorkspace string, pctx *agent.Context, setFilesWor
 		setAgentConfig(cfg.SystemPrompt, cfg.MaxTurns)
 	}
 	pushRunTimeout(pctx, cfg)
+	pushHeartbeatTimeout(pctx, cfg)
 	pushVerdictTimer(pctx, cfg)
 }
 
@@ -1126,6 +1135,25 @@ func pushRunTimeout(pctx *agent.Context, cfg Config) {
 	}
 	if rt, ok := pctx.Services().Resolve("cron").(runTimeoutSetter); ok {
 		rt.SetRunTimeout(time.Duration(cfg.Server.RunTimeout) * time.Second)
+	}
+}
+
+// heartbeatTimeoutSetter is the host's consumer-owned face for the cron capsule's quiet
+// window: the row's dot turns orange past it. Same discipline as runTimeoutSetter - the
+// owner name never leaves harness/.
+type heartbeatTimeoutSetter interface {
+	SetHeartbeatTimeout(time.Duration)
+}
+
+// pushHeartbeatTimeout hands the cron runner the server.cron_heartbeat_timeout this host
+// resolved. A nil context or an unmounted cron capsule is a no-op: the runner keeps its
+// own default.
+func pushHeartbeatTimeout(pctx *agent.Context, cfg Config) {
+	if pctx == nil {
+		return
+	}
+	if hb, ok := pctx.Services().Resolve("cron").(heartbeatTimeoutSetter); ok {
+		hb.SetHeartbeatTimeout(time.Duration(cfg.Server.CronHeartbeatTimeout) * time.Second)
 	}
 }
 
