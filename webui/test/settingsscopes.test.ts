@@ -236,6 +236,33 @@ test("an agent tab's dot means differs-from-MAIN, and an override always lights 
   assert.equal(scopeKnobDiffersFromMain("max_turns", 42, 42, true, ["max_turns"]), false);
 });
 
+test("a knob MAIN does not carry is measured against its loaded inherited value", () => {
+  // system_prompt has no main knob (the prompt is inspected, not edited); the pane passes
+  // the scope's loaded value as the base, so an inherited row never lights and a draft
+  // edit does - the two answers a diff base must give.
+  assert.equal(scopeKnobDiffersFromMain("system_prompt", "main prompt", "main prompt", false, []), false);
+  assert.equal(scopeKnobDiffersFromMain("system_prompt", "edited", "main prompt", false, []), true);
+  assert.equal(scopeKnobDiffersFromMain("system_prompt", "main prompt", "main prompt", true, []), true);
+});
+
+test("the pane's scope base falls back to the loaded value when MAIN has no row", () => {
+  assert.match(
+    SETTINGS_TAB,
+    /main === undefined \? state\.loaded\[knob\.key\] : main/,
+    "the diff base falls back to the loaded (inherited) value, never to a blank",
+  );
+  assert.match(
+    SETTINGS_TAB,
+    /default: mainValues\.value\[knob\.key\] \?\? knob\.value/,
+    "the scope row's default is the inherited value when MAIN carries no knob",
+  );
+  assert.match(
+    SETTINGS_TAB,
+    /mainValues\.value\[knob\.key\] \?\? state\.loaded\[knob\.key\]/,
+    "reset restores the inherited value, never a blank",
+  );
+});
+
 test("R7: an agent tab's search can only ever return the scope's four groups", () => {
   const scope = normalizeSettingsPayload({
     groups: [],

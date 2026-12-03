@@ -192,10 +192,15 @@ func TestSettingsScopesListsAgentHomes(t *testing.T) {
 			}
 		}
 	}
-	for _, key := range []string{"provider.model_name", "system_prompt", "max_turns"} {
+	for _, key := range []string{"provider.model_name", "max_turns"} {
 		if got, want := scopeKnob(t, beta, key).Value, mainKnob(t, schema, key).Value; got != want {
 			t.Errorf("beta %s = %v, want main's %v", key, got, want)
 		}
+	}
+	// system_prompt has no main knob to compare with - the main pane inspects the prompt
+	// instead of editing it - so the inherited base is the config key itself.
+	if k := scopeKnob(t, beta, "system_prompt"); k.Value != "main prompt" || k.Overridden {
+		t.Errorf("beta system_prompt = %+v, want the inherited config key / not overridden", k)
 	}
 	// main has no instance of its own: an agent that names none reads the reserved word,
 	// which is exactly what ApplyAgentLayer resolves to the host's provider: section.

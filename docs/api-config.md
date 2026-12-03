@@ -31,6 +31,14 @@ single value without decoding the group envelope. An unknown key is
 full payload answers). The one-knob read is the same masked schema
 the full read serves (`provider.instances` rows still ride `****`).
 
+`system_prompt` is not a knob: the prompt is inspected, not edited
+(`prompt.inspect`, [configuration.md](configuration.md)), so its
+single-knob read is the same 404 and a PUT naming it answers
+`config.yaml is the only door for this knob`. The `runtime` group
+carries `http_timeout` and `max_turns` only. The agents editor still
+carries the per-agent override (tier 3a scopes below) - that lane
+writes an agent's own config layer, not the settings tree.
+
 `GET /settings?scopes=1` answers the SCOPES half alone: the same
 `SettingsSchema` envelope with `scopes` populated and `groups` empty,
 so a client that re-reads the per-agent scopes after an edit pays for

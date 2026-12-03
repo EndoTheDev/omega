@@ -915,8 +915,9 @@
       label: base?.label ?? SCOPE_GROUP_LABELS[knob.key] ?? knob.key,
       type: SCOPE_KNOB_TYPES[knob.key] ?? base?.type ?? "text",
       value: knob.value,
-      // the DIFF base on an agent tab is MAIN's value.
-      default: mainValues.value[knob.key] ?? "",
+      // the DIFF base on an agent tab is MAIN's value; a knob MAIN does not carry falls
+      // back to the loaded (inherited) value, never to a blank that would read as a diff.
+      default: mainValues.value[knob.key] ?? knob.value,
       options: base?.options,
       min: base?.min,
       max: base?.max,
@@ -1613,10 +1614,14 @@
   const scopeDiffersFromMain = (knob: SettingKnob): boolean => {
     const state = activeState.value;
     if (!state) return false;
+    const main = mainValues.value[knob.key];
+    // A knob the main registry does not carry (system_prompt: the prompt is inspected, not
+    // edited) has no main value on the wire. The scope's LOADED value IS main's while the
+    // row carries no override, so that loaded value is the base a draft edit measures against.
     return scopeKnobDiffersFromMain(
       knob.key,
       state.draft[knob.key],
-      mainValues.value[knob.key],
+      main === undefined ? state.loaded[knob.key] : main,
       scopeOverriddenKeys.value.has(knob.key),
       state.unset,
     );
@@ -1901,7 +1906,9 @@
     if (activeScope.value !== null) {
       const state = activeState.value;
       if (!state) return;
-      const main = mainValues.value[knob.key];
+      // A knob MAIN does not carry falls back to the scope's loaded (inherited) value:
+      // reset restores what the row showed before the edit, never a blank.
+      const main = mainValues.value[knob.key] ?? state.loaded[knob.key];
       state.draft = { ...state.draft, [knob.key]: main === undefined ? "" : main };
       if (
         scopeOverriddenKeys.value.has(knob.key) &&

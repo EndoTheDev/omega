@@ -134,7 +134,6 @@ func TestSettingsCLISetCoercesByKnobType(t *testing.T) {
 	for _, tc := range []struct{ key, val string }{
 		{"compaction.enabled", "off"},
 		{"compaction.threshold", "0.75"},
-		{"system_prompt", "be brief"},
 	} {
 		if _, err := captureStdout(t, func() error {
 			return cmdSettings("", []string{"set", tc.key, tc.val})
@@ -151,9 +150,6 @@ func TestSettingsCLISetCoercesByKnobType(t *testing.T) {
 	}
 	if k, _ := schema.Knob("compaction.threshold"); k.Value != 0.75 {
 		t.Errorf("compaction.threshold = %v, want 0.75", k.Value)
-	}
-	if k, _ := schema.Knob("system_prompt"); k.Value != "be brief" {
-		t.Errorf("system_prompt = %v", k.Value)
 	}
 
 	// a non-boolean word never reaches the seam

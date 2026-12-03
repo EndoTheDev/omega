@@ -123,7 +123,6 @@ export const KNOB_SUBGROUPS: Readonly<Record<string, string>> = {
   "compaction.max_tool_output": "budget",
   "compaction.keep_first": "window",
   "compaction.keep_last": "window",
-  "system_prompt": "loop",
   "max_turns": "loop",
   "http_timeout": "network",
   "skills.dir": "library",

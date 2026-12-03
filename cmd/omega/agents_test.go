@@ -344,7 +344,9 @@ func TestAgentConfigLayerTier3bRoundTrip(t *testing.T) {
 	}
 
 	// The scope payload says "inherited", not "overridden with main's value" - asserted
-	// against the payload's OWN main knob, so the two surfaces cannot drift.
+	// against the payload's OWN main knob, so the two surfaces cannot drift. system_prompt
+	// has no main knob (the prompt is inspected, not edited): its inherited value is the
+	// config key itself.
 	schema, err = settingsSchema(mainConfigPath)
 	if err != nil {
 		t.Fatalf("settingsSchema after unset: %v", err)
@@ -353,8 +355,8 @@ func TestAgentConfigLayerTier3bRoundTrip(t *testing.T) {
 	if k := scopeKnob(t, alpha, "max_turns"); k.Overridden || k.Value != mainKnob(t, schema, "max_turns").Value {
 		t.Errorf("alpha max_turns = %+v, want inherited main value + overridden=false", k)
 	}
-	if k := scopeKnob(t, alpha, "system_prompt"); k.Overridden || k.Value != mainKnob(t, schema, "system_prompt").Value {
-		t.Errorf("alpha system_prompt = %+v, want inherited main value + overridden=false", k)
+	if k := scopeKnob(t, alpha, "system_prompt"); k.Overridden || k.Value != "main prompt" {
+		t.Errorf("alpha system_prompt = %+v, want the inherited config key + overridden=false", k)
 	}
 	if k := scopeKnob(t, alpha, "provider.instance"); !k.Overridden || k.Value != "work" {
 		t.Errorf("provider.instance = %+v, want the untouched work override", k)
