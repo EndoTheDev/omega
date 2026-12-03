@@ -295,6 +295,9 @@ func mountRegistry(cfg Config) (*agent.Registry, *agent.Context, error) {
 		Configs: agent.RouteConfigs(plugins, cfg),
 		// The disabled.tools fold rides the borrowed mount exactly as it rides the serve.
 		DisabledTools: cfg.Disabled.Tools,
+		// The description overrides ride the same mount: the loop applies them to the
+		// manifest it materialises for this process's agent.
+		ToolDescriptions: cfg.ToolDescriptions,
 	}
 	reg, err := agent.MountAllAPI(plugins, pctx, nil, cfg.Disabled.Modules)
 	if err != nil {
@@ -511,7 +514,7 @@ func buildPlugins(cfg Config) ([]agent.Plugin, error) {
 		// ordering.
 		notifications.NewPlugin(),
 		prompt.NewPlugin(),
-		tools.NewPlugin(),
+		tools.NewPluginWithHome(omegaHome()),
 		files.NewPlugin(),
 		// The shell capsule: ONE registration for both faces of the shell domain.
 		terminal.NewPlugin(cwd(), cfg.Server.DefaultWorkspace),
@@ -541,9 +544,11 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("build plugins: %w", err)
 	}
 	ctx := &agent.Context{
-		CWD:     cwd(),
-		Configs: agent.RouteConfigs(plugins, cfg),
+		CWD:           cwd(),
+		Configs:       agent.RouteConfigs(plugins, cfg),
 		DisabledTools: cfg.Disabled.Tools,
+		// The same per-agent manifest edit the CLI dispatch carries.
+		ToolDescriptions: cfg.ToolDescriptions,
 	}
 	// The API mount honors the config.yaml disabled.modules toggle list.
 	// ALWAYS OFF: an agent home mounts the locked pair plus exactly the capsules its

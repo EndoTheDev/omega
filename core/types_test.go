@@ -120,3 +120,37 @@ func TestToolNamesIsTheWholeInventory(t *testing.T) {
 		t.Error("ToolNames(nil) must stay nil - an empty fold, not an allocation")
 	}
 }
+
+func TestApplyToolDescriptionsReplacesOnlyMappedNames(t *testing.T) {
+	tools := map[string]Tool{
+		"files.read":  {Description: "registered read"},
+		"files.write": {Description: "registered write"},
+	}
+	out := ApplyToolDescriptions(tools, map[string]string{
+		"files.read": "agent read",
+		"ghost.tool": "never added",
+	})
+	if out["files.read"].Description != "agent read" {
+		t.Fatalf("mapped tool = %q, want the override", out["files.read"].Description)
+	}
+	if out["files.write"].Description != "registered write" {
+		t.Fatalf("unmapped tool = %q, want the registered text", out["files.write"].Description)
+	}
+	if _, ok := out["ghost.tool"]; ok {
+		t.Fatal("an override for an unknown tool added a manifest row")
+	}
+	if tools["files.read"].Description != "registered read" {
+		t.Fatal("the caller's registry map was mutated")
+	}
+}
+
+func TestStampToolDescriptionsNeverMutatesInventory(t *testing.T) {
+	infos := []ExtensionInfo{{Name: "files", ToolList: []ToolInfo{{Name: "files.read", Description: "registered"}}}}
+	out := StampToolDescriptions(infos, map[string]string{"files.read": "agent read"})
+	if out[0].ToolList[0].Description != "agent read" {
+		t.Fatalf("stamped description = %q, want the override", out[0].ToolList[0].Description)
+	}
+	if infos[0].ToolList[0].Description != "registered" {
+		t.Fatal("the mount inventory was mutated")
+	}
+}

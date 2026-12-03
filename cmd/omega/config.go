@@ -73,6 +73,12 @@ type Config struct {
 	Desktop  DesktopConfig      `yaml:"desktop"`
 	Disabled DisabledNamespaces `yaml:"disabled"`
 
+	// ToolDescriptions is the per-agent manifest edit: tool name -> description text. A tool
+	// the map does not name keeps the description its capsule registered, and a name the run
+	// never carries is dropped. It rides the agent layer like every sibling field, so a
+	// secondary agent's config.yaml overrides only that agent's manifest.
+	ToolDescriptions map[string]string `yaml:"tool_descriptions,omitempty"`
+
 	// agentName and agentToggles are the applied agent layer's runtime facts, never config
 	// file state (unexported: yaml.Marshal skips them, so a settings save can never
 	// persist them).

@@ -343,6 +343,7 @@ func (ar *agentRoutes) handleAgentUpdate(w http.ResponseWriter, r *http.Request)
 		Toggles          *[]string           `json:"toggles"`
 		SkillsAllow      *[]string           `json:"skills_allow"`
 		Inherit          *agent.AgentInherit `json:"inherit"`
+		ToolDescriptions *map[string]string  `json:"tool_descriptions"`
 		Unset            []string            `json:"unset"`
 		// Retired secret knobs: decoded only so the refusal is LOUD. A client written before
 		// the secret-free law gets the law spelled out (400), never a silent drop.
@@ -363,6 +364,7 @@ func (ar *agentRoutes) handleAgentUpdate(w http.ResponseWriter, r *http.Request)
 		Toggles:          req.Toggles,
 		SkillsAllow:      req.SkillsAllow,
 		Inherit:          req.Inherit,
+		ToolDescriptions: req.ToolDescriptions,
 		Unset:            req.Unset,
 		ProviderType:     req.ProviderType,
 		Host:             req.Host,

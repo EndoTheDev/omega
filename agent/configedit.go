@@ -6,7 +6,10 @@ package agent
 //
 //  1. FIELD SET - name (the directory, identity set at create),
 //     description, system prompt, provider, model name, max turns,
-//     toggles, skills. Nothing else is agent state.
+//     toggles, skills, tool_descriptions. Nothing else is agent state.
+//     tool_descriptions is a map of tool name -> replacement text: the
+//     manifest edit. A name the run does not carry is dropped, so a typo
+//     can never invent a tool row.
 //  2. SECRET-FREE PROVIDER - an agent names a provider INSTANCE that
 //     settings already defines (type, host and api_key live there,
 //     once). provider.instance is the only provider reference an agent
@@ -114,6 +117,10 @@ type AgentConfigUpdates struct {
 	Toggles          *[]string
 	SkillsAllow      *[]string
 	Inherit          *AgentInherit
+	// ToolDescriptions REPLACES the layer's tool_descriptions map (name -> text); an empty
+	// map clears it. A tool the map does not name keeps the description its capsule
+	// registered. One entry is written by SetToolDescription, the agent-side gated path.
+	ToolDescriptions *map[string]string
 	Unset            []string
 
 	ProviderType *string
@@ -135,6 +142,7 @@ var ScaffoldUnsetKeys = []string{
 	"toggles",
 	"skills.allow",
 	"inherit",
+	"tool_descriptions",
 }
 
 // updatesSetKey reports whether this request also SETS the dotted key. A key both
@@ -164,6 +172,11 @@ func updatesSetKey(u AgentConfigUpdates, key string) bool {
 		return u.SkillsAllow != nil
 	case "inherit":
 		return u.Inherit != nil
+	case "tool_descriptions":
+		return u.ToolDescriptions != nil
+	}
+	if strings.HasPrefix(key, "tool_descriptions.") {
+		return u.ToolDescriptions != nil
 	}
 	return false
 }
@@ -524,9 +537,28 @@ func validateAgentUpdates(u AgentConfigUpdates, host HostDefinition, visible []s
 			}
 		}
 	}
+	if u.ToolDescriptions != nil {
+		for name, text := range *u.ToolDescriptions {
+			trimmed := strings.TrimSpace(name)
+			if trimmed == "" || strings.ContainsAny(trimmed, " 	\r\n") {
+				return &AgentConfigScaffoldError{Message: fmt.Sprintf("tool_descriptions key %q is not a tool name (a manifest row is a dotted name with no spaces)", name)}
+			}
+			if strings.TrimSpace(text) == "" {
+				return &AgentConfigScaffoldError{Message: fmt.Sprintf("tool_descriptions[%q] is empty - a tool keeps its registered description unless the map names replacement text (unset \"tool_descriptions.%s\" removes an override)", trimmed, trimmed)}
+			}
+		}
+	}
 	for _, key := range u.Unset {
-		if !slices.Contains(ScaffoldUnsetKeys, key) {
-			return &AgentConfigScaffoldError{Message: fmt.Sprintf("unknown unset key %q (want one of: %s)", key, strings.Join(ScaffoldUnsetKeys, ", "))}
+		switch {
+		case key == "tool_descriptions":
+		case strings.HasPrefix(key, "tool_descriptions."):
+			if strings.TrimSpace(strings.TrimPrefix(key, "tool_descriptions.")) == "" {
+				return &AgentConfigScaffoldError{Message: "tool_descriptions. names no tool - want tool_descriptions.<tool name> (or tool_descriptions to clear the whole map)"}
+			}
+		default:
+			if !slices.Contains(ScaffoldUnsetKeys, key) {
+				return &AgentConfigScaffoldError{Message: fmt.Sprintf("unknown unset key %q (want one of: %s, or tool_descriptions.<tool>)", key, strings.Join(ScaffoldUnsetKeys, ", "))}
+			}
 		}
 		if updatesSetKey(u, key) {
 			return &AgentConfigScaffoldError{Message: fmt.Sprintf("%q is both set and unset in one request", key)}
@@ -609,6 +641,9 @@ func UpdateAgentConfigLayer(home, name string, u AgentConfigUpdates) error {
 		upsertBool(block, "user", u.Inherit.User)
 		upsertBool(block, "memory", u.Inherit.Memory)
 	}
+	if u.ToolDescriptions != nil {
+		upsertToolDescriptions(mapping, *u.ToolDescriptions)
+	}
 	for _, key := range u.Unset {
 		unsetLayerKey(mapping, key)
 	}
@@ -625,6 +660,75 @@ func UpdateAgentConfigLayer(home, name string, u AgentConfigUpdates) error {
 		return err
 	}
 	return MaterializeInheritance(home, name, final)
+}
+
+// upsertToolDescriptions replaces the layer's tool_descriptions map wholesale, keys sorted so
+// two writes of the same map render byte-identically.
+func upsertToolDescriptions(mapping *yaml.Node, values map[string]string) {
+	block := ensureMapping(mapping, "tool_descriptions")
+	block.Content = nil
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, strings.TrimSpace(name))
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		upsertScalar(block, name, strings.TrimSpace(values[name]))
+	}
+}
+
+// SetToolDescription writes ONE tool_descriptions entry into the layer that owns name's
+// definition: agents/<name>/config/config.yaml for a secondary agent, the home config for the
+// default agent (its layer IS the home config - the door the agents surface locks). The write
+// is node-preserving, so the rest of the file keeps its bytes, and it lands on disk: the next
+// run/wake carries the override, while the calling process's running manifest stays fixed.
+func SetToolDescription(home, name, tool, description string) error {
+	tool = strings.TrimSpace(tool)
+	description = strings.TrimSpace(description)
+	if err := ValidAgentName(name); err != nil {
+		return &AgentConfigScaffoldError{Message: fmt.Sprintf("rewrite tool description: %v", err)}
+	}
+	if tool == "" || strings.ContainsAny(tool, " \t\r\n") {
+		return &AgentConfigScaffoldError{Message: fmt.Sprintf("tool_descriptions key %q is not a tool name (a manifest row is a dotted name with no spaces)", tool)}
+	}
+	if description == "" {
+		return &AgentConfigScaffoldError{Message: fmt.Sprintf("tool_descriptions[%q] is empty - a rewrite must carry replacement text", tool)}
+	}
+	var path string
+	if name == DefaultAgentName {
+		path = HostConfigPath(home)
+		if path == "" {
+			return fmt.Errorf("the default agent's config is the home config and no config file exists under %s - run omega setup first", filepath.Join(home, "config"))
+		}
+	} else {
+		if _, err := LoadProfile(home, name); err != nil {
+			return err
+		}
+		path = AgentConfigPath(home, name)
+	}
+	root := &yaml.Node{}
+	if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+		if err := yaml.Unmarshal(data, root); err != nil {
+			return fmt.Errorf("parse %s: %w", path, err)
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	mapping := rootMapping(root)
+	if mapping == nil {
+		root = docOf(mappingNode())
+		mapping = rootMapping(root)
+	}
+	upsertScalar(ensureMapping(mapping, "tool_descriptions"), tool, description)
+	out, err := yaml.Marshal(root)
+	if err != nil {
+		return fmt.Errorf("render %s: %w", path, err)
+	}
+	mode := os.FileMode(0o644)
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	return WriteFileAtomic(path, out, mode)
 }
 
 // DeleteAgentHome removes one secondary agent's HOME as one verb. A name with no home

@@ -885,3 +885,51 @@ func TestOutcomeErrorExpiredDistinct(t *testing.T) {
 		t.Fatalf("non-expiry escalations keep the generic prefix, got %v", other)
 	}
 }
+
+// TestApproveWriteIsTheCard pins the declared-write lane: the CARD is the whole gate (no risk
+// heuristic, no model, no cache), it names the subject and the new text, approve is the only
+// pass, and a background origin refuses without asking.
+func TestApproveWriteIsTheCard(t *testing.T) {
+	g := newTestGate(t, ModeManual)
+	approve := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 1, Option: "approve"}}
+	g.verdicts = func() verdictHub { return approve }
+	ctx := agent.WithSessionID(context.Background(), "sess-write")
+	if err := g.ApproveWrite(ctx, "tools.describe", "files.read", "new read text"); err != nil {
+		t.Fatalf("an approved rewrite must pass: %v", err)
+	}
+	if !strings.Contains(approve.card.Title, "files.read") || !strings.Contains(approve.card.Body, "new read text") {
+		t.Fatalf("the card must name the tool and the text: title=%q body=%q", approve.card.Title, approve.card.Body)
+	}
+	if g.cache.Len() != 0 {
+		t.Fatal("a declared write is situational and must never cache")
+	}
+
+	deny := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 2, Option: "deny"}}
+	g.verdicts = func() verdictHub { return deny }
+	if err := g.ApproveWrite(ctx, "tools.describe", "files.read", "new read text"); err == nil {
+		t.Fatal("a denied rewrite must refuse")
+	}
+
+	expired := &fakeVerdicts{answers: core.QuestionAnswer{Expired: true}}
+	g.verdicts = func() verdictHub { return expired }
+	if err := g.ApproveWrite(ctx, "tools.describe", "files.read", "new read text"); err == nil {
+		t.Fatal("an expired card must fail closed")
+	}
+
+	// a cron fire never blocks on a human: the refusal rides the error, no card is raised.
+	asked := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 1, Option: "approve"}}
+	g.verdicts = func() verdictHub { return asked }
+	cron := agent.WithSessionID(core.WithRunOrigin(context.Background(), "cron"), "sess-cron-write")
+	if err := g.ApproveWrite(cron, "tools.describe", "files.read", "new read text"); err == nil {
+		t.Fatal("a background rewrite must refuse, never block")
+	}
+	if asked.card.Title != "" {
+		t.Fatalf("a background rewrite raised a card: %q", asked.card.Title)
+	}
+
+	// gates off never write either (the plugin is not mounted then; the method still refuses).
+	off := newTestGate(t, ModeOff)
+	if err := off.ApproveWrite(ctx, "tools.describe", "files.read", "new read text"); err == nil {
+		t.Fatal("an off gate must refuse a declared write")
+	}
+}

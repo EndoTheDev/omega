@@ -44,6 +44,24 @@ type Tool struct {
 // comparison point - consumers filter on this exact value, never on dotted-name shape.
 const ToolOriginMCP = "mcp"
 
+// ApplyToolDescriptions returns the tool set with every mapped name's Description replaced
+// by the override. Unmapped tools keep the text their capsule registered, and an override
+// naming a tool the set does not carry is dropped - the manifest never gains a row from
+// config. The input map is never mutated: it is the live registry the caller still owns.
+func ApplyToolDescriptions(tools map[string]Tool, overrides map[string]string) map[string]Tool {
+	if len(tools) == 0 || len(overrides) == 0 {
+		return tools
+	}
+	out := make(map[string]Tool, len(tools))
+	for name, t := range tools {
+		if desc, ok := overrides[name]; ok {
+			t.Description = desc
+		}
+		out[name] = t
+	}
+	return out
+}
+
 // ActionNames returns the action names in declaration order.
 func (t Tool) ActionNames() []string {
 	if len(t.Actions) == 0 {

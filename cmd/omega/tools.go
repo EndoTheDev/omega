@@ -121,7 +121,7 @@ func toolsList(args []string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	rows := toolRows(pctx.Inventory(), pctx.DisabledTools)
+	rows := toolRows(core.StampToolDescriptions(pctx.Inventory(), pctx.ToolDescriptions), pctx.DisabledTools)
 	_ = agent.DismountAll(reg, pctx)
 
 	if len(rows) == 0 {
