@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clippedTabMenuItems } from "../app/composables/dockables.ts";
+import { closeTab, findPane, lastTabLocked, makePane, openTab } from "../app/composables/dock.ts";
 import { cacheShare, formatCacheShare } from "../app/composables/tokenstat.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -118,5 +119,41 @@ describe("the cache chip: the figure or nothing", () => {
   it("the formatter has no absence branch - null is the bar's call, not a word", () => {
     assert.doesNotMatch(stat, /not reported/i);
     assert.equal(cacheShare(null, 90000), null, "absence stays absence");
+  });
+});
+
+describe("middle-click closes a tab: the X door, never the strip's scroll", () => {
+  const pane = read("webui", "app", "components", "DockPane.vue");
+
+  it("the strip hears button 1 on the chip and closes through the same door as the X", () => {
+    assert.match(pane, /@auxclick="onStripAuxClick"/, "the strip root carries the gesture");
+    assert.match(pane, /@mousedown="onStripMouseDown"/, "the arming half is cancelled too");
+    assert.match(
+      pane,
+      /function onStripAuxClick\(e: MouseEvent\) \{[\s\S]*?e\.preventDefault\(\);\s*onTabClose\(index\);/,
+      "the click cancels its default and closes the pointed-at tab through onTabClose",
+    );
+    assert.match(
+      pane,
+      /function onStripMouseDown\(e: MouseEvent\) \{[\s\S]*?e\.preventDefault\(\);/,
+      "mousedown cancels before the WebView can arm autoscroll",
+    );
+    assert.match(pane, /if \(e\.button !== 1\) return null;/, "left and right keep their own paths");
+  });
+
+  it("only a chip closes: the close control and every non-chip target are left alone", () => {
+    assert.match(pane, /target\.closest\("\.dock-tab-close"\)\) return null;/);
+    assert.match(pane, /target\.closest\("\.dock-tab"\)/, "the chip is the unit");
+    assert.match(pane, /if \(lastTabLocked\.value\) return;/, "the X's lock guards the middle click");
+  });
+
+  it("the door closes an ordinary tab and refuses the last tab", () => {
+    const base = makePane("chat");
+    const two = openTab(base, base.id, { component: "files" });
+    assert.equal(findPane(two, base.id)!.tabs.length, 2);
+    const after = closeTab(two, base.id, 0);
+    assert.equal(findPane(after, base.id)!.tabs.length, 1, "an ordinary tab closes");
+    assert.equal(lastTabLocked(base), true);
+    assert.equal(closeTab(base, base.id, 0), base, "the last tab is refused, never a half-close");
   });
 });
