@@ -60,6 +60,8 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 		func() error { return api.RegisterRoute("/files/browse", p.routes.handleFilesBrowse) },
 		func() error { return api.RegisterRoute("/files/read", p.routes.handleFilesRead) },
 		func() error { return api.RegisterRoute("/files/raw", p.routes.handleFilesRaw) },
+		func() error { return api.RegisterRoute("/files/git/status", p.routes.handleGitStatus) },
+		func() error { return api.RegisterRoute("/files/git/diff", p.routes.handleGitDiff) },
 		func() error { return api.RegisterRoute("POST /files/write", p.routes.handleFilesWrite) },
 		func() error { return api.RegisterRoute("POST /files/mkdir", p.routes.handleFilesMkdir) },
 		func() error { return api.RegisterRoute("POST /files/rename", p.routes.handleFilesRename) },

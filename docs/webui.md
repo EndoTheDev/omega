@@ -443,7 +443,7 @@ Everything else animates through `transition`, not keyframes.
   bug, not a state.
 - **Pane model**: left sidebar = sessions pane (pinned singleton, no
   X); right sidebar = inspector pane with the fixed module tabs (Files,
-  Cron, Skills, Tools, Agents, Settings, Kanban, Modules, Insights,
+  Git, Cron, Skills, Tools, Agents, Settings, Kanban, Modules, Insights,
   MCP, Notifications - no X); the bottom panel under the main pane
   hosts the Logs tab (the structured event stream over a raw-tail
   chip; named "Logs" since the old raw-tail pane retired) and the
