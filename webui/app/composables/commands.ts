@@ -23,6 +23,7 @@ export const WEBUI_SHELL_COMMANDS: PaletteItem[] = [
   // there, so the reference and the row never disagree.
   { name: "/help", description: "open the command palette - every command, searchable", kind: "shell" },
   { name: "/label", description: "set this session's label (no text clears it)", kind: "shell" },
+  { name: "/logs", description: "open the logs tab", kind: "shell" },
   { name: "/new", description: "start a new chat tab", kind: "shell" },
   { name: "/panels", description: "open the canvas panels tab", kind: "shell" },
   { name: "/resume", description: "open a session here: /resume <#|id|label>", kind: "shell" },

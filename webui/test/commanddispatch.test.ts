@@ -10,8 +10,47 @@
 //     blank line still shows its header line instead of nothing.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import { createChatHost, type ChatHostDeps } from "../app/composables/chat.ts";
+import { SHELL_COMMAND_NAMES, WEBUI_SHELL_COMMANDS } from "../app/composables/commands.ts";
+import {
+  allNodes,
+  createDock,
+  findComponentTab,
+  findEdgePane,
+  isPane,
+  type DockNode,
+} from "../app/composables/dock.ts";
+
+class MemoryStorage {
+  private m = new Map<string, string>();
+  getItem(k: string): string | null {
+    return this.m.get(k) ?? null;
+  }
+  setItem(k: string, v: string): void {
+    this.m.set(k, String(v));
+  }
+  removeItem(k: string): void {
+    this.m.delete(k);
+  }
+  get length(): number {
+    return this.m.size;
+  }
+  key(i: number): string | null {
+    return [...this.m.keys()][i] ?? null;
+  }
+}
+
+function countComponent(tree: DockNode, component: string): number {
+  let n = 0;
+  for (const node of allNodes(tree)) {
+    if (isPane(node)) n += node.tabs.filter((t) => t.component === component).length;
+  }
+  return n;
+}
+
 
 function deps(over: Partial<ChatHostDeps> = {}): ChatHostDeps {
   return {
@@ -191,5 +230,91 @@ describe("palette dispatch: the tab's session rides the wire", () => {
     } finally {
       wire.restore();
     }
+  });
+});
+
+// /logs is a shell verb whose whole effect is a DOCK fact: the Logs view is a bottom-home
+// singleton (dockables.ts), so the door reveals a closed bottom shell and FOCUSES a live
+// instance - a second /logs must never seat a second tab. The app half is a .vue case
+// (node cannot import a SFC), so the wiring is pinned against the source and the dock
+// contract is proven behaviourally on the store.
+describe("/logs opens the logs tab", () => {
+  const appVue = readFileSync(
+    fileURLToPath(new URL("../app/app.vue", import.meta.url)),
+    "utf8",
+  );
+
+  it("is one shell row, listed in the reference it belongs to", () => {
+    const row = WEBUI_SHELL_COMMANDS.find((c) => c.name === "/logs");
+    assert.ok(row, "the composer's slash palette lists /logs");
+    assert.equal(row!.kind, "shell", "the shell opens a tab - no module is dispatched");
+    assert.equal(row!.description, "open the logs tab");
+    assert.ok(
+      SHELL_COMMAND_NAMES.has("/logs"),
+      "the host routes it to the app handler before any dispatch",
+    );
+  });
+
+  it("never reaches the wire - the host hands it to the app's own runCommand", async () => {
+    const wire = stubFetch(() => json({ kind: "command", text: "should never be asked" }));
+    const ran: string[] = [];
+    try {
+      const host = createChatHost(
+        deps({
+          runCommand: (_key, text) => {
+            ran.push(text);
+            return true;
+          },
+        }),
+      );
+      host.ensureState("c1", "s-1");
+      await host.command("c1", "/logs");
+      assert.equal(wire.calls.length, 0, "opening a tab is not a command dispatch");
+      assert.deepEqual(ran, ["/logs"]);
+    } finally {
+      wire.restore();
+    }
+  });
+
+  it("the case opens the observability view through the palette's dockable door", () => {
+    const at = appVue.indexOf('case "/logs"');
+    assert.ok(at > 0, "runCommand's switch carries the /logs case");
+    const arm = appVue.slice(at, at + 400);
+    assert.match(
+      arm,
+      /paletteOpenDockable\("observability"\)/,
+      "the Logs view id goes through the ONE dock door, never a hand-minted tab",
+    );
+    assert.match(arm, /return true/, "the case consumes the verb");
+  });
+
+  it("the store keeps ONE logs view: a closed bottom reveals it, a live one is focused", () => {
+    const dock = createDock(new MemoryStorage() as unknown as Storage);
+    const bottom = findEdgePane(dock.tree.value, "bottom");
+    assert.ok(bottom, "a fresh boot plants the bottom shell");
+    const seated = bottom!;
+    const seat = seated.tabs.findIndex((t) => t.component === "observability");
+    assert.ok(seat >= 0, "the bottom strip's default tabs seat the Logs view");
+
+    dock.focus(seated.id, seat);
+    const focused = findEdgePane(dock.tree.value, "bottom")!;
+    assert.equal(
+      focused.tabs[focused.active]!.component,
+      "observability",
+      "the door's focus step lands on the Logs tab",
+    );
+
+    // the closed shell: /logs reveals the bottom panel and the view returns with it
+    dock.toggleBottom();
+    assert.equal(findEdgePane(dock.tree.value, "bottom"), null, "the toggle closed the shell");
+    dock.toggleBottom();
+    const revived = findEdgePane(dock.tree.value, "bottom");
+    assert.ok(revived, "the toggle revealed the shell again");
+    assert.ok(findComponentTab(dock.tree.value, "observability"), "the Logs view comes back");
+
+    // the singleton law: the live instance is FOCUSED, never duplicated
+    assert.equal(countComponent(dock.tree.value, "observability"), 1);
+    assert.equal(dock.openSingleton(revived!.id, "observability"), "focused");
+    assert.equal(countComponent(dock.tree.value, "observability"), 1, "one Logs view, ever");
   });
 });
