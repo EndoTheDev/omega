@@ -68,6 +68,7 @@
     setContextMenuSize,
     type ContextMenuEntry,
   } from "../../composables/contextMenu.ts";
+  import { installContentMenuFallback } from "../../composables/contentMenus.ts";
 
   const rootEl = ref<HTMLElement | null>(null);
 
@@ -111,13 +112,21 @@
     handleContextMenuKey("Escape");
   }
 
+  // the window's last contextmenu listener: an editable field and a stray selection answer
+  // even where no surface wired them. Surfaces that register rows preventDefault first, so
+  // the fallback never competes with them.
+  let removeFallback: (() => void) | null = null;
+
   onMounted(() => {
     window.addEventListener("keydown", onKey, true);
     document.addEventListener("pointerdown", onDocPointer);
+    removeFallback = installContentMenuFallback();
   });
   onBeforeUnmount(() => {
     window.removeEventListener("keydown", onKey, true);
     document.removeEventListener("pointerdown", onDocPointer);
+    removeFallback?.();
+    removeFallback = null;
   });
 </script>
 

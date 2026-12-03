@@ -1,5 +1,7 @@
 <template>
-  <div :class="['msg', role]">
+  <div
+    :class="['msg', role]"
+    @contextmenu="onContextMenu">
     <div
       class="bubble"
       :title="timeTitle" >
@@ -94,6 +96,21 @@
   import { decorateCodeblocks } from "../../composables/codeblocks";
   // the ONE copy path - insecure-context-proof
   import { copyText } from "../../composables/clipboard";
+  import {
+    codeMenuItems,
+    imageMenuItems,
+    isSelectionDrag,
+    linkMenuItems,
+    messageMenuItems,
+    selectedText,
+    selectionInside,
+    selectionMenuItems,
+  } from "../../composables/contentMenus";
+  import {
+    closeContextMenu,
+    CONTEXT_MENU_KEY,
+    type ContextMenuEntry,
+  } from "../../composables/contextMenu";
   import VariantSwitcher from "./VariantSwitcher.vue";
   import ReferencePill from "./ReferencePill.vue";
   import Icon from "../ui/Icon.vue";
@@ -133,12 +150,17 @@
     turnMs?: number;
     elapsedMs?: number;
     retryable?: boolean;
+    // the row before this one on the active path; Edit branches from it
+    prevId?: string;
   }>();
 
   const emit = defineEmits<{
     (e: "select", index: number): void;
     (e: "fork"): void;
     (e: "retry"): void;
+    (e: "quote", text: string): void;
+    (e: "continue"): void;
+    (e: "edit"): void;
   }>();
 
   // The wire's day stamp is history, not prose: the bubble renders and copies the text
@@ -226,4 +248,75 @@
   watch(rendered, () => {
     void nextTick(() => decorateCodeblocks(mdEl.value, collapsed));
   }, { immediate: true });
+
+  // THE CONTENT SURFACES: one right-click on a bubble resolves the innermost surface first
+  // (a selection, a link, a code block, an image), then the message itself. A surface that
+  // registers no rows leaves the event alone.
+  const contextMenu = inject(CONTEXT_MENU_KEY, null);
+
+  function openRows(rows: readonly ContextMenuEntry[], at: MouseEvent): void {
+    if (!contextMenu) return;
+    if (contextMenu.open(rows, at)) at.preventDefault();
+  }
+
+  function onContextMenu(e: MouseEvent): void {
+    if (e.defaultPrevented) return;
+    // a right-click mid-drag is part of the selection gesture, not a menu request
+    if (isSelectionDrag(e)) {
+      e.preventDefault();
+      closeContextMenu();
+      return;
+    }
+    const root = e.currentTarget as HTMLElement;
+    const target = e.target instanceof Element ? e.target : null;
+    if (selectionInside(root)) {
+      const text = selectedText();
+      openRows(
+        selectionMenuItems({
+          text,
+          copy: () => void copyText(text),
+          ask: () => emit("quote", text),
+        }),
+        e,
+      );
+      return;
+    }
+    const link = target?.closest("a[href]") as HTMLAnchorElement | null;
+    if (link?.href) {
+      const href = link.href;
+      openRows(
+        linkMenuItems({ href, open: () => window.open(href, "_blank", "noopener") }),
+        e,
+      );
+      return;
+    }
+    const box = target?.closest(".codeblock");
+    if (box) {
+      const code = box.querySelector("pre code") as HTMLElement | null;
+      const language = box.querySelector(".codeblock-lang")?.textContent ?? "";
+      openRows(codeMenuItems({ language, source: code?.textContent ?? "" }), e);
+      return;
+    }
+    const img = target?.closest("img") as HTMLImageElement | null;
+    if (img) {
+      const src = img.src;
+      openRows(imageMenuItems({ src, open: () => window.open(src, "_blank") }), e);
+      return;
+    }
+    const text = userText.value;
+    openRows(
+      messageMenuItems({
+        canQuote: text.trim() !== "",
+        canBranch: !!props.itemId && !props.streaming,
+        canContinue: props.role === "assistant" && !!props.itemId && !props.streaming,
+        canEdit: props.role === "user" && !!props.itemId && !!props.prevId && !props.streaming,
+        copy: copyMessage,
+        quote: () => emit("quote", text),
+        branch: () => emit("fork"),
+        resume: () => emit("continue"),
+        edit: () => emit("edit"),
+      }),
+      e,
+    );
+  }
 </script>

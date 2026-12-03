@@ -1,6 +1,6 @@
 // omega webui: THE context menu - one store plus one floating surface (ContextMenu.vue).
-// Every chrome surface registers its item list here; browser-rendered content (chat text,
-// file previews, links, images) keeps the browser's own menu.
+// Every surface registers its item list here: chrome in its own components, browser-rendered
+// content through composables/contentMenus.ts. The store owns no rows itself.
 //
 // Flat items with separators only: no submenus. A row may name an iconset glyph; the kit
 // draws it, the declarer never touches markup.

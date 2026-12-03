@@ -2614,7 +2614,7 @@ export interface DockApi {
 export const DOCK_API_KEY: InjectionKey<DockApi> = Symbol("omega-dock-api");
 
 export const DOCK_CHAT_OPEN_KEY: InjectionKey<
-  (paneId: string, sessionId: string | null) => void
+  (paneId: string | null, sessionId: string | null) => void
 > = Symbol("omega-dock-chat-open");
 // the app resolves chat tab titles to their session label (the bar follows the FOCUSED tab);
 // null falls back to the generic COMPONENT_TITLES entry.

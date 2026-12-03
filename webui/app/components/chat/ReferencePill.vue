@@ -9,7 +9,8 @@
     :class="pill.kind"
     type="button"
     :title="title"
-    @click="emit('open')">
+    @click="emit('open')"
+    @contextmenu="onContextMenu">
     <Icon
       :name="pill.kind === 'skill' ? 'zap' : pill.kind === 'dir' ? 'folder' : pill.kind === 'url' ? 'link' : 'file-generic'"
       :size="12" />
@@ -19,10 +20,13 @@
 
 <script setup lang="ts">
   import Icon from "../ui/Icon.vue";
-  import { computed } from "vue";
+  import { computed, inject } from "vue";
+  import { copyText } from "../../composables/clipboard";
+  import { CONTEXT_MENU_KEY } from "../../composables/contextMenu";
+  import { isSelectionDrag } from "../../composables/contentMenus";
   import type { RefToken } from "../../composables/pills";
 
-  const props = defineProps<{ pill: RefToken }>();
+  const props = defineProps<{ pill: RefToken; menuable?: boolean }>();
   const emit = defineEmits<{ (e: "open"): void }>();
 
   const pillName = computed(() =>
@@ -35,4 +39,36 @@
       return props.pill.name + " - sent as text; click for its actions";
     return props.pill.name + " - open in the Files pane";
   });
+
+  // a pill is a reference, so its menu carries the two reference verbs. A host with no
+  // menu service (or a chip that owns its own rows - the composer's URL chip) leaves the
+  // event alone.
+  const contextMenu = inject(CONTEXT_MENU_KEY, null);
+
+  function onContextMenu(e: MouseEvent) {
+    if (props.menuable === false || !contextMenu) return;
+    if (isSelectionDrag(e)) return;
+    const opened = contextMenu.open(
+      [
+        {
+          id: "pill:open",
+          label: "Open",
+          run: () => {
+            if (props.pill.kind === "url") window.open(props.pill.name, "_blank", "noopener");
+            else emit("open");
+          },
+        },
+        {
+          id: "pill:copy",
+          label: "Copy reference",
+          run: () => void copyText(props.pill.token),
+        },
+      ],
+      e,
+    );
+    if (opened) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }
 </script>

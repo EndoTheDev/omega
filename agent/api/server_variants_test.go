@@ -302,6 +302,55 @@ func TestForkContinuesFromHistoricalMessage(t *testing.T) {
 	}
 }
 
+// TestForkAssistantTurnWithNoMessageContinues: a fork at an assistant response with
+// nothing to send RESUMES the turn - the response chains under the target, no new user
+// bubble, no variant point.
+func TestForkAssistantTurnWithNoMessageContinues(t *testing.T) {
+	s, prov, st, ts := newMultiServer(t)
+	createSession(t, ts, "vr6")
+	muteTitles(t, st, "vr6")
+	startExchange(t, prov, s, ts, "vr6")
+
+	_, tx := transcriptOf(t, ts, "vr6")
+	items, _ := tx["items"].([]any)
+	aid := idOf(items, "message", "first answer")
+	if aid == "" {
+		t.Fatalf("no assistant row to continue from: %+v", items)
+	}
+	code, _ := postJSON(t, ts.URL+"/chat", fmt.Sprintf(`{"session_id": "vr6", "fork": %q}`, aid))
+	if code != http.StatusOK {
+		t.Fatalf("continue fork status = %d, want 200", code)
+	}
+	finishRun(t, prov, s, "vr6", "continued answer")
+
+	msgs := messagesOf(t, st, "vr6")
+	if len(msgs) != 3 {
+		t.Fatalf("rows = %d, want 3 (user + answer + continued answer)", len(msgs))
+	}
+	if _, ok := msgs[2].(core.Assistant); !ok {
+		t.Fatalf("third row = %T, want the continued assistant response", msgs[2])
+	}
+	if parent := core.ParentIDOf(msgs[2]); parent != aid {
+		t.Fatalf("continued row parent = %q, want the forked response %q", parent, aid)
+	}
+	_, tx = transcriptOf(t, ts, "vr6")
+	items, _ = tx["items"].([]any)
+	joined := "|" + strings.Join(itemContents(items), "|")
+	if !strings.Contains(joined, "|message:first answer|") ||
+		!strings.Contains(joined, "|message:continued answer") {
+		t.Fatalf("transcript = %v, want the continued response after the original", items)
+	}
+	users := 0
+	for _, m := range msgs {
+		if _, ok := m.(core.User); ok {
+			users++
+		}
+	}
+	if users != 1 {
+		t.Fatalf("user rows = %d, want 1 (continue never mints a bubble)", users)
+	}
+}
+
 // TestForkOfUserTurnCreatesVariant: forking a user turn regenerates.
 func TestForkOfUserTurnCreatesVariant(t *testing.T) {
 	s, prov, st, ts := newMultiServer(t)
