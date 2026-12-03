@@ -408,6 +408,14 @@
     const text = (e.clipboardData?.getData("text/plain") ?? "").trim();
     if (!/^https?:\/\/\S+$/i.test(text)) return;
     e.preventDefault();
+    // a paste is a fresh write of the token: an earlier Backspace dissolve of the same
+    // address must not keep it raw (the sweep never saw the empty draft in between)
+    const tok = scanRefTokens(text, CHIP_SCAN)[0];
+    if (tok && dissolvedChip.value.has(tok.token)) {
+      const next = new Set(dissolvedChip.value);
+      next.delete(tok.token);
+      dissolvedChip.value = next;
+    }
     insertAtCaret(text);
   }
 

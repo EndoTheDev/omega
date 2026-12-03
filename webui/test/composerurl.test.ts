@@ -167,25 +167,44 @@ type PasteResult = {
   inserted: string[];
   handled: unknown[];
   prevented: boolean;
+  dissolved: Set<string>;
 };
 
 function runPaste(
   text: string,
-  opts: { files?: Array<{ name: string; size: number }>; selection?: string } = {},
+  opts: { files?: Array<{ name: string; size: number }>; dissolved?: string[] } = {},
 ): PasteResult {
-  const out: PasteResult = { emitted: [], inserted: [], handled: [], prevented: false };
+  const out: PasteResult = {
+    emitted: [],
+    inserted: [],
+    handled: [],
+    prevented: false,
+    dissolved: new Set(),
+  };
   const emit = (name: string, ...args: unknown[]) => out.emitted.push({ name, args });
   const insertAtCaret = (t: string) => out.inserted.push(t);
   const handleFiles = (f: unknown) => out.handled.push(f);
+  // the dissolve set is a ref: the handler replaces the whole Set, so read it back after
+  const dissolvedRef = { value: new Set(opts.dissolved ?? []) };
   const onPaste = new Function(
     "emit",
     "insertAtCaret",
     "handleFiles",
+    "dissolvedChip",
+    "scanRefTokens",
+    "CHIP_SCAN",
     `${extractFn(composerSrc, "onPaste").replace(
       /function onPaste\(e: ClipboardEvent\)/,
       "function onPaste(e)",
     )}; return onPaste;`,
-  )(emit, insertAtCaret, handleFiles) as (e: unknown) => void;
+  )(
+    emit,
+    insertAtCaret,
+    handleFiles,
+    dissolvedRef,
+    scanRefTokens,
+    CHIP,
+  ) as (e: unknown) => void;
   const event = {
     defaultPrevented: false,
     preventDefault() {
@@ -198,6 +217,7 @@ function runPaste(
   };
   onPaste(event);
   out.prevented = event.defaultPrevented;
+  out.dissolved = dissolvedRef.value;
   return out;
 }
 
@@ -235,6 +255,18 @@ describe("paste: a URL is draft text", () => {
     const r = runPaste("https://example.com/a", { files: [{ name: "a.png", size: 10 }] });
     assert.equal(r.handled.length, 1, "the file lane took the paste");
     assert.deepEqual(r.inserted, []);
+  });
+
+  it("a re-pasted address chips even after Backspace dissolved it", () => {
+    const url = "https://example.com/a";
+    const r = runPaste(url, { dissolved: [url] });
+    assert.deepEqual(r.dissolved, new Set(), "the paste clears the dissolve for its token");
+    assert.deepEqual(r.inserted, [url]);
+  });
+
+  it("the dissolve of another token is untouched", () => {
+    const r = runPaste("https://example.com/a", { dissolved: ["@notes.md"] });
+    assert.deepEqual(r.dissolved, new Set(["@notes.md"]));
   });
 });
 
