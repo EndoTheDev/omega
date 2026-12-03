@@ -35,6 +35,7 @@ import {
   type ThinkingItem,
   type ToolItem,
   type TranscriptItem,
+  type TranscriptItemLike,
   type VerdictItem,
   type FilesItem,
   type VariantBlock,
@@ -52,6 +53,7 @@ import {
   type RestoreTranscript,
 } from "./omega.ts";
 import { SHELL_COMMAND_NAMES, dispatchCommand } from "./commands.ts";
+import { stripDayStamp } from "./datestamp.ts";
 import { isLive, isStreaming } from "./toolStatus.ts";
 import { filesNoticeItem, runPaths, samePaths } from "./runfiles.ts";
 
@@ -258,6 +260,68 @@ export function sendHint(args: {
   if (args.sleeping) return "send wakes the agent now";
   if (args.hasDraft) return "send starts a turn";
   return "";
+}
+
+/** sentUserTexts is the composer recall's source: the chat's own sent messages, oldest
+    first. System rows never recall, and an assistant row is the agent's text, not the
+    user's. A stored message carries its day stamp on the wire (datestamp.ts); the recall
+    shows the bubble's text, so the stamp is stripped here. */
+export function sentUserTexts(items: readonly TranscriptItemLike[]): string[] {
+  const out: string[] = [];
+  for (const item of items) {
+    if (item?.kind !== "message" || item.role !== "user") continue;
+    const text = stripDayStamp(item.content ?? "");
+    if (text !== "") out.push(text);
+  }
+  return out;
+}
+
+/** RecallCursor is the composer's draft walk. step 0 is "not recalling"; 1 is the newest
+    sent message, 2 the one before it. stash holds the draft the walk interrupted. */
+export interface RecallCursor {
+  step: number;
+  stash: string;
+}
+
+export const RECALL_IDLE: RecallCursor = { step: 0, stash: "" };
+
+/** recallDirection says which way an arrow key walks the recall, or 0 for "leave the key
+    to the caret". The terminal convention: Up is claimed at the draft's start (or
+    mid-recall, where the caret sits at the recalled text's end) and Down only
+    mid-recall - inside a multi-line draft both keys keep moving the caret. The palette
+    owns the arrows whenever it is open. */
+export function recallDirection(
+  key: string,
+  args: { paletteOpen: boolean; recalling: boolean; atStart: boolean },
+): -1 | 0 | 1 {
+  if (args.paletteOpen) return 0;
+  if (key === "ArrowUp") return args.recalling || args.atStart ? -1 : 0;
+  if (key === "ArrowDown") return args.recalling ? 1 : 0;
+  return 0;
+}
+
+/** recallStep moves the cursor one message older (-1) or newer (1) and answers the next
+    cursor plus the draft it shows; null means the walk cannot move that way, so the key
+    is not the recall's. Up at the oldest message holds (same step, claimed). Down past
+    the newest restores the stashed draft and leaves recall. */
+export function recallStep(
+  history: readonly string[],
+  cursor: RecallCursor,
+  dir: -1 | 1,
+  draft: string,
+): { cursor: RecallCursor; draft: string } | null {
+  if (history.length === 0) return null;
+  if (dir === -1) {
+    const stash = cursor.step === 0 ? draft : cursor.stash;
+    const step = Math.min(cursor.step + 1, history.length);
+    return { cursor: { step, stash }, draft: history[history.length - step] ?? "" };
+  }
+  if (cursor.step === 0) return null;
+  const step = cursor.step - 1;
+  return {
+    cursor: { step, stash: cursor.stash },
+    draft: step === 0 ? cursor.stash : (history[history.length - step] ?? ""),
+  };
 }
 
 /** mergeQueuedRows appends the rows a send parked, dropping ids the caller already holds
