@@ -288,7 +288,7 @@
             <span class="cron-name reg-row-name">
               <i
                 class="cron-dot"
-                :class="[`cron-dot-${cronDotOf(j)}`, { live: j.running }]"
+                :class="[`cron-dot-${cronDotOf(j)}`, { live: cronDotLive(j) }]"
                 :title="cronDotLabel(j)"
                 :aria-label="cronDotLabel(j)"
                 role="img"></i>{{ j.name }}</span>
@@ -355,7 +355,7 @@
     type CronJobWire,
   } from "./toggle";
   import { triggerJob, triggerLine } from "./settingsTrigger";
-  import { cronDotLabel, cronDotOf, cronRowState } from "./statusDot";
+  import { cronDotLabel, cronDotLive, cronDotOf, cronRowState } from "./statusDot";
   import { filterCronJobs } from "./search";
   import {
     DELIVER_TARGETS,
@@ -890,6 +890,9 @@
       error.value = e instanceof Error ? e.message : String(e);
     }
     loaded.value = true;
+    // a panel opened onto a fire already in flight keeps the live mark (and the quiet
+    // mark's age) honest without a manual refresh.
+    pollRunning();
   });
 </script>
 
@@ -1052,10 +1055,16 @@
   .cron-result.is-error {
     color: var(--err);
   }
+  /* a quiet fire: the row's own state word, painted the same orange as the dot */
+  .cron-result.is-stale {
+    color: var(--warn);
+  }
   /*
    * THE STATUS DOT: the last fire's outcome, one word per color (green ok / red error /
    * amber never fired). A live fire pulses the same dot; the color still tells the last
-   * outcome, the pulse tells the present.
+   * outcome, the pulse tells the present. A fire that stops reporting past the quiet
+   * window turns ORANGE and stops pulsing - the one state that outranks the outcome,
+   * because a wedged run is the thing the last-fire colors cannot show.
    */
   .cron-dot {
     display: inline-block;
@@ -1074,6 +1083,9 @@
   }
   .cron-dot-never {
     background: var(--accent);
+  }
+  .cron-dot-stale {
+    background: var(--warn);
   }
   .cron-dot.live {
     animation: cron-dot-pulse 1.1s ease-in-out infinite;

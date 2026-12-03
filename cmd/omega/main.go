@@ -810,6 +810,7 @@ func startRuntimeWithin(cfg Config, configPath string, appendPrompts []string, t
 	// explicit --config path, or an exe-dir home without OMEGA_HOME), so the host pushes
 	// its resolution before the fence starts the runner.
 	pushRunTimeout(pctx, cfg)
+	pushHeartbeatTimeout(pctx, cfg)
 	rt.errs = make(chan error, len(pctx.Channels))
 	binds := serveBinds(cfg)
 	// The update engine: ONE per serving process, behind the shell's /updates routes. The

@@ -40,6 +40,7 @@ func settingsKnobKeys(t *testing.T) map[string]bool {
 		"server.port":                    true,
 		"server.bind":                    true,
 		"server.run_timeout":             true,
+		"server.cron_heartbeat_timeout":  true,
 		"server.default_workspace":       true,
 		"store.db_path":                  true,
 		"updates.channel":                true,

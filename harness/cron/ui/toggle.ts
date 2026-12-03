@@ -15,6 +15,11 @@ export interface CronJobWire {
   status_note?: string;
   // the live-fire mark the run routes answer: true while this job's fire is in flight.
   running?: boolean;
+  // the quiet mark: a live fire's latest progress tick (RFC3339 local) and the window in
+  // seconds past which the row reads stale. The dot's orange arm reads both; an idle row
+  // carries no heartbeat.
+  heartbeat?: string;
+  heartbeat_timeout?: number;
 }
 
 async function fetchCronJobs(): Promise<CronJobWire[]> {

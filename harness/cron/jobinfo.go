@@ -33,6 +33,10 @@ type JobInfo struct {
 	// Running is the live-fire mark: true while this job's turn (or wake) is in flight, so
 	// the console can offer Stop only where a fire exists to stop.
 	Running bool `json:"running,omitempty"`
+	// Heartbeat is the live fire's latest progress tick (RFC3339 local); HeartbeatTimeout
+	// the quiet window in seconds past which the console paints the row orange - advisory.
+	Heartbeat        string `json:"heartbeat,omitempty"`
+	HeartbeatTimeout int    `json:"heartbeat_timeout,omitempty"`
 }
 
 // JobRows is the pre-marshaled wire form of Jobs.

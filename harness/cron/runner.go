@@ -74,6 +74,11 @@ type Runner struct {
 	// goroutine.
 	runTimeout atomic.Int64
 
+	// heartbeatTimeout is the host-pushed server.cron_heartbeat_timeout, in nanoseconds:
+	// the quiet window past which a live fire's row reads stale. Atomic for the same
+	// reason as runTimeout.
+	heartbeatTimeout atomic.Int64
+
 	mu        sync.Mutex
 	running   map[string]bool        // per-job fire guard
 	jobs      []Job                  // current job set
@@ -82,6 +87,12 @@ type Runner struct {
 	last      map[string]fireOutcome // state: the most recent fire's outcome
 	scheduled map[string]bool        // names currently scheduled (for logs/tests)
 	stop      chan struct{}          // closed by Stop() to end Start
+
+	// heartbeats (mu-guarded) is the per-fire progress tick, keyed like running: it
+	// advances while a fire reports work and is cleared when the fire ends, so an idle row
+	// never carries one. This is the liveness the row's stale mark reads - advisory,
+	// nothing acts on it.
+	heartbeats map[string]time.Time
 
 	// cancels holds the live fire's cancel handle per state key: the run-now/stop routes
 	// reach one fire by it, never by a job name main's yaml may not own.
@@ -105,6 +116,7 @@ func NewRunner(cfg *Config, home string) *Runner {
 		cfg:          cfg,
 		jobs:         jobs,
 		running:      map[string]bool{},
+		heartbeats:   map[string]time.Time{},
 		cancels:      map[string]context.CancelFunc{},
 		lastFire:     map[string]int64{},
 		last:         map[string]fireOutcome{},
@@ -249,6 +261,55 @@ func (r *Runner) isRunning(key string) bool {
 	return r.running[key]
 }
 
+// touchHeartbeat records one progress tick for a fire in flight. Every fire stage calls
+// it - the start, each turn event, the deliver, the outcome - so a row that has stopped
+// reporting is a fire that has stopped making progress, not a fire that ended (the end
+// clears the mark).
+func (r *Runner) touchHeartbeat(key string) {
+	r.mu.Lock()
+	if r.heartbeats == nil {
+		r.heartbeats = map[string]time.Time{}
+	}
+	r.heartbeats[key] = r.now()
+	r.mu.Unlock()
+}
+
+func (r *Runner) clearHeartbeat(key string) {
+	r.mu.Lock()
+	delete(r.heartbeats, key)
+	r.mu.Unlock()
+}
+
+func (r *Runner) heartbeatOf(key string) (time.Time, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	at, ok := r.heartbeats[key]
+	return at, ok
+}
+
+// heartbeatTimeoutDefault is the quiet window when the host pushed no
+// server.cron_heartbeat_timeout: ten minutes of silence from a live fire is past every
+// legitimate stall (a long tool call, a slow provider) and well inside the 30-minute
+// turn cap, so a wedged fire flags before its cap would end it.
+const heartbeatTimeoutDefault = 10 * time.Minute
+
+// SetHeartbeatTimeout is the host's push for the quiet window. Zero or negative restores
+// the default - the mark is advisory and must never disappear on a bad value.
+func (r *Runner) SetHeartbeatTimeout(d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	r.heartbeatTimeout.Store(int64(d))
+}
+
+// quietThreshold resolves the window the row's stale mark reads.
+func (r *Runner) quietThreshold() time.Duration {
+	if pushed := time.Duration(r.heartbeatTimeout.Load()); pushed > 0 {
+		return pushed
+	}
+	return heartbeatTimeoutDefault
+}
+
 // fire runs one SCHEDULED job occurrence at time `when` (the scheduled time for catch-up
 // fires). A fire arriving while the same job is still running is skipped - logged, never
 // queued. Agent jobs never turn in-process: they are WAKES, one tick through the event
@@ -276,7 +337,9 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 	key := job.StateKey()
 	fireCtx, cancel := context.WithCancel(ctx)
 	r.setCancel(key, cancel)
+	r.touchHeartbeat(key)
 	defer func() {
+		r.clearHeartbeat(key)
 		r.clearCancel(key)
 		cancel()
 		r.release(key)
@@ -369,6 +432,8 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 	} else {
 		r.logf("job %s: fired, session %s, done in %s", job.Name, shortID(sessionID), sinceStart(start, r.now()))
 	}
+	// the turn ended: the deliver is this fire's next stage, so its tick lands here
+	r.touchHeartbeat(key)
 
 	r.applyDeliver(fireCtx, job, final)
 	if !manual {
@@ -523,6 +588,9 @@ func (r *Runner) agentTurn(ctx context.Context, sessionID string, job Job, promp
 	var final string
 	var runErr error
 	for event := range events {
+		// every event the turn reports is progress: the quiet window measures the gap
+		// between them, so a wedged tool call or a stalled provider reads stale.
+		r.touchHeartbeat(job.StateKey())
 		switch e := event.(type) {
 		case core.AssistantMessageEvent:
 			final = e.Message.Content
@@ -772,6 +840,13 @@ func (r *Runner) Jobs() []JobInfo {
 			Skills:     j.Skills,
 			Enabled:    j.IsEnabled(),
 			Running:    r.isRunning(j.StateKey()),
+		}
+		// the quiet mark: a live fire's latest progress tick, plus the window past which
+		// it reads stale. The threshold rides every row (one global knob); the heartbeat
+		// exists only while a fire is in flight.
+		row.HeartbeatTimeout = int(r.quietThreshold() / time.Second)
+		if hb, ok := r.heartbeatOf(j.StateKey()); ok {
+			row.Heartbeat = hb.Local().Format(time.RFC3339)
 		}
 		if last, ok := r.outcomeOf(j.StateKey()); ok {
 			row.Last = time.Unix(last.At, 0).Local().Format(time.RFC3339)
