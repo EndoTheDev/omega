@@ -3,7 +3,9 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -659,4 +661,24 @@ func TestLoadConfigLegacyPathNamesNewLocation(t *testing.T) {
 			t.Errorf("an unrelated missing config got a relocation hint: %v", err)
 		}
 	})
+}
+
+// TestTransientRenameClassification pins the retry set: a held target's access
+// denied retries; a missing file does not (three attempts would only delay the
+// answer). The sharing-violation errno retries on Windows only - elsewhere the
+// same number names an unrelated failure.
+func TestTransientRenameClassification(t *testing.T) {
+	if !transientRename(&os.LinkError{Op: "rename", Old: "tmp", New: "config.yaml", Err: os.ErrPermission}) {
+		t.Error("access denied did not classify as transient")
+	}
+	if transientRename(&os.LinkError{Op: "rename", Old: "tmp", New: "config.yaml", Err: os.ErrNotExist}) {
+		t.Error("a missing file classified as transient")
+	}
+	if transientRename(nil) {
+		t.Error("nil error classified as transient")
+	}
+	sharing := &os.LinkError{Op: "rename", Old: "tmp", New: "config.yaml", Err: syscall.Errno(32)}
+	if got, want := transientRename(sharing), runtime.GOOS == "windows"; got != want {
+		t.Errorf("sharing violation transient = %v on %s, want %v", got, runtime.GOOS, want)
+	}
 }
