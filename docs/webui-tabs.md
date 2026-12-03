@@ -40,7 +40,7 @@ resolution mirror the one command law every surface follows:
   boundary-free case). Rows: the webui's
   shell commands (`composables/commands.ts` `WEBUI_SHELL_COMMANDS` -
   `/new` and `/sessions` plus the local-action set
-  `/copy /modules /fork /help /panels /retry /theme /variant`;
+  `/copy /logs /modules /fork /help /panels /retry /theme /variant`;
   the session verbs `/resume /branch /label`; `/extensions` rides the
   palette as the /modules alias), then extension commands from
   `GET /commands`, then skills as `/<skill-name>` rows.
@@ -52,7 +52,8 @@ resolution mirror the one command law every surface follows:
   the same name would be a second row over a door that can never open -
   `paletteCommands` drops those extension rows (`/new`, `/sessions`,
   `/resume`, `/branch`, `/label` are registered by the store capsule
-  for the terminal loop and hidden here).
+  for the terminal loop and hidden here; `/logs` is the observability
+  capsule's log tail there, while the shell's row opens the tab).
 - **The session verbs are the shell's, because only the shell can act
   on them.** `/resume <#|id|label>` opens a session in a chat tab (the
   `#` counts the rows the sessions pane renders, newest first inside
@@ -67,6 +68,11 @@ resolution mirror the one command law every surface follows:
   `load_session`, `branch_session` and `set_label` had no executor on
   any surface, so a client with no field for `actions` showed "no answer
   from the server" and the command read as a dead no-op.
+- **`/logs` opens the bottom strip's Logs tab.** The view is a
+  bottom-home singleton, so the verb takes the palette's dockable door: a
+  closed bottom shell is revealed, a live Logs tab is focused - never a
+  second copy. An off observability module answers on the status line
+  instead of opening a dead pane.
 - **Shell commands act LOCALLY and never hit the agent.** `/fork`,
   `/retry`, `/variant`, `/theme` and friends run through the app's own
   handler; extension commands and `/<skill-name>` go to

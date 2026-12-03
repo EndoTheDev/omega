@@ -1085,6 +1085,17 @@
         if (!sidebarDocked.value) toggleSidebar();
         return true;
       }
+      // /logs opens the bottom strip's Logs tab through the palette's dockable door: a closed
+      // bottom shell is revealed, a live instance is FOCUSED (the view is a bottom-home
+      // singleton), so the verb can never mint a second copy.
+      case "/logs": {
+        if (moduleGated("observability", currentModuleGate())) {
+          note("logs: the observability module is off - enable it in settings > modules");
+          return true;
+        }
+        paletteOpenDockable("observability");
+        return true;
+      }
       case "/panels":
       case "/modules":
       case "/extensions": {

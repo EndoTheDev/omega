@@ -216,6 +216,9 @@ export default defineNuxtConfig({
         // the update channel: the settings pane's live section, the status chip and the
         // tray's affordance all read /updates (status + the four POST actions).
         "/updates",
+        // the Logs tab's live read (GET /observability/events) and the shell's tail
+        // reader: without this the tab boots on SSR HTML and reports a JSON parse fault
+        "/observability",
       ].map(
         (p) => [
           p,
