@@ -30,6 +30,7 @@ import {
   FolderPlus,
   FoldVertical,
   GitFork,
+  GitBranch,
   Globe,
   Plus,
   History,
@@ -67,6 +68,7 @@ export const ICONS = {
   sidebar: History, // the sessions pane (locked left tab)
   chat: MessageSquare, // a chat tab / "new chat"
   files: Folder, // the file browser tab
+  git: GitBranch, // the git pane (changed files + their diff)
   cron: Clock, // wake schedules
   logs: ScrollText, // the log strip glyph (the Logs tab carries "activity")
   skills: Book, // the skills library

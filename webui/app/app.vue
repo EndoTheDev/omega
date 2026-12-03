@@ -86,6 +86,12 @@
             class="pane"
             :open="inspectorOpen" />
         </template>
+        <!-- the read-only git pane: changed paths + one path's unified diff -->
+        <template #pane-git>
+          <GitPane
+            v-if="!isMobile"
+            class="pane" />
+        </template>
         <template #pane-viewer="{ tab }">
           <ViewerTab
             v-if="tab.viewer"
@@ -288,6 +294,9 @@
       <InsightsTab
         v-else-if="inspectorDrawerActiveId === 'insights'"
         class="pane" />
+      <GitPane
+        v-else-if="inspectorDrawerActiveId === 'git'"
+        class="pane" />
       <component
         :is="notificationsPanelView"
         v-else-if="notificationsPanelView && inspectorDrawerActiveId === 'notifications'"
@@ -436,6 +445,7 @@
   // app.vue binds the tab views explicitly: files' ui/ carries two.vue views, so the
   // manifest's module lookup alone cannot pick the tab body.
   import FilesTab from "../../harness/files/ui/FilesTab.vue";
+  import GitPane from "../../harness/files/ui/GitPane.vue";
   import AppSidebar from "../../harness/store/ui/AppSidebar.vue";
   import InsightsTab from "../../harness/store/ui/InsightsTab.vue";
   import AgentsPanel from "../../harness/continuous/ui/AgentsPanel.vue";

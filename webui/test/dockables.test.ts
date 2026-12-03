@@ -141,6 +141,7 @@ describe("the dockable registry", () => {
       assert.ok(
         d.title === "Sessions" && d.id === "sidebar" ||
           d.title === "Files" && d.id === "files" ||
+          d.title === "Git" && d.id === "git" ||
           d.title === "Settings" && d.id === "settings" ||
           d.title === "Insights" && d.id === "insights" ||
           d.title === "MCP" && d.id === "mcp" ||
@@ -220,16 +221,16 @@ describe("the dockable registry", () => {
     );
     assert.deepEqual(
       DOCKABLES.filter((d) => d.area === "right").map((d) => d.id),
-      ["files", "skills", "tools", "kanban", "insights", "mcp", "notifications"],
+      ["files", "git", "skills", "tools", "kanban", "insights", "mcp", "notifications"],
     );
     assert.deepEqual(
       [...INSPECTOR_TAB_COMPONENTS],
-      ["files", "skills", "tools", "kanban", "insights", "mcp", "notifications"],
+      ["files", "git", "skills", "tools", "kanban", "insights", "mcp", "notifications"],
       "the secondary set IS the right-area set, in one place",
     );
     assert.deepEqual(
       INSPECTOR_TAB_COMPONENTS.map((id) => viewClassOf(id)),
-      Array.from({ length: 7 }, () => "secondary-sidebar"),
+      Array.from({ length: 8 }, () => "secondary-sidebar"),
     );
     assert.deepEqual(
       DOCKABLES.filter((d) => d.area === "main").map((d) => d.id),
@@ -248,7 +249,7 @@ describe("the dockable registry", () => {
     }
     assert.ok(
       INSPECTOR_TAB_COMPONENTS.every((c) => !isClosableTab(c)),
-      "no X on any of the seven",
+      "no X on any of the eight",
     );
   });
 

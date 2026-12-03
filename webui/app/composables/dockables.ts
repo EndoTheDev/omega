@@ -17,6 +17,7 @@ export const DOCK_COMPONENTS = [
   "chat",
   "viewer",
   "files",
+  "git",
   "cron",
   "skills",
   "tools",
@@ -43,7 +44,7 @@ export type DockInstancePolicy = "singleton" | "multi";
 // is DERIVED from it, never a second truth that could drift.
 //
 //   primary-sidebar    sessions, agents, crons             -> left
-//   secondary-sidebar  files, skills, tools, mcp, kanban,  -> right
+//   secondary-sidebar  files, git, skills, tools, mcp, kanban,  -> right
 //                      insights, notifications
 //   main               chat, viewer, browser, settings     -> main
 //   bottom             logs (observability), terminal      -> bottom
@@ -142,6 +143,16 @@ export const DOCKABLE_INVENTORY: readonly (Omit<DockableComponent, "minPx" | "ar
     id: "files",
     title: "Files",
     icon: "files",
+    policy: "singleton",
+    class: "secondary-sidebar",
+    closable: false,
+  },
+  {
+    // the working tree's changed paths and their unified diff, read-only: commit,
+    // push and pull stay in the terminal capsule (the pane's only door is the strip).
+    id: "git",
+    title: "Git",
+    icon: "git",
     policy: "singleton",
     class: "secondary-sidebar",
     closable: false,
@@ -281,6 +292,7 @@ const DOCKABLE_MIN_PX: Record<DockComponentName, number> = {
   chat: CHAT_FLOOR_PX,
   viewer: MIN_PANE_PX,
   files: MIN_PANE_PX,
+  git: MIN_PANE_PX,
   cron: MIN_PANE_PX,
   skills: MIN_PANE_PX,
   tools: MIN_PANE_PX,
