@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { boardMenuItems } from "../../harness/kanban/ui/board/boardMenu.ts";
+import { boardMenuItems, laneMenuItems } from "../../harness/kanban/ui/board/boardMenu.ts";
 import { boardMenuOptions, type BoardInfo } from "../../harness/kanban/ui/board/boardLogic.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -71,7 +71,7 @@ describe("Board.vue wiring", () => {
 
   it("registers the menu on the board surface, not on the shell", () => {
     assert.match(boardVue, /class="board"[\s\S]{0,200}@contextmenu="onBoardMenu"/);
-    assert.match(boardVue, /import \{ boardMenuItems \} from "\.\/board\/boardMenu"/);
+    assert.match(boardVue, /import \{ boardMenuItems, laneMenuItems \} from "\.\/board\/boardMenu"/);
   });
 
   it("hands the board's own two writers and the ONE arm state", () => {
@@ -87,5 +87,39 @@ describe("Board.vue wiring", () => {
     const fn = boardVue.slice(boardVue.indexOf("function onBoardMenu"));
     const body = fn.slice(0, fn.indexOf("\n  }"));
     assert.match(body, /closest\?\.\("\.card, \.drawer, input, textarea"\)/);
+  });
+});
+
+describe("lane header: Rename lane, Reset only while renamed", () => {
+  const laneIds = (entries: ReturnType<typeof laneMenuItems>) =>
+    entries.map((e) => (e as { id?: string }).id ?? "separator");
+
+  const deps = () => {
+    const log: string[] = [];
+    return { log, rename: () => log.push("rename"), reset: () => log.push("reset") };
+  };
+
+  it("an unlabeled lane offers Rename only - there is nothing to reset", () => {
+    assert.deepEqual(laneIds(laneMenuItems({ status: "todo", label: "todo" }, deps())), ["lane:rename"]);
+  });
+
+  it("a renamed lane offers Reset below Rename", () => {
+    assert.deepEqual(
+      laneIds(laneMenuItems({ status: "todo", label: "Up next" }, deps())),
+      ["lane:rename", "lane:reset"],
+    );
+  });
+
+  it("each row runs the writer it names, and only that one", () => {
+    const d = deps();
+    for (const item of laneMenuItems({ status: "todo", label: "Up next" }, d)) {
+      (item as { run: () => void }).run();
+    }
+    assert.deepEqual(d.log, ["rename", "reset"]);
+  });
+
+  it("no create and no delete row exists: a status cannot be created", () => {
+    const labels = laneMenuItems({ status: "todo", label: "Up next" }, deps()).map((e) => (e as { label?: string }).label ?? "");
+    for (const word of labels) assert.doesNotMatch(word, /create|delete/i);
   });
 });

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/datadir"
 )
 
@@ -596,5 +596,80 @@ func TestRESTMutationsPushPanels(t *testing.T) {
 	}
 	if len(*pushed) != 2 {
 		t.Fatalf("a refused mutation pushed (%d panels, want 2)", len(*pushed))
+	}
+}
+
+// The lane label route: one PUT per lane per board. The nine statuses stay the
+// grammar - the route relabels a header and never creates or moves a lane.
+
+func TestLaneLabelEndpoint(t *testing.T) {
+	ctx, _ := multiBoardCtx(t)
+	ts := serveRoutes(t, ctx)
+
+	put := func(path, body string) (int, map[string]any) {
+		res, err := do("PUT", ts.URL+path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var got map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&got)
+		return res.StatusCode, got
+	}
+
+	code, got := put("/boards/alpha/lanes/todo", `{"label":"Up next"}`)
+	if code != http.StatusOK {
+		t.Fatalf("rename lane = %d (%v)", code, got)
+	}
+	labels, _ := got["labels"].(map[string]any)
+	if labels["todo"] != "Up next" {
+		t.Fatalf("answer labels = %+v", got)
+	}
+
+	// GET /boards carries the map on alpha's row only
+	res, err := http.Get(ts.URL + "/boards")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var registry struct {
+		Boards []BoardInfo `json:"boards"`
+	}
+	defer res.Body.Close()
+	if err := json.NewDecoder(res.Body).Decode(&registry); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	for _, b := range registry.Boards {
+		switch b.Name {
+		case "alpha":
+			if b.LaneLabels["todo"] != "Up next" {
+				t.Fatalf("alpha lane labels = %+v", b.LaneLabels)
+			}
+		case DefaultBoardName, "beta":
+			if len(b.LaneLabels) != 0 {
+				t.Fatalf("%s leaked labels: %+v", b.Name, b.LaneLabels)
+			}
+		}
+	}
+
+	// reset through an empty label
+	code, got = put("/boards/alpha/lanes/todo", `{"label":""}`)
+	if code != http.StatusOK {
+		t.Fatalf("reset lane = %d (%v)", code, got)
+	}
+	if labels, _ := got["labels"].(map[string]any); len(labels) != 0 {
+		t.Fatalf("reset labels = %+v, want empty", got)
+	}
+
+	// refusals: status grammar, board existence, label grammar
+	for _, c := range []struct {
+		path, body, why string
+	}{
+		{"/boards/alpha/lanes/bogus", `{"label":"x"}`, "unknown status"},
+		{"/boards/gamma/lanes/todo", `{"label":"x"}`, "unknown board"},
+		{"/boards/alpha/lanes/todo", `{"label":"` + strings.Repeat("a", LaneLabelMax+1) + `"}`, "over-long label"},
+	} {
+		if code, _ := put(c.path, c.body); code != http.StatusBadRequest {
+			t.Fatalf("%s = %d, want 400", c.why, code)
+		}
 	}
 }

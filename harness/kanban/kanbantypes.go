@@ -60,10 +60,21 @@ var ErrTaskNotFound = errors.New("task not found")
 type BoardInfo struct {
 	Name string `json:"name"`
 	Current bool `json:"current"`
+	// LaneLabels carries the board's status->label overrides, absent when none.
+	// The status stays the identity; this is the board's display name for it.
+	LaneLabels map[string]string `json:"lane_labels,omitempty"`
 }
 
 type BoardLister interface {
 	Boards(ctx context.Context) ([]BoardInfo, error)
+}
+
+// LaneLabeler is the optional per-board lane label capability on the kanban seam.
+// The nine statuses cannot be created, reordered or removed - a board may only
+// relabel their headers. A store without it answers 400 on the rename route.
+type LaneLabeler interface {
+	LaneLabels(ctx context.Context, board string) (map[string]string, error)
+	SetLaneLabel(ctx context.Context, board, status, label string) (map[string]string, error)
 }
 
 // Reorderer is the optional drag-order capability on the kanban seam.

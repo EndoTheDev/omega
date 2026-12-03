@@ -309,6 +309,37 @@ func boardDeleteHandler(store boardRegistry) func(http.ResponseWriter, *http.Req
 	}
 }
 
+// laneLabelHandler serves PUT /boards/{name}/lanes/{status}. Lanes are the nine
+// fixed statuses; this only relabels one lane's header on one board. An empty label
+// (or the bare status) clears the override, and the answer carries the whole map.
+func laneLabelHandler(store LaneLabeler) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		name := r.PathValue("name")
+		status := r.PathValue("status")
+		if name == "" || status == "" {
+			http.Error(w, "missing board name or lane status", http.StatusBadRequest)
+			return
+		}
+		var body struct {
+			Label string `json:"label"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid request: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		labels, err := store.SetLaneLabel(r.Context(), name, status, body.Label)
+		if err != nil {
+			http.Error(w, "rename lane: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"labels": labels})
+	}
+}
+
 type restProvider interface {
 	CreateTask(ctx context.Context, board string, in KanbanTask) (KanbanTask, error)
 	ListTasks(ctx context.Context, board, status string) ([]KanbanTask, error)
@@ -367,10 +398,11 @@ func (p *Plugin) pushAfterMutation(refresh func(), h func(http.ResponseWriter, *
 }
 
 func (p *Plugin) registerRoutes(api *agent.ExtensionAPI) error {
-	rows := []struct {
+	type routeRow struct {
 		pattern string
 		handler func(http.ResponseWriter, *http.Request)
-	}{
+	}
+	rows := []routeRow{
 		{"GET /tasks", tasksHandler(p.store)},
 		{"POST /tasks", p.pushAfterMutation(p.pushTasks, tasksHandler(p.store))},
 		{"GET /tasks/{id}", taskByIDHandler(p.store)},
@@ -379,23 +411,17 @@ func (p *Plugin) registerRoutes(api *agent.ExtensionAPI) error {
 		{"POST /tasks/{id}/comments", taskCommentsHandler(p.store)},
 	}
 	if b, ok := any(p.store).(BoardLister); ok {
-		rows = append(rows, struct {
-			pattern string
-			handler func(http.ResponseWriter, *http.Request)
-		}{"GET /boards", boardsHandler(b)})
+		rows = append(rows, routeRow{"GET /boards", boardsHandler(b)})
 		if reg, ok := any(p.store).(boardRegistry); ok {
-			rows = append(rows, struct {
-				pattern string
-				handler func(http.ResponseWriter, *http.Request)
-			}{"POST /boards", p.pushAfterMutation(p.pushAll, boardCreateHandler(reg))})
-			rows = append(rows, struct {
-				pattern string
-				handler func(http.ResponseWriter, *http.Request)
-			}{"PATCH /boards/{name}", p.pushAfterMutation(p.pushAll, boardRenameHandler(reg))})
-			rows = append(rows, struct {
-				pattern string
-				handler func(http.ResponseWriter, *http.Request)
-			}{"DELETE /boards/{name}", p.pushAfterMutation(p.pushAll, boardDeleteHandler(reg))})
+			ll, labels := any(p.store).(LaneLabeler)
+			rows = append(rows,
+				routeRow{"POST /boards", p.pushAfterMutation(p.pushAll, boardCreateHandler(reg))},
+				routeRow{"PATCH /boards/{name}", p.pushAfterMutation(p.pushAll, boardRenameHandler(reg))},
+				routeRow{"DELETE /boards/{name}", p.pushAfterMutation(p.pushAll, boardDeleteHandler(reg))},
+			)
+			if labels {
+				rows = append(rows, routeRow{"PUT /boards/{name}/lanes/{status}", p.pushAfterMutation(p.pushAll, laneLabelHandler(ll))})
+			}
 		}
 	}
 	for _, row := range rows {

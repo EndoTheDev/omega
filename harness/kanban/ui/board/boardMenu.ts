@@ -29,3 +29,24 @@ export function boardMenuItems(
     },
   ];
 }
+
+// The lane header's rows. Lanes ARE the nine fixed statuses: Rename relabels one
+// header, and Reset only exists while that header carries a label - there is no
+// create and no delete, because a status cannot be created.
+export interface LaneMenuDeps {
+  rename: () => void;
+  reset: () => void;
+}
+
+export function laneMenuItems(
+  lane: { status: string; label: string },
+  deps: LaneMenuDeps,
+): ContextMenuEntry[] {
+  const rows: ContextMenuEntry[] = [
+    { id: "lane:rename", label: "Rename lane", run: deps.rename },
+  ];
+  if (lane.label !== lane.status) {
+    rows.push({ id: "lane:reset", label: "Reset lane name", run: deps.reset });
+  }
+  return rows;
+}
