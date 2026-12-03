@@ -56,6 +56,9 @@ func rewriteToolDescription(ctx context.Context, pctx *core.Context, home string
 	if tool == "" || description == "" {
 		return "", fmt.Errorf("%s: tool and description are both required (a rewrite carries the whole new text)", describeToolName)
 	}
+	if tool == describeToolName {
+		return "", fmt.Errorf("%s: cannot rewrite its own description - that entry is the user's to edit", describeToolName)
+	}
 	if home == "" {
 		home = datadir.Home()
 	}

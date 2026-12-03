@@ -187,8 +187,9 @@ tool_descriptions:
   editable here.
 - **Per agent, one layer.** The key rides the agent definition layer: the home
   `config/config.yaml` shapes the default agent, `agents/<name>/config/config.yaml`
-  shapes that agent only (that layer's map replaces the home map, like every sibling
-  field), and `PUT /agents/{name}` writes it with the other agent fields. `unset:
+  shapes that agent only - the layer's entries overlay the home map one tool name at a
+  time, so a key the layer does not name stays inherited from the home config
+  (`PUT /agents/{name}` writes it with the other agent fields). `unset:
   ["tool_descriptions"]` clears the block; `unset: ["tool_descriptions.<tool>"]` removes
   one entry.
 - **Unmapped tools keep their registered text**, and an override naming a tool the run

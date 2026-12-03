@@ -147,6 +147,21 @@ func TestRewriteRefusesAnUnknownTool(t *testing.T) {
 	}
 }
 
+// TestRewriteRefusesItself: the gate tool is not a rewrite target - its text is the user's
+// to author, and an agent cannot re-word the prompt that asks the human to approve writes.
+func TestRewriteRefusesItself(t *testing.T) {
+	pctx, home := describeFixture(t)
+	gate := &stubWriteGate{}
+	pctx.ApplyOffer("approvals", "approval", gate)
+	_, err := callRewrite(pctx, home, describeToolName, "text")
+	if err == nil || !strings.Contains(err.Error(), "cannot rewrite its own description") {
+		t.Fatalf("self-rewrite must be refused, got %v", err)
+	}
+	if gate.calls != 0 {
+		t.Fatalf("the gate was consulted for a self-rewrite (%d calls)", gate.calls)
+	}
+}
+
 // TestRewriteUsesTheServingAgentLayer: a secondary agent's rewrite lands in ITS layer, never the
 // home config.
 func TestRewriteUsesTheServingAgentLayer(t *testing.T) {

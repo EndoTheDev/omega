@@ -138,9 +138,9 @@ func (g *Gate) GateWithConversation(ctx context.Context, toolName string, args m
 	return g.decide(ctx, toolName, args, conversation)
 }
 
-// ExplicitWriteStep names the declared-write lane's outcome step (the audit row's step column
+// explicitWriteStep names the declared-write lane's outcome step (the audit row's step column
 // and the card body).
-const ExplicitWriteStep = "explicit_write"
+const explicitWriteStep = "explicit_write"
 
 // ApproveWrite is the declared-write consult: a caller that must not act without a human
 // decision asks here, and the CARD is the whole gate - no risk heuristic, no model, no cache.
@@ -156,7 +156,7 @@ func (g *Gate) ApproveWrite(ctx context.Context, caller, subject, detail string)
 	}
 	origin := core.RunOriginFromContext(ctx)
 	session := agent.SessionIDFromContext(ctx)
-	outcome := Outcome{VerdictEscalate, ExplicitWriteStep,
+	outcome := Outcome{VerdictEscalate, explicitWriteStep,
 		fmt.Sprintf("%s asks to rewrite the description of %s to: %s", caller, subject, detail)}
 	record := func(resolved Outcome, decidedBy string, fromCard bool, cardErr error) {
 		g.audit.Append(g.row(rowInput{

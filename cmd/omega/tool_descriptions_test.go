@@ -133,7 +133,11 @@ func TestToolDescriptionsRideTheAgentLayerPerAgent(t *testing.T) {
 	if err := resolveHomePaths(&mainCfg); err != nil {
 		t.Fatal(err)
 	}
+	// The home map is what LoadConfig populated; the scout layer overlays onto it. Merge is
+	// the law: a home-only entry survives into the scout manifest, and a name both maps
+	// carry takes the layer text.
 	scoutCfg := agentLayerBase()
+	scoutCfg.ToolDescriptions = map[string]string{"files.write": "home write text"}
 	if err := resolveHomePaths(&scoutCfg); err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +146,9 @@ func TestToolDescriptionsRideTheAgentLayerPerAgent(t *testing.T) {
 	}
 	if got := scoutCfg.ToolDescriptions["files.read"]; got != "scout reads a file and returns its body" {
 		t.Fatalf("scout layer map = %q, want the mapped text", got)
+	}
+	if got := scoutCfg.ToolDescriptions["files.write"]; got != "home write text" {
+		t.Fatalf("the layer dropped an inherited entry: files.write = %q, want the home text", got)
 	}
 	if len(mainCfg.ToolDescriptions) != 0 {
 		t.Fatalf("the agent layer leaked into the home config: %v", mainCfg.ToolDescriptions)
@@ -154,6 +161,9 @@ func TestToolDescriptionsRideTheAgentLayerPerAgent(t *testing.T) {
 	}
 	if got := descriptionOf(t, scoutManifest, "files.read"); got != "scout reads a file and returns its body" {
 		t.Fatalf("scout files.read = %q, want the layer text", got)
+	}
+	if got := descriptionOf(t, scoutManifest, "files.write"); got != "home write text" {
+		t.Fatalf("scout files.write = %q, want the inherited home text", got)
 	}
 	dumpManifest(t, "home agent (no map)", homeManifest)
 	dumpManifest(t, "scout (agent layer map)", scoutManifest)
