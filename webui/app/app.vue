@@ -1474,7 +1474,7 @@
   // main column; a pane that ASKED for the tab (a sidebar's "+" via DOCK_CHAT_OPEN_KEY) is
   // honored only when it is a main pane, so a sidebar never hosts a session. An open DRAFT
   // tab is focused wherever it sits, never duplicated.
-  function openChatTab(sessionId: string | null, paneId?: string) {
+  function openChatTab(sessionId: string | null, paneId?: string | null) {
     // a chat tab taking the focus is chat's claim on the URL again.
     settingsRoute.value = false;
     if (sessionId) {

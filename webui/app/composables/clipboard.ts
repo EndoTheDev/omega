@@ -29,6 +29,26 @@ export async function readClipboardText(): Promise<string> {
   }
 }
 
+// The ONE image copy path: clipboard.write takes a ClipboardItem built from the image's own
+// bytes; a runtime that refuses (insecure context, no ClipboardItem) falls back to the
+// image's address through the same text door.
+export async function copyImageSource(src: string): Promise<boolean> {
+  if (
+    typeof navigator !== "undefined" &&
+    typeof navigator.clipboard?.write === "function" &&
+    typeof ClipboardItem !== "undefined"
+  ) {
+    try {
+      const blob = await (await fetch(src)).blob();
+      await navigator.clipboard.write([new ClipboardItem({ [blob.type || "image/png"]: blob })]);
+      return true;
+    } catch {
+      // fall through
+    }
+  }
+  return copyText(src);
+}
+
 // The insecure-context fallback; focus is restored for the caller.
 export function execCommandCopy(text: string): boolean {
   if (typeof document === "undefined" || !document.body) return false;

@@ -86,7 +86,8 @@
         @keyup.home="onCaret"
         @keyup.end="onCaret"
         @click="onCaret"
-        @paste="onPaste" />
+        @paste="onPaste"
+        @contextmenu="onContextMenu" />
     </div>
     <div
       v-if="paletteOpen"
@@ -236,7 +237,16 @@
     RefToken,
   } from "../../composables/pills";
   import { DOCK_VIEWER_OPEN_KEY } from "../../composables/viewer";
-  import { CONTEXT_MENU_KEY } from "../../composables/contextMenu";
+  import { closeContextMenu, CONTEXT_MENU_KEY } from "../../composables/contextMenu";
+  import {
+    copySelection,
+    cutSelection,
+    inputMenuItems,
+    inputSelection,
+    isSelectionDrag,
+    pasteInto,
+    selectAllIn,
+  } from "../../composables/contentMenus";
   const props = defineProps<{
     draft: string;
     model: string;
@@ -766,7 +776,7 @@
     // chip click: a file opens in the Files pane, a skill opens its SKILL.md, a URL
     // opens its own verbs
     const vnode = h("span", { class: "ref-chip-body" }, [
-      h(ReferencePill, { pill: t, onOpen: () => openRef(t, wrap) }),
+      h(ReferencePill, { pill: t, menuable: false, onOpen: () => openRef(t, wrap) }),
       h(
         "button",
         {
@@ -819,6 +829,31 @@
       return;
     }
     openViewerRef?.({ kind: t.kind, name: t.name });
+  }
+
+  // the editor's own menu: cut / copy / paste / select all, the field grammar every
+  // editable surface keeps. A right-click mid-drag belongs to the selection, not a menu.
+  function onContextMenu(e: MouseEvent) {
+    const el = ta.value;
+    if (!el) return;
+    if (e.defaultPrevented) return;
+    if (isSelectionDrag(e)) {
+      e.preventDefault();
+      closeContextMenu();
+      return;
+    }
+    if (!contextMenu) return;
+    const opened = contextMenu.open(
+      inputMenuItems({
+        hasSelection: inputSelection(el) !== "",
+        cut: () => cutSelection(el),
+        copy: () => copySelection(el),
+        paste: () => void pasteInto(el),
+        selectAll: () => selectAllIn(el),
+      }),
+      e,
+    );
+    if (opened) e.preventDefault();
   }
 
   // sync brings the editor's DOM to the plan and rebuilds ONLY on disagreement (the

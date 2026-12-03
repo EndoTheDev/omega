@@ -109,8 +109,13 @@ func windowsRuntimeGate(logger agent.LoggerProvider, bootErrors *desktopBootErro
 // shortcut carries names only and cannot reach the binding path, but a script in this
 // window could trigger those three handlers - window chrome, on the same loopback
 // channel the whole app already trusts.
+//
+// DefaultContextMenuDisabled turns off WebView2's own menu: every content surface answers
+// with the SPA's one menu, so the runtime's spelling and navigation rows would be a second
+// menu in another visual language. The flag is a no-op outside the Windows runtime.
 func desktopWindowOptions(origin string) application.WebviewWindowOptions {
 	options := desktopBaseWindowOptions(origin)
+	options.DefaultContextMenuDisabled = true
 	// 340 is the floor the SPA's narrow layout is designed for (narrow.ts NARROW_MAX_PX = 360).
 	options.Windows = application.WindowsWindow{
 		NonClientRegionSupport: true,

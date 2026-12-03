@@ -16,9 +16,13 @@
     :elapsed-ms="item.elapsedMs"
     :streaming="item.streaming"
     :retryable="retryable && item.role === 'assistant'"
+    :prev-id="prevId"
     @select="(i) => item.id && variant && $emit('select', variant.message_id, i)"
     @fork="item.id && $emit('fork', item.id)"
-    @retry="$emit('retry')" />
+    @retry="$emit('retry')"
+    @quote="(text) => $emit('quote', text)"
+    @continue="item.id && $emit('continue', item.id)"
+    @edit="item.id && $emit('edit', item.id)" />
   <ThinkingBlock
     v-else-if="item.kind === 'thinking' && showThinking"
     :content="item.content"
@@ -68,10 +72,14 @@
     sessionId?: string;
     gateCard?: PendingVerdictCard | null;
     foldKey?: string;
+    prevId?: string;
   }>();
   const emit = defineEmits<{
     (e: "select", messageId: string, index: number): void;
     (e: "fork", messageId: string): void;
     (e: "retry"): void;
+    (e: "quote", text: string): void;
+    (e: "continue", messageId: string): void;
+    (e: "edit", messageId: string): void;
   }>();
 </script>

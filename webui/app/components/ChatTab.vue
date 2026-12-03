@@ -11,7 +11,8 @@
         class="messages"
         :class="{ stacked: appearance === 'stacked' }"
         ref="messagesEl"
-        @scroll="onScroll">
+        @scroll="onScroll"
+        @contextmenu="onChatContextMenu">
         <p
           v-if="transcript.length === 0"
           class="empty">
@@ -46,8 +47,12 @@
                     :session-id="sessionId"
                     :fold-key="rowFoldKey(entry)"
                     :show-thinking="showThinking"
+                    :prev-id="entryPrevId(entry)"
                     @select="onSelect"
-                    @fork="onFork" />
+                    @fork="onFork"
+                    @quote="onQuote"
+                    @continue="onContinue"
+                    @edit="onEdit" />
                 </div>
                 <ChatItem
                   v-else
@@ -58,9 +63,13 @@
                   :session-id="sessionId"
                   :fold-key="rowFoldKey(entry)"
                   :show-thinking="showThinking"
+                  :prev-id="entryPrevId(entry)"
                   @select="onSelect"
                   @fork="onFork"
-                  @retry="onRetry" />
+                  @retry="onRetry"
+                  @quote="onQuote"
+                  @continue="onContinue"
+                  @edit="onEdit" />
               </template>
             </div>
           </template>
@@ -88,9 +97,13 @@
               :session-id="sessionId"
               :fold-key="rowFoldKey(entry)"
               :show-thinking="showThinking"
+              :prev-id="entryPrevId(entry)"
               @select="onSelect"
               @fork="onFork"
-              @retry="onRetry" />
+              @retry="onRetry"
+              @quote="onQuote"
+              @continue="onContinue"
+              @edit="onEdit" />
           </template>
         </template>
         <GateCard
@@ -229,9 +242,19 @@
     type ModelSwitchChoice,
   } from "../composables/modelSwitch";
   import { dispatchCommand } from "../composables/commands";
-  import type { DockTab } from "../composables/dock";
+  import {
+    codeMenuItems,
+    emptyChatMenuItems,
+    isSelectionDrag,
+    selectedText,
+    selectionInside,
+    selectionMenuItems,
+  } from "../composables/contentMenus";
+  import { closeContextMenu, CONTEXT_MENU_KEY, type ContextMenuEntry } from "../composables/contextMenu";
+  import { copyText, readClipboardText } from "../composables/clipboard";
+  import { DOCK_CHAT_OPEN_KEY, type DockTab } from "../composables/dock";
   import { groupToolRuns, isToolRun, foldAddress, type ChatEntry } from "../composables/toolGroup";
-  import { userDayStamp } from "../composables/datestamp";
+  import { stripDayStamp, userDayStamp } from "../composables/datestamp";
   import { pendingVerdictList, refreshNotifications } from "./shell/notificationFeed";
   import AppComposer from "./chat/AppComposer.vue";
   import ChatItem from "./ChatItem.vue";
@@ -825,6 +848,110 @@
     }
     host.setFork(stateKey, messageId);
   }
+
+  // --- the content surfaces ---------------------------------------------------
+
+  const contextMenu = inject(CONTEXT_MENU_KEY, null);
+  const openChat = inject(DOCK_CHAT_OPEN_KEY, null);
+
+  /** id -> the row before it on the active path (a fork/edits branch point) */
+  const prevIds = computed(() => {
+    const map = new Map<string, string>();
+    let prev: string | undefined;
+    for (const item of transcript.value) {
+      if (!item.id) continue;
+      if (prev) map.set(item.id, prev);
+      prev = item.id;
+    }
+    return map;
+  });
+  function entryPrevId(entry: ChatEntry): string | undefined {
+    return isToolRun(entry) ? undefined : prevIds.value.get(entry.id ?? "");
+  }
+
+  function openRows(rows: readonly ContextMenuEntry[], at: MouseEvent): void {
+    if (!contextMenu) return;
+    if (contextMenu.open(rows, at)) at.preventDefault();
+  }
+
+  function focusComposer(): void {
+    void nextTick(() => composerEl.value?.focus());
+  }
+
+  /** quote into the draft: a markdown block the next send carries */
+  function onQuote(text: string): void {
+    const body = text.trim();
+    if (!body) return;
+    const quoted = body.split("\n").map((line) => "> " + line).join("\n");
+    const current = draft.value.replace(/\s+$/, "");
+    draft.value = current ? current + "\n\n" + quoted + "\n\n" : quoted + "\n\n";
+    focusComposer();
+  }
+
+  /** continue: a fork at an assistant response with nothing to send resumes it */
+  function onContinue(messageId: string): void {
+    void host.replayFork(stateKey, messageId, modelValue.value, thinkingLevelWire(props.thinking));
+  }
+
+  /** edit: the USER text loads into the draft and the fork arms at the row before it */
+  function onEdit(messageId: string): void {
+    const target = findMessageItem(transcript.value, messageId);
+    if (!target || target.role !== "user") return;
+    const prev = prevIds.value.get(messageId);
+    if (!prev) return;
+    draft.value = stripDayStamp(target.content);
+    host.setFork(stateKey, prev);
+    focusComposer();
+  }
+
+  async function pasteIntoDraft(): Promise<void> {
+    const text = await readClipboardText();
+    if (!text) return;
+    draft.value = draft.value + text;
+    focusComposer();
+  }
+
+  function onChatContextMenu(e: MouseEvent): void {
+    if (e.defaultPrevented) return;
+    if (isSelectionDrag(e)) {
+      e.preventDefault();
+      closeContextMenu();
+      return;
+    }
+    const target = e.target instanceof Element ? e.target : null;
+    if (selectionInside(messagesEl.value)) {
+      const text = selectedText();
+      openRows(
+        selectionMenuItems({
+          text,
+          copy: () => void copyText(text),
+          ask: () => onQuote(text),
+        }),
+        e,
+      );
+      return;
+    }
+    // tool output is content, not a message: it copies like a code block
+    const tool = target?.closest(".toolgroup, .toolcall");
+    if (tool) {
+      const source = (tool.textContent ?? "").trim();
+      openRows(codeMenuItems({ language: "text", source }), e);
+      return;
+    }
+    if (target?.closest(".msg")) return;
+    // only the chat's own blank area (the scrollport, its placeholder, a block's padding) -
+    // a day divider or a verdict card is chrome, not an invitation to start a session
+    const blank =
+      target === messagesEl.value ||
+      !!target?.classList.contains("empty") ||
+      !!target?.classList.contains("msg-block");
+    if (!blank) return;
+    openRows(
+      emptyChatMenuItems({ newSession: () => openChat?.(null, null), paste: () => void pasteIntoDraft() }),
+      e,
+    );
+  }
+
   // the anchor renders in the composer chip only while its target stays rendered (a
   // refetch swap retires it silently)
   const forkAnchor = computed(() => {

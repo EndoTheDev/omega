@@ -287,11 +287,25 @@ surface, mounted once by `app.vue`. A surface never keeps a menu of its
 own: it registers a flat row list (`openContextMenu(x, y, rows)`) and
 the store does the rest.
 
-- **Chrome only.** Omega menus fire on omega chrome (tabs, panes,
-  sidebars, cards, the statusbar, the canvas). Browser-rendered content
-  (chat text, file and preview text, links, images) keeps the browser's
-  native menu, so `contextmenu` is only prevented where a surface
-  registers rows.
+- **Every surface, one menu.** Omega menus fire on omega chrome (tabs,
+  panes, sidebars, cards, the statusbar, the canvas) AND on browser-rendered
+  content: the chat message, a selection, a code block, a link, an image, the
+  chat's empty area, and every editable field. `composables/contentMenus.ts`
+  owns the content row builders and the window-level fallback; a surface
+  registers its rows through the injected service, and the fallback answers
+  only when no surface did. The desktop runtime disables WebView2's native
+  menu (`DefaultContextMenuDisabled`) so the SPA's menu is the only one -
+  the browser keeps its native menu where nothing registers.
+- **The content grammar.** A message menus Copy, Quote reply (text only),
+  Branch from here, Continue (assistant only) and Edit (user only); a
+  selection menus Copy and, where a composer can take it, Ask about this; a
+  code block menus Copy and Save as file; a link menus Open in new tab and
+  Copy link; an image menus Copy image, Open and Save; a text field menus
+  Cut, Copy, Paste and Select all (Cut and Copy dim with no selection); the
+  chat's blank area menus New session and Paste.
+- **The selection-drag kill law.** A right-click that lands while the left
+  button is still down belongs to the selection gesture, not to a menu: it
+  is swallowed with no menu at all.
 - **Rows are verbs that can act.** Separators are spacing, not verbs,
   and a list with no fireable row opens nothing at all - the right-click
   does nothing rather than showing a menu that lies. Leading, trailing
@@ -400,11 +414,12 @@ the store does the rest.
   `harness/terminal/ui/terminalMenu.ts`). A main pane's own area - its
   strip's free band, an empty pane's body - menus Close pane where the
   pane's actions popup offers remove, then the popup's split verbs below
-  a rule; a pinned pane (a sidebar, the bottom shell) registers nothing,
-  and content keeps the browser's menu. The settings tab's one standard
+  a rule; a pinned pane (a sidebar, the bottom shell) registers nothing.
+  The settings tab's one standard
   row is Close, offered only where the dock would let its X close, and a
   right-click inside an editable field (or the config editor dialog)
-  stays native so paste keeps working there. The terminal is chrome by
+  answers with the input grammar - Cut, Copy, Paste, Select all - so paste
+  keeps working there. The terminal is chrome by
   the design line, so its right-click is Copy / Paste / Clear - Copy
   disabled on an empty selection, Paste handing the clipboard to xterm's
   own paste through the one clipboard read path.

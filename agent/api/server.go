@@ -1236,7 +1236,14 @@ func (s *Server) sessionHistory(ctx context.Context, req *chatRequest, incoming 
 			return agent.DeriveWire(view.Path[:at+1], blocks, sessionRow), nil
 		default:
 			if len(incoming) == 0 {
-				return nil, &runError{http.StatusBadRequest, "fork requires a message to run from the forked point"}
+				if _, ok := view.Path[at].Message.(core.Assistant); !ok {
+					return nil, &runError{http.StatusBadRequest, "fork requires a message to run from the forked point"}
+				}
+				// CONTINUE: an assistant-point fork with nothing to send resumes the turn.
+				// The response chains under the target instead of a new user branch.
+				req.branchParent = req.Fork
+				req.branchFloor = branchFloorOf(view.Path)
+				return agent.DeriveWire(view.Path[:at+1], blocks, sessionRow), nil
 			}
 			for i := range incoming {
 				incoming[i] = core.WithParentID(incoming[i], req.Fork)
