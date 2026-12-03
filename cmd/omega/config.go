@@ -2,14 +2,18 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
@@ -32,7 +36,7 @@ import (
 )
 
 type Config struct {
-	Provider ProviderConfig `yaml:"provider"`
+	Provider     ProviderConfig                  `yaml:"provider"`
 	Providers    map[string]legacyProviderConfig `yaml:"providers,omitempty"`
 	Server       ServerConfig                    `yaml:"server"`
 	Store        StoreConfig                     `yaml:"store"`
@@ -43,7 +47,7 @@ type Config struct {
 	// and persists as the literal word, never a frozen model name. Empty = images ride to
 	// the main provider, and a model that cannot see them fails loudly.
 	VisionModel string `yaml:"vision_model"`
-	TitleModel string `yaml:"title_model"`
+	TitleModel  string `yaml:"title_model"`
 	// The four per-subsystem model slots: top-level knobs (provider.*_model), one settings
 	// home, no per-section duplicates.
 	CompactionModel string            `yaml:"compaction_model"`
@@ -63,7 +67,7 @@ type Config struct {
 	Verdicts        VerdictsConfig    `yaml:"verdicts"`
 	Process         ProcessConfig     `yaml:"process"`
 	// Updates is the update channel: one engine, release-managed installs only.
-	Updates         UpdatesConfig     `yaml:"updates"`
+	Updates UpdatesConfig `yaml:"updates"`
 	// Desktop is the desktop shell's own config: the saved connection list the webui's
 	// switcher renders. Everything else the window needs is the serve config beside it.
 	Desktop  DesktopConfig      `yaml:"desktop"`
@@ -72,8 +76,8 @@ type Config struct {
 	// agentName and agentToggles are the applied agent layer's runtime facts, never config
 	// file state (unexported: yaml.Marshal skips them, so a settings save can never
 	// persist them).
-	agentName    string
-	agentToggles []string
+	agentName           string
+	agentToggles        []string
 	agentSkillsAllow    []string
 	agentSkillsAllowSet bool
 }
@@ -207,7 +211,7 @@ type WebConfig struct {
 }
 
 type SkillsConfig struct {
-	Dir string `yaml:"dir"`
+	Dir       string `yaml:"dir"`
 	SharedDir string `yaml:"shared_dir"`
 }
 
@@ -381,8 +385,8 @@ type ServerConfig struct {
 	// PublicHosts (config key public_hosts) declares the public identities this serve
 	// answers to - a tunnel forwards the browser's Host, which never matches the bind, so
 	// without the declaration the Host guard refuses it.
-	PublicHosts []string `yaml:"public_hosts"`
-	DefaultWorkspace string `yaml:"default_workspace"`
+	PublicHosts      []string `yaml:"public_hosts"`
+	DefaultWorkspace string   `yaml:"default_workspace"`
 }
 
 // DesktopConfig is the desktop shell's config. Ruling 15: there is no desktop port - the
@@ -513,7 +517,7 @@ func DefaultConfig() Config {
 		},
 		Logging: LoggingConfig{
 			Enabled: true,
-			File: "",
+			File:    "",
 		},
 		HTTPTimeout: 300,
 		MaxTurns:    100,
@@ -777,11 +781,60 @@ func writeDisabled(path string, fold DisabledNamespaces) error {
 	if err := os.WriteFile(tmp, out, mode); err != nil {
 		return fmt.Errorf("write config: %w", err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp) // best-effort cleanup
+	if err := replaceConfigFile(tmp, path); err != nil {
+		_ = os.Remove(tmp) // best-effort cleanup: the retried replace still owns its tmp
 		return fmt.Errorf("replace config: %w", err)
 	}
 	return nil
+}
+
+// renameAttempts bounds the replace retry: a Windows handle held by an AV scan,
+// indexer or editor makes os.Rename fail for a few hundred milliseconds, and
+// three attempts ride that out without hiding a real failure.
+const renameAttempts = 3
+
+// renameBackoff spaces the retries (20ms, then 40ms): long enough for a
+// transient handle to clear, short enough to answer a genuine failure promptly.
+var renameBackoff = 20 * time.Millisecond
+
+// renameFile is os.Rename behind a seam: the transient-replace test drives the
+// failure path by wrapping it, production always calls os.Rename.
+var renameFile = os.Rename
+
+// transientRename reports the errors a held target raises on Windows: access
+// denied, which Go maps to fs.ErrPermission, plus the sharing and lock
+// violations, which do not map and are matched numerically on Windows only
+// (the same numbers name unrelated failures elsewhere).
+func transientRename(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		return true
+	}
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	var errno syscall.Errno
+	return errors.As(err, &errno) && (errno == 32 || errno == 33)
+}
+
+// replaceConfigFile renames tmp onto path, retrying the transient Windows
+// handle errors. One log line per retry keeps the transient rate visible; the
+// happy path stays silent. The caller still removes tmp when every attempt fails.
+func replaceConfigFile(tmp, path string) error {
+	var err error
+	for attempt := 1; attempt <= renameAttempts; attempt++ {
+		if err = renameFile(tmp, path); err == nil {
+			return nil
+		}
+		if attempt == renameAttempts || !transientRename(err) {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "omega: config replace retried after a transient file handle (attempt %d/%d): %v\n", attempt, renameAttempts, err)
+		time.Sleep(renameBackoff * time.Duration(attempt))
+	}
+	return err
 }
 
 func applyEnv(cfg *Config) {
