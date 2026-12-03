@@ -32,6 +32,7 @@ import {
   GitFork,
   GitBranch,
   Globe,
+  Link,
   Plus,
   History,
   Kanban,
@@ -81,6 +82,7 @@ export const ICONS = {
   terminal: SquareTerminal, // the terminal tab
   activity: Activity,
   browser: Globe, // the general web browser tab
+  link: Link, // a URL reference (the composer's draft chip)
   module: Box,
   "nav-back": ArrowLeft, // the back arrow (history bottom dims)
   "nav-forward": ArrowRight, // the forward arrow (stack top dims)

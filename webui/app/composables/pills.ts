@@ -6,8 +6,8 @@ import type { PaletteItem } from "./commands.ts";
 export interface RefToken {
   // skill = an injected-content invocation ("/name"); file = a path reference ("@path")
   // read with the model's tools; dir = a FOLDER reference - the trailing slash is the
-  // discriminator
-  kind: "skill" | "file" | "dir";
+  // discriminator; url = an http(s) address the draft carries as text
+  kind: "skill" | "file" | "dir" | "url";
   token: string;
   label: string;
   name: string;
@@ -24,6 +24,9 @@ const SKILL_LEADING = /^\/([A-Za-z0-9_-]+)/;
 // token-based, so a completed /word chips wherever the palette accepted it).
 const SKILL_ANYWHERE = /(^|[\s(])\/([A-Za-z0-9_-]+)/g;
 const FILE_TOKEN = /(^|[\s(])@([^\s)]+)/g;
+// a URL token stands on its own word (the paste path and typing both land here); the
+// first char after the scheme's slashes must be a host, never another slash.
+const URL_TOKEN = /(^|[\s(])(https?:\/\/[^\s/]\S*)/gi;
 // the @ palette's two PREFIX rows are injections, never paths.
 const SKILL_PREFIX = /^skill:(.+)$/;
 const SESSION_PREFIX = /^session:/;
@@ -33,11 +36,26 @@ const isBasename = (name: string): boolean => {
   return base !== "" && base !== "." && base !== "..";
 };
 
+// trimUrlTail keeps sentence punctuation out of the address: a URL pill must never
+// swallow the period or the bracket that closed it in prose.
+function trimUrlTail(url: string): string {
+  let out = url.replace(/[.,;:!?]+$/, "");
+  for (const [open, close] of [["(", ")"], ["[", "]"], ["{", "}"]] as const) {
+    while (out.endsWith(close) && out.split(open).length < out.split(close).length) {
+      out = out.slice(0, -1).replace(/[.,;:!?]+$/, "");
+    }
+  }
+  return out;
+}
+
 // ScanOpts: ONE token model, two surfaces differing on one point - inlineSkills (the
 // composer's chip editor, where a completed /word chips wherever its token-based palette
 // accepted it) vs absent (the transcript, where a LEADING /word IS the invocation).
 export interface ScanOpts {
   inlineSkills?: boolean;
+  // the composer's draft chips a URL; the transcript keeps an address as prose (a
+  // message's text is the record, never a re-derived chip)
+  urls?: boolean;
 }
 
 // scanRefTokens is the one token model:
@@ -49,6 +67,8 @@ export interface ScanOpts {
 //         mid-word @ is an email (the server's AtFilePattern law).
 // dir   - a standalone "@path/": the trailing slash names a folder, so the pill shows its
 //         basename and the raw token keeps the slash the model follows itself.
+// url   - a standalone "http(s)://host..." when opts.urls: the address stays in the draft
+//         as text, so the sent message is byte-identical to typing it.
 // none  - "@session:<id>" stays literal text: an opaque id has no reference shape.
 export function scanRefTokens(text: string, opts: ScanOpts = {}): RefToken[] {
   const out: RefToken[] = [];
@@ -117,6 +137,14 @@ export function scanRefTokens(text: string, opts: ScanOpts = {}): RefToken[] {
       name,
       start,
     });
+  }
+  if (opts.urls) {
+    URL_TOKEN.lastIndex = 0;
+    for (const m of text.matchAll(URL_TOKEN)) {
+      const start = m.index + m[1]!.length;
+      const token = trimUrlTail(m[2]!);
+      out.push({ kind: "url", token, label: token, name: token, start });
+    }
   }
   return out.sort((a, b) => a.start - b.start);
 }
