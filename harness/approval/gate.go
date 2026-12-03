@@ -138,6 +138,49 @@ func (g *Gate) GateWithConversation(ctx context.Context, toolName string, args m
 	return g.decide(ctx, toolName, args, conversation)
 }
 
+// explicitWriteStep names the declared-write lane's outcome step (the audit row's step column
+// and the card body).
+const explicitWriteStep = "explicit_write"
+
+// ApproveWrite is the declared-write consult: a caller that must not act without a human
+// decision asks here, and the CARD is the whole gate - no risk heuristic, no model, no cache.
+// A manifest rewrite is the case: it shapes what the agent can call, so its text is not
+// something a detector should clear on the caller's behalf. Background origins (cron, a
+// delegate child) never block on a human and refuse with the reason, exactly like the
+// escalation lane. Approve is the only resolution that returns nil; deny, typed guidance,
+// expiry, a skip and a dead verdicts seam all refuse.
+func (g *Gate) ApproveWrite(ctx context.Context, caller, subject, detail string) error {
+	start := time.Now()
+	if g.mode() == ModeOff {
+		return fmt.Errorf("approval gate is off: %s cannot run without a gate", caller)
+	}
+	origin := core.RunOriginFromContext(ctx)
+	session := agent.SessionIDFromContext(ctx)
+	outcome := Outcome{VerdictEscalate, explicitWriteStep,
+		fmt.Sprintf("%s asks to rewrite the description of %s to: %s", caller, subject, detail)}
+	record := func(resolved Outcome, decidedBy string, fromCard bool, cardErr error) {
+		g.audit.Append(g.row(rowInput{
+			mode: g.mode(), origin: origin, session: session, tool: caller,
+			command: subject + " " + detail, outcome: resolved, decidedBy: decidedBy,
+			fromCard: fromCard, cardErr: cardErr, executed: resolved.Verdict == VerdictApprove,
+			latency: time.Since(start),
+		}))
+	}
+	if origin == originScheduled || origin == originSubagent {
+		// workers never block on a human: the refusal rides the tool error, the operator is told
+		g.notifyEscalation(session, origin, subject, outcome)
+		record(outcome, "", false, nil)
+		return fmt.Errorf("approval escalated, command not executed (%s): %s", outcome.Step, outcome.Reason)
+	}
+	resolved, _, cardErr := g.humanCard(ctx, subject, outcome)
+	if cardErr != nil {
+		record(resolved, "human_card", true, cardErr)
+		return fmt.Errorf("approval escalated, command not executed (%s): %s", resolved.Step, resolved.Reason)
+	}
+	record(resolved, "human_card", true, nil)
+	return outcomeError(resolved)
+}
+
 // decide is the one decision path: the legacy shell lane (parse, reviewer, ladder) plus the
 // safeagents lane (request-only detectors, severity tiers). The tiered lane decides first
 // when it fires; the legacy lane decides everything it does not claim. Both end in the same

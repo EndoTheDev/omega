@@ -106,6 +106,33 @@ func StampDisabledTools(infos []ExtensionInfo, disabled []string) []ExtensionInf
 	return out
 }
 
+// StampToolDescriptions returns infos with every mapped ToolInfo's Description replaced by
+// the agent's tool_descriptions override, so the prompt's Tools section names the same text
+// the provider manifest carries. Unmapped rows keep their registered description, and the
+// input is never mutated: the mount inventory is shared across live readers.
+func StampToolDescriptions(infos []ExtensionInfo, overrides map[string]string) []ExtensionInfo {
+	if len(overrides) == 0 || len(infos) == 0 {
+		return infos
+	}
+	out := make([]ExtensionInfo, len(infos))
+	for i, info := range infos {
+		if len(info.ToolList) == 0 {
+			out[i] = info
+			continue
+		}
+		list := make([]ToolInfo, len(info.ToolList))
+		copy(list, info.ToolList)
+		for j := range list {
+			if desc, ok := overrides[list[j].Name]; ok {
+				list[j].Description = desc
+			}
+		}
+		info.ToolList = list
+		out[i] = info
+	}
+	return out
+}
+
 // ToolNames returns every tool name the inventory carries, sorted, never nil. It is the
 // fold that means "no tools at all" - a toolless run passes this list as its fold.
 func ToolNames(infos []ExtensionInfo) []string {

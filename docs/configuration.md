@@ -165,10 +165,47 @@ desktop launched from that home reads at its next launch.
 | `skills_model`                    | -                                                 | the session model                                       | Model the weekly skills curator consults for merge/distill proposals (settings key `provider.skills_model`). `instance:model` routes the consult through a named provider instance. Empty or `default` = the session provider model, resolved per consult (the picker offers `default`). Applies live - the next curator action consults it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `approvals_model`                 | -                                                 | -                                                       | Decision model the smart approval gate consults (settings key `provider.approvals_model`; full story in [approvals.md](approvals.md)). Empty = fail-closed (every gated command escalates). Applies live. NO `default` entry: an approval decision is a deliberate choice, not an inherited one                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `disabled`                        | -                                                 | (empty)                                                 | Toggleable capsules to keep off (e.g. `- kanban`). The webui MODULES pane writes the same key; an unknown name fails the boot. Legacy `omega.json` sidecars fold into this key on first boot and are deleted                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `tool_descriptions`               | -                                                 | (empty)                                                 | Per-tool description overrides for this agent's manifest: tool name -> replacement text. Unmapped tools keep the text their capsule registered, and a name the run never carries is dropped. Rides the agent definition layer like every sibling field, so a secondary agent's `config/config.yaml` shapes that agent only; `PUT /agents/{name}` writes the same key. The agent-side door is `tools.describe`, one approval-gated entry per call. See [Tool description overrides](#tool-description-overrides)                                                                                                                                                                                                                                                                    |
 | `continuous.wake_turn_budget`     | -                                                 | `0`                                                     | Per-wake turn budget a continuous agent's spawned loop gets (mapped onto `OMEGA_MAX_TURNS` in the child). 0 = the config's own `max_turns` (ruling 17: the ONLY budget - no daily cap, no wallet)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `continuous.wake_timeout_seconds` | -                                                 | `1800`                                                  | Wall-clock fence per wake subprocess: a wedged wake is killed, never queued (crash isolation ruling 9)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `sessions.retention_days`         | -                                                 | `90`                                                    | The hygiene job deletes sessions inactive longer than this many days (pinned sessions are exempt). 0 = never prune. Applies live - the section rides the same hot-apply push as `summarizer_model`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `sessions.summarize_after_hours`  | -                                                 | `24`                                                    | Settled sessions without a summary get an LLM-written one (one short paragraph, searchable) once idle at least this many hours. 0 = the default. Applies on restart                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+
+## Tool description overrides
+
+A tool's description is the text the model reads when it decides whether to call
+that tool, and the manifest is whatever each capsule registered. `tool_descriptions`
+rewrites that text per agent, from config and from the agent itself:
+
+```yaml
+tool_descriptions:
+  files.read: "Read one file's body. Prefer this over shell.run for reading."
+```
+
+- **The manifest only.** An override replaces the description string in the `tools[]`
+  block and in the prompt's Tools section. Tool names and parameter schemas are not
+  editable here.
+- **Per agent, one layer.** The key rides the agent definition layer: the home
+  `config/config.yaml` shapes the default agent, `agents/<name>/config/config.yaml`
+  shapes that agent only - the layer's entries overlay the home map one tool name at a
+  time, so a key the layer does not name stays inherited from the home config
+  (`PUT /agents/{name}` writes it with the other agent fields). `unset:
+  ["tool_descriptions"]` clears the block; `unset: ["tool_descriptions.<tool>"]` removes
+  one entry.
+- **Unmapped tools keep their registered text**, and an override naming a tool the run
+  never carries is dropped - the manifest never gains a row from config.
+- **The agent-side rewrite is gated.** `tools.describe` (`tool`, `description`) asks for
+  one entry. A verdict card names the tool and the new text; approve is the only path
+  that writes, and deny, a typed answer, expiry, a skip or a dead gate leaves the map
+  untouched. A process with no approval gate mounted (`approvals.mode: off`, or the
+  capsule disabled) refuses outright, and a background origin (a cron fire, a delegate
+  child) never blocks on a human - it refuses with the reason. The entry lands on disk
+  when approved and reaches the manifest the next time that agent starts: a spawned
+  agent (a wake, a delegate child, `omega run`) reads the layer on its next start, and a
+  serving process picks a hand edit or a rewrite up at its next restart (a run's
+  `tools[]` block is computed once, so the running turn keeps the text it started with).
+  For the default agent the write lands in the home `config/config.yaml`; the agents
+  surface keeps that file read-only, so a webui edit there is the hand-edit door only.
 
 ## Inspecting the system prompt
 
@@ -215,7 +252,8 @@ that touches it, ruling 15; only the webui toggle writes the per-job
 board, and evidence-ledger stores), `skills/`, `soul.md`, `user.md`,
 `memory.md`, and `<name>.log`. The layer is the agent's DEFINITION: a
 provider INSTANCE reference (never a secret), an enabled-capsule list
-that starts empty, and an explicit skills allowlist - see
+that starts empty, an explicit skills allowlist, and the per-tool
+description overrides (`tool_descriptions`, see the section above) - see
 `docs/architecture.md` and `docs/api.md` (`PUT /agents/{name}`) for the
 laws. The subset law binds both lists at write time: a capsule the host
 switched off, and a skill the host's `disabled.skills` fold switched

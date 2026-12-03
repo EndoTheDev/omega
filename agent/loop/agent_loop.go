@@ -70,6 +70,11 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		tools = filtered
 	}
 
+	// Description overrides ride the FINISHED set: an override can rename a built-in, a
+	// capsule tool or a provider-supplied one without any of them re-registering. The
+	// helper copies, so the caller's registry stays untouched.
+	tools = core.ApplyToolDescriptions(tools, opts.ToolDescriptions)
+
 	if agent.Toolless(ctx) {
 		tools = map[string]core.Tool{}
 	}
@@ -105,7 +110,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		build := core.PromptBuildOptions{
 			CWD:            opts.CWD,
 			Messages:       messages,
-			Extensions:     core.StampDisabledTools(opts.ExtensionInfos, fold),
+			Extensions:     core.StampDisabledTools(core.StampToolDescriptions(opts.ExtensionInfos, opts.ToolDescriptions), fold),
 			ProjectContext: opts.PromptContext,
 			Custom:         opts.PromptCustom,
 			Append:         opts.PromptAppend,

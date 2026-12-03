@@ -20,23 +20,24 @@ type Agent struct {
 	// tpMu guards toolProviders and extensionInfos: a live module toggle swaps
 	// both sets mid-process while concurrent runs and the /tools and /extensions
 	// inventories read them under the loop.
-	tpMu   sync.RWMutex
-	tpLive bool // NewFromContext built this agent from a mounted Context
-	disabledTools  map[string]bool
-	approvals      ApprovalProvider // smart-approval seam snapshot (tpMu-guarded)
-	maxTurns       int
-	compactor      CompactionProvider
-	maxToolOutput  int
-	cwd            string
-	promptCustom   string
-	promptAppend   []string
-	promptContext  string
-	promptBuilder  PromptBuilder
-	extensionInfos []core.ExtensionInfo
-	captioner      core.Captioner
-	userInput      chan string
-	loop           LoopProvider
-	logger         LoggerProvider
+	tpMu             sync.RWMutex
+	tpLive           bool // NewFromContext built this agent from a mounted Context
+	disabledTools    map[string]bool
+	toolDescriptions map[string]string // the agent config's tool_descriptions overrides (tpMu-guarded)
+	approvals        ApprovalProvider  // smart-approval seam snapshot (tpMu-guarded)
+	maxTurns         int
+	compactor        CompactionProvider
+	maxToolOutput    int
+	cwd              string
+	promptCustom     string
+	promptAppend     []string
+	promptContext    string
+	promptBuilder    PromptBuilder
+	extensionInfos   []core.ExtensionInfo
+	captioner        core.Captioner
+	userInput        chan string
+	loop             LoopProvider
+	logger           LoggerProvider
 	// The yield harness: the pending-calls table, the wake injector and the dispatched.
 	// All nil-safe - a host without the harness runs every tool loop-back (see
 	// LoopOptions.YieldLedger).
@@ -170,6 +171,7 @@ func (a *Agent) RefreshToolProviders(ctx *Context) {
 func (a *Agent) toolUnion() map[string]core.Tool {
 	a.tpMu.RLock()
 	providers := a.toolProviders
+	overrides := a.toolDescriptions
 	a.tpMu.RUnlock()
 	size := len(a.tools)
 	for _, tp := range providers {
@@ -191,7 +193,7 @@ func (a *Agent) toolUnion() map[string]core.Tool {
 			}
 		}
 	}
-	return tools
+	return core.ApplyToolDescriptions(tools, overrides)
 }
 
 // Tools returns a snapshot of the agent's executable tool registry.
@@ -231,6 +233,23 @@ func (a *Agent) SetDisabledTools(names []string) {
 		out[n] = true
 	}
 	a.disabledTools = out
+}
+
+// SetToolDescriptions installs the agent config's tool_descriptions map: name -> description
+// overrides the loop applies to the manifest and the prompt's Tools section. Nil/empty =
+// every tool speaks its registered text.
+func (a *Agent) SetToolDescriptions(overrides map[string]string) {
+	a.tpMu.Lock()
+	defer a.tpMu.Unlock()
+	if len(overrides) == 0 {
+		a.toolDescriptions = nil
+		return
+	}
+	out := make(map[string]string, len(overrides))
+	for name, desc := range overrides {
+		out[name] = desc
+	}
+	a.toolDescriptions = out
 }
 
 // SetApprovals installs the approval-gate seam snapshot. A nil value means the gate is
@@ -448,6 +467,7 @@ func NewFromContext(ctx *Context, opts AgentOptions) *Agent {
 	ag := NewAgent(bindNeed[Provider](ctx, "provider"), nil, opts.MaxTurns)
 	ag.SetToolProviders(ctx.ToolProviders)
 	ag.SetDisabledTools(ctx.DisabledTools)
+	ag.SetToolDescriptions(ctx.ToolDescriptions)
 	ag.tpLive = true // the Context stays the source of truth: live toggles re-read it
 	ag.SetLoopProvider(bindNeed[LoopProvider](ctx, "loop"))
 	ag.SetPromptBuilder(bindNeed[PromptBuilder](ctx, "prompt"))
@@ -584,6 +604,7 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 		a.tpMu.RLock()
 		toolProviders := a.toolProviders
 		disabledTools := a.disabledTools
+		toolDescriptions := a.toolDescriptions
 		approvals := a.approvals
 		// maxTurns and the custom prompt are hot-apply knobs now - the run reads them under
 		// the same lock the settings save writes them through, never racy.
@@ -624,6 +645,7 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 			Tools:              runTools,
 			ToolProviders:      toolProviders,
 			DisabledTools:      disabledToolList(disabledTools),
+			ToolDescriptions:   toolDescriptions,
 			CompactionProvider: a.compactor,
 			PromptBuilder:      a.promptBuilder,
 			// The registry entry's disable flag rides the prompt build: the Tools section lists

@@ -25,7 +25,10 @@ type LoopOptions struct {
 	ToolProviders []core.ToolProvider // additive tool sources (extensions)
 	// DisabledTools is the config.yaml disabled.tools opt-out, filtered AFTER the merge: a
 	// name no built-in occupies drops, a built-in keeps its seat (existence only).
-	DisabledTools      []string
+	DisabledTools []string
+	// ToolDescriptions is the agent config's tool_descriptions map, applied to the merged set
+	// before the manifest is computed; unmapped names keep their registered description.
+	ToolDescriptions   map[string]string
 	CompactionProvider CompactionProvider
 	PromptBuilder      PromptBuilder
 	ExtensionInfos     []core.ExtensionInfo

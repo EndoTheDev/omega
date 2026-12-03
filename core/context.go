@@ -16,6 +16,11 @@ type Context struct {
 
 	DisabledTools []string
 
+	// ToolDescriptions is the agent config's tool_descriptions map: name -> description
+	// overrides applied where the manifest is materialised, so unmapped tools keep the text
+	// their capsule registered. Empty = every tool speaks its registered text.
+	ToolDescriptions map[string]string
+
 	PromptSectioners []PromptSectioner
 
 	ModuleRoutes []ModuleRoute

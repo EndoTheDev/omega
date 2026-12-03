@@ -13,6 +13,8 @@ import (
 
 type Plugin struct {
 	search *SearchProvider
+	// home is the ROOT omega home the rewrite door writes through; "" = datadir.Home().
+	home string
 }
 
 func (p *Plugin) Name() string { return "tools" }
@@ -53,6 +55,8 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 		},
 		func() error { return api.RegisterPromptSectioner(p) },
 		func() error { return api.RegisterBuiltinTool(promptInspectName, promptInspectTool()) },
+		// tools.describe: the agent-side tool_descriptions write, one approval-gated entry.
+		func() error { return api.RegisterBuiltinTool(describeToolName, describeTool(ctx, p.home)) },
 		// /tools stays an extension command.
 		func() error {
 			return api.RegisterCommand("/tools", "list tools or toggle tool result display [on|off|auto|list]",
@@ -102,7 +106,7 @@ func listTools(ctx *core.Context) core.CommandResult {
 	var sb strings.Builder
 	sb.WriteString("\n")
 
-	infos := core.StampDisabledTools(ctx.Inventory(), ctx.DisabledTools)
+	infos := core.StampToolDescriptions(core.StampDisabledTools(ctx.Inventory(), ctx.DisabledTools), ctx.ToolDescriptions)
 	nameWidth := 0
 	disabled := 0
 	for _, ext := range infos {
@@ -153,3 +157,7 @@ func firstLineOfDesc(desc string) string {
 }
 
 func NewPlugin() *Plugin { return &Plugin{} }
+
+// NewPluginWithHome creates the plugin against an explicit root home, so the rewrite door
+// writes the same home the rest of the process serves (the continuous capsule's shape).
+func NewPluginWithHome(home string) *Plugin { return &Plugin{home: home} }
