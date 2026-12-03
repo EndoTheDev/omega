@@ -10,9 +10,15 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -259,6 +265,130 @@ func TestRollbackRemovesAFirstInstallTwin(t *testing.T) {
 	}
 	if _, err := os.Stat(twin); !os.IsNotExist(err) {
 		t.Fatalf("omega.com still installed after a first-install rollback")
+	}
+}
+
+// TestNoOpUpdateRestoresTheConsoleTwin: an install that crossed the twin boundary in one
+// update was finished by a pre-twin updater, so omega.com never landed beside the exe. The
+// already-current path must fetch the offered release, land the twin and leave the running
+// binary alone; a second run finds the twin and fetches nothing.
+func TestNoOpUpdateRestoresTheConsoleTwin(t *testing.T) {
+	installDir := t.TempDir()
+	exe := filepath.Join(installDir, "omega.exe")
+	if err := os.WriteFile(exe, []byte("exe-v0.19.4"), 0o700); err != nil {
+		t.Fatalf("exe: %v", err)
+	}
+	zipPath := writeReleaseZip(t, map[string]string{
+		"omega.exe": "exe-v0.19.5",
+		"omega.com": "twin-v0.19.4",
+	})
+	archive, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatalf("read zip: %v", err)
+	}
+
+	asset := "omega-v0.19.4-" + assetNameForOS(runtime.GOOS, runtime.GOARCH) + ".zip"
+	var downloads atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/releases/latest"):
+			json.NewEncoder(w).Encode(githubRelease{TagName: "v0.19.4", Assets: []githubAsset{
+				{Name: asset, BrowserDownloadURL: "http://" + r.Host + "/download"},
+			}})
+		case r.URL.Path == "/download":
+			downloads.Add(1)
+			w.Write(archive)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	oldBase := githubAPIBase
+	t.Cleanup(func() { githubAPIBase = oldBase })
+	githubAPIBase = srv.URL
+	t.Setenv("OMEGA_UPDATE_API_BASE", "")
+	oldVer := omegaVersion
+	t.Cleanup(func() { omegaVersion = oldVer })
+	omegaVersion = "v0.19.4"
+	oldExe := updateExePath
+	t.Cleanup(func() { updateExePath = oldExe })
+	updateExePath = func() (string, error) { return exe, nil }
+
+	if err := cmdUpdate(nil); err != nil {
+		t.Fatalf("cmdUpdate: %v", err)
+	}
+	body, err := os.ReadFile(filepath.Join(installDir, "omega.com"))
+	if err != nil {
+		t.Fatalf("the no-op update did not heal the twin: %v", err)
+	}
+	if string(body) != "twin-v0.19.4" {
+		t.Fatalf("healed twin = %q, want twin-v0.19.4", body)
+	}
+	if body, _ := os.ReadFile(exe); string(body) != "exe-v0.19.4" {
+		t.Fatalf("the repair replaced the running binary: %q", body)
+	}
+	if got := downloads.Load(); got != 1 {
+		t.Fatalf("downloads = %d, want 1", got)
+	}
+
+	if err := cmdUpdate(nil); err != nil {
+		t.Fatalf("second cmdUpdate: %v", err)
+	}
+	if got := downloads.Load(); got != 1 {
+		t.Fatalf("a heal with the twin present fetched again (downloads = %d)", got)
+	}
+}
+
+// TestNoOpUpdateWithoutATwinInTheArchive: a release that predates the twin cannot heal,
+// and that is a warning on stderr - never a failed or a mutated update.
+func TestNoOpUpdateWithoutATwinInTheArchive(t *testing.T) {
+	installDir := t.TempDir()
+	exe := filepath.Join(installDir, "omega.exe")
+	if err := os.WriteFile(exe, []byte("exe-v0.19.2"), 0o700); err != nil {
+		t.Fatalf("exe: %v", err)
+	}
+	zipPath := writeReleaseZip(t, map[string]string{"omega.exe": "exe-v0.19.2"})
+	archive, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatalf("read zip: %v", err)
+	}
+
+	asset := "omega-v0.19.2-" + assetNameForOS(runtime.GOOS, runtime.GOARCH) + ".zip"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/download" {
+			w.Write(archive)
+			return
+		}
+		json.NewEncoder(w).Encode(githubRelease{TagName: "v0.19.2", Assets: []githubAsset{
+			{Name: asset, BrowserDownloadURL: "http://" + r.Host + "/download"},
+		}})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	oldBase := githubAPIBase
+	t.Cleanup(func() { githubAPIBase = oldBase })
+	githubAPIBase = srv.URL
+	t.Setenv("OMEGA_UPDATE_API_BASE", "")
+	oldVer := omegaVersion
+	t.Cleanup(func() { omegaVersion = oldVer })
+	omegaVersion = "v0.19.2"
+	oldExe := updateExePath
+	t.Cleanup(func() { updateExePath = oldExe })
+	updateExePath = func() (string, error) { return exe, nil }
+
+	if err := cmdUpdate(nil); err != nil {
+		t.Fatalf("cmdUpdate without a twin in the archive: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(installDir, "omega.com")); !os.IsNotExist(err) {
+		t.Fatal("a twin-less release invented an omega.com")
+	}
+	if body, _ := os.ReadFile(exe); string(body) != "exe-v0.19.2" {
+		t.Fatalf("exe = %q after the no-op repair, want exe-v0.19.2", body)
 	}
 }
 

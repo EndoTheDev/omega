@@ -104,7 +104,9 @@ func trimBuildHash(v string) string {
 // installed when the running version is omegaVersion. Returns:
 //
 // "skip" — offered equals current, nothing to do
+//
 //	"install" — offered is newer, or a downgrade was explicitly allowed
+//
 // "refuse" — offered is older than current (stale mirror protection)
 func updateGate(offeredTag, current string, allowDowngrade bool) (string, error) {
 	// The running version carries build metadata the offered tags never have.
@@ -160,6 +162,78 @@ func installConsoleTwin(archiveDir, installDir string) {
 	if err := replaceBinary(src, filepath.Join(installDir, consoleTwinName)); err != nil {
 		fmt.Fprintf(os.Stderr, "omega: warning - the console twin was not installed (%v): cmd.exe and PowerShell will not wait for `omega` until the next update\n", err)
 	}
+}
+
+// repairConsoleTwin heals an install whose twin never arrived. The version gate's "skip"
+// is a version fact, not a delivery fact: an install that crossed the twin boundary in a
+// single update was finished by a pre-twin updater, which left omega.com unextracted in
+// the archive it installed. The repair fetches the offered release only while the twin is
+// missing and never replaces the running binary, so the heal needs no version bump.
+func repairConsoleTwin(rel githubRelease, exePath string) {
+	twin := consoleTwinPath(exePath)
+	if twin == "" || fileExists(twin) {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "omega: %s is missing beside %s: restoring it from %s...\n", consoleTwinName, filepath.Base(exePath), rel.TagName)
+	if err := installTwinFromRelease(rel, filepath.Dir(exePath)); err != nil {
+		fmt.Fprintf(os.Stderr, "omega: warning - the console twin was not restored (%v): cmd.exe and PowerShell will not wait for `omega`\n", err)
+		return
+	}
+	fmt.Printf("omega: restored the console twin (%s)\n", consoleTwinName)
+}
+
+// installTwinFromRelease downloads, verifies and extracts the release and lands its
+// console twin beside the installed exe. The running binary is never touched.
+func installTwinFromRelease(rel githubRelease, installDir string) error {
+	url := findAsset(rel.Assets, runtime.GOOS, runtime.GOARCH)
+	if url == "" {
+		return fmt.Errorf("no %s/%s asset in %s", runtime.GOOS, runtime.GOARCH, rel.TagName)
+	}
+	archivePath, err := downloadReleaseAsset(context.Background(), url, func(int64, int64) {})
+	if err != nil {
+		return fmt.Errorf("download: %w", err)
+	}
+	defer os.RemoveAll(filepath.Dir(archivePath))
+	if checksumsURL := findChecksumURL(rel.Assets); checksumsURL != "" {
+		if err := verifyChecksum(archivePath, checksumsURL, assetNameForOS(runtime.GOOS, runtime.GOARCH)); err != nil {
+			return fmt.Errorf("checksum verification failed: %w", err)
+		}
+	}
+	extractDir, err := extractReleaseArchive(archivePath)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(extractDir)
+	src := findFileInArchive(extractDir, consoleTwinName)
+	if src == "" {
+		return fmt.Errorf("%s carries no %s", rel.TagName, consoleTwinName)
+	}
+	return replaceBinary(src, filepath.Join(installDir, consoleTwinName))
+}
+
+// extractReleaseArchive unpacks a downloaded release archive into a fresh temp directory;
+// the caller removes it.
+func extractReleaseArchive(archivePath string) (string, error) {
+	archiveFile, err := os.Open(archivePath)
+	if err != nil {
+		return "", fmt.Errorf("open archive: %w", err)
+	}
+	defer archiveFile.Close()
+	extractDir, err := os.MkdirTemp("", "omega-extract-")
+	if err != nil {
+		return "", fmt.Errorf("create extract dir: %w", err)
+	}
+	var extractErr error
+	if runtime.GOOS == "windows" {
+		extractErr = extractZip(archiveFile, extractDir)
+	} else {
+		extractErr = extractTarGz(archiveFile, extractDir)
+	}
+	if extractErr != nil {
+		os.RemoveAll(extractDir)
+		return "", fmt.Errorf("extract archive: %w", extractErr)
+	}
+	return extractDir, nil
 }
 
 // fetchStable resolves the LATEST STABLE release via the /releases/latest endpoint.
@@ -293,6 +367,10 @@ func confirmInstall(prompt string) bool {
 // installArchiveFn is the install seam.
 var installArchiveFn = installArchive
 
+// updateExePath resolves the running executable for the no-op twin repair; a test points
+// it at a scratch install.
+var updateExePath = os.Executable
+
 // cmdUpdate installs a release.
 func cmdUpdate(rest []string) error {
 	if base := os.Getenv("OMEGA_UPDATE_API_BASE"); base != "" {
@@ -333,6 +411,12 @@ func cmdUpdate(rest []string) error {
 	}
 	if gate == "skip" {
 		fmt.Printf("omega: already up to date (%s)\n", omegaVersion)
+		// The version gate says nothing about the twin's delivery: an install that crossed
+		// the twin boundary in one update was finished by a pre-twin updater. Heal it here,
+		// before the early return, so the repair needs no version bump.
+		if exePath, exeErr := updateExePath(); exeErr == nil {
+			repairConsoleTwin(rel, exePath)
+		}
 		return nil
 	}
 
@@ -420,27 +504,11 @@ func installArchive(rel githubRelease, nightly bool) error {
 		fmt.Fprintln(os.Stderr, "omega: warning — no checksums.txt in release, skipping verification")
 	}
 
-	archiveFile, err := os.Open(archivePath)
+	extractDir, err := extractReleaseArchive(archivePath)
 	if err != nil {
-		return fmt.Errorf("open archive: %w", err)
-	}
-	defer archiveFile.Close()
-
-	extractDir, err := os.MkdirTemp("", "omega-extract-")
-	if err != nil {
-		return fmt.Errorf("create extract dir: %w", err)
+		return err
 	}
 	defer os.RemoveAll(extractDir)
-
-	if runtime.GOOS == "windows" {
-		if err := extractZip(archiveFile, extractDir); err != nil {
-			return fmt.Errorf("extract zip: %w", err)
-		}
-	} else {
-		if err := extractTarGz(archiveFile, extractDir); err != nil {
-			return fmt.Errorf("extract tar.gz: %w", err)
-		}
-	}
 
 	omegaBin := findInArchive(extractDir, "omega")
 	if omegaBin == "" {
