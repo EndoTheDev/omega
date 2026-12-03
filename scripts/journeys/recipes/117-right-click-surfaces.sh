@@ -181,6 +181,12 @@ step "ok: the bar's own menu restores it"
 # --- 3. a secondary-sidebar tab hides and comes back ---------------------
 chip=$(chip_box "Files")
 [ -n "${chip//\"/}" ] || die "the Files chip never rendered"
+# The pane class follows its ACTIVE tab, never its identity: hiding Files hands
+# the body to the first visible chip. Capture the hosting pane by its stable
+# handle so the contract is the pane (never which chip takes the body).
+files_pane=$(jsq "(() => {${TAB_NAME_JS} const p=[...document.querySelectorAll('.dock-pane')].find((x)=>[...x.querySelectorAll('.dock-tab')].some((t)=>name(t)==='files')); return p?(p.getAttribute('data-pane-id')||''):'';})()")
+files_pane=${files_pane//\"/}
+[ -n "$files_pane" ] || die "no pane hosts the Files chip"
 right_click_js "$(chip_box "Files")"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
 assert_eq "$(menu_rows)" "Hide this tab" "a secondary-sidebar chip menus Hide this tab"
@@ -188,7 +194,7 @@ click_row "Hide this tab"
 if ! wait_js "(() => {${TAB_NAME_JS} return ![...document.querySelectorAll('.dock-tab')].some((x)=>name(x)==='files')})()" 10; then
   die "the hidden chip is still on the strip"
 fi
-if ! wait_js '(() => {const p=[...document.querySelectorAll(".dock-pane")].find(x=>x.className.includes("kind-skills")||x.className.includes("kind-tools")); return !!p && !!p.querySelector(".dock-content")})()' 10; then
+if ! wait_js "(() => {const p=[...document.querySelectorAll('.dock-pane')].find((x)=>x.getAttribute('data-pane-id')==='$files_pane'); return !!p && !!p.querySelector('.dock-content')})()" 10; then
   die "hiding a chip blanked its pane - the body did not follow the next visible tab"
 fi
 step "ok: Hide takes the chip and the pane keeps rendering"
