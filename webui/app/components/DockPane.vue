@@ -34,6 +34,8 @@
           @select="(index) => api.focus(node.id, index)"
           @tabmenu="onTabContextMenu"
           @close="onTabClose"
+          @auxclick="onStripAuxClick"
+          @mousedown="onStripMouseDown"
           @dragstart="onTabDragStart"
           @dragover="onTabbarDragOver"
           @drop="onTabbarDrop">
@@ -264,6 +266,29 @@
   function onTabClose(index: number) {
     if (lastTabLocked.value) return;
     api.closeTab(props.node.id, index);
+  }
+
+  // MIDDLE-CLICK CLOSES, the VS Code gesture. The strip root hears both halves: the
+  // chip under the pointer names the tab, and the close control keeps its own click.
+  // The autoscroll is armed by mousedown, so cancelling button 1 there is what keeps
+  // the strip from scrolling; the auxclick half is the close door.
+  function middleClickIndex(e: MouseEvent): number | null {
+    if (e.button !== 1) return null;
+    const target = e.target as HTMLElement | null;
+    if (!target?.closest || target.closest(".dock-tab-close")) return null;
+    const chip = target.closest(".dock-tab") as HTMLElement | null;
+    const index = Number.parseInt(chip?.dataset.index ?? "-1", 10);
+    return index >= 0 && index < props.node.tabs.length ? index : null;
+  }
+  function onStripMouseDown(e: MouseEvent) {
+    if (middleClickIndex(e) === null) return;
+    e.preventDefault();
+  }
+  function onStripAuxClick(e: MouseEvent) {
+    const index = middleClickIndex(e);
+    if (index === null) return;
+    e.preventDefault();
+    onTabClose(index);
   }
 
   // The right-click SELECTS the tab it menus, so the verbs land on the tab the user pointed
