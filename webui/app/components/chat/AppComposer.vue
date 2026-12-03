@@ -236,6 +236,7 @@
     RefToken,
   } from "../../composables/pills";
   import { DOCK_VIEWER_OPEN_KEY } from "../../composables/viewer";
+  import { CONTEXT_MENU_KEY } from "../../composables/contextMenu";
   const props = defineProps<{
     draft: string;
     model: string;
@@ -402,12 +403,12 @@
       void handleFiles(files);
       return;
     }
-    // A lone plain-text URL offers attach-as-image - the SERVER fetches the bytes
-    // (never cross-origin from the browser).
+    // A lone URL is draft TEXT: it lands at the caret and the token law chips it. The
+    // attach-as-image door moved onto the chip, so a paste stops deciding the intent.
     const text = (e.clipboardData?.getData("text/plain") ?? "").trim();
-    if (/^https?:\/\/\S+$/i.test(text)) {
-      emit("attach-url", text);
-    }
+    if (!/^https?:\/\/\S+$/i.test(text)) return;
+    e.preventDefault();
+    insertAtCaret(text);
   }
 
   // the / command palette and @ mention picker are DERIVED from draft + caret. The
@@ -568,13 +569,17 @@
   // draft-space index, so the cursor never visibly jumps.
 
   // chip eligibility: a file or dir token stands as-is; a skill token chips once its
-  // name is a loaded skill's (a shell verb like "/theme" is a command, never a pill).
-  // CHIP_SCAN lets a skill token chip at ANY word boundary here, while the transcript
-  // keeps the leading-invocation law - one token model, one surface switch.
-  const CHIP_SCAN = { inlineSkills: true } as const;
+  // name is a loaded skill's (a shell verb like "/theme" is a command, never a pill);
+  // a URL chips as the address itself. CHIP_SCAN lets a skill token chip at ANY word
+  // boundary and a URL chip at all - the transcript keeps the leading-invocation law
+  // and reads addresses as prose: one token model, one surface switch.
+  const CHIP_SCAN = { inlineSkills: true, urls: true } as const;
   const skillNames = computed(() => new Set(skillRows.value.map((s) => s.name)));
   const isPill = (t: RefToken): boolean =>
-    t.kind === "file" || t.kind === "dir" || skillNames.value.has(t.name);
+    t.kind === "file" ||
+    t.kind === "dir" ||
+    t.kind === "url" ||
+    skillNames.value.has(t.name);
 
   const forcedChip = ref<ReadonlySet<string>>(new Set());
   const dissolvedChip = ref<ReadonlySet<string>>(new Set());
@@ -745,9 +750,15 @@
     wrap.dataset.token = t.token;
     wrap.addEventListener("mousedown", (e) => e.preventDefault());
     wrap.addEventListener("dragstart", (e) => e.preventDefault());
-    // chip click: a file opens in the Files pane, a skill opens its SKILL.md
+    // the URL chip's row menu rides the shell's one context-menu service
+    wrap.addEventListener("contextmenu", (e) => {
+      if (!openChipActions(t, e)) return;
+      e.preventDefault();
+    });
+    // chip click: a file opens in the Files pane, a skill opens its SKILL.md, a URL
+    // opens its own verbs
     const vnode = h("span", { class: "ref-chip-body" }, [
-      h(ReferencePill, { pill: t, onOpen: () => openRef(t) }),
+      h(ReferencePill, { pill: t, onOpen: () => openRef(t, wrap) }),
       h(
         "button",
         {
@@ -765,7 +776,40 @@
   }
 
   const openViewerRef = inject(DOCK_VIEWER_OPEN_KEY, null);
-  function openRef(t: RefToken) {
+  const contextMenu = inject(CONTEXT_MENU_KEY, null);
+
+  // the URL chip's verbs: attach-as-image is the old paste behaviour, now an explicit
+  // choice, and remove drops the address. A host that injects no menu leaves the chip
+  // inert rather than growing a second menu.
+  function openChipActions(
+    t: RefToken,
+    at: { clientX: number; clientY: number },
+  ): boolean {
+    if (t.kind !== "url" || !contextMenu) return false;
+    return contextMenu.open(
+      [
+        {
+          id: "url:attach-image",
+          label: "attach as image",
+          run: () => emit("attach-url", t.token),
+        },
+        {
+          id: "url:remove",
+          label: "remove",
+          danger: true,
+          run: () => removeToken(t),
+        },
+      ],
+      at,
+    );
+  }
+
+  function openRef(t: RefToken, anchor?: HTMLElement | null) {
+    if (t.kind === "url") {
+      const box = anchor?.getBoundingClientRect();
+      if (box) openChipActions(t, { clientX: box.left, clientY: box.bottom });
+      return;
+    }
     openViewerRef?.({ kind: t.kind, name: t.name });
   }
 
@@ -873,13 +917,15 @@
     let range: Range | null = null;
     if (sel?.rangeCount) {
       const r = sel.getRangeAt(0);
-      if (r.collapsed && el.contains(r.startContainer)) range = r;
+      // a ranged selection is replaced, exactly as a paste overwrites one
+      if (el.contains(r.startContainer) && el.contains(r.endContainer)) range = r;
     }
     if (!range) {
       range = document.createRange();
       range.setStart(el, el.childNodes.length);
       range.collapse(true);
     }
+    if (!range.collapsed) range.deleteContents();
     const node = document.createTextNode(text);
     range.insertNode(node);
     range.setStartAfter(node);
