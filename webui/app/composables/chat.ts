@@ -36,6 +36,7 @@ import {
   type ToolItem,
   type TranscriptItem,
   type VerdictItem,
+  type FilesItem,
   type VariantBlock,
   SessionBusyError,
   StreamInterruptedError,
@@ -52,6 +53,7 @@ import {
 } from "./omega.ts";
 import { SHELL_COMMAND_NAMES, dispatchCommand } from "./commands.ts";
 import { isLive, isStreaming } from "./toolStatus.ts";
+import { filesNoticeItem, runPaths, samePaths } from "./runfiles.ts";
 
 const CHAT_MODULE = "http_channel";
 
@@ -747,8 +749,9 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
       paintDurable(st, durable.tokens);
       st.tokensPerSecond = durable.tps;
       st.lastChunksPerSecond = durable.cps;
-      // restore IS rendering where the canvas panel does not cover, through the cache, so rows keep their instance
-      st.restored = restoreFor(st).apply(detail.items, sessionId);
+      // restore IS rendering where the canvas panel does not cover, through the cache, so rows keep their instance.
+      // The run's write record rides the response: the notice row is the last transcript row.
+      st.restored = restoreFor(st).apply(detail.items, sessionId, detail.files);
       // the branch points ride the restore; absent key = plain session, [] keeps it total
       st.variants = detail.variants ?? [];
       st.loaded = true;
@@ -1162,6 +1165,9 @@ export function createCanvasTranscript(): CanvasTranscript {
   const cache = new Map<string, TranscriptItem>();
   // id-less rows: one entry per SLOT address (`live:<role>:<block type>:<n>`), swept.
   const slots = new Map<string, TranscriptItem>();
+  // the post-turn notice: ONE row at the tail, identity kept across paints so a delta
+  // repaint never remounts it (its own object, never a cached store row).
+  let notice: FilesItem | null = null;
 
   interface Paint {
     resultIds: ReadonlySet<string>;
@@ -1378,6 +1384,7 @@ export function createCanvasTranscript(): CanvasTranscript {
       session = payload.session ?? "";
       cache.clear();
       slots.clear();
+      notice = null;
     }
     // only the shape's LAST ID-BEARING row may adopt a live slot; an earlier row is a different row.
     const lastIdOfShape = new Map<string, number>();
@@ -1400,6 +1407,16 @@ export function createCanvasTranscript(): CanvasTranscript {
     }
     // sweepSlots: a slot lives only while its row is in the payload.
     sweepSlots(ctx);
+    // The run's own write record rides the payload (server truth, never tool text): one
+    // notice row at the tail, absent when the record is empty.
+    const files = runPaths(payload.files);
+    if (files.length) {
+      if (!notice) notice = reactive({ kind: "files", files: [...files] }) as FilesItem;
+      else if (!samePaths(notice.files, files)) notice.files = files;
+      out.push(notice);
+    } else {
+      notice = null;
+    }
     // the same turn-total pass the restore builder runs, over the same two row stamps.
     applyTurnTotals(out);
     return out;

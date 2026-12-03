@@ -102,22 +102,21 @@ func (s *Server) handleSessionTranscript(w http.ResponseWriter, r *http.Request)
 	if tail, builtAt, live := s.runs.tailSnapshot(id); live {
 		items = composeItems(items, freshenRunningCalls(tail, time.Since(builtAt)))
 	}
-	if len(view.Branches) > 0 {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"session": sess,
-			"items":   items,
-			"running": s.runs.active(id),
-			"variants": view.Branches,
-		})
-		return
-	}
-	// No variants: the key stays ABSENT, matching every pre-tree
-	// transcript response byte for byte (backward-compat wire).
-	writeJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"session": sess,
 		"items":   items,
 		"running": s.runs.active(id),
-	})
+	}
+	// No variants: the key stays ABSENT, matching every pre-tree
+	// transcript response byte for byte (backward-compat wire).
+	if len(view.Branches) > 0 {
+		response["variants"] = view.Branches
+	}
+	// The last finished run's write record; absent when the run wrote nothing.
+	if files := s.chat.FilesFor(id); len(files) > 0 {
+		response["files"] = files
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 // buildTranscriptItems maps persisted history into wire-order transcript items.

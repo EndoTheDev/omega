@@ -383,6 +383,19 @@ paint time (a reader whose clock sits behind the server's clamps at 0
 rather than rendering a negative meter). Answered calls carry their
 final durations and no stamp.
 
+The response may also carry `files`: the last finished run's write
+record - the workspace-relative paths that run's file tools wrote,
+deduped and sorted. It is absent while a run is live and when the run
+wrote nothing (an empty set is no key, so the webui renders no notice
+row). The record is the server's own account, never a diff read back:
+`files.write` / `files.edit` / `files.batch` report each successful
+write as it lands (a rolled-back batch reports nothing), and the run's
+end installs the set on the chat payload and here. The webui renders it
+as one post-turn row ("N files changed" + `view diff`, which opens the
+git pane scoped to exactly those paths). The record describes a working
+tree, not history: the next run's start clears it, and it does not
+survive a server restart.
+
 ### GET /sessions/{id}/variants (+ POST/PATCH)
 
 Branch-point metadata for the variant switcher; the select action sets
@@ -517,6 +530,12 @@ registration is Start-gated: the panel exists only once a channel
 actually starts - a process that never serves carries no dead http
 chat panel. The `/chat` REST + SSE API
 surface stays untouched - the panel is additive for canvas renderers.
+
+Alongside the rows the payload carries `files`: the last finished run's
+write record (the same field the transcript serves, one source). A live
+run's payload never carries one - the exit flush installs the finished
+run's set and the next run's start clears it - so the notice row is
+always the last run's, and a run that wrote nothing carries no row.
 
 ## The push channel (`GET /ws`)
 

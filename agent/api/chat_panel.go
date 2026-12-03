@@ -46,6 +46,9 @@ type ChatCapsule struct {
 	focusID string                   // the session the panel currently covers
 	dirty   map[string]bool          // pending token batches, by session
 	watch   map[string]chan struct{} // live batchers, by session
+	// files is the last finished run's write record, by session: workspace-relative
+	// paths its tools wrote. beginRun clears the entry, endRun installs the run's set.
+	files map[string][]string
 }
 
 var _ core.PanelProvider = (*ChatCapsule)(nil)
@@ -56,6 +59,7 @@ func NewChatCapsule() *ChatCapsule {
 		batch: chatDefaultBatch,
 		dirty: map[string]bool{},
 		watch: map[string]chan struct{}{},
+		files: map[string][]string{},
 	}
 }
 
@@ -168,7 +172,26 @@ func (c *ChatCapsule) payloadFor(session string, running bool) core.ChatPayload 
 		rows = rows[len(rows)-chatPanelRows:]
 	}
 	p.Rows = rows
+	// The record is the last FINISHED run's: a live run cleared it at beginRun.
+	if !running {
+		p.Files = c.FilesFor(session)
+	}
 	return p
+}
+
+// FilesFor returns the session's last finished run's write record as a copy; nil when
+// the run wrote nothing (or the host never ran one).
+func (c *ChatCapsule) FilesFor(session string) []string {
+	if session == "" {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	files := c.files[session]
+	if len(files) == 0 {
+		return nil
+	}
+	return append([]string(nil), files...)
 }
 
 // branchPath cuts the active path for a branch-pinned live run.
@@ -306,6 +329,7 @@ func (c *ChatCapsule) beginRun(session string) {
 	c.mu.Lock()
 	c.focusID = session
 	c.dirty[session] = false
+	delete(c.files, session) // the notice describes the last FINISHED run
 	watch, live := c.watch[session]
 	if watch == nil {
 		watch = make(chan struct{})
@@ -432,8 +456,9 @@ func (c *ChatCapsule) flushNowUnlocked(session string) {
 	c.push(c.buildPanel(session, true))
 }
 
-// endRun is the run-exit hook.
-func (c *ChatCapsule) endRun(session string) {
+// endRun is the run-exit hook. files is the run's write record (nil = it wrote nothing);
+// the exit flush that follows carries it on the payload.
+func (c *ChatCapsule) endRun(session string, files []string) {
 	if c.srv.Load() == nil || session == "" {
 		return
 	}
@@ -443,6 +468,11 @@ func (c *ChatCapsule) endRun(session string) {
 		delete(c.watch, session)
 	}
 	delete(c.dirty, session) // the entry leaves with the run - a stale batcher's takeDirty answers false
+	if len(files) > 0 {
+		c.files[session] = append([]string(nil), files...)
+	} else {
+		delete(c.files, session)
+	}
 	focused := c.focusID == session
 	c.mu.Unlock()
 	if known {

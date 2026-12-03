@@ -49,11 +49,16 @@
     v-else-if="item.kind === 'verdict'"
     :item="item"
     :session-id="sessionId" />
+  <RunNotice
+    v-else-if="item.kind === 'files'"
+    :files="item.files"
+    :session="sessionId" />
 </template>
 
 <script setup lang="ts">
   import type { PendingVerdictCard, TranscriptItem, VariantBlock } from "../composables/omega";
   import GateCard from "./chat/GateCard.vue";
+  import RunNotice from "./chat/RunNotice.vue";
 
   defineProps<{
     item: TranscriptItem;

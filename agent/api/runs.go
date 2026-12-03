@@ -323,6 +323,9 @@ func (s *Server) launchRun(runCtx context.Context, run *activeRun, prov agent.Pr
 	// Chat panel (chat-last 1/3): NewServer always wires the capsule; no nil guard.
 	s.chat.beginRun(req.SessionID)
 	ctx, cancel := context.WithTimeout(runCtx, s.runTimeout)
+	// The run's write record: the tool layer reports each successful write into it, so
+	// the post-turn notice is the server's account, never a diff read back.
+	runFiles := agent.NewRunFiles()
 	// Register the internal cancel BEFORE the goroutine starts: a stop
 	// request arriving during launch must find the run cancellable, not
 	// stuck in the 409 "not started" window.
@@ -341,8 +344,9 @@ func (s *Server) launchRun(runCtx context.Context, run *activeRun, prov agent.Pr
 		// does not race a still-occupied slot.
 		defer s.publishRunState(req.SessionID, false)
 		defer s.runs.finish(run)
-		// Chat panel's exit hook runs BEFORE the hub releases the slot.
-		defer s.chat.endRun(req.SessionID)
+		// Chat panel's exit hook runs BEFORE the hub releases the slot; its exit flush
+		// carries the run's write record, so the notice lands with the finished run.
+		defer func() { s.chat.endRun(req.SessionID, runFiles.Paths()) }()
 		defer cancel()
 		if !req.wake {
 			s.wakes.reset(req.SessionID)
@@ -354,6 +358,7 @@ func (s *Server) launchRun(runCtx context.Context, run *activeRun, prov agent.Pr
 		// (the service lane: C:\Windows\System32) and the prompt context the trust resolver
 		// built was silently dropped.
 		ctx = core.WithRunWorkspace(ctx, req.workspace, req.workspacePromptContext)
+		ctx = agent.WithRunFiles(ctx, runFiles)
 		ctx = core.WithRunOrigin(ctx, "gateway")
 		ctx = core.WithRunOutputTap(ctx, s.chipTap(req.SessionID))
 		sink := s.turnSinkFor(req)

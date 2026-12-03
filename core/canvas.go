@@ -107,6 +107,10 @@ type ChatPayload struct {
 	Session string    `json:"session,omitempty"`
 	Running bool      `json:"running,omitempty"`
 	Rows    []ChatRow `json:"rows,omitempty"`
+	// Files is the last finished run's write record: workspace-relative paths the run's
+	// tools wrote, sorted. Absent while a run is live and when it wrote nothing; the
+	// notice row reads it, it is never derived from tool text.
+	Files []string `json:"files,omitempty"`
 }
 
 // PanelProvider is the additive canvas registration seam. buildPlugins never mounts, so its
