@@ -1,0 +1,110 @@
+package api
+
+// The batched-wake pin: results that settle before the drain runs re-enter in ONE
+// wake turn, each row attributed by its own call id - never one run per result.
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/loop"
+	"github.com/EndoTheDev/omega/core"
+	"github.com/EndoTheDev/omega/harness/store"
+)
+
+func TestWakeBatchesSettledResults(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.CreateSession(context.Background(), "s1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	muteTitles(t, st, "s1")
+
+	prov := newWakeScripted("step", [][]core.ProviderStreamEvent{finalStep("batched")})
+	a := agent.NewAgent(prov, nil, 0)
+	a.SetLoopProvider(loop.Loop{})
+	s := NewServer(a, nil, st, nil, nil, nil)
+
+	// Hold the drain so both settlements are queued before either can launch: the two
+	// wakeHome calls enqueue and then block inside drainWakes on drainMu.
+	s.wakes.drainMu.Lock()
+	queued := func() int {
+		s.wakes.mu.Lock()
+		defer s.wakes.mu.Unlock()
+		return len(s.wakes.byID["s1"])
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		s.wakeHome("s1", core.YieldResult{ToolCallID: "c1", ToolName: "shell.run", Content: "one"})
+	}()
+	go func() {
+		defer wg.Done()
+		s.wakeHome("s1", core.YieldResult{ToolCallID: "c2", ToolName: "files.grep", Content: "two"})
+	}()
+	waitFor(t, "both results queued behind the held drain", func() bool { return queued() == 2 })
+	s.wakes.drainMu.Unlock()
+	wg.Wait()
+
+	if n := s.wakeLaunchCount("s1"); n != 1 {
+		t.Fatalf("wake launches = %d, want 1 - the batch must re-enter in one turn", n)
+	}
+	waitFor(t, "both rows in one wake turn", func() bool {
+		msgs, err := st.GetMessages(context.Background(), "s1")
+		if err != nil {
+			return false
+		}
+		return hasYieldResult(msgs, "c1", core.YieldResult{Content: "one"}) &&
+			hasYieldResult(msgs, "c2", core.YieldResult{Content: "two"})
+	})
+	waitFor(t, "wake run finished", func() bool { return !s.runs.active("s1") })
+	if n := s.wakeLaunchCount("s1"); n != 1 {
+		t.Fatalf("wake launches after the run = %d, want still 1", n)
+	}
+}
+
+// TestBootRecoveryBatchesOneWake: a restart that carried two lost calls of one home
+// re-enters them in ONE wake run - the boot sweep is the same batched lane.
+func TestBootRecoveryBatchesOneWake(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.CreateSession(context.Background(), "s1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	muteTitles(t, st, "s1")
+	for _, pc := range []agent.PendingCall{
+		{SessionID: "s1", CallID: "cLost1", ToolName: "shell.run", Arguments: `{}`, DispatchedAt: core.NowISO()},
+		{SessionID: "s1", CallID: "cLost2", ToolName: "files.grep", Arguments: `{}`, DispatchedAt: core.NowISO()},
+	} {
+		if err := st.Register(pc); err != nil {
+			t.Fatalf("seed pending call %s: %v", pc.CallID, err)
+		}
+	}
+
+	prov := newWakeScripted("step", [][]core.ProviderStreamEvent{finalStep("recovering")})
+	a := agent.NewAgent(prov, nil, 0)
+	a.SetLoopProvider(loop.Loop{})
+	s := NewServer(a, nil, st, nil, nil, nil)
+
+	if n := s.wakeLaunchCount("s1"); n != 1 {
+		t.Fatalf("boot recovery launched %d wakes, want 1 - the lost calls batch into one turn", n)
+	}
+	waitFor(t, "both interrupted rows in the one wake turn", func() bool {
+		msgs, err := st.GetMessages(context.Background(), "s1")
+		if err != nil {
+			return false
+		}
+		return hasYieldResult(msgs, "cLost1", core.YieldResult{Timeout: true}) &&
+			hasYieldResult(msgs, "cLost2", core.YieldResult{Timeout: true})
+	})
+	waitFor(t, "wake run finished", func() bool { return !s.runs.active("s1") })
+}

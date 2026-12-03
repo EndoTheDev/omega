@@ -41,6 +41,7 @@ type Agent struct {
 	// All nil-safe - a host without the harness runs every tool loop-back (see
 	// LoopOptions.YieldLedger).
 	yieldLedger  YieldLedger
+	yieldBoard   *YieldBoard
 	yieldWake    func(sessionID string, res core.YieldResult)
 	yieldTimeout time.Duration
 	// eventObserverSource reads the Context's spine subscriptions at each Run. Nil-safe:
@@ -401,10 +402,20 @@ func (a *Agent) SetUserInput(ch chan string) {
 
 // SetYieldLedger installs the pending-calls table. Nil = the harness is off:
 // yield-class tools run loop-back (the degradation documented on
-// LoopOptions.YieldLedger).
+// LoopOptions.YieldLedger). A non-nil table also arms the navigation board
+// (toolcalls.list/get/wait/cancel) over it - one board per ledger, shared by every run
+// the host starts.
 func (a *Agent) SetYieldLedger(l YieldLedger) {
 	a.yieldLedger = l
+	if l == nil {
+		a.yieldBoard = nil
+		return
+	}
+	a.yieldBoard = NewYieldBoard(l)
 }
+
+// YieldBoard returns the navigation board installed with the ledger, or nil.
+func (a *Agent) YieldBoard() *YieldBoard { return a.yieldBoard }
 
 // SetYieldWake installs the wake injector the dispatched executor hands a settled
 // result to. Nil = the harness is off.
@@ -579,11 +590,34 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 		maxTurns := a.maxTurns
 		promptCustom := a.promptCustom
 		yieldLedger := a.yieldLedger
+		yieldBoard := a.yieldBoard
 		yieldWake := a.yieldWake
 		// The inventory snapshot rides the same read: a live re-read (a reload, a toggle)
 		// swaps it whole under the write side of this lock.
 		extensionInfos := a.extensionInfos
 		a.tpMu.RUnlock()
+		// The navigation surface: the loop's own built-ins over the ledger it runs. Their
+		// schemas ride the tools[] block like any capsule's, so the model can call them
+		// without a prompt of their own; the Tools section gains one row naming the domain.
+		if yieldBoard != nil {
+			merged := make(map[string]core.Tool, len(runTools)+4)
+			for name, tool := range runTools {
+				merged[name] = tool
+			}
+			for name, tool := range yieldBoard.Tools() {
+				merged[name] = tool
+			}
+			runTools = merged
+			infos := make([]core.ExtensionInfo, 0, len(extensionInfos)+1)
+			infos = append(infos, extensionInfos...)
+			infos = append(infos, core.ExtensionInfo{
+				Name:        "toolcalls",
+				Description: "background tool calls: list, get, wait, cancel",
+				Tools:       4,
+				ToolList:    yieldBoard.ToolInfos(),
+			})
+			extensionInfos = infos
+		}
 		a.loop.Run(ctx, LoopOptions{
 			Provider:           provider,
 			Messages:           messages,
@@ -595,20 +629,21 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 			// The registry entry's disable flag rides the prompt build: the Tools section lists
 			// what the model can actually call, never a tool the fold switched off.
 			ExtensionInfos: core.StampDisabledTools(extensionInfos, disabledToolList(disabledTools)),
-			MaxTurns:           maxTurns,
-			MaxToolOutput:      a.maxToolOutput,
-			CWD:                runCWD,
-			PromptCustom:       promptCustom,
-			PromptAppend:       a.promptAppend,
-			PromptContext:      runPromptContext,
-			Events:             inner,
-			UserInput:          a.userInput,
-			Approvals:          approvals,
-			Logger:             a.logger,
-			YieldLedger:        yieldLedger,
-			YieldWake:          yieldWake,
-			YieldTimeout:       a.yieldTimeout,
-			Stop:               core.RunStopFrom(ctx),
+			MaxTurns:       maxTurns,
+			MaxToolOutput:  a.maxToolOutput,
+			CWD:            runCWD,
+			PromptCustom:   promptCustom,
+			PromptAppend:   a.promptAppend,
+			PromptContext:  runPromptContext,
+			Events:         inner,
+			UserInput:      a.userInput,
+			Approvals:      approvals,
+			Logger:         a.logger,
+			YieldLedger:    yieldLedger,
+			YieldBoard:     yieldBoard,
+			YieldWake:      yieldWake,
+			YieldTimeout:   a.yieldTimeout,
+			Stop:           core.RunStopFrom(ctx),
 			// The host's live-turn input queue (the http channel's steer rows). Absent = the
 			// run takes no mid-turn message, exactly like a one-shot host.
 			Steer: SteerFeedFromContext(ctx),

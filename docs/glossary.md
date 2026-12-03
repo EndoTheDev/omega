@@ -42,7 +42,7 @@ is no age-GC: a block is never retired by its timestamp.
 begins. Sessions written before context blocks keep such a row and read exactly as they
 always did until a compact lands, which replaces it with a carrier.
 
-**tool call** - one invocation of a tool by the agent. A tool call is either synchronous (blocks its turn) or background: it outlives its turn, and while it runs the turn preamble counts it ("2 tool calls running, 1 settled since last turn").
+**tool call** - one invocation of a tool by the agent. A tool call is either synchronous (blocks its turn) or background: it outlives its turn, and while it runs the turn preamble counts it ("2 tool calls running, 1 settled since last turn"). A background call is addressed by its own id through one domain - `toolcalls.list` (what runs), `toolcalls.get` (one call's state or result), `toolcalls.wait` (the settled subset, up to a timeout), `toolcalls.cancel` (stop it; a settled id is refused, never dropped).
 
 **verdict** - a human judgment record on a run (approve/reject plus note). Not a gate result: gates are deterministic; verdicts are taste.
 

@@ -231,7 +231,15 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			return nil
 		}
 
-		for event := range opts.Provider.Stream(ctx, AttachmentContext(messages), schemas) {
+		wire := AttachmentContext(messages)
+		if line := turnPreamble(opts, sessionID); line != "" {
+			// Fresh slice: AttachmentContext may hand back the run's own history, and the
+			// preamble is wire-only (never persisted, never compacted into history).
+			fresh := make([]core.Message, len(wire), len(wire)+1)
+			copy(fresh, wire)
+			wire = append(fresh, core.NewSystem(line))
+		}
+		for event := range opts.Provider.Stream(ctx, wire, schemas) {
 			switch e := event.(type) {
 			case core.ResponseChunk:
 				meter.response(time.Now())
@@ -328,9 +336,13 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 				continue
 			}
 			if tool.Yield {
-				if !yieldReady {
+				if !yieldReady || call.ID == "" {
 					if opts.Logger != nil {
-						opts.Logger.Printf("tool %s is yield-class but the run has no wake harness - executing loop-back", call.Name)
+						if call.ID == "" {
+							opts.Logger.Printf("tool %s is yield-class but the provider minted no call id - executing loop-back (a background call needs an id to be addressable)", call.Name)
+						} else {
+							opts.Logger.Printf("tool %s is yield-class but the run has no wake harness - executing loop-back", call.Name)
+						}
 					}
 				} else {
 					pending = append(pending, yieldItem{call, tool})
@@ -405,6 +417,11 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 				}
 				ex.ctx, ex.cancel = context.WithTimeout(context.WithoutCancel(ctx), yieldTimeout)
 				ex.yieldTimeout = yieldTimeout
+				if opts.YieldBoard != nil {
+					// The navigation handle: toolcalls.cancel stops this call wherever it is,
+					// inline or converted. Released when the executor finishes.
+					ex.releaseCancel = opts.YieldBoard.RegisterCancel(sessionID, ex.call.ID, ex.cancel)
+				}
 			} else {
 				ex.ctx = ctx
 			}
@@ -454,18 +471,28 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		}
 
 		executed := 0
-		for _, i := range loopback {
-			msg := results[i]
-			// Wall-clock the tool ran: dispatch (the call event) to completion; unknown tools
-			// never ran and report none.
-			if start, ok := meter.callStart(toolCalls[i].ID); ok && !completed[i].IsZero() {
-				msg.Timing = &core.Timing{ElapsedMs: completed[i].Sub(start).Milliseconds()}
+		// One row per call, in call order: the inline half answers with its result, the
+		// flipped half with the ack - every call gets exactly one real response.
+		// The ack is EPHEMERAL like the pending placeholder it replaces: the settled result
+		// takes its slot on re-entry and only the result persists, so a call never carries
+		// two answers in the stored transcript.
+		for i := range toolCalls {
+			switch lane[i] {
+			case 1:
+				msg := results[i]
+				// Wall-clock the tool ran: dispatch (the call event) to completion; unknown
+				// tools never ran and report none.
+				if start, ok := meter.callStart(toolCalls[i].ID); ok && !completed[i].IsZero() {
+					msg.Timing = &core.Timing{ElapsedMs: completed[i].Sub(start).Milliseconds()}
+				}
+				persistTurnMessage(ctx, sink, opts.Logger, msg, "tool result")
+				messages = append(messages, msg)
+				toolResultEvent := core.ToolResultEvent{Type: "tool_result", Message: msg}
+				opts.Events <- toolResultEvent
+				executed++
+			case 2:
+				messages = append(messages, core.NewToolResult(agent.BackgroundAckRow(toolCalls[i].ID, toolCalls[i].Name), toolCalls[i].ID, false))
 			}
-			persistTurnMessage(ctx, sink, opts.Logger, msg, "tool result")
-			messages = append(messages, msg)
-			toolResultEvent := core.ToolResultEvent{Type: "tool_result", Message: msg}
-			opts.Events <- toolResultEvent
-			executed++
 		}
 
 		// Dispatch the pending calls OUTSIDE the turn, each on its own goroutine outliving this
@@ -649,10 +676,15 @@ type inlineExec struct {
 	// registered for the call's whole life - a converted call outlives the run, and the human's
 	// stop must still cut it.
 	offStop func()
+	// releaseCancel retires this call's toolcalls.cancel handle when the executor finishes.
+	releaseCancel func()
 }
 
 // run executes the call: the smart-approval gate, then the tool under the per-call ctx.
 func (ex *inlineExec) run() {
+	if ex.releaseCancel != nil {
+		defer ex.releaseCancel()
+	}
 	if ex.offStop != nil {
 		defer ex.offStop()
 	}
@@ -709,6 +741,15 @@ func (ex *inlineExec) convert() {
 	ex.mu.Lock()
 	if ex.finished {
 		ex.mu.Unlock()
+		return
+	}
+	if ex.call.ID == "" {
+		// No id, no address: a converted call the model cannot name (toolcalls.get/wait/
+		// cancel all address ids) must finish inline - blocking beats an unreachable job.
+		ex.mu.Unlock()
+		if ex.opts.Logger != nil {
+			ex.opts.Logger.Printf("tool %s ran past the inline budget but the provider minted no call id - staying inline", ex.call.Name)
+		}
 		return
 	}
 	args, _ := json.Marshal(ex.call.Arguments)
@@ -785,15 +826,31 @@ func (ex *inlineExec) stopInline() {
 	}
 }
 
-// pendingPlaceholderContent fills the still-pending sibling slot on the provider wire. The
-// wording is unmistakable by rule: an earlier "dispatched, result re-enters" line got a live
-// agent to consult a skill and MANUALLY SPAWN A DUPLICATE of a call already running, so the
-// marker now names the tool and forbids that workaround in plain words.
-func pendingPlaceholderContent(tool string) string {
-	if tool == "" {
-		tool = "the tool"
+// pendingPlaceholderContent fills the still-pending sibling slot on the provider wire. It
+// is the ack's own row (agent.BackgroundAckRow) so the shape never drifts between the
+// dispatching turn and later turn preps: id, owning tool, running state, the do-not-work-
+// around law and the one toolcalls guidance line. The earlier "dispatched, result
+// re-enters" wording got a live agent to consult a skill and MANUALLY SPAWN A DUPLICATE of
+// a call already running, so the marker names the tool and forbids that workaround in
+// plain words.
+func pendingPlaceholderContent(callID, tool string) string {
+	return agent.BackgroundAckRow(callID, tool)
+}
+
+// turnPreamble is the model-facing async-lane line for this turn: how many calls run now
+// and how many settled since the last turn. It consumes the settled counter whether or
+// not the line renders, so a count can never leak forward as a false "since last turn".
+// Empty while nothing runs (the cost discipline).
+func turnPreamble(opts agent.LoopOptions, sessionID string) string {
+	if opts.YieldLedger == nil || sessionID == "" {
+		return ""
 	}
-	return "[pending: " + tool + " is already running. Do NOT re-run, re-dispatch, or work around it. The result arrives as a new message. End your turn or do other work.]"
+	running := len(opts.YieldLedger.Pending(sessionID))
+	settled := 0
+	if opts.YieldBoard != nil {
+		settled = opts.YieldBoard.TakeSettledSince(sessionID)
+	}
+	return agent.TurnPreamble(running, settled)
 }
 
 // conversationSnapshot copies the run's message history for the approval gate: the gate judges
@@ -832,6 +889,12 @@ func dispatchYieldCall(runCtx context.Context, call core.ToolCall, tool core.Too
 	ctx, cancel := context.WithTimeout(callCtx, timeout)
 	defer cancel()
 	ctx = core.WithToolCall(ctx, call.ID, call.Name)
+	if opts.YieldBoard != nil {
+		// toolcalls.cancel's handle for a dispatched call: a distinct cause, so the call
+		// ends without the user-stop latch's semantics.
+		release := opts.YieldBoard.RegisterCancel(sessionID, call.ID, func() { cancelCall(core.ErrCallCancelled) })
+		defer release()
+	}
 	start := time.Now()
 
 	content, isErr, timedOut, gateLine := "", false, false, ""
@@ -879,8 +942,24 @@ func dispatchYieldCall(runCtx context.Context, call core.ToolCall, tool core.Too
 // re-entry, never a duplicate injection on the next boot. THE one delivery path for dispatched
 // (immediate-yield) and converted calls alike - never a second executor.
 func deliverYieldResult(opts agent.LoopOptions, sessionID string, res core.YieldResult) {
-	if err := opts.YieldLedger.Settle(sessionID, res.ToolCallID); err != nil && opts.Logger != nil {
+	var err error
+	wake := true
+	if opts.YieldBoard != nil {
+		wake, err = opts.YieldBoard.Settle(sessionID, res)
+	} else if opts.YieldLedger != nil {
+		err = opts.YieldLedger.Settle(sessionID, res.ToolCallID)
+	}
+	if err != nil && opts.Logger != nil {
 		opts.Logger.Errorf("pending-call settle %s (%s): %v", res.ToolName, res.ToolCallID, err)
+	}
+	if !wake {
+		// The turn that asked toolcalls.cancel already has its answer: the call settles
+		// into the board's cache (toolcalls.get/wait still serve it) and never wakes a turn
+		// the model did not ask for.
+		if opts.Logger != nil {
+			opts.Logger.Printf("yield result for %s (%s) cancelled by toolcalls.cancel - no wake", res.ToolName, res.ToolCallID)
+		}
+		return
 	}
 	if opts.Stop.Stopped() {
 		// The user ended this turn, so the settled call is an ORPHAN: its result never re-enters,
@@ -916,7 +995,7 @@ func appendPendingPlaceholders(messages []core.Message, pending []agent.PendingC
 		if pc.CallID == "" || answered[pc.CallID] {
 			continue
 		}
-		messages = append(messages, core.NewToolResult(pendingPlaceholderContent(pc.ToolName), pc.CallID, false))
+		messages = append(messages, core.NewToolResult(pendingPlaceholderContent(pc.CallID, pc.ToolName), pc.CallID, false))
 	}
 	return messages
 }
@@ -1022,7 +1101,7 @@ func toolSchemas(tools map[string]core.Tool) []llm.ToolSchema {
 		result = append(result, llm.ToolSchema{
 			Name:        name,
 			Description: tool.Description,
-			Parameters: tool.SchemaParameters(),
+			Parameters:  tool.SchemaParameters(),
 		})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
