@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	httptest2 "net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -330,7 +331,7 @@ func TestChatPanelCadenceFlushesTokenBatches(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	s.chat.endRun("sess-panel")
+	s.chat.endRun("sess-panel", nil)
 }
 
 // TestChatPanelRunningCallRepushesFreshElapsed: a tool run emits NO event between the
@@ -400,7 +401,7 @@ func TestChatPanelRunningCallRepushesFreshElapsed(t *testing.T) {
 	if got, err := time.Parse(time.RFC3339Nano, stamp); err != nil || got.After(time.Now()) || got.Before(builtAt.Add(-time.Second)) {
 		t.Fatalf("running call started_at = %q (parse err %v), want the call's open clock ~%v", stamp, err, builtAt)
 	}
-	s.chat.endRun("sess-tool")
+	s.chat.endRun("sess-tool", nil)
 	if open, _, live := s.runs.openSnapshot("sess-tool"); live && len(open) > 0 && open[0].ElapsedMs != 0 {
 		t.Fatalf("the stored snapshot was mutated in place: %d, want the call-open 0", open[0].ElapsedMs)
 	}
@@ -535,7 +536,7 @@ func TestChatPanelStaleRunNeverPaints(t *testing.T) {
 	before := pushes
 	mu.Unlock()
 	s.chat.runEvent("sess-first", core.StreamEvent{Event: core.ResponseChunk{Type: "response_chunk", Content: "stale"}})
-	s.chat.endRun("sess-first")
+	s.chat.endRun("sess-first", nil)
 	time.Sleep(10 * time.Millisecond)
 	mu.Lock()
 	after := pushes
@@ -549,7 +550,7 @@ func TestChatPanelStaleRunNeverPaints(t *testing.T) {
 		t.Fatal("focus session stopped painting")
 	}
 	mu.Unlock()
-	s.chat.endRun("sess-second")
+	s.chat.endRun("sess-second", nil)
 }
 
 // TestChatPanelStaleBatcherNeverRepaints: the running-call dirty arm reads the RunHub,
@@ -599,8 +600,8 @@ func TestChatPanelStaleBatcherNeverRepaints(t *testing.T) {
 	if len(stale) != 0 {
 		t.Fatalf("a stale session repainted the panel %d time(s): first = %+v", len(stale), stale[0].Payload)
 	}
-	s.chat.endRun("sess-stale")
-	s.chat.endRun("sess-focus")
+	s.chat.endRun("sess-stale", nil)
+	s.chat.endRun("sess-focus", nil)
 }
 
 // TestChatPanelTickAfterTheExitFlushStaysQuiet: endRun runs before the run's finish. A
@@ -629,7 +630,7 @@ func TestChatPanelTickAfterTheExitFlushStaysQuiet(t *testing.T) {
 	s.runs.setOpenTail(run, []transcriptItem{
 		{Kind: "tool_call", ToolCall: &core.ToolCall{ID: "tcl-cancel", Name: "shell.run"}, Running: true, ElapsedMs: 5},
 	}, time.Now())
-	s.chat.endRun("sess-cancel")
+	s.chat.endRun("sess-cancel", nil)
 	if !s.runs.active("sess-cancel") {
 		t.Fatalf("the harness must leave the hub slot held - that IS the window")
 	}
@@ -1171,7 +1172,7 @@ func TestBatcherPushCannotOutliveTheRun(t *testing.T) {
 	}
 	done := make(chan struct{})
 	go func() {
-		s.chat.endRun(sessionID)
+		s.chat.endRun(sessionID, nil)
 		close(done)
 	}()
 	time.Sleep(30 * time.Millisecond)
@@ -1325,4 +1326,40 @@ func TestUIActionRetryOnLiveRunIsA409(t *testing.T) {
 	}
 	close(prov.release)
 	waitRunQuiescent(t, s, sessionID)
+}
+
+// TestChatPanelCarriesTheRunWriteRecord pins the notice's server record: endRun installs
+// the finished run's paths on the payload, a new run's beginRun clears the entry (the
+// record is the last FINISHED run's), and FilesFor never hands out the live slice.
+func TestChatPanelCarriesTheRunWriteRecord(t *testing.T) {
+	s := newTestServer()
+	const session = "sess-files"
+
+	if got := s.chat.FilesFor(session); got != nil {
+		t.Fatalf("a session with no run already carries %v", got)
+	}
+
+	s.chat.beginRun(session)
+	if got := s.chat.payloadFor(session, true).Files; got != nil {
+		t.Fatalf("a LIVE run's payload carries %v, want no record", got)
+	}
+	s.chat.endRun(session, []string{"src/a.ts", "src/b.ts"})
+
+	if got, want := s.chat.payloadFor(session, false).Files, []string{"src/a.ts", "src/b.ts"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("finished payload files = %v, want %v", got, want)
+	}
+	first := s.chat.FilesFor(session)
+	first[0] = "mutated"
+	if again := s.chat.FilesFor(session); again[0] != "src/a.ts" {
+		t.Fatalf("FilesFor handed out the live slice: %v", again)
+	}
+
+	s.chat.beginRun(session)
+	if got := s.chat.FilesFor(session); got != nil {
+		t.Fatalf("a new run kept the previous record: %v", got)
+	}
+	s.chat.endRun(session, nil)
+	if got := s.chat.FilesFor(session); got != nil {
+		t.Fatalf("a run that wrote nothing kept a record: %v", got)
+	}
 }

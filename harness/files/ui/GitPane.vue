@@ -14,6 +14,18 @@
         @click="refresh" />
     </TabBand>
     <div class="git-body">
+      <div
+        v-if="scopedPaths"
+        class="git-scope">
+        <span class="git-scope-label">run scope: {{ label }}</span>
+        <button
+          type="button"
+          class="git-scope-clear"
+          title="show every changed path again"
+          @click="clearScope">
+          show all
+        </button>
+      </div>
       <p
         v-if="statusError"
         class="git-note git-error"
@@ -21,20 +33,21 @@
         {{ statusError }}
       </p>
       <ul
-        v-else-if="files.length"
+        v-else-if="visibleFiles.length"
         class="git-files"
         aria-label="changed files">
         <li
-          v-for="f in files"
+          v-for="f in visibleFiles"
           :key="f.code + ':' + f.path">
           <button
             type="button"
             class="git-row"
-            :class="['kind-' + statusOf(f.code).kind, { active: selected === f.path }]"
+            :class="['kind-' + markOf(f).kind, { active: selected === f.path, unmarked: f.selectable === false }]"
             :aria-current="selected === f.path ? 'true' : undefined"
-            :title="f.code"
+            :title="f.selectable === false ? 'not changed in this working tree' : f.code"
+            :disabled="f.selectable === false"
             @click="select(f.path)">
-            <span class="git-letter">{{ statusOf(f.code).letter }}</span>
+            <span class="git-letter">{{ markOf(f).letter }}</span>
             <span class="git-path">{{ f.path }}</span>
             <span
               v-if="f.orig"
@@ -45,7 +58,7 @@
       <p
         v-else-if="!loadingStatus"
         class="git-note">
-        no changes in this working tree
+        {{ scopedPaths ? "the run's files are no longer changed in this tree" : "no changes in this working tree" }}
       </p>
       <p
         v-else
@@ -115,6 +128,7 @@
   import { computed, inject, onMounted, ref, watch } from "vue";
   import { useNarrow } from "~/composables/narrow";
   import { FOCUSED_SESSION_KEY } from "~/composables/viewer";
+  import { clearGitScope, useGitScope } from "~/composables/gitScope";
   import TabBand from "~/components/ui/TabBand.vue";
   import BandButton from "~/components/ui/BandButton.vue";
   import { hunksOf, parseUnifiedDiff, statusOf } from "./gitdiff";
@@ -124,6 +138,15 @@
     path: string;
     code: string;
     orig?: string;
+  }
+
+  type RowMark = { letter: string; kind: string };
+
+  // a scoped row is the record's path, never necessarily a status row: git collapses a
+  // wholly untracked directory, so the file itself may have none.
+  interface GitRow extends GitStatusEntry {
+    mark?: RowMark;
+    selectable?: boolean;
   }
 
   // the git pane is a READ surface: it lists the working tree's changed paths and one
@@ -145,6 +168,45 @@
   const loadingStatus = ref(false);
   const statusError = ref("");
 
+  // The chat notice's run scope: when it names the FOCUSED session, the list is the
+  // run's OWN record - one row per written path, each opening its diff - and the first
+  // opens. A scope for another session is ignored: the pane always follows the focused
+  // session, never a stale notice.
+  const scope = useGitScope();
+  const scopedPaths = computed<string[] | null>(() => {
+    const s = scope.value;
+    const session = focusedSession?.value ?? "";
+    if (!s || !s.paths.length || s.session !== session) return null;
+    return s.paths;
+  });
+  // A scoped row carries its own mark: an exact status row's, an untracked DIRECTORY's
+  // (git collapses a wholly untracked dir, so the file itself has no row), or "?" when
+  // the tree no longer marks the path - and only a marked path is clickable.
+  // the mark vocabulary is the shared statusOf read; a scoped row may carry its own.
+  const UNMARKED: RowMark = { letter: "?", kind: "unknown" };
+  const visibleFiles = computed<GitRow[]>(() => {
+    const keep = scopedPaths.value;
+    if (!keep) return files.value;
+    const byPath = new Map(files.value.map((f) => [f.path, f]));
+    return keep.map((p): GitRow => {
+      const exact = byPath.get(p);
+      if (exact) return { ...exact, selectable: true };
+      const dir = files.value.find((f) => f.code === "??" && p.startsWith(f.path + "/"));
+      if (dir) return { path: p, code: "??", selectable: true };
+      return { path: p, code: "", mark: UNMARKED, selectable: false };
+    });
+  });
+  const label = computed(() => {
+    const n = visibleFiles.value.length;
+    return n === 1 ? "1 file" : `${n} files`;
+  });
+  function markOf(f: GitRow): RowMark {
+    return f.mark ?? statusOf(f.code);
+  }
+  function clearScope() {
+    clearGitScope();
+  }
+
   const selected = ref("");
   const hunks = ref<DiffHunk[]>([]);
   const diffBinary = ref(false);
@@ -162,8 +224,9 @@
       files.value = (body.entries ?? []) as GitStatusEntry[];
       repo.value = body.repo ?? "";
       // a path that left the working tree (or the whole tree changed under the tab)
-      // drops the stale selection rather than showing another file's delta
-      if (selected.value && !files.value.some((f) => f.path === selected.value)) {
+      // drops the stale selection rather than showing another file's delta. In scoped
+      // mode the RECORD is the list, so only a path the record no longer names drops.
+      if (selected.value && !visibleFiles.value.some((f) => f.path === selected.value)) {
         selected.value = "";
         hunks.value = [];
       }
@@ -209,6 +272,26 @@
     void refresh();
   });
 
+  // The notice's door: with a live run scope on this session, the first recorded path
+  // opens its diff - the button's promise is a diff on screen, not a list to click again.
+  // A path that left the working tree drops the selection rather than showing another file.
+  watch(
+    [scopedPaths, visibleFiles],
+    () => {
+      if (!scopedPaths.value) return;
+      const first = visibleFiles.value.find((f) => f.selectable !== false);
+      if (!first) {
+        selected.value = "";
+        hunks.value = [];
+        return;
+      }
+      if (!selected.value || !scopedPaths.value.includes(selected.value)) {
+        void select(first.path);
+      }
+    },
+    { immediate: true },
+  );
+
   onMounted(() => {
     void refresh();
   });
@@ -238,6 +321,37 @@
     padding: 0 6px;
   }
 
+  /* the run scope band: the chat notice narrowed this list to one run's files */
+  .git-scope {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 4px 0 2px;
+    padding: 2px 6px;
+    border-radius: var(--r-chip);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    font-size: 11.5px;
+  }
+  .git-scope-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--accent);
+  }
+  .git-scope-clear {
+    flex: none;
+    border: none;
+    background: transparent;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: 11px;
+    padding: 0;
+    cursor: pointer;
+    text-decoration: underline;
+  }
+
   /* the changed-path list: a scroll region of its own, bounded so the diff keeps room */
   .git-files {
     flex: 0 1 auto;
@@ -265,6 +379,13 @@
   }
   .git-row:hover {
     background: color-mix(in srgb, currentcolor 7%, transparent);
+  }
+  .git-row:disabled {
+    cursor: default;
+    color: var(--text-dim);
+  }
+  .git-row:disabled:hover {
+    background: transparent;
   }
   .git-row.active {
     background: color-mix(in srgb, currentcolor 12%, transparent);
@@ -296,6 +417,9 @@
   }
   .kind-conflict .git-letter {
     color: var(--warn);
+  }
+  .kind-unknown .git-letter {
+    color: var(--text-dim);
   }
 
   .git-path {

@@ -18,6 +18,7 @@ import cpp from "highlight.js/lib/languages/cpp";
 import diff from "highlight.js/lib/languages/diff";
 
 import { isStreaming, isYielded } from "./toolStatus.ts";
+import { filesNoticeItem, runFilesField, samePaths } from "./runfiles.ts";
 
 hljs.registerLanguage("go", go);
 hljs.registerLanguage("javascript", javascript);
@@ -92,6 +93,9 @@ export interface TranscriptDetail {
   items: TranscriptWireItem[];
   // branch points with >=2 sibling runs; ABSENT for plain sessions, so no default fills it in.
   variants?: VariantBlock[];
+  // the last finished run's write record (workspace-relative, sorted); ABSENT when the
+  // run wrote nothing. The notice row reads it - never tool text.
+  files?: string[];
 }
 
 export interface VariantBlock {
@@ -159,11 +163,22 @@ export interface VerdictOptionItem {
   label: string;
   description?: string;
 }
+
+// FilesItem is the post-turn notice row: the last finished run's write record, rendered as
+// "N files changed" plus the door into the git pane scoped to those paths. It is not a wire
+// item - the server exposes the record on the payload (ChatPayloadWire.files) and the
+// transcript (TranscriptDetail.files), and both render paths append this one row.
+export interface FilesItem {
+  kind: "files";
+  files: string[];
+}
+
 export type TranscriptItem =
   | MessageItem
   | ThinkingItem
   | ToolItem
-  | VerdictItem;
+  | VerdictItem
+  | FilesItem;
 
 export type TranscriptWireItem =
   | { kind: "user"; id?: string; content: string; time?: string; images?: OmegaImage[]; attachments?: OmegaAttachment[] }
@@ -356,7 +371,11 @@ function lastIdOfShape(items: TranscriptWireItem[] | null | undefined): Map<stri
 
 // the restore path's render source: the same mapping over the previous pass's items, so a refetch updates in place.
 export interface RestoreTranscript {
-  apply(items: TranscriptWireItem[] | null | undefined, session?: string): TranscriptItem[];
+  apply(
+    items: TranscriptWireItem[] | null | undefined,
+    session?: string,
+    files?: readonly string[] | null,
+  ): TranscriptItem[];
 }
 
 export function createRestoreTranscript(): RestoreTranscript {
@@ -364,7 +383,7 @@ export function createRestoreTranscript(): RestoreTranscript {
   const cache = new Map<string, TranscriptItem>();
   const slots = new Map<string, TranscriptItem>();
   return {
-    apply(items, next) {
+    apply(items, next, files) {
       const sid = next ?? "";
       if (sid !== session) {
         session = sid;
@@ -381,6 +400,12 @@ export function createRestoreTranscript(): RestoreTranscript {
       const out = mapTranscriptItems(items, paint);
       for (const key of slots.keys()) {
         if (!paint.usedSlots.has(key)) slots.delete(key);
+      }
+      const notice = filesNoticeItem(files);
+      if (notice) {
+        const row = itemByKey<FilesItem>(paint, "files:" + sid, false, () => notice);
+        if (!samePaths(row.files, notice.files)) row.files = notice.files;
+        out.push(row);
       }
       return out;
     },
@@ -641,6 +666,8 @@ export interface ChatPayloadWire {
   session?: string;
   running?: boolean;
   rows?: ChatRowWire[];
+  // the last finished run's write record; absent while a run is live and when it wrote nothing.
+  files?: string[];
 }
 
 export function normalizeAttachments(raw: unknown): OmegaAttachment[] | undefined {
@@ -713,6 +740,7 @@ export function normalizeChatPayload(payload: unknown): ChatPayloadWire | null {
     session: typeof p.session === "string" && p.session ? p.session : undefined,
     running: p.running === true ? true : undefined,
     rows,
+    files: runFilesField(p.files),
   };
 }
 

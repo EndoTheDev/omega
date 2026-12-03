@@ -639,6 +639,7 @@
     isConfigDocument,
     type ConfigDocument,
   } from "./composables/configDocument";
+  import { GIT_OPEN_SCOPE_EVENT } from "./composables/gitScope";
   const healthy = ref(false);
 
   // the tab capsules' views are static manifest lookups, not imports. A capsule whose ui/
@@ -1249,6 +1250,16 @@
   window.addEventListener(VIEWER_OPEN_EVENT, onViewerOpenEvent);
   onUnmounted(() =>
     window.removeEventListener(VIEWER_OPEN_EVENT, onViewerOpenEvent),
+  );
+
+  // The chat notice's door: the notice set the run scope and fires this event; THE
+  // opener is the same one the palette uses, so the git tab seats by its class law.
+  function onGitScopeOpen() {
+    openModuleTab("git");
+  }
+  window.addEventListener(GIT_OPEN_SCOPE_EVENT, onGitScopeOpen);
+  onUnmounted(() =>
+    window.removeEventListener(GIT_OPEN_SCOPE_EVENT, onGitScopeOpen),
   );
 
   // The Agents tab's row click, through the ORDINARY chat opener: a session already in a

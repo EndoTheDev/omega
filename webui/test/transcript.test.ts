@@ -673,8 +673,8 @@ describe("createRestoreTranscript: identity across refetches", () => {
     );
     assert.match(
       chatSource,
-      /st\.restored = restoreFor\(st\)\.apply\(detail\.items, sessionId\)/,
-      "the restore goes through the cache",
+      /st\.restored = restoreFor\(st\)\.apply\(detail\.items, sessionId, detail\.files\)/,
+      "the restore goes through the cache, with the run's write record",
     );
     assert.doesNotMatch(
       chatSource,

@@ -173,9 +173,9 @@ func (p *FileProvider) runFileBatch(ctx context.Context, ops []fileOp) (string, 
 		var err error
 		switch op.Action {
 		case "write":
-			summary, err = p.RunWriteFile(ctx, opArgs(op))
+			summary, _, err = p.writeFile(ctx, opArgs(op))
 		case "edit":
-			summary, err = p.RunEdit(ctx, opArgs(op))
+			summary, _, err = p.editFile(ctx, opArgs(op))
 		}
 		if err == nil {
 			fmt.Fprintf(&out, "%d: %s\n", i+1, summary)
@@ -183,6 +183,10 @@ func (p *FileProvider) runFileBatch(ctx context.Context, ops []fileOp) (string, 
 		}
 		restoreFiles(snap, existed, modes)
 		return "", fmt.Errorf("batch failed at operations[%d] (%s %s): %v (rolled back)", i, op.Action, op.Path, err)
+	}
+	// The record lands only after the whole batch committed: a rollback writes nothing.
+	for _, op := range ops {
+		agent.RecordRunFile(ctx, op.Path)
 	}
 	out.WriteString(fmt.Sprintf("%d operations applied atomically", len(ops)))
 	return out.String(), nil
@@ -338,22 +342,33 @@ func (p *FileProvider) RunReadFile(ctx context.Context, args map[string]any) (st
 }
 
 func (p *FileProvider) RunWriteFile(ctx context.Context, args map[string]any) (string, error) {
+	out, path, err := p.writeFile(ctx, args)
+	if err != nil {
+		return "", err
+	}
+	agent.RecordRunFile(ctx, path)
+	return out, nil
+}
+
+// writeFile is the write without the run record: the atomic batch records its whole set
+// only after every op landed, so a rollback never leaves a path behind.
+func (p *FileProvider) writeFile(ctx context.Context, args map[string]any) (string, string, error) {
 	if v, ok := args["path"].(string); ok {
 		args["path"] = resolveToolPath(ctx, v)
 	}
 	path, err := argString(args, "path")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	content, err := argString(args, "content")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if strings.TrimSpace(path) == "" {
-		return "", fmt.Errorf("path must not be empty")
+		return "", "", fmt.Errorf("path must not be empty")
 	}
 	if p.guard.DenyFile(path) {
-		return "", datadir.DBDenied(path)
+		return "", "", datadir.DBDenied(path)
 	}
 
 	mu := p.fileMutex(path)
@@ -363,39 +378,49 @@ func (p *FileProvider) RunWriteFile(ctx context.Context, args map[string]any) (s
 	dir := filepath.Dir(path)
 	if dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return "", fmt.Errorf("create dir %s: %w", dir, err)
+			return "", "", fmt.Errorf("create dir %s: %w", dir, err)
 		}
 	}
 	if err := agent.WriteFileAtomic(path, []byte(content), 0o644); err != nil {
-		return "", fmt.Errorf("write %s: %w", path, err)
+		return "", "", fmt.Errorf("write %s: %w", path, err)
 	}
-	return fmt.Sprintf("wrote %d bytes to %s", len(content), path), nil
+	return fmt.Sprintf("wrote %d bytes to %s", len(content), path), path, nil
 }
 
 func (p *FileProvider) RunEdit(ctx context.Context, args map[string]any) (string, error) {
+	out, path, err := p.editFile(ctx, args)
+	if err != nil {
+		return "", err
+	}
+	agent.RecordRunFile(ctx, path)
+	return out, nil
+}
+
+// editFile is the edit without the run record - same law as writeFile.
+func (p *FileProvider) editFile(ctx context.Context, args map[string]any) (string, string, error) {
 	if v, ok := args["path"].(string); ok {
 		args["path"] = resolveToolPath(ctx, v)
 	}
 	path, err := argString(args, "path")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	oldString, err := argString(args, "old_string")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	newString, err := argString(args, "new_string")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if strings.TrimSpace(path) == "" {
-		return "", fmt.Errorf("path must not be empty")
+		return "", "", fmt.Errorf("path must not be empty")
 	}
 	if p.guard.DenyFile(path) {
-		return "", datadir.DBDenied(path)
+		return "", "", datadir.DBDenied(path)
 	}
 	if oldString == "" {
-		return "", fmt.Errorf("old_string must not be empty")
+		return "", "", fmt.Errorf("old_string must not be empty")
 	}
 
 	mu := p.fileMutex(path)
@@ -404,25 +429,25 @@ func (p *FileProvider) RunEdit(ctx context.Context, args map[string]any) (string
 
 	content, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("read %s: %w", path, err)
+		return "", "", fmt.Errorf("read %s: %w", path, err)
 	}
 	text := string(content)
 
 	count := strings.Count(text, oldString)
 	if count == 0 {
-		return "", fmt.Errorf("old_string not found in %s", path)
+		return "", "", fmt.Errorf("old_string not found in %s", path)
 	}
 	if count > 1 {
-		return "", fmt.Errorf("old_string occurs %d times in %s; it must be unique", count, path)
+		return "", "", fmt.Errorf("old_string occurs %d times in %s; it must be unique", count, path)
 	}
 
 	patched := strings.Replace(text, oldString, newString, 1)
 	if err := agent.WriteFileAtomic(path, []byte(patched), 0o644); err != nil {
-		return "", fmt.Errorf("write %s: %w", path, err)
+		return "", "", fmt.Errorf("write %s: %w", path, err)
 	}
 
 	summary := diffSummary(oldString, newString)
-	return fmt.Sprintf("patched %s\n%s", path, summary), nil
+	return fmt.Sprintf("patched %s\n%s", path, summary), path, nil
 }
 
 func diffSummary(oldString, newString string) string {
