@@ -1,7 +1,7 @@
 /* omega webui: THE ROW LAW (card t_561dc4e0).
    One registry-row anatomy for the five registry-style tabs - the
-   Endo-approved reference is the Cron list: LINE 1 the name (semibold,
-   full opacity, ~13px), LINE 2 the subtitle (dim, smaller: the mono
+   Endo-approved reference is the Cron list: LINE 1 the name (the row tier:
+   14px at weight 500, full opacity), LINE 2 the subtitle (dim, smaller: the mono
    schedule / the description / transport+status / module counts), and
    exactly ONE control on the right, top-aligned with line 1. Collapsed
    rows only: expanded content renders below the row-head in its own
@@ -16,10 +16,10 @@
    (paddings, separators, row typography) - grep proves it. New
    registry-style tabs adopt this family by default. */
 
-/* the row: vertical rhythm 4-5px, uniform heights, one hairline */
+/* the row: vertical rhythm from the row tier, uniform heights, one hairline */
 .reg-row {
   min-width: 0;
-  padding: 5px 0;
+  padding: var(--row-pad) 0;
   border-bottom: 1px solid color-mix(in srgb, currentcolor 10%, transparent);
 }
 .reg-row:last-child {
@@ -55,8 +55,8 @@
   min-width: 0;
 }
 .reg-row-name {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: var(--row-name);
+  font-weight: var(--row-name-weight);
   opacity: 0.9;
   min-width: 0;
   overflow: hidden;
@@ -72,7 +72,7 @@
   align-items: baseline;
   gap: 6px;
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--row-desc);
   opacity: 0.55;
 }
 .reg-row-sub-text {
@@ -106,7 +106,7 @@
    one dim small-print line under the head, aligned with the name */
 .reg-row-note {
   margin: 2px 0 0;
-  font-size: 11px;
+  font-size: var(--row-meta);
   opacity: 0.75;
 }
 

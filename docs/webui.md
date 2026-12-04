@@ -26,9 +26,15 @@ value map, `assets/css/main.css`:
 - Accent: `#E8833A` (the single accent).
 - Radii: 8px (panes) / 6px (cards) / 4px (chips).
 - Type: Public Sans (`--sans`) + JetBrains Mono (`--mono`) - tokens in
-  main.css `:root`. Body/UI base is 15px and every size is px: there is
-  no rem scale or hero heading style (UI text sits mostly at 12-13px,
-  mono at 10.5-12px; sizes are per-component, not tokens).
+  main.css `:root`. Two type tiers, both px:
+  the identity tier (`--ui-font-size` 14px, `--ui-line-height` 1.2,
+  `--ui-font-sans`/`--ui-font-mono` aliasing the two stacks) is the kit
+  root's type system, so a kit component inherits the app's size and not
+  its own 13px base; the row tier (`--row-name` 14px at
+  `--row-name-weight` 500, `--row-desc` 12px, `--row-meta` 11px,
+  `--row-pad` 10px) is the dense list row. Body text stays 15px; there
+  is no rem scale and no hero heading style, and sizes outside the two
+  tiers remain per-component.
 - The light ladder (the `html[data-theme='light']` block in main.css):
   `#ececec` z0 / `#f7f7f8` z1 / `#ededf0` z1-raised /
   `#ffffff` z2, stroke `#d5d5da`, text `#1a1a1d`, text-dim `#6a6a72`,
@@ -45,9 +51,12 @@ light | dark` (`ThemeMode`, composables/omega.ts) plus `theme:<name>`
   `:root` value, its light-ladder value where the light block overrides
   it, its kind (`color`, `radius`, `shadow`, `font`, `layout`), and
   whether a user theme may override it. The overridable half is exactly
-  the `api/themes.go` `themeTokenKeys` allowlist (14 keys: the twelve
-  color tokens including `warn`, plus the two layer shadows); radii,
-  fonts and `--menubar-h` are structural and never overridable.
+  the `api/themes.go` `themeTokenKeys` allowlist (15 keys: the thirteen
+  color tokens including `warn`, plus the two layer shadows; the kit's
+  `--ui-text-dim` is one of them and its value is `var(--text-dim)`, so
+  the kit inherits the app gray instead of a second copy); radii, the
+  type sizes, the families and `--menubar-h` are structural and never
+  overridable.
   Primitives read the bridge (`cssVar()`); styles name the same tokens,
   and `webui/test/tokens.test.ts` pins both directions - a `main.css`
   rename or a Go allowlist change without the bridge is a red test, and
@@ -248,8 +257,8 @@ pane-area contributes no connecting stroke. Desktop law only.
 The UI-family laws live in [`.agents/DESIGN.md`](../.agents/DESIGN.md).
 The anatomy map:
 
-**The registry row**: LINE 1 the name (semibold,
-full opacity, ~13px), LINE 2 the subtitle (dim, smaller: the mono
+**The registry row**: LINE 1 the name (the row tier: 14px at weight
+500, full opacity), LINE 2 the subtitle (dim, smaller: the mono
 schedule, the description, transport + status, module counts), and
 exactly ONE control on the right, top-aligned with line 1. Expanded
 content renders below the row-head in its own indent, seated on the
@@ -776,6 +785,10 @@ The files band is the first consumer: its four action seats
 `band-tool kit-tool` with the same labels, titles and 20px row as before.
 The token bridge binds every primitive to the one token set (see Design
 tokens).
+
+Kit checklist: a text-only button on the kit must set
+`justify-content: flex-start` - the kit button centers its content by
+default, so a title inside it drifts to the middle.
 
 - `app.vue` - orchestrator: open/create routing (open in the main pane,
   focus-existing), URL sync (`/chat/<id>` vs `/`, plus the settings claim

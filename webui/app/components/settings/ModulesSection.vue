@@ -312,7 +312,7 @@
   .extensions-summary {
     margin: 0 0 6px;
     padding: 0 2px;
-    font-size: 11px;
+    font-size: var(--row-meta);
     color: var(--text-dim);
     font-family: var(--mono);
   }
@@ -323,7 +323,7 @@
   .extensions-list {
     list-style: none;
     margin: 0;
-    padding: 0;
+    padding: 0 0 var(--row-pad);
   }
   .extension-row {
     border-radius: var(--r-chip);
@@ -346,22 +346,24 @@
   .extension-expand:hover { color: var(--text); }
   .extension-chevron { transition: transform 0.15s ease; }
   .extension-chevron.open { transform: rotate(90deg); }
-  .extension-name {
-    font-family: var(--mono);
-    /* the row's size is inherited; the kit face would drop it to its 12px base */
-    font-size: inherit;
-  }
+  /* the name is the row tier's: SANS at 14px/500. The kit band paint the button
+     wears is mono at 12px, so the button re-asserts family, size and weight. */
   .extension-open-name {
     border: none;
     background: none;
     color: inherit;
     cursor: pointer;
     padding: 0;
+    font-family: var(--sans);
+    font-size: var(--row-name);
+    font-weight: var(--row-name-weight);
+    /* the kit button centers its content - a title inside it drifts to the middle */
+    justify-content: flex-start;
     text-align: left;
   }
   .extension-open-name:hover { text-decoration: underline; }
   .extension-state {
-    font-size: 10.5px;
+    font-size: var(--row-meta);
   }
   .extension-shell { font-family: var(--mono); }
   /*
@@ -373,14 +375,18 @@
     padding: 1px 6px;
     border: 1px solid var(--text-dim);
     border-radius: var(--r-chip);
-    font-size: 10px;
+    font-size: var(--row-meta);
     font-family: var(--mono);
     color: var(--text-dim);
     white-space: nowrap;
   }
   .extension-meta {
     font-family: var(--mono);
-    font-size: 10.5px;
+    font-size: var(--row-meta);
+  }
+  /* the note sits under the description: the chevron lead (12px) + the head gap (8px) */
+  .module-note {
+    margin-left: 20px;
   }
   .extension-detail {
     margin: 6px 0 0;
@@ -397,24 +403,24 @@
   .detail-label {
     flex: none;
     font-family: var(--mono);
-    font-size: 10px;
+    font-size: var(--row-meta);
     color: var(--text-dim);
     min-width: 48px;
   }
   .detail-items {
     min-width: 0;
     font-family: var(--mono);
-    font-size: 10.5px;
+    font-size: var(--row-meta);
     overflow-wrap: anywhere;
   }
   .detail-none {
-    font-size: 10.5px;
+    font-size: var(--row-meta);
     color: var(--text-dim);
   }
   .extensions-status {
     margin: 0;
     padding: 4px 2px;
-    font-size: 12px;
+    font-size: var(--row-desc);
     color: var(--text-dim);
   }
   .extensions-error { color: var(--err); }

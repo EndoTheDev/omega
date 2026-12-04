@@ -38,6 +38,23 @@ export const TOKENS = {
   mono: { value: "'JetBrains Mono', ui-monospace, monospace", kind: "font", overridable: false },
   sans: { value: "'Public Sans', system-ui, sans-serif", kind: "font", overridable: false },
   "menubar-h": { value: "35px", kind: "layout", overridable: false },
+
+  // the identity tier: the kit root's type knobs. Families and the dim gray alias
+  // the app tokens (var() values), so a kit surface inherits the same stack and the
+  // same gray instead of a second copy. The sizes are a ruling, never a preference.
+  "ui-font-size": { value: "14px", kind: "font", overridable: false },
+  "ui-font-sans": { value: "var(--sans)", kind: "font", overridable: false },
+  "ui-font-mono": { value: "var(--mono)", kind: "font", overridable: false },
+  "ui-line-height": { value: "1.2", kind: "font", overridable: false },
+  "ui-text-dim": { value: "var(--text-dim)", kind: "color", overridable: true },
+
+  // the row tier: dense list rows. The name carries the base size and the 500
+  // weight does the hierarchy; desc/meta step down, pad is the row's rhythm.
+  "row-name": { value: "14px", kind: "font", overridable: false },
+  "row-name-weight": { value: "500", kind: "font", overridable: false },
+  "row-desc": { value: "12px", kind: "font", overridable: false },
+  "row-meta": { value: "11px", kind: "font", overridable: false },
+  "row-pad": { value: "10px", kind: "layout", overridable: false },
 } as const satisfies Record<string, TokenSpec>;
 
 export type TokenName = keyof typeof TOKENS;
