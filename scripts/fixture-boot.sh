@@ -13,6 +13,16 @@ set -uo pipefail
 #   scripts/fixture-boot.sh --fixture <f.sqlite> --manifest <f.MANIFEST.json> \
 #                           --bin <omega> --version <tag>
 #
+# Merge-time leg (the one-way door's store-format receipt):
+#   scripts/fixture-boot.sh --landing <base> [--classify] [--version <tag>]
+#
+# --landing classifies <base>..HEAD against scripts/oneway-paths.txt. A landing
+# that touches no store-format path prints NOT-DUE and exits 0 (a build + boot
+# per landing is the wrong price for every card). A store-format landing prints
+# DUE, then builds the candidate binary (unless --bin is given, which needs
+# --version) and boots every committed fixture. --classify stops after the
+# DUE/NOT-DUE line - the merge comment's SOAK-DUE marker reads that.
+#
 # The fixture is COPIED into a throwaway home first: the migration archives the
 # source aside and writes files, so the committed fixture must never be booted in
 # place.
@@ -33,11 +43,14 @@ FIXTURE=""
 MANIFEST=""
 BIN=""
 VERSION=""
+LANDING=""
+CLASSIFY=0
 
 usage() {
 	cat >&2 <<'USAGE'
 usage: scripts/fixture-boot.sh --fixture <f.sqlite> --manifest <f.MANIFEST.json> \
                               --bin <omega> --version <tag>
+       scripts/fixture-boot.sh --landing <base> [--classify] [--version <tag>]
 USAGE
 }
 
@@ -55,19 +68,96 @@ while [ $# -gt 0 ]; do
 	--manifest) MANIFEST=${2:-}; shift 2 ;;
 	--bin) BIN=${2:-}; shift 2 ;;
 	--version) VERSION=${2:-}; shift 2 ;;
+	--landing) LANDING=${2:-}; shift 2 ;;
+	--classify) CLASSIFY=1; shift ;;
 	-h | --help) usage; exit 0 ;;
 	*) usage; die "unknown argument: $1" ;;
 	esac
 done
 
-[ -n "$FIXTURE" ] && [ -n "$MANIFEST" ] && [ -n "$BIN" ] && [ -n "$VERSION" ] || {
-	usage
-	die "all of --fixture --manifest --bin --version are required"
-}
-[ -f "$FIXTURE" ] || die "no fixture at $FIXTURE"
-[ -f "$MANIFEST" ] || die "no manifest at $MANIFEST"
-[ -x "$BIN" ] || die "binary is not executable: $BIN"
+# The candidate's stamped version: --version wins, else a landing build names
+# itself so /health's exact-match check has something to match.
+if [ -n "$LANDING" ] && [ -z "$VERSION" ] && [ -z "$BIN" ]; then
+	VERSION="v0.0.0-merge.$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+fi
+
+if [ -z "$LANDING" ]; then
+	[ -n "$FIXTURE" ] && [ -n "$MANIFEST" ] && [ -n "$BIN" ] && [ -n "$VERSION" ] || {
+		usage
+		die "all of --fixture --manifest --bin --version are required (or --landing <base>)"
+	}
+	[ -f "$FIXTURE" ] || die "no fixture at $FIXTURE"
+	[ -f "$MANIFEST" ] || die "no manifest at $MANIFEST"
+	[ -x "$BIN" ] || die "binary is not executable: $BIN"
+fi
 command -v "$PY" >/dev/null 2>&1 || die "$PY not found - the manifest and the session header are JSON"
+
+# A path handed to a NATIVE tool (the binary, python3) cannot be an MSYS /tmp
+# path: on the Windows host that resolves to \tmp\... and the home looks absent.
+nat() {
+	if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi
+}
+
+# ---- the merge-time leg: classify the landing, boot on a store-format hit ----
+# The class comes from the door table, never a second list: one table, two
+# readers (the dispatch guard and this leg).
+store_format_hits() {  # <base> -> the store-format paths of <base>..HEAD; 2 = no table
+	local base="$1" list f pat hits="" pats=()
+	list="$(cd "$(dirname "$0")" && pwd)/oneway-paths.txt"
+	[ -f "$list" ] || return 2
+	while read -r class pat; do
+		[ "$class" = "store-format" ] && pats+=("$pat")
+	done <"$list"
+	[ "${#pats[@]}" -gt 0 ] || return 2
+	while IFS= read -r f; do
+		[ -n "$f" ] || continue
+		for pat in "${pats[@]}"; do
+			if [ "$f" = "$pat" ]; then
+				hits="${hits:+$hits }$f"
+				break
+			fi
+		done
+	done < <(git diff --name-only "$base" HEAD 2>/dev/null || true)
+	printf '%s' "$hits"
+	[ -n "$hits" ]
+}
+
+landing_main() {
+	local hits rc=0 repo bdir fx man any=0
+	hits=$(store_format_hits "$LANDING") || rc=$?
+	if [ "$rc" -eq 2 ]; then
+		die "cannot classify the landing: no store-format entries in $(cd "$(dirname "$0")" && pwd)/oneway-paths.txt"
+	fi
+	if [ -z "$hits" ]; then
+		printf 'fixture-boot: NOT-DUE - no store-format path in %s..HEAD\n' "${LANDING:0:12}"
+		exit 0
+	fi
+	printf 'fixture-boot: DUE - store-format landing: %s\n' "$hits"
+	[ "$CLASSIFY" = "1" ] && exit 0
+	repo="$(git rev-parse --show-toplevel 2>/dev/null)" || die "--landing needs a git checkout (no toplevel resolve)"
+	if [ -n "$BIN" ]; then
+		[ -n "$VERSION" ] || die "--bin with --landing needs --version: the binary's stamped version must be named"
+	else
+		bdir=$(mktemp -d "${TMPDIR:-/tmp}/fixture-build.XXXXXX") || die "no temp dir for the candidate binary"
+		( cd "$repo" && CGO_ENABLED=0 go build -trimpath \
+			-ldflags "-X main.omegaVersion=$VERSION" -o "$(nat "$bdir")" ./cmd/omega ) \
+			|| die "the candidate binary did not build (go build ./cmd/omega)"
+		BIN="$bdir/omega"
+		[ -e "$bdir/omega.exe" ] && BIN="$bdir/omega.exe"
+		printf '[0/4] build: %s (%s)\n' "$BIN" "$VERSION"
+	fi
+	for fx in "$repo"/harness/store/testdata/fixtures/*.sqlite; do
+		[ -e "$fx" ] || continue
+		any=1
+		man="${fx%.sqlite}.MANIFEST.json"
+		[ -f "$man" ] || die "$fx has no $man - a fixture without its receipt is not reviewable"
+		bash "$0" --fixture "$fx" --manifest "$man" --bin "$BIN" --version "$VERSION" || exit 1
+	done
+	[ "$any" = "1" ] || die "no store fixture under harness/store/testdata/fixtures - the merge leg has nothing to boot"
+	[ -n "${bdir:-}" ] && rm -rf "$bdir"
+	exit 0
+}
+if [ -n "$LANDING" ]; then landing_main; fi
 
 # The manifest is the receipt: it names the hashed id and the stamps the boot must
 # reproduce. Never recompute the expectation from the fixture - the receipt is what
@@ -90,11 +180,7 @@ EXPECT_UPDATED=$(printf '%s' "$EXPECT" | cut -f3)
 [ "$EXPECT_CREATED" = "$EXPECT_UPDATED" ] || die "$MANIFEST's regression session no longer carries equal stamps: $EXPECT_CREATED / $EXPECT_UPDATED"
 
 HOME_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fixture-boot.XXXXXX") || die "could not make a temp home"
-# A path handed to a NATIVE tool (the binary, python3) cannot be an MSYS /tmp path:
-# on the Windows host that resolves to 	mp\... and the home looks absent.
-nat() {
-	if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi
-}
+
 HOME_N=$(nat "$HOME_DIR")
 LOG=$HOME_DIR/boot.log
 PID=""

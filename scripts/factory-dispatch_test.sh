@@ -88,6 +88,10 @@ stage_fence_root() {  # $1 = guard path -> copy of it inside a fence-shaped root
   stg=$(mktemp -d) || return 1
   mkdir -p "$stg/scripts" "$stg/bin/shims" || return 1
   cp "$src" "$stg/scripts/factory-dispatch.sh" || return 1
+  # The door table is the guard's data file: a staged root without it classifies
+  # nothing and every door case reds as a guard regression.
+  [ -f "$(dirname "$src")/oneway-paths.txt" ] \
+    && cp "$(dirname "$src")/oneway-paths.txt" "$stg/scripts/oneway-paths.txt"
   real=$(command -v git || true)
   # An absolute real-git path, never a bare `git`: the guard prepends this dir
   # to PATH for the dispatch call, so a bare name would re-enter this shim.
@@ -150,6 +154,10 @@ mixpath() { cygpath -m "$1" 2>/dev/null || printf '%s' "$1"; }
 # REAL hermes on the host answers the dispatch instead - silent wrong answers,
 # not an error. mixpath's native spelling is for python consumers only.
 posixpath() { cygpath -u "$1" 2>/dev/null || printf '%s' "$1"; }
+# onboard_rows <comment-log>: the rows whose body is the ONBOARDING law. A
+# one-way card also carries a DOOR stamp comment, so these assertions read the
+# onboarding rows by body, never by count.
+onboard_rows() { awk -F'\t' '$2 ~ /^Load skill worker-onboarding/ { print $1 "\t" $2 }' "$1" 2>/dev/null; }
 # same reader the guard itself uses (scripts/factory-dispatch.sh DBPY)
 DBPY='
 import sqlite3, sys
@@ -385,8 +393,8 @@ grep -q "over-run" <<<"$out" && ok || bad "T9: over-run not reported (out: $out)
 # stub really spawned are onboarded in the SAME pass, and the receipt says so.
 grep -qF 'Onboarded: 4 (t_new1 t_new2 t_new3 t_new4)' <<<"$out" \
 	&& ok || bad "T9: the spawn receipt did not answer Spawned: 4 with Onboarded: 4 (out: $out)"
-[ "$(wc -l <"$T9COMMENTS")" = "4" ] && ok || bad "T9: expected 4 onboarding comments, got $(wc -l <"$T9COMMENTS")"
-[ "$(cut -f1 "$T9COMMENTS" | sort -u | tr '\n' ' ')" = "t_new1 t_new2 t_new3 t_new4 " ] \
+[ "$(onboard_rows "$T9COMMENTS" | wc -l)" = "4" ] && ok || bad "T9: expected 4 onboarding comments, got $(wc -l <"$T9COMMENTS")"
+[ "$(onboard_rows "$T9COMMENTS" | cut -f1 | sort -u | tr '\n' ' ')" = "t_new1 t_new2 t_new3 t_new4 " ] \
 	&& ok || bad "T9: the comments did not land on the spawned cards (got: $(cut -f1 "$T9COMMENTS" | tr '\n' ' '))"
 l=$(sql "$FDB_N" "SELECT claim_lock IS NULL FROM tasks WHERE id='t_cand';")
 [ "$l" = "1" ] && ok || bad "T9: unpark left t_cand locked ('$l')"
@@ -1054,7 +1062,7 @@ grep -qF 'Spawned: 1 (t_nofiles)' <<<"$out" \
 # clamped pass posts the law to the one card it spawned, and the stub records it.
 grep -qF 'Onboarded: 1 (t_nofiles)' <<<"$out" \
 	&& ok || bad "T19a: the clamped pass did not onboard the card it spawned (out: $out)"
-[ "$(cut -f1 "$(spcomment clamp-forbidden)")" = "t_nofiles" ] \
+[ "$(onboard_rows "$(spcomment clamp-forbidden)" | cut -f1)" = "t_nofiles" ] \
 	&& ok || bad "T19a: the onboarding comment missed t_nofiles (got: $(cut -f1 "$(spcomment clamp-forbidden)" | tr '\n' ' '))"
 nrun=$(sql "$(spdb clamp-forbidden)" "SELECT COUNT(*) FROM tasks WHERE status='running';")
 [ "$nrun" = "1" ] && ok || bad "T19a: $nrun cards running after a clamped pass (expected 1)"
@@ -2011,9 +2019,9 @@ grep -qF 'Spawned: 1 (t_law)' <<<"$out" \
 	&& ok || bad "T28a: the fixture did not spawn (out: $out)"
 grep -qF 'Onboarded: 1 (t_law)' <<<"$out" \
 	&& ok || bad "T28a: a spawned card was NOT onboarded beside its Spawned line (out: $out)"
-[ "$(cut -f1 "$(spcomment onboard-fresh)")" = "t_law" ] \
+[ "$(onboard_rows "$(spcomment onboard-fresh)" | cut -f1)" = "t_law" ] \
 	&& ok || bad "T28a: the onboard comment did not land on t_law (got: $(cut -f1 "$(spcomment onboard-fresh)" | tr '\n' ' '))"
-[ "$(cut -f2 "$(spcomment onboard-fresh)")" = "$ONBOARD_LIT" ] \
+[ "$(onboard_rows "$(spcomment onboard-fresh)" | cut -f2)" = "$ONBOARD_LIT" ] \
 	&& ok || bad "T28a: the posted body is not the standing onboarding text (got: $(cut -f2 "$(spcomment onboard-fresh)"))"
 
 # T28b: the tick already hand-posted the law (it is the card's LATEST comment,
@@ -2027,7 +2035,7 @@ grep -qF 'Onboarded: 0' <<<"$out" \
 	&& ok || bad "T28b: a card already carrying the law was counted as onboarded (out: $out)"
 grep -qF 'onboard: t_law skipped - its latest comment is already the standing onboarding text' <<<"$out" \
 	&& ok || bad "T28b: the skip is silent - the pass must name the card it left alone (out: $out)"
-[ ! -s "$(spcomment onboard-dup)" ] \
+[ -z "$(onboard_rows "$(spcomment onboard-dup)")" ] \
 	&& ok || bad "T28b: a DUPLICATE onboarding comment was posted (got: $(cut -f1 "$(spcomment onboard-dup)" | tr '\n' ' '))"
 
 # T28c: the law sits EARLIER in the thread (a reply came after it) -> the latest
@@ -2038,7 +2046,7 @@ INSERT INTO task_comments(task_id,author,body,created_at) VALUES('t_law','user',
 INSERT INTO task_comments(task_id,author,body,created_at) VALUES('t_law','user','a human reply landed after the law',1794900000);" --max 1)
 grep -qF 'Onboarded: 1 (t_law)' <<<"$out" \
 	&& ok || bad "T28c: a card whose latest comment is NOT the law must be onboarded (out: $out)"
-[ "$(wc -l <"$(spcomment onboard-other)")" = "1" ] \
+[ "$(onboard_rows "$(spcomment onboard-other)" | wc -l)" = "1" ] \
 	&& ok || bad "T28c: expected exactly one onboarding comment (got: $(cat "$(spcomment onboard-other)"))"
 [ "$(sql "$(spdb onboard-other)" "SELECT count(*) FROM task_comments WHERE task_id='t_law';")" = "2" ] \
 	&& ok || bad "T28c: the pass rewrote the card's thread (expected the 2 seeded rows, nothing else)"
@@ -2673,6 +2681,169 @@ printf "%s\n" "webui/ -> engine/webui/ the dock rides tui/dock/x.ts" | move_path
 ' 2>/dev/null)
 grep -qx "tui/dock/x.ts" <<<"$tok" \
 	&& ok || bad "T34e: an unseparated ambiguous arrow clause must keep holding its paths (got: $tok)"
+
+# T35 (local + CI): the one-way door - the review stage's class axis. The class
+# is mechanical (the declared FILES: surface against scripts/oneway-paths.txt):
+# the `door:` line names the class, the matched path and the receipts owed, a
+# one-way card's `legal:` line carries them, and a live pass stamps the class on
+# the card as a comment (idempotently). Boundary rules pinned here: a `_test.go`
+# token never escalates, `scripts/*_test.sh` does, harness/store/index.go is
+# two-way, no bare `api/` entry exists, and table order (not token order) decides
+# the class when a surface hits two. A FILES-less card is unprovable unless it
+# declares the ruled desk line; a declared class the surface contradicts is
+# named, never silently obeyed.
+DOORRUN() {  # $1 = seed SQL, rest = extra guard args; prints the dry-run
+  local seed="$1" home db out
+  shift
+  home=$(mktemp -d)
+  mkdir -p "$home/kanban/boards/project-omega"
+  printf 'project-omega\n' >"$home/kanban/current"
+  db="$(mixpath "$home")/kanban/boards/project-omega/kanban.db"
+  sqlex "$db" "CREATE TABLE tasks(id TEXT, status TEXT, title TEXT DEFAULT '', body TEXT DEFAULT '',
+  claim_lock TEXT, claim_expires INTEGER, priority INTEGER DEFAULT 0, created_at TEXT,
+  worker_pid INTEGER, last_heartbeat_at INTEGER, assignee TEXT);
+CREATE TABLE task_comments(id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL,
+  author TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
+$seed"
+  out=$(HOME="$home" HERMES_HOME= HERMES_KANBAN_HOME="$(mixpath "$home")" HERMES_KANBAN_DB= HERMES_KANBAN_BOARD= \
+    bash "$GUARD" --dry-run "$@" 2>&1)
+  rm -rf "$home"
+  printf '%s' "$out"
+}
+doorcard() {  # id title body created_at -> one ready/assigned seed row
+  printf "INSERT INTO tasks VALUES('%s','ready','%s','%s',NULL,NULL,5,'%s',NULL,NULL,'fixture-worker');" \
+    "$1" "$2" "$3" "$4"
+}
+
+# T35a: the pair the merge comment quotes - one escalated card, one clean card.
+out=$(DOORRUN "$(doorcard t_dsf 'store touch' 'FILES: harness/store/jsonl.go' '2026-12-04T01:00')
+$(doorcard t_ddocs 'docs touch' 'FILES: docs/cli.md' '2026-12-04T01:01')")
+grep -qF 'door: t_dsf  one-way: store-format (harness/store/jsonl.go) - receipts-owed: fixture-boot-merge' <<<"$out" \
+	&& ok || bad "T35a: store-format card not escalated (out: $out)"
+grep -qF 'legal: t_dsf  (one-way: store-format; receipts-owed: fixture-boot-merge)' <<<"$out" \
+	&& ok || bad "T35a: the legal line does not carry the class and receipts (out: $out)"
+grep -qx 'legal: t_ddocs' <<<"$out" \
+	&& ok || bad "T35a: a two-way card must keep the plain legal line (out: $out)"
+grep -q 'door: t_ddocs' <<<"$out" \
+	&& bad "T35a: a clean card took a door line (out: $out)" || ok
+
+# T35b: the persisted row's shape lives in core/ - Ruling 2's function entries.
+out=$(DOORRUN "$(doorcard t_dcore 'core vocab' 'FILES: core/messages.go' '2026-12-04T01:02')")
+grep -qF 'door: t_dcore  one-way: store-format (core/messages.go)' <<<"$out" \
+	&& ok || bad "T35b: core/messages.go did not escalate as store-format (out: $out)"
+
+# T35c: a Go test token never escalates - a test cannot change what ships.
+out=$(DOORRUN "$(doorcard t_dtest 'store test' 'FILES: harness/store/jsonl_test.go' '2026-12-04T01:03')")
+grep -q 'door: t_dtest' <<<"$out" \
+	&& bad "T35c: a _test.go surface took a door line (out: $out)" || ok
+grep -qx 'legal: t_dtest' <<<"$out" && ok || bad "T35c: the test-only card is not a plain legal card (out: $out)"
+
+# T35d: a changed spine TEST is a changed proof - scripts/*_test.sh escalates.
+out=$(DOORRUN "$(doorcard t_dshtest 'spine test' 'FILES: scripts/oneway-paths_test.sh' '2026-12-04T01:04')")
+grep -qF 'door: t_dshtest  one-way: funnel-spine (scripts/oneway-paths_test.sh)' <<<"$out" \
+	&& ok || bad "T35d: scripts/*_test.sh did not escalate as funnel-spine (out: $out)"
+
+# T35e: the derived index is two-way - the class must not swallow the package.
+out=$(DOORRUN "$(doorcard t_didx 'store index' 'FILES: harness/store/index.go' '2026-12-04T01:05')")
+grep -q 'door: t_didx' <<<"$out" \
+	&& bad "T35e: harness/store/index.go escalated - the store class swallowed the package (out: $out)" || ok
+
+# T35f: go.mod is the dependency floor, and table order (not token order) picks
+# the class when a surface hits two: go.mod + a store file is store-format.
+out=$(DOORRUN "$(doorcard t_ddep 'dep bump' 'FILES: go.mod' '2026-12-04T01:06')")
+grep -qF 'door: t_ddep  one-way: dependency (go.mod) - receipts-owed: gomod-diff matrix' <<<"$out" \
+	&& ok || bad "T35f: go.mod did not escalate as dependency (out: $out)"
+out=$(DOORRUN "$(doorcard t_dprec 'both surfaces' 'FILES: go.mod harness/store/jsonl.go' '2026-12-04T01:07')")
+grep -qF 'door: t_dprec  one-way: store-format' <<<"$out" \
+	&& ok || bad "T35f: token order beat table order (out: $out)"
+
+# T35g: api-shape names exact route files; there is no bare `api/` entry, so an
+# unlisted api/ file is two-way.
+out=$(DOORRUN "$(doorcard t_dapi 'route touch' 'FILES: agent/api/server.go' '2026-12-04T01:08')")
+grep -qF 'door: t_dapi  one-way: api-shape (agent/api/server.go) - receipts-owed: route-diff compat-read' <<<"$out" \
+	&& ok || bad "T35g: agent/api/server.go did not escalate as api-shape (out: $out)"
+out=$(DOORRUN "$(doorcard t_dmid 'api helper' 'FILES: api/middleware.go' '2026-12-04T01:09')")
+grep -q 'door: t_dmid' <<<"$out" \
+	&& bad "T35g: an unlisted api/ file escalated - a bare api/ entry is back (out: $out)" || ok
+
+# T35h: no FILES line = unprovable surface = one-way, receipts-owed a surface.
+out=$(DOORRUN "$(doorcard t_dnof 'no surface' 'prose only, no declared surface' '2026-12-04T01:10')")
+grep -qF 'door: t_dnof  one-way: unprovable (no FILES: line - the write surface is unprovable) - receipts-owed: files-surface' <<<"$out" \
+	&& ok || bad "T35h: a FILES-less card was not escalated as unprovable (out: $out)"
+
+# T35i: the ruled desk line - the one shape where an absent surface is a claim.
+out=$(DOORRUN "$(doorcard t_ddesk 'desk card' 'DOOR: two-way - no repo code' '2026-12-04T01:11')")
+grep -q 'door: t_ddesk' <<<"$out" \
+	&& bad "T35i: the desk line did not resolve the absent surface (out: $out)" || ok
+
+# T35j: an explicit two-way claim on a one-way surface is named, never obeyed.
+out=$(DOORRUN "$(doorcard t_dclaim 'spine claim' 'FILES: scripts/train-pass.sh
+DOOR: two-way' '2026-12-04T01:12')")
+grep -qF 'door: t_dclaim  one-way: funnel-spine (scripts/train-pass.sh)' <<<"$out" \
+	&& ok || bad "T35j: a declared two-way suppressed the surface class (out: $out)"
+grep -qF '[declared two-way; the write surface decides]' <<<"$out" \
+	&& ok || bad "T35j: the disagreement was not named (out: $out)"
+
+# T35k: a declared one-way class on a clean surface still escalates (the safe
+# direction), and the receipt list belongs to the declared class.
+out=$(DOORRUN "$(doorcard t_ddecl 'declared door' 'FILES: docs/cli.md
+DOOR: one-way security - the doc describes the auth flow' '2026-12-04T01:13')")
+grep -qF 'door: t_ddecl  one-way: security (declared, and no security path on the declared surface) - receipts-owed: security-read' <<<"$out" \
+	&& ok || bad "T35k: a declared one-way class on a clean surface was dropped (out: $out)"
+
+# T35l: funnel-spine over .github/workflows/ owes the workflow run too.
+out=$(DOORRUN "$(doorcard t_dwf 'workflow touch' 'FILES: .github/workflows/ci.yml' '2026-12-04T01:14')")
+grep -qF 'door: t_dwf  one-way: funnel-spine (.github/workflows/ci.yml) - receipts-owed: dispatch-suite verdict-delta workflow-run' <<<"$out" \
+	&& ok || bad "T35l: a workflows landing did not owe workflow-run (out: $out)"
+
+# T35m: the live stamp - a one-way ready card carries its class as a comment,
+# and a second pass does not double it.
+FDHOME=$(mktemp -d); FDHOME_N=$(mixpath "$FDHOME")
+mkdir -p "$FDHOME/kanban/boards/project-omega" "$FDHOME/bin"
+printf 'project-omega\n' >"$FDHOME/kanban/current"
+FDB_N="$FDHOME_N/kanban/boards/project-omega/kanban.db"
+sqlex "$FDB_N" "CREATE TABLE tasks(id TEXT, status TEXT, title TEXT DEFAULT '', body TEXT DEFAULT '',
+  claim_lock TEXT, claim_expires INTEGER, priority INTEGER DEFAULT 0, created_at TEXT,
+  worker_pid INTEGER, last_heartbeat_at INTEGER, assignee TEXT);
+CREATE TABLE task_comments(id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL,
+  author TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
+INSERT INTO tasks VALUES('t_dstamp','ready','store stamp','FILES: harness/store/blocks.go',NULL,NULL,5,'2026-12-04T02:00',NULL,NULL,'fixture-worker');"
+cat >"$FDHOME/bin/hermes" <<'EOF'
+#!/usr/bin/env bash
+# `kanban comment` lands in the fixture's own comment table (the real CLI does
+# too): the guard's idempotency read must see what the previous pass posted.
+if [ "${1:-} ${2:-}" = "kanban comment" ]; then
+  py=$(command -v python3 || command -v python)
+  exec "$py" - "$HERMES_STUB_DB" "${3:-}" "${4:-}" <<'PYEOF'
+import sqlite3, sys, time
+con = sqlite3.connect(sys.argv[1], timeout=10)
+con.execute("INSERT INTO task_comments(task_id,author,body,created_at) VALUES(?,?,?,?)",
+            (sys.argv[2], "guard", sys.argv[3], int(time.time())))
+con.commit()
+print("commented")
+PYEOF
+fi
+echo "Spawned: 0"
+EOF
+chmod +x "$FDHOME/bin/hermes"
+out=$(HOME="$FDHOME" HERMES_HOME= HERMES_KANBAN_HOME="$FDHOME_N" HERMES_KANBAN_DB= PATH="$(posixpath "$FDHOME/bin"):$PATH" HERMES_STUB_DB="$FDB_N" bash "$GUARD" 2>&1)
+rc=$?
+[ "$rc" -eq 0 ] && ok || bad "T35m: the live pass exited $rc (out: $out)"
+grep -qF 'door stamps: 1 one-way card(s) (t_dstamp)' <<<"$out" \
+	&& ok || bad "T35m: the live pass did not stamp the one-way card (out: $out)"
+n=$(sql "$FDB_N" "SELECT count(*) FROM task_comments WHERE task_id='t_dstamp';")
+[ "$n" = "1" ] && ok || bad "T35m: expected 1 door comment, got $n"
+body=$(sql "$FDB_N" "SELECT body FROM task_comments WHERE task_id='t_dstamp';")
+case "$body" in
+"DOOR: one-way store-format - harness/store/blocks.go"*"receipts-owed: fixture-boot-merge"*) ok ;;
+*) bad "T35m: the stamp body is wrong (got: $body)" ;;
+esac
+out=$(HOME="$FDHOME" HERMES_HOME= HERMES_KANBAN_HOME="$FDHOME_N" HERMES_KANBAN_DB= PATH="$(posixpath "$FDHOME/bin"):$PATH" HERMES_STUB_DB="$FDB_N" bash "$GUARD" 2>&1)
+grep -qF 'door: t_dstamp skipped - the card already carries the store-format stamp' <<<"$out" \
+	&& ok || bad "T35m: the second pass did not skip the duplicate stamp (out: $out)"
+n=$(sql "$FDB_N" "SELECT count(*) FROM task_comments WHERE task_id='t_dstamp';")
+[ "$n" = "1" ] && ok || bad "T35m: the second pass doubled the door comment ($n)"
+rm -rf "$FDHOME"
 
 rm -rf "$TIPBASE" "${TIPROOT}"
 

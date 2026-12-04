@@ -1,0 +1,48 @@
+# one-way door path table v1 - what the review stage escalates.
+#
+# Hand-curated exact paths. NEVER a directory scan: the stored row's shape
+# lives in core/messages.go, which a scan of harness/store/ cannot see.
+#
+#   <class> <token>
+#
+# token: an exact path, a `*`/`?` glob inside one name family, or a trailing
+# slash for a directory prefix. A surface token ending `_test.go` never
+# escalates (a Go test cannot change what ships); a `scripts/*_test.sh` does
+# (a changed spine test is a changed proof).
+#
+# FILE ORDER IS PRECEDENCE: the first class any surface token hits is the
+# card's class. The set of six is closed - a seventh surface is a design
+# event, argued in a card, not an append here.
+
+store-format harness/store/jsonl.go
+store-format harness/store/legacy.go
+store-format harness/store/blocks.go
+store-format harness/store/write.go
+store-format core/messages.go
+store-format core/message_types.go
+
+api-shape api/server.go
+api-shape api/module_routes.go
+api-shape agent/api/server.go
+api-shape agent/api/sockets.go
+api-shape harness/files/routes.go
+api-shape harness/notifications/routes.go
+api-shape harness/observability/routes.go
+api-shape harness/skills/routes.go
+api-shape harness/store/routes.go
+api-shape harness/verdict/routes.go
+api-shape harness/kanban/rest.go
+api-shape harness/continuous/agentsrest.go
+
+security api/hostguard.go
+security cmd/omega/update*.go
+security cmd/omega/desktop*.go
+security cmd/omega/instance_owner*.go
+
+dependency go.mod
+
+funnel-spine scripts/
+funnel-spine .github/workflows/
+
+home-config cmd/omega/config.go
+home-config harness/cron/

@@ -13,15 +13,30 @@ name: Fixtures
 # workflow boots the release binary over a COPY of that fixture and requires health, a
 # green migration, and the known-broken record intact.
 #
-# Runs on every v* tag (nightly tags included, so the channel is gated nightly) and on
-# demand. The red-proof for this gate is the d382f256 run recorded in the card that
-# added it: the same script against a v0.18.0 binary exits nonzero, health never
+# Runs on every v* tag (nightly tags included, so the channel is gated nightly), on
+# every push to dev that touches a store-format path (the SOAK confirmation on the
+# merged tip - the merge battery already ran the same boot as a blocking leg), and
+# on demand. The red-proof for this gate is the d382f256 run recorded in the card
+# that added it: the same script against a v0.18.0 binary exits nonzero, health never
 # answers, and the log names the read-back divergence.
+#
+# The dev paths below are the store-format entries of scripts/oneway-paths.txt. The
+# merge-time leg reads that table, so a path added there is added here in the same
+# change (scripts/oneway-paths_test.sh holds both).
 
 on:
   push:
     tags:
       - 'v*'
+    branches:
+      - dev
+    paths:
+      - 'harness/store/jsonl.go'
+      - 'harness/store/legacy.go'
+      - 'harness/store/blocks.go'
+      - 'harness/store/write.go'
+      - 'core/messages.go'
+      - 'core/message_types.go'
   workflow_dispatch:
 
 permissions:

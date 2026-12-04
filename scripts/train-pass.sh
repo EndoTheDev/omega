@@ -344,6 +344,15 @@ gates_pass() {
       fi
     fi
   fi
+  # store-format landings boot the candidate binary over the committed legacy
+  # fixture AT MERGE (the door's store-format receipt). The migration gate used
+  # to fire only on a v* tag, so a format break landed and waited for the next
+  # release. The door table scopes the leg: a landing that touches no
+  # store-format path does not pay for a build and a boot.
+  if [ -f scripts/fixture-boot.sh ] && [ -f scripts/oneway-paths.txt ]; then
+    echo "==> store fixture boot (merge-time leg, store-format landings)"
+    bash scripts/fixture-boot.sh --landing "$pre" || exit 1
+  fi
   # A probe checkout carries no node_modules (the main checkout does), so the
   # node suite there measures a missing install, not the tree.
   if [ "$sandbox_ran" = "1" ]; then

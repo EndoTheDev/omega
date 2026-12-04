@@ -73,6 +73,17 @@ so a third legal candidate is an OVER-CAP shape: it stays `legal:` on its
 own verdict, takes no slot, and the pass names it in the
 `impl lane over-cap:` line.
 
+ONE-WAY DOORS (review stage only - the door never holds a spawn). Every
+ready candidate is classified from its declared `FILES:` surface against
+`scripts/oneway-paths.txt`: `door: <id>  one-way: <class> (<matched path>)
+- receipts-owed: <names>`, and a one-way card's `legal:` line carries
+`(one-way: <class>; receipts-owed: <names>)`. A live pass posts the same
+class on the card as a `DOOR: one-way ...` comment (idempotent per class),
+so the reviewer cannot miss what it gates on. A card with no
+`FILES:` line is one-way `unprovable` unless it declares the ruled desk
+line `DOOR: two-way - no repo code`; a missing `DOOR:` line is never
+itself a finding, and a declared class the surface contradicts is named.
+
 FACTORY SEATS (2+1, HIS ruling 2026-11-17; the 3+1 ruling of 2026-11-15
 was narrowed after three persist-seam waves): 2 implementation seats + 1
 review lane = 3 concurrent runs maximum. The config knob
@@ -602,6 +613,127 @@ class_of() {  # id -> webui | go | docs  (FILES: line is the truth; body text
   else echo go; fi
 }
 
+# ---- one-way door: the review-stage class, read off the declared surface ----
+# A SECOND axis beside class_of(), whose pair maths must not move: the door
+# prices a card's REVIEW lane, it never holds a spawn (review-only ruling).
+# The class is mechanical - the guard's own word, printed with the verdict and
+# stamped on the card - and a card's `DOOR:` line only cross-checks it:
+#  - the declared surface only (FILES: plus its declared move sources), never
+#    free prose: a card with no FILES line cannot prove its surface, so it is
+#    one-way `unprovable` unless it declares the ruled desk line
+#    `DOOR: two-way - no repo code` - the one shape where an absent surface is
+#    a positive claim instead of an accident.
+#  - body-absent DOOR: is two-way: a missing declaration is never itself a
+#    finding; an explicit claim that disagrees with the surface is named.
+#  - a declared one-way class on a clean surface still escalates (the safe
+#    direction): the surface can raise a class, never lower one.
+#  - `_test.go` tokens are dropped before matching (a Go test cannot change
+#    what ships); `scripts/*_test.sh` is not (a changed spine proof is a
+#    changed spine).
+ONEWAY_LIST="${ONEWAY_LIST:-scripts/oneway-paths.txt}"
+ONEWAY_CLASS=""; ONEWAY_HIT=""; ONEWAY_TOKENS=""
+DOOR_CLASS=""; DOOR_WHY=""; DOOR_RECEIPTS=""; DOOR_NOTE=""
+
+oneway_token_matches() {  # token pattern -> 0 on a hit
+  case "$2" in
+    */) [ "$1" = "${2%/}" ] || [[ "$1" == "$2"* ]] ;;
+    *\**|*\?*) [[ "$1" == $2 ]] ;;
+    *) [ "$1" = "$2" ] ;;
+  esac
+}
+
+oneway_class_of_token() {  # token -> class of the first table entry it hits
+  local tok="$1" class pat
+  [ -f "$ONEWAY_LIST" ] || return 1
+  while read -r class pat; do
+    case "$class" in ''|\#*) continue ;; esac
+    [ -n "${pat:-}" ] || continue
+    oneway_token_matches "$tok" "$pat" && { printf '%s' "$class"; return 0; }
+  done <"$ONEWAY_LIST"
+  return 1
+}
+
+oneclass_of() {  # id -> sets ONEWAY_CLASS/ONEWAY_HIT/ONEWAY_TOKENS; 1 = no hit
+  # Table order is precedence, not token order: one card can name a dependency
+  # and a store file, and the more expensive class must win.
+  local id="$1" files class pat tok
+  ONEWAY_CLASS=""; ONEWAY_HIT=""; ONEWAY_TOKENS=""
+  [ -f "$ONEWAY_LIST" ] || return 1
+  files=$(dbq "SELECT body FROM tasks WHERE id='$id';" | grep -i '^FILES:' | cut -d: -f2- | tr '\n' ' ' || true)
+  [ -n "${files//[[:space:]]/}" ] || return 1
+  # tokens_of expands brace lists and move sources; candidate_tokens adds the
+  # prose move sources a FILES line may not name; the raw word list adds the
+  # names the rooted scan cannot see (go.mod is not under a watched prefix).
+  ONEWAY_TOKENS=$({ candidate_tokens "$id"; printf '%s\n' $files; } | sort -u)
+  while read -r class pat; do
+    case "$class" in ''|\#*) continue ;; esac
+    [ -n "${pat:-}" ] || continue
+    while IFS= read -r tok; do
+      [ -n "$tok" ] || continue
+      case "$tok" in *_test.go) continue ;; esac
+      if oneway_token_matches "$tok" "$pat"; then
+        ONEWAY_CLASS="$class"; ONEWAY_HIT="$tok"; return 0
+      fi
+    done <<<"$ONEWAY_TOKENS"
+  done <"$ONEWAY_LIST"
+  return 1
+}
+
+receipts_for() {  # class, surface -> the receipt names the review owes
+  case "$1" in
+    store-format) printf 'fixture-boot-merge' ;;
+    api-shape)    printf 'route-diff compat-read' ;;
+    security)     printf 'security-read' ;;
+    dependency)   printf 'gomod-diff matrix' ;;
+    funnel-spine)
+      if grep -q '^\.github/workflows/' <<<"${2:-}"; then
+        printf 'dispatch-suite verdict-delta workflow-run'
+      else
+        printf 'dispatch-suite verdict-delta'
+      fi ;;
+    home-config)  printf 'config-read config-fixture-owed' ;;
+    *)            printf 'files-surface' ;;
+  esac
+}
+
+door_declared() {  # id -> "two-way" | "one-way <class>" | "" (no DOOR: line)
+  local line
+  line=$(dbq "SELECT body FROM tasks WHERE id='$1';" | grep -i '^DOOR:' | head -1 | cut -d: -f2- || true)
+  line="${line#"${line%%[![:space:]]*}"}"
+  case "$line" in
+    two-way*) printf 'two-way' ;;
+    one-way*)
+      line="${line#one-way}"
+      printf 'one-way %s' "$(printf '%s' "${line#"${line%%[![:space:]]*}"}" | awk '{print $1}')" ;;
+  esac
+}
+
+door_verdict() {  # id -> one-way verdict in DOOR_*; 1 = two-way
+  local id="$1" decl cls
+  DOOR_CLASS=""; DOOR_WHY=""; DOOR_RECEIPTS=""; DOOR_NOTE=""; ONEWAY_TOKENS=""
+  decl=$(door_declared "$id")
+  if oneclass_of "$id"; then
+    DOOR_CLASS="$ONEWAY_CLASS"; DOOR_WHY="$ONEWAY_HIT"
+    case "$decl" in
+      two-way) DOOR_NOTE=" [declared two-way; the write surface decides]" ;;
+      one-way\ *)
+        [ "${decl#one-way }" != "$DOOR_CLASS" ] \
+          && DOOR_NOTE=" [declared ${decl#one-way }; the write surface raises it to $DOOR_CLASS]" ;;
+    esac
+  elif [ "${decl%% *}" = one-way ]; then
+    cls="${decl#one-way }"
+    DOOR_CLASS="${cls:-unprovable}"
+    DOOR_WHY="declared, and no $DOOR_CLASS path on the declared surface"
+  elif files_line_absent "$id"; then
+    [ "$decl" = two-way ] && return 1        # the desk line: no repo code
+    DOOR_CLASS="unprovable"; DOOR_WHY="no FILES: line - the write surface is unprovable"
+  else
+    return 1
+  fi
+  DOOR_RECEIPTS=$(receipts_for "$DOOR_CLASS" "$ONEWAY_TOKENS")
+  return 0
+}
+
 overlaps() {  # candidate tokens, running tokens -> hit if any token pair overlaps
   # a token matches if the strings are equal, or one is a directory prefix of
   # the other. Trailing slashes are normalized first - "harness/http_channel/"
@@ -969,7 +1101,7 @@ if [ -n "$SEAT_NOTE" ]; then
 else
   echo "seats: $IMPL_SEATS implementation + $REVIEW_SEATS review = $TOTAL_SEATS max ($CAPSRC)"
 fi
-PARKED=(); LEGAL=0; UNSLOTTED=()
+PARKED=(); LEGAL=0; UNSLOTTED=(); DOOR_STAMPS=()
 
 # guard bug #4 (2026-10-25) is RETIRED (2026-11-09): hermes kanban
 # dispatch once claimed a card that had flipped ready -> review mid-pass
@@ -1106,11 +1238,24 @@ for c in "${ALL_READY[@]:-}"; do
     UNSLOTTED+=("$c")
   fi
   rm -f "$CTOK"
+  # The door verdict prints for EVERY ready candidate, held or not: the class
+  # prices the review lane, and a card held off this pass is reviewed all the
+  # same. It never touches HOLD.
+  DOORV=0
+  if door_verdict "$c"; then DOORV=1; fi
+  if [ "$DOORV" = 1 ]; then
+    echo "door: $c  one-way: $DOOR_CLASS ($DOOR_WHY) - receipts-owed: $DOOR_RECEIPTS$DOOR_NOTE"
+    DOOR_STAMPS+=("$c|$DOOR_CLASS|$DOOR_WHY|$DOOR_RECEIPTS")
+  fi
   if [ "$HOLD" = 1 ]; then
     echo "hold: $c  ($WHY)"
     PARKED+=("$c")
   else
-    echo "legal: $c"
+    if [ "$DOORV" = 1 ]; then
+      echo "legal: $c  (one-way: $DOOR_CLASS; receipts-owed: $DOOR_RECEIPTS)"
+    else
+      echo "legal: $c"
+    fi
     LEGAL=$((LEGAL+1))
     PASS_CLASS="$PASS_CLASS,$CC"
     if [ "$CC" = go ]; then   # same-pass disjointness proof for the NEXT go candidate
@@ -1569,6 +1714,35 @@ if [ "$TIP_HOLD" = 1 ]; then
 fi
 
 [ "$DRY" = 1 ] && { echo "cap=$CAP"; echo "(dry-run: no dispatch)"; exit 0; }
+
+# ---- the door stamp: a one-way card carries its class on the card -----------
+# Review-only (the door never holds a spawn): the stamp is a comment the
+# reviewer cannot miss, and it names the receipts the verdict gate owes.
+# Idempotent per CLASS, not per latest comment: a card that ran and was
+# onboarded must not collect a second copy on its next ready pass, while a
+# surface that moved to a higher class still gets its new stamp.
+DOORDONE=0; DOORIDS=""
+for entry in "${DOOR_STAMPS[@]:-}"; do
+  [ -n "$entry" ] || continue
+  cid="${entry%%|*}"; rest="${entry#*|}"
+  dcls="${rest%%|*}"; rest="${rest#*|}"
+  dwhy="${rest%%|*}"; drec="${rest#*|}"
+  PREV=$(dbq "SELECT count(*) FROM task_comments WHERE task_id='$cid' AND body LIKE 'DOOR: one-way $dcls%';" || true)
+  if [ "${PREV:-0}" -gt 0 ] 2>/dev/null; then
+    echo "door: $cid skipped - the card already carries the $dcls stamp"
+    continue
+  fi
+  DRC=0
+  DOUT=$(hermes kanban comment "$cid" "DOOR: one-way $dcls - $dwhy
+receipts-owed: $drec" 2>&1) || DRC=$?
+  if [ "$DRC" -eq 0 ]; then
+    DOORDONE=$((DOORDONE + 1)); DOORIDS="${DOORIDS:+$DOORIDS }$cid"
+  else
+    echo "door: $cid stamp FAILED (rc=$DRC) - the review lane reads this card without its class: $DOUT" >&2
+  fi
+done
+[ "${#DOOR_STAMPS[@]}" -gt 0 ] && echo "door stamps: $DOORDONE one-way card(s)${DOORIDS:+ ($DOORIDS)}"
+
 
 # guard bug #11 (2026-10-30): recompute_ready (kanban_db.py:2035) runs on
 # every `hermes kanban dispatch` and promotes todo/blocked cards whose
