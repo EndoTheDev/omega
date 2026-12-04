@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/datadir"
 	"github.com/EndoTheDev/omega/harness/store"
 )
@@ -155,8 +155,6 @@ func firstLineOfDesc(desc string) string {
 	}
 	return desc
 }
-
-func NewPlugin() *Plugin { return &Plugin{} }
 
 // NewPluginWithHome creates the plugin against an explicit root home, so the rewrite door
 // writes the same home the rest of the process serves (the continuous capsule's shape).

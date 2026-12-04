@@ -27,7 +27,7 @@ func (s fixedSectioner) PromptSections(core.PromptBuildOptions) []core.PromptSec
 
 func TestPromptInspectDumpsTheAssembledPrompt(t *testing.T) {
 	mctx := &core.Context{}
-	if _, err := agent.MountAllAPI([]agent.Plugin{NewPlugin(), prompt.NewPlugin()}, mctx, nil, nil); err != nil {
+	if _, err := agent.MountAllAPI([]agent.Plugin{NewPluginWithHome(t.TempDir()), prompt.NewPlugin()}, mctx, nil, nil); err != nil {
 		t.Fatalf("mount: %v", err)
 	}
 	builder, ok := mctx.Services().Resolve("prompt").(agent.PromptBuilder)

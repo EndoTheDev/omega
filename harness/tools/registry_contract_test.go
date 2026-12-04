@@ -10,7 +10,7 @@ import (
 // The registry's contract: the tools capsule ships the grep + glob search tools.
 
 func TestPluginContract(t *testing.T) {
-	p := NewPlugin()
+	p := NewPluginWithHome(t.TempDir())
 	if p.Name() != "tools" {
 		t.Fatalf("Name = %q, want %q", p.Name(), "tools")
 	}
@@ -30,7 +30,7 @@ func TestPluginContract(t *testing.T) {
 }
 
 func TestRegistryMountRegistersSearchTools(t *testing.T) {
-	p := NewPlugin()
+	p := NewPluginWithHome(t.TempDir())
 	ctx := &core.Context{}
 	if _, err := agent.MountAllAPI([]agent.Plugin{p}, ctx, nil, nil); err != nil {
 		t.Fatalf("api mount: %v", err)

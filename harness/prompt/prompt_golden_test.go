@@ -51,7 +51,7 @@ func wireContext(t *testing.T, skillDir string, memCfg memory.Config) *core.Cont
 		observability.NewPlugin(),
 		memory.NewPlugin(),
 		skills.NewPlugin(),
-		tools.NewPlugin(),
+		tools.NewPluginWithHome(t.TempDir()),
 		files.NewPlugin(),
 		terminal.NewShellPlugin(),
 		NewPlugin(),
