@@ -187,6 +187,21 @@ printf 'menu-pin %s\n' "$*" >>"${MENU_PIN_WITNESS:-/dev/null}"
 exit "${MENU_PIN_RC:-0}"
 MP
   chmod +x "$REPO/scripts/menu-pin.sh"
+  # identity-purity.sh rides the train's identity law leg (b4fb8ce8); the mock
+  # tree must stage it or the leg reads 127 and the batch un-lands. The real
+  # script has its own suite (identity-purity_test.sh); here it only needs to exist.
+  cat >"$REPO/scripts/identity-purity.sh" <<'IP'
+#!/usr/bin/env bash
+exit 0
+IP
+  chmod +x "$REPO/scripts/identity-purity.sh"
+  # code-health.sh rides the per-merge gocyclo leg (v0.19.4's ratchet); same
+  # staging rule as above - the real budgets have their own suite.
+  cat >"$REPO/scripts/code-health.sh" <<'CH'
+#!/usr/bin/env bash
+exit 0
+CH
+  chmod +x "$REPO/scripts/code-health.sh"
   git -C "$REPO" add -A
   git -C "$REPO" commit -qm "base"
   git -C "$REPO" branch -M dev
