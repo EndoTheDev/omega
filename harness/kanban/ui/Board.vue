@@ -391,6 +391,7 @@
     boardRenamePath,
     bodyPreview,
     canRemoveBoard,
+    clampLaneAssignee,
     clampLaneLabel,
     columns,
     fetchAgentOptions,
@@ -982,7 +983,7 @@
   function submitLaneAssignee() {
     const status = laneAssigning.value;
     if (!status) return;
-    void saveLaneAssignee(status, laneAssigneeDraft.value);
+    void saveLaneAssignee(status, clampLaneAssignee(laneAssigneeDraft.value));
   }
 
   function clearLaneAssignee(status: string) {

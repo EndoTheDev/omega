@@ -12,6 +12,7 @@
 #            reached on the band title instead - the header's press never bubbles. The
 #            header's menu is Rename lane, plus Reset lane name only while the label
 #            differs from the status; both relabel the header through the PUT's answer.
+#            Its default-assignee seat (Set/Clear, "" clears) seeds the lane's new cards.
 #   card     Delete joins the card menu behind the same arm, and the DELETE really removes
 #            the card (server agrees).
 #   session  a session row menus Copy id; the row writes the session's id through the ONE
@@ -173,8 +174,8 @@ step "ok: Escape closes the board menu"
 right_click_js "$(lane_rect_js todo)"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
   die "the lane header's right-click opened no menu"
-assert_eq "$(menu_rows)" "Rename lane" "an unrenamed lane header menus Rename lane alone"
-step "ok: the lane header's right-click opens Rename lane"
+assert_eq "$(menu_rows)" "Rename lane|Set default assignee" "an unrenamed lane header menus Rename lane and its assignee seat"
+step "ok: the lane header's right-click opens Rename lane and Set default assignee"
 
 click_row "Rename lane"
 wait_js '(() => !!document.querySelector(".board-col[data-status=todo] .lane-rename-input"))()' 10 ||
@@ -188,7 +189,7 @@ step "ok: Rename lane relabels the header from the server's answer"
 right_click_js "$(lane_rect_js todo)"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
   die "the renamed lane header's right-click opened no menu"
-assert_eq "$(menu_rows)" "Rename lane|Reset lane name" "a renamed lane header adds Reset lane name"
+assert_eq "$(menu_rows)" "Rename lane|Reset lane name|Set default assignee" "a renamed lane header adds Reset lane name beside the seat"
 ab press Escape >/dev/null 2>&1
 wait_js '(() => !document.querySelector(".context-menu"))()' 10 ||
   die "Escape did not close the lane menu"
@@ -202,7 +203,75 @@ wait_js "(() => {const n=document.querySelector('.board-col[data-status=todo] .c
   die "Reset lane name left the header reading: $(lane_head_name)"
 step "ok: Reset lane name puts the status back"
 
-# --- 3. the card menu's Delete: arm, then confirm -------------------------
+# --- 3. the lane's default-assignee seat ---------------------------------
+# The seed is one status per board, "" clears it, and the PUT answers the board's whole
+# map - so the repainted menu is the server's own receipt. The lane's + door then seeds
+# its create form's assignee field, and the card added there wears the seed.
+right_click_js "$(lane_rect_js todo)"
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
+  die "the lane header's right-click opened no menu"
+click_row "Set default assignee"
+wait_js '(() => !!document.querySelector(".board-col[data-status=todo] .lane-default-input"))()' 10 ||
+  die "Set default assignee never opened the header's seat"
+js "(function(){var i=document.querySelector('.board-col[data-status=todo] .lane-default-input');if(!i) return 0;i.focus();i.value='j119-$TAG';i.dispatchEvent(new Event('input',{bubbles:true}));return 1})()" >/dev/null
+ab press Enter >/dev/null 2>&1
+if ! wait_js "(() => {const n=document.querySelector('.board-notice'); return !!n && (n.textContent||'').includes('lane todo seeds new cards as j119-$TAG')})()" 15; then
+  die "the lane default assignee reported: $(notice_text)"
+fi
+step "ok: Set default assignee saves the seed and says so"
+
+right_click_js "$(lane_rect_js todo)"
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
+  die "the seeded lane header's right-click opened no menu"
+assert_eq "$(menu_rows)" "Rename lane|Default assignee: j119-$TAG|Clear default assignee" "a seeded lane header names the default and offers Clear"
+ab press Escape >/dev/null 2>&1
+wait_js '(() => !document.querySelector(".context-menu"))()' 10 ||
+  die "Escape did not close the seeded lane menu"
+
+js "(function(){var b=document.querySelector('.board-col[data-status=todo] .col-create-btn');if(!b) return 0;b.click();return 1})()" >/dev/null
+wait_js '(() => !!document.querySelector(".board-col[data-status=todo] .col-create-assignee"))()' 10 ||
+  die "the + door opened no create form"
+seeded=$(jsq '(() => {const i=document.querySelector(".board-col[data-status=todo] .col-create-assignee"); return i?i.value:"none"})()')
+assert_eq "${seeded//\"/}" "j119-$TAG" "the new-card door seeds the assignee field from the lane's default"
+js "(function(){var i=document.querySelector('.board-col[data-status=todo] .col-create-title');if(!i) return 0;i.focus();i.value='j119 $TAG seeded';i.dispatchEvent(new Event('input',{bubbles:true}));return 1})()" >/dev/null
+js "(function(){var b=document.querySelector('.board-col[data-status=todo] .col-add-btn');if(!b) return 0;b.click();return 1})()" >/dev/null
+# the create's receipt is the WIRE first: the UI's own POST carries the seeded assignee.
+if ! poll_http "${JOURNEY_BASE_URL}/tasks?board=${BOARD}" "\"assignee\":\"j119-$TAG\"" 15; then
+  die "the seeded create never reached GET /tasks as @j119-$TAG: notice=$(notice_text)"
+fi
+# and the grid must paint it: the card row carries the seeded chip.
+if ! poll_js "(() => [...document.querySelectorAll('.board-col[data-status=todo] .card')].some(c => (c.textContent||'').includes('j119 $TAG seeded') && (c.textContent||'').includes('@j119-$TAG')))()" 15; then
+  cards=$(jsq '(() => [...document.querySelectorAll(".board-col[data-status=todo] .card")].map(function(c){return (c.textContent||"").slice(0,60)}).join(" || "))()')
+  die "the seeded card never rendered with its assignee chip: cards=[$cards]"
+fi
+SEEDED_CARD=$(jsq "(() => {const c=[...document.querySelectorAll('.board-col[data-status=todo] .card')].find(x => (x.textContent||'').includes('j119 $TAG seeded')); return c?c.dataset.id:''})()")
+SEEDED_CARD=${SEEDED_CARD//\"/}
+[ -n "$SEEDED_CARD" ] || die "the seeded card carries no id on the grid"
+# the board's own Delete refuses a board that still holds cards, so this witness leaves by
+# REST: its CREATE was the proof, and step 4 owns the card menu's Delete.
+curl -s -X DELETE "${JOURNEY_BASE_URL}/tasks/${SEEDED_CARD}?board=${BOARD}" >/dev/null 2>&1
+if curl -s "${JOURNEY_BASE_URL}/tasks?board=${BOARD}" | tr -d '\r' | grep -q "$SEEDED_CARD"; then
+  die "the seeded card $SEEDED_CARD survived its DELETE"
+fi
+step "ok: the + door's card carried the lane's default assignee"
+
+right_click_js "$(lane_rect_js todo)"
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
+  die "the seeded lane header's third right-click opened no menu"
+click_row "Clear default assignee"
+if ! wait_js "(() => {const n=document.querySelector('.board-notice'); return !!n && (n.textContent||'').includes('lane todo default assignee cleared')})()" 15; then
+  die "the default-assignee clear reported: $(notice_text)"
+fi
+right_click_js "$(lane_rect_js todo)"
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
+  die "the cleared lane header's right-click opened no menu"
+assert_eq "$(menu_rows)" "Rename lane|Set default assignee" "clearing the default returns the lane's menu to the unseeded rows"
+ab press Escape >/dev/null 2>&1
+wait_js '(() => !document.querySelector(".context-menu"))()' 10 ||
+  die "Escape did not close the cleared lane menu"
+step "ok: Clear default assignee drops the seed"
+
+# --- 4. the card menu's Delete: arm, then confirm -------------------------
 right_click_js "$(card_rect_js "$CARD")"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
   die "card $CARD: the right-click opened no menu"
@@ -234,7 +303,7 @@ esac
 step "ok: Delete needed two picks and the server dropped the card"
 CARD=""
 
-# --- 4. the session row's Copy id ----------------------------------------
+# --- 5. the session row's Copy id ----------------------------------------
 wait_js "(() => [...document.querySelectorAll('.session-list li')].some((r)=>(r.innerText||'').includes('$LABEL')))()" 20 ||
   die "the journey session row never rendered"
 right_click_js "(() => {const row=[...document.querySelectorAll('.session-list li')].find(r=>(r.innerText||'').includes('$LABEL')); if(!row) return ''; const r=row.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
@@ -261,7 +330,7 @@ payload=$(jsq '(() => {const a=(window.__copyArgs||[]); return a.length?a[a.leng
 assert_eq "${payload//\"/}" "$JRN_ID" "Copy id wrote the row's own session id"
 step "ok: Copy id is on the session row and writes the id"
 
-# --- 5. the board's Delete: arm, then confirm ----------------------------
+# --- 6. the board's Delete: arm, then confirm ----------------------------
 # the board under the pointer must be THIS run's board: a reload (the statusbar step below)
 # re-boots the SPA onto the registry's current board, and a menu fired at the wrong board
 # would delete the wrong row.
@@ -299,7 +368,7 @@ if grep -q "\"name\":\"$BOARD\"" "$probe" 2>/dev/null; then
 fi
 step "ok: Delete needed two picks and the board left the registry"
 
-# --- 6. the statusbar's Reset row ----------------------------------------
+# --- 7. the statusbar's Reset row ----------------------------------------
 # LAST, because this step reloads the SPA - and a reload re-boots onto the registry's
 # current board, which is no longer this run's board.
 right_click_js "(() => {const b=document.querySelector('.statusbar'); if(!b) return ''; const r=b.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"

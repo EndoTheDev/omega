@@ -17,6 +17,7 @@ import {
   DEFAULT_BOARD_NAME,
   HEARTBEAT_STALE_MS,
   HEARTBEAT_TICK_MS,
+  LANE_ASSIGNEE_MAX,
   LANE_EASE_MS,
   LANE_LABEL_MAX,
   LANE_RAIL_PX,
@@ -30,6 +31,7 @@ import {
   boardOf,
   boardRenamePath,
   canRemoveBoard,
+  clampLaneAssignee,
   clampLaneLabel,
   columns,
   fetchAgentOptions,
@@ -1072,6 +1074,26 @@ test("clampLaneLabel counts CODE POINTS, like the server's rune cap", () => {
   const astral = "\u{1F680}".repeat(40); // 40 code points = 80 UTF-16 units
   assert.equal(clampLaneLabel(astral), astral, "an astral name at the cap survives whole");
   assert.equal(clampLaneLabel(astral + "x"), astral, "the 41st code point is cut, not the glyph");
+});
+
+test("the default-assignee cap is ONE number on both sides of the wire", () => {
+  assert.equal(LANE_ASSIGNEE_MAX, 64);
+  const go = readFileSync(join(uiRoot, "..", "harness", "kanban", "boards.go"), "utf8");
+  const match = go.match(/const LaneAssigneeMax = (\d+)/);
+  assert.ok(match, "the server declares its assignee cap");
+  assert.equal(LANE_ASSIGNEE_MAX, Number(match[1]), "the seat's cap mirrors the server's cap");
+});
+
+test("clampLaneAssignee reuses the label cap's code-point law at the seat's cap", () => {
+  assert.equal(clampLaneAssignee("  cody  "), "cody", "the draft is trimmed like the server");
+  assert.equal(clampLaneAssignee("x".repeat(64)), "x".repeat(64), "exactly the cap passes");
+  assert.equal(clampLaneAssignee("x".repeat(65)), "x".repeat(64), "one over the cap is cut");
+  const astral = "\u{1F680}".repeat(64); // 64 code points = 128 UTF-16 units
+  assert.equal(clampLaneAssignee(astral + "x"), astral, "the 65th code point is cut, not the glyph");
+  const boardVue = readFileSync(join(uiRoot, "..", "harness", "kanban", "ui", "Board.vue"), "utf8");
+  const fn = boardVue.slice(boardVue.indexOf("function submitLaneAssignee"));
+  const body = fn.slice(0, fn.indexOf("\n  }"));
+  assert.match(body, /clampLaneAssignee\(laneAssigneeDraft\.value\)/, "the seat clamps before the write");
 });
 
 test("a lane's open seat outranks its rail: create, rename and the assignee seat hold the column", () => {
