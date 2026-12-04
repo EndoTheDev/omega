@@ -41,6 +41,24 @@
   --mono: 'JetBrains Mono', ui-monospace, monospace;
   --sans: 'Public Sans', system-ui, sans-serif;
 
+  /* THE IDENTITY TIER: the kit root's type knobs. The app declares them so the
+     kit's own 13px base never wins where a kit component renders; the family and
+     dim slots alias the app tokens - one home per stack and gray, never a copy. */
+  --ui-font-size: 14px;
+  --ui-font-sans: var(--sans);
+  --ui-font-mono: var(--mono);
+  --ui-line-height: 1.2;
+  --ui-text-dim: var(--text-dim);
+
+  /* THE ROW TIER: dense list rows (the registry-row family and its consumers).
+     The name equals the base size; hierarchy rides the 500 weight alone, and the
+     name is SANS - both are settled, not accidents. */
+  --row-name: 14px;
+  --row-name-weight: 500;
+  --row-desc: 12px;
+  --row-meta: 11px;
+  --row-pad: 10px;
+
   /* the top bar's height - ONE number: the bar's own box, the palette
      overlay's anchor (it hangs from this edge) and the tab-bar contract
      all read it (card t_d4443ab5). */

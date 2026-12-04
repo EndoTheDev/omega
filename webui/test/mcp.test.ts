@@ -307,7 +307,7 @@ test("the row speaks the design tokens: status dot, transport pill, no bare mono
   // the name lead typography is the shared.reg-row-name (the row law's line 1).
   assert.match(src, /class="mcp-name reg-row-name"/, "the server name rides the shared row-law name line");
   const anatomy = read(root, "webui", "app", "assets", "css", "registry-row.css");
-  assert.match(anatomy, /\.reg-row-name\s*\{[^}]*font-weight:\s*600/, "the shared anatomy carries the semibold name line");
+  assert.match(anatomy, /\.reg-row-name\s*\{[^}]*font-weight:\s*var\(--row-name-weight\)/, "the shared anatomy carries the row tier's name weight");
   assert.match(src, /serverEnabled\(s\)/, "the disabled row renders muted-but-visible in the template");
   assert.match(src, /\.mcp-off \.mcp-name/, "its muted styling ships in the stylesheet");
   // the state cluster rides the row law's subtitle line (it never wraps off the row).

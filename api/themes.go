@@ -64,6 +64,7 @@ var themeTokenKeys = map[string]bool{
 	"accent": true, "unread": true,
 	"z0": true, "z1": true, "z1-raised": true, "z2": true,
 	"stroke": true, "text": true, "text-dim": true,
+	"ui-text-dim": true,
 	"ok": true, "warn": true, "err": true,
 	"shadow-1": true, "shadow-2": true,
 }
@@ -144,7 +145,7 @@ func loadTheme(dir, fileName string) Theme {
 		clean := strings.TrimPrefix(strings.TrimSpace(k), "--")
 		if !themeTokenKeys[clean] {
 			return Theme{ID: id, Name: name, Base: base,
-				Error: fmt.Sprintf("unknown token %q (allowed: accent, unread, z0, z1, z1-raised, z2, stroke, text, text-dim, ok, err, shadow-1, shadow-2)", k)}
+				Error: fmt.Sprintf("unknown token %q (allowed: accent, unread, z0, z1, z1-raised, z2, stroke, text, text-dim, ui-text-dim, ok, warn, err, shadow-1, shadow-2)", k)}
 		}
 		tokens[clean] = s
 	}
