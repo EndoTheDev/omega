@@ -55,10 +55,16 @@ export function laneFolded(status: string, count: number, pins: LanePins): boole
   return count <= 0;
 }
 
-/** a seat that lives in the column body (the create form, the rename input) holds its lane
- * open: a rail cannot host either, so the seat would be unreachable. */
-export function laneSeatOpen(status: string, createOpen: string | null, renaming: string): boolean {
-  return createOpen === status || renaming === status;
+/** a seat that lives in the column body (the create form, the rename input, the default
+ * assignee input) holds its lane open: a rail cannot host any of them, so the seat would
+ * be unreachable. */
+export function laneSeatOpen(
+  status: string,
+  createOpen: string | null,
+  renaming: string,
+  assigning = "",
+): boolean {
+  return createOpen === status || renaming === status || assigning === status;
 }
 
 export function toggleLanePin(
@@ -177,12 +183,20 @@ export interface BoardInfo {
   // lane_labels carries the board's status->label overrides (absent when none):
   // lanes ARE the nine fixed statuses, so this only renames their headers.
   lane_labels?: LaneLabels;
+  // lane_assignees carries the board's status->default-assignee seeds (absent when
+  // none): a card created in that lane starts with this assignee, and stays editable.
+  lane_assignees?: LaneAssignees;
 }
 
 export type LaneLabels = Record<string, string>;
 
+export type LaneAssignees = Record<string, string>;
+
 // The header's length cap, mirrored by the server's LaneLabelMax.
 export const LANE_LABEL_MAX = 40;
+
+// The default-assignee seat's cap, mirrored by the server's LaneAssigneeMax.
+export const LANE_ASSIGNEE_MAX = 64;
 
 /** the board's display name for a lane; the status is the fallback AND the identity. */
 export function laneLabel(status: string, labels: LaneLabels | undefined): string {
@@ -200,6 +214,23 @@ export function clampLaneLabel(label: string, max: number = LANE_LABEL_MAX): str
 /** the lane rename rides the board's own row: one status, per board. */
 export function laneLabelPath(board: string, status: string): string {
   return `/boards/${encodeURIComponent(board)}/lanes/${encodeURIComponent(status)}`;
+}
+
+/** the lane's default-assignee seat rides the same row: one status, per board. */
+export function laneAssigneePath(board: string, status: string): string {
+  return `${laneLabelPath(board, status)}/assignee`;
+}
+
+/** the seed a new card starts with in this lane; "" when the lane seeds nothing. The
+ * value is a SEED - the create form's own field stays the authority after it lands. */
+export function laneAssignee(status: string, defaults: LaneAssignees | undefined): string {
+  return (defaults?.[status] ?? "").trim();
+}
+
+/** the default-assignee seat's cap: the label cap's code-point law, at the server's
+ * LaneAssigneeMax. */
+export function clampLaneAssignee(name: string): string {
+  return clampLaneLabel(name, LANE_ASSIGNEE_MAX);
 }
 
 export function isCurrentBoard(b: BoardInfo): boolean {

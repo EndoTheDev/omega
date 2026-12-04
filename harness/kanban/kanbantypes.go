@@ -58,11 +58,14 @@ func ValidPriority(p int) bool { return p >= 0 }
 var ErrTaskNotFound = errors.New("task not found")
 
 type BoardInfo struct {
-	Name string `json:"name"`
-	Current bool `json:"current"`
+	Name    string `json:"name"`
+	Current bool   `json:"current"`
 	// LaneLabels carries the board's status->label overrides, absent when none.
 	// The status stays the identity; this is the board's display name for it.
 	LaneLabels map[string]string `json:"lane_labels,omitempty"`
+	// LaneAssignees carries the board's status->default-assignee seeds, absent when
+	// none. A seed fills a new card's assignee; the card stays editable after it.
+	LaneAssignees map[string]string `json:"lane_assignees,omitempty"`
 }
 
 type BoardLister interface {
@@ -75,6 +78,14 @@ type BoardLister interface {
 type LaneLabeler interface {
 	LaneLabels(ctx context.Context, board string) (map[string]string, error)
 	SetLaneLabel(ctx context.Context, board, status, label string) (map[string]string, error)
+}
+
+// LaneAssigner is the optional per-board lane default-assignee capability on the kanban
+// seam. It seeds a new card's assignee from the lane it is created in; a store without
+// it registers no default-assignee route, so that path answers 404.
+type LaneAssigner interface {
+	LaneAssignees(ctx context.Context, board string) (map[string]string, error)
+	SetLaneAssignee(ctx context.Context, board, status, assignee string) (map[string]string, error)
 }
 
 // Reorderer is the optional drag-order capability on the kanban seam.

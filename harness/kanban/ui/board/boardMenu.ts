@@ -31,15 +31,18 @@ export function boardMenuItems(
 }
 
 // The lane header's rows. Lanes ARE the nine fixed statuses: Rename relabels one
-// header, and Reset only exists while that header carries a label - there is no
-// create and no delete, because a status cannot be created.
+// header, Reset only exists while that header carries a label, and the default
+// assignee seed is set (or cleared) here - there is no create and no delete, because
+// a status cannot be created.
 export interface LaneMenuDeps {
   rename: () => void;
   reset: () => void;
+  setAssignee: () => void;
+  clearAssignee: () => void;
 }
 
 export function laneMenuItems(
-  lane: { status: string; label: string },
+  lane: { status: string; label: string; assignee?: string },
   deps: LaneMenuDeps,
 ): ContextMenuEntry[] {
   const rows: ContextMenuEntry[] = [
@@ -47,6 +50,20 @@ export function laneMenuItems(
   ];
   if (lane.label !== lane.status) {
     rows.push({ id: "lane:reset", label: "Reset lane name", run: deps.reset });
+  }
+  const assignee = (lane.assignee ?? "").trim();
+  rows.push({ kind: "separator" });
+  rows.push({
+    id: "lane:assignee",
+    label: assignee ? `Default assignee: ${assignee}` : "Set default assignee",
+    run: deps.setAssignee,
+  });
+  if (assignee) {
+    rows.push({
+      id: "lane:assignee-clear",
+      label: "Clear default assignee",
+      run: deps.clearAssignee,
+    });
   }
   return rows;
 }

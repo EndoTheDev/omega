@@ -17,6 +17,7 @@ import {
   DEFAULT_BOARD_NAME,
   HEARTBEAT_STALE_MS,
   HEARTBEAT_TICK_MS,
+  LANE_ASSIGNEE_MAX,
   LANE_EASE_MS,
   LANE_LABEL_MAX,
   LANE_RAIL_PX,
@@ -30,6 +31,7 @@ import {
   boardOf,
   boardRenamePath,
   canRemoveBoard,
+  clampLaneAssignee,
   clampLaneLabel,
   columns,
   fetchAgentOptions,
@@ -38,6 +40,8 @@ import {
   hasPriorityChip,
   heartbeatChip,
   isBoardPath,
+  laneAssignee,
+  laneAssigneePath,
   laneFolded,
   laneLabel,
   laneLabelPath,
@@ -256,8 +260,8 @@ test("lane rails: every lane carries the fold control and no settled branch surv
   );
   assert.match(
     boardVue,
-    /if \(laneSeatOpen\(status, createOpen\.value, laneRenaming\.value\)\) return false;/,
-    "an open seat (create form or rename input) holds the lane open",
+    /if \(laneSeatOpen\(status, createOpen\.value, laneRenaming\.value, laneAssigning\.value\)\) return false;/,
+    "an open seat (create form, rename or assignee input) holds the lane open",
   );
   // a live drag freezes the lane shapes: the optimistic reorder must never re-lay-out.
   assert.match(boardVue, /const frozenLanes = ref<Record<string, boolean> \| null>\(null\)/, "the drag holds a fold snapshot");
@@ -991,7 +995,7 @@ test("the board and its drawer render their action seats on the kit", () => {
   }
 
   // every seat but the form submits is the kit's
-  assert.equal((boardVue.match(/<BandButton/g) ?? []).length, 13, "band + lane + card + lane-rename seats all ride the kit");
+  assert.equal((boardVue.match(/<BandButton/g) ?? []).length, 15, "band + lane + card + lane-rename and lane-default seats all ride the kit");
   assert.equal((drawerVue.match(/<BandButton/g) ?? []).length, 11, "the drawer's seats ride the kit");
   for (const [name, src] of [["Board.vue", boardVue], ["DetailDrawer.vue", drawerVue]]) {
     const natives = src.match(/<button/g) ?? [];
@@ -1072,17 +1076,38 @@ test("clampLaneLabel counts CODE POINTS, like the server's rune cap", () => {
   assert.equal(clampLaneLabel(astral + "x"), astral, "the 41st code point is cut, not the glyph");
 });
 
-test("a lane's open seat outranks its rail: create AND rename both hold the column", () => {
+test("the default-assignee cap is ONE number on both sides of the wire", () => {
+  assert.equal(LANE_ASSIGNEE_MAX, 64);
+  const go = readFileSync(join(uiRoot, "..", "harness", "kanban", "boards.go"), "utf8");
+  const match = go.match(/const LaneAssigneeMax = (\d+)/);
+  assert.ok(match, "the server declares its assignee cap");
+  assert.equal(LANE_ASSIGNEE_MAX, Number(match[1]), "the seat's cap mirrors the server's cap");
+});
+
+test("clampLaneAssignee reuses the label cap's code-point law at the seat's cap", () => {
+  assert.equal(clampLaneAssignee("  cody  "), "cody", "the draft is trimmed like the server");
+  assert.equal(clampLaneAssignee("x".repeat(64)), "x".repeat(64), "exactly the cap passes");
+  assert.equal(clampLaneAssignee("x".repeat(65)), "x".repeat(64), "one over the cap is cut");
+  const astral = "\u{1F680}".repeat(64); // 64 code points = 128 UTF-16 units
+  assert.equal(clampLaneAssignee(astral + "x"), astral, "the 65th code point is cut, not the glyph");
+  const boardVue = readFileSync(join(uiRoot, "..", "harness", "kanban", "ui", "Board.vue"), "utf8");
+  const fn = boardVue.slice(boardVue.indexOf("function submitLaneAssignee"));
+  const body = fn.slice(0, fn.indexOf("\n  }"));
+  assert.match(body, /clampLaneAssignee\(laneAssigneeDraft\.value\)/, "the seat clamps before the write");
+});
+
+test("a lane's open seat outranks its rail: create, rename and the assignee seat hold the column", () => {
   assert.equal(laneSeatOpen("todo", null, ""), false, "no seat: the fold law runs");
   assert.equal(laneSeatOpen("todo", "todo", ""), true, "an open create form holds the lane");
   assert.equal(laneSeatOpen("todo", null, "todo"), true, "an open rename seat holds its lane");
-  assert.equal(laneSeatOpen("todo", "review", "ready"), false, "another lane's seat is not this lane's");
+  assert.equal(laneSeatOpen("todo", null, "", "todo"), true, "an open assignee seat holds its lane");
+  assert.equal(laneSeatOpen("todo", "review", "ready", "blocked"), false, "another lane's seat is not this lane's");
   // the rename verb is offered on the RAIL's menu too, so a folded lane must unfold for
-  // its rename input to exist: the fold decision consults both seats before the pins.
+  // its input to exist: the fold decision consults every seat before the pins.
   const boardVue = readFileSync(join(uiRoot, "..", "harness", "kanban", "ui", "Board.vue"), "utf8");
   const fn = boardVue.slice(boardVue.indexOf("function isLaneFolded"));
   const body = fn.slice(0, fn.indexOf("\n  }"));
-  assert.match(body, /laneSeatOpen\(status, createOpen\.value, laneRenaming\.value\)/, "isLaneFolded consults the seats");
+  assert.match(body, /laneSeatOpen\(status, createOpen\.value, laneRenaming\.value, laneAssigning\.value\)/, "isLaneFolded consults the seats");
   assert.ok(body.indexOf("laneSeatOpen") < body.indexOf("frozenLanes"), "the seat outranks the drag freeze");
 });
 
@@ -1120,4 +1145,55 @@ test("the lane header's menu renames the lane: PUT, never a create or a delete",
   assert.match(body, /fetch\(path, \{/, "through the pure path builder");
   assert.match(body, /applyLaneLabels\(board, \(body\.labels \?\? \{\}\) as LaneLabels\)/, "the answer's map repaints the header without a second read");
   assert.doesNotMatch(body, /method: "(POST|DELETE)"/, "a status is never created or deleted");
+});
+
+// A lane's default assignee is a SEED: a card created in that lane starts with it, and
+// the card's own assignee field stays the authority after the card lands.
+
+test("laneAssignee: the lane's default is the seed, trimmed, empty when unset", () => {
+  assert.equal(laneAssignee("ready", undefined), "", "no defaults: the lane seeds nothing");
+  assert.equal(laneAssignee("ready", {}), "", "an empty map seeds nothing");
+  assert.equal(laneAssignee("ready", { ready: "cody" }), "cody", "the lane's default is the seed");
+  assert.equal(laneAssignee("ready", { ready: "  cody  " }), "cody", "the seed is trimmed like the server");
+  assert.equal(laneAssignee("todo", { ready: "cody" }), "", "defaults are per lane, not global");
+});
+
+test("laneAssigneePath: the lane's own row, one status deeper", () => {
+  assert.equal(laneAssigneePath("main", "ready"), "/boards/main/lanes/ready/assignee");
+  assert.equal(laneAssigneePath("a b", "todo"), "/boards/a%20b/lanes/todo/assignee");
+  assert.equal(laneAssigneePath("main", "a/b"), "/boards/main/lanes/a%2Fb/assignee");
+});
+
+test("a card created in a lane with a default lands with that assignee", () => {
+  const boardVue = readFileSync(join(uiRoot, "..", "harness", "kanban", "ui", "Board.vue"), "utf8");
+  // the create form's assignee is seeded from the lane the form opened in ...
+  assert.match(
+    boardVue,
+    /createAssignee\.value = laneAssignee\(status, laneAssignees\.value\)/,
+    "the new-card door seeds the assignee from the lane's default",
+  );
+  // ... and the POST carries the field's value, which the operator may have typed over.
+  const fn = boardVue.slice(boardVue.indexOf("async function submitCreate() {"));
+  const body = fn.slice(0, fn.indexOf("\n  }"));
+  assert.match(body, /assignee: createAssignee\.value\.trim\(\)/, "the field is the authority on create");
+  assert.match(body, /status,/, "the card lands in the lane it was created in");
+  // the row read comes from the current board
+  assert.match(boardVue, /return row\?\.lane_assignees \?\? \{\}/, "an unconfigured board seeds nothing");
+});
+
+test("the lane's default assignee is set and cleared from the header menu", () => {
+  const boardVue = readFileSync(join(uiRoot, "..", "harness", "kanban", "ui", "Board.vue"), "utf8");
+  assert.match(boardVue, /class="lane-default-input"/, "the menu opens an inline seat on the header");
+  assert.match(boardVue, /@submit\.prevent="submitLaneAssignee"/, "Enter saves the default");
+  assert.match(boardVue, /@keydown\.esc\.prevent="cancelLaneAssignee"/, "Esc keeps the old default");
+  assert.match(boardVue, /setAssignee: \(\) => startLaneAssignee\(status\)/, "the menu's set row opens the seat");
+  assert.match(boardVue, /clearAssignee: \(\) => clearLaneAssignee\(status\)/, "the menu's clear row clears it");
+  const fn = boardVue.slice(boardVue.indexOf("async function saveLaneAssignee"));
+  const body = fn.slice(0, fn.indexOf("\n  }"));
+  assert.match(body, /method: "PUT"/, "the default is a PUT on the lane's row");
+  assert.match(body, /JSON\.stringify\(\{ assignee \}\)/, "the body names the assignee");
+  assert.match(body, /applyLaneAssignees\(board, \(body\.assignees \?\? \{\}\) as LaneAssignees\)/, "the answer's map repaints without a second read");
+  // clearing is the same PUT with an empty value: the lane seeds nothing after it
+  const clear = boardVue.slice(boardVue.indexOf("function clearLaneAssignee"));
+  assert.match(clear.slice(0, clear.indexOf("\n  }")), /saveLaneAssignee\(status, ""\)/, "clearing sends the empty seed");
 });

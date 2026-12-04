@@ -74,6 +74,12 @@ CREATE TABLE IF NOT EXISTS board_lane_labels (
 	label    TEXT NOT NULL,
 	PRIMARY KEY (board_id, status)
 );
+CREATE TABLE IF NOT EXISTS board_lane_assignees (
+	board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+	status   TEXT NOT NULL,
+	assignee TEXT NOT NULL,
+	PRIMARY KEY (board_id, status)
+);
 `); err != nil {
 		return err
 	}
@@ -157,6 +163,15 @@ func (s *Store) Boards(ctx context.Context) ([]BoardInfo, error) {
 	for id, labels := range all {
 		if i, ok := byRow[id]; ok {
 			out[i].LaneLabels = labels
+		}
+	}
+	assignees, err := s.laneAssigneesAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for id, defaults := range assignees {
+		if i, ok := byRow[id]; ok {
+			out[i].LaneAssignees = defaults
 		}
 	}
 	return out, nil
@@ -263,6 +278,109 @@ ON CONFLICT(board_id, status) DO UPDATE SET label = excluded.label`, id, status,
 		return nil, err
 	}
 	return s.laneLabelsByID(ctx, id)
+}
+
+// LaneAssigneeMax bounds the name a lane header seats: a default assignee is a worker
+// name, and anything this long stops being one.
+const LaneAssigneeMax = 64
+
+// normalizeLaneAssignee trims and treats "" as RESET: an empty default means the lane
+// seeds nothing, so an empty row would be a second way to say "unset".
+func normalizeLaneAssignee(assignee string) (string, error) {
+	a := strings.TrimSpace(assignee)
+	if a == "" {
+		return "", nil
+	}
+	if len([]rune(a)) > LaneAssigneeMax {
+		return "", fmt.Errorf("lane default assignee %q is longer than %d characters", a, LaneAssigneeMax)
+	}
+	for _, r := range a {
+		if unicode.IsControl(r) {
+			return "", fmt.Errorf("lane default assignee %q carries a control character", a)
+		}
+	}
+	return a, nil
+}
+
+// LaneAssignees returns the board's status->default-assignee seeds. Only statuses with a
+// default appear; the seed is a convenience at card creation, never a lock on the card.
+func (s *Store) LaneAssignees(ctx context.Context, board string) (map[string]string, error) {
+	id, err := s.boardID(board)
+	if err != nil {
+		return nil, err
+	}
+	return s.laneAssigneesByID(ctx, id)
+}
+
+func (s *Store) laneAssigneesByID(ctx context.Context, boardID int64) (map[string]string, error) {
+	rows, err := s.q.QueryContext(ctx,
+		`SELECT status, assignee FROM board_lane_assignees WHERE board_id = ? ORDER BY status`, boardID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var status, assignee string
+		if err := rows.Scan(&status, &assignee); err != nil {
+			return nil, err
+		}
+		out[status] = assignee
+	}
+	return out, rows.Err()
+}
+
+// laneAssigneesAll reads every board's lane defaults in one query (the registry read
+// carries them beside the labels).
+func (s *Store) laneAssigneesAll(ctx context.Context) (map[int64]map[string]string, error) {
+	rows, err := s.q.QueryContext(ctx, `SELECT board_id, status, assignee FROM board_lane_assignees`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]map[string]string{}
+	for rows.Next() {
+		var boardID int64
+		var status, assignee string
+		if err := rows.Scan(&boardID, &status, &assignee); err != nil {
+			return nil, err
+		}
+		m := out[boardID]
+		if m == nil {
+			m = map[string]string{}
+			out[boardID] = m
+		}
+		m[status] = assignee
+	}
+	return out, rows.Err()
+}
+
+// SetLaneAssignee sets one lane's default assignee on one board. The status stays the
+// fixed identity; an empty assignee clears the default and the lane seeds nothing.
+// Returns the board's whole map, the answer the UI renders.
+func (s *Store) SetLaneAssignee(ctx context.Context, board, status, assignee string) (map[string]string, error) {
+	if !IsStatus(status) {
+		return nil, fmt.Errorf("unknown lane status %q", status)
+	}
+	id, err := s.boardID(board)
+	if err != nil {
+		return nil, err
+	}
+	clean, err := normalizeLaneAssignee(assignee)
+	if err != nil {
+		return nil, err
+	}
+	if clean == "" {
+		_, err = s.db.ExecContext(ctx, `DELETE FROM board_lane_assignees WHERE board_id = ? AND status = ?`, id, status)
+	} else {
+		_, err = s.db.ExecContext(ctx, `
+INSERT INTO board_lane_assignees (board_id, status, assignee) VALUES (?, ?, ?)
+ON CONFLICT(board_id, status) DO UPDATE SET assignee = excluded.assignee`, id, status, clean)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.laneAssigneesByID(ctx, id)
 }
 
 // CurrentBoard names the current board (the is_current row). When no row claims the
@@ -387,6 +505,7 @@ func (s *Store) DeleteBoardRow(name string) error {
 		`DELETE FROM task_comments WHERE board_id = ?`,
 		`DELETE FROM tasks WHERE board_id = ?`,
 		`DELETE FROM board_lane_labels WHERE board_id = ?`,
+		`DELETE FROM board_lane_assignees WHERE board_id = ?`,
 		`DELETE FROM boards WHERE id = ?`,
 	} {
 		if _, err := tx.Exec(stmt, id); err != nil {
