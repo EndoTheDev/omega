@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/EndoTheDev/omega/core"
 )
 
 const (
@@ -34,17 +36,25 @@ type gitStatusRow struct {
 	Orig string `json:"orig,omitempty"`
 }
 
-// runGit runs one read-only git command in dir and returns stdout. A non-zero exit is
-// an error carrying git's stderr; a caller that tolerates a documented exit code
-// (diff --no-index answers 1 for "differences found") matches it with exitCodeIs.
-func runGit(ctx context.Context, dir string, args ...string) (string, error) {
+// gitCommand builds one read-only git invocation in dir. HideConsole is load-bearing:
+// git.exe is a console child, and a console-less parent gives it a visible one.
+func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
+	core.HideConsole(cmd)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
 		"GIT_TERMINAL_PROMPT=0", // a server never answers a credential prompt
 		"GIT_OPTIONAL_LOCKS=0",  // a read takes no lock
 		"LC_ALL=C",              // porcelain and diff hunk headers are machine contracts
 	)
+	return cmd
+}
+
+// runGit runs one read-only git command in dir and returns stdout. A non-zero exit is
+// an error carrying git's stderr; a caller that tolerates a documented exit code
+// (diff --no-index answers 1 for "differences found") matches it with exitCodeIs.
+func runGit(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := gitCommand(ctx, dir, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

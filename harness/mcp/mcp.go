@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/EndoTheDev/omega/core"
 	"gopkg.in/yaml.v3"
 )
 
@@ -113,6 +114,7 @@ type stdioServer struct {
 
 func newStdioServer(name, command string, args []string, env map[string]string) (*stdioServer, error) {
 	cmd := exec.Command(command, args...)
+	core.HideConsole(cmd)
 	cmd.Env = os.Environ()
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
