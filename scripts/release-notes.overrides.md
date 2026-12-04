@@ -27,6 +27,15 @@ Rules for the text:
 - Do not restate the stats line - the script prints it from the commit log.
 - User-facing omega changes only (Endo 2026-11-23): factory, pipeline and internal-hygiene lines stay out of the hook and the bullets; the mechanical changelog block stays complete.
 
+## v0.19.5
+
+hook: The kit release: every pane of the web interface now shares one look and one type scale, right-click menus reach every surface, and the macOS build finally gets a working terminal.
+- settings, files, kanban and the chat canvas share one look: one type scale and one set of controls across every pane
+- right-click menus across the interface, desktop first; a message offers copy, quote-reply, branch from here, continue and edit
+- a working terminal on macOS: the terminal pane opens a real shell instead of refusing
+- kanban boards: rename a lane without changing the status it tracks, give a lane a default assignee that new cards inherit, and sort cards at review as one-way or two-way
+- on Windows the git pane and MCP servers no longer flash console windows; chat gains a files-changed notice with a diff button, arrow-up message recall and a URL chip
+
 ## v0.19.4
 
 hook: The authoring round: building an extension for omega gets a public step-by-step guide with a working example, and the kanban board opens the first right-click menu that extensions can define themselves.
