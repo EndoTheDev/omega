@@ -55,7 +55,8 @@ gate + soak automation.
    and NO gate between merges, then the full gate battery runs ONCE on the
    final tree (go build/vet/test + `-race` on the packages the batch
    touches - the race leg is SKIPPED with one receipt line on a host with
-   no cgo toolchain, see below - dep-law gate, worker fence eval, webui
+   no cgo toolchain, see below - dep-law gate, worker fence eval, the store
+   fixture boot when the landing touches a store-format path, webui
    node suite, embed-lane static regen; the browser legs are CI-owned and
    never run in the pass, see below), then push
    `origin dev` and one marker ref `refs/train/<seq>-<task_id>` per card at
@@ -724,8 +725,12 @@ row's own value, the migration's read-back gate caught the divergence, and
 construction - the migration only runs for a store that HAS a `sessions` table
 and LACKS the `session_files` watermark, and every CI store is fresh. The
 tag-time gate in `.github/workflows/fixtures.yml` now boots a release binary
-over a sanitized copy of a real store on every `v*` tag, so the shape is
-exercised where it used to be invisible.
+over a sanitized copy of a real store on every `v*` tag AND on every dev push
+that touches a store-format path (the soak confirmation on the merged tip), so
+the shape is exercised where it used to be invisible. The merge battery carries
+the same boot as a blocking leg - scoped by `scripts/oneway-paths.txt` - and a
+store-format landing is marked `SOAK-DUE`; the nightly on the merged tip is the
+confirmation.
 
 ## The drift gate (`scripts/drift-gate.sh`, wired hard in ci.yml)
 
@@ -784,7 +789,7 @@ stable channel from ever seeing a nightly.
 | `scripts/release-suggest.sh`       | suggested bump + evidence commits, never tags                                                                                                                     |
 | `scripts/release-post.sh`          | the blog lane's semver hook: a major or minor tag mints one draft card on `omega-blog`, a patch mints none (dry-run at publish, mint on the host)                 |
 | `.github/workflows/nightly.yml`    | nightly prerelease tag on green dev tip + the soak ff                                                                                                             |
-| `.github/workflows/fixtures.yml`   | the tag-time store-migration eval: boot a release binary over the real-shape fixture                                                                              |
+| `.github/workflows/fixtures.yml`   | the store-migration eval: boot a release binary over the real-shape fixture (tag time and on a dev store-format push)                                              |
 | `scripts/fixture-boot.sh`          | boot a binary over a copied legacy-store fixture; health + green migration                                                                                        |
 | `scripts/store-fixture-extract.py` | sanitize a real legacy store into a committable fixture + its manifest                                                                                            |
 | `scripts/prod-deploy.sh`           | the push word's deploy leg: eight steps, copy-boot before the flip                                                                                                |

@@ -37,12 +37,13 @@ jobs:
         run: scripts/nm-purity.sh
       - name: Identity purity (scripts/identity-purity.sh --refs - every author and committer in the published graph is allowlisted)
         run: scripts/identity-purity.sh --refs
-      - name: Shell scratch-repo suite (drift gate + release suggest + the blog lane hook + release notes + purity negatives + identity negatives + checksum emission + the git fence + dependency drift + the store-fixture extractor + the prod deploy leg + the desktop asset names and the darwin signature gate + the tick-pending classifier + the dispatch collision guard + the tick-log append guard + the rules gate + the code-health ratchet)
+      - name: Shell scratch-repo suite (drift gate + release suggest + the blog lane hook + release notes + purity negatives + identity negatives + checksum emission + the git fence + dependency drift + the store-fixture extractor + the prod deploy leg + the desktop asset names and the darwin signature gate + the tick-pending classifier + the dispatch collision guard + the one-way door table + the tick-log append guard + the rules gate + the code-health ratchet)
         run: |
           bash scripts/drift-gate_test.sh
           bash scripts/release-suggest_test.sh
           bash scripts/release-post_test.sh
           bash scripts/factory-dispatch_test.sh
+          bash scripts/oneway-paths_test.sh
           bash scripts/release-notes_test.sh
           bash scripts/release-checksums_test.sh
           bash scripts/nm-purity_test.sh

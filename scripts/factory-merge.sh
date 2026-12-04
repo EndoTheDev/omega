@@ -320,12 +320,30 @@ if [ -n "$ui" ]; then
   echo "EYEBALL $ID UI in range - the imagery receipt (screenshots of the served surface) is owed before the rebuild is called good"
 fi
 
+# ---- the soak marker: a store-format landing owes the nightly confirmation ----
+# Ruling: fixture-boot runs AT MERGE as a blocking battery leg, the landing is
+# marked SOAK-DUE, and the nightly on the merged tip is the confirmation - no
+# nightly-before-merge. The class comes from the door table (one table, two
+# readers), so this marker and the battery leg can never disagree.
+soak=""
+if grep -q . <<<"$changed" && [ -x "$REPO/scripts/fixture-boot.sh" ]; then
+  soak_out="$(bash "$REPO/scripts/fixture-boot.sh" --landing "$pre" --classify 2>/dev/null || true)"
+  case "$soak_out" in
+    "fixture-boot: DUE - store-format landing: "*) soak="${soak_out#fixture-boot: DUE - store-format landing: }" ;;
+  esac
+fi
+if [ -n "$soak" ]; then
+  echo "SOAK-DUE $ID store-format landing ($soak) - the nightly on the merged tip is the confirmation"
+fi
+
 # ---- the receipt (the card's merge comment) ----------------------------
 receipt="merge (review seat): landed $short on $BASE, marker ${marker:-none}, pruned $ID.
 
 - cycle: scripts/factory-merge.sh -> train-pass.sh pinned to $ID (rebase onto $BASE, gates green on the merged tree, merge --no-ff, push).
 - rebuild: $(if [ -n "$product" ]; then echo "DUE ($(printf '%s\n' "$product" | grep -c .) runtime file(s)) - the tick books it per the product-bytes law."; else echo "not due (no runtime bytes in the landing)."; fi)$(if [ -n "$ui" ]; then echo "
-- eyeball: UI in range - screenshots of the served surface are the imagery receipt."; fi)
+- eyeball: UI in range - screenshots of the served surface are the imagery receipt."; fi)$(if [ -n "$soak" ]; then echo "
+- soak: SOAK-DUE (store-format: $soak) - the merge battery booted the candidate binary over the legacy fixture; the nightly on the merged tip is the confirmation."; else echo "
+- soak: not due (no store-format path in the landing)."; fi)
 - the tick's merge pass will not re-merge: $branch is an ancestor of $BASE."
 
 if printf '%s' "$receipt" | "${HERMES:-hermes}" kanban comment "$ID" "$receipt" >/dev/null 2>&1; then
