@@ -2,6 +2,9 @@
 # factory-prune.sh - remove the worktree, branch and origin marker of cards
 # that MERGED.
 # Usage: factory-prune.sh <card-id> [<card-id> ...]
+# Card ids only - there are no flags. An argument starting with '-' is
+# refused (exit 2) before the husk sweep, so a flag can never be read as a
+# card id. With no ids the run is the husk sweep alone.
 #
 # ORDER LAW (card t_d4ae3e2b): the merge verdict comes from
 # `git merge-base --is-ancestor`, NEVER from `git branch -d`'s exit code.
@@ -59,6 +62,19 @@
 # never guessed away.
 
 set -uo pipefail
+
+# Ids only. This script deletes, so an argument it does not understand must
+# stop it: a caller who believes --dry-run suppresses deletion would otherwise
+# lose the next id and the husk sweep would still run.
+for arg in "$@"; do
+    case "$arg" in
+        -*)
+            echo "REFUSED usage (card ids only, no flags): factory-prune.sh <card-id> [<card-id> ...]" >&2
+            exit 2
+            ;;
+    esac
+done
+
 # --- the pin: no line here may pipe a writer into an early-exit grep --------
 # `printf '%s' "$OUT" | grep -q` under pipefail hands back the WRITER's
 # SIGPIPE when grep leaves at the first match, so a needle that IS present

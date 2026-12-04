@@ -31,7 +31,9 @@
 #     whose commit this clone cannot prove is in the merge ref is named and
 #     kept (with or without a local ref), and an origin that will not answer
 #     is named rather than read as "no markers";
-#   - a repo with no merge ref refuses loudly instead of guessing.
+#   - a repo with no merge ref refuses loudly instead of guessing;
+#   - an argument starting with '-' is refused (exit 2) before the husk sweep,
+#     so a flag is never read as a card id.
 #
 # Fixtures are a throwaway repo + bare remote under mktemp -d, never the real
 # checkout. Worktrees live at .worktrees/<id> on branches wt/<id>, the exact
@@ -282,6 +284,23 @@ has "$out" "NOTE t_orphan unregistered-dir-kept" && ok \
     || bad "T12a: an unregistered dir holding files was not named (out: $out)"
 hasnt "$out" "PRUNED-HUSK t_orphan" && ok || bad "T12b: a dir holding files was deleted as a husk (out: $out)"
 [ -f .worktrees/t_orphan/notes.txt ] && ok || bad "T12c: the unclaimed file was destroyed"
+
+# -- T23: an unknown flag is refused, never read as a card id --------------
+# This script deletes. A caller running the conventional `--dry-run` probe must
+# not lose a husk, and a flag must never reach the per-card loop beside an id.
+mkdir -p .worktrees/t_flaghusk
+out=$(run_prune --dry-run); rc=$?
+[ "$rc" -eq 2 ] && ok || bad "T23a: --dry-run exited $rc, not 2 (out: $out)"
+has "$out" "REFUSED usage" && ok || bad "T23b: the refusal printed no usage line (out: $out)"
+has "$out" "factory-prune.sh <card-id> [<card-id> ...]" && ok \
+    || bad "T23b2: the refusal did not state the accepted shape (out: $out)"
+hasnt "$out" "PRUNED-HUSK" && ok || bad "T23c: the husk sweep ran under a refused flag (out: $out)"
+[ -d .worktrees/t_flaghusk ] && ok || bad "T23d: a husk was swept by a run refused for its flag"
+out=$(run_prune --dry-run t_live2); rc=$?
+[ "$rc" -eq 2 ] && ok || bad "T23e: a flag beside an id exited $rc, not 2 (out: $out)"
+hasnt "$out" "CLEAN t_live2" && ok || bad "T23f: a flag beside an id reached the per-card loop (out: $out)"
+[ -d .worktrees/t_flaghusk ] && ok || bad "T23g: flags on the command line did not stop the husk sweep"
+rmdir .worktrees/t_flaghusk
 
 # -- T22: a HELD husk NAMES its holder (the CWD attribution leg) ----------
 # An empty dir that refuses rmdir is held by a live process. That OS lock is
