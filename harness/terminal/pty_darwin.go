@@ -191,6 +191,9 @@ func (p *ptyProcess) start() {
 	}()
 }
 
+// Done fires only once the master is drained: a shell that exits with output still
+// queued in the pty cannot finish exiting, so a caller that stops reading stalls this
+// fence for good (the session's read loop never stops).
 func (p *ptyProcess) Done() <-chan struct{} {
 	if p.done == nil {
 		p.start()

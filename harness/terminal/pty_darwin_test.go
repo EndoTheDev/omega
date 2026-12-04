@@ -62,6 +62,18 @@ func TestDarwinPTYControllingTTYAndExit(t *testing.T) {
 	if _, err := proc.Write([]byte("exit 0\n")); err != nil {
 		t.Fatalf("write: %v", err)
 	}
+	// The shell cannot finish exiting while its last output still sits unread in the
+	// master's queue: darwin blocks that exit until a reader drains it, so a silent
+	// master parks this fence forever. The session's read loop always drains, and this
+	// test stands in for that loop.
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			if _, err := proc.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
 	select {
 	case <-proc.Done():
 	case <-time.After(testWaitTimeout):
