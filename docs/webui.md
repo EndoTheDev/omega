@@ -746,17 +746,6 @@ SPA bundles only the parts the kit uses.
   the bridge). A disabled button reports `aria-disabled` and keeps focus
   (DESIGN.md's a11y law). Enter/Space are the native click; no key
   handler exists. It emits one `click`.
-- `SegmentControl.vue` - a row of pressed toggles, built on the
-  foundation's `ToggleGroup`. Public props: `label` (required group
-  name), `options` (`{ value, label, icon?, hint?, disabled? }`),
-  `modelValue` (a string in single mode, a string list with `multiple`),
-  `multiple`, `disabled`, `orientation`, `loop` (the roving wrap, default
-  on), `showLabels` (false for icon-only segments), `iconSize`. One tab
-  stop, arrow keys move between segments, `aria-pressed` carries each
-  state; in single mode `deselectable` is false, so a chosen value never
-  clears itself. The group's array wire is adapted to the consumer's
-  string v-model. Escape is not owned (no popup), and the host owns
-  dismissal.
 - `TabBand.vue` - the universal panel top bar (title left, actions
   right, outside every scrollport). Its `strip` variant is the PANE TAB
   STRIP's row: it renders its default slot raw (the host's tablist and
@@ -770,9 +759,9 @@ SPA bundles only the parts the kit uses.
   `ContextMenu.vue` - the one menu surface (store-fed, injected by
   `CONTEXT_MENU_KEY`). `Icon.vue` - the icon wrapper (lucide by name,
   unknown name throws). `TogglePill.vue` - the one switch.
-  `BandSelect.vue` - the themed select (chip + listbox). These five keep
+  `BandSelect.vue` - the themed select (chip + listbox). These keep
   their current behavior and public props until their adopt-on-touch
-  rewrite; the new pair is built on the foundation now.
+  rewrite; the foundation button is built on it now.
 
 The band seat's paint is the `.kit-tool` class in `main.css`, carried only
 by the kit's primitives, so pre-kit capsule markup keeps its current look
@@ -943,10 +932,13 @@ python3 scripts/stream_check.py http://127.0.0.1:8098   # transport probe (dev o
 `knip.json` roots the analyzer at `webui/`, so a shell export whose only
 consumers are capsule UIs (`harness/<name>/ui`) reads as dead there; the
 census in `test/capsulecensus.test.ts` names those imports in-workspace and
-asserts every capsule-imported shell name is still exported. The kit's
-primitives (`app/components/ui/*.vue`) are knip entries for the same
-reason: their consumers live outside `webui/`, so the analyzer cannot see
-the import.
+asserts every capsule-imported shell name is still exported. The shell
+components Nuxt auto-imports (a template tag, never an import statement)
+are the other blind spot: each is a knip entry by name, the list explicit
+per file, so a component the framework renders is analyzable while one
+nothing renders still reads as an unused file. The kit carries no entry -
+it is imported per entry (no auto-import globals), so an unmounted kit
+component is caught on the next run.
 
 `stream_check.py` exit codes: 0 healthy (incremental chunks), 1 buffered
 (no incremental arrival), 2 no stream at all.

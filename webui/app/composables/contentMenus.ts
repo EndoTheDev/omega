@@ -43,7 +43,7 @@ export function messageMenuItems(deps: MessageMenuDeps): ContextMenuEntry[] {
   return items;
 }
 
-export interface SelectionMenuDeps {
+interface SelectionMenuDeps {
   text: string;
   copy: () => void;
   /** a surface with a composer offers the quote; elsewhere the row is absent */
@@ -58,7 +58,7 @@ export function selectionMenuItems(deps: SelectionMenuDeps): ContextMenuEntry[] 
   return items;
 }
 
-export interface CodeMenuDeps {
+interface CodeMenuDeps {
   language: string;
   source: string;
 }
@@ -170,7 +170,7 @@ export function inputMenuItems(deps: InputMenuDeps): ContextMenuEntry[] {
   ];
 }
 
-export interface EmptyChatMenuDeps {
+interface EmptyChatMenuDeps {
   newSession: () => void;
   paste: () => void;
 }
@@ -184,7 +184,7 @@ export function emptyChatMenuItems(deps: EmptyChatMenuDeps): ContextMenuEntry[] 
 }
 
 /** a text-like field: the input menu's surface */
-export function isTextInput(target: EventTarget | null): target is HTMLElement {
+function isTextInput(target: EventTarget | null): target is HTMLElement {
   if (!(target instanceof HTMLElement)) return false;
   if (target instanceof HTMLTextAreaElement) return true;
   if (target instanceof HTMLInputElement) {
@@ -271,13 +271,13 @@ export function selectAllIn(target: HTMLElement): void {
   sel?.addRange(range);
 }
 
-export function downloadText(name: string, text: string, type = "text/plain"): void {
+function downloadText(name: string, text: string, type = "text/plain"): void {
   const url = URL.createObjectURL(new Blob([text], { type }));
   triggerDownload(name, url);
   URL.revokeObjectURL(url);
 }
 
-export function downloadSource(name: string, src: string): void {
+function downloadSource(name: string, src: string): void {
   triggerDownload(name, src);
 }
 

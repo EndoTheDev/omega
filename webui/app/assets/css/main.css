@@ -125,7 +125,7 @@ body {
 }
 
 /* ---- the kit: the band seat's action-button paint, kit-owned. Only the shell
-   primitives (BandButton, SegmentControl) carry .kit-tool; pre-kit capsule markup
+   primitive (BandButton) carries .kit-tool; pre-kit capsule markup
    keeps its own look, so a bare .band-tool element outside a TabBand still paints
    nothing. TabBand keeps its scoped copy for that markup until those cards migrate,
    and tokens.test.ts pins the two copies equal so the look cannot drift.
