@@ -29,9 +29,13 @@ import {
   FolderOpen,
   FolderPlus,
   FoldVertical,
+  Frame,
+  Gauge,
   GitFork,
   GitBranch,
   Globe,
+  Hash,
+  Layers,
   Link,
   Plus,
   History,
@@ -55,6 +59,7 @@ import {
   Star,
   Trash2,
   Users,
+  Waves,
   Wrench,
   X,
   Zap,
@@ -127,6 +132,13 @@ export const ICONS = {
   "folder-plus": FolderPlus,
   refresh: RefreshCw,
   unfoldless: FoldVertical, // "collapse folders" - the fold glyph
+  // the statusbar's metric zones (glyphs replace the label word; the word is the
+  // zone's own title + aria-label at the call site)
+  tokens: Hash, // tokens used by the open session
+  cache: Layers, // the prompt cache's reuse
+  context: Frame, // the model's context window
+  throughput: Waves, // chunks / canvas deltas per second
+  speed: Gauge, // generation speed, tokens per second
   zap: Zap,
 } satisfies Record<string, LucideIcon>;
 

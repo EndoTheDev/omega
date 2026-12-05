@@ -48,12 +48,17 @@
         {{ pending }} pending
       </button>
       </template>
+      <!-- every metric zone: the kit glyph carries the meaning, the label word rides the
+           zone as ITS OWN hover title AND accessible name - METRIC_LABEL holds the one
+           string both attributes read -->
       <template v-if="shows('tokens')">
       <span
         v-if="tokens"
         class="seg hide-sm"
-        title="tokens used, active session">
-        {{ tokensEstimated ? "~" : "" }}{{ tokens }} tok
+        :title="METRIC_LABEL.tokens"
+        :aria-label="METRIC_LABEL.tokens">
+        <Icon name="tokens" />
+        <span>{{ tokensEstimated ? "~" : "" }}{{ tokens }}</span>
       </span>
       </template>
       <template v-if="shows('cache')">
@@ -62,38 +67,48 @@
       <span
         v-if="cachePercent != null"
         class="seg hide-sm"
-        title="prompt cache hit share of the latest response">
-        {{ formatCacheShare(cachePercent) }} cache
+        :title="METRIC_LABEL.cache"
+        :aria-label="METRIC_LABEL.cache">
+        <Icon name="cache" />
+        <span>{{ formatCacheShare(cachePercent) }}</span>
       </span>
       </template>
       <template v-if="shows('context')">
       <span
         v-if="contextSize"
         class="seg hide-sm"
-        title="model context window">
-        {{ formatCtx }} ctx
+        :title="METRIC_LABEL.context"
+        :aria-label="METRIC_LABEL.context">
+        <Icon name="context" />
+        <span>{{ formatCtx }}</span>
       </span>
       </template>
       <template v-if="shows('throughput')">
       <span
         v-if="streaming && liveDeltasPerSecond"
         class="seg hide-sm"
-        title="canvas delta repaints per second (live)">
-        {{ liveDeltasPerSecond }} d/s
+        :title="METRIC_LABEL.liveRate"
+        :aria-label="METRIC_LABEL.liveRate">
+        <Icon name="throughput" />
+        <span>{{ liveDeltasPerSecond }}</span>
       </span>
       <span
         v-else-if="lastChunksPerSecond"
         class="seg hide-sm"
-        title="chunks per second, last run">
-        {{ lastChunksPerSecond }} ch/s
+        :title="METRIC_LABEL.throughput"
+        :aria-label="METRIC_LABEL.throughput">
+        <Icon name="throughput" />
+        <span>{{ lastChunksPerSecond }}</span>
       </span>
       </template>
       <template v-if="shows('speed')">
       <span
         v-if="tokensPerSecond"
         class="seg hide-sm"
-        title="generation speed, last run">
-        {{ tokensPerSecond }} tok/s
+        :title="METRIC_LABEL.speed"
+        :aria-label="METRIC_LABEL.speed">
+        <Icon name="speed" />
+        <span>{{ tokensPerSecond }}</span>
       </span>
       </template>
       <template v-if="shows('messages')">
@@ -346,6 +361,7 @@
   import { RUNTIME_CONFIG_READY, whenShellDecided } from "../../composables/desktopChrome.ts";
   import WorkspaceSelect from "../chat/WorkspaceSelect.vue";
   import UpdateChip from "./UpdateChip.vue";
+  import Icon from "../ui/Icon.vue";
 
   const props = defineProps<{
     healthy: boolean;
@@ -391,6 +407,17 @@
   }>();
 
   const NOT_REPORTED = "not reported";
+
+  // the metric labels: the glyph replaced the word on the bar, so each word lives on as
+  // its zone's hover title AND accessible name. One record, so the two can never drift.
+  const METRIC_LABEL = {
+    tokens: "tokens used, active session",
+    cache: "prompt cache hit share of the latest response",
+    context: "model context window",
+    liveRate: "canvas delta repaints per second (live)",
+    throughput: "chunks per second, last run",
+    speed: "generation speed, last run",
+  } as const;
 
   const shows = (id: string) => statVisible(props.hiddenStats ?? [], id);
 

@@ -9,6 +9,8 @@
 //   5. NO model segment in the bar.
 //   6. narrow collapses to health dot + workdir (hide-sm on the rest).
 //   7. no session label.
+//   8. every METRIC zone renders a kit glyph; the label word is the zone's title AND
+//      aria-label - the same string in both, never visible text.
 // Plus the health popover's facts: the ones with a wire source render, the
 // ones without it say "not reported" (never an invented value).
 // Run: node --test test/statusbar-zones.test.ts
@@ -188,9 +190,10 @@ describe("the bar's zones and the closed clickable set", () => {
       assert.ok(!/(^|\s)seg-btn(\s|$)/.test(cls), `a panel button is never a bar segment: ${cls}`);
     }
     const blocks = [...segments.matchAll(/<button[\s\S]*?<\/button>/g)].map((m) => m[0]);
-    for (const title of ["tokens used, active session", "model context window", "generation speed, last run", "chunks per second, last run"]) {
-      assert.ok(bar.includes(`title="${title}"`), `segment missing: ${title}`);
-      for (const b of blocks) assert.ok(!b.includes(title), `${title} must stay a span, never a button`);
+    for (const key of ["tokens", "cache", "context", "liveRate", "throughput", "speed"]) {
+      const binding = `:aria-label="METRIC_LABEL.${key}"`;
+      assert.ok(bar.includes(binding), `metric zone missing its label: ${key}`);
+      for (const b of blocks) assert.ok(!b.includes(binding), `${key} must stay a span, never a button`);
     }
   });
 
@@ -217,6 +220,76 @@ describe("the bar's zones and the closed clickable set", () => {
     assert.match(app, /transcriptPendingCount\(focusedChatState\.value\.restored\)/, "restore fallback");
     const jump = app.slice(app.indexOf("function focusPendingCalls"));
     assert.match(jump, /dock\.focus\(loc\.paneId, loc\.index\)/, "the click focuses the pane");
+  });
+});
+
+// 8.
+
+describe("the metric zones read as glyphs, the label rides the hover", () => {
+  const METRICS = [
+    { key: "tokens", glyph: "tokens" },
+    { key: "cache", glyph: "cache" },
+    { key: "context", glyph: "context" },
+    { key: "liveRate", glyph: "throughput" },
+    { key: "throughput", glyph: "throughput" },
+    { key: "speed", glyph: "speed" },
+  ];
+
+  it("every metric zone renders its kit glyph beside the figure", () => {
+    const bar = statusBar();
+    for (const { key, glyph } of METRICS) {
+      const at = bar.indexOf(`:title="METRIC_LABEL.${key}"`);
+      assert.ok(at > 0, `no metric zone carries the ${key} label`);
+      const zone = bar.slice(bar.lastIndexOf("<span", at), bar.indexOf("</span>", at));
+      assert.match(zone, new RegExp(`<Icon name="${glyph}" />`), `${key} renders its glyph`);
+    }
+  });
+
+  it("the label survives as hover text: title and aria-label read ONE record key", () => {
+    const bar = statusBar();
+    for (const { key } of METRICS) {
+      assert.match(
+        bar,
+        new RegExp(`:title="METRIC_LABEL\\.${key}"\\s*:aria-label="METRIC_LABEL\\.${key}"`),
+        `${key} names itself the same in both attributes`,
+      );
+    }
+    const record = bar.slice(bar.indexOf("const METRIC_LABEL = {"), bar.indexOf("} as const;"));
+    for (const label of [
+      "tokens used, active session",
+      "prompt cache hit share of the latest response",
+      "model context window",
+      "canvas delta repaints per second (live)",
+      "chunks per second, last run",
+      "generation speed, last run",
+    ]) {
+      assert.ok(record.includes(`"${label}"`), `the label record lost: ${label}`);
+    }
+  });
+
+  it("no metric zone prints its label word beside the figure any more", () => {
+    const bar = statusBar();
+    for (const gone of [
+      "{{ tokens }} tok",
+      "{{ formatCacheShare(cachePercent) }} cache",
+      "{{ formatCtx }} ctx",
+      "{{ liveDeltasPerSecond }} d/s",
+      "{{ lastChunksPerSecond }} ch/s",
+      "{{ tokensPerSecond }} tok/s",
+    ]) {
+      assert.ok(!bar.includes(gone), `the label word is still visible: ${gone}`);
+    }
+    // the figure itself stays: the glyph replaces the WORD, never the number
+    for (const kept of [
+      '{{ tokensEstimated ? "~" : "" }}{{ tokens }}',
+      "{{ formatCacheShare(cachePercent) }}",
+      "{{ formatCtx }}",
+      "{{ liveDeltasPerSecond }}",
+      "{{ lastChunksPerSecond }}",
+      "{{ tokensPerSecond }}",
+    ]) {
+      assert.ok(bar.includes(kept), `the figure left the bar: ${kept}`);
+    }
   });
 });
 

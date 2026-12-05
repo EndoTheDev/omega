@@ -109,7 +109,8 @@ describe("the cache chip: the figure or nothing", () => {
   });
 
   it("renders the figure when it does", () => {
-    assert.match(bar, /\{\{ formatCacheShare\(cachePercent\) \}\} cache/);
+    assert.match(bar, /\{\{ formatCacheShare\(cachePercent\) \}\}/, "the figure renders");
+    assert.match(bar, /:aria-label="METRIC_LABEL\.cache"/, "the word is the hover + accessible name now");
     const share = cacheShare(8000, 90000);
     assert.notEqual(share, null, "a reported figure is a number");
     assert.equal(formatCacheShare(share as number), "8.9%");

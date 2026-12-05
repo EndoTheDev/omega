@@ -12,6 +12,10 @@
 #   closed   - the bar's only <button>s are health + (when live) pending;
 #              every metric segment stays a span. Buttons INSIDE the open
 #              panel are panel content, never bar segments.
+#   metrics  - every METRIC segment renders a kit glyph (ui/Icon.vue) beside its
+#              figure; the label WORD is gone from the bar and lives as the
+#              segment's title AND aria-label, the same string in both (card
+#              t_90722d9a, ruling 2026-11-30 "icons replace text + text on hover").
 #   picker   - clicking the bar's chip opens the SAME .ws-pop directory
 #              browser (the component's class law survived the move).
 #   conns    - the health segment IS the connection control (card t_3cd02fe3):
@@ -114,6 +118,29 @@ probe_zones() {
 v=$(probe_zones)
 [ "$v" = "1" ] || die "the two-zone shape is off (left=workdir, right=metrics+build, composer chip gone): $(jsq '(()=>{const bar=document.querySelector(".statusbar");const z=[...bar.querySelectorAll(":scope > .zone")].map(x=>x.className);return "zones="+z.join("|")+" composerChip="+!!document.querySelector(".composer .ws-btn")})()')"
 step "ok: two zones - workdir left, metrics + build right, no composer chip"
+
+# --- 1b. the metric zones read as glyphs, the label rides the hover -----------
+# card t_90722d9a: every metric segment traded its label word for a kit glyph.
+# The word survives as the segment's title AND its aria-label - the same string
+# in both - and never as visible text. A BARE lane renders no metric segment at
+# all (every figure is 0/absent with no session and no provider - the ctx zone
+# goes with the others), so the probe grades every metric it FINDS and always
+# bans the label words from the bar; a lane with a live session grades the glyph
+# path itself, and the vitest zones test pins the source on every run.
+probe_metrics() {
+  jsq '(()=>{const r=document.querySelector(".statusbar .zone.right");if(!r)return "no-zone";
+const labels=["tokens used, active session","prompt cache hit share of the latest response","model context window","canvas delta repaints per second (live)","chunks per second, last run","generation speed, last run"];
+const segs=[...r.querySelectorAll(".seg")];
+const metrics=segs.filter(s=>labels.includes(s.getAttribute("title")||""));
+for(const s of metrics){const t=s.getAttribute("title"),a=s.getAttribute("aria-label");if(a!==t)return "label-mismatch["+t+"|"+a+"]";if(!s.querySelector("svg"))return "no-glyph["+t+"]";const fig=((s.querySelector("span")||{}).textContent||"").trim();if(!fig)return "no-figure["+t+"]";}
+for(const s of segs){const txt=(s.textContent||"").replace(/\s+/g," ").trim();if(/(^|\s)(tok|cache|ctx|ch\/s|d\/s)(\s|$)/.test(txt))return "label-still-visible["+(s.getAttribute("title")||"?")+"|"+txt+"]";}
+return "ok:"+metrics.length})()' 2>&1 | tail -1
+}
+v=$(probe_metrics | tr -d '"')
+case "$v" in
+  ok:*) step "ok: metric zones carry a kit glyph, the label is title+aria (same string); no label word on the bar [graded $v]" ;;
+  *) die "the metric zones' glyph/label law is off: $v" ;;
+esac
 
 # --- 2. the clickable set is closed -----------------------------------------
 probe_buttons() {
