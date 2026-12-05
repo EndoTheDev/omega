@@ -9,7 +9,7 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/EndoTheDev/omega/agent"
@@ -65,9 +65,9 @@ func rewriteToolDescription(ctx context.Context, pctx *core.Context, home string
 	if home == "" {
 		return "", fmt.Errorf("%s: no omega home resolvable (set OMEGA_HOME)", describeToolName)
 	}
-	known := inventoryToolNames(pctx)
-	if !known[tool] {
-		return "", fmt.Errorf("%s: this run's registry carries no tool named %q (it carries: %s)", describeToolName, tool, strings.Join(sortedNames(known), ", "))
+	names := core.ToolNames(pctx.Inventory())
+	if !slices.Contains(names, tool) {
+		return "", fmt.Errorf("%s: this run's registry carries no tool named %q (it carries: %s)", describeToolName, tool, strings.Join(names, ", "))
 	}
 	gate, ok := pctx.Services().Resolve("approvals").(writeGate)
 	if !ok {
@@ -81,29 +81,6 @@ func rewriteToolDescription(ctx context.Context, pctx *core.Context, home string
 		return "", fmt.Errorf("%s: %w", describeToolName, err)
 	}
 	return fmt.Sprintf("rewrote the description of %s for agent %s - it reaches the manifest when that agent next starts", tool, name), nil
-}
-
-// inventoryToolNames is the mounted registry as the Tools section sees it: every module's
-// stamped tool list. A name that is not here cannot be described.
-func inventoryToolNames(ctx *core.Context) map[string]bool {
-	out := map[string]bool{}
-	for _, ext := range ctx.Inventory() {
-		for _, t := range ext.ToolList {
-			if t.Name != "" {
-				out[t.Name] = true
-			}
-		}
-	}
-	return out
-}
-
-func sortedNames(set map[string]bool) []string {
-	out := make([]string, 0, len(set))
-	for name := range set {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // currentAgentName is the agent home this PROCESS serves: the wake/delegate spawn contract
