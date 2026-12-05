@@ -40,7 +40,7 @@ func sessionRowWorkspace(t *testing.T, s *Server, id string) (found bool, worksp
 // TestSessionCreateWorkspace: POST /sessions {workspace} creates the row already.
 func TestSessionCreateWorkspace(t *testing.T) {
 	s, _ := newTestServerWithStore(t)
-	ws := t.TempDir()
+	ws := realPath(t, t.TempDir())
 
 	req := httptest2.NewRequest(http.MethodPost, "/sessions",
 		strings.NewReader(`{"id":"b1","workspace":`+string(jsonMarshal(ws))+`}`))
@@ -92,7 +92,7 @@ func TestSessionCreateWorkspace(t *testing.T) {
 func TestChatCreateWorkspace(t *testing.T) {
 	s, st := newTestServerWithStore(t)
 	s.chat.batch = 0
-	ws := t.TempDir()
+	ws := realPath(t, t.TempDir())
 
 	ts := httptest2.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
