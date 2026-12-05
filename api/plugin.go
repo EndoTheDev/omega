@@ -1,7 +1,8 @@
 package api
 
 import (
-	"fmt"
+	"net"
+	"strconv"
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
@@ -74,7 +75,9 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	p.api = api
 	for _, b := range binds {
 		ch := &HTTPChannel{
-			addr:             fmt.Sprintf("%s:%d", b, port),
+			// JoinHostPort, not "%s:%d": a bind entry may be an IPv6 literal (::1), which
+			// needs its brackets before the port or net.Listen rejects the whole address.
+			addr:             net.JoinHostPort(b, strconv.Itoa(port)),
 			runTimeout:       time.Duration(cfg.RunTimeoutSeconds()) * time.Second,
 			titleModel:       cfg.TitleModel,
 			defaultWorkspace: cfg.DefaultWorkspace,

@@ -100,7 +100,7 @@ func TestMultiBindServesOneCanvas(t *testing.T) {
 
 	p := NewPlugin()
 	ctx := &core.Context{Configs: map[string]any{
-			"http_channel": Config{Port: port, Bind: []string{"127.0.0.1", "127.0.0.2"}},
+			"http_channel": Config{Port: port, Bind: []string{"127.0.0.1", "::1"}},
 		}}
 	ctx.ApplyOffer("provider", "test", prov)
 	if _, err := agent.MountAllAPI([]agent.Plugin{p}, ctx, nil, nil); err != nil {
@@ -115,9 +115,12 @@ func TestMultiBindServesOneCanvas(t *testing.T) {
 	for _, ch := range ctx.Channels {
 		go func(c core.Channel) { c.Start(runCtx, deps) }(ch)
 	}
+	// Two loopback identities, not two IPv4 addrs: macOS routes no 127.0.0.2 by default
+	// (bind answers EADDRNOTAVAIL), so the second bind is the other loopback family.
+	binds := []string{"127.0.0.1", "::1"}
 	mirrors := []string{
-		fmt.Sprintf("http://127.0.0.1:%d", port),
-		fmt.Sprintf("http://127.0.0.2:%d", port),
+		"http://" + net.JoinHostPort(binds[0], fmt.Sprint(port)),
+		"http://" + net.JoinHostPort(binds[1], fmt.Sprint(port)),
 	}
 	for _, base := range mirrors {
 		waitMirrorHealthy(t, base)
