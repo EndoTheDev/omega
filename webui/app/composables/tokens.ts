@@ -57,10 +57,10 @@ export const TOKENS = {
   "row-pad": { value: "10px", kind: "layout", overridable: false },
 } as const satisfies Record<string, TokenSpec>;
 
-export type TokenName = keyof typeof TOKENS;
+type TokenName = keyof typeof TOKENS;
 
 /** the tokens a user theme may override (the overridable half of the set) */
-export type ThemeTokenName = {
+type ThemeTokenName = {
   [K in TokenName]: (typeof TOKENS)[K]["overridable"] extends true ? K : never;
 }[TokenName];
 

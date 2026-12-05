@@ -4,7 +4,7 @@
 
 import type { ContextMenuEntry } from "../../composables/contextMenu.ts";
 
-export interface StatusStat {
+interface StatusStat {
   /** stable id; the persisted hidden set holds these */
   id: string;
   /** the menu row's name - the segment's own word, never the rendered figure */
