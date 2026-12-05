@@ -103,7 +103,13 @@ func TestWakeSpawnContract(t *testing.T) {
 	if !strings.Contains(data, "OMEGA_MAX_TURNS=7") {
 		t.Errorf("per-wake budget missing:\n%s", data)
 	}
-	if !strings.Contains(data, "PWD:"+p.Dir+"\n") {
+	// The child cwd is the agent home; the shell reports its getcwd spelling, which on
+	// macOS is the real path under /private/var while p.Dir keeps the /var symlink.
+	agentHome := p.Dir
+	if real, err := filepath.EvalSymlinks(p.Dir); err == nil {
+		agentHome = real
+	}
+	if !strings.Contains(data, "PWD:"+agentHome+"\n") {
 		t.Errorf("child cwd = agent home expected:\n%s", data)
 	}
 	wakeSleep(t, m, "scout")
