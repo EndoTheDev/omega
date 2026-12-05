@@ -43,13 +43,10 @@ jobs:
           go-version: '1.26'
       - run: go vet ./...
       - run: go test ./...
-      # The steps below are the ubuntu leg's: they invoke bash suites and a cgo
-      # race build. The windows and macos legs carry the vet + test verdict.
-      # CGO_ENABLED=1 is explicit: -race needs a cgo toolchain, and a host
-      # without one silently drops the race build. No -count=1 (gate law).
-      - name: Race detector (CGO_ENABLED=1 go test -race ./...)
-        if: runner.os == 'Linux'
-        run: CGO_ENABLED=1 go test -race ./...
+      # The steps below are the ubuntu leg's: they invoke bash suites. The
+      # windows and macos legs carry the vet + test verdict. No -count=1 (gate
+      # law). The race build is its own `race` job: a second copy here would
+      # pay the cgo rebuild on every leg for the same verdict.
       - name: Binary-purity canary (scripts/nm-purity.sh - the kanban module must never survive its own removal build)
         if: runner.os == 'Linux'
         run: scripts/nm-purity.sh
@@ -203,3 +200,190 @@ jobs:
             tail_lines="$(tail -8 "$f" | tr '\n' '|' | cut -c1-380)"
             echo "::error title=journey red: $name::$tail_lines"
           done
+
+  # The cheap legs below are the release round's hand-checks, run per push. No
+  # `needs:` between them: each is its own verdict, so one red never hides the
+  # rest.
+
+  # The race detector needs a cgo toolchain. The factory host (winbtw) has none
+  # and skips the leg; the hosted ubuntu runner does. No -count=1 (gate law).
+  race:
+    name: "Race detector (CGO_ENABLED=1 go test -race ./...)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - run: CGO_ENABLED=1 go test -race ./...
+
+  # windows-latest, not ubuntu: the deadcode budget counts GOOS-dependent
+  # reachability and scripts/code-health.baseline was recorded on windows/amd64 -
+  # the same tree measures far higher under a Linux analysis, so an ubuntu leg
+  # would red every push. release.yml's code-health job carries the same ruling.
+  code-health:
+    name: "Code-health ratchet (deadcode + gocyclo)"
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - name: Install gocyclo (the version the baseline was recorded with)
+        shell: bash
+        run: |
+          go install github.com/fzipp/gocyclo/cmd/gocyclo@v0.6.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: deadcode budget (whole-program reachability, never above baseline)
+        shell: bash
+        run: bash scripts/code-health.sh --leg deadcode
+      - name: gocyclo budget (functions over 40, never above baseline)
+        shell: bash
+        run: bash scripts/code-health.sh --leg gocyclo
+
+  webui:
+    name: "Webui suite (node --test)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # 22 is the release's build node; the suite is `node --test
+          # test/*.test.ts`, so it needs a node with type stripping on by
+          # default (22.18+).
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - run: npm ci
+        working-directory: webui
+      # The suite imports .vue SFCs through vite, which loads .nuxt/tsconfig.json
+      # on first use - a fresh CI checkout has no .nuxt, and the suite reds with
+      # TSCONFIG_ERROR without it. The local battery never sees this because a
+      # warm dev tree already generated it.
+      - run: npx nuxt prepare
+        working-directory: webui
+      - run: npm test
+        working-directory: webui
+
+  # The pairs release.yml ships, built the way it builds them (its "Build
+  # Windows amd64" .. "Build Linux arm64" steps). A red means a build tag or a
+  # platform constant broke a platform the matrix does not test natively.
+  cross-compile:
+    name: "Cross-compile the shipped pairs"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - name: Prepare the output dir
+        run: mkdir -p "$RUNNER_TEMP/cross"
+      - name: windows/amd64 (windowsgui + console twin)
+        run: |
+          go run ./scripts/desktopicon -syso
+          GOOS=windows GOARCH=amd64 go build -ldflags "-H=windowsgui -X main.omegaVersion=0.0.0-ci" -o "$RUNNER_TEMP/cross/omega.exe" ./cmd/omega
+          GOOS=windows GOARCH=amd64 go build -ldflags "-X main.omegaVersion=0.0.0-ci" -o "$RUNNER_TEMP/cross/omega.com" ./cmd/omega
+          # the packer's invariant, on the images: each twin keeps its subsystem
+          go run ./scripts/desktopicon -subsystem "$RUNNER_TEMP/cross/omega.exe"
+          go run ./scripts/desktopicon -console "$RUNNER_TEMP/cross/omega.com"
+      - name: linux/amd64
+        run: GOOS=linux GOARCH=amd64 go build -ldflags "-X main.omegaVersion=0.0.0-ci" -o "$RUNNER_TEMP/cross/omega-linux-amd64" ./cmd/omega
+      - name: linux/arm64 (the Raspberry Pi pair)
+        run: GOOS=linux GOARCH=arm64 go build -ldflags "-X main.omegaVersion=0.0.0-ci" -o "$RUNNER_TEMP/cross/omega-linux-arm64" ./cmd/omega
+      - name: darwin/arm64 (purego)
+        run: GOOS=darwin GOARCH=arm64 go build -tags purego -ldflags "-X main.omegaVersion=0.0.0-ci" -o "$RUNNER_TEMP/cross/omega-darwin-arm64" ./cmd/omega
+      - name: darwin/amd64 (purego)
+        run: GOOS=darwin GOARCH=amd64 go build -tags purego -ldflags "-X main.omegaVersion=0.0.0-ci" -o "$RUNNER_TEMP/cross/omega-darwin-amd64" ./cmd/omega
+
+  # The full rotation: every capsule scrubbed out of a tree copy and rebuilt
+  # (minutes). The test job keeps the fast kanban canary; this is the sweep the
+  # nightly owns, now also per push - an unmodelled wire lands on a merge, not
+  # on the release tag.
+  purity:
+    name: "Binary purity (scripts/nm-purity.sh --all)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - run: bash scripts/nm-purity.sh --all
+
+  # ERRORS gate; the warning count is printed, never gated - the tree carries
+  # warnings today, and a job that reds on all of them on day one gets turned
+  # off instead of fixed. No disable file: real errors are fixed in the script.
+  shellcheck:
+    name: "Shellcheck (errors gate, warnings printed)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck -S error (the gate)
+        run: shellcheck -S error scripts/*.sh scripts/journeys/recipes/*.sh
+      - name: shellcheck -S warning (count printed, not gated)
+        if: always()
+        run: |
+          # The tool exits non-zero whenever it reports anything; the gate is the
+          # -S error step above, so this one must never fail the job.
+          out="$(shellcheck -S warning scripts/*.sh scripts/journeys/recipes/*.sh 2>&1 || true)"
+          echo "shellcheck warnings (not gated): $(printf '%s\n' "$out" | grep -c '^In ' || true)"
+          printf '%s\n' "$out"
+
+  # The dash law (AGENTS.md, Style): prose uses plain hyphens, never U+2013 /
+  # U+2014. Prose only, on purpose: a code span carries a literal, and the
+  # Style bullet has to quote the two characters it forbids (`- never U+2014
+  # ...`) - a byte scan would red on the law that names it. Tracked files
+  # only; node_modules, .worktrees and dist are build output.
+  dash-lint:
+    name: "Dash law (no U+2013 / U+2014 in tracked markdown prose)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sweep tracked markdown prose for unicode dashes
+        run: |
+          python3 - <<'PY'
+          import re
+          import subprocess
+          import sys
+
+          SKIP = re.compile(r"^(node_modules|\.worktrees|dist)/")
+          FENCE = re.compile(r"^\s*(```|~~~)")
+          INLINE = re.compile(r"`[^`]*`")
+
+          files = subprocess.run(
+              ["git", "ls-files", "-z", "*.md"], capture_output=True, check=True
+          ).stdout.split(b"\0")
+
+          hits = []
+          scanned = 0
+          for raw in files:
+              if not raw:
+                  continue
+              path = raw.decode()
+              if SKIP.match(path):
+                  continue
+              scanned += 1
+              infence = False
+              with open(path, encoding="utf-8", errors="replace") as fh:
+                  for n, line in enumerate(fh, 1):
+                      if FENCE.match(line):
+                          infence = not infence
+                          continue
+                      if infence:
+                          continue
+                      prose = INLINE.sub("", line)
+                      if "\u2013" in prose or "\u2014" in prose:
+                          hits.append(f"{path}:{n}: {line.strip()}")
+
+          print(f"dash-lint: scanned {scanned} tracked markdown files")
+          if hits:
+              print("unicode dash (U+2013 / U+2014) in prose - use a plain hyphen:")
+              print("\n".join(hits))
+              print("files:")
+              for path in sorted({h.split(":", 1)[0] for h in hits}):
+                  print(f"  {path}")
+              sys.exit(1)
+          print("dash-lint: clean")
+          PY
