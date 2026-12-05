@@ -141,6 +141,9 @@ func TestCronRunRoutesRoundtrip(t *testing.T) {
 	if stop.Code != http.StatusOK {
 		t.Fatalf("POST /cron/stop = %d (%s), want 200", stop.Code, stop.Body.String())
 	}
+	// A stop only cancels: the fire lands its last-status and run record after the route
+	// returns. Wait for the goroutine to exit, or TempDir cleanup races that write.
+	waitUntil(t, func() bool { return !r.isRunning("pulse") })
 
 	// refusals: unknown key 404, missing key 400, GET 405, idle stop 409
 	idle := httptest.NewRecorder()
