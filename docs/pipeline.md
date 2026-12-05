@@ -444,19 +444,25 @@ no run; a read that never reached GitHub (curl exit nonzero, the bounded
 timeout firing, a body `gh` cannot parse) is `unknown` - it proceeds with its
 own `tip CI: WARN` line, because a failed read is not a green tip. The
 verdict's `why` names the jobs behind it (every job read, on green), so a
-reader can see the union is real. The hold itself carries one two-ended door: a
-card whose declared `FILES:` surface is entirely inside the door's classes - a
-journey recipe (`scripts/journeys/recipes/`), a shell test suite under scripts/
-(`*_test.sh`), or the fixture data such a suite owns (`*_testdata/`) - may
-still spawn while the tip is red, and a card of the same classes that has
-finished into `review` may still be reviewed - the same exemption read at both
-ends, so a fix the hold allowed to start can also land. Those bytes gate the
-tip and touch no runtime, so they are the only classes the door releases; a
-single runtime file on the same `FILES:` line keeps the whole card out, and
-every product-surface review row stays held. The review end rides the review
-lane's own bounds: no live review run, a free seat, and the lane cap of one - a
-second door-eligible row waits for the next pass exactly as a second review does
-on a green tip.
+reader can see the union is real. The hold itself carries two doors. The
+surface door is two-ended: a card whose declared `FILES:` surface is entirely
+inside the door's classes - a journey recipe (`scripts/journeys/recipes/`), a
+shell test suite under scripts/ (`*_test.sh`), or the fixture data such a suite
+owns (`*_testdata/`) - may still spawn while the tip is red, and a card of the
+same classes that has finished into `review` may still be reviewed - the same
+exemption read at both ends, so a fix the hold allowed to start can also land.
+Those bytes gate the tip and touch no runtime, so they are the only classes the
+surface door releases; a single runtime file on the same `FILES:` line keeps the
+whole card out, and every product-surface review row stays held.
+The gate-red door is a card class, not a surface: a ready card whose TITLE
+starts with `gate red:` - the marker the release driver puts on the card it
+cuts to cure a red leg - still spawns whatever its `FILES:` line names, one
+cure per pass, and each admission prints `tip CI: red - gate-red card admitted:
+<id> <title>`. Every other guard still outranks it (a claim lock, a same-file
+or go-beside-go capacity hold, a pair decline), and the review end stays
+surface-only. The review end rides the review lane's own bounds: no live review
+run, a free seat, and the lane cap of one - a second door-eligible row waits
+for the next pass exactly as a second review does on a green tip.
 The door covers the TIP hold and nothing else: a door-eligible card
 the same pass already held for an independent reason (a same-file,
 go-beside-go or unprovable-surface capacity hold, or a head card the pair
