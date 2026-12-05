@@ -52,7 +52,7 @@ for MOD in "${MODULES[@]}"; do
     [ "$MOD" = "$M" ] && skip="$M"
   done
   if [ -n "$skip" ]; then
-    reason="$(grep -E "^$MOD[[:space:]]" "$MANIFEST" | sed -e 's/^[^[:space:]]*//' -e 's/^[[:space:]]*//' )"
+    reason="$(grep -E "^${MOD}[[:space:]]" "$MANIFEST" | sed -e 's/^[^[:space:]]*//' -e 's/^[[:space:]]*//' )"
     echo "nm-purity [$MOD]: SKIP - removal-needs manifest: $reason"
   else
     RUN+=("$MOD")
