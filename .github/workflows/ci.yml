@@ -15,9 +15,23 @@ on:
       - '**.md'
       - 'docs/**'
 
+# macOS runners are scarce: two legs requested at once starve for hours. A
+# burst of merges to dev cancels the older run (its macOS leg included)
+# instead of queueing behind it. Master pushes and PRs are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/dev' }}
+
 jobs:
+  # Three independent verdicts: a platform only the tag exercises is a
+  # release-day surprise. fail-fast stays off so one red leg never hides the
+  # other two.
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,15 +43,21 @@ jobs:
           go-version: '1.26'
       - run: go vet ./...
       - run: go test ./...
+      # The steps below are the ubuntu leg's: they invoke bash suites and a cgo
+      # race build. The windows and macos legs carry the vet + test verdict.
       # CGO_ENABLED=1 is explicit: -race needs a cgo toolchain, and a host
       # without one silently drops the race build. No -count=1 (gate law).
       - name: Race detector (CGO_ENABLED=1 go test -race ./...)
+        if: runner.os == 'Linux'
         run: CGO_ENABLED=1 go test -race ./...
       - name: Binary-purity canary (scripts/nm-purity.sh - the kanban module must never survive its own removal build)
+        if: runner.os == 'Linux'
         run: scripts/nm-purity.sh
       - name: Identity purity (scripts/identity-purity.sh --refs - every author and committer in the published graph is allowlisted)
+        if: runner.os == 'Linux'
         run: scripts/identity-purity.sh --refs
       - name: Shell scratch-repo suite (drift gate + release suggest + the blog lane hook + release notes + purity negatives + identity negatives + checksum emission + the git fence + dependency drift + the store-fixture extractor + the prod deploy leg + the desktop asset names and the darwin signature gate + the tick-pending classifier + the dispatch collision guard + the one-way door table + the tick-log append guard + the rules gate + the code-health ratchet)
+        if: runner.os == 'Linux'
         run: |
           bash scripts/drift-gate_test.sh
           bash scripts/release-suggest_test.sh
@@ -58,17 +78,22 @@ jobs:
           bash scripts/rules-gate_test.sh
           bash scripts/code-health_test.sh
       - name: Rules gate (advisory - the seeded rule table reports RULE OK/WARNING/SKIP and exits 0)
+        if: runner.os == 'Linux'
         run: bash scripts/rules-gate.sh
       - name: Recipe determinism (scripts/recipe-lint.sh over scripts/journeys/recipes - no fixed sleeps, no fixed windows in front of a read)
+        if: runner.os == 'Linux'
         run: bash scripts/recipe-lint_test.sh
       - name: Row-menu pin (scripts/menu-pin.sh - every recipe's menu assertion still names what its builder renders, in order)
+        if: runner.os == 'Linux'
         run: bash scripts/menu-pin_test.sh
       - name: Row-menu tree pin (scripts/menu-pin.sh against THIS checkout - a UI merge that moves a builder without its recipe pin reds here, not on the tip)
+        if: runner.os == 'Linux'
         run: bash scripts/menu-pin.sh
       # sweep_chromes_win_test.sh (needs powershell.exe) and orphan_test.sh
       # (needs the bundled chromium) exit 0 as SKIP on this host, and a suite
       # that skips asserts nothing - they belong to the Windows/Pi lanes.
       - name: Journeys witness suites (the suite's own budgets, REST/browser deadlines, run lock, console scope, the terminal residue reap and the idle-daemon sweep - stub browser, stub lane, no live chrome)
+        if: runner.os == 'Linux'
         run: |
           bash scripts/journeys/clock_test.sh
           bash scripts/journeys/console_scope_test.sh
