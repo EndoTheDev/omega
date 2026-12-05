@@ -313,7 +313,7 @@ func resolveAttachments(messages []core.Message, sessionID string) error {
 
 // resolveAttachment is resolveAttachments' per-reference half.
 func resolveAttachment(att *core.Attachment, root, sessionID string) error {
-	resolved, info, err := validateAttachmentPath(att.Path, root)
+	resolved, rootReal, info, err := validateAttachmentPath(att.Path, root)
 	if err != nil {
 		return err
 	}
@@ -331,8 +331,11 @@ func resolveAttachment(att *core.Attachment, root, sessionID string) error {
 	if sessionID == "" {
 		return nil
 	}
-	// A draft's file lands in <uploads>/_pending/<token>/.
-	rel, relErr := filepath.Rel(root, resolved)
+	// A draft's file lands in <uploads>/_pending/<token>/. The relocation compares the
+	// REAL root: on a box whose uploads tree sits behind a symlink (macOS /var, a
+	// symlinked home) the resolved reference never sits under the raw root, and the
+	// draft would silently stay in staging forever.
+	rel, relErr := filepath.Rel(rootReal, resolved)
 	if relErr != nil {
 		return nil
 	}
@@ -340,7 +343,7 @@ func resolveAttachment(att *core.Attachment, root, sessionID string) error {
 	if parts[0] != pendingDirName {
 		return nil
 	}
-	dir, err := sessionUploadDir(root, sessionID)
+	dir, err := sessionUploadDir(rootReal, sessionID)
 	if err != nil {
 		return err
 	}
@@ -383,36 +386,38 @@ func resolveAttachment(att *core.Attachment, root, sessionID string) error {
 	return nil
 }
 
-// validateAttachmentPath resolves one client-supplied path against the uploads tree.
-func validateAttachmentPath(raw, root string) (string, os.FileInfo, error) {
+// validateAttachmentPath resolves one client-supplied path against the uploads tree and
+// returns it with the tree's real root, the spelling every containment and relocation
+// check must share.
+func validateAttachmentPath(raw, root string) (path, rootReal string, info os.FileInfo, err error) {
 	if root == "" {
-		return "", nil, errors.New("attachments need an omega home (set OMEGA_HOME)")
+		return "", "", nil, errors.New("attachments need an omega home (set OMEGA_HOME)")
 	}
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", nil, errors.New("path is required")
+		return "", "", nil, errors.New("path is required")
 	}
 	if !filepath.IsAbs(trimmed) {
 		trimmed = filepath.Join(root, trimmed)
 	}
-	rootReal := root
-	if rr, err := filepath.EvalSymlinks(root); err == nil {
+	rootReal = root
+	if rr, rerr := filepath.EvalSymlinks(root); rerr == nil {
 		rootReal = rr
 	}
-	path := filepath.Clean(trimmed)
-	if rp, err := filepath.EvalSymlinks(path); err == nil {
+	path = filepath.Clean(trimmed)
+	if rp, rerr := filepath.EvalSymlinks(path); rerr == nil {
 		path = rp
 	}
-	rel, err := filepath.Rel(rootReal, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", nil, fmt.Errorf("path %q is outside the uploads directory", raw)
+	rel, rerr := filepath.Rel(rootReal, path)
+	if rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", "", nil, fmt.Errorf("path %q is outside the uploads directory", raw)
 	}
-	info, err := os.Stat(path)
+	info, err = os.Stat(path)
 	if err != nil {
-		return "", nil, fmt.Errorf("stat upload: %w", err)
+		return "", "", nil, fmt.Errorf("stat upload: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", nil, errors.New("upload is not a regular file")
+		return "", "", nil, errors.New("upload is not a regular file")
 	}
-	return path, info, nil
+	return path, rootReal, info, nil
 }

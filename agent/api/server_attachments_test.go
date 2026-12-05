@@ -59,7 +59,7 @@ func attachFile(t *testing.T, s *Server, sessionID, filename string, content []b
 }
 
 func TestAttachFileDraftUploadLandsInSessionDir(t *testing.T) {
-	uploads := t.TempDir()
+	uploads := realPath(t, t.TempDir())
 	t.Setenv("OMEGA_UPLOADS_DIR", uploads)
 	s, store := newTestServerWithStore(t)
 	ctx := context.Background()
