@@ -22,7 +22,7 @@ func TestSessionContextPatch(t *testing.T) {
 		t.Fatalf("create session: status = %d, want 201", rec.Code)
 	}
 
-	ws := t.TempDir()
+	ws := realPath(t, t.TempDir())
 	body := `{"model":"glm-5.3","workspace":` + string(jsonMarshal(ws)) + `}`
 	req = httptest.NewRequest(http.MethodPatch, "/sessions/cx1", strings.NewReader(body))
 	rec = httptest.NewRecorder()
@@ -82,4 +82,16 @@ func TestSessionContextPatch(t *testing.T) {
 func jsonMarshal(v string) []byte {
 	b, _ := json.Marshal(v)
 	return b
+}
+
+// realPath resolves p the way the workspace validator does before a session row is
+// written. macOS keeps t.TempDir() under /var/folders, a symlink to /private/var; the
+// stored value is the real one, so tests compare against it.
+func realPath(t *testing.T, p string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatalf("resolve %q: %v", p, err)
+	}
+	return real
 }

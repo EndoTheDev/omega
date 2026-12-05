@@ -222,7 +222,7 @@ func TestMultiBindWebsocketSharesOneHub(t *testing.T) {
 
 	p := NewPlugin()
 	ctx := &core.Context{Configs: map[string]any{
-		"http_channel": Config{Port: port, Bind: []string{"127.0.0.1", "127.0.0.2"}},
+		"http_channel": Config{Port: port, Bind: []string{"127.0.0.1", "::1"}},
 	}}
 	ctx.ApplyOffer("provider", "test", prov)
 	ctx.ApplyOffer("loop", "test", testLoop{})
@@ -238,9 +238,11 @@ func TestMultiBindWebsocketSharesOneHub(t *testing.T) {
 	for _, ch := range ctx.Channels {
 		go func(c core.Channel) { _ = c.Start(runCtx, deps) }(ch)
 	}
-	binds := []string{"127.0.0.1", "127.0.0.2"}
+	// Two loopback identities, not two IPv4 addrs: macOS routes no 127.0.0.2 by default
+	// (bind answers EADDRNOTAVAIL), so the second bind is the other loopback family.
+	binds := []string{"127.0.0.1", "::1"}
 	for _, b := range binds {
-		waitMirrorHealthy(t, fmt.Sprintf("http://%s:%d", b, port))
+		waitMirrorHealthy(t, "http://"+net.JoinHostPort(b, fmt.Sprint(port)))
 	}
 
 	chA, ok := p.mounted[0].(*HTTPChannel)
@@ -252,8 +254,8 @@ func TestMultiBindWebsocketSharesOneHub(t *testing.T) {
 		t.Fatalf("mounted channel %T is not an HTTPChannel", p.mounted[1])
 	}
 
-	connA := dialSocketURL(t, fmt.Sprintf("ws://%s:%d/ws", binds[0], port))
-	connB := dialSocketURL(t, fmt.Sprintf("ws://%s:%d/ws", binds[1], port))
+	connA := dialSocketURL(t, "ws://"+net.JoinHostPort(binds[0], fmt.Sprint(port))+"/ws")
+	connB := dialSocketURL(t, "ws://"+net.JoinHostPort(binds[1], fmt.Sprint(port))+"/ws")
 
 	// The seam under test: both binds serve ONE hub, and both clients are attached to it.
 	if hubA, hubB := chA.srv.Sockets(), chB.srv.Sockets(); hubA != hubB {

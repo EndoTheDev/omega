@@ -62,6 +62,11 @@ func browseRoot(t *testing.T, s *http.ServeMux, url string) (int, string, string
 
 func TestFilesRootResolutionChain(t *testing.T) {
 	s, cwd, st, setDefault := filesRootServer(t)
+	// The cwd root comes from os.Getwd, which reports the real path; on macOS that is
+	// /private/var/... while the fixture's t.TempDir() keeps the /var symlink spelling.
+	if real, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = real
+	}
 
 	status, root, source := browseRoot(t, s, "/files/browse")
 	if status != http.StatusOK || root != cwd || source != filesSourceCwd {

@@ -170,8 +170,12 @@ func TestWorkspaceFilesListing(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if filepath.Clean(body.Path) != filepath.Clean(dir) {
-		t.Errorf("path = %q, want %q", body.Path, dir)
+	wantDir := dir
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		wantDir = real
+	}
+	if filepath.Clean(body.Path) != filepath.Clean(wantDir) {
+		t.Errorf("path = %q, want %q", body.Path, wantDir)
 	}
 	names := map[string]bool{}
 	for _, e := range body.Entries {

@@ -4,6 +4,7 @@ package terminal
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,19 @@ func TestRunShellKillsChildOnUserStop(t *testing.T) {
 	waitFor(t, testWaitTimeout, "the shell to spawn", func() bool {
 		id = liveShell(reg)
 		return id != ""
+	})
+
+	// The stop must preserve bytes the shell ALREADY wrote. Wait for them first: a
+	// spawn returns before the child's first command runs, and on darwin that gap is
+	// wide enough that stopping immediately reads an empty log (no byte was written,
+	// none was lost). The log is the child's own fd, the same file the tool reads.
+	waitFor(t, testWaitTimeout, "the shell's first bytes", func() bool {
+		e, ok := reg.Find(id)
+		if !ok {
+			return false
+		}
+		b, _ := os.ReadFile(e.LogPath)
+		return strings.Contains(string(b), "started")
 	})
 
 	stop.Stop()

@@ -59,7 +59,7 @@ func attachFile(t *testing.T, s *Server, sessionID, filename string, content []b
 }
 
 func TestAttachFileDraftUploadLandsInSessionDir(t *testing.T) {
-	uploads := t.TempDir()
+	uploads := realPath(t, t.TempDir())
 	t.Setenv("OMEGA_UPLOADS_DIR", uploads)
 	s, store := newTestServerWithStore(t)
 	ctx := context.Background()
@@ -168,6 +168,51 @@ func TestAttachFileDraftUploadLandsInSessionDir(t *testing.T) {
 	}
 	if !seen {
 		t.Fatal("transcript carries no user item")
+	}
+}
+
+// TestAttachFileRelocatesDraftThroughSymlinkedUploadsRoot pins the relocation against a
+// symlinked uploads tree: the resolved reference sits under the REAL root, not the raw
+// one, so the draft must still leave staging and land in the session dir.
+func TestAttachFileRelocatesDraftThroughSymlinkedUploadsRoot(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "uploads-link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlink not permitted here: %v", err)
+	}
+	t.Setenv("OMEGA_UPLOADS_DIR", link)
+	s, store := newTestServerWithStore(t)
+	ctx := context.Background()
+	if err := store.CreateSession(ctx, "s1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	csvBytes := []byte("id,name\n1,alpha\n")
+	csv := attachFile(t, s, "", "rows.csv", csvBytes)
+	body, _ := json.Marshal(map[string]any{
+		"session_id": "s1",
+		"messages": []map[string]any{{
+			"role":        "user",
+			"content":     "what is in these files",
+			"attachments": []core.Attachment{csv},
+		}},
+	})
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/chat", bytes.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("chat status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+
+	got, err := os.ReadFile(filepath.Join(real, "s1", "rows.csv"))
+	if err != nil {
+		t.Fatalf("read rows.csv from the real session upload dir: %v", err)
+	}
+	if !bytes.Equal(got, csvBytes) {
+		t.Fatalf("rows.csv bytes = %q, want %q", got, csvBytes)
+	}
+	entries, _ := os.ReadDir(filepath.Join(real, pendingDirName))
+	if len(entries) != 0 {
+		t.Fatalf("staging dir still carries %d entries, want the draft relocated", len(entries))
 	}
 }
 
