@@ -79,6 +79,11 @@ func TestServeBinds(t *testing.T) {
 	if got := serveBinds(cfg); !reflect.DeepEqual(got, want) {
 		t.Fatalf("serveBinds = %v, want %v", got, want)
 	}
+	cfg.Server.Bind = []string{"::1"}
+	want = []string{"[::1]:8098"}
+	if got := serveBinds(cfg); !reflect.DeepEqual(got, want) {
+		t.Fatalf("serveBinds(ipv6) = %v, want %v", got, want)
+	}
 }
 
 func TestParseConfigFlag(t *testing.T) {

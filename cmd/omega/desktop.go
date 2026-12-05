@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -160,7 +161,7 @@ func instanceOrigin(cfg Config) (string, int) {
 			host = b
 		}
 	}
-	return fmt.Sprintf("http://%s:%d", host, cfg.Server.Port), cfg.Server.Port
+	return fmt.Sprintf("http://%s", net.JoinHostPort(host, strconv.Itoa(cfg.Server.Port))), cfg.Server.Port
 }
 
 // ensureInstance returns the origin of a live agent, spawning one detached when

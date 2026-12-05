@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -700,7 +701,7 @@ func serveBinds(cfg Config) []string {
 	}
 	out := make([]string, 0, len(binds))
 	for _, b := range binds {
-		out = append(out, fmt.Sprintf("%s:%d", b, port))
+		out = append(out, net.JoinHostPort(b, strconv.Itoa(port)))
 	}
 	return out
 }
@@ -1196,7 +1197,7 @@ func cmdHealth(configPath string) error {
 	if host == "" {
 		host = "localhost"
 	}
-	url := fmt.Sprintf("http://%s:%d/health", host, cfg.Server.Port)
+	url := fmt.Sprintf("http://%s/health", net.JoinHostPort(host, strconv.Itoa(cfg.Server.Port)))
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Get(url)
 	if err != nil {
