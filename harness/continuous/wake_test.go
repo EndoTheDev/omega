@@ -1,6 +1,5 @@
 package continuous
 
-
 import (
 	"encoding/json"
 	"errors"
@@ -12,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
 )
 
 // testWaitTimeout bounds every poll-until-true wait in this package's tests. It exists
@@ -109,8 +108,10 @@ func TestWakeSpawnContract(t *testing.T) {
 	if real, err := filepath.EvalSymlinks(p.Dir); err == nil {
 		agentHome = real
 	}
-	if !strings.Contains(data, "PWD:"+agentHome+"\n") {
-		t.Errorf("child cwd = agent home expected:\n%s", data)
+	// Windows reports the env's own spelling (a temp path may carry an 8.3 short
+	// component such as RUNNER~1); macOS reports the real path. Both name one dir.
+	if !strings.Contains(data, "PWD:"+p.Dir+"\n") && !strings.Contains(data, "PWD:"+agentHome+"\n") {
+		t.Errorf("child cwd = agent home expected (as %s or its real path %s):\n%s", p.Dir, agentHome, data)
 	}
 	wakeSleep(t, m, "scout")
 }

@@ -2,3 +2,5 @@
 # CRLF blob can enter and survive, turning any formatter run into a
 # full-file rewrite.
 *.go text eol=lf
+# golden files are compared byte for byte; a CRLF checkout must not touch them
+**/testdata/*.txt text eol=lf

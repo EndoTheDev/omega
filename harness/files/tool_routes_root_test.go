@@ -69,6 +69,17 @@ func TestFilesRootResolutionChain(t *testing.T) {
 	}
 
 	status, root, source := browseRoot(t, s, "/files/browse")
+	// The server may answer the env's own spelling (an 8.3 short temp path on a
+	// hosted Windows runner); compare real paths on both sides.
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	// SameFile is the last word: on Windows a directory has one identity and several spellings.
+	if fi, err := os.Stat(root); err == nil {
+		if want, err := os.Stat(cwd); err == nil && os.SameFile(fi, want) {
+			root = cwd
+		}
+	}
 	if status != http.StatusOK || root != cwd || source != filesSourceCwd {
 		t.Fatalf("bare browse: status=%d root=%q source=%q; want 200 %q %q",
 			status, root, source, cwd, filesSourceCwd)
