@@ -46,6 +46,36 @@ server:
 `, port))
 }
 
+// TestInstanceOrigin: the desktop URL is dialable for every accepted bind shape - an
+// IPv6 literal keeps its brackets, a wildcard folds to loopback.
+func TestInstanceOrigin(t *testing.T) {
+	tests := []struct {
+		name string
+		bind []string
+		want string
+	}{
+		{"unset", nil, "http://127.0.0.1:8099"},
+		{"ipv4", []string{"100.108.38.32"}, "http://100.108.38.32:8099"},
+		{"ipv6 loopback", []string{"::1"}, "http://[::1]:8099"},
+		{"ipv4 wildcard", []string{"0.0.0.0"}, "http://127.0.0.1:8099"},
+		{"ipv6 wildcard", []string{"::"}, "http://127.0.0.1:8099"},
+		{"empty first", []string{""}, "http://127.0.0.1:8099"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.Server.Bind = tc.bind
+			origin, port := instanceOrigin(cfg)
+			if port != 8099 {
+				t.Fatalf("instanceOrigin port = %d, want 8099", port)
+			}
+			if origin != tc.want {
+				t.Fatalf("instanceOrigin = %q, want %q", origin, tc.want)
+			}
+		})
+	}
+}
+
 // TestDesktopStartsHidden pins the launch decision: only the config value decides it, and
 // an untouched config shows the window.
 func TestDesktopStartsHidden(t *testing.T) {
