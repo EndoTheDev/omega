@@ -139,6 +139,12 @@ func (s *Store) Boards(ctx context.Context) ([]BoardInfo, error) {
 	defer rows.Close()
 	out := []BoardInfo{}
 	byRow := map[int64]int{}
+	// the create capability is server law, not per-board data: every row carries the same
+	// status->bool ladder so the view never guesses.
+	laneCreate := make(map[string]bool, len(statuses))
+	for _, st := range statuses {
+		laneCreate[st] = LaneCreate(st)
+	}
 	for rows.Next() {
 		var b BoardInfo
 		var id int64
@@ -147,6 +153,7 @@ func (s *Store) Boards(ctx context.Context) ([]BoardInfo, error) {
 			return nil, err
 		}
 		b.Current = cur == 1
+		b.LaneCreate = laneCreate
 		byRow[id] = len(out)
 		out = append(out, b)
 	}

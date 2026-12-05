@@ -181,8 +181,8 @@ step "ok: Escape closes the card menu"
 wait_card_settled "$A"
 open_card_menu "$A"
 click_row "Copy id"
-if ! wait_js "(() => {const n=document.querySelector('.board-notice'); return !!n && (n.textContent||'').trim()==='card $A copied' && !n.classList.contains('err')})()" 10; then
-  die "Copy id did not report a real copy (notice: $(jsq '(() => {const n=document.querySelector(".board-notice"); return n?n.textContent.trim():"none"})()'))"
+if ! wait_js "(() => {const t=[...document.querySelectorAll('.notif-toast')].map(x=>(x.innerText||'')).join(' '); return t.includes('card $A copied')})()" 10; then
+  die "Copy id did not report a real copy (toasts: $(jsq '(() => [...document.querySelectorAll(".notif-toast")].map(t=>t.innerText.trim()).join(" || ") || "none")()'))"
 fi
 step "ok: Copy id copies the card's id and says so"
 

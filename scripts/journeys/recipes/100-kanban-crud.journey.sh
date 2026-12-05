@@ -157,7 +157,7 @@ TITLE="$BTAG-crud $TAG alpha"
 BODY="the full spec body for $TAG"
 ASSIG="cody"
 COL='.board-col[data-status=todo]'
-js_click "$COL .col-create-btn"
+js_click "$COL .lane-add-zone"
 wait_js '(()=>{return !!document.querySelector(".board-col[data-status=todo] .col-create-title")})()' 8
 ab type "$COL .col-create-title" "$TITLE" >/dev/null
 ab fill "$COL .col-create-body" "$BODY" >/dev/null

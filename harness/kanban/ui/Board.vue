@@ -126,9 +126,12 @@
               class="lane-rail-count">{{ col.length }}</span>
           </BandButton>
           <BandButton
-            class="icon-btn col-create-btn rail-create-btn"
+            v-if="laneCreatable(BOARD_STATUSES[i], laneCreates)"
+            class="lane-add-zone rail-add-zone"
             :label="`new card in ${BOARD_STATUSES[i]}`"
-            @click.stop="toggleCreate(BOARD_STATUSES[i])">+</BandButton>
+            @click.stop="toggleCreate(BOARD_STATUSES[i])">
+            <span class="lane-add-plus" aria-hidden="true">+</span>
+          </BandButton>
         </div>
 
         <template v-else>
@@ -196,10 +199,6 @@
                 <span class="col-name">{{ laneLabel(BOARD_STATUSES[i], laneLabels) }}</span>
               </BandButton>
               <span class="col-count">{{ col.length }}</span>
-              <BandButton
-                class="icon-btn col-create-btn"
-                :label="`new card in ${BOARD_STATUSES[i]}`"
-                @click.stop="toggleCreate(BOARD_STATUSES[i])">+</BandButton>
             </template>
           </header>
 
@@ -346,6 +345,15 @@
               class="col-empty">
               empty
             </p>
+            <!-- the add zone: a dashed outline revealed on lane hover, the one create
+                 affordance. The server's lane_create flag decides where it renders. -->
+            <BandButton
+              v-if="laneCreatable(BOARD_STATUSES[i], laneCreates) && createOpen !== BOARD_STATUSES[i]"
+              class="lane-add-zone"
+              :label="`new card in ${BOARD_STATUSES[i]}`"
+              @click.stop="toggleCreate(BOARD_STATUSES[i])">
+              <span class="lane-add-plus" aria-hidden="true">+</span>
+            </BandButton>
           </div>
         </template>
       </div>
@@ -368,6 +376,7 @@
 <script setup lang="ts">
   import { computed, inject, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from "vue";
   import { copyText } from "~/composables/clipboard";
+  import { emitLocalToast } from "~/composables/canvas";
   import { CONTEXT_MENU_KEY } from "~/composables/contextMenu";
   import TabBand from "~/components/ui/TabBand.vue";
   import BandButton from "~/components/ui/BandButton.vue";
@@ -402,6 +411,7 @@
     isNarrowWidth,
     laneAssignee,
     laneAssigneePath,
+    laneCreatable,
     laneFolded,
     laneLabel,
     laneLabelPath,
@@ -423,6 +433,7 @@
     type BoardTask,
     type HeartbeatChip,
     type LaneAssignees,
+    type LaneCreate,
     type LaneLabels,
     type LanePins,
     type SearchScope,
@@ -468,6 +479,13 @@
   const laneAssignees = computed<LaneAssignees>(() => {
     const row = boards.value.find((b) => b.name === boardName.value);
     return row?.lane_assignees ?? {};
+  });
+
+  // Lane create capability: the SERVER declares which lanes a card may start in, so the
+  // add zone renders from data, never from a lane name spelled here.
+  const laneCreates = computed<LaneCreate>(() => {
+    const row = boards.value.find((b) => b.name === boardName.value);
+    return row?.lane_create ?? {};
   });
 
   async function fetchBoards() {
@@ -531,7 +549,7 @@
         return;
       }
       newBoardName.value = "";
-      setNotice(`board "${name}" created`);
+      toastOk(`board "${name}" created`);
       await fetchBoards();
       boardName.value = name; // the new board is where the eye goes
       await fetchBoard();
@@ -581,7 +599,7 @@
         return;
       }
       cancelRename();
-      setNotice(`board "${from}" renamed to "${to}"`);
+      toastOk(`board "${from}" renamed to "${to}"`);
       await fetchBoards();
       boardName.value = to;
       await fetchBoard();
@@ -604,6 +622,22 @@
   function setNotice(text: string, isErr = false) {
     notice.value = text;
     noticeErr.value = isErr;
+  }
+
+  // A successful action toasts through the notifications stack (the canvas funnel the
+  // shell's notification feed subscribes to). The notice line keeps the PERSISTENT things:
+  // refusals and the arm trail that must outlive the popup. id 0 + read keep the record out
+  // of the feed: a toast is a moment, not a notification.
+  function toastOk(title: string) {
+    emitLocalToast({
+      id: 0,
+      kind: "chat",
+      source_id: "kanban",
+      title,
+      verdict: "ok",
+      created_at: new Date().toISOString(),
+      read: true,
+    });
   }
 
   function disarmRemove() {
@@ -642,7 +676,7 @@
         setNotice(detail, true);
         return;
       }
-      setNotice(`board "${name}" removed`);
+      toastOk(`board "${name}" removed`);
       selected.value = null; // the drawer's card belonged to the gone board
       // refresh the registry first: the removed row must leave the switcher even if the
       // read fails.
@@ -903,7 +937,7 @@
       applyLaneLabels(board, (body.labels ?? {}) as LaneLabels);
       cancelLaneRename();
       const clean = label.trim();
-      setNotice(
+      toastOk(
         clean === "" || clean === status
           ? `lane ${status} name reset`
           : `lane ${status} renamed to "${clean}"`,
@@ -970,7 +1004,7 @@
       applyLaneAssignees(board, (body.assignees ?? {}) as LaneAssignees);
       cancelLaneAssignee();
       const clean = assignee.trim();
-      setNotice(
+      toastOk(
         clean === ""
           ? `lane ${status} default assignee cleared`
           : `lane ${status} seeds new cards as ${clean}`,
@@ -1185,10 +1219,11 @@
   }
 
   // the meta row's copy path: the clipboard composable's one honest answer decides the
-  // notice, so a refused copy never reads as "copied".
+  // confirmation, so a refused copy never reads as "copied".
   async function copyCardId(id: string) {
     const ok = await copyText(id);
-    setNotice(ok ? `card ${id} copied` : "copy failed - the clipboard is unavailable", !ok);
+    if (ok) toastOk(`card ${id} copied`);
+    else setNotice("copy failed - the clipboard is unavailable", true);
   }
 
   // armed delete: a card is irreversible (no undo resurrects it), so the menu's Delete row
@@ -1254,7 +1289,7 @@
         return;
       }
     }
-    setNotice(`card ${t.id} stopped`);
+    toastOk(`card ${t.id} stopped`);
   }
 
   // A capsule surface declares its rows; the kit opens the one menu. Null when the host
@@ -1393,7 +1428,7 @@
         await fetchBoard();
         return;
       }
-      setNotice(`card ${id} deleted`);
+      toastOk(`card ${id} deleted`);
     } catch (e) {
       setNotice(e instanceof Error ? e.message : String(e), true);
       await fetchBoard();
@@ -1825,8 +1860,34 @@
     font-size: 11px;
     opacity: 0.5;
   }
-  .col-create-btn {
-    margin-left: 2px;
+  /* the lane add zone: a dashed outline with a centered plus, revealed on lane hover (and
+     on keyboard focus, so the one create seat is reachable without a pointer). */
+  .board .lane-add-zone {
+    flex: none;
+    width: 100%;
+    min-height: 32px;
+    padding: 0;
+    border: 1px dashed color-mix(in srgb, currentcolor 30%, transparent);
+    border-radius: var(--r-card);
+    background: none;
+    color: inherit;
+    opacity: 0;
+    transition: opacity var(--lane-ease, 180ms) ease;
+  }
+  .board .board-col:hover .lane-add-zone,
+  .board .lane-add-zone:focus-visible {
+    opacity: 0.7;
+  }
+  .board .board-col .lane-add-zone:hover {
+    background: color-mix(in srgb, currentcolor 6%, transparent);
+    opacity: 0.95;
+  }
+  .board .lane-add-plus {
+    font-size: 15px;
+    line-height: 1;
+  }
+  .board .rail-add-zone {
+    min-height: 44px;
   }
   .col-create {
     display: flex;

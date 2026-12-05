@@ -215,8 +215,8 @@ wait_js '(() => !!document.querySelector(".board-col[data-status=todo] .lane-def
   die "Set default assignee never opened the header's seat"
 js "(function(){var i=document.querySelector('.board-col[data-status=todo] .lane-default-input');if(!i) return 0;i.focus();i.value='j119-$TAG';i.dispatchEvent(new Event('input',{bubbles:true}));return 1})()" >/dev/null
 ab press Enter >/dev/null 2>&1
-if ! wait_js "(() => {const n=document.querySelector('.board-notice'); return !!n && (n.textContent||'').includes('lane todo seeds new cards as j119-$TAG')})()" 15; then
-  die "the lane default assignee reported: $(notice_text)"
+if ! wait_js "(() => {const t=[...document.querySelectorAll('.notif-toast')].map(x=>(x.innerText||'')).join(' '); return t.includes('lane todo seeds new cards as j119-$TAG')})()" 15; then
+  die "the lane default assignee toast never arrived (notice: $(notice_text))"
 fi
 step "ok: Set default assignee saves the seed and says so"
 
@@ -228,7 +228,7 @@ ab press Escape >/dev/null 2>&1
 wait_js '(() => !document.querySelector(".context-menu"))()' 10 ||
   die "Escape did not close the seeded lane menu"
 
-js "(function(){var b=document.querySelector('.board-col[data-status=todo] .col-create-btn');if(!b) return 0;b.click();return 1})()" >/dev/null
+js "(function(){var b=document.querySelector('.board-col[data-status=todo] .lane-add-zone');if(!b) return 0;b.click();return 1})()" >/dev/null
 wait_js '(() => !!document.querySelector(".board-col[data-status=todo] .col-create-assignee"))()' 10 ||
   die "the + door opened no create form"
 seeded=$(jsq '(() => {const i=document.querySelector(".board-col[data-status=todo] .col-create-assignee"); return i?i.value:"none"})()')
@@ -259,8 +259,8 @@ right_click_js "$(lane_rect_js todo)"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
   die "the seeded lane header's third right-click opened no menu"
 click_row "Clear default assignee"
-if ! wait_js "(() => {const n=document.querySelector('.board-notice'); return !!n && (n.textContent||'').includes('lane todo default assignee cleared')})()" 15; then
-  die "the default-assignee clear reported: $(notice_text)"
+if ! wait_js "(() => {const t=[...document.querySelectorAll('.notif-toast')].map(x=>(x.innerText||'')).join(' '); return t.includes('lane todo default assignee cleared')})()" 15; then
+  die "the default-assignee clear toast never arrived (notice: $(notice_text))"
 fi
 right_click_js "$(lane_rect_js todo)"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
@@ -350,8 +350,8 @@ wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
   die "the board surface's second right-click opened no menu"
 assert_eq "$(menu_rows)" "Rename|Confirm delete" "the armed board menu relabels the row"
 click_row "Confirm delete"
-if ! wait_js "(() => {const n=document.querySelector('.board-notice'); return !!n && (n.textContent||'').trim()==='board \"$BOARD\" removed'})()" 15; then
-  die "the board delete reported: $(notice_text)"
+if ! wait_js "(() => {const t=[...document.querySelectorAll('.notif-toast')].map(x=>(x.innerText||'')).join(' '); return t.includes('$BOARD') && t.includes('removed')})()" 15; then
+  die "the board delete toast never arrived (notice: $(notice_text))"
 fi
 probe="$JOURNEY_WORKTMP/j119-boards.json"
 i=0

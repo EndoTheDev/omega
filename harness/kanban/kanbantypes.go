@@ -66,6 +66,10 @@ type BoardInfo struct {
 	// LaneAssignees carries the board's status->default-assignee seeds, absent when
 	// none. A seed fills a new card's assignee; the card stays editable after it.
 	LaneAssignees map[string]string `json:"lane_assignees,omitempty"`
+	// LaneCreate carries the board's status->create capability: true when a card may
+	// start in that lane. The board renders its add zone from this flag alone, so no
+	// lane name is hardcoded in the view.
+	LaneCreate map[string]bool `json:"lane_create"`
 }
 
 type BoardLister interface {

@@ -67,6 +67,13 @@ export function laneSeatOpen(
   return createOpen === status || renaming === status || assigning === status;
 }
 
+/** laneCreatable reads the SERVER's per-lane create flag: the board renders its add zone
+ * where the flag is true and nowhere else, so no lane name is hardcoded in the view. A
+ * board row that never carried the ladder creates nothing. */
+export function laneCreatable(status: string, flags: LaneCreate): boolean {
+  return flags[status] === true;
+}
+
 export function toggleLanePin(
   status: string,
   count: number,
@@ -186,11 +193,17 @@ export interface BoardInfo {
   // lane_assignees carries the board's status->default-assignee seeds (absent when
   // none): a card created in that lane starts with this assignee, and stays editable.
   lane_assignees?: LaneAssignees;
+  // lane_create is the server's status->create capability: the add zone renders where
+  // the flag is true. Absent on a board row that predates the flag, which creates nothing.
+  lane_create?: LaneCreate;
 }
 
 export type LaneLabels = Record<string, string>;
 
 export type LaneAssignees = Record<string, string>;
+
+/** the server-declared per-lane create capability, status -> can a card start here */
+export type LaneCreate = Record<string, boolean>;
 
 // The header's length cap, mirrored by the server's LaneLabelMax.
 export const LANE_LABEL_MAX = 40;
