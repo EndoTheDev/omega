@@ -140,10 +140,17 @@ merge-before-dispatch law) - docs/pipeline.md. Three verdict
 states, never two: `absent` is GitHub ANSWERING with no run, so the guard
 stands down; a read that never reached GitHub is `unknown` and proceeds
 with a `tip CI: WARN` line, because a failed read is not a green tip. The
-hold itself carries one door: a ready card whose declared `FILES:` surface
-is entirely under scripts/journeys/recipes/ may still spawn (recipe bytes
-touch no runtime, so that card class is the one a red recipe can only be
-fixed from inside the hold). Every other candidate stays held.
+hold carries TWO doors. The SURFACE door: a ready card whose whole declared
+`FILES:` surface sits in the door's classes - a journey recipe, a shell test
+suite under scripts/, or the fixture data such a suite owns - still spawns,
+and a card of those classes that finished into `review` is still reviewed;
+those bytes gate the tip and touch no runtime, so a red only they can cure
+can be fixed, and landed, from inside the hold. The GATE-RED door: a ready
+card whose TITLE starts with `gate red:` - the release driver's class marker
+on the card it cuts to cure a red leg - still spawns whatever its `FILES:`
+surface names, because that cure may touch runtime bytes; the admission is
+printed per card and the build seat opens one cure at a time. Every other
+candidate stays held.
 
 Hermes home + board follow the hermes CLI's own resolution:
 HERMES_KANBAN_DB (pins the DB file) > HERMES_KANBAN_BOARD /
@@ -1593,6 +1600,18 @@ fi
 # is unprovable, never exempt. The test class is the door's second half: a
 # stale pin reds the tip from a surface no product card can touch, so admitting
 # it is what keeps a test-only red from needing an operator landing.
+# The SECOND opening is a card CLASS, not a surface: the release driver cuts
+# the card that cures a red leg with the title prefix `gate red:`, and that
+# cure may have to touch runtime bytes. A surface test would hold the very card
+# the red needs, so a red leg would deadlock its own fix - the hold would
+# freeze the factory on the one card that can clear it. The title is the class
+# marker, never the file list: a ready card whose title carries the prefix is
+# door-eligible whatever its `FILES:` line names. It buys the tip hold and
+# nothing else - the surface door is unchanged, the build seat opens ONE cure
+# per pass (a second gate-red card waits for the next), a claim-locked card is
+# not a candidate at all and a same-pass capacity hold still lands in
+# `locked`, and the review end stays surface-only so a gate-red card lands by
+# review like any other card.
 # The door is TWO-ENDED: the same exemption releases a door-eligible card that
 # is READY (spawn) and one that has FINISHED into `review` (land).
 # Spawn-only, the door released the fix but not its landing: the finished fix
@@ -1622,7 +1641,7 @@ declined_has() {  # id -> 0 when the pair verdict declines it this pass
   done
   return 1
 }
-FIXFWD=(); FIXREV=(); FIXFWD_HOLD=0; TIP_DOOR=0; FIXN=0; FIXRN=0
+FIXFWD=(); FIXREV=(); FIXGR=(); FIXFWD_HOLD=0; TIP_DOOR=0; FIXN=0; FIXRN=0
 FIXHELD=""; FIXLOCK=""; FIXCAP=""; FIXDECL=""; FIXREVHELD=""
 # The door exempts cards that CAN spawn; an unassigned ready card cannot (the
 # spawner skips it), so it is named apart from the held set rather than folded
@@ -1650,10 +1669,33 @@ fix_forward_surface() {  # id -> 0 when its declared FILES: surface is door-elig
   grep -qvE "$FIX_SURFACE_RE" <<<"$tok" && return 1
   return 0
 }
+# The gate-red door reads the card's TITLE, never its surface. Case matching,
+# not a regex: the marker is a fixed prefix and a title must not be able to
+# earn the door with a pattern.
+GATE_RED_PREFIX='gate red:'
+title_of_card() {  # id -> the card's title (empty when the row is gone)
+  dbq "SELECT coalesce(title,'') FROM tasks WHERE id='$1';" 2>/dev/null || true
+}
+gate_red_card() {  # id -> 0 when its TITLE starts with the gate-red marker
+  case "$(title_of_card "$1")" in
+    "$GATE_RED_PREFIX"*) return 0 ;;
+  esac
+  return 1
+}
 if [ "$TIP_HOLD" = 1 ]; then
+  FIXGR_N=0   # gate-red admissions this pass: the build seat opens one cure
   for c in "${CAND[@]:-}"; do
     [ -n "$c" ] || continue
-    if fix_forward_surface "$c"; then
+    if gate_red_card "$c"; then
+      # The lock and decline guards outrank the door exactly as they do on the
+      # surface end; the cure cap is the door's own bound, not a lock.
+      if parked_has "$c"; then FIXLOCK="$FIXLOCK $c"
+      elif declined_has "$c"; then FIXDECL="$FIXDECL $c"
+      elif [ "$FIXGR_N" -ge 1 ]; then FIXCAP="$FIXCAP $c"
+      else
+        FIXFWD+=("$c"); FIXGR+=("$c"); FIXGR_N=$((FIXGR_N + 1))
+      fi
+    elif fix_forward_surface "$c"; then
       if parked_has "$c"; then FIXLOCK="$FIXLOCK $c"
       elif declined_has "$c"; then FIXDECL="$FIXDECL $c"
       else FIXFWD+=("$c"); fi
@@ -1692,13 +1734,24 @@ if [ "$TIP_HOLD" = 1 ]; then
       # the echo never named can be the one the inner claims (the cap is often
       # narrower than the eligible count).
       if [ "$FIXN" -lt "${#FIXFWD[@]}" ]; then
-        FIXCAP=" ${FIXFWD[*]:$FIXN}"
+        FIXCAP="$FIXCAP ${FIXFWD[*]:$FIXN}"
         FIXFWD=("${FIXFWD[@]:0:$FIXN}")
       fi
       TIP_DOOR=1
-      echo "tip CI: fix-forward door OPEN - spawn set under the hold: ${FIXFWD[*]:-none}${FIXHELD:+ - held:${FIXHELD}}${FIXDECL:+ - declined:${FIXDECL}}${FIXCAP:+ - over cap:${FIXCAP}}${FIXLOCK:+ - locked:${FIXLOCK}}${FIXRN:+ - review release: ${FIXREV[*]}}${FIXREVHELD:+ - review held:${FIXREVHELD}} (every FILES: token a journey recipe, a shell test suite or its fixture data; nothing else spawns)"
+      echo "tip CI: fix-forward door OPEN - spawn set under the hold: ${FIXFWD[*]:-none}${FIXHELD:+ - held:${FIXHELD}}${FIXDECL:+ - declined:${FIXDECL}}${FIXCAP:+ - over cap:${FIXCAP}}${FIXLOCK:+ - locked:${FIXLOCK}}${FIXRN:+ - review release: ${FIXREV[*]}}${FIXREVHELD:+ - review held:${FIXREVHELD}} (every admitted card declares a journey recipe, a shell test suite or its fixture data, or carries the gate-red title marker; nothing else spawns)"
+      # The admitted set is final here (locked, declined and over-cap cards are
+      # out), so the gate-red line prints beside the door line rather than at
+      # the verdict echo above - an admission the cap or a lock refused must
+      # never be announced.
+      for c in "${FIXGR[@]:-}"; do
+        [ -n "$c" ] || continue
+        gr_ok=0
+        for f in "${FIXFWD[@]:-}"; do [ "$f" = "$c" ] && { gr_ok=1; break; }; done
+        [ "$gr_ok" = 1 ] || continue
+        echo "tip CI: red - gate-red card admitted: $c $(title_of_card "$c")"
+      done
     else
-      echo "tip CI: fix-forward door BLOCKED - ${FIXFWD[*]}${FIXLOCK:+ $FIXLOCK}${FIXDECL:+ $FIXDECL} declares a fix-forward FILES: surface but no slot sanctions it this pass (verdict cap $VERDICT_CAP)"
+      echo "tip CI: fix-forward door BLOCKED - ${FIXFWD[*]}${FIXLOCK:+ $FIXLOCK}${FIXDECL:+ $FIXDECL} carries a fix-forward surface or the gate-red title marker but no slot sanctions it this pass (verdict cap $VERDICT_CAP)"
     fi
   else
     if [ -n "$FIXLOCK" ] && [ -n "$FIXDECL" ]; then
@@ -1708,7 +1761,7 @@ if [ "$TIP_HOLD" = 1 ]; then
     elif [ -n "$FIXDECL" ]; then
       echo "tip CI: fix-forward door CLOSED - fix-forward card(s) declined by the pair verdict this pass:$FIXDECL (the decline park claim-locks them before the inner dispatch, so the door exempts the tip hold alone and cannot release them)${FIXREVHELD:+ - review row(s) held:${FIXREVHELD}}"
     else
-      echo "tip CI: fix-forward door CLOSED - no eligible ready card declares a fix-forward FILES: surface, so the hold stands for every candidate${FIXREVHELD:+ - review row(s) held:${FIXREVHELD}}${NOASSIGN_NOTE}"
+      echo "tip CI: fix-forward door CLOSED - no eligible ready card declares a fix-forward FILES: surface or carries the gate-red title marker, so the hold stands for every candidate${FIXREVHELD:+ - review row(s) held:${FIXREVHELD}}${NOASSIGN_NOTE}"
     fi
   fi
 fi

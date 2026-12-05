@@ -2616,6 +2616,79 @@ grep -q 'fix-forward door OPEN' <<<"$out" \
 grep -qF 'unassigned ready card(s) cannot spawn this pass: t_rbare' <<<"$out" \
 	&& ok || bad "T33c: the held door must name the unassigned card it left out (out: $out)"
 
+# T36: the door's SECOND opening. The release driver cuts the card that cures a
+# red leg with the title prefix `gate red:`; the surface test held that card
+# too, so a red leg could deadlock its own fix - nothing spawned until the fix
+# landed by hand. The gate-red door reads the TITLE: the admission prints per
+# card, the build seat opens ONE cure at a time, and every lock the surface door
+# honours still outranks it.
+#
+# T36a: two gate-red cards on RUNTIME surfaces under a red tip. The higher-
+# priority one is admitted on its title alone, the admission line names it with
+# its title, the second is named over the one-cure cap, and the live pass
+# spawns exactly the admitted card. Against the pre-fix script this reds: no
+# admission line, no spawn, both cards held.
+GRSEED="INSERT INTO tasks VALUES('t_gr1','ready','gate red: hosted windows-latest leg - the cheap legs die on a path separator','FILES: modules/kanban/store.go',NULL,NULL,9,'2026-12-05T17:05',NULL,NULL);
+INSERT INTO tasks VALUES('t_gr2','ready','gate red: the nightly purity rotation','FILES: harness/kanban/rest.go',NULL,NULL,8,'2026-12-05T17:06',NULL,NULL);"
+GH_STUB_LIST=12345; GH_STUB_JOBS="$JOB_RED"; GH_STUB_FAIL=""
+export GH_STUB_LIST GH_STUB_JOBS GH_STUB_FAIL
+out=$(SPAWNRUN tip-door-gate-red "$GRSEED" --dry-run)
+grep -qF 'tip CI: HOLD' <<<"$out" \
+	&& ok || bad "T36a: the fixture no longer reads a red tip - the leg tests nothing (out: $out)"
+grep -qF 'tip CI: red - gate-red card admitted: t_gr1 gate red: hosted windows-latest leg - the cheap legs die on a path separator' <<<"$out" \
+	&& ok || bad "T36a: a gate-red card on a runtime surface must be admitted, with its title on the admission line (out: $out)"
+[ "$(grep -cF 'gate-red card admitted' <<<"$out")" = "1" ] \
+	&& ok || bad "T36a: the build seat opens ONE cure - $(grep -cF 'gate-red card admitted' <<<"$out") admissions printed (out: $out)"
+grep -qF 'spawn set under the hold: t_gr1 - over cap: t_gr2' <<<"$out" \
+	&& ok || bad "T36a: the second gate-red card must wait for the next pass and be named over the one-cure cap (out: $out)"
+out=$(SPAWNRUN tip-door-gate-red-live "$GRSEED" --max 2)
+grep -qF 'Spawned: 1 (t_gr1)' <<<"$out" \
+	&& ok || bad "T36a: the live pass must spawn exactly the admitted card, not the pair (out: $out)"
+grep -qF 'tip CI: fix-forward dispatch - 1 fix-forward card(s)' <<<"$out" \
+	&& ok || bad "T36a: the door must report ONE released cure (out: $out)"
+[ "$(sql "$(spdb tip-door-gate-red-live)" "SELECT status FROM tasks WHERE id='t_gr2';")" = "ready" ] \
+	&& ok || bad "T36a: the over-cap gate-red card did not stay ready (status: $(sql "$(spdb tip-door-gate-red-live)" "SELECT status FROM tasks WHERE id='t_gr2';"))"
+
+# T36b: CONTROL - the title IS the marker. The same runtime surface under an
+# ordinary title keeps the hold and prints no admission line: a door that
+# widened to "any card naming a runtime file" is the guard's off switch, not a
+# door.
+PLAINSEED="INSERT INTO tasks VALUES('t_plain','ready','windows leg fix','FILES: modules/kanban/store.go',NULL,NULL,9,'2026-12-05T17:07',NULL,NULL);"
+out=$(SPAWNRUN tip-door-no-gate-red "$PLAINSEED" --dry-run)
+grep -qF 'fix-forward door CLOSED' <<<"$out" \
+	&& ok || bad "T36b: an ordinary card on a runtime surface must keep the hold (out: $out)"
+grep -qF 'no eligible ready card declares a fix-forward FILES: surface or carries the gate-red title marker' <<<"$out" \
+	&& ok || bad "T36b: the closed door must say both doors were read before it closed (out: $out)"
+grep -qF 'gate-red card admitted' <<<"$out" \
+	&& bad "T36b: an ordinary title earned the gate-red admission (out: $out)" || ok
+out=$(SPAWNRUN tip-door-no-gate-red-live "$PLAINSEED" --max 1)
+grep -qF 'Spawned' <<<"$out" \
+	&& bad "T36b: the runtime card spawned on a red tip without the marker (out: $out)" || ok
+grep -qF 'no dispatch (tip CI red' <<<"$out" \
+	&& ok || bad "T36b: the closed door must read as the plain hold (out: $out)"
+
+# T36c: the LOCK outranks the door. A gate-red card carrying a foreign claim
+# lock (a design hold) is not a candidate at all - the dispatcher's claim
+# filter never sees it - so it earns no admission while a free gate-red card
+# beside it still does. Against the pre-fix script this reds on the free card's
+# missing admission line, and it pins that the fix cannot open a locked card.
+GRLOCKSEED="INSERT INTO tasks VALUES('t_grlock','ready','gate red: the locked cure','FILES: modules/kanban/store.go','pibtw:design-hold',NULL,9,'2026-12-05T17:08',NULL,NULL);
+INSERT INTO tasks VALUES('t_grfree','ready','gate red: the free cure','FILES: modules/kanban/store.go',NULL,NULL,5,'2026-12-05T17:09',NULL,NULL);"
+out=$(SPAWNRUN tip-door-gate-red-locked "$GRLOCKSEED" --dry-run)
+grep -qF 'tip CI: red - gate-red card admitted: t_grfree gate red: the free cure' <<<"$out" \
+	&& ok || bad "T36c: the free gate-red card must still be admitted (out: $out)"
+grep -qF 'gate-red card admitted: t_grlock' <<<"$out" \
+	&& bad "T36c: a claim-locked gate-red card was admitted - the lock guard lost to the door (out: $out)" || ok
+grep -qE 'spawn set under the hold: t_grfree([[:space:]]|$)' <<<"$out" \
+	&& ok || bad "T36c: the spawn set must name the free card alone (out: $out)"
+out=$(SPAWNRUN tip-door-gate-red-locked-live "$GRLOCKSEED" --max 2)
+grep -qF 'Spawned: 1 (t_grfree)' <<<"$out" \
+	&& ok || bad "T36c: only the unlocked gate-red card may spawn (out: $out)"
+[ "$(sql "$(spdb tip-door-gate-red-locked-live)" "SELECT claim_lock FROM tasks WHERE id='t_grlock';")" = "pibtw:design-hold" ] \
+	&& ok || bad "T36c: the pass moved a foreign claim lock (lock: $(sql "$(spdb tip-door-gate-red-locked-live)" "SELECT claim_lock FROM tasks WHERE id='t_grlock';"))"
+[ "$(sql "$(spdb tip-door-gate-red-locked-live)" "SELECT status FROM tasks WHERE id='t_grlock';")" != "running" ] \
+	&& ok || bad "T36c: the locked gate-red card went running (status: $(sql "$(spdb tip-door-gate-red-locked-live)" "SELECT status FROM tasks WHERE id='t_grlock';"))"
+
 GUARD="$GUARD_SAVED"
 export FD_GH="$FD_GH_PIN"
 unset GH_STUB_LIST GH_STUB_JOBS GH_STUB_LOG GH_STUB_FAIL
