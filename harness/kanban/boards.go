@@ -156,22 +156,18 @@ func (s *Store) Boards(ctx context.Context) ([]BoardInfo, error) {
 	if len(out) == 0 {
 		return out, nil
 	}
-	all, err := s.laneLabelsAll(ctx)
+	labels, assignees, err := s.laneMetaAll(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for id, labels := range all {
+	for id, m := range labels {
 		if i, ok := byRow[id]; ok {
-			out[i].LaneLabels = labels
+			out[i].LaneLabels = m
 		}
 	}
-	assignees, err := s.laneAssigneesAll(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for id, defaults := range assignees {
+	for id, m := range assignees {
 		if i, ok := byRow[id]; ok {
-			out[i].LaneAssignees = defaults
+			out[i].LaneAssignees = m
 		}
 	}
 	return out, nil
@@ -199,6 +195,29 @@ func normalizeLaneLabel(status, label string) (string, error) {
 	return l, nil
 }
 
+// laneMetaColumn names one of the two lane-meta tables. A label override and a default
+// assignee are the same shape - (board_id, status, value), status the fixed identity - so
+// one read pair and one write path serve both. The literals live here, never a caller's string.
+type laneMetaColumn struct {
+	table  string
+	column string
+	// normalize maps (status, raw value) to the stored form; "" is a reset.
+	normalize func(status, value string) (string, error)
+}
+
+var (
+	laneLabelMeta = laneMetaColumn{
+		table:     "board_lane_labels",
+		column:    "label",
+		normalize: normalizeLaneLabel,
+	}
+	laneAssigneeMeta = laneMetaColumn{
+		table:     "board_lane_assignees",
+		column:    "assignee",
+		normalize: func(_, value string) (string, error) { return normalizeLaneAssignee(value) },
+	}
+)
+
 // LaneLabels returns the board's status->label overrides. Only renamed statuses
 // appear; every other status reads as its own name in the view.
 func (s *Store) LaneLabels(ctx context.Context, board string) (map[string]string, error) {
@@ -206,56 +225,73 @@ func (s *Store) LaneLabels(ctx context.Context, board string) (map[string]string
 	if err != nil {
 		return nil, err
 	}
-	return s.laneLabelsByID(ctx, id)
-}
-
-func (s *Store) laneLabelsByID(ctx context.Context, boardID int64) (map[string]string, error) {
-	rows, err := s.q.QueryContext(ctx,
-		`SELECT status, label FROM board_lane_labels WHERE board_id = ? ORDER BY status`, boardID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var status, label string
-		if err := rows.Scan(&status, &label); err != nil {
-			return nil, err
-		}
-		out[status] = label
-	}
-	return out, rows.Err()
-}
-
-// laneLabelsAll reads every board's overrides in one query (the registry read's
-// labels ride the same answer).
-func (s *Store) laneLabelsAll(ctx context.Context) (map[int64]map[string]string, error) {
-	rows, err := s.q.QueryContext(ctx, `SELECT board_id, status, label FROM board_lane_labels`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[int64]map[string]string{}
-	for rows.Next() {
-		var boardID int64
-		var status, label string
-		if err := rows.Scan(&boardID, &status, &label); err != nil {
-			return nil, err
-		}
-		m := out[boardID]
-		if m == nil {
-			m = map[string]string{}
-			out[boardID] = m
-		}
-		m[status] = label
-	}
-	return out, rows.Err()
+	return s.laneMetaByID(ctx, id, laneLabelMeta)
 }
 
 // SetLaneLabel renames one lane on one board. The status is the fixed identity and
 // the label is the board's display name for it; an empty (or status-equal) label
 // clears the override. Returns the board's whole map, the answer the UI renders.
 func (s *Store) SetLaneLabel(ctx context.Context, board, status, label string) (map[string]string, error) {
+	return s.setLaneMeta(ctx, board, status, label, laneLabelMeta)
+}
+
+// laneMetaByID reads one board's status->value overrides for one meta column.
+func (s *Store) laneMetaByID(ctx context.Context, boardID int64, meta laneMetaColumn) (map[string]string, error) {
+	rows, err := s.q.QueryContext(ctx, fmt.Sprintf(
+		`SELECT status, %s FROM %s WHERE board_id = ? ORDER BY status`, meta.column, meta.table), boardID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var status, value string
+		if err := rows.Scan(&status, &value); err != nil {
+			return nil, err
+		}
+		out[status] = value
+	}
+	return out, rows.Err()
+}
+
+// laneMetaAll reads every board's overrides for BOTH columns in one pass: the two tables
+// are the same shape, so a union over them is the registry read's one query.
+func (s *Store) laneMetaAll(ctx context.Context) (labels, assignees map[int64]map[string]string, err error) {
+	rows, err := s.q.QueryContext(ctx, fmt.Sprintf(`
+SELECT 1, board_id, status, %s FROM %s
+UNION ALL
+SELECT 2, board_id, status, %s FROM %s`,
+		laneLabelMeta.column, laneLabelMeta.table, laneAssigneeMeta.column, laneAssigneeMeta.table))
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	labels, assignees = map[int64]map[string]string{}, map[int64]map[string]string{}
+	for rows.Next() {
+		var kind int
+		var boardID int64
+		var status, value string
+		if err := rows.Scan(&kind, &boardID, &status, &value); err != nil {
+			return nil, nil, err
+		}
+		into := labels
+		if kind == 2 {
+			into = assignees
+		}
+		m := into[boardID]
+		if m == nil {
+			m = map[string]string{}
+			into[boardID] = m
+		}
+		m[status] = value
+	}
+	return labels, assignees, rows.Err()
+}
+
+// setLaneMeta is the one lane-meta write path: the status is the fixed identity, an empty
+// normalized value clears the row, anything else upserts it. Returns the board's whole map
+// for that column, the answer the UI renders.
+func (s *Store) setLaneMeta(ctx context.Context, board, status, value string, meta laneMetaColumn) (map[string]string, error) {
 	if !IsStatus(status) {
 		return nil, fmt.Errorf("unknown lane status %q", status)
 	}
@@ -263,21 +299,23 @@ func (s *Store) SetLaneLabel(ctx context.Context, board, status, label string) (
 	if err != nil {
 		return nil, err
 	}
-	clean, err := normalizeLaneLabel(status, label)
+	clean, err := meta.normalize(status, value)
 	if err != nil {
 		return nil, err
 	}
 	if clean == "" {
-		_, err = s.db.ExecContext(ctx, `DELETE FROM board_lane_labels WHERE board_id = ? AND status = ?`, id, status)
+		_, err = s.db.ExecContext(ctx, fmt.Sprintf(
+			`DELETE FROM %s WHERE board_id = ? AND status = ?`, meta.table), id, status)
 	} else {
-		_, err = s.db.ExecContext(ctx, `
-INSERT INTO board_lane_labels (board_id, status, label) VALUES (?, ?, ?)
-ON CONFLICT(board_id, status) DO UPDATE SET label = excluded.label`, id, status, clean)
+		_, err = s.db.ExecContext(ctx, fmt.Sprintf(`
+INSERT INTO %s (board_id, status, %s) VALUES (?, ?, ?)
+ON CONFLICT(board_id, status) DO UPDATE SET %s = excluded.%s`,
+			meta.table, meta.column, meta.column, meta.column), id, status, clean)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return s.laneLabelsByID(ctx, id)
+	return s.laneMetaByID(ctx, id, meta)
 }
 
 // LaneAssigneeMax bounds the name a lane header seats: a default assignee is a worker
@@ -309,78 +347,14 @@ func (s *Store) LaneAssignees(ctx context.Context, board string) (map[string]str
 	if err != nil {
 		return nil, err
 	}
-	return s.laneAssigneesByID(ctx, id)
-}
-
-func (s *Store) laneAssigneesByID(ctx context.Context, boardID int64) (map[string]string, error) {
-	rows, err := s.q.QueryContext(ctx,
-		`SELECT status, assignee FROM board_lane_assignees WHERE board_id = ? ORDER BY status`, boardID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var status, assignee string
-		if err := rows.Scan(&status, &assignee); err != nil {
-			return nil, err
-		}
-		out[status] = assignee
-	}
-	return out, rows.Err()
-}
-
-// laneAssigneesAll reads every board's lane defaults in one query (the registry read
-// carries them beside the labels).
-func (s *Store) laneAssigneesAll(ctx context.Context) (map[int64]map[string]string, error) {
-	rows, err := s.q.QueryContext(ctx, `SELECT board_id, status, assignee FROM board_lane_assignees`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[int64]map[string]string{}
-	for rows.Next() {
-		var boardID int64
-		var status, assignee string
-		if err := rows.Scan(&boardID, &status, &assignee); err != nil {
-			return nil, err
-		}
-		m := out[boardID]
-		if m == nil {
-			m = map[string]string{}
-			out[boardID] = m
-		}
-		m[status] = assignee
-	}
-	return out, rows.Err()
+	return s.laneMetaByID(ctx, id, laneAssigneeMeta)
 }
 
 // SetLaneAssignee sets one lane's default assignee on one board. The status stays the
 // fixed identity; an empty assignee clears the default and the lane seeds nothing.
 // Returns the board's whole map, the answer the UI renders.
 func (s *Store) SetLaneAssignee(ctx context.Context, board, status, assignee string) (map[string]string, error) {
-	if !IsStatus(status) {
-		return nil, fmt.Errorf("unknown lane status %q", status)
-	}
-	id, err := s.boardID(board)
-	if err != nil {
-		return nil, err
-	}
-	clean, err := normalizeLaneAssignee(assignee)
-	if err != nil {
-		return nil, err
-	}
-	if clean == "" {
-		_, err = s.db.ExecContext(ctx, `DELETE FROM board_lane_assignees WHERE board_id = ? AND status = ?`, id, status)
-	} else {
-		_, err = s.db.ExecContext(ctx, `
-INSERT INTO board_lane_assignees (board_id, status, assignee) VALUES (?, ?, ?)
-ON CONFLICT(board_id, status) DO UPDATE SET assignee = excluded.assignee`, id, status, clean)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s.laneAssigneesByID(ctx, id)
+	return s.setLaneMeta(ctx, board, status, assignee, laneAssigneeMeta)
 }
 
 // CurrentBoard names the current board (the is_current row). When no row claims the
