@@ -159,10 +159,11 @@ describe("Board.vue wiring", () => {
     assert.match(boardVue, /void deleteCard\(t\.id, boardOf\(t, boardName\.value\)\)/, "the menu row resolves the card's board");
   });
 
-  it("the copy notice follows the clipboard's answer", () => {
+  it("the copy toast follows the clipboard's answer", () => {
     const fn = boardVue.slice(boardVue.indexOf("async function copyCardId"));
     const body = fn.slice(0, fn.indexOf("\n  }"));
     assert.match(body, /const ok = await copyText\(id\)/);
-    assert.match(body, /setNotice\(ok \?/, "copied only when the copy really happened");
+    assert.match(body, /if \(ok\) toastOk\(/, "a real copy toasts");
+    assert.match(body, /else setNotice\("copy failed/, "a refused copy keeps the notice line");
   });
 });

@@ -42,6 +42,7 @@ import {
   isBoardPath,
   laneAssignee,
   laneAssigneePath,
+  laneCreatable,
   laneFolded,
   laneLabel,
   laneLabelPath,
@@ -250,14 +251,16 @@ test("lane rails: every lane carries the fold control and no settled branch surv
   assert.doesNotMatch(boardVue, /reconcileLanePins/, "no reconcile takes the click's pin back");
   assert.doesNotMatch(logic, /export function reconcileLanePins/, "and the helper is gone, not orphaned");
   assert.match(boardVue, /lanePins\.value = toggleLanePin\(status, count, lanePins\.value\)/, "the click goes through the pure toggle");
-  // an empty lane can still GROW: the rail carries the same + the header
-  // does, and an open create form holds the lane in its column shape (a
-  // rail cannot be unfolded, so without this the create path would dead-end)
+  // an empty lane can still GROW: the rail carries its own hover add zone (the column's
+  // zone lives in the body, which a rail cannot host), and an open create form holds the
+  // lane in its column shape (a rail cannot be unfolded, so without this the create path
+  // would dead-end)
   assert.match(
     boardVue,
-    /class="icon-btn col-create-btn rail-create-btn"[\s\S]{0,300}@click\.stop="toggleCreate\(BOARD_STATUSES\[i\]\)"/,
-    "the rail keeps the create control",
+    /class="lane-add-zone rail-add-zone"[\s\S]{0,220}@click\.stop="toggleCreate\(BOARD_STATUSES\[i\]\)"/,
+    "the rail carries the same add zone the column body does",
   );
+  assert.doesNotMatch(boardVue, /col-create-btn/, "the old per-lane add button is gone");
   assert.match(
     boardVue,
     /if \(laneSeatOpen\(status, createOpen\.value, laneRenaming\.value, laneAssigning\.value\)\) return false;/,
@@ -268,6 +271,24 @@ test("lane rails: every lane carries the fold control and no settled branch surv
   assert.match(boardVue, /d\.moved = true;\s*\n\s*freezeLaneLayout\(\);/, "the snapshot is taken when a gesture turns into a drag");
   assert.match(boardVue, /frozenLanes\.value = null;/, "and released on the drop");
   assert.match(boardVue, /if \(frozen !== null\) return frozen\[status\] \?\? false;/, "the snapshot outranks the live counts while it holds");
+});
+
+// the add zone is DATA, not a name list: the server's lane_create flag says where a card
+// may start, and the view renders the zone off that flag alone.
+test("lane add zone: the create flag decides where it renders, never a lane name", () => {
+  const boardVue = readFileSync(join(uiRoot, "..", "harness", "kanban", "ui", "Board.vue"), "utf8");
+  assert.equal(laneCreatable("triage", { triage: true }), true);
+  assert.equal(laneCreatable("running", { running: false }), false);
+  assert.equal(laneCreatable("running", {}), false, "an absent flag creates nothing");
+  assert.match(boardVue, /const laneCreates = computed<LaneCreate>\(\(\) => \{/, "the ladder rides the board row");
+  assert.match(boardVue, /return row\?\.lane_create \?\? \{\};/, "read from the server payload");
+  const zones = boardVue.match(/v-if="laneCreatable\(BOARD_STATUSES\[i\], laneCreates\)/g) ?? [];
+  assert.equal(zones.length, 2, "both lane shapes (column body and folded rail) render the zone");
+  assert.match(boardVue, /class="lane-add-zone"/, "the column body's zone");
+  assert.match(boardVue, /class="lane-add-zone rail-add-zone"/, "the rail's zone");
+  assert.match(boardVue, /border: 1px dashed/, "a dashed outline");
+  assert.match(boardVue, /\.board \.board-col:hover \.lane-add-zone/, "revealed on lane hover");
+  assert.doesNotMatch(boardVue, /\btriage\b/, "no lane name is hardcoded in the view");
 });
 
 test("lane rails: ~180ms width ease, and rails are off in the narrow stack", () => {

@@ -81,6 +81,33 @@ func datadirBoards(home string) string {
 	return filepath.Join(home, "data", "boards")
 }
 
+// The board payload declares the create capability: a card may START in triage, todo,
+// ready and blocked; every other lane is reached by a move, so the add zone never renders
+// there. The ladder rides the wire as lane_create, never as a lane name in the view.
+func TestBoardsLaneCreateFlag(t *testing.T) {
+	s := openRegistryStore(t, tempHome(t))
+	boards, err := s.Boards(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(boards) != 1 {
+		t.Fatalf("boards = %d, want the fresh main row", len(boards))
+	}
+	if len(boards[0].LaneCreate) != 9 {
+		t.Fatalf("lane_create = %v, want all nine statuses", boards[0].LaneCreate)
+	}
+	for _, st := range []string{StatusTriage, StatusTodo, StatusReady, StatusBlocked} {
+		if !boards[0].LaneCreate[st] {
+			t.Errorf("lane_create[%q] = false, want true", st)
+		}
+	}
+	for _, st := range []string{StatusScheduled, StatusRunning, StatusReview, StatusDone, StatusArchived} {
+		if boards[0].LaneCreate[st] {
+			t.Errorf("lane_create[%q] = true, want false", st)
+		}
+	}
+}
+
 func TestBoardCRUDRows(t *testing.T) {
 	home := tempHome(t)
 	s := openRegistryStore(t, home)

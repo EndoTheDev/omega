@@ -29,6 +29,21 @@ var statuses = []string{
 	StatusRunning, StatusBlocked, StatusReview, StatusDone, StatusArchived,
 }
 
+// createLanes is the server's create capability per lane: a card may START in these
+// lanes from the board's add zone. Every other status is reached by a move, never by a
+// create, so its add zone never renders.
+var createLanes = map[string]bool{
+	StatusTriage:  true,
+	StatusTodo:    true,
+	StatusReady:   true,
+	StatusBlocked: true,
+}
+
+// LaneCreate reports whether a card may be created directly in status.
+func LaneCreate(status string) bool {
+	return createLanes[status]
+}
+
 // IsStatus reports whether s is a legal board status. The empty string
 // is NOT a status: callers mean "no change" separately.
 func IsStatus(s string) bool {
