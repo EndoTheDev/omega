@@ -183,7 +183,7 @@ const kitFiles = readdirSync(kitDir)
   .filter((name) => name.endsWith(".vue"))
   .sort();
 
-test("the kit has the five shipped primitives plus the new button/segment pair", () => {
+test("the kit has the five shipped primitives plus the foundation button", () => {
   for (const name of [
     "BandSelect.vue",
     "ContextMenu.vue",
@@ -192,7 +192,6 @@ test("the kit has the five shipped primitives plus the new button/segment pair",
     "TabStrip.vue",
     "TogglePill.vue",
     "BandButton.vue",
-    "SegmentControl.vue",
   ]) {
     assert.ok(kitFiles.includes(name), `${name} lives in the shell-foundation home`);
   }
@@ -285,7 +284,6 @@ test("the foundation is an exact-pinned dependency, not a vendored fork", () => 
 });
 
 const bandButton = stripComments(read(kitDir, "BandButton.vue"));
-const segmentControl = stripComments(read(kitDir, "SegmentControl.vue"));
 
 test("BandButton is the foundation's native button with the kit's name law", () => {
   assert.match(bandButton, /import \{ Button \} from "@ui-sdk\/vue\/button"/);
@@ -300,26 +298,4 @@ test("BandButton is the foundation's native button with the kit's name law", () 
   );
   assert.match(bandButton, /cssVar\("err"\)/, "the danger tone reads the bridge");
   assert.match(bandButton, /import Icon from "\.\/Icon\.vue"/, "the shared icon wrapper");
-});
-
-test("SegmentControl is the foundation's toggle group, single-select by default", () => {
-  assert.match(segmentControl, /import \{ Toggle, ToggleGroup \} from "@ui-sdk\/vue\/toggle"/);
-  assert.match(segmentControl, /<ToggleGroup[\s\S]*?:aria-label="label"/);
-  assert.match(
-    segmentControl,
-    /:deselectable="multiple \? undefined : false"/,
-    "single-select never un-checks itself",
-  );
-  assert.match(segmentControl, /:model-value="groupValue"/, "the group is controlled");
-  assert.match(
-    segmentControl,
-    /emit\("update:modelValue", props\.multiple \? value : \(value\[0\] \?\? ""\)\)/,
-    "the array wire is adapted to the consumer's single value",
-  );
-  assert.match(segmentControl, /class="band-tool kit-tool segment"/, "the segments wear the band paint");
-  assert.match(
-    segmentControl,
-    /:deep\(\.band-tool\[aria-pressed="true"\]\)/,
-    "the pressed paint",
-  );
 });
