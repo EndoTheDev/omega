@@ -19,8 +19,14 @@ func TestResolveWorkspaceDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid dir: %v", err)
 	}
-	if filepath.Clean(abs) != filepath.Clean(dir) {
-		t.Errorf("valid dir = %q, want %q", abs, dir)
+	// The resolver returns the real path; macOS keeps its temp dir under /var/folders,
+	// a symlink to /private/var, so t.TempDir()'s spelling is not the expected one.
+	want := dir
+	if real, rerr := filepath.EvalSymlinks(dir); rerr == nil {
+		want = real
+	}
+	if filepath.Clean(abs) != filepath.Clean(want) {
+		t.Errorf("valid dir = %q, want %q", abs, want)
 	}
 
 	for _, probe := range []struct {
