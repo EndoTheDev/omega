@@ -932,10 +932,13 @@ python3 scripts/stream_check.py http://127.0.0.1:8098   # transport probe (dev o
 `knip.json` roots the analyzer at `webui/`, so a shell export whose only
 consumers are capsule UIs (`harness/<name>/ui`) reads as dead there; the
 census in `test/capsulecensus.test.ts` names those imports in-workspace and
-asserts every capsule-imported shell name is still exported. The kit's
-primitives (`app/components/ui/*.vue`) are knip entries for the same
-reason: their consumers live outside `webui/`, so the analyzer cannot see
-the import.
+asserts every capsule-imported shell name is still exported. The shell
+components Nuxt auto-imports (a template tag, never an import statement)
+are the other blind spot: each is a knip entry by name, the list explicit
+per file, so a component the framework renders is analyzable while one
+nothing renders still reads as an unused file. The kit carries no entry -
+it is imported per entry (no auto-import globals), so an unmounted kit
+component is caught on the next run.
 
 `stream_check.py` exit codes: 0 healthy (incremental chunks), 1 buffered
 (no incremental arrival), 2 no stream at all.

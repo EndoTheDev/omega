@@ -1,5 +1,25 @@
 {
   "$schema": "https://unpkg.com/knip@5.88.1/schema.json",
-  "entry": ["test/**/*.test.ts", "app/components/ui/*.vue"],
+  "entry": [
+    "test/**/*.test.ts",
+    "app/components/DockDivider.vue",
+    "app/components/DockGhost.vue",
+    "app/components/DockPane.vue",
+    "app/components/DockSplit.vue",
+    "app/components/InspectorPanel.vue",
+    "app/components/RegistryList.vue",
+    "app/components/chat/ChatMessage.vue",
+    "app/components/chat/ThinkingBlock.vue",
+    "app/components/chat/VerdictCard.vue",
+    "app/components/nav/NavCluster.vue",
+    "app/components/shell/MenuBar.vue",
+    "app/components/shell/MobileDrawer.vue",
+    "app/components/shell/NotificationToasts.vue",
+    "app/components/shell/ResizeFrame.vue",
+    "app/components/shell/SearchInput.vue",
+    "app/components/shell/StatusBar.vue",
+    "app/components/shell/UpdateChip.vue",
+    "app/components/shell/WindowControls.vue"
+  ],
   "project": ["app/**/*.{ts,vue}", "test/**/*.ts"]
 }
