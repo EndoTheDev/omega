@@ -149,6 +149,7 @@
     fetchSkillContent,
   } from "../composables/viewer";
   import { decorateCodeblocks } from "../composables/codeblocks";
+  import { decorateTableResize } from "../composables/mdtableresize";
   import {
     bytesLabel,
     fetchFilesBrowse,
@@ -278,7 +279,10 @@
     () => {
       renderedMd.value = view.value === "markdown" ? renderMarkdown(content.value) : "";
       if (view.value === "markdown") {
-        void nextTick(() => decorateCodeblocks(mdEl.value, collapsed));
+        void nextTick(() => {
+          decorateCodeblocks(mdEl.value, collapsed);
+          decorateTableResize(mdEl.value);
+        });
       }
     },
     { immediate: true },

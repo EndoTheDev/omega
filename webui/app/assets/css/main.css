@@ -2263,6 +2263,20 @@ labels stopped short of the right edge. */
   text-align: left;
 }
 .bubble .md th, .content-viewer .md th { background: var(--z2); }
+/* the viewer's markdown tables drag their column borders (composables/mdtableresize):
+   the width is inline on the header cells only, so a reload renders this table back.
+   The handle rides the header cell's right edge and is pointer-only in v1. */
+.content-viewer .md table.md-table-resizable th { position: relative; }
+.content-viewer .md table.md-table-resizable .md-col-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+}
 .bubble .md blockquote, .content-viewer .md blockquote {
   margin: 0.4em 0;
   padding: 0 10px;

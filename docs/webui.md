@@ -813,6 +813,9 @@ default, so a title inside it drifts to the middle.
   multipart POST /attach-file, part order `session_id` then `file`),
   `renderMarkdown` (markdown-it, `html: false` - the lib's default
   escaping is the sanitizer), `createRenderScheduler`.
+  `composables/mdtableresize.ts` - the viewer's markdown table borders
+  drag (pointer-only; the width stays inline on the table, so a reload
+  renders the stylesheet's table again).
   `composables/moduleState.ts` - the one live module-state store: the
   settings MODULES rows and the dock's runtime gate read
   the same payload, one boot read plus the toggle responses, the disabled
