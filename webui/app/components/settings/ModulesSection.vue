@@ -148,6 +148,7 @@
   import { computed, ref, watch } from "vue";
   import {
     fetchExtensions,
+    fetchToolRegistry,
     toggleNote,
     type ModuleRow,
     type OmegaExtension,
@@ -182,6 +183,9 @@
   }>();
 
   const extensions = ref<OmegaExtension[]>([]);
+  // the per-module tool count is GET /tool-registry's row count - the SAME number the
+  // Tools panel renders. The settings page has no session, so it reads the global shape.
+  const toolCounts = ref<ReadonlyMap<string, number>>(new Map<string, number>());
   const loading = ref(false);
   const error = ref("");
   const toggleError = ref<string | null>(null);
@@ -197,7 +201,12 @@
   );
 
   const rows = computed(() =>
-    extensionsRows(extensions.value, panelRefs.value, moduleRows.value),
+    extensionsRows(
+      extensions.value,
+      panelRefs.value,
+      moduleRows.value,
+      toolCounts.value,
+    ),
   );
   const summary = computed(() => extensionsSummary(rows.value));
   watch(
@@ -284,6 +293,15 @@
       error.value = e instanceof Error ? e.message : String(e);
     } finally {
       loading.value = false;
+    }
+    try {
+      const registry = await fetchToolRegistry();
+      toolCounts.value = new Map(
+        registry.modules.map((m) => [m.name, m.tools?.length ?? 0] as const),
+      );
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (!error.value) error.value = `tool counts unavailable: ${msg}`;
     }
     try {
       await loadModules();

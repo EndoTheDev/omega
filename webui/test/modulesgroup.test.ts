@@ -139,6 +139,23 @@ test("the rows still merge the registry introspection (GET /modules)", () => {
   );
 });
 
+test("the per-module tool count is GET /tool-registry's, one number with the panel", () => {
+  // the settings page has no session: it reads the registry's GLOBAL shape and counts the
+  // tool rows under each module - the same number the Tools panel renders.
+  assert.match(section, /fetchToolRegistry\(\)/, "the registry payload is the count's one source");
+  assert.match(
+    section,
+    /registry\.modules\.map\(\(m\) => \[m\.name, m\.tools\?\.length \?\? 0\]/,
+    "the count is the module's tool row count",
+  );
+  assert.match(
+    section,
+    /extensionsRows\(\s*extensions\.value,\s*panelRefs\.value,\s*moduleRows\.value,\s*toolCounts\.value,?\s*\)/,
+    "the registry count feeds the row model",
+  );
+  assert.doesNotMatch(rowModel, /e\.tools/, "the retired inspector tools key is never read");
+});
+
 test("module rows keep the one-click toggle contract (single write, annotations)", () => {
   assert.match(section, /:disabled="busy !== null"/, "the busy gate (one flight at a time)");
   assert.match(
