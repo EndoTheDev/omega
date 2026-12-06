@@ -181,7 +181,7 @@ func TestLoopCancelSettleReadsAsIntent(t *testing.T) {
 	case <-time.After(testWaitTimeout):
 		t.Fatal("the yield call never started")
 	}
-	if err := board.Cancel("s1", "c2"); err != nil {
+	if _, err := board.Cancel("s1", "c2"); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 	deadline := time.Now().Add(testWaitTimeout)
