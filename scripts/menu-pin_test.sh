@@ -140,7 +140,7 @@ grep -q 'Lane uptime' "$D/webui/app/components/shell/statusStats.ts" \
   || bad "the extra-stat mutation never landed"
 out=$(run_pin --root "$D"); rc=$?
 if [ "$rc" -ne 1 ]; then bad "an added stat exited $rc (want 1) | $out"
-elif ! grep -q 'renders 10 rows' <<<"$out"; then
+elif ! grep -q 'renders 11 rows' <<<"$out"; then
   bad "the added-stat red does not state the new row count: $out"
 else ok; fi
 
