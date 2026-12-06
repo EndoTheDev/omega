@@ -130,6 +130,9 @@ export interface DockTab {
    *  one-view container (the merged shape, the band title IS the view's title). One level
    *  only - a join flattens the arriving container's own members into this list. */
   members?: DockTab[];
+  /** the container's COLLAPSED sections, by sectionKeyOf. Absent = every section open;
+   *  a key that no longer names a view drops on load. */
+  collapsed?: string[];
 }
 
 /** the container's views, host first: the tab itself, then the views dragged into it. More
@@ -138,6 +141,23 @@ export interface DockTab {
 export function containerViews(tab: DockTab): DockTab[] {
   return tab.members?.length ? [tab, ...tab.members] : [tab];
 }
+
+/** a section's stable identity inside its container: the view plus the instance it shows.
+ *  The record keys its collapsed set with these, so a reload restores the same sections. */
+export function sectionKeyOf(tab: DockTab): string {
+  return tab.component + "\u0000" + (tab.key ?? tab.viewer?.name ?? "");
+}
+
+/** drop collapsed keys the container no longer renders (a view left, the record aged). */
+function pruneCollapsed(tab: DockTab): void {
+  if (!tab.collapsed?.length) return;
+  const keys = containerViews(tab).map(sectionKeyOf);
+  const kept = tab.collapsed.filter((k) => keys.includes(k));
+  if (kept.length === tab.collapsed.length) return;
+  if (kept.length) tab.collapsed = kept;
+  else delete tab.collapsed;
+}
+
 export interface DockPane {
   kind: "pane";
   id: string;
@@ -379,6 +399,9 @@ export function parkGatedTabs(tree: DockNode, gate: ModuleGate): GateResult {
         if (members.length !== tab.members.length) {
           if (members.length) tab.members = members;
           else delete tab.members;
+          // the departed member's fold key goes with it: the loader prunes on read, so a
+          // key left here fails the round-trip guard and freezes every later write
+          pruneCollapsed(tab);
         }
       }
       kept.push(tab);
@@ -1519,6 +1542,7 @@ export function moveViewInto(
   const travelled = arriving.members ?? [];
   const moved: DockTab = { ...arriving };
   delete moved.members;
+  delete moved.collapsed;
   srcPane.tabs.splice(fromIndex, 1);
   if (srcPane.active === fromIndex) {
     srcPane.active = Math.min(srcPane.active, Math.max(0, srcPane.tabs.length - 1));
@@ -1534,6 +1558,7 @@ export function moveViewInto(
   const hostTab = dstPane.tabs[hostIndex];
   if (!hostTab) return tree;
   hostTab.members = [...(hostTab.members ?? []), moved, ...travelled];
+  pruneCollapsed(hostTab);
 
   // an emptied source pane merges away exactly like a plain move's
   if (dstPane.id !== srcPane.id && srcPane.tabs.length === 0 && !isPinnedPane(srcPane)) {
@@ -1582,12 +1607,14 @@ export function unstackView(
   const rows = (hostTab.members ?? []).filter((_, i) => i !== memberIndex);
   if (rows.length) hostTab.members = rows;
   else delete hostTab.members;
+  pruneCollapsed(hostTab);
   // the singleton invariant: a view that still holds a seat keeps the one it has
   if (findComponentTab(next, member.component)) return next;
   const home = seatHomePane(next, member.component);
   if (!home) return tree;
   const moved: DockTab = { ...member };
   delete moved.members;
+  delete moved.collapsed;
   home.tabs = [...home.tabs, moved];
   home.active = home.tabs.length - 1;
   return next;
@@ -1612,6 +1639,31 @@ export function reorderMembers(
     if (!rows) return;
     const [moved] = rows.splice(from, 1);
     if (moved) rows.splice(clamp(to, 0, rows.length), 0, moved);
+  });
+}
+
+/** COLLAPSE ONE SECTION of a container: the collapsed set lives on the host tab, beside the
+ *  members, so the record keeps it. A one-view container has no header, and a key no view
+ *  answers is a no-op - the same refusals the section list itself makes. */
+export function setSectionCollapsed(
+  tree: DockNode,
+  paneId: string,
+  hostIndex: number,
+  key: string,
+  collapsed: boolean,
+): DockNode {
+  const host = findPane(tree, paneId)?.tabs[hostIndex];
+  if (!host || containerViews(host).length < 2) return tree;
+  if (!containerViews(host).some((v) => sectionKeyOf(v) === key)) return tree;
+  const current = host.collapsed ?? [];
+  if (current.includes(key) === collapsed) return tree;
+  return cloneTreeWith(tree, (n) => {
+    if (!isPane(n) || n.id !== paneId) return;
+    const tab = n.tabs[hostIndex];
+    if (!tab) return;
+    const keys = collapsed ? [...(tab.collapsed ?? []), key] : (tab.collapsed ?? []).filter((k) => k !== key);
+    if (keys.length) tab.collapsed = keys;
+    else delete tab.collapsed;
   });
 }
 
@@ -2305,7 +2357,7 @@ function strictTab(raw: unknown, depth: number): DockTab | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const t = raw as {
     component?: unknown; sessionRef?: unknown; key?: unknown;
-    viewer?: unknown; members?: unknown;
+    viewer?: unknown; members?: unknown; collapsed?: unknown;
   };
   const component = tabComponent(t.component);
   if (!component) return null;
@@ -2328,6 +2380,12 @@ function strictTab(raw: unknown, depth: number): DockTab | null {
     }
     if (members.length) tab.members = members;
   }
+  // the collapsed set is USER state: a junk payload drops, it never rejects the layout
+  if (Array.isArray(t.collapsed)) {
+    const keys = stringList(t.collapsed);
+    if (keys.length) tab.collapsed = keys;
+    pruneCollapsed(tab);
+  }
   return tab;
 }
 
@@ -2339,7 +2397,7 @@ function tolerantTab(raw: unknown, repairs: string[], depth: number): DockTab | 
   }
   const t = raw as {
     component?: unknown; sessionRef?: unknown; key?: unknown;
-    viewer?: unknown; members?: unknown;
+    viewer?: unknown; members?: unknown; collapsed?: unknown;
   };
   const component = tabComponent(t.component);
   if (!component) {
@@ -2370,6 +2428,16 @@ function tolerantTab(raw: unknown, repairs: string[], depth: number): DockTab | 
       if (members.length) tab.members = members;
     } else {
       repairs.push("a container's stacked views were unreadable: they dropped");
+    }
+  }
+  // the collapsed set is user state: junk rows drop with a repair, never the container
+  if (t.collapsed !== undefined) {
+    if (Array.isArray(t.collapsed)) {
+      const keys = stringList(t.collapsed);
+      if (keys.length) tab.collapsed = keys;
+      pruneCollapsed(tab);
+    } else {
+      repairs.push("a container's collapsed sections were unreadable: every section reopened");
     }
   }
   return tab;
@@ -2722,11 +2790,15 @@ export function graftSplit(root: DockNode, replacement: DockSplit): DockNode {
 export function treeShapesMatch(a: DockNode, b: DockNode): boolean {
   if (isPane(a)) {
     if (!isPane(b)) return false;
+    const sameKeys = (p?: string[], q?: string[]): boolean =>
+      (p?.length ?? 0) === (q?.length ?? 0) && (p ?? []).every((v, i) => v === q![i]);
     const tabEq = (x: DockTab, y: DockTab): boolean =>
       x.component === y.component &&
       (x.sessionRef ?? undefined) === (y.sessionRef ?? undefined) &&
       (x.key ?? undefined) === (y.key ?? undefined) &&
       viewerRefEq(x.viewer, y.viewer) &&
+      // a collapsed section renders differently, so the guard must see it too
+      sameKeys(x.collapsed, y.collapsed) &&
       (x.members?.length ?? 0) === (y.members?.length ?? 0) &&
       (x.members ?? []).every((m, i) => tabEq(m, y.members![i]!));
     const tabListEq =
@@ -2773,6 +2845,14 @@ export interface DockApi {
   ) => void;
   /** drag a stacked member's header to reorder it inside its container. */
   reorderMembers: (paneId: string, hostIndex: number, from: number, to: number) => void;
+  /** collapse or expand ONE section of a stacked container; the state persists in the
+   *  layout record on the host tab, so a reload restores the same sections closed. */
+  setSectionCollapsed: (
+    paneId: string,
+    hostIndex: number,
+    key: string,
+    collapsed: boolean,
+  ) => void;
   /** THE UNSTACK: a stacked view returns to its seat-map home as a plain tab. */
   unstackView: (paneId: string, hostIndex: number, memberIndex: number) => void;
   /** the docking drop - release a dragged tab on a zone of another pane's body; refusals
@@ -3114,6 +3194,14 @@ export function createDock(store: Storage): DockApi {
   const reorderMembersIn = (paneId: string, hostIndex: number, from: number, to: number) => {
     applyLayout(tree.value, reorderMembers(tree.value, paneId, hostIndex, from, to));
   };
+  const setSectionCollapsedIn = (
+    paneId: string,
+    hostIndex: number,
+    key: string,
+    collapsed: boolean,
+  ) => {
+    applyLayout(tree.value, setSectionCollapsed(tree.value, paneId, hostIndex, key, collapsed));
+  };
   const unstackViewIn = (paneId: string, hostIndex: number, memberIndex: number) => {
     const before = tree.value;
     const member = findPane(before, paneId)?.tabs[hostIndex]?.members?.[memberIndex];
@@ -3284,6 +3372,7 @@ export function createDock(store: Storage): DockApi {
     bootRepairs: loaded.repairs,
     tree, has, setComponent, focus, openTab: openTabIn, closeTab: closeTabIn, moveTab: moveTabIn,
     moveViewInto: moveViewIntoIn, reorderMembers: reorderMembersIn, unstackView: unstackViewIn,
+    setSectionCollapsed: setSectionCollapsedIn,
     dockDropToZone: dockDropToZoneIn, seatOk, zoneOf, sessionPane,
     openSingleton: openSingletonIn,
     setSessionRef, closeSession, openViewer,

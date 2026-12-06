@@ -64,6 +64,34 @@ export function isEditableTarget(
   );
 }
 
+// type-to-capture must never eat a focused control's Space. Space types a character, which
+// is exactly why the capture gate needs this on its own: without it, Space on any focused
+// button jumps to the composer and the control never fires. Enter is not a character, so
+// isTypeToCaptureKey refuses it before this gate - only Space reaches here.
+export interface ControlTarget {
+  tagName?: string;
+  getAttribute?: (name: string) => string | null;
+}
+
+export function isControlActivationKey(
+  e: { key: string },
+  target: ControlTarget | null,
+): boolean {
+  if (e.key !== " " && e.key !== "Spacebar") return false;
+  const tag = target?.tagName ?? "";
+  if (tag === "BUTTON" || tag === "A" || tag === "SUMMARY") return true;
+  const role = target?.getAttribute?.("role") ?? "";
+  return (
+    role === "button" ||
+    role === "tab" ||
+    role === "menuitem" ||
+    role === "option" ||
+    role === "checkbox" ||
+    role === "switch" ||
+    role === "radio"
+  );
+}
+
 // the full capture gate: a modal is up (its keystrokes belong to the dialog), a non-chat view
 // is showing, or text is already being typed somewhere -> no capture.
 export function shouldCaptureTyping(
@@ -71,6 +99,8 @@ export function shouldCaptureTyping(
   gate: { mainView: string; modalOpen: boolean },
 ): boolean {
   if (gate.modalOpen || gate.mainView !== "chat") return false;
-  if (isEditableTarget(e.target as HTMLElement | null)) return false;
+  const target = e.target as (ControlTarget & { isContentEditable?: boolean }) | null;
+  if (isEditableTarget(target)) return false;
+  if (isControlActivationKey(e, target)) return false;
   return isTypeToCaptureKey(e);
 }

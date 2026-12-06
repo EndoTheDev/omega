@@ -132,4 +132,75 @@ assert_eq "$leafMenu" "0" "no split-actions menu inside a sidebar"
 leafNew=$(jsq '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");if(!s)return -1;return s.querySelectorAll(".dock-tab-new").length})()' 2>&1)
 assert_eq "$leafNew" "0" "no '+' inside a sidebar"
 
+# BEAT 5 - THE CONTAINER STACK (part 3): a chip released ON another chip joins its
+# container (no pane minted), the sections render host-first, one collapses to its
+# header alone while the other stays open, the arrows walk the headers, and the
+# collapsed state survives a reload (the record keeps it beside the grouping). The
+# INSPECTOR is untouched by beats 1-4, so its chips are the stage.
+inspector_exists=$(jsq 'document.querySelector(".dock-pane.kind-files:not(.edge-bottom)") ? 1 : 0' 2>&1 | tr -d '"')
+assert_eq "$inspector_exists" "1" "the inspector sidebar renders"
+inspector_pair=$(jsq '(()=>{const p=document.querySelector(".dock-pane.kind-files:not(.edge-bottom)");return p && p.querySelectorAll(".dock-tab").length >= 2 ? 1 : 0})()' 2>&1 | tr -d '"')
+assert_eq "$inspector_pair" "1" "the inspector carries two chips to join"
+panesBeforeJoin=$(jsq 'document.querySelectorAll("[data-pane-id]").length' 2>&1 | tr -d '"')
+
+js '(()=>{
+  const pane=document.querySelector(".dock-pane.kind-files:not(.edge-bottom)");
+  if(!pane) return "no inspector";
+  const chips=[...pane.querySelectorAll(".dock-tab")];
+  const host=chips.find(c=>((c.getAttribute("aria-label")||c.textContent||"").trim())==="Files")||chips[0];
+  const src=chips.find(c=>c!==host);
+  if(!host||!src) return "no pair";
+  const dt=new DataTransfer();
+  src.dispatchEvent(new DragEvent("dragstart",{dataTransfer:dt,bubbles:true}));
+  const r=host.getBoundingClientRect();
+  const x=r.left+r.width*0.5, y=r.top+r.height*0.5;
+  host.dispatchEvent(new DragEvent("dragover",{dataTransfer:dt,bubbles:true,clientX:x,clientY:y}));
+  host.dispatchEvent(new DragEvent("drop",{dataTransfer:dt,bubbles:true,clientX:x,clientY:y}));
+  src.dispatchEvent(new DragEvent("dragend",{dataTransfer:dt,bubbles:true}));
+  return "ok";
+})()' >/dev/null 2>&1 || true
+wait_js '(()=>{const p=document.querySelector(".dock-pane.kind-files:not(.edge-bottom)");return !!(p && p.querySelectorAll(".dock-section").length===2)})()' 10
+panesAfterJoin=$(jsq 'document.querySelectorAll("[data-pane-id]").length' 2>&1 | tr -d '"')
+assert_eq "$panesAfterJoin" "$panesBeforeJoin" "the join minted no pane (a container, not a second pane)"
+memberTitle=$(jsq '(()=>{const p=document.querySelector(".dock-pane.kind-files:not(.edge-bottom)");const t=[...p.querySelectorAll(".dock-section-head")].map(h=>h.getAttribute("aria-label"));return t.length===2?t[1]:""})()' 2>&1 | tr -d '"')
+assert_ne "$memberTitle" "Files" "the joined section is a second view, not the host"
+sectionTitles=$(jsq '[...document.querySelectorAll(".dock-pane.kind-files:not(.edge-bottom) .dock-section-head")].map(h=>h.getAttribute("aria-label")).join("|")' 2>&1 | tr -d '"')
+assert_eq "$sectionTitles" "Files|$memberTitle" "the host section comes first, each named by its view title"
+expandedAll=$(jsq '[...document.querySelectorAll(".dock-pane.kind-files:not(.edge-bottom) .dock-section-head")].every(h=>h.getAttribute("aria-expanded")==="true") ? 1 : 0' 2>&1 | tr -d '"')
+assert_eq "$expandedAll" "1" "every section starts expanded"
+
+# collapse the host's section: the header stays, its body leaves the DOM (and the tab order)
+jsq '(()=>{const h=[...document.querySelectorAll(".dock-pane.kind-files:not(.edge-bottom) .dock-section-head")].find(h=>h.getAttribute("aria-label")==="Files");if(!h)return 0;h.click();return 1})()' >/dev/null 2>&1 || true
+wait_js '(()=>{const p=document.querySelector(".dock-pane.kind-files:not(.edge-bottom)");const h=[...p.querySelectorAll(".dock-section-head")].find(h=>h.getAttribute("aria-label")==="Files");return !!(h && h.getAttribute("aria-expanded")==="false")})()' 10
+collapsedBodies=$(jsq 'document.querySelectorAll(".dock-pane.kind-files:not(.edge-bottom) .dock-section.collapsed .dock-section-body").length' 2>&1 | tr -d '"')
+assert_eq "$collapsedBodies" "0" "the collapsed section shows its header only"
+otherOpen=$(jsq '(()=>{const hs=[...document.querySelectorAll(".dock-pane.kind-files:not(.edge-bottom) .dock-section-head")];const o=hs.find(h=>h.getAttribute("aria-label")!=="Files");return o && o.getAttribute("aria-expanded")==="true" ? 1 : 0})()' 2>&1 | tr -d '"')
+assert_eq "$otherOpen" "1" "the other section stays expanded (one collapsed, one open)"
+
+# the keyboard contract, with REAL key events: Space and Enter both activate the focused
+# header (it is a native button), and ArrowDown walks to the next header.
+headerSel='.dock-pane.kind-files .dock-section-head[aria-label="Files"]'
+ab focus "$headerSel" >/dev/null 2>&1 || true
+ab press Space >/dev/null 2>&1 || true
+wait_js '(()=>{const h=document.querySelector(".dock-pane.kind-files .dock-section-head[aria-label=\"Files\"]");return !!(h && h.getAttribute("aria-expanded")==="true")})()' 10
+step "ok: Space expands the focused section header"
+ab press Space >/dev/null 2>&1 || true
+wait_js '(()=>{const h=document.querySelector(".dock-pane.kind-files .dock-section-head[aria-label=\"Files\"]");return !!(h && h.getAttribute("aria-expanded")==="false")})()' 10
+step "ok: Space collapses it again"
+ab press Enter >/dev/null 2>&1 || true
+wait_js '(()=>{const h=document.querySelector(".dock-pane.kind-files .dock-section-head[aria-label=\"Files\"]");return !!(h && h.getAttribute("aria-expanded")==="true")})()' 10
+step "ok: Enter expands the same header"
+ab press Enter >/dev/null 2>&1 || true
+wait_js '(()=>{const h=document.querySelector(".dock-pane.kind-files .dock-section-head[aria-label=\"Files\"]");return !!(h && h.getAttribute("aria-expanded")==="false")})()' 10
+step "ok: Enter collapses it again"
+ab press ArrowDown >/dev/null 2>&1 || true
+arrowTo=$(jsq '(()=>{const a=document.activeElement;return a?(a.getAttribute("aria-label")||""):""})()' 2>&1 | tr -d '"')
+assert_eq "$arrowTo" "$memberTitle" "ArrowDown moves focus to the next section header"
+
+# the record keeps the collapse: a reload restores the same closed section
+ab open "$JOURNEY_BASE_URL/" >/dev/null 2>&1 || true
+ab wait --load networkidle >/dev/null 2>&1 || true
+wait_js '(()=>{const p=document.querySelector(".dock-pane.kind-files:not(.edge-bottom)");if(!p||p.querySelectorAll(".dock-section").length!==2)return false;const h=[...p.querySelectorAll(".dock-section-head")].find(h=>h.getAttribute("aria-label")==="Files");return !!(h && h.getAttribute("aria-expanded")==="false")})()' 20
+step "ok: the collapsed section survived the reload (the layout record keeps it)"
+
 assert_no_console_errors

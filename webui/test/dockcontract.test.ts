@@ -19,6 +19,7 @@ import {
   deserializeLayout,
   findPane,
   serialize,
+  setSectionCollapsed,
   MIN_PANE_PX,
   CHAT_FLOOR_PX,
   type DockPane,
@@ -180,6 +181,20 @@ describe("the record carries a group (an additive field, no migration)", () => {
     assert.equal(pane.tabs[0]!.members, undefined, "no member list is invented");
     assert.equal(containerViews(pane.tabs[0]!).length, 1, "the merged one-view shape, as today");
     assert.doesNotMatch(serialize(back!.tree), /"members"/, "the re-write adds no field");
+  });
+
+  it("carries the collapsed sections beside the group, and a fieldless record adds none", () => {
+    const { tree, host } = grouped();
+    const key = "tools\u0000";
+    const withClosed = setSectionCollapsed(tree, host.id, 0, key, true);
+    const rec = serialize(withClosed);
+    assert.match(rec, /"collapsed":\["tools\\u0000"\]/, "the closed set rides the record beside the members");
+    const back = deserializeLayout(rec);
+    assert.ok(back, "the record validates");
+    assert.deepEqual(findPane(back!.tree, host.id)!.tabs[0]!.collapsed, [key]);
+    const plain = deserializeLayout(serialize(tree))!;
+    assert.equal(findPane(plain.tree, host.id)!.tabs[0]!.collapsed, undefined, "an open container has no set");
+    assert.doesNotMatch(serialize(plain.tree), /"collapsed"/, "the re-write invents no field");
   });
 
   it("a stale member degrades to the one-view default seat, never a broken pane", () => {
