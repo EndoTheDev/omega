@@ -165,6 +165,44 @@ export function zoneForPointer(
   return zoneForPoint(rect.x + rect.w / 2, y, rect);
 }
 
+/** how much of a chip's width joins on a drop: the middle 60% moves the view INTO the
+ *  container, the outer fifth on either side is the caret (an insertion point). */
+export const JOIN_BAND = 0.6;
+
+/** a rendered chip, in the strip's own viewport coordinates. */
+export interface TabChipRect {
+  index: number;
+  left: number;
+  width: number;
+}
+
+/**
+ * THE TWO GESTURES, one pure read: a pointer in the middle band of a chip lands a JOIN - the
+ * dragged view becomes a member of that chip's container; anywhere else lands a CARET - the
+ * insertion point between chips (the reorder). They never blur: a join names a chip, a caret
+ * names a gap.
+ */
+export type TabDropTarget =
+  | { join: number; caret: null }
+  | { join: null; caret: number };
+
+export function tabDropTarget(
+  chips: readonly TabChipRect[],
+  x: number,
+): TabDropTarget {
+  for (const c of chips) {
+    if (x < c.left || x > c.left + c.width) continue;
+    const edge = (c.width * (1 - JOIN_BAND)) / 2;
+    if (c.width > 0 && x >= c.left + edge && x <= c.left + c.width - edge) {
+      return { join: c.index, caret: null };
+    }
+    return { join: null, caret: x < c.left + c.width / 2 ? c.index : c.index + 1 };
+  }
+  // between or beyond the chips: the insertion point of the first chip to the right
+  for (const c of chips) if (c.left > x) return { join: null, caret: c.index };
+  return { join: null, caret: chips.length === 0 ? 0 : chips[chips.length - 1]!.index + 1 };
+}
+
 export function zoneSplitOf(zone: DragZone):
   | { direction: "row" | "column"; side: "before" | "after" }
   | null {

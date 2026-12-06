@@ -41,6 +41,7 @@ import {
   defaultHostTabs,
   dockableClass,
   dockableMinPx,
+  dockableOf,
   isClosableTab,
   isLockedTab,
   moduleGated,
@@ -124,6 +125,17 @@ export interface DockTab {
   key?: string;
 /** WHAT a viewer tab shows; a viewer tab without one is unreachable and dropped. */
   viewer?: ViewerRef;
+  /** THE STACK: the views dragged INTO this tab's container, in section order. Absent = a
+   *  one-view container (the merged shape, the band title IS the view's title). One level
+   *  only - a join flattens the arriving container's own members into this list. */
+  members?: DockTab[];
+}
+
+/** the container's views, host first: the tab itself, then the views dragged into it. More
+ *  than one is what renders sections; a one-view container hides the header and the band
+ *  title serves as the view's title (Q10). */
+export function containerViews(tab: DockTab): DockTab[] {
+  return tab.members?.length ? [tab, ...tab.members] : [tab];
 }
 export interface DockPane {
   kind: "pane";
@@ -173,13 +185,16 @@ export function nextTabKey(): string {
 }
 
 export function syncTabKeySeed(tree: DockNode): number {
-  for (const n of allNodes(tree)) {
-    if (!isPane(n)) continue;
-    for (const t of n.tabs) {
-      if (!t.key) continue;
-      const num = Number.parseInt(t.key.slice(1), 36);
+  const read = (tab: DockTab) => {
+    if (tab.key) {
+      const num = Number.parseInt(tab.key.slice(1), 36);
       if (Number.isFinite(num) && num > tabKeySeed) tabKeySeed = num;
     }
+    for (const m of tab.members ?? []) read(m);
+  };
+  for (const n of allNodes(tree)) {
+    if (!isPane(n)) continue;
+    for (const t of n.tabs) read(t);
   }
   return tabKeySeed;
 }
@@ -189,11 +204,14 @@ export function syncTabKeySeed(tree: DockNode): number {
 export function assignChatKeys(tree: DockNode): DockNode {
   syncTabKeySeed(tree);
   const copy = clone(tree);
+  const keyed = (tab: DockTab): DockTab => {
+    const self = tab.component === "chat" && !tab.key ? { ...tab, key: nextTabKey() } : tab;
+    if (!self.members?.length) return self;
+    return { ...self, members: self.members.map(keyed) };
+  };
   for (const n of allNodes(copy)) {
     if (!isPane(n)) continue;
-    n.tabs = n.tabs.map((t) =>
-      (t.component === "chat" && !t.key) ? { ...t, key: nextTabKey() } : t,
-    );
+    n.tabs = n.tabs.map(keyed);
   }
   return copy;
 }
@@ -333,7 +351,8 @@ export function parseParkedTabs(raw: string | null): ParkedTab[] {
   return out;
 }
 
-/** park every gated tab, recording its seat. Idempotent: an ungated tree comes back as-is. */
+/** park every gated tab, recording its seat. Idempotent: an ungated tree comes back as-is.
+ *  A stacked member parks out of its container the same way; it returns to the strip. */
 export function parkGatedTabs(tree: DockNode, gate: ModuleGate): GateResult {
   const parked: ParkedTab[] = [];
   let changed = false;
@@ -349,6 +368,18 @@ export function parkGatedTabs(tree: DockNode, gate: ModuleGate): GateResult {
         return;
       }
       if (i === n.active) active = kept.length;
+      if (tab.members?.length) {
+        const members = tab.members.filter((m) => {
+          if (!moduleGated(m.component, gate)) return true;
+          hid++;
+          parked.push({ component: m.component, pane: n.id, index: kept.length });
+          return false;
+        });
+        if (members.length !== tab.members.length) {
+          if (members.length) tab.members = members;
+          else delete tab.members;
+        }
+      }
       kept.push(tab);
     });
     if (hid === 0) return;
@@ -458,7 +489,8 @@ export function findComponentPane(tree: DockNode, component: DockComponentName):
   return null;
 }
 
-/** the FIRST tab hosting `component` anywhere - a singleton's finders read every tab. */
+/** the FIRST tab hosting `component` anywhere - a singleton's finders read every tab. A view
+ *  living as a stacked member answers with its CONTAINER's seat: that tab is what focuses. */
 export interface ComponentTabLocation {
   paneId: string;
   index: number;
@@ -470,7 +502,9 @@ export function findComponentTab(
 ): ComponentTabLocation | null {
   for (const n of allNodes(tree)) {
     if (!isPane(n)) continue;
-    const index = n.tabs.findIndex((t) => t.component === component);
+    const index = n.tabs.findIndex(
+      (t) => t.component === component || (t.members ?? []).some((m) => m.component === component),
+    );
     if (index >= 0) return { paneId: n.id, index, tab: n.tabs[index]! };
   }
   return null;
@@ -1452,6 +1486,83 @@ export function moveTab(
   return result;
 }
 
+/** THE STACK GESTURE: a tab released ON another tab moves its view INTO that tab's
+ *  container, where it renders as a stacked member. The target container keeps its identity
+ *  (its tab, its title); an arriving container's own members travel with it, flattened into
+ *  the target's member list. A same-tab release and the locked sessions tab are no-ops, and
+ *  the seat law gates the landing exactly as a plain tab move does. */
+export function moveViewInto(
+  tree: DockNode,
+  fromPaneId: string,
+  fromIndex: number,
+  toPaneId: string,
+  toTabIndex: number,
+): DockNode {
+  const from = findPane(tree, fromPaneId);
+  const to = findPane(tree, toPaneId);
+  const source = from?.tabs[fromIndex];
+  const host = to?.tabs[toTabIndex];
+  if (!from || !to || !source || !host) return tree;
+  if (fromPaneId === toPaneId && fromIndex === toTabIndex) return tree;
+  // the locked tab lives in its own bar: joining a container would hand its band away
+  if (isLockedTab(source.component)) return tree;
+  // a view CONTAINER stacks singleton views; a multi-instance tab (a chat, a viewed file)
+  // is its own instance with its own session state, so it keeps its seat
+  if (dockableOf(source.component).policy === "multi") return tree;
+  if (seatRefusal(tree, source.component, toPaneId) !== null) return tree;
+
+  const next = clone(tree);
+  const srcPane = findPane(next, fromPaneId)!;
+  const arriving = srcPane.tabs[fromIndex]!;
+  const travelled = arriving.members ?? [];
+  const moved: DockTab = { ...arriving };
+  delete moved.members;
+  srcPane.tabs.splice(fromIndex, 1);
+  if (srcPane.active === fromIndex) {
+    srcPane.active = Math.min(srcPane.active, Math.max(0, srcPane.tabs.length - 1));
+  } else if (srcPane.active > fromIndex) {
+    srcPane.active -= 1;
+  }
+
+  const dstPane = findPane(next, toPaneId)!;
+  // a same-pane join shifts the host one slot when the source sat before it
+  const hostIndex = fromPaneId === toPaneId && fromIndex < toTabIndex
+    ? toTabIndex - 1
+    : toTabIndex;
+  const hostTab = dstPane.tabs[hostIndex];
+  if (!hostTab) return tree;
+  hostTab.members = [...(hostTab.members ?? []), moved, ...travelled];
+
+  // an emptied source pane merges away exactly like a plain move's
+  if (dstPane.id !== srcPane.id && srcPane.tabs.length === 0 && !isPinnedPane(srcPane)) {
+    if (rootPaneOf(next, fromPaneId)) return pruneInnerLeaf(next, fromPaneId);
+    if (!isLastMainPane(next, srcPane)) return prunePane(next, fromPaneId);
+  }
+  return next;
+}
+
+/** the stack's member rows reorder WITHIN their container: the host keeps the first slot and
+ *  the band identity, so only members move. `to` is the insertion index AFTER the lift. */
+export function reorderMembers(
+  tree: DockNode,
+  paneId: string,
+  hostIndex: number,
+  from: number,
+  to: number,
+): DockNode {
+  const host = findPane(tree, paneId)?.tabs[hostIndex];
+  const members = host?.members;
+  if (!members || from < 0 || from >= members.length) return tree;
+  if (clamp(to, 0, members.length - 1) === from) return tree;
+  return cloneTreeWith(tree, (n) => {
+    if (!isPane(n) || n.id !== paneId) return;
+    const rows = n.tabs[hostIndex]?.members;
+    if (!rows) return;
+    const [moved] = rows.splice(from, 1);
+    if (moved) rows.splice(clamp(to, 0, rows.length), 0, moved);
+  });
+}
+
 /** split a pane into `direction` (row = side by side, column = stacked). */
 export function splitPane(
   tree: DockNode,
@@ -2119,6 +2230,98 @@ function fractionsFromPxShare(raw: unknown, width: number): number[] | null {
   return px.map((s) => s / sum);
 }
 
+/** a persisted tab's component id; null when the record cannot render it. */
+function tabComponent(raw: unknown): DockComponentName | null {
+  if (
+    typeof raw !== "string" ||
+    !(
+      (DOCK_COMPONENTS as readonly string[]).includes(raw) ||
+      (LEGACY_DOCK_COMPONENTS as readonly string[]).includes(raw)
+    )
+  ) {
+    return null;
+  }
+  return raw as DockComponentName;
+}
+
+/** deeper than a join ever writes: a hand-edited record cannot make the parser recurse away. */
+const MAX_STACK_DEPTH = 4;
+
+/** the strict tab reader: a container's stacked views validate like any tab, and an
+ *  unreadable one rejects the record exactly as a bad tab always has. */
+function strictTab(raw: unknown, depth: number): DockTab | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const t = raw as {
+    component?: unknown; sessionRef?: unknown; key?: unknown;
+    viewer?: unknown; members?: unknown;
+  };
+  const component = tabComponent(t.component);
+  if (!component) return null;
+  // an unreadable viewer payload rejects the record: writer bug or hand corruption
+  if (t.viewer !== undefined && !validViewerRef(t.viewer)) return null;
+  const tab: DockTab =
+    typeof t.sessionRef === "string" && t.sessionRef
+      ? { component, sessionRef: t.sessionRef }
+      : { component };
+  if (typeof t.key === "string" && t.key) tab.key = t.key;
+  if (validViewerRef(t.viewer)) tab.viewer = t.viewer;
+  if (t.members !== undefined) {
+    if (depth >= MAX_STACK_DEPTH || !Array.isArray(t.members)) return null;
+    const members: DockTab[] = [];
+    for (const m of t.members as unknown[]) {
+      const parsed = strictTab(m, depth + 1);
+      if (!parsed) return null;
+      members.push(parsed);
+    }
+    if (members.length) tab.members = members;
+  }
+  return tab;
+}
+
+/** the lenient twin: one unreadable stacked view drops with a repair, never the record. */
+function tolerantTab(raw: unknown, repairs: string[], depth: number): DockTab | null {
+  if (!raw || typeof raw !== "object") {
+    repairs.push("an unreadable tab record was dropped");
+    return null;
+  }
+  const t = raw as {
+    component?: unknown; sessionRef?: unknown; key?: unknown;
+    viewer?: unknown; members?: unknown;
+  };
+  const component = tabComponent(t.component);
+  if (!component) {
+    repairs.push(`a tab (${typeof t.component === "string" ? t.component : "kindless"}) was dropped`);
+    return null;
+  }
+  const tab: DockTab =
+    typeof t.sessionRef === "string" && t.sessionRef
+      ? { component, sessionRef: t.sessionRef }
+      : { component };
+  if (typeof t.key === "string" && t.key) tab.key = t.key;
+  if (validViewerRef(t.viewer)) tab.viewer = t.viewer;
+  else if (t.viewer !== undefined) {
+    repairs.push("a viewer tab's unreadable payload dropped the tab");
+    if ((component as string) === "viewer") return null;
+  }
+  if (t.members !== undefined) {
+    if (Array.isArray(t.members)) {
+      const members: DockTab[] = [];
+      for (const m of t.members as unknown[]) {
+        if (depth >= MAX_STACK_DEPTH) {
+          repairs.push("a container nested past the stack depth: the deeper views dropped");
+          break;
+        }
+        const parsed = tolerantTab(m, repairs, depth + 1);
+        if (parsed) members.push(parsed);
+      }
+      if (members.length) tab.members = members;
+    } else {
+      repairs.push("a container's stacked views were unreadable: they dropped");
+    }
+  }
+  return tab;
+}
+
 function validateNode(raw: unknown): DockNode | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const n = raw as Record<string, unknown>;
@@ -2142,25 +2345,9 @@ function validateNode(raw: unknown): DockNode | null {
   if (!Array.isArray(n.tabs)) return null;
   const tabs: DockTab[] = [];
   for (const t of n.tabs) {
-    if (!t || typeof t !== "object") return null;
-    const tab = t as { component?: unknown; sessionRef?: unknown; key?: unknown; viewer?: unknown };
-    if (
-      typeof tab.component !== "string" ||
-      !(
-        (DOCK_COMPONENTS as readonly string[]).includes(tab.component) ||
-        (LEGACY_DOCK_COMPONENTS as readonly string[]).includes(tab.component)
-      )
-    )
-      return null;
-    // an unreadable viewer payload rejects the record: writer bug or hand corruption
-    if (tab.viewer !== undefined && !validViewerRef(tab.viewer)) return null;
-    tabs.push(
-      typeof tab.sessionRef === "string" && tab.sessionRef
-        ? { component: tab.component as DockComponentName, sessionRef: tab.sessionRef }
-        : { component: tab.component as DockComponentName },
-    );
-    if (typeof tab.key === "string" && tab.key) tabs[tabs.length - 1]!.key = tab.key;
-    if (validViewerRef(tab.viewer)) tabs[tabs.length - 1]!.viewer = tab.viewer;
+    const tab = strictTab(t, 0);
+    if (!tab) return null;
+    tabs.push(tab);
   }
   const fixed = typeof n.fixed === "number" && Number.isFinite(n.fixed) && n.fixed >= 0
     ? n.fixed
@@ -2309,32 +2496,8 @@ function tolerantNode(
   const tabs: DockTab[] = [];
   if (Array.isArray(n.tabs)) {
     for (const t of n.tabs as unknown[]) {
-      if (!t || typeof t !== "object") {
-        repairs.push("an unreadable tab record was dropped");
-        continue;
-      }
-      const tab = t as { component?: unknown; sessionRef?: unknown; key?: unknown; viewer?: unknown };
-      if (
-        typeof tab.component !== "string" ||
-        !(
-          (DOCK_COMPONENTS as readonly string[]).includes(tab.component) ||
-          (LEGACY_DOCK_COMPONENTS as readonly string[]).includes(tab.component)
-        )
-      ) {
-        repairs.push(`a tab (${typeof tab.component === "string" ? tab.component : "kindless"}) was dropped`);
-        continue;
-      }
-      const nt: DockTab =
-        typeof tab.sessionRef === "string" && tab.sessionRef
-          ? { component: tab.component as DockComponentName, sessionRef: tab.sessionRef }
-          : { component: tab.component as DockComponentName };
-      if (typeof tab.key === "string" && tab.key) nt.key = tab.key;
-      if (validViewerRef(tab.viewer)) nt.viewer = tab.viewer;
-      else if (tab.viewer !== undefined) {
-        repairs.push("a viewer tab's unreadable payload dropped the tab");
-        if ((nt.component as string) === "viewer") continue;
-      }
-      tabs.push(nt);
+      const tab = tolerantTab(t, repairs, 0);
+      if (tab) tabs.push(tab);
     }
   } else {
     repairs.push("a pane's tabs list was unreadable: the pane booted empty");
@@ -2506,21 +2669,21 @@ export function graftSplit(root: DockNode, replacement: DockSplit): DockNode {
 export function treeShapesMatch(a: DockNode, b: DockNode): boolean {
   if (isPane(a)) {
     if (!isPane(b)) return false;
-    const tabEq =
-      a.tabs.length === b.tabs.length &&
-      a.tabs.every(
-        (t, i) =>
-          t.component === b.tabs[i]!.component &&
-          (t.sessionRef ?? undefined) === (b.tabs[i]!.sessionRef ?? undefined) &&
-          (t.key ?? undefined) === (b.tabs[i]!.key ?? undefined) &&
-          viewerRefEq(t.viewer, b.tabs[i]!.viewer),
-      );
+    const tabEq = (x: DockTab, y: DockTab): boolean =>
+      x.component === y.component &&
+      (x.sessionRef ?? undefined) === (y.sessionRef ?? undefined) &&
+      (x.key ?? undefined) === (y.key ?? undefined) &&
+      viewerRefEq(x.viewer, y.viewer) &&
+      (x.members?.length ?? 0) === (y.members?.length ?? 0) &&
+      (x.members ?? []).every((m, i) => tabEq(m, y.members![i]!));
+    const tabListEq =
+      a.tabs.length === b.tabs.length && a.tabs.every((t, i) => tabEq(t, b.tabs[i]!));
     return (
       a.id === b.id &&
       a.active === b.active &&
       (a.fixed ?? null) === (b.fixed ?? null) &&
       (a.edge ?? undefined) === (b.edge ?? undefined) &&
-      tabEq &&
+      tabListEq &&
       // local split trees compare through the same walk
       (!!a.grown === !!b.grown) &&
       (!a.grown || !b.grown || treeShapesMatch(a.grown, b.grown))
@@ -2547,6 +2710,16 @@ export interface DockApi {
   openTab: (paneId: string, tab: DockTab) => void;
   closeTab: (paneId: string, index: number) => void;
   moveTab: (fromPaneId: string, fromIndex: number, toPaneId: string, toIndex: number) => void;
+  /** THE STACK: release a dragged tab ON another tab - the view moves INTO that container
+   *  (its members render as stacked sections). A refusal is a no-op. */
+  moveViewInto: (
+    fromPaneId: string,
+    fromIndex: number,
+    toPaneId: string,
+    toTabIndex: number,
+  ) => void;
+  /** drag a stacked member's header to reorder it inside its container. */
+  reorderMembers: (paneId: string, hostIndex: number, from: number, to: number) => void;
   /** the docking drop - release a dragged tab on a zone of another pane's body; refusals
    *  are no-ops. */
   dockDropToZone: (
@@ -2872,6 +3045,20 @@ export function createDock(store: Storage): DockApi {
   const moveTabIn = (fromPaneId: string, fromIndex: number, toPaneId: string, toIndex: number) => {
     applyLayout(tree.value, moveTab(tree.value, fromPaneId, fromIndex, toPaneId, toIndex));
   };
+  const moveViewIntoIn = (
+    fromPaneId: string,
+    fromIndex: number,
+    toPaneId: string,
+    toTabIndex: number,
+  ) => {
+    applyLayout(
+      tree.value,
+      moveViewInto(tree.value, fromPaneId, fromIndex, toPaneId, toTabIndex),
+    );
+  };
+  const reorderMembersIn = (paneId: string, hostIndex: number, from: number, to: number) => {
+    applyLayout(tree.value, reorderMembers(tree.value, paneId, hostIndex, from, to));
+  };
   const dockDropToZoneIn = (
     fromPaneId: string,
     fromIndex: number,
@@ -3033,6 +3220,7 @@ export function createDock(store: Storage): DockApi {
   return {
     bootRepairs: loaded.repairs,
     tree, has, setComponent, focus, openTab: openTabIn, closeTab: closeTabIn, moveTab: moveTabIn,
+    moveViewInto: moveViewIntoIn, reorderMembers: reorderMembersIn,
     dockDropToZone: dockDropToZoneIn, seatOk, zoneOf, sessionPane,
     openSingleton: openSingletonIn,
     setSessionRef, closeSession, openViewer,

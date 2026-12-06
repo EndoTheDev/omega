@@ -7,6 +7,8 @@ export interface TabStripEntry {
   badge?: string;
   active: boolean;
   caret?: boolean;
+  /** the join target: a release here moves the dragged view INTO this chip's container */
+  join?: boolean;
   /** the no-drop affordance: a locked drag over a refused target */
   refused?: boolean;
   closable: boolean;
