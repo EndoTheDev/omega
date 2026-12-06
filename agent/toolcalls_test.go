@@ -1,15 +1,14 @@
 package agent_test
 
 // The toolcalls surface's behavior pins at the board/tool seam: wait returns the settled
-// subset and wakes on settle, a settled id is refused by cancel with a structured error
-// instead of a silent drop, a cancelled call settles without waking, and the preamble
-// renders only while something runs. The loop-driven flip/ack shape lives where the loop
-// lives (agent/loop): agent/ may not import its downstream.
+// subset and wakes on settle, cancel of an already-settled id answers the finished result
+// (the get body) instead of an error, a cancelled call settles without waking, and the
+// preamble renders only while something runs. The loop-driven flip/ack shape lives where
+// the loop lives (agent/loop): agent/ may not import its downstream.
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -108,9 +107,10 @@ func TestToolcallsWaitWakesOnSettle(t *testing.T) {
 	}
 }
 
-// TestToolcallsCancelRefusesSettled: cancel of an already-settled id answers with a
-// structured refusal naming the get handle - never a silent drop.
-func TestToolcallsCancelRefusesSettled(t *testing.T) {
+// TestToolcallsCancelReturnsSettledResult: cancel of an already-settled id answers the
+// finished result - the exact body toolcalls.get returns - with no error code, so a late
+// cancel never costs the model a second read.
+func TestToolcallsCancelReturnsSettledResult(t *testing.T) {
 	ledger := agent.NewMemYieldLedger()
 	board := agent.NewYieldBoard(ledger)
 	if err := ledger.Register(agent.PendingCall{SessionID: "s1", CallID: "c1", ToolName: "shell.run"}); err != nil {
@@ -119,29 +119,29 @@ func TestToolcallsCancelRefusesSettled(t *testing.T) {
 	if _, err := board.Settle("s1", core.YieldResult{ToolCallID: "c1", ToolName: "shell.run", Content: "one"}); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	cancel := board.Tools()["toolcalls.cancel"]
+	tools := board.Tools()
 	ctx := agent.WithSessionID(context.Background(), "s1")
+	getOut, err := tools["toolcalls.get"].Run(ctx, map[string]any{"id": "c1"})
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
 
-	_, err := cancel.Run(ctx, map[string]any{"id": "c1"})
-	if err == nil {
-		t.Fatal("cancel of a settled call returned no error")
+	out, err := tools["toolcalls.cancel"].Run(ctx, map[string]any{"id": "c1"})
+	if err != nil {
+		t.Fatalf("cancel of a settled call errored: %v", err)
 	}
-	var refusal *agent.CallRefusal
-	if !errors.As(err, &refusal) {
-		t.Fatalf("refusal is not structured: %T %v", err, err)
-	}
-	if refusal.Code != "already_settled" || refusal.CallID != "c1" {
-		t.Errorf("refusal = %+v, want already_settled for c1", refusal)
+	if out != getOut {
+		t.Errorf("cancel body = %s, want the get body %s", out, getOut)
 	}
 	var decoded map[string]any
-	if jsonErr := json.Unmarshal([]byte(err.Error()), &decoded); jsonErr != nil {
-		t.Fatalf("refusal text is not JSON (%v): %s", jsonErr, err.Error())
+	if jsonErr := json.Unmarshal([]byte(out), &decoded); jsonErr != nil {
+		t.Fatalf("cancel output is not JSON (%v): %s", jsonErr, out)
 	}
-	if decoded["error"] != "already_settled" {
-		t.Errorf("refusal wire = %v, want error=already_settled", decoded)
+	if _, hasError := decoded["error"]; hasError {
+		t.Errorf("cancel wire carries an error code: %s", out)
 	}
-	if !strings.Contains(refusal.Message, "toolcalls.get") {
-		t.Errorf("refusal %q does not name the get handle", refusal.Message)
+	if decoded["state"] != "settled" || decoded["content"] != "one" {
+		t.Errorf("cancel wire = %v, want state=settled with content=one", decoded)
 	}
 }
 

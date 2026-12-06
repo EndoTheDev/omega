@@ -2072,7 +2072,6 @@ export async function fetchSessions(): Promise<Session[]> {
 export interface OmegaExtension {
   name: string;
   description?: string;
-  tools: number;
   commands: number;
   seams: string[];
   tool_names?: string[];
@@ -2082,6 +2081,31 @@ export interface OmegaExtension {
 export async function fetchExtensions(): Promise<OmegaExtension[]> {
   const r = await fetch("/extensions");
   if (!r.ok) throw new Error(`extensions: ${r.status}`);
+  return r.json();
+}
+
+// OmegaToolRegistryModule is one group in GET /tool-registry: the module header plus every
+// tool registered under it.
+export interface OmegaToolRegistryModule {
+  name: string;
+  description?: string;
+  enabled?: boolean;
+  toggleable?: boolean;
+  tools: { name: string; description?: string; offered?: boolean }[];
+}
+
+// OmegaToolRegistry is the wire shape of GET /tool-registry. The settings page reads the
+// per-module tool COUNT from it - the same number the Tools panel renders.
+export interface OmegaToolRegistry {
+  modules: OmegaToolRegistryModule[];
+  builtins: { name: string; description?: string }[];
+}
+
+// fetchToolRegistry loads GET /tool-registry with no session: the settings page describes
+// the daemon's own agent, and the count rides the payload the panel already trusts.
+export async function fetchToolRegistry(): Promise<OmegaToolRegistry> {
+  const r = await fetch("/tool-registry");
+  if (!r.ok) throw new Error(`tool-registry: ${r.status}`);
   return r.json();
 }
 

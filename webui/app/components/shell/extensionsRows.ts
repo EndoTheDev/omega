@@ -5,7 +5,9 @@
 // is DISABLED (it unmounted, so /extensions never listed it): it rides the tail with
 // empty detail. One row per module, never two: the merge keys on the module name and
 // the inventory (mount order) owns the position; disabled rows append in registry order
-// after the mounted ones.
+// after the mounted ones. The tool count is GET /tool-registry's per-module row count
+// (the one number the Tools panel renders), never the retired inspector `tools` key; a
+// module the payload does not name (disabled, unmounted) counts zero.
 
 import type { OmegaExtension, ModuleRow } from "../../composables/omega";
 
@@ -36,6 +38,7 @@ export function extensionsRows(
   extensions: readonly OmegaExtension[],
   panels: readonly PanelRef[],
   modules: readonly ModuleRow[],
+  toolCounts: ReadonlyMap<string, number> = new Map<string, number>(),
 ): ExtensionRow[] {
   const panelTitles = new Map<string, string[]>();
   for (const p of panels) {
@@ -53,7 +56,7 @@ export function extensionsRows(
     return {
       name: e.name,
       description: e.description ?? "",
-      tools: e.tools,
+      tools: toolCounts.get(e.name) ?? 0,
       commands: e.commands,
       toolNames: e.tool_names ?? [],
       commandNames: e.command_names ?? [],

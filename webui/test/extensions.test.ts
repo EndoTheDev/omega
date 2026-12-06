@@ -11,7 +11,6 @@ import type { OmegaExtension, ModuleRow } from "../app/composables/omega.ts";
 function ext(name: string, over: Partial<OmegaExtension> = {}): OmegaExtension {
   return {
     name,
-    tools: 2,
     commands: 1,
     seams: ["tools"],
     tool_names: ["tool_a", "tool_b"],
@@ -32,7 +31,7 @@ const PANELS: PanelRef[] = [
 describe("extensionsRows", () => {
   it("preserves payload order (mount order) and maps fields", () => {
     const payload = [ext("logging"), ext("agent-loop"), ext("cron")];
-    const rows = extensionsRows(payload, PANELS, []);
+    const rows = extensionsRows(payload, PANELS, [], new Map([["logging", 2]]));
     assert.deepEqual(
       rows.map((r) => r.name),
       ["logging", "agent-loop", "cron"],
@@ -42,11 +41,30 @@ describe("extensionsRows", () => {
     assert.deepEqual(rows[0].seams, ["tools"]);
   });
 
+  it("reads the per-module tool count from the registry payload, not the listing", () => {
+    const counts = new Map([
+      ["skills", 3],
+      ["files", 4],
+    ]);
+    const rows = extensionsRows(
+      [ext("skills", { tool_names: ["skills"] }), ext("files")],
+      [],
+      [],
+      counts,
+    );
+    assert.equal(rows[0].tools, 3, "the registry row count is the rendered number");
+    assert.equal(rows[1].tools, 4);
+  });
+
+  it("a module the registry does not name counts zero tools", () => {
+    const rows = extensionsRows([ext("skills")], [], [], new Map([["other", 1]]));
+    assert.equal(rows[0].tools, 0);
+  });
+
   it("carries the expansion detail verbatim (tools, commands)", () => {
     // THE component contract: a seeded module's expanded row lists exactly these names.
     const rows = extensionsRows(
       [ext("skills", {
-        tools: 1,
         commands: 1,
         tool_names: ["skills"],
         command_names: ["/skills"],
@@ -150,15 +168,20 @@ describe("extensionsRows", () => {
 describe("extensionsSummary", () => {
   it("counts modules, tools, and commands across the load", () => {
     const rows = extensionsRows(
-      [ext("a", { tools: 3, commands: 2 }), ext("b", { tools: 1, commands: 0 })],
+      [ext("a", { commands: 2 }), ext("b", { commands: 0 })],
       [],
       [],
+      new Map([
+        ["a", 3],
+        ["b", 1],
+      ]),
     );
     assert.equal(extensionsSummary(rows), "2 modules - 4 tools, 2 commands");
   });
 
   it("singularizes one module", () => {
-    assert.equal(extensionsSummary(extensionsRows([ext("a")], [], [])), "1 module - 2 tools, 1 command");
+    const rows = extensionsRows([ext("a")], [], [], new Map([["a", 2]]));
+    assert.equal(extensionsSummary(rows), "1 module - 2 tools, 1 command");
   });
 
   it("disabled rows contribute zero tools (nothing is mounted)", () => {
@@ -166,6 +189,10 @@ describe("extensionsSummary", () => {
       [ext("a")],
       [],
       [mod("a"), mod("off", { state: "disabled" })],
+      new Map([
+        ["a", 2],
+        ["off", 3],
+      ]),
     );
     assert.equal(extensionsSummary(rows), "2 modules - 2 tools, 1 command");
   });

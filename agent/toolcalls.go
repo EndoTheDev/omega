@@ -158,23 +158,20 @@ func (r *CallRefusal) Error() string {
 	return string(out)
 }
 
-// Cancel stops one in-flight call by its ledger id. An already-settled id is refused with
-// the get handle rather than dropped in silence; a call this process holds no live
-// handle for (another process owns it, or it predates this boot) is refused the same way.
-func (b *YieldBoard) Cancel(sessionID, callID string) error {
+// Cancel stops one in-flight call by its ledger id and answers what happened: a running
+// call reports its cancelled snapshot, an already-settled id reports the finished result
+// (the same body toolcalls.get returns) with no error - a late cancel learns the outcome,
+// it made no mistake. A call this process holds no live handle for (another process owns
+// it, or it predates this boot) is still refused with a structured error.
+func (b *YieldBoard) Cancel(sessionID, callID string) (CallSnapshot, error) {
 	if callID == "" {
-		return &CallRefusal{Code: "missing_id", Message: "cancel needs a call id; toolcalls.list names every running call"}
+		return CallSnapshot{}, &CallRefusal{Code: "missing_id", Message: "cancel needs a call id; toolcalls.list names every running call"}
 	}
 	key := ledgerKey(sessionID, callID)
 	b.mu.Lock()
 	if res, ok := b.settledLocked(sessionID, callID); ok {
 		b.mu.Unlock()
-		return &CallRefusal{
-			Code:    "already_settled",
-			CallID:  callID,
-			Tool:    res.ToolName,
-			Message: "call " + callID + " already settled; read the result with toolcalls.get",
-		}
+		return snapSettled(res), nil
 	}
 	var pendingTool string
 	if b.ledger != nil {
@@ -188,11 +185,11 @@ func (b *YieldBoard) Cancel(sessionID, callID string) error {
 	cancel := b.cancels[key]
 	if pendingTool == "" && cancel == nil {
 		b.mu.Unlock()
-		return &CallRefusal{Code: "unknown_call", CallID: callID, Message: "no running call with id " + callID + " in this session; toolcalls.list names every running call"}
+		return CallSnapshot{}, &CallRefusal{Code: "unknown_call", CallID: callID, Message: "no running call with id " + callID + " in this session; toolcalls.list names every running call"}
 	}
 	if cancel == nil {
 		b.mu.Unlock()
-		return &CallRefusal{
+		return CallSnapshot{}, &CallRefusal{
 			Code:    "no_handle",
 			CallID:  callID,
 			Tool:    pendingTool,
@@ -202,7 +199,12 @@ func (b *YieldBoard) Cancel(sessionID, callID string) error {
 	b.cancelled[key] = true
 	b.mu.Unlock()
 	cancel()
-	return nil
+	row, ok := b.Lookup(sessionID, callID)
+	if !ok {
+		row = CallSnapshot{CallID: callID, Tool: pendingTool}
+	}
+	row.State = "cancelled"
+	return row, nil
 }
 
 // Snapshot is one call's model-facing state.
@@ -359,7 +361,7 @@ var builtinTools = []BuiltinTool{
 	{Name: "toolcalls.list", Description: "List the tool calls still running in this session (background calls and calls that outlived their turn)."},
 	{Name: "toolcalls.get", Description: "Read one tool call by its call id: the result when it settled, or its running state."},
 	{Name: "toolcalls.wait", Description: "Wait for background tool calls to settle, returning what finished and what still runs. Blocks up to timeout_s (default 30, cap 600)."},
-	{Name: "toolcalls.cancel", Description: "Cancel one running tool call by its call id. An already-settled id is refused with a structured error, never dropped silently."},
+	{Name: "toolcalls.cancel", Description: "Cancel one running tool call by its call id. Cancelling a finished call returns its result."},
 }
 
 // BuiltinTools returns the built-in table, name-sorted, never nil. It is the read half of
@@ -479,15 +481,10 @@ func (b *YieldBoard) runCancel(ctx context.Context, args map[string]any) (string
 	if err != nil {
 		return "", err
 	}
-	id := stringArg(args, "id")
-	if err := b.Cancel(sessionID, id); err != nil {
+	row, err := b.Cancel(sessionID, stringArg(args, "id"))
+	if err != nil {
 		return "", err
 	}
-	row, ok := b.Lookup(sessionID, id)
-	if !ok {
-		row = CallSnapshot{CallID: id, State: "cancelled"}
-	}
-	row.State = "cancelled"
 	return marshalRow(row)
 }
 
