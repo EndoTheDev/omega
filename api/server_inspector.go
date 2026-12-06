@@ -35,12 +35,12 @@ func (s *Server) handleCronJobs(w http.ResponseWriter, r *http.Request) {
 type extensionListing struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
-	Tools       int      `json:"tools"`
 	Commands    int      `json:"commands"`
 	Seams       []string `json:"seams"`
 	// tool_names / command_names carry the EXPANSION detail. Names ride the wire;
 	// descriptions do not (the inspector column is ~300px - a list of verbatim names fits,
-	// prompt-quality prose does not).
+	// prompt-quality prose does not). The tool COUNT is tool_names' length: one number, one
+	// read (the tool registry payload is the per-tool truth).
 	ToolNames    []string `json:"tool_names"`
 	CommandNames []string `json:"command_names"`
 }
@@ -74,7 +74,6 @@ func (s *Server) handleExtensions(w http.ResponseWriter, r *http.Request) {
 		out = append(out, extensionListing{
 			Name:         e.Name,
 			Description:  e.Description,
-			Tools:        e.Tools,
 			Commands:     e.Commands,
 			Seams:        seams,
 			ToolNames:    toolNames,

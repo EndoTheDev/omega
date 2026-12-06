@@ -1,0 +1,271 @@
+package api
+
+// GET /tool-registry tests: ONE payload names every registered tool exactly once under the
+// module that registered it, carries the live description (a tools.describe override lands
+// there), marks the offered flag from the serving agent's own rule, and names the loop's
+// built-ins off the toolcalls table.
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sort"
+	"testing"
+
+	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
+)
+
+// registryToolProvider is one module's registered tool set (the package already has a
+// struct-shaped fakeToolProvider; this one carries a literal set).
+type registryToolProvider map[string]core.Tool
+
+func (p registryToolProvider) Tools() map[string]core.Tool { return p }
+
+// toolRegistryAgent builds an agent with the inventory a mounted module set leaves behind.
+func toolRegistryAgent(infos []core.ExtensionInfo, tools map[string]core.Tool, overrides map[string]string, fold []string) *agent.Agent {
+	a := agent.NewAgent(newMockProvider("mock"), nil, 0)
+	a.SetLoopProvider(testLoop{})
+	a.SetExtensionInfos(infos)
+	a.SetToolProviders([]core.ToolProvider{registryToolProvider(tools)})
+	a.SetToolDescriptions(overrides)
+	a.SetDisabledTools(fold)
+	return a
+}
+
+// ownerStore answers the per-agent routing face (only SessionOwner is ever read).
+type ownerStore struct {
+	agent.StoreProvider
+	owner string
+}
+
+func (o ownerStore) SessionOwner(string) string { return o.owner }
+
+// fetchToolRegistry GETs the endpoint and decodes the payload.
+func fetchToolRegistry(t *testing.T, s *Server, query string) *toolRegistryPayload {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tool-registry"+query, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /tool-registry%s: %d %s", query, rec.Code, rec.Body)
+	}
+	var payload toolRegistryPayload
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return &payload
+}
+
+// groupOf returns the module row named name.
+func groupOf(t *testing.T, payload *toolRegistryPayload, name string) toolRegistryModule {
+	t.Helper()
+	for _, module := range payload.Modules {
+		if module.Name == name {
+			return module
+		}
+	}
+	t.Fatalf("module %q missing from payload: %+v", name, payload.Modules)
+	return toolRegistryModule{}
+}
+
+// hostInfos is the mounted inventory the tests serve.
+func hostInfos() []core.ExtensionInfo {
+	return []core.ExtensionInfo{
+		{
+			Name:        "files",
+			Description: "files: read, search and edit files in the workspace",
+			Tools:       2,
+			ToolList: []core.ToolInfo{
+				{Name: "files.edit", Description: "edit a file"},
+				{Name: "files.read", Description: "read a file"},
+			},
+		},
+		{
+			Name:        "memory",
+			Description: "durable memory: facts saved and recalled across sessions",
+			Tools:       1,
+			ToolList:    []core.ToolInfo{{Name: "memory.save", Description: "save a fact"}},
+		},
+	}
+}
+
+// hostTools is the live registry the same modules mounted.
+func hostTools() map[string]core.Tool {
+	return map[string]core.Tool{
+		"files.edit":  {Description: "edit a file"},
+		"files.read":  {Description: "read a file"},
+		"memory.save": {Description: "save a fact"},
+	}
+}
+
+func TestToolRegistryGlobalPayload(t *testing.T) {
+	modules := &fakeModules{mods: []core.ModuleStatus{
+		fakeModule("files", "mounted", true),
+		fakeModule("memory", "mounted", true),
+		fakeModule("cron", "disabled", true),
+	}}
+	a := toolRegistryAgent(hostInfos(), hostTools(), map[string]string{"files.edit": "edit a file (house style)"}, nil)
+	s := NewServer(a, nil, nil, nil, modules, nil)
+
+	payload := fetchToolRegistry(t, s, "")
+
+	// Modules come name-sorted, with the registry's own state.
+	var names []string
+	for _, module := range payload.Modules {
+		names = append(names, module.Name)
+	}
+	wantModules := []string{"cron", "files", "memory"}
+	if len(names) != len(wantModules) {
+		t.Fatalf("modules = %v, want %v", names, wantModules)
+	}
+	for i, name := range wantModules {
+		if names[i] != name {
+			t.Fatalf("modules = %v, want %v (alphabetical)", names, wantModules)
+		}
+	}
+	if cron := groupOf(t, payload, "cron"); cron.Enabled || !cron.Toggleable || len(cron.Tools) != 0 {
+		t.Fatalf("cron = %+v, want a disabled toggleable module with no tools", cron)
+	}
+	if files := groupOf(t, payload, "files"); files.Description != "files: read, search and edit files in the workspace" || !files.Enabled || !files.Toggleable {
+		t.Fatalf("files header = %+v, want the module's own one-liner and mounted state", files)
+	}
+
+	// Every registered tool appears exactly once, alphabetical inside its group, and the
+	// description is the LIVE registry text: the override shows, never the mount-time copy.
+	files := groupOf(t, payload, "files")
+	var toolNames []string
+	for _, tool := range files.Tools {
+		toolNames = append(toolNames, tool.Name)
+		if tool.Name == "files.edit" && tool.Description != "edit a file (house style)" {
+			t.Fatalf("files.edit description = %q, want the tools.describe override", tool.Description)
+		}
+		if !tool.Offered {
+			t.Fatalf("%s offered = false, want true for a fresh agent", tool.Name)
+		}
+	}
+	if len(toolNames) != 2 || toolNames[0] != "files.edit" || toolNames[1] != "files.read" {
+		t.Fatalf("files tools = %v, want [files.edit files.read]", toolNames)
+	}
+
+	seen := map[string]int{}
+	for _, module := range payload.Modules {
+		for _, tool := range module.Tools {
+			seen[tool.Name]++
+			if got := modulePrefix(tool.Name); got != module.Name {
+				t.Fatalf("%s sits under %q, want its module prefix %q", tool.Name, module.Name, got)
+			}
+		}
+	}
+	for name := range hostTools() {
+		if seen[name] != 1 {
+			t.Fatalf("tool %q listed %d times, want exactly once", name, seen[name])
+		}
+	}
+	if len(seen) != len(hostTools()) {
+		t.Fatalf("payload names %d tools, registry has %d: %v", len(seen), len(hostTools()), seen)
+	}
+
+	// Builtins: the toolcalls table, name-sorted, descriptions straight off the same rows.
+	specs := agent.BuiltinTools()
+	if len(payload.Builtins) != len(specs) {
+		t.Fatalf("builtins = %+v, want %d rows", payload.Builtins, len(specs))
+	}
+	for i, spec := range specs {
+		if payload.Builtins[i].Name != spec.Name || payload.Builtins[i].Description != spec.Description {
+			t.Fatalf("builtin %d = %+v, want %+v", i, payload.Builtins[i], spec)
+		}
+	}
+	for _, want := range []string{"toolcalls.cancel", "toolcalls.get", "toolcalls.wait"} {
+		found := false
+		for _, builtin := range payload.Builtins {
+			if builtin.Name == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("builtins %+v miss %s", payload.Builtins, want)
+		}
+	}
+}
+
+func TestToolRegistrySessionOffering(t *testing.T) {
+	modules := &fakeModules{mods: []core.ModuleStatus{
+		fakeModule("files", "mounted", true),
+		fakeModule("memory", "mounted", true),
+	}}
+	host := toolRegistryAgent(hostInfos(), hostTools(), nil, nil)
+	s := NewServer(host, nil, ownerStore{owner: "scout"}, nil, modules, nil)
+	// The session's agent mounts files only and swears off files.edit: both disable shapes
+	// (a module its config never mounted, a tool its fold names) answer offered=false.
+	session := toolRegistryAgent([]core.ExtensionInfo{hostInfos()[0]}, map[string]core.Tool{
+		"files.edit": {Description: "edit a file"},
+		"files.read": {Description: "read a file"},
+	}, nil, []string{"files.edit"})
+	ran := ""
+	s.SetAgentRunFactory(func(_ context.Context, name string) (*agent.Agent, error) {
+		ran = name
+		return session, nil
+	})
+
+	payload := fetchToolRegistry(t, s, "?session=sess-scout-1")
+	if ran != "scout" {
+		t.Fatalf("run factory asked for %q, want scout", ran)
+	}
+
+	// memory is in the host's name space even though the session agent never mounted it:
+	// the tool keeps its row and says it is not offered.
+	memory := groupOf(t, payload, "memory")
+	if len(memory.Tools) != 1 || memory.Tools[0].Name != "memory.save" || memory.Tools[0].Offered {
+		t.Fatalf("memory = %+v, want memory.save offered=false", memory)
+	}
+	// The fold, not the mount, turns files.edit off; files.read stays offered.
+	files := groupOf(t, payload, "files")
+	for _, tool := range files.Tools {
+		wantOffered := tool.Name == "files.read"
+		if tool.Offered != wantOffered {
+			t.Fatalf("%s offered = %v, want %v", tool.Name, tool.Offered, wantOffered)
+		}
+	}
+	// The host keeps its own answer for the same session: the global shape is unaffected.
+	global := fetchToolRegistry(t, s, "")
+	for _, module := range global.Modules {
+		for _, tool := range module.Tools {
+			if !tool.Offered {
+				t.Fatalf("global payload: %s offered = false, want every mounted tool offered", tool.Name)
+			}
+		}
+	}
+}
+
+func TestBuiltinToolsTableIsTheSchemaSource(t *testing.T) {
+	board := agent.NewYieldBoard(nil)
+	tools := board.Tools()
+	specs := agent.BuiltinTools()
+	if len(tools) != len(specs) {
+		t.Fatalf("Tools has %d rows, table has %d: a row drifted from the table", len(tools), len(specs))
+	}
+	for _, spec := range specs {
+		tool, ok := tools[spec.Name]
+		if !ok {
+			t.Fatalf("table names %s, Tools does not carry it", spec.Name)
+		}
+		if tool.Description != spec.Description {
+			t.Fatalf("%s description = %q, table says %q", spec.Name, tool.Description, spec.Description)
+		}
+	}
+	var names []string
+	for name := range tools {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	want := []string{"toolcalls.cancel", "toolcalls.get", "toolcalls.list", "toolcalls.wait"}
+	if len(names) != len(want) {
+		t.Fatalf("Tools names = %v, want %v", names, want)
+	}
+	for i, name := range want {
+		if names[i] != name {
+			t.Fatalf("Tools names = %v, want %v", names, want)
+		}
+	}
+}

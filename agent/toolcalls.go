@@ -345,37 +345,66 @@ func snapSettled(res core.YieldResult) CallSnapshot {
 	return row
 }
 
-// Tools returns the four navigation verbs. They are the loop's own built-ins: the call
-// ids, the session and the ledger all live here, and no capsule can see them.
+// BuiltinTool is one loop built-in as a surface reads it: the name the model calls and the
+// description its schema carries.
+type BuiltinTool struct {
+	Name        string
+	Description string
+}
+
+// builtinTools is the ONE built-in table. Tools materialises it into the executable set the
+// loop ships, so a registry surface reading BuiltinTools can never name a built-in the model
+// cannot call - and a description changes in exactly one place.
+var builtinTools = []BuiltinTool{
+	{Name: "toolcalls.list", Description: "List the tool calls still running in this session (background calls and calls that outlived their turn)."},
+	{Name: "toolcalls.get", Description: "Read one tool call by its call id: the result when it settled, or its running state."},
+	{Name: "toolcalls.wait", Description: "Wait for background tool calls to settle, returning what finished and what still runs. Blocks up to timeout_s (default 30, cap 600)."},
+	{Name: "toolcalls.cancel", Description: "Cancel one running tool call by its call id. An already-settled id is refused with a structured error, never dropped silently."},
+}
+
+// BuiltinTools returns the built-in table, name-sorted, never nil. It is the read half of
+// the one table: the executable half is Tools.
+func BuiltinTools() []BuiltinTool {
+	out := make([]BuiltinTool, len(builtinTools))
+	copy(out, builtinTools)
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Tools returns the navigation verbs. They are the loop's own built-ins: the call ids, the
+// session and the ledger all live here, and no capsule can see them.
 func (b *YieldBoard) Tools() map[string]core.Tool {
 	if b == nil {
 		return nil
 	}
-	return map[string]core.Tool{
-		"toolcalls.list": {
-			Description: "List the tool calls still running in this session (background calls and calls that outlived their turn).",
-			Parameters:  callObject(map[string]any{}),
-			Run:         b.runList,
-		},
-		"toolcalls.get": {
-			Description: "Read one tool call by its call id: the result when it settled, or its running state.",
-			Parameters:  callObject(map[string]any{"id": callProp("string", "Call id, as named by the ack or toolcalls.list.")}, "id"),
-			Run:         b.runGet,
-		},
-		"toolcalls.wait": {
-			Description: "Wait for background tool calls to settle, returning what finished and what still runs. Blocks up to timeout_s (default 30, cap 600).",
-			Parameters: callObject(map[string]any{
-				"ids":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Call ids to wait for; omit to wait on everything running."},
-				"timeout_s": callProp("number", "Seconds to wait (default 30, cap 600)."),
-			}),
-			Run: b.runWait,
-		},
-		"toolcalls.cancel": {
-			Description: "Cancel one running tool call by its call id. An already-settled id is refused with a structured error, never dropped silently.",
-			Parameters:  callObject(map[string]any{"id": callProp("string", "Call id of the running call to cancel.")}, "id"),
-			Run:         b.runCancel,
-		},
+	out := make(map[string]core.Tool, len(builtinTools))
+	for _, spec := range builtinTools {
+		params, run := b.builtinCall(spec.Name)
+		if run == nil {
+			continue
+		}
+		out[spec.Name] = core.Tool{Description: spec.Description, Parameters: params, Run: run}
 	}
+	return out
+}
+
+// builtinCall is the executable half of one table row: its parameter schema and its
+// executor. A name the table does not carry answers nil, and Tools skips the row.
+func (b *YieldBoard) builtinCall(name string) (map[string]any, func(context.Context, map[string]any) (string, error)) {
+	switch name {
+	case "toolcalls.list":
+		return callObject(map[string]any{}), b.runList
+	case "toolcalls.get":
+		return callObject(map[string]any{"id": callProp("string", "Call id, as named by the ack or toolcalls.list.")}, "id"), b.runGet
+	case "toolcalls.wait":
+		return callObject(map[string]any{
+			"ids":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Call ids to wait for; omit to wait on everything running."},
+			"timeout_s": callProp("number", "Seconds to wait (default 30, cap 600)."),
+		}), b.runWait
+	case "toolcalls.cancel":
+		return callObject(map[string]any{"id": callProp("string", "Call id of the running call to cancel.")}, "id"), b.runCancel
+	}
+	return nil, nil
 }
 
 // ToolInfos is the prompt inventory row for the domain.
