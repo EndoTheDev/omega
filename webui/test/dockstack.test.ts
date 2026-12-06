@@ -23,12 +23,15 @@ import {
   moveTab,
   moveViewInto,
   reorderMembers,
+  seatHomePane,
   serialize,
+  unstackView,
   type DockNode,
   type DockPane,
   type DockSplit,
 } from "../app/composables/dock.ts";
 import { JOIN_BAND, tabDropTarget } from "../app/composables/dockdnd.ts";
+import { dockTabMenuItems, hiddenTabMenuItems } from "../app/composables/dockables.ts";
 
 class MemoryStorage {
   private m = new Map<string, string>();
@@ -320,5 +323,228 @@ describe("the record: the stack round-trips (a reload cannot lose the grouping)"
     const back = deserializeLayout(raw);
     const host = findPane(back!.tree, right.id)!.tabs[0]!;
     assert.equal(containerViews(host).length, 2, "the grouping survived the write");
+  });
+});
+
+describe("unstack: the view returns to its seat-map home (Q11)", () => {
+  /** the right shell: files hosting two members, beside the chat */
+  function groupedIn(): { tree: DockSplit; right: DockPane } {
+    const right = makePane("files", 240, "right");
+    right.tabs = [{ component: "files", members: [{ component: "tools" }, { component: "git" }] }];
+    return { tree: makeSplit("row", [right, makePane("chat")]), right };
+  }
+
+  it("the member becomes a strip tab of its home pane, focused", () => {
+    const { tree, right } = groupedIn();
+    const out = unstackView(tree, right.id, 0, 0);
+    assert.notEqual(out, tree, "a real mutation");
+    const pane = findPane(out, right.id)!;
+    assert.deepEqual(comps(pane), ["files", "tools"], "the view left the group for the strip");
+    assert.deepEqual(pane.tabs[0]!.members?.map((m) => m.component), ["git"], "the other member stayed");
+    assert.equal(pane.active, 1, "the returning view is focused");
+    assert.deepEqual(comps(findPane(tree, right.id)!), ["files"], "the source tree is untouched (pure op)");
+  });
+
+  it("the last member leaving retires the member list, never the host", () => {
+    const right = makePane("files", 240, "right");
+    right.tabs = [{ component: "files", members: [{ component: "tools" }] }];
+    const tree = makeSplit("row", [right, makePane("chat")]);
+    const out = unstackView(tree, right.id, 0, 0);
+    const pane = findPane(out, right.id)!;
+    assert.equal(pane.tabs[0]!.members, undefined, "one view is the merged shape again");
+    assert.deepEqual(comps(pane), ["files", "tools"]);
+  });
+
+  it("a view of another class goes to ITS home, not the host's pane", () => {
+    const left = makePane("sidebar", 240, "left");
+    left.tabs = [{ component: "sidebar" }];
+    const right = makePane("files", 240, "right");
+    right.tabs = [{ component: "files", members: [{ component: "cron" }] }];
+    const tree = makeSplit("row", [left, right, makePane("chat")]);
+    const out = unstackView(tree, right.id, 0, 0);
+    assert.deepEqual(comps(findPane(out, left.id)!), ["sidebar", "cron"], "cron calls the left shell home");
+    assert.deepEqual(comps(findPane(out, right.id)!), ["files"], "the host keeps its chair");
+  });
+
+  it("a closed home shell falls to the first zone the class may occupy", () => {
+    // no right shell at all: secondary-sidebar may visit left first
+    const left = makePane("sidebar", 240, "left");
+    left.tabs = [{ component: "sidebar" }];
+    const main = makePane(null);
+    main.tabs = [{ component: "settings", members: [{ component: "tools" }] }];
+    const tree = makeSplit("row", [left, main]);
+    assert.equal(seatHomePane(tree, "tools")?.id, left.id, "the fallback is the left shell");
+    const out = unstackView(tree, main.id, 0, 0);
+    assert.deepEqual(comps(findPane(out, left.id)!), ["sidebar", "tools"]);
+  });
+
+  it("a view already seated elsewhere is not duplicated", () => {
+    const left = makePane("sidebar", 240, "left");
+    left.tabs = [{ component: "sidebar" }, { component: "tools" }];
+    const right = makePane("files", 240, "right");
+    right.tabs = [{ component: "files", members: [{ component: "tools" }] }];
+    const tree = makeSplit("row", [left, right]);
+    const out = unstackView(tree, right.id, 0, 0);
+    assert.deepEqual(comps(findPane(out, right.id)!), ["files"], "the stale row retired");
+    assert.equal(comps(findPane(out, left.id)!).filter((c) => c === "tools").length, 1, "one tools, one seat");
+  });
+
+  it("no legal seat keeps the grouping, and a vanished row is a no-op", () => {
+    // only the main pane renders: a bottom view has nowhere legal to go
+    const main = makePane(null);
+    main.tabs = [{ component: "settings", members: [{ component: "terminal" }] }];
+    assert.equal(unstackView(main, main.id, 0, 0), main, "nothing is lost when no home is open");
+    const { tree, right } = groupedIn();
+    assert.equal(unstackView(tree, right.id, 0, 9), tree, "a member index past the list");
+    assert.equal(unstackView(tree, "n999", 0, 0), tree, "a vanished pane");
+  });
+});
+
+describe("the unstack through the store: persisted, and undoable", () => {
+  it("writes the home seat into the record and the undo ring restores the group", async () => {
+    const store = new MemoryStorage();
+    const dock = createDock(store as unknown as Storage);
+    const right = findEdgePane(dock.tree.value, "inspector")!;
+    dock.moveViewInto(right.id, 1, right.id, 0); // the second chip joins the first
+    await Promise.resolve();
+    const member = findPane(dock.tree.value, right.id)!.tabs[0]!.members![0]!;
+    // a hide flag from the view's old chip must not land it invisible
+    dock.setTabHidden(member.component, true);
+    dock.unstackView(right.id, 0, 0);
+    await Promise.resolve();
+    const pane = findPane(dock.tree.value, right.id)!;
+    assert.equal(pane.tabs[0]!.members, undefined, "the group is undone");
+    assert.ok(pane.tabs.some((t) => t.component === member.component), "the view holds a strip seat");
+    assert.equal(dock.hiddenTabs.value.includes(member.component), false, "the returning view is visible");
+    const raw = store.getItem("omega.dock-layout");
+    assert.ok(raw);
+    const back = deserializeLayout(raw);
+    assert.equal(
+      containerViews(findPane(back!.tree, right.id)!.tabs[0]!).length,
+      1,
+      "the record carries the unstack",
+    );
+    assert.equal(dock.undoLayout(), true);
+    const undone = findPane(dock.tree.value, right.id)!.tabs[0]!;
+    assert.equal(containerViews(undone).length, 2, "undo puts the view back under its host");
+  });
+});
+
+describe("the strip-menu verb: the host's chip unstacks a named view (Q11)", () => {
+  const hostPane = {
+    tabs: [{ component: "files", members: [{ component: "tools" }, { component: "git" }] }],
+  };
+
+  it("names each member and hands its index to the writer", () => {
+    const calls: number[] = [];
+    const rows = dockTabMenuItems(hostPane, 0, {
+      close: () => {},
+      closeOthers: () => {},
+      unstack: (i) => calls.push(i),
+      memberTitle: (c) => c.toUpperCase(),
+    });
+    assert.deepEqual(
+      rows.map((r) => ("id" in r ? r.id : "separator")),
+      ["tab:unstack:0", "tab:unstack:1"],
+    );
+    assert.deepEqual(
+      rows.map((r) => ("label" in r ? r.label : "")),
+      ["Unstack TOOLS", "Unstack GIT"],
+    );
+    const second = rows[1] as { run: () => void };
+    second.run();
+    assert.deepEqual(calls, [1], "the row acts on the view it names");
+  });
+
+  it("a one-view container offers no unstack row", () => {
+    const rows = dockTabMenuItems({ tabs: [{ component: "files" }] }, 0, {
+      close: () => {},
+      closeOthers: () => {},
+      unstack: () => {},
+    });
+    assert.deepEqual(rows, [], "nothing is stacked, nothing to undo");
+  });
+});
+
+describe("the restore list shows the member tree under its host (Q12)", () => {
+  const ids = (rows: readonly unknown[]) =>
+    rows.map((r) => (r as { id?: string }).id ?? "separator");
+
+  it("a hidden host lists its hidden views nested beneath it", () => {
+    const shown: string[] = [];
+    const rows = hiddenTabMenuItems(
+      {
+        tabs: [
+          { component: "files", members: [{ component: "tools" }, { component: "git" }] },
+          { component: "skills" },
+        ],
+      },
+      ["files", "tools"],
+      (c) => c.toUpperCase(),
+      (c) => shown.push(c),
+    );
+    assert.deepEqual(ids(rows), ["tab:show:files", "tab:show:tools"], "the host, then its member");
+    assert.deepEqual(
+      rows.map((r) => (r as { label: string }).label),
+      ["Show FILES", "Show TOOLS"],
+    );
+    assert.deepEqual(
+      rows.map((r) => (r as { nested?: boolean }).nested),
+      [undefined, true],
+      "the member row is a child, the host row is the root",
+    );
+    (rows[1] as { run: () => void }).run();
+    assert.deepEqual(shown, ["tools"], "the child restores the view it names");
+  });
+
+  it("a visible host whose member is hidden keeps a dimmed parent row", () => {
+    const rows = hiddenTabMenuItems(
+      { tabs: [{ component: "files", members: [{ component: "tools" }] }] },
+      ["tools"],
+      (c) => c,
+      () => {},
+    );
+    assert.deepEqual(ids(rows), ["tab:group:files", "tab:show:tools"]);
+    assert.equal((rows[0] as { disabled?: boolean }).disabled, true, "the host is visible: its row names, never acts");
+    assert.equal((rows[1] as { nested?: boolean }).nested, true, "the member hangs under it");
+  });
+
+  it("a plain hidden tab keeps today's flat row", () => {
+    const rows = hiddenTabMenuItems({ tabs: [{ component: "files" }] }, ["files"], (c) => c, () => {});
+    assert.deepEqual(ids(rows), ["tab:show:files"]);
+    assert.equal((rows[0] as { nested?: boolean }).nested, undefined);
+  });
+});
+
+describe("the wiring: the drag door, the verb, and the plain '+'", () => {
+  const pane = read("webui", "app", "components", "DockPane.vue");
+  const section = read("webui", "app", "components", "DockSection.vue");
+
+  it("a section row records the member gesture; any strip and a foreign body take it", () => {
+    assert.match(section, /memberDrag\.start\(\{/, "the row names the view it drags");
+    assert.match(
+      section,
+      /if \(d\.p !== props\.paneId \|\| d\.h !== props\.hostIndex\) \{\s*api\.unstackView\(d\.p, d\.h, d\.m\);/,
+      "a row dropped outside its container unstacks",
+    );
+    assert.match(pane, /if \(memberDrag\.current\(\)\) return acceptMemberDrag\(e\);/, "the strip takes the row");
+    assert.match(
+      pane,
+      /if \(row\.paneId !== props\.node\.id\) \{\s*api\.unstackView\(row\.paneId, row\.hostIndex, row\.memberIndex\);/,
+      "another pane's body takes the row; its own body is its container",
+    );
+  });
+
+  it("the host chip carries the unstack verb", () => {
+    assert.match(
+      pane,
+      /unstack: \(memberIndex: number\) =>\s*api\.unstackView\(props\.node\.id, index, memberIndex\)/,
+    );
+  });
+
+  it("the '+' stays plain: drag is the only way INTO a group", () => {
+    const plus = pane.match(/class="dock-tab-new"[\s\S]*?<\/button>/)![0];
+    assert.match(plus, /@click\.stop="newSession\(\)"/, "the '+' is the new-session door alone");
+    assert.doesNotMatch(plus, /memberDrag|unstack|ROW_MIME|@drop|@dragover/, "no group door rides it");
   });
 });

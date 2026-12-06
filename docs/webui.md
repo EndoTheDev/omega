@@ -490,6 +490,18 @@ Everything else animates through `transition`, not keyframes.
   layouts load untouched. The boot counts a repair receipt for it
   (`bootRepairs`, the raw record backs up first), and the boot's own
   re-persist writes v4 so the reset never runs twice.
+- **THE STACK PERSISTS** (a `members` list on the record's tab): a view dragged onto a tab
+  becomes that container's member and the grouping rides the layout record as per-user
+  state - the tree stays the single truth, no manifest declares a group, and a record
+  written before the field loads as the merged one-view shape. A member the app no longer
+  registers drops on load and the container returns to that default, never a refused
+  record or an empty pane. **UNSTACK returns the view to its seat-map home**: the class's
+  own zone's shell, else the first zone the class may occupy that is still open - through
+  the host chip's `Unstack <view>` row or by dragging the section out (onto any strip, or
+  onto another pane's body; its own body is still its container). The returning view
+  lands focused and visible, and the last member leaving retires the member list, never
+  the host. The strip's restore list shows the member tree under its host (nested rows),
+  and `+` stays the new-session door alone - drag is the only way INTO a group.
 - **THE LOCKED LAST TAB** (the live eyeball on commit
   8eabefc7's never-zero placeholder): a pane's LAST
   tab is locked. `closeTab` refuses the request and `DockPane`'s

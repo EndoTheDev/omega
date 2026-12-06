@@ -406,6 +406,16 @@ export interface DockTabMenuDeps {
   hide?: () => void;
   /** how many chips the strip still shows; hiding the last visible one is refused */
   visibleCount?: number;
+  /** THE UNSTACK: one row per stacked view, returning it to its seat-map home. */
+  unstack?: (memberIndex: number) => void;
+  /** the title a member row reads; absent falls back to the component id */
+  memberTitle?: (component: DockComponentName) => string;
+}
+
+/** the structural tab shape a strip menu reads: a container carries its members */
+export interface MenuTab {
+  component: string;
+  members?: readonly { component: string }[];
 }
 
 /**
@@ -413,11 +423,12 @@ export interface DockTabMenuDeps {
  * would act: Close is the tab's own X, so it follows the X's two refusals (an uncloseable
  * component, and the locked last tab), and Close others needs another closable tab to close.
  * Hide rides the same law on the other axis: a strip always keeps one chip, so the surface
- * that restores the rest stays on screen. An empty answer means no menu - the right-click
- * does nothing.
+ * that restores the rest stays on screen. Unstack names the container's views: the verb acts
+ * on one, so a two-view host reads as two rows, never an ambiguous "unstack all". An empty
+ * answer means no menu - the right-click does nothing.
  */
 export function dockTabMenuItems(
-  pane: { tabs: readonly { component: string }[] },
+  pane: { tabs: readonly MenuTab[] },
   index: number,
   deps: DockTabMenuDeps,
 ): ContextMenuEntry[] {
@@ -437,29 +448,66 @@ export function dockTabMenuItems(
     if (items.length > 0) items.push({ kind: "separator" });
     items.push({ id: "tab:hide", label: "Hide this tab", run: deps.hide });
   }
+  const members = tab.members ?? [];
+  if (deps.unstack && members.length > 0) {
+    if (items.length > 0) items.push({ kind: "separator" });
+    const unstack = deps.unstack;
+    members.forEach((member, i) => {
+      const component = member.component as DockComponentName;
+      items.push({
+        id: "tab:unstack:" + i,
+        label: "Unstack " + (deps.memberTitle?.(component) ?? component),
+        run: () => unstack(i),
+      });
+    });
+  }
   return items;
 }
 
 /**
- * THE STRIP'S RESTORE LIST: the hidden chips of this pane, one row each. Returns nothing
- * when nothing is hidden, so a right-click on the bare strip keeps the browser's menu.
+ * THE STRIP'S RESTORE LIST: the hidden chips of this pane, host before its members - the
+ * member tree reads under the container that holds it. A container row is a verb only while
+ * the host itself is hidden; a visible host whose members are hidden keeps a dimmed parent
+ * row so the tree still names where the view lives. Returns nothing when nothing is hidden,
+ * so a right-click on the bare strip keeps the browser's menu.
  */
 export function hiddenTabMenuItems(
-  pane: { tabs: readonly { component: string }[] },
+  pane: { tabs: readonly MenuTab[] },
   hidden: readonly string[],
   title: (component: DockComponentName) => string,
   show: (component: DockComponentName) => void,
 ): ContextMenuEntry[] {
-  return pane.tabs
-    .filter((t) => hidden.includes(t.component))
-    .map((t) => {
-      const component = t.component as DockComponentName;
-      return {
-        id: "tab:show:" + component,
-        label: "Show " + title(component),
-        run: () => show(component),
-      };
-    });
+  const rows: ContextMenuEntry[] = [];
+  for (const tab of pane.tabs) {
+    const component = tab.component as DockComponentName;
+    const hostHidden = hidden.includes(tab.component);
+    const members = (tab.members ?? []).filter((m) => hidden.includes(m.component));
+    if (!hostHidden && members.length === 0) continue;
+    rows.push(
+      hostHidden
+        ? {
+            id: "tab:show:" + component,
+            label: "Show " + title(component),
+            run: () => show(component),
+          }
+        : {
+            id: "tab:group:" + component,
+            label: title(component),
+            disabled: true,
+            run: () => {},
+          },
+    );
+    for (const member of members) {
+      const memberComponent = member.component as DockComponentName;
+      rows.push({
+        id: "tab:show:" + memberComponent,
+        label: "Show " + title(memberComponent),
+        nested: true,
+        run: () => show(memberComponent),
+      });
+    }
+  }
+  return rows;
 }
 
 /** how far a chip may sit outside the band and still read as fully visible */
