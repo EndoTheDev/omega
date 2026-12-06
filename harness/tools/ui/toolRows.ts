@@ -50,6 +50,11 @@ export interface ToolGroup {
   count: number;
   /** true when the config offers none of the group's tools (the header toggle is off) */
   off: boolean;
+  /**
+   * the module's config state: a module switched off in settings > modules offers no tool,
+   * so its pill is a read-only "off" face - the fold cannot re-enable it
+   */
+  enabled: boolean;
 }
 
 // The module one-liners, authored once. The payload's module description is a
@@ -95,6 +100,7 @@ export function toolGroups(payload: RegistryWire): ToolGroup[] {
       tools,
       count: tools.length,
       off: tools.every((t) => !t.offered),
+      enabled: module.enabled !== false,
     });
   }
   return groups;

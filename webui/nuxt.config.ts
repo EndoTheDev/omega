@@ -174,10 +174,10 @@ export default defineNuxtConfig({
         // lane answers the SPA's terminal calls with SSR HTML and the pane never leaves
         // "connecting...", so no journey can exercise the shell in dev
         "/terminal",
-        // the tools registry's fold-aware management read is QUERY-BEARING: the bare
-        // "/tools" key never matches it, so the tab booted on SSR HTML and rendered no
-        // rows (the same prefix rule as "/sessions?archived=include" above)
-        "/tools?disabled=1",
+        // the Tools panel's ONE registry read: GET /tool-registry is not under the bare
+        // "/tools" prefix, so without this key the tab boots on SSR HTML and reports a
+        // JSON parse fault (the same prefix rule as "/sessions?archived=include" above)
+        "/tool-registry",
         // the composer's attach lane: a picked file POSTs /attach-file (and the remote
         // image door POSTs /attach-image) - unmatched, the chip never parks
         "/attach-file",

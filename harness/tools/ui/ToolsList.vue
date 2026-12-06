@@ -82,13 +82,16 @@
                   <span class="reg-row-sub-text">{{ g.description }}</span>
                 </span>
               </div>
-              <!-- the module toggle: one pill per group, fanning out to every tool it owns -->
+              <!-- the module toggle: one pill per group, fanning out to every tool it owns.
+                   A module switched off in settings > modules offers nothing and the fold
+                   cannot re-enable it, so its pill is a disabled face naming the real door. -->
               <TogglePill
                 v-if="toggleable"
                 class="registry-toggle reg-row-ctrl"
                 :state="!g.off"
-                :disabled="busy !== null"
-                :label="`${g.off ? 'enable' : 'disable'} ${g.name}`"
+                :disabled="busy !== null || !g.enabled"
+                :label="g.enabled ? `${g.off ? 'enable' : 'disable'} ${g.name}` : `${g.name}: module off`"
+                :hint="g.enabled ? '' : 'enable it in settings > modules'"
                 @click="onToggle(g)" />
             </div>
             <ul
@@ -203,7 +206,7 @@
   }
   function groupMenu(group: ToolGroup): ContextMenuEntry[] {
     return toolMenuItems(
-      { disabled: group.off, toggleable: toggleable.value },
+      { disabled: group.off, toggleable: toggleable.value && group.enabled },
       { toggle: () => void onToggle(group) },
     );
   }
@@ -283,7 +286,7 @@
   // the module toggle: the fold stores EXACT tool names, so one click writes every name
   // the group owns (the prompt's offered rule reads the same fold back).
   async function onToggle(group: ToolGroup): Promise<void> {
-    if (busy.value !== null || !toggleable.value) return;
+    if (busy.value !== null || !toggleable.value || !group.enabled) return;
     busy.value = group.name;
     toggleError.value = null;
     const enabled = group.off;

@@ -206,3 +206,24 @@ test("search narrows the rows, never the header count", () => {
   assert.equal(out[0]!.count, 3);
   assert.equal(out[0]!.tools.length, 1);
 });
+
+test("a module off in config carries its state, so the pill cannot pretend to enable it", () => {
+  const off = toolGroups({
+    modules: [
+      {
+        name: "mcp",
+        enabled: false,
+        toggleable: true,
+        tools: [{ name: "mcp.thing", description: "an mcp tool", offered: false }],
+      },
+    ],
+  });
+  assert.equal(off[0]!.enabled, false, "the config state rides the group");
+  assert.equal(off[0]!.off, true, "every tool is unoffered");
+  // a payload without the key stays enableable (the fold is the only switch)
+  assert.equal(toolGroups(payload())[0]!.enabled, true);
+  // the pill is disabled on a config-off module and names the real door
+  assert.ok(toolsSrc.includes("busy !== null || !g.enabled"), "the pill is disabled, not a no-op");
+  assert.ok(toolsSrc.includes("settings > modules"), "the pill names where the module switch lives");
+  assert.ok(toolsSrc.includes("!group.enabled"), "the toggle and its menu refuse a config-off module");
+});

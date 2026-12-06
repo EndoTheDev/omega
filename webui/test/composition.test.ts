@@ -172,7 +172,8 @@ test("nuxt.config wires the composition in", () => {
   const config = readFileSync(`${root}/nuxt.config.ts`, "utf8");
   assert.ok(config.includes("scanModuleUIs(modulesRoot, shellRoot)"), "scans the modules tree + the shell ring");
   assert.ok(config.includes("prefix: ui.module"), "registers module dirs with a namespace prefix");
-  assert.ok(config.includes('"/tools"'), "dev-proxies the tools endpoint to the dev instance");
+  assert.ok(config.includes('"/tool-registry"'), "dev-proxies the Tools panel's registry read");
+  assert.ok(!config.includes('"/tools?disabled=1"'), "the retired /tools fold read is gone from the proxy");
   assert.ok(config.includes("writeFileSync"), "generates the panel list at config-eval time");
 });
 
