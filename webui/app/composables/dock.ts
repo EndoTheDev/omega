@@ -133,7 +133,7 @@ export interface DockTab {
 
 /** the container's views, host first: the tab itself, then the views dragged into it. More
  *  than one is what renders sections; a one-view container hides the header and the band
- *  title serves as the view's title (Q10). */
+ *  title serves as the view's title. */
 export function containerViews(tab: DockTab): DockTab[] {
   return tab.members?.length ? [tab, ...tab.members] : [tab];
 }
@@ -1507,8 +1507,9 @@ export function moveViewInto(
   // the locked tab lives in its own bar: joining a container would hand its band away
   if (isLockedTab(source.component)) return tree;
   // a view CONTAINER stacks singleton views; a multi-instance tab (a chat, a viewed file)
-  // is its own instance with its own session state, so it keeps its seat
+  // is its own instance with its own session state, so it neither joins nor hosts
   if (dockableOf(source.component).policy === "multi") return tree;
+  if (dockableOf(host.component).policy === "multi") return tree;
   if (seatRefusal(tree, source.component, toPaneId) !== null) return tree;
 
   const next = clone(tree);

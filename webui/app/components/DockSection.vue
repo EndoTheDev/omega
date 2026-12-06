@@ -1,7 +1,7 @@
 <template>
   <!--
     ONE STACKED VIEW: the section a container renders for each of its views once a second one
-    joins (Q14 - sections, never an inner sub-tab bar). The HEADER is the collapse control and
+    joins - sections, never an inner sub-tab bar. The HEADER is the collapse control and
     the row a member drags by; the body is the host's outlet slot, forwarded from the pane.
   -->
   <section
@@ -124,7 +124,7 @@
     const d = payloadOf(e);
     const edge = dropEdge.value;
     clearDrop();
-    // part 1 reorders inside the container it started in; a cross-container drag is part 2
+    // a row reorders inside the container it started in; a foreign container ignores it
     if (!d || edge === null || d.p !== props.paneId || d.h !== props.hostIndex) return;
     const over = props.memberIndex ?? 0;
     const insertBefore = edge === "before" ? over : over + 1;

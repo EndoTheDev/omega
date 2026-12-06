@@ -97,7 +97,7 @@
 
     <!-- THE STACK: a container holding more than one view renders them as collapsible
          sections, each with its own header; a one-view container keeps the plain outlet,
-         where the band title IS the view's title (Q10). -->
+         where the band title IS the view's title. -->
     <div
       v-if="stackViews.length > 1"
       class="dock-stack">
@@ -108,10 +108,10 @@
         :tab-key="sectionKey(view)"
         :icon="tabIcon(view)"
         :expanded="!collapsedRows.includes(sectionKey(view))"
-        :draggable="i > 0"
+        :draggable="stackMemberIndex(view) !== null"
         :pane-id="node.id"
         :host-index="activeIndex"
-        :member-index="i > 0 ? i - 1 : null"
+        :member-index="stackMemberIndex(view)"
         @toggle="toggleSection(sectionKey(view))">
         <div class="dock-content">
           <slot
@@ -398,12 +398,20 @@
   });
 
   // THE STACK: the active container's views, host first. More than one renders sections;
-  // one keeps the plain outlet and the band title stays the view's title (Q10). A hidden
+  // one keeps the plain outlet and the band title stays the view's title. A hidden
   // view stays hidden here too - the chip's visibility flag governs its section alike.
-  // Collapse is per-pane session state - part 3 moves it onto the record.
+  // Collapse is per-pane session state.
   const stackViews = computed(() =>
     (activeTab.value ? containerViews(activeTab.value) : []).filter((v) => !tabHidden(v)),
   );
+  /** the member's index among the container's members, unfiltered: the hidden-filtered
+   *  section list skips rows, so its position never addresses `members` directly. */
+  function stackMemberIndex(view: DockTab): number | null {
+    const tab = activeTab.value;
+    if (!tab) return null;
+    const index = containerViews(tab).indexOf(view) - 1;
+    return index >= 0 ? index : null;
+  }
   const collapsedRows = ref<readonly string[]>([]);
   function sectionKey(view: DockTab): string {
     return view.component + "\u0000" + (view.key ?? view.viewer?.name ?? "");
@@ -633,14 +641,18 @@
     return out;
   }
 
-  /** the pure read over the strip; the dragged tab's OWN chip never joins (no self-move) and
-   *  a multi-instance tab (a chat, a viewed file) never joins at all - the strip's caret is
-   *  the only landing it knows, exactly like the pure op's refusal. */
+  /** the pure read over the strip; the dragged tab's OWN chip never joins (no self-move), and
+   *  a multi-instance tab never joins at all - as the dragged view or as the host - so the
+   *  strip's caret is the only landing it knows, exactly like the pure op's refusal. */
   function dropTargetAt(e: DragEvent): TabDropTarget {
     const target = tabDropTarget(chipRects(), e.clientX);
     const d = tabDrag.current();
     if (!d) return target;
     if (dockableOf(d.component).policy === "multi") return { join: null, caret: target.join ?? target.caret };
+    if (target.join !== null) {
+      const host = props.node.tabs[target.join];
+      if (host && dockableOf(host.component).policy === "multi") return { join: null, caret: target.join };
+    }
     if (target.join !== null && d.paneId === props.node.id && d.index === target.join) {
       return { join: null, caret: target.join };
     }

@@ -91,6 +91,15 @@ describe("the drop read: a join names a chip, a caret names a gap", () => {
     assert.deepEqual(tabDropTarget([], 10), { join: null, caret: 0 });
   });
 
+  it("the read refuses a multi-instance HOST: its chip falls to the caret", () => {
+    const paneSrc = read("webui", "app", "components", "DockPane.vue");
+    assert.match(
+      paneSrc,
+      /const host = props\.node\.tabs\[target\.join\];\s*\n\s*if \(host && dockableOf\(host\.component\)\.policy === "multi"\) return \{ join: null, caret: target\.join \};/,
+      "a multi-instance host chip never shows the join band",
+    );
+  });
+
   it("hidden chips keep the pane's index, so a caret still addresses the right tab", () => {
     // chip 1 is hidden (not rendered): the rendered pair is 0 and 2
     const gapped = [
@@ -170,6 +179,15 @@ describe("moveViewInto: drop-ON a tab moves the view into that container", () =>
     v.tabs = [{ component: "viewer", viewer: { kind: "file", name: "a.ts" } }, { component: "viewer", viewer: { kind: "file", name: "b.ts" } }];
     const vtree = makeSplit("row", [v, makePane("files")]);
     assert.equal(moveViewInto(vtree, v.id, 1, v.id, 0), vtree, "a viewed file is an instance too");
+    // the HOST side refuses alike: a multi-instance instance never becomes a container
+    const files = makePane("files");
+    const chatHost = makePane("chat");
+    const hostTree = makeSplit("row", [files, chatHost]);
+    assert.equal(
+      moveViewInto(hostTree, files.id, 0, chatHost.id, 0),
+      hostTree,
+      "a multi-instance HOST takes no members",
+    );
   });
 
   it("a same-tab drop and a vanished pane are no-ops", () => {
