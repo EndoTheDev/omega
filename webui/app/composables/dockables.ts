@@ -131,7 +131,7 @@ export const DOCKABLE_INVENTORY: readonly (Omit<DockableComponent, "minPx" | "ar
   },
   {
     // never in the '+' menus - an EMPTY viewer tab is meaningless, so its only entry
-    // point is a row click
+    // point is a row click; the opener SPLITS it in beside the chat pane that opened it
     id: "viewer",
     title: "viewer",
     icon: "file-text",
@@ -316,24 +316,25 @@ export const DOCKABLES: readonly DockableComponent[] = DOCKABLE_INVENTORY.map(
 
 /** WHAT a viewer tab shows; same ref = same tab (the focus-reuse identity). */
 export interface ViewerRef {
-  kind: "file" | "skill" | "dir";
+  kind: "file" | "skill" | "dir" | "image";
   name: string;
+  /** the image kind's source: the attachment's data URL. A record never carries it -
+   *  an image tab does not survive a reload (the bytes are the transcript's, not a file). */
+  src?: string;
 }
 
 export function validViewerRef(
   raw: unknown,
 ): raw is ViewerRef {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
-  const v = raw as { kind?: unknown; name?: unknown };
-  return (
-    (v.kind === "file" || v.kind === "skill" || v.kind === "dir") &&
-    typeof v.name === "string" &&
-    v.name !== ""
-  );
+  const v = raw as { kind?: unknown; name?: unknown; src?: unknown };
+  if (typeof v.name !== "string" || v.name === "") return false;
+  if (v.kind === "image") return v.src === undefined || typeof v.src === "string";
+  return v.kind === "file" || v.kind === "skill" || v.kind === "dir";
 }
 
 export function viewerTabTitle(v: ViewerRef): string {
-  if (v.kind === "skill") return v.name;
+  if (v.kind === "skill" || v.kind === "image") return v.name;
   const base = v.name.split("/").pop() ?? "";
   return base !== "" ? base : v.name;
 }

@@ -17,6 +17,7 @@
     ]"
     :style="cellStyle"
     :data-pane-id="node.id"
+    @pointerdown.capture="api.notePaneFocus(node.id)"
     @contextmenu="onPaneContextMenu"
     @dragover="onPaneDragOver"
     @dragleave="onPaneDragLeave"
