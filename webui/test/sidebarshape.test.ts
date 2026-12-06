@@ -15,6 +15,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   allNodes,
+  containerViews,
   createDock,
   deserializeLayout,
   findEdgePane,
@@ -24,6 +25,7 @@ import {
   makePane,
   makeSplit,
   resetSidebarShape,
+  sectionKeyOf,
   serialize,
   type DockNode,
   type DockPane,
@@ -169,6 +171,33 @@ describe("resetSidebarShape (the one-time migration, pure)", () => {
     const outLeft = findPane(out, leftId) as DockPane;
     assert.equal(outLeft.grown, undefined, "the sidebar's stack tree resets");
     assert.equal(asSplit(out).children[0]!.kind, "split", "the main row's split tree stands");
+  });
+});
+
+describe("a stacked sidebar keeps its collapsed sections (the record beside the grouping)", () => {
+  it("the shell's container round-trips host, members and the closed set", () => {
+    const tree = shellTree();
+    const right = findPane(tree, "n9") as DockPane;
+    const toolsKey = sectionKeyOf({ component: "tools" });
+    right.tabs = [
+      { component: "files", members: [{ component: "tools" }], collapsed: [toolsKey] },
+      { component: "skills" },
+    ];
+    const back = deserializeLayout(serialize(tree))!;
+    const host = findPane(back.tree, "n9")!.tabs[0]!;
+    assert.deepEqual(containerViews(host).map((v) => v.component), ["files", "tools"], "the stack is the sidebar's shape");
+    assert.deepEqual(host.collapsed, [toolsKey], "the closed section survives the reload");
+    assert.equal(resetSidebarShape(back.tree), back.tree, "the one-time shape reset only touches a grown tree");
+  });
+
+  it("the load drops a closed key whose member left (no phantom closed section)", () => {
+    const tree = shellTree();
+    const right = findPane(tree, "n9") as DockPane;
+    right.tabs = [
+      { component: "files", members: [{ component: "tools" }], collapsed: ["gone\u0000", sectionKeyOf({ component: "tools" })] },
+    ];
+    const back = deserializeLayout(serialize(tree))!;
+    assert.deepEqual(findPane(back.tree, "n9")!.tabs[0]!.collapsed, [sectionKeyOf({ component: "tools" })]);
   });
 });
 

@@ -7,6 +7,7 @@ import {
   COMPOSER_FOCUS_KEY,
   createComposerFocusSignal,
   focusDelivers,
+  isControlActivationKey,
   isEditableTarget,
   isTypeToCaptureKey,
   shouldCaptureTyping,
@@ -62,6 +63,50 @@ describe("isEditableTarget", () => {
     assert.equal(isEditableTarget(tag("BUTTON")), false);
     assert.equal(isEditableTarget(tag("P")), false);
     assert.equal(isEditableTarget(null), false, "no target: nothing owns focus");
+  });
+});
+
+// type-to-capture: the focused control's activation keys --------------
+
+describe("isControlActivationKey (a focused control keeps Enter/Space)", () => {
+  const target = (tagName: string, role?: string) => ({
+    tagName,
+    getAttribute: (n: string) => (n === "role" ? role ?? null : null),
+  });
+
+  it("names Space, the one activation key the capture can eat", () => {
+    assert.equal(isControlActivationKey({ key: " " }, target("BUTTON")), true, "Space is a character, so the gate must own it");
+    assert.equal(isControlActivationKey({ key: " " }, target("DIV", "button")), true, "a role=button div owns Space");
+    assert.equal(isControlActivationKey({ key: " " }, target("DIV", "tab")), true);
+    assert.equal(isControlActivationKey({ key: " " }, target("DIV", "menuitem")), true);
+    assert.equal(isControlActivationKey({ key: "Enter" }, target("BUTTON")), false, "Enter never reaches the gate (not one character)");
+  });
+
+  it("leaves the page's own keys to the capture", () => {
+    assert.equal(isControlActivationKey({ key: " " }, target("BODY")), false, "Space on the page still captures");
+    assert.equal(isControlActivationKey({ key: "a" }, target("BUTTON")), false, "letters still capture from a focused button");
+    assert.equal(isControlActivationKey({ key: "ArrowDown" }, target("BUTTON")), false, "the arrows are the widget's own");
+    assert.equal(isControlActivationKey({ key: " " }, null), false);
+  });
+});
+
+describe("shouldCaptureTyping on a focused control", () => {
+  const key = (k: string, tagName: string) =>
+    ({ key: k, ctrlKey: false, altKey: false, metaKey: false,
+      target: { tagName, getAttribute: () => null } }) as unknown as KeyboardEvent;
+
+  it("never steals Space from a focused button - the control activates instead", () => {
+    assert.equal(shouldCaptureTyping(key(" ", "BUTTON"), { mainView: "chat", modalOpen: false }), false);
+    assert.equal(
+      shouldCaptureTyping(key("Enter", "BUTTON"), { mainView: "chat", modalOpen: false }),
+      false,
+      "Enter is not a capture key at all, so it reaches the button unmediated",
+    );
+  });
+
+  it("still captures letters from a focused button and Space from the page", () => {
+    assert.equal(shouldCaptureTyping(key("a", "BUTTON"), { mainView: "chat", modalOpen: false }), true);
+    assert.equal(shouldCaptureTyping(key(" ", "BODY"), { mainView: "chat", modalOpen: false }), true);
   });
 });
 

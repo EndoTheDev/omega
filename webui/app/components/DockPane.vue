@@ -108,7 +108,7 @@
         :tab-key="sectionKey(view)"
         :component="view.component"
         :icon="tabIcon(view)"
-        :expanded="!collapsedRows.includes(sectionKey(view))"
+        :expanded="!sectionCollapsed(view)"
         :draggable="stackMemberIndex(view) !== null"
         :pane-id="node.id"
         :host-index="activeIndex"
@@ -203,6 +203,7 @@
     DOCK_DRAFT_FOCUS_KEY,
     containerViews,
     lastTabLocked as lastTabLockedIn,
+    sectionKeyOf,
     type DockPane as DockPaneNode,
     type DockTab,
   } from "../composables/dock";
@@ -412,7 +413,7 @@
   // THE STACK: the active container's views, host first. More than one renders sections;
   // one keeps the plain outlet and the band title stays the view's title. A hidden
   // view stays hidden here too - the chip's visibility flag governs its section alike.
-  // Collapse is per-pane session state.
+  // Collapse is per-section state on the host tab: the layout record persists it.
   const stackViews = computed(() =>
     (activeTab.value ? containerViews(activeTab.value) : []).filter((v) => !tabHidden(v)),
   );
@@ -424,19 +425,24 @@
     const index = containerViews(tab).indexOf(view) - 1;
     return index >= 0 ? index : null;
   }
-  const collapsedRows = ref<readonly string[]>([]);
   function sectionKey(view: DockTab): string {
-    return view.component + "\u0000" + (view.key ?? view.viewer?.name ?? "");
+    return sectionKeyOf(view);
+  }
+  function sectionCollapsed(view: DockTab): boolean {
+    return (activeTab.value?.collapsed ?? []).includes(sectionKeyOf(view));
   }
   function sectionOutlet(view: DockTab): `pane-${DockComponentName}` {
     return "pane-" + view.component as `pane-${DockComponentName}`;
   }
   function toggleSection(key: string): void {
-    collapsedRows.value = collapsedRows.value.includes(key)
-      ? collapsedRows.value.filter((k) => k !== key)
-      : [...collapsedRows.value, key];
+    if (!activeTab.value) return;
+    api.setSectionCollapsed(
+      props.node.id,
+      activeIndex.value,
+      key,
+      !(activeTab.value.collapsed ?? []).includes(key),
+    );
   }
-
   const kindClass = computed(
     () => "kind-" + (activeTab.value?.component ?? "empty"),
   );

@@ -22,9 +22,13 @@ import {
   makeSplit,
   moveTab,
   moveViewInto,
+  parkGatedTabs,
   reorderMembers,
   seatHomePane,
+  sectionKeyOf,
   serialize,
+  setSectionCollapsed,
+  treeShapesMatch,
   unstackView,
   type DockNode,
   type DockPane,
@@ -269,8 +273,17 @@ describe("the render law: sections for many, the merged band for one", () => {
     const section = read("webui", "app", "components", "DockSection.vue");
     assert.match(section, /class="dock-section-head"/, "the header is the collapse control");
     assert.match(section, /:aria-expanded="expanded"/, "the header reports its state");
+    assert.match(section, /<button\s+type="button"\s+class="dock-section-head"/, "the header is a REAL button (Enter/Space toggle natively)");
+    assert.match(section, /:aria-label="title"/, "the view's title is the header's accessible name");
     assert.match(section, /@click="toggle"/, "the header toggles the section");
-    assert.match(section, /v-if="expanded" class="dock-section-body"/, "a collapsed section keeps its header only");
+    assert.match(section, /@keydown="onKeydown"/, "the header joins the arrow-key group");
+    assert.match(
+      section,
+      /querySelectorAll<HTMLElement>\("\.dock-section-head"\)/,
+      "the arrows walk the header group",
+    );
+    assert.match(section, /v-if="expanded"[\s\S]{0,120}?class="dock-section-body"/, "a collapsed section keeps its header only (the body unmounts, so it leaves the tab order)");
+    assert.match(section, /role="region"[\s\S]{0,80}?:aria-labelledby="headId"/, "the body is the header's region");
   });
 
   it("the host keeps its identity: no badge and no named group on the container tab", () => {
@@ -427,6 +440,101 @@ describe("the unstack through the store: persisted, and undoable", () => {
     assert.equal(dock.undoLayout(), true);
     const undone = findPane(dock.tree.value, right.id)!.tabs[0]!;
     assert.equal(containerViews(undone).length, 2, "undo puts the view back under its host");
+  });
+});
+
+describe("collapse: a section's closed state lives on the host tab, beside the members", () => {
+  function container(): { tree: DockSplit; pane: DockPane } {
+    const files = makePane("files");
+    files.tabs = [{ component: "files", members: [{ component: "tools" }] }];
+    return { tree: makeSplit("row", [files, makePane("chat")]), pane: files };
+  }
+  const hostKey = sectionKeyOf({ component: "files" });
+  const memberKey = sectionKeyOf({ component: "tools" });
+
+  it("collapses and reopens one section; the source tree stays pure", () => {
+    const { tree, pane } = container();
+    const closed = setSectionCollapsed(tree, pane.id, 0, memberKey, true);
+    assert.notEqual(closed, tree, "a real mutation");
+    assert.deepEqual(findPane(closed, pane.id)!.tabs[0]!.collapsed, [memberKey]);
+    const both = setSectionCollapsed(closed, pane.id, 0, hostKey, true);
+    assert.deepEqual(findPane(both, pane.id)!.tabs[0]!.collapsed, [memberKey, hostKey], "the host section collapses by its key too");
+    const reopened = setSectionCollapsed(both, pane.id, 0, memberKey, false);
+    assert.deepEqual(findPane(reopened, pane.id)!.tabs[0]!.collapsed, [hostKey]);
+    const all = setSectionCollapsed(reopened, pane.id, 0, hostKey, false);
+    assert.equal(findPane(all, pane.id)!.tabs[0]!.collapsed, undefined, "every section open retires the field");
+    assert.equal(findPane(tree, pane.id)!.tabs[0]!.collapsed, undefined, "the source tree is untouched");
+  });
+
+  it("a one-view container, an unknown key and a vanished pane are no-ops", () => {
+    const { tree, pane } = container();
+    const single = makePane("files");
+    assert.equal(setSectionCollapsed(single, single.id, 0, hostKey, true), single, "no header, nothing to collapse");
+    assert.equal(setSectionCollapsed(tree, pane.id, 0, "nope\u0000", true), tree);
+    assert.equal(setSectionCollapsed(tree, pane.id, 9, memberKey, true), tree);
+    assert.equal(setSectionCollapsed(tree, "n999", 0, memberKey, true), tree);
+    assert.equal(setSectionCollapsed(tree, pane.id, 0, memberKey, false), tree, "already open");
+  });
+
+  it("the record carries the closed set, and a stale key drops on load", () => {
+    const { tree, pane } = container();
+    const rec = serialize(setSectionCollapsed(tree, pane.id, 0, memberKey, true));
+    assert.match(rec, /"collapsed":\["tools\\u0000"\]/, "the section key rides the record");
+    const back = deserializeLayout(rec)!;
+    assert.deepEqual(findPane(back.tree, pane.id)!.tabs[0]!.collapsed, [memberKey]);
+    const stale = JSON.parse(rec) as { tree: { children: { tabs: { collapsed?: string[] }[] }[] } };
+    stale.tree.children[0]!.tabs[0]!.collapsed = [memberKey, "gone\u0000"];
+    const staleBack = deserializeLayout(JSON.stringify(stale))!;
+    assert.deepEqual(
+      findPane(staleBack.tree, pane.id)!.tabs[0]!.collapsed,
+      [memberKey],
+      "a key no view answers never resurrects a phantom closed section",
+    );
+  });
+
+  it("the store persists the collapse, so the reload restores the closed section", async () => {
+    const store = new MemoryStorage();
+    const dock = createDock(store as unknown as Storage);
+    const right = findEdgePane(dock.tree.value, "inspector")!;
+    dock.moveViewInto(right.id, 1, right.id, 0);
+    await Promise.resolve();
+    const key = sectionKeyOf(findPane(dock.tree.value, right.id)!.tabs[0]!.members![0]!);
+    dock.setSectionCollapsed(right.id, 0, key, true);
+    await Promise.resolve();
+    const raw = store.getItem("omega.dock-layout");
+    assert.ok(raw, "the layout persisted");
+    const back = deserializeLayout(raw)!;
+    assert.deepEqual(findPane(back.tree, right.id)!.tabs[0]!.collapsed, [key], "the record carries the collapsed section");
+  });
+
+  it("a parked member takes its fold key with it, so the persist guard stays open", () => {
+    const { tree, pane } = container();
+    const closed = setSectionCollapsed(tree, pane.id, 0, memberKey, true);
+    const parked = parkGatedTabs(closed, {
+      owned: new Set(["tools"]),
+      off: new Set(["tools"]),
+    });
+    assert.equal(parked.changed, true);
+    const host = findPane(parked.tree, pane.id)!.tabs[0]!;
+    assert.deepEqual(containerViews(host).map((v) => v.component), ["files"], "the gated member left");
+    assert.equal(host.collapsed, undefined, "its key left with it - a live tree carries no key the loader would prune");
+    const reload = deserializeLayout(serialize(parked.tree))!;
+    assert.equal(
+      treeShapesMatch(reload.tree, parked.tree),
+      true,
+      "the parser reloads exactly the live tree, so the round-trip guard keeps accepting writes",
+    );
+  });
+
+  it("the pane reads the host tab's set, never a session-only ref", () => {
+    const paneSrc = read("webui", "app", "components", "DockPane.vue");
+    assert.match(
+      paneSrc,
+      /function sectionCollapsed\(view: DockTab\): boolean \{\s*return \(activeTab\.value\?\.collapsed \?\? \[\]\)\.includes\(sectionKeyOf\(view\)\);/,
+      "the section state is the record's",
+    );
+    assert.match(paneSrc, /api\.setSectionCollapsed\(/, "the toggle writes the record");
+    assert.doesNotMatch(paneSrc, /collapsedRows/, "the session-only ref is dead");
   });
 });
 

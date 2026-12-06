@@ -11,10 +11,14 @@
     <button
       type="button"
       class="dock-section-head"
+      :id="headId"
       :aria-expanded="expanded"
+      :aria-controls="expanded ? bodyId : undefined"
+      :aria-label="title"
       :title="title"
       :draggable="draggable"
       @click="toggle"
+      @keydown="onKeydown"
       @dragstart="onDragStart"
       @dragend="clearDrop"
       @dragover="onRowDragOver"
@@ -30,14 +34,19 @@
         class="dock-section-ic" />
       <span class="dock-section-title">{{ title }}</span>
     </button>
-    <div v-if="expanded" class="dock-section-body">
+    <div
+      v-if="expanded"
+      class="dock-section-body"
+      :id="bodyId"
+      role="region"
+      :aria-labelledby="headId">
       <slot />
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
-  import { inject, ref } from "vue";
+  import { inject, ref, useId } from "vue";
   import { DOCK_API_KEY, type DockComponentName } from "../composables/dock";
   import { ROW_MIME, endGesture, memberDrag } from "../composables/dockdnd";
   import Icon from "./ui/Icon.vue";
@@ -66,6 +75,11 @@
   const emit = defineEmits<{ (e: "toggle"): void }>();
   const api = inject(DOCK_API_KEY)!;
 
+  // the header owns the body's accessible name; aria-controls names only a body that
+  // exists, so it is bound while expanded (a collapsed body is unmounted, not hidden)
+  const headId = useId();
+  const bodyId = useId();
+
   const dropEdge = ref<"before" | "after" | null>(null);
 
   interface RowPayload {
@@ -89,6 +103,25 @@
 
   function toggle(): void {
     emit("toggle");
+  }
+
+  /** the section headers form ONE keyboard group: Enter/Space toggle (native button
+   *  activation), the arrows walk between headers, Home/End take the ends. */
+  function onKeydown(e: KeyboardEvent): void {
+    const nav = e.key;
+    if (nav !== "ArrowDown" && nav !== "ArrowUp" && nav !== "Home" && nav !== "End") return;
+    const stack = (e.currentTarget as HTMLElement).closest(".dock-stack");
+    if (!stack) return;
+    const heads = [...stack.querySelectorAll<HTMLElement>(".dock-section-head")];
+    const at = heads.indexOf(e.currentTarget as HTMLElement);
+    if (at < 0 || heads.length < 2) return;
+    e.preventDefault();
+    const next =
+      nav === "Home" ? 0
+      : nav === "End" ? heads.length - 1
+      : nav === "ArrowDown" ? (at + 1) % heads.length
+      : (at - 1 + heads.length) % heads.length;
+    heads[next]?.focus();
   }
 
   function onDragStart(e: DragEvent): void {

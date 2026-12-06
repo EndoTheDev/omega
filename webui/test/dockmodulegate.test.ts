@@ -22,6 +22,7 @@ import {
   DOCK_LAYOUT_KEY,
   MODULE_STASH_KEY,
   createDock,
+  deserializeLayout,
   findComponentTab,
   findEdgePane,
   findPane,
@@ -29,7 +30,9 @@ import {
   parseParkedTabs,
   parkGatedTabs,
   reseatParkedTabs,
+  sectionKeyOf,
   serialize,
+  setSectionCollapsed,
   type DockComponentName,
   type DockNode,
   type DockPane,
@@ -317,6 +320,32 @@ describe("createDock: the gate is part of the store", () => {
     const dock = createDock(store as unknown as Storage);
     dock.setModuleGate(EMPTY_MODULE_GATE);
     assert.equal(JSON.parse(store.getItem(MODULE_STASH_KEY) ?? "[]").length, 0);
+  });
+
+  it("a collapsed member gated away leaves no stale fold, so later writes still land", async () => {
+    const store = new MemoryStorage();
+    store.setItem(DOCK_LAYOUT_KEY, serialize(shell(), []));
+    const dock = createDock(store as unknown as Storage);
+    const right = findEdgePane(dock.tree.value, "inspector")!;
+    dock.moveViewInto(right.id, 1, right.id, 0); // cron joins files
+    await new Promise((r) => setTimeout(r, 0));
+    const key = sectionKeyOf(findPane(dock.tree.value, right.id)!.tabs[0]!.members![0]!);
+    dock.setSectionCollapsed(right.id, 0, key, true);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.match(store.getItem(DOCK_LAYOUT_KEY) ?? "", /"collapsed"/, "the fold reached the record");
+
+    dock.setModuleGate(gateOf(["cron"], ["cron"]));
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(
+      (store.getItem(DOCK_LAYOUT_KEY) ?? "").includes("collapsed"),
+      false,
+      "the parked member's key went with it, so the loader's prune cannot mismatch the live tree",
+    );
+
+    dock.focus(right.id, 1);
+    await new Promise((r) => setTimeout(r, 0));
+    const back = deserializeLayout(store.getItem(DOCK_LAYOUT_KEY) ?? "")!;
+    assert.equal(findPane(back.tree, right.id)!.active, 1, "a later layout write is still persisted");
   });
 });
 

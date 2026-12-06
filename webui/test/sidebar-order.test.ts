@@ -23,6 +23,8 @@ const src = (p: string): string => readFileSync(`${root}${p}`, "utf8");
 const sidebar = src("../harness/store/ui/AppSidebar.vue");
 const mainCss = src("app/assets/css/main.css");
 const tabband = src("app/components/ui/TabBand.vue");
+const dockSection = src("app/components/DockSection.vue");
+const dockPane = src("app/components/DockPane.vue");
 
 // template landmarks, in SOURCE order (the file renders top-to-bottom)
 const indexOf = (re: RegExp): number => sidebar.search(re);
@@ -114,5 +116,37 @@ describe("AppSidebar: the ruled panel order (card t_7ee0a673)", () => {
     const listAt = sidebar.indexOf('<ul class="session-list">');
     assert.ok(bandAt < listAt, "the band renders BEFORE the scrollport (tabband.test.ts law)");
     assert.doesNotMatch(sidebar, /class="sessions-head"/, "no old floating head row returns");
+  });
+});
+
+describe("the stacked sidebar's section order and header contract", () => {
+  it("renders the host's section first, members after, in the container's own order", () => {
+    assert.match(dockPane, /containerViews\(activeTab\.value\)/, "the section list is the container's views, host first");
+    assert.match(dockPane, /v-for="\(view, i\) in stackViews"/, "one section per view, in that order");
+    assert.match(dockPane, /:title="tabTitle\(view\)"/, "each header is named by its view's title");
+  });
+
+  it("each header is a real button: titled, aria-expanded, Enter/Space toggles", () => {
+    const head = dockSection.match(/<button[\s\S]*?class="dock-section-head"[\s\S]*?>/)?.[0] ?? "";
+    assert.ok(head.length > 0, "the header renders");
+    assert.match(head, /type="button"/, "a real button: Enter and Space fire its click natively");
+    assert.match(head, /:aria-label="title"/, "the view's title is the accessible name");
+    assert.match(head, /:aria-expanded="expanded"/, "the header reports its state");
+    assert.match(head, /:aria-controls="expanded \? bodyId : undefined"/, "the header names the body it controls, only while that body exists");
+    assert.match(dockSection, /role="region"/, "the body is a named region");
+    assert.match(dockSection, /:aria-labelledby="headId"/, "the body is named by its header");
+    assert.match(head, /@click="toggle"/, "click toggles");
+  });
+
+  it("the arrows walk the headers, and a collapsed body leaves the tab order", () => {
+    assert.match(dockSection, /@keydown="onKeydown"/);
+    assert.match(dockSection, /closest\("\.dock-stack"\)/, "the header group is the stack");
+    assert.match(dockSection, /heads\[next\]\?\.focus\(\)/, "focus moves between headers");
+    assert.match(
+      dockSection,
+      /v-if="expanded"[\s\S]{0,120}?class="dock-section-body"/,
+      "collapsed: header only (the body unmounts, so it leaves the tab order)",
+    );
+    assert.doesNotMatch(dockSection, /v-show="expanded"/, "no hidden-but-focusable body");
   });
 });
