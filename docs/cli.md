@@ -82,8 +82,9 @@ The HTTP channel serves the embedded webui at `/` plus the JSON/SSE API
 
 A Wails v3 window over the home's agent. The desktop is a CLIENT: it guarantees one
 instance exists and connects to it - it never runs a second core on the home. The
-desktop asset ships for Windows, macOS (arm64 and amd64) and linux (arm64 and amd64); a
-plain linux build carries no window.
+desktop app ships for Windows and macOS (arm64 and amd64). Linux releases carry one
+cgo-free binary: it serves the webui, and the linux window is a from-source build
+(`go build -tags "desktop,gtk3"`).
 
 ```bash
 omega desktop                     # connect, starting the agent when none answers
@@ -125,25 +126,13 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
   AppKit's title bar - the SPA sets no Wails drag marker, so a frameless mac window could
   not be moved - and the caption cells in the header name their actions to the shell as
   they do on Windows. Both windows floor at 340x480.
-- Release asset: `omega-vX.Y.Z-windows-desktop.zip` carries the portable tree plus
-  `install.ps1` (copies to `%LOCALAPPDATA%\Programs\omega`, adds a Start Menu
-  shortcut that runs `omega desktop`, and writes the HKCU uninstall entry) and
-  `uninstall.ps1`, which removes all three. Every tag is copy-booted before
-  publish: the installed exe serves a copy of a seeded home through
-  `--headless-health` or the release is not shipped ([pipeline.md](pipeline.md)).
-- Linux asset: `omega-vX.Y.Z-desktop-linux-<arch>.tar.gz` (arm64 first, then amd64)
-  carries `omega` plus `install.sh` / `uninstall.sh`, the `.desktop` entry, the mark and
-  the example configs. `install.sh` copies the tree into
-  `${XDG_DATA_HOME:-~/.local/share}/omega`, links `~/.local/bin/omega` and installs the
-  app-menu entry; extract-and-run is the whole install. The window is the Wails GTK3
-  backend (`-tags "desktop,gtk3"`), so it needs a graphical session and the distro's
-  `libgtk-3` + `libwebkit2gtk-4.1`; no display is refused by name before an agent is
-  spawned. The tray is a StatusNotifierItem on the session bus: on a desktop that hosts
-  one it behaves like the Windows tray, and a session with no host still opens the
-  window - a tray that cannot register is a log line, never the boot-failure dialog, and
-  with no tray the close and minimize presses go to the OS instead of hiding a window
-  behind an icon nobody drew. The same copy-boot gate runs on each arch's native runner
-  before publish.
+- Release asset: `omega-vX.Y.Z-windows_amd64.zip`. Every tag ships that one Windows
+  archive: the GUI-subsystem `omega.exe` (the app on a double-click, the CLI in a
+  terminal) plus `install.ps1`, which copies to `%LOCALAPPDATA%\Programs\omega`, adds a
+  Start Menu shortcut that runs `omega desktop`, and writes the HKCU uninstall entry;
+  `uninstall.ps1` removes all three. The archive is copy-booted before publish: the
+  installed exe answers `--version` and serves a copy of a seeded home through
+  `--headless-health`, or the release is not shipped ([pipeline.md](pipeline.md)).
 - macOS asset: `omega-vX.Y.Z-desktop-darwin-<arm64|amd64>.zip` carries a real `omega.app`
   (`Contents/MacOS/omega`, `Info.plist` with `dev.omega.desktop` as the bundle id,
   `Resources/icon.icns`), plus `install.txt`, `uninstall.sh` and the example configs.
@@ -164,12 +153,13 @@ omega desktop --headless-health   # boot, print /health, shut down, exit 0/1
   argument launch is untouched - no script or service can land in a GUI. A scheduled
   task or service that runs bare `omega` with no parent console also fails the attach
   and opens the window; give automation an argument (`omega serve`, `omega run`) to
-  keep it on the CLI. cmd.exe and PowerShell do not wait for a GUI-subsystem child, so
-  the release ships `omega.com` beside the exe - the same binary built console
-  subsystem. PATHEXT resolves `.COM` before `.EXE`, so the typed word `omega` runs it
-  and both shells wait for the loop (history and the prompt stay ordered); a
-  double-click still lands on `omega.exe` and the window. git-bash runs either image
-  directly.
+  keep it on the CLI. One image serves both faces since 0.19.6: the console twin the
+  release used to ship (`omega.com`, what PATHEXT resolved the typed word to) is
+  retired, and an install that still carries one loses it on the next `omega update` or
+  `install.ps1`. cmd.exe and PowerShell do not wait for a GUI-subsystem child, so a
+  typed `omega` prints in place but the prompt returns before the loop exits - a script
+  that needs the exit code runs `start /wait omega ...` from cmd.exe or
+  `Start-Process -Wait` from PowerShell, and bash/git-bash wait as usual.
 - On linux and macOS the discriminator is stdin: a terminal launch has a character device
   behind it and keeps the CLI loop; a launcher start (the app menu, `omega.desktop`, a
   Finder or Dock launch) has none and a bare `omega` opens the window. A service or cron
@@ -436,6 +426,12 @@ refuses to write one. The update path matches an entry by the asset
 filename; an install older than v0.7.0 looks a bare tag up by suffix, finds
 no entry, and is replaced by hand. The shape is pinned by
 `scripts/release-checksums_test.sh` and `cmd/omega/checksum_test.go`.
+
+Every published archive is one pre-built binary per OS: `omega-V-windows_amd64.zip`,
+the per-arch linux and darwin tarballs, and the macOS desktop zips. The
+`-windows-desktop` and `-desktop-linux` archives retired at 0.19.6 - a binary older than
+that asks for a name the release no longer serves, and the miss names the collapse and
+points at the releases page instead of retrying the dead name.
 
 ```bash
 omega update                      # report N versions behind, then prompt y/N

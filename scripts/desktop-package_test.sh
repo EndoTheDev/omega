@@ -4,22 +4,25 @@ set -uo pipefail
 # desktop-package_test.sh - the release packagers' contract.
 # Run: bash scripts/desktop-package_test.sh   (needs go: the darwin name is its own)
 #
-# P1-P4 pin ONE spelling of each desktop asset name: the packer prints the path it
-# wrote, and release.yml consumes that line for copy-boot and upload. P5 holds the
-# workflow's remaining prose and publish list to the same spelling, so a rename cannot
-# leave a consumer behind. P6 bans the pre-0.19.2 linux shape: `linux_<arch>-desktop`
-# sorts ahead of the server archive under a bare-substring match, so an old updater
-# installed the window binary on a headless host.
-#
-# S1-S3 pin the darwin signature gate. The ruling is unsigned DISTRIBUTION, not unsigned
+# W1-W4 pin ONE pre-built binary per OS on windows: the packer names
+# omega-<ver>-windows_amd64.zip, stages the installer scripts with the GUI image and no
+# console twin, and the workflow installs the archive for real before publishing it.
+# L1-L2 pin the linux collapse: one tarball per arch, the desktop-linux lane gone.
+# D1 holds the docs to the same shape, so a rename cannot leave a reader behind.
+# P1-P3 pin the darwin names (unchanged: darwin already ships one host).
+# S1-S4 pin the darwin signature gate. The ruling is unsigned DISTRIBUTION, not unsigned
 # bytes: the Go linker writes an ad-hoc signature into every darwin/arm64 slice and arm64
 # macOS refuses to execute unsigned code, so an ad-hoc signature must pass. A signing
 # identity (Authority/TeamIdentifier) is the regression the gate exists to catch.
 # S4 runs the packer itself over both fixtures, with `go` stubbed.
+#
+# A finding here is a release-shape regression, not a style nit: every pin names a file a
+# user downloads or a step that boots one.
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root" || exit 2
 workflow=".github/workflows/release.yml"
+packer="scripts/desktop-package.ps1"
 version=v0.19.3
 
 pass=0
@@ -39,62 +42,74 @@ chk() {
 emit() {
 	"$@" 2>/dev/null | sed -n 's/^packaged //p' | tail -1 | tr '\\' '/'
 }
-linux_name() { emit bash scripts/desktop-package-linux.sh --print-name "$version" "$1"; }
 darwin_name() { emit bash scripts/desktop-package-darwin.sh --print-name -v "$version" -a "$1"; }
-
-# --- P1-P4: the packers print the names the release publishes -----------------
 same() { [ "$1" = "$2" ] || { echo "  got  $1" >&2; echo "  want $2" >&2; return 1; }; }
-chk "P1: linux amd64 name" same "$(linux_name amd64)" "dist/omega-$version-desktop-linux-amd64.tar.gz"
-chk "P2: linux arm64 name" same "$(linux_name arm64)" "dist/omega-$version-desktop-linux-arm64.tar.gz"
-chk "P3: darwin arm64 name" same "$(darwin_name arm64)" "dist/omega-$version-desktop-darwin-arm64.zip"
-chk "P4: darwin amd64 name" same "$(darwin_name amd64)" "dist/omega-$version-desktop-darwin-amd64.zip"
+has() { grep -qF -- "$2" "$1"; }
 
-packer_names="$({
-	linux_name amd64
-	linux_name arm64
-	darwin_name arm64
-	darwin_name amd64
-} | sed 's|^dist/||' | sort -u)"
+# --- W1: the windows packer ships one image and the installer -----------------
+chk "W1: the windows packer names omega-<ver>-windows_amd64" has "$packer" 'omega-$Version-windows_amd64'
+chk "W1: the windows packer stages install.ps1" has "$packer" 'install.ps1'
+chk "W1: the windows packer stages uninstall.ps1" has "$packer" 'uninstall.ps1'
+chk "W1: the windows packer carries both example configs" bash -c \
+	'grep -qF "config.yaml.example" "$1" && grep -qF "mcp.yaml.example" "$1"' _ "$packer"
+chk "W1: no console twin is staged in the windows packer" bash -c \
+	'! grep -qE "Copy-Item.*omega\\.com|-Destination \\(Join-Path \\$stage .omega\\.com" "$1"' _ "$packer"
+chk "W1: the installer removes a twin an older release left" has "$packer" 'omega.com'
+chk "W1: no console-subsystem parameter in the windows packer" bash -c '! grep -qF "ConsoleExe" "$1"' _ "$packer"
 
-# --- P5: release.yml restates no name the packers do not print ----------------
-# the workflow's version expression is @V@ after normalisation, so prose and the publish
-# list compare against the packers at one known version.
-restated_names() {
-	sed -E 's/\$\{\{[^}]*\}\}/@V@/g' "$workflow" |
-		grep -oE 'omega-@V@-desktop-(linux|darwin)-[a-z0-9]+\.(tar\.gz|zip)' |
-		sed "s/@V@/$version/" | sed 's|.*/||' | sort -u
+# --- W2: release.yml builds that one image and nothing else -------------------
+chk "W2: the windows build takes the GUI subsystem" has "$workflow" '-H=windowsgui'
+chk "W2: no console-subsystem build in the workflow" bash -c \
+	'! grep -qF -- "-o dist/omega.com" "$1" && ! grep -qF "desktopicon -console" "$1"' _ "$workflow"
+chk "W2: the workflow refuses a non-GUI windows image" has "$workflow" 'desktopicon -subsystem'
+chk "W2: the packaged zip is the one the packer names" bash -c \
+	'grep -qE "windows_amd64\.zip" "$1"' _ "$workflow"
+
+# --- W3: the publish list is one asset per OS+arch ----------------------------
+publish_list() {
+	awk '/files: \|/{on=1; next} on && /dist\//{print; next} on{exit}' "$workflow"
 }
-globbed_families() {
-	sed -E 's/\$\{\{[^}]*\}\}/@V@/g' "$workflow" |
-		grep -oE 'omega-@V@-desktop-(linux|darwin)-\*\.(tar\.gz|zip)' |
-		sed -E 's/^omega-@V@-(desktop-(linux|darwin))-\*.*$/\1/' | sort -u
+publish_names() { sed -E 's/\$\{\{[^}]*\}\}/@V@/g' <<<"$(publish_list)" | sed 's|^ *||' | sort -u; }
+chk "W3: exactly one windows asset" test "$(publish_names | grep -c 'windows_amd64\.zip')" -eq 1
+chk "W3: one linux tarball per arch" test "$(publish_names | grep -cE 'linux_(amd64|arm64)\.tar\.gz')" -eq 2
+chk "W3: the publish list carries no retired desktop asset" test -z "$(publish_names | grep -E 'windows-desktop|desktop-linux')"
+download_lines() {
+	awk '/### Downloads/{on=1; next} on && /^          - /{print; next} on && /### Install/{exit}' "$workflow"
 }
-chk "P5: release.yml still names at least the four desktop assets" test "$(restated_names | wc -l | tr -d ' ')" -ge 4
+chk "W3: the Downloads block carries no retired desktop line" bash -c \
+	'! grep -qiE "windows desktop|linux desktop" <<<"$1"' _ "$(download_lines)"
+
+# --- W4: the workflow installs the packaged archive for real ------------------
+chk "W4: the windows gate installs the archive with install.ps1" bash -c \
+	'grep -qF "install.ps1" "$1" && grep -qF "Expand-Archive" "$1"' _ "$workflow"
+chk "W4: the windows gate runs the installed GUI exe as a CLI" bash -c \
+	'grep -qF "Start-Process" "$1" && grep -qF -- "--version" "$1"' _ "$workflow"
+chk "W4: the windows gate boots the installed exe headless" has "$workflow" 'headless-health'
+
+# --- L1-L2: the linux desktop lane stays retired ------------------------------
+chk "L1: no linux/windows desktop job in the workflow" bash -c '! grep -qE "^  desktop-(linux|windows):" "$1"' _ "$workflow"
+chk "L2: the desktop-linux packer is gone" test ! -e scripts/desktop-package-linux.sh
+
+# --- D1: the docs name the shipped shape --------------------------------------
+doc_files=(README.md docs/cli.md docs/pipeline.md docs/bench.md)
+chk "D1: no retired desktop asset name in the docs" bash -c \
+	'! grep -qE "(desktop-linux[-<a-z0-9]*\\.(zip|tar\\.gz)|windows-desktop\\.zip)" "$@"' _ "${doc_files[@]}"
+chk "D1: the docs name the single windows asset" bash -c 'grep -qF "windows_amd64.zip" "$@"' _ "${doc_files[@]}"
+chk "D1: the docs name the single linux tarball" bash -c 'grep -qF "linux_amd64.tar.gz" "$@"' _ "${doc_files[@]}"
+
+# --- P1-P3: the darwin packers print the names the release publishes ----------
+chk "P1: darwin arm64 name" same "$(darwin_name arm64)" "dist/omega-$version-desktop-darwin-arm64.zip"
+chk "P2: darwin amd64 name" same "$(darwin_name amd64)" "dist/omega-$version-desktop-darwin-amd64.zip"
+chk "P3: the darwin copy-boot opens the packer's path" bash -c 'grep -qE "$2" "$1"' _ "$workflow" 'ZIP="\$\{\{ steps\.package(_arm64|_amd64)?\.outputs\.asset \}\}"'
 while read -r name; do
 	[ -n "$name" ] || continue
-	if printf '%s\n' "$packer_names" | grep -qxF "$name"; then ok; else bad "P5: release.yml names $name, no packer prints it"; fi
-done <<<"$(restated_names)"
-
-chk "P5: the publish list globs each family instead of restating its arch" test "$(globbed_families | wc -l | tr -d ' ')" -ge 2
-while read -r family; do
-	[ -n "$family" ] || continue
-	if printf '%s\n' "$packer_names" | grep -q -- "-$family-"; then ok; else bad "P5: release.yml globs $family, no packer prints that family"; fi
-done <<<"$(globbed_families)"
-
-has() { grep -qF -- "$2" "$1"; }
-chk "P5: the linux copy-boot opens the packer's path" has "$workflow" 'tarball="${{ steps.package.outputs.asset }}"'
-chk "P5: the darwin copy-boot opens the packer's path" bash -c 'grep -qE "$2" "$1"' _ "$workflow" 'ZIP="\$\{\{ steps\.package(_arm64|_amd64)?\.outputs\.asset \}\}"'
-chk "P5: every upload takes the packer's path" test "$(grep -cE 'path: \$\{\{ steps\.package(_arm64|_amd64)?\.outputs\.asset \}\}' "$workflow" | tr -d ' ')" -ge 3
-chk "P5: no copy-boot restates a linux path" bash -c '! grep -qF "tarball=\"dist/omega-" "$1"' _ "$workflow"
-chk "P5: no copy-boot restates a darwin path" bash -c '! grep -qF "ZIP=\"dist/omega-" "$1"' _ "$workflow"
-
-# --- P6: the retired linux shape stays retired ---------------------------------
-legacy_files=(
-	"$workflow" README.md docs/cli.md docs/pipeline.md docs/bench.md
-	scripts/desktop-package-linux.sh scripts/desktop-bench-linux.sh
-)
-chk "P6: no linux_<arch>-desktop shape in the release surface" \
-	bash -c '! grep -qE "linux_[a-z0-9<>]+-desktop" "$@"' _ "${legacy_files[@]}"
+	case "$name" in
+	"omega-$version-desktop-darwin-arm64.zip" | "omega-$version-desktop-darwin-amd64.zip") ok ;;
+	*) bad "P3: release.yml names $name, no packer prints it" ;;
+	esac
+done <<<"$(sed -E 's/\$\{\{[^}]*\}\}/@V@/g' "$workflow" |
+	grep -oE 'omega-@V@-desktop-darwin-[a-z0-9]+\.zip' |
+	sed "s/@V@/$version/" | sed 's|.*/||' | sort -u)"
 
 # --- S1-S4: the darwin signature gate ------------------------------------------
 stub="$(mktemp -d "${TMPDIR:-/tmp}/desktop-pkg.XXXXXX")"
@@ -139,7 +154,7 @@ esac
 STUB
 chmod +x "$stub/tools/go" "$stub/tools/plutil"
 
-gate() {  # gate <codesign fixture dir> <app path>
+gate() { # gate <codesign fixture dir> <app path>
 	PATH="$stub/$1:$stub/tools:$PATH" bash scripts/desktop-signature-gate.sh "$2"
 }
 mkdir -p "$stub/app"
