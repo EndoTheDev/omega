@@ -6,8 +6,8 @@
     <!--
       the UNIVERSAL band (the shared TabBand). The band renders BEFORE the scroll body:
       scrolling the list never moves it. The compact in-band search (TabBand's
-      shared.band-search seat) filters the LOADED registry by name or description,
-      client-side on the grouped rows, inside this tab only.
+      shared.band-search seat) filters the LOADED registry by tool name or description,
+      client-side, inside this tab only.
     -->
     <TabBand title="Tools">
       <div class="band-search">
@@ -27,28 +27,115 @@
       </button>
     </TabBand>
     <div class="tools-body">
-    <p
-      v-if="error"
-      class="panel-status">
-      {{ error }}
-    </p>
-    <p
-      v-else-if="!loaded"
-      class="panel-status">
-      loading
-    </p>
-    <!-- the shared RegistryList (one pattern, three consumers). -->
-    <RegistryList
-      v-else
-      kind="tools"
-      :rows="visibleRows"
-      :busy="busy"
-      :error="toggleError"
-      :loaded="loaded"
-      :toggleable="toggleable"
-      :row-menu="rowMenu"
-      :empty-text="query.trim() ? 'no matching tools' : 'no tools registered'"
-      @toggle="onToggle" />
+      <p
+        v-if="error"
+        class="panel-status">
+        {{ error }}
+      </p>
+      <p
+        v-else-if="!loaded"
+        class="panel-status">
+        loading
+      </p>
+      <template v-else>
+        <p
+          v-if="query.trim()"
+          class="tools-match"
+          aria-live="polite">
+          {{ matches }} matching {{ matches === 1 ? "tool" : "tools" }}
+        </p>
+        <p
+          v-if="!visibleGroups.length"
+          class="panel-status">
+          {{ query.trim() ? "no matching tools" : "no tools registered" }}
+        </p>
+        <ul
+          v-else
+          class="tool-groups">
+          <li
+            v-for="g in visibleGroups"
+            :key="g.name"
+            class="tool-group reg-row registry-row"
+            :class="{ 'registry-off': g.off }"
+            @contextmenu="onGroupMenu($event, g)">
+            <div
+              class="reg-row-head"
+              @click="onHeadClick($event, g.name)">
+              <button
+                class="tool-group-expander reg-row-lead"
+                type="button"
+                :aria-expanded="isOpen(g.name)"
+                :aria-label="isOpen(g.name) ? `collapse ${g.name}` : `expand ${g.name}`"
+                @click.stop="flipGroup(g.name)">
+                <Icon
+                  class="registry-expander-icon"
+                  :class="{ open: isOpen(g.name) }"
+                  name="chevron-right"
+                  :size="12" />
+              </button>
+              <div class="reg-row-main">
+                <div class="reg-row-name-line">
+                  <span class="reg-row-name">{{ g.name }}</span>
+                  <span class="tool-group-count">{{ g.count }}</span>
+                </div>
+                <span class="reg-row-sub">
+                  <span class="reg-row-sub-text">{{ g.description }}</span>
+                </span>
+              </div>
+              <!-- the module toggle: one pill per group, fanning out to every tool it owns -->
+              <TogglePill
+                v-if="toggleable"
+                class="registry-toggle reg-row-ctrl"
+                :state="!g.off"
+                :disabled="busy !== null"
+                :label="`${g.off ? 'enable' : 'disable'} ${g.name}`"
+                @click="onToggle(g)" />
+            </div>
+            <ul
+              v-if="isOpen(g.name)"
+              class="tool-rows">
+              <li
+                v-for="t in g.tools"
+                :key="t.name"
+                class="tool-row"
+                :class="{ 'tool-row-off': !t.offered }">
+                <span class="tool-row-name">{{ t.name }}</span>
+                <span class="tool-row-desc">{{ t.description }}</span>
+                <span
+                  v-if="!t.offered"
+                  class="tool-row-marker">not offered</span>
+              </li>
+            </ul>
+          </li>
+        </ul>
+        <!--
+          the loop's built-ins: always on, no toggle, no module. They ride the same payload
+          so the panel names every tool the model can call.
+        -->
+        <section
+          v-if="builtins.length"
+          class="builtin-group">
+          <header class="builtin-head">
+            <span class="reg-row-name">agent runtime</span>
+            <span class="tool-group-count">{{ builtins.length }}</span>
+          </header>
+          <p class="builtin-note">built into the loop, always on</p>
+          <ul class="tool-rows builtin-rows">
+            <li
+              v-for="b in builtins"
+              :key="b.name"
+              class="tool-row">
+              <span class="tool-row-name">{{ b.name }}</span>
+              <span class="tool-row-desc">{{ b.description }}</span>
+            </li>
+          </ul>
+        </section>
+        <p
+          v-if="toggleError"
+          class="panel-status">
+          {{ toggleError }}
+        </p>
+      </template>
     </div>
   </section>
 </template>
@@ -56,15 +143,25 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
   import { isNarrowWidth } from "./narrow";
-  import { nativeTools, toggleTargets, toolRows, type ToolWire } from "./toolRows";
-  // the band search's filter (name / description on the GROUPED rows), pure.
-  import { filterToolRows } from "./search";
-  import type { ContextMenuEntry } from "~/composables/contextMenu";
+  import {
+    builtinRows,
+    isGroupOpen,
+    moduleToggleTargets,
+    toolGroups,
+    type RegistryWire,
+    type ToolGroup,
+  } from "./toolRows";
+  // the band search's filter (tool name / description across every group), pure.
+  import { filterToolGroups, matchCount } from "./search";
+  import {
+    openContextMenu,
+    type ContextMenuEntry,
+  } from "~/composables/contextMenu";
   import { toolMenuItems } from "./toolMenu";
 
-  interface ToolInfo extends ToolWire {}
-  const tools = ref<ToolInfo[]>([]);
-  const fold = ref<string[]>([]);
+  const payload = ref<RegistryWire>({});
+  // the collapse state: a group is shut until clicked (the tool-first default).
+  const open = ref<string[]>([]);
   const loaded = ref(false);
   const error = ref("");
   const busy = ref<string | null>(null);
@@ -73,47 +170,55 @@
   const toggleError = ref<string | null>(null);
   const toggleable = ref(false);
 
-  // the row model lives in./toolRows - the pure grouping the node suite pins. rows are
-  // a computed (the AgentsPanel shape): RegistryList binds `rows` straight into the
-  // template, where an unwrap gives the array - a plain function would make the
-  // `v-if="rows.length"` gate read the ARITY (0), and the list would never render.
-  const rows = computed(() => toolRows(tools.value, fold.value));
+  const groups = computed(() => toolGroups(payload.value));
+  const builtins = computed(() => builtinRows(payload.value));
 
-  // the in-band search - CLIENT-SIDE on the grouped rows (no new backend route).
+  // the in-band search - CLIENT-SIDE on the loaded registry (no new backend route).
   const query = ref("");
-  const visibleRows = computed(() => filterToolRows(rows.value, query.value));
+  const visibleGroups = computed(() => filterToolGroups(groups.value, query.value));
+  const matches = computed(() => matchCount(visibleGroups.value));
 
-  // THE ROW MENU: the tab's only verb is the pill's write, so an untoggleable registry
-  // registers nothing and the browser's own menu stays. The row face is local: module UI
+  const isOpen = (name: string) => isGroupOpen(name, open.value, query.value);
+  function flipGroup(name: string) {
+    open.value = open.value.includes(name)
+      ? open.value.filter((n) => n !== name)
+      : [...open.value, name];
+  }
+  // the whole header is the expand surface, except the controls living in it: a toggle
+  // click must never collapse the rows it just marked not offered.
+  function onHeadClick(e: MouseEvent, name: string) {
+    const target = e.target as Element | null;
+    if (target && target.closest("button, a, input, select, textarea, label")) return;
+    flipGroup(name);
+  }
+
+  // THE GROUP MENU: the tab's only verb is the module toggle, so an untoggleable registry
+  // registers nothing and the browser's own menu stays. The menu face is local: module UI
   // imports no shell client.
-  function rowMenu(row: { name: string; disabled: boolean; noToggle?: boolean }): ContextMenuEntry[] {
+  function onGroupMenu(e: MouseEvent, group: ToolGroup) {
+    const items = groupMenu(group);
+    if (items.length === 0) return;
+    e.preventDefault();
+    void openContextMenu(e.clientX, e.clientY, items);
+  }
+  function groupMenu(group: ToolGroup): ContextMenuEntry[] {
     return toolMenuItems(
-      {
-        disabled: !!row.disabled,
-        toggleable: toggleable.value && !row.noToggle,
-      },
-      // the target direction IS the row's disabled flag (RegistryList's own emit)
-      { toggle: () => void onToggle(row.name, !!row.disabled) },
+      { disabled: group.off, toggleable: toggleable.value },
+      { toggle: () => void onToggle(group) },
     );
   }
 
   async function load(): Promise<void> {
-    // the fold-aware management read. The bare GET /tools stays the executable registry
-    // the chat loop consumes; this tab is the management surface and must show what is
-    // off, or a disable becomes a one-way door ("i disabled web, and now its so gone").
-    const res = await fetch("/tools?disabled=1");
-    if (!res.ok) throw new Error(`GET /tools: ${res.status}`);
-    // MCP-origin tools never reach this tab.
-    tools.value = nativeTools(await res.json());
+    // the ONE tool surface: GET /tool-registry names every module with the tools it
+    // registers, each tool's live description and whether the config offers it.
+    const res = await fetch("/tool-registry");
+    if (!res.ok) throw new Error(`GET /tool-registry: ${res.status}`);
+    payload.value = (await res.json()) as RegistryWire;
     try {
       const dRes = await fetch("/disabled");
       if (dRes.status === 501) {
         toggleable.value = false; // no seam: read-only
       } else if (dRes.ok) {
-        const foldBody = (await dRes.json())?.tools;
-        fold.value = Array.isArray(foldBody)
-          ? foldBody.filter((n): n is string => typeof n === "string")
-          : [];
         toggleable.value = true;
       }
     } catch {
@@ -175,13 +280,15 @@
     loaded.value = true;
   });
 
-  // the toggle: the fold stores EXACT tool names, so a group parent's toggle fans out.
-  async function onToggle(name: string, enabled: boolean): Promise<void> {
-    if (busy.value !== null) return;
-    busy.value = name;
+  // the module toggle: the fold stores EXACT tool names, so one click writes every name
+  // the group owns (the prompt's offered rule reads the same fold back).
+  async function onToggle(group: ToolGroup): Promise<void> {
+    if (busy.value !== null || !toggleable.value) return;
+    busy.value = group.name;
     toggleError.value = null;
+    const enabled = group.off;
     try {
-      for (const target of toggleTargets(name, tools.value)) {
+      for (const target of moduleToggleTargets(group)) {
         const res = await fetch("/disabled/tools", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
@@ -224,6 +331,104 @@
   /* narrow: the ROOT stays padding-free. */
   .tools-list.narrow .tools-body {
     padding: 4px 8px 10px;
+  }
+  .tool-groups {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .tool-group-expander {
+    border: none;
+    background: none;
+    color: inherit;
+    opacity: 0.55;
+    cursor: pointer;
+    padding: 0 2px;
+  }
+  .tool-group-expander:hover {
+    opacity: 0.9;
+  }
+  .registry-expander-icon {
+    display: block;
+    transition: transform 0.12s ease;
+  }
+  .registry-expander-icon.open {
+    transform: rotate(90deg);
+  }
+  .tool-groups .reg-row-head {
+    cursor: pointer;
+  }
+  /* the count is the header's live fact: tabular digits, never a chip */
+  .tool-group-count {
+    flex: none;
+    font-size: var(--row-meta);
+    opacity: 0.5;
+    font-variant-numeric: tabular-nums;
+  }
+  /* the tool rows indent past the expander glyph, one hairline spine */
+  .tool-rows {
+    list-style: none;
+    margin: 2px 0 4px 20px;
+    padding: 0 0 0 8px;
+    border-left: 1px solid color-mix(in srgb, currentcolor 12%, transparent);
+  }
+  .tool-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    padding: 2px 0;
+    font-size: var(--row-desc);
+  }
+  .tool-row-name {
+    flex: none;
+    font-family: var(--mono);
+    opacity: 0.85;
+  }
+  .tool-row-desc {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.55;
+  }
+  .tool-row-off .tool-row-name,
+  .tool-row-off .tool-row-desc {
+    opacity: 0.4;
+  }
+  .tool-row-marker {
+    flex: none;
+    font-size: var(--row-meta);
+    opacity: 0.6;
+    font-style: italic;
+  }
+  .tools-match {
+    margin: 0 0 4px;
+    font-size: var(--row-meta);
+    opacity: 0.6;
+  }
+  /* the built-ins: a read-only tail group, no pill, no expander */
+  .builtin-group {
+    margin-top: 10px;
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, currentcolor 12%, transparent);
+  }
+  .builtin-head {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+  }
+  .builtin-note {
+    margin: 0;
+    font-size: var(--row-desc);
+    opacity: 0.5;
+  }
+  .builtin-rows {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: none;
   }
   .panel-status {
     margin: 0;

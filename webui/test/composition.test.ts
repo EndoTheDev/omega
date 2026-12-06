@@ -139,13 +139,11 @@ test("scanModuleUIs yields null dockable for absent, malformed or wrong-shaped d
 
 test("the canary component lives in the tools module, not the shell", () => {
   const src = readFileSync(`${root}/../harness/tools/ui/ToolsList.vue`, "utf8");
-  // the fetch is self-contained AND fold-aware.
-  assert.ok(src.includes('fetch("/tools?disabled=1")'), "self-contained fold-aware GET /tools fetch");
-  // >: a domain tool's actions[] renders as the row's EXPANDABLE detail lines
-  // (memory.add - description), the RegistryList contract; the list itself is the
-  // shared component
-  assert.ok(src.includes("<RegistryList"), "the shared component, not a bespoke list");
-  assert.ok(src.includes('from "./toolRows"'), "the dotted action detail naming lives in the pure row model (t_e06b38bc grouping)");
+  // the fetch is self-contained and reads the ONE registry payload: modules as group
+  // headers, every tool with its live description, the built-ins on the same wire.
+  assert.ok(src.includes('fetch("/tool-registry")'), "self-contained registry-payload fetch");
+  assert.ok(src.includes("tool-group"), "modules render as group headers");
+  assert.ok(src.includes('from "./toolRows"'), "the group model lives in the pure helper");
   assert.ok(
     !src.includes("composables/omega"),
     "no shell client dependency - module UI carries its own wiring",

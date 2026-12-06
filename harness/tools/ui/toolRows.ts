@@ -1,114 +1,122 @@
-// omega webui: pure row model for the TOOLS tab's one-domain grouping.
+// omega webui: pure row model for the TOOLS tab - the tool-first shape.
+//
+// Modules are GROUP HEADERS (one-liner, live tool count, one module-level toggle); every
+// tool the model can be offered lists under the module that registered it, as a
+// `module.tool` row carrying the LIVE registry description. The payload is the truth:
+// GET /tool-registry (api/server_toolregistry.go) renders the same inventory the agent
+// loop is offered, so the panel never keeps its own copy of a tool description.
 
-export interface ToolActionWire {
-  name: string;
-  description: string;
-}
-
+/** One tool on the wire: the payload's name, live description and offered verdict. */
 export interface ToolWire {
   name: string;
   description: string;
-  actions?: ToolActionWire[];
-  origin?: string;
-  // the fold's verdict on this tool. Documentation on the wire - the row model reads
-  // the fold LIST (/disabled) as the single source for row.disabled, never this stamp.
-  disabled?: boolean;
+  offered?: boolean;
 }
 
+/** One module on the wire: the group header's identity plus the tools it registers. */
+export interface ModuleWire {
+  name: string;
+  description?: string;
+  enabled?: boolean;
+  toggleable?: boolean;
+  tools?: ToolWire[];
+}
+
+/** One loop built-in: always offered, so the payload carries no offered key. */
+export interface BuiltinWire {
+  name: string;
+  description: string;
+}
+
+/** The GET /tool-registry body. */
+export interface RegistryWire {
+  modules?: ModuleWire[];
+  builtins?: BuiltinWire[];
+}
+
+/** A tool row as the panel renders it. */
 export interface ToolRow {
   name: string;
   description: string;
-  detail: string[];
-  disabled: boolean;
+  offered: boolean;
 }
 
-// nativeTools drops MCP-origin entries from the wire inventory. The filter reads the
-// origin FIELD the server stamps (core.Tool.Origin), never the name shape.
-export function nativeTools(tools: readonly ToolWire[]): ToolWire[] {
-  return tools.filter((t) => t.origin !== "mcp");
+/** A module header with its tool rows. */
+export interface ToolGroup {
+  name: string;
+  description: string;
+  tools: ToolRow[];
+  /** the live tool count the header shows */
+  count: number;
+  /** true when the config offers none of the group's tools (the header toggle is off) */
+  off: boolean;
 }
 
-export function domainOf(name: string): string {
-  const dot = name.indexOf(".");
-  return dot < 0 ? "" : name.slice(0, dot);
-}
+// The module one-liners, authored once. The payload's module description is a
+// registry-facing sentence; the panel wants a short, tool-oriented line under the name.
+// A module this map does not name falls back to the payload's own description.
+export const MODULE_ONE_LINERS: Record<string, string> = {
+  delegate: "spawn subagents to work a subtask in the background",
+  files: "read, search and edit files in the workspace",
+  http_channel: "fetch and search the web",
+  kanban: "the durable task board: list, create, update and comment on cards",
+  mcp: "tools exposed by the configured MCP servers",
+  memory: "facts saved and recalled across sessions",
+  skills: "reusable procedure files the agent can read, write and curate",
+  store: "search past sessions and tidy the session store",
+  terminal: "run and manage shell commands",
+  tools: "search files by pattern, inspect the prompt, describe a tool",
+  verdict: "ask the user to choose before the turn continues",
+};
 
-// toolRows builds the grouped row model. The detail lines are the dotted identities
-// (domain.action for actions, full tool name for merged sibling tools), each with its
-// own one-liner - the same contract the prompt renderer ships. disabled = the fold
-// names the row's own tool (parent rows that ARE tools) or every merged member (group
-// parents). A dotless domain tool that shares its name with a dotted prefix ABSORBS the
-// dotted siblings - detail gains their full identities, they never group on their own,
-// and disabled goes group-style (every member off) because the toggle fans out to all of
-// them. The caller feeds the FOLD-AWARE inventory (the union before the disabled fold
-// filters it) - a fold-disabled tool stays in `tools` and lands in its row like any other
-// member, never a row of its own.
-export function toolRows(
-  tools: readonly ToolWire[],
-  fold: readonly string[],
-): ToolRow[] {
-  const members = new Map<string, string[]>();
-  // dotless tool names: a domain that names ITSELF absorbs its dotted siblings.
-  const domains = new Set<string>();
-  for (const t of tools) {
-    const d = domainOf(t.name);
-    if (!d) {
-      domains.add(t.name);
-      continue;
-    }
-    const list = members.get(d) ?? [];
-    list.push(t.name);
-    members.set(d, list);
-  }
+const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-  const off = new Set(fold);
-  const consumed = new Set<string>();
-  const rows: ToolRow[] = [];
-  for (const t of tools) {
-    if (consumed.has(t.name)) continue;
-    const d = domainOf(t.name);
-    if (d && domains.has(d)) continue;
-    const group = d && (members.get(d)?.length ?? 0) >= 2;
-    if (group) {
-      const siblings = tools.filter((s) => domainOf(s.name) === d);
-      for (const s of siblings) consumed.add(s.name);
-      rows.push({
-        name: d,
-        description: t.description,
-        detail: siblings.map((s) => `${s.name} - ${s.description}`),
-        disabled: siblings.every((s) => off.has(s.name)),
-      });
-      continue;
-    }
-    const merged = tools.filter((s) => domainOf(s.name) === t.name);
-    for (const s of merged) consumed.add(s.name);
-    rows.push({
-      name: t.name,
-      description: t.description,
-      detail: [
-        ...(t.actions ?? []).map(
-          (a) => `${t.name}.${a.name} - ${a.description}`,
-        ),
-        ...merged.map((s) => `${s.name} - ${s.description}`),
-      ],
-      disabled:
-        merged.length > 0
-          ? off.has(t.name) && merged.every((s) => off.has(s.name))
-          : off.has(t.name),
+/**
+ * toolGroups builds the panel's groups. A module with no tools renders no header: this is
+ * the tool surface, not the module catalog. Tools sort by name (the prompt's order) and
+ * keep the payload's offered verdict.
+ */
+export function toolGroups(payload: RegistryWire): ToolGroup[] {
+  const modules = [...(payload.modules ?? [])].sort((a, b) => byName(a.name, b.name));
+  const groups: ToolGroup[] = [];
+  for (const module of modules) {
+    const tools = (module.tools ?? [])
+      .filter((t) => !!t.name)
+      .map<ToolRow>((t) => ({
+        name: t.name,
+        description: t.description ?? "",
+        offered: t.offered !== false,
+      }))
+      .sort((a, b) => byName(a.name, b.name));
+    if (tools.length === 0) continue;
+    groups.push({
+      name: module.name,
+      description: MODULE_ONE_LINERS[module.name] || module.description || "",
+      tools,
+      count: tools.length,
+      off: tools.every((t) => !t.offered),
     });
   }
-  return rows;
+  return groups;
 }
 
-// toggleTargets fans the parent row's toggle out to the actual tool names the fold stores.
-export function toggleTargets(rowName: string, tools: readonly ToolWire[]): string[] {
-  if (tools.some((t) => t.name === rowName)) {
-    return [
-      rowName,
-      ...tools
-        .filter((t) => t.name !== rowName && domainOf(t.name) === rowName)
-        .map((t) => t.name),
-    ];
-  }
-  return tools.filter((t) => domainOf(t.name) === rowName).map((t) => t.name);
+/** builtinRows renders the loop's built-ins, name-sorted, with nothing to toggle. */
+export function builtinRows(payload: RegistryWire): BuiltinWire[] {
+  return [...(payload.builtins ?? [])]
+    .filter((b) => !!b.name)
+    .sort((a, b) => byName(a.name, b.name));
+}
+
+/**
+ * isGroupOpen answers the collapsed default: a group is shut until clicked, except while
+ * a search runs - there the matches must be visible, so every surviving group opens.
+ */
+export function isGroupOpen(name: string, open: readonly string[], query: string): boolean {
+  if (query.trim()) return true;
+  return open.includes(name);
+}
+
+/** moduleToggleTargets is the exact tool names a module toggle writes to the fold. */
+export function moduleToggleTargets(group: ToolGroup): string[] {
+  return group.tools.map((t) => t.name);
 }

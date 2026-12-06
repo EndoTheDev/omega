@@ -238,9 +238,9 @@ describe("the registration: each capsule hands its builder to the shell", () => 
     assert.match(skills, /startEdit\(row\.name, true\)/);
   });
 
-  it("the tools list passes its builder as RegistryList's row-menu", () => {
+  it("the tools list hands its builder to the group menu", () => {
     const tools = read("harness", "tools", "ui", "ToolsList.vue");
-    assert.match(tools, /:row-menu="rowMenu"/);
+    assert.match(tools, /@contextmenu="onGroupMenu\(\$event, g\)"/, "the group header right-clicks");
     assert.match(tools, /toolMenuItems\(/);
   });
 

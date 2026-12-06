@@ -123,7 +123,7 @@ describe("settings: the filter left the band roster (card t_6bebff18) and the pa
 
 import { filterCronJobs } from "../../harness/cron/ui/search.ts";
 import { filterSearchableRows } from "../../harness/skills/ui/search.ts";
-import { filterToolRows } from "../../harness/tools/ui/search.ts";
+import { filterToolGroups, matchCount } from "../../harness/tools/ui/search.ts";
 import { filterMcpServers } from "../../harness/mcp/ui/search.ts";
 
 describe("cron: the band search filters by name / schedule", () => {
@@ -175,22 +175,37 @@ describe("skills: the band search filters by name / description", () => {
   });
 });
 
-describe("tools: the band search filters name / description on the GROUPED rows", () => {
-  const rows = [
-    { name: "files", description: "the files domain", detail: ["files.read - read a file"], disabled: false },
-    { name: "shell", description: "run a shell command", detail: ["shell.run - run the command"], disabled: false },
+describe("tools: the band search matches tool name / description across the module groups", () => {
+  const groups = [
+    {
+      name: "files",
+      description: "read, search and edit files in the workspace",
+      count: 1,
+      off: false,
+      tools: [{ name: "files.read", description: "read a file", offered: true }],
+    },
+    {
+      name: "terminal",
+      description: "run and manage shell commands",
+      count: 1,
+      off: false,
+      tools: [{ name: "shell.run", description: "run the command", offered: true }],
+    },
   ];
 
   it("an empty query returns the full list; name / description match", () => {
-    assert.equal(filterToolRows(rows, "").length, 2);
-    assert.deepEqual(filterToolRows(rows, "SHELL").map((r) => r.name), ["shell"]);
-    assert.deepEqual(filterToolRows(rows, "RUN A").map((r) => r.name), ["shell"]);
-    assert.deepEqual(filterToolRows(rows, "zzz"), []);
+    assert.equal(filterToolGroups(groups, "").length, 2);
+    assert.deepEqual(filterToolGroups(groups, "SHELL").map((g) => g.name), ["terminal"]);
+    assert.deepEqual(filterToolGroups(groups, "RUN THE").map((g) => g.name), ["terminal"]);
+    assert.deepEqual(filterToolGroups(groups, "zzz"), []);
   });
 
-  it("the row lands WHOLE: a surviving group keeps its detail shape (no re-grouping)", () => {
-    const out = filterToolRows(rows, "files");
-    assert.deepEqual(out[0], rows[0], "the identical row object - detail intact");
+  it("a group with no matching tool hides, and the survivors carry only the matches", () => {
+    const out = filterToolGroups(groups, "files.read");
+    assert.deepEqual(out.map((g) => g.name), ["files"]);
+    assert.deepEqual(out[0]?.tools.map((t) => t.name), ["files.read"]);
+    assert.equal(out[0]?.count, 1, "the header count stays the module's own");
+    assert.equal(matchCount(out), 1, "the search's match count");
   });
 });
 
