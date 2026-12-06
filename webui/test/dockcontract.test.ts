@@ -15,6 +15,10 @@ import {
   chatPaneContract,
   bottomShellContract,
   contractFloorOf,
+  containerViews,
+  deserializeLayout,
+  findPane,
+  serialize,
   MIN_PANE_PX,
   CHAT_FLOOR_PX,
   type DockPane,
@@ -126,5 +130,81 @@ describe("leaf contracts: factories resolve today's constants (ruling 7)", () =>
   it("MIN_PANE_PX/CHAT_FLOOR_PX keep their values (the defaults cite them)", () => {
     assert.equal(MIN_PANE_PX, 128);
     assert.equal(CHAT_FLOOR_PX, 320);
+  });
+});
+
+describe("the record carries a group (an additive field, no migration)", () => {
+  /** the canonical record: a files host holding two views, beside the chat */
+  function grouped(): { tree: DockSplit; host: DockPane } {
+    const host = makePane("files", 240, "right");
+    host.tabs = [
+      { component: "files", members: [{ component: "tools" }, { component: "git" }] },
+      { component: "skills" },
+    ];
+    return { tree: makeSplit("row", [host, makePane("chat")]), host };
+  }
+
+  it("round-trips a two-member group", () => {
+    const { tree, host } = grouped();
+    const rec = serialize(tree);
+    assert.match(rec, /"members":\[\{"component":"tools"\},\{"component":"git"\}\]/, "the group rides the record");
+    const back = deserializeLayout(rec);
+    assert.ok(back, "the record validates");
+    const hostBack = findPane(back!.tree, host.id)!.tabs[0]!;
+    assert.deepEqual(
+      containerViews(hostBack).map((v) => v.component),
+      ["files", "tools", "git"],
+      "the host first, the members in section order",
+    );
+    assert.deepEqual(findPane(back!.tree, host.id)!.tabs[1], { component: "skills" }, "the plain tab is untouched");
+  });
+
+  it("a record without the field loads as today (one-view containers)", () => {
+    const before = JSON.stringify({
+      v: 4,
+      tree: {
+        kind: "split",
+        id: "n1",
+        direction: "row",
+        children: [
+          { kind: "pane", id: "n2", tabs: [{ component: "files" }], active: 0, fixed: 240, edge: "right" },
+          { kind: "pane", id: "n3", tabs: [{ component: "chat" }], active: 0, fixed: null },
+        ],
+        px: [240, 760],
+      },
+      closedEdges: [],
+    });
+    const back = deserializeLayout(before);
+    assert.ok(back, "a pre-grouping record still loads");
+    const pane = findPane(back!.tree, "n2")!;
+    assert.equal(pane.tabs[0]!.members, undefined, "no member list is invented");
+    assert.equal(containerViews(pane.tabs[0]!).length, 1, "the merged one-view shape, as today");
+    assert.doesNotMatch(serialize(back!.tree), /"members"/, "the re-write adds no field");
+  });
+
+  it("a stale member degrades to the one-view default seat, never a broken pane", () => {
+    const stale = JSON.stringify({
+      v: 4,
+      tree: {
+        kind: "pane",
+        id: "n2",
+        tabs: [
+          { component: "files", members: [{ component: "retiredtool" }, { component: "tools" }] },
+          { component: "skills" },
+        ],
+        active: 0,
+        fixed: null,
+      },
+      closedEdges: [],
+    });
+    const back = deserializeLayout(stale);
+    assert.ok(back, "the record still loads: grouping is per-user state, not the layout's truth");
+    const pane = findPane(back!.tree, "n2")!;
+    assert.deepEqual(pane.tabs.map((t) => t.component), ["files", "skills"], "the HOST tab and its sibling survive");
+    assert.deepEqual(
+      containerViews(pane.tabs[0]!).map((v) => v.component),
+      ["files", "tools"],
+      "the dead row dropped, the live one stayed",
+    );
   });
 });

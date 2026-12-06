@@ -38,16 +38,17 @@
 
 <script setup lang="ts">
   import { inject, ref } from "vue";
-  import { DOCK_API_KEY } from "../composables/dock";
+  import { DOCK_API_KEY, type DockComponentName } from "../composables/dock";
+  import { ROW_MIME, endGesture, memberDrag } from "../composables/dockdnd";
   import Icon from "./ui/Icon.vue";
-
-  const ROW_MIME = "application/x-omega-dock-row";
 
   const props = withDefaults(
     defineProps<{
       title: string;
       /** the section's identity in the collapse set (component + instance key) */
       tabKey: string;
+      /** the view this section renders - the member drag's identity */
+      component: DockComponentName;
       expanded: boolean;
       /** the view's glyph, when the registry declares one */
       icon?: string | null;
@@ -100,6 +101,12 @@
       JSON.stringify({ p: props.paneId, h: props.hostIndex, m: props.memberIndex }),
     );
     if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+    memberDrag.start({
+      paneId: props.paneId,
+      hostIndex: props.hostIndex,
+      memberIndex: props.memberIndex,
+      component: props.component,
+    });
   }
 
   /** the drop lands between rows: above the row's midpoint is "before", below is "after" */
@@ -124,8 +131,15 @@
     const d = payloadOf(e);
     const edge = dropEdge.value;
     clearDrop();
-    // a row reorders inside the container it started in; a foreign container ignores it
-    if (!d || edge === null || d.p !== props.paneId || d.h !== props.hostIndex) return;
+    if (!d) return;
+    // OUTSIDE ITS OWN CONTAINER the row unstacks: the view returns to its seat-map home,
+    // whether it was released on another pane or on a different container's header
+    if (d.p !== props.paneId || d.h !== props.hostIndex) {
+      api.unstackView(d.p, d.h, d.m);
+      return;
+    }
+    // a row reorders inside the container it started in
+    if (edge === null) return;
     const over = props.memberIndex ?? 0;
     const insertBefore = edge === "before" ? over : over + 1;
     api.reorderMembers(
@@ -138,5 +152,6 @@
 
   function clearDrop(): void {
     dropEdge.value = null;
+    endGesture();
   }
 </script>

@@ -24,6 +24,8 @@ export interface ContextMenuItem {
   /** destructive rows wear the error color */
   danger?: boolean;
   disabled?: boolean;
+  /** a child row of a tree (the restore list's member under its host): rendered indented */
+  nested?: boolean;
   run: () => void | Promise<void>;
 }
 

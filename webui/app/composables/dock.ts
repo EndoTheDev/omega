@@ -47,6 +47,7 @@ import {
   moduleGated,
   seatAllowsIn,
   validViewerRef,
+  zonesOf,
   type DockArea,
   type DockComponentName,
   type ModuleGate,
@@ -1542,6 +1543,56 @@ export function moveViewInto(
   return next;
 }
 
+/** THE SEAT-MAP HOME a view returns to when its grouping is undone: the pane its class
+ *  calls home, else the first zone the class may occupy that still has a shell open.
+ *  Null when no legal seat is rendered - the caller keeps the view where it is. */
+export function seatHomePane(tree: DockNode, component: DockComponentName): DockPane | null {
+  const zones = zonesOf(component);
+  if (zones.length === 0) return null;
+  const pick = (zone: DockArea): DockPane | null => {
+    const shell = edgeOfArea(zone);
+    if (shell) return findEdgePane(tree, shell);
+    const id = firstMainPaneId(tree);
+    return id ? findPane(tree, id) : null;
+  };
+  const home = pick(dockableOf(component).area);
+  if (home) return home;
+  for (const zone of zones) {
+    const pane = pick(zone);
+    if (pane) return pane;
+  }
+  return null;
+}
+
+/** THE UNSTACK: a stacked view leaves its container and returns to its seat-map home as a
+ *  plain tab, focused. The host keeps its identity and its chair; the last member leaving
+ *  retires the member list, never the host. A view already seated elsewhere is not
+ *  duplicated, and one with no legal home keeps its row (nothing is lost). */
+export function unstackView(
+  tree: DockNode,
+  paneId: string,
+  hostIndex: number,
+  memberIndex: number,
+): DockNode {
+  const host = findPane(tree, paneId)?.tabs[hostIndex];
+  const member = host?.members?.[memberIndex];
+  if (!host || !member || isLockedTab(member.component)) return tree;
+  const next = clone(tree);
+  const hostTab = findPane(next, paneId)!.tabs[hostIndex]!;
+  const rows = (hostTab.members ?? []).filter((_, i) => i !== memberIndex);
+  if (rows.length) hostTab.members = rows;
+  else delete hostTab.members;
+  // the singleton invariant: a view that still holds a seat keeps the one it has
+  if (findComponentTab(next, member.component)) return next;
+  const home = seatHomePane(next, member.component);
+  if (!home) return tree;
+  const moved: DockTab = { ...member };
+  delete moved.members;
+  home.tabs = [...home.tabs, moved];
+  home.active = home.tabs.length - 1;
+  return next;
+}
+
 /** the stack's member rows reorder WITHIN their container: the host keeps the first slot and
  *  the band identity, so only members move. `to` is the insertion index AFTER the lift. */
 export function reorderMembers(
@@ -2271,8 +2322,9 @@ function strictTab(raw: unknown, depth: number): DockTab | null {
     const members: DockTab[] = [];
     for (const m of t.members as unknown[]) {
       const parsed = strictTab(m, depth + 1);
-      if (!parsed) return null;
-      members.push(parsed);
+      // a stale member (a retired id, a hand-edited row) leaves the container on its
+      // one-view default; the HOST still loads, never a refused record or a broken pane
+      if (parsed) members.push(parsed);
     }
     if (members.length) tab.members = members;
   }
@@ -2721,6 +2773,8 @@ export interface DockApi {
   ) => void;
   /** drag a stacked member's header to reorder it inside its container. */
   reorderMembers: (paneId: string, hostIndex: number, from: number, to: number) => void;
+  /** THE UNSTACK: a stacked view returns to its seat-map home as a plain tab. */
+  unstackView: (paneId: string, hostIndex: number, memberIndex: number) => void;
   /** the docking drop - release a dragged tab on a zone of another pane's body; refusals
    *  are no-ops. */
   dockDropToZone: (
@@ -3060,6 +3114,14 @@ export function createDock(store: Storage): DockApi {
   const reorderMembersIn = (paneId: string, hostIndex: number, from: number, to: number) => {
     applyLayout(tree.value, reorderMembers(tree.value, paneId, hostIndex, from, to));
   };
+  const unstackViewIn = (paneId: string, hostIndex: number, memberIndex: number) => {
+    const before = tree.value;
+    const member = findPane(before, paneId)?.tabs[hostIndex]?.members?.[memberIndex];
+    const next = unstackView(before, paneId, hostIndex, memberIndex);
+    applyLayout(before, next);
+    // the view returns to be SEEN: a hide flag from its old chip would land it invisible
+    if (next !== before && member) setTabHidden(member.component, false);
+  };
   const dockDropToZoneIn = (
     fromPaneId: string,
     fromIndex: number,
@@ -3221,7 +3283,7 @@ export function createDock(store: Storage): DockApi {
   return {
     bootRepairs: loaded.repairs,
     tree, has, setComponent, focus, openTab: openTabIn, closeTab: closeTabIn, moveTab: moveTabIn,
-    moveViewInto: moveViewIntoIn, reorderMembers: reorderMembersIn,
+    moveViewInto: moveViewIntoIn, reorderMembers: reorderMembersIn, unstackView: unstackViewIn,
     dockDropToZone: dockDropToZoneIn, seatOk, zoneOf, sessionPane,
     openSingleton: openSingletonIn,
     setSessionRef, closeSession, openViewer,

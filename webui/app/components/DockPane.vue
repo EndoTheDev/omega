@@ -106,6 +106,7 @@
         :key="sectionKey(view)"
         :title="tabTitle(view)"
         :tab-key="sectionKey(view)"
+        :component="view.component"
         :icon="tabIcon(view)"
         :expanded="!collapsedRows.includes(sectionKey(view))"
         :draggable="stackMemberIndex(view) !== null"
@@ -217,7 +218,7 @@
     type StripChip,
   } from "../composables/dockables";
   import { CONTEXT_MENU_KEY, type ContextMenuEntry, type ContextMenuItem } from "../composables/contextMenu";
-  import { endGesture, onGestureEnd, tabDrag, tabDropTarget, zoneForPointer, zoneRectFractions, type DragZone, type TabChipRect, type TabDropTarget, type ZoneRect } from "../composables/dockdnd";
+  import { endGesture, memberDrag, onGestureEnd, tabDrag, tabDropTarget, zoneForPointer, zoneRectFractions, type DragZone, type TabChipRect, type TabDropTarget, type ZoneRect } from "../composables/dockdnd";
   import { splitFitsZone, paneMenuItems, type SplitDirection } from "../composables/panes";
   import { ghostPreview, ghostRegistry, type GhostPreview } from "../composables/dockghost";
   import DockGhost from "./DockGhost.vue";
@@ -326,6 +327,7 @@
   function onTabContextMenu(index: number, e: MouseEvent) {
     api.focus(props.node.id, index);
     const secondary = paneZone.value === "right";
+    const tab = props.node.tabs[index];
     void openRows(
       dockTabMenuItems(props.node, index, {
         close: () => api.closeTab(props.node.id, index),
@@ -334,6 +336,16 @@
           ? {
               hide: () => api.setTabHidden(props.node.tabs[index]!.component, true),
               visibleCount: visibleCount.value,
+            }
+          : {}),
+        // THE UNSTACK (Q11): the host's own chip names each view it holds, and the verb
+        // returns that view to its seat-map home
+        ...(tab?.members?.length
+          ? {
+              unstack: (memberIndex: number) =>
+                api.unstackView(props.node.id, index, memberIndex),
+              memberTitle: (component: DockComponentName) =>
+                tabTitle({ component }),
             }
           : {}),
       }),
@@ -676,7 +688,24 @@
     predicted.value = null;
   }
 
+  /** THE UNSTACK'S DRAG DOOR (Q11): a member row released outside its container returns the
+   *  view to its seat-map home. The row's payload is protected until drop, so the gesture
+   *  record is the identity a dragover can read; the strip shows the landing, never a caret
+   *  or a zone - the outcome is the home seat, not where the pointer happens to sit. */
+  function acceptMemberDrag(e: DragEvent): void {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    dropHover.value = true;
+    refusedIdx.value = null;
+    dropIdx.value = null;
+    joinIdx.value = null;
+    dropZone.value = null;
+    predicted.value = null;
+  }
+
   function onTabbarDragOver(e: DragEvent) {
+    if (memberDrag.current()) return acceptMemberDrag(e);
     if (!isTabDrag(e)) return;
     e.stopPropagation(); // a grown root must not re-handle its leaf's bar
     if (!dropAllowed()) return refuse(e); // locked drag, wrong shell
@@ -694,6 +723,12 @@
   function onTabbarDrop(e: DragEvent) {
     e.preventDefault();
     e.stopPropagation();
+    const row = memberDrag.current();
+    if (row) {
+      api.unstackView(row.paneId, row.hostIndex, row.memberIndex);
+      clearDrop();
+      return;
+    }
     const d = payloadOf(e);
     if (d && dropAllowed()) {
       const join = joinIdx.value;
@@ -711,6 +746,12 @@
   }
 
   function onPaneDragOver(e: DragEvent) {
+    const row = memberDrag.current();
+    if (row) {
+      // the member's own body IS its container: only another pane reads as "dragged out"
+      if (row.paneId !== props.node.id) acceptMemberDrag(e);
+      return;
+    }
     if (!isTabDrag(e)) return;
     e.stopPropagation(); // a grown root must not re-handle its leaf's body
     if (!dropAllowed()) return refuse(e); // locked drag, wrong shell
@@ -774,6 +815,14 @@
   function onPaneDrop(e: DragEvent) {
     e.preventDefault();
     e.stopPropagation(); // the leaf owns the drop; a grown root re-handles nothing
+    const row = memberDrag.current();
+    if (row) {
+      if (row.paneId !== props.node.id) {
+        api.unstackView(row.paneId, row.hostIndex, row.memberIndex);
+      }
+      clearDrop();
+      return;
+    }
     const d = payloadOf(e);
     const zone = dropZone.value;
     if (d && dropAllowed()) {

@@ -27,7 +27,7 @@
           v-else
           type="button"
           class="context-menu-item"
-          :class="{ active: i === contextMenuActive, danger: entry.danger }"
+          :class="{ active: i === contextMenuActive, danger: entry.danger, nested: entry.nested }"
           :role="entry.checked === undefined ? 'menuitem' : 'menuitemcheckbox'"
           :aria-checked="entry.checked"
           :disabled="entry.disabled"
@@ -172,6 +172,10 @@
   }
   .context-menu-item.danger {
     color: var(--err);
+  }
+  /* a tree child (the restore list's member under its host): one indent step */
+  .context-menu-item.nested {
+    padding-left: 26px;
   }
   /* the state column: an empty cell still holds its width, so the labels align */
   .context-menu-check {
