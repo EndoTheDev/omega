@@ -822,6 +822,9 @@ button.door-dimmed[aria-disabled="true"] {
 }
 .dock-tab-new { position: relative; }
 .dock-tab-btn { margin-left: auto; }
+/* the bottom pane's X sits after the actions control: no second auto margin, or the
+   right cluster spreads instead of hugging the band's edge. */
+.dock-tab-btn.dock-pane-close { margin-left: 0; }
 .dock-tab-new:hover, .dock-tab-btn:hover { background: var(--z1-raised); color: var(--text); }
 /* insertion caret: 2px accent bar between tabs - 'caret-before' also rides
    the '+' button's left edge for the after-the-last-tab position */

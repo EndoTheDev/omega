@@ -471,7 +471,9 @@ Everything else animates through `transition`, not keyframes.
   MCP, Notifications - no X); the bottom panel under the main pane
   hosts the Logs tab (the structured event stream over a raw-tail
   chip; named "Logs" since the old raw-tail pane retired) and the
-  Terminal;
+  Terminal, and its band carries its own close (the same X the strip
+  uses) wired to the menubar toggle's hide: the layout record remembers
+  the closed edge and a reload boots the pane closed;
   middle = main pane. The LAST main pane never closes its
   PANE: `removePane`
   (and the move-out

@@ -80,6 +80,17 @@
           ×
         </button>
       </template>
+      <!-- the bottom shell's own X: the edge is pinned, so its close is the menubar
+           toggle's hide (the layout record remembers the closed edge), never a pane
+           remove. Same glyph and class as the strip's close. -->
+      <button
+        v-if="node.edge === 'bottom'"
+        class="dock-tab-btn dock-pane-close"
+        aria-label="close bottom panel"
+        title="close bottom panel"
+        @click.stop="api.toggleBottom()">
+        ×
+      </button>
     </TabBand>
 
     <!-- a GROWN pinned root renders its local split tree in place of its body -->
