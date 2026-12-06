@@ -31,3 +31,10 @@ export function effectiveWorkdir(
   if (!bound) return intent ?? "";
   return rowWorkspace || defaultWorkspaceNow();
 }
+
+/** the FILES tab's root path: a session's row pin, else the configured default. This is
+ *  the path the status bar shows, so a default_workspace change re-roots the listing
+ *  exactly like a row write does. */
+export function filesRootPath(rowWorkspace: string | null | undefined): string {
+  return rowWorkspace || defaultWorkspaceNow();
+}

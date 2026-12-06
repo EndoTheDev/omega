@@ -140,7 +140,12 @@ describe("the re-root contract (structural pins)", () => {
 
   it("the tab reads the focused-session seam and re-roots on change", () => {
     assert.match(tab, /inject\(FOCUSED_SESSION_KEY/);
-    assert.match(tab, /watch\(\[sessionId, rowWorkspace\]/);
+    assert.match(tab, /watch\(\[sessionId, rootPath\]/);
+    assert.match(
+      tab,
+      /const rootPath = computed\(\(\) => filesRootPath\(rowWorkspace\.value\)\)/,
+      "the trigger is the path the status bar shows",
+    );
     assert.match(tab, /fetchFilesBrowse\(\s*"",\s*sessionId\.value/, "every browse carries the id");
     assert.match(tab, /sessionRow\(id\)\?\.workspace/);
   });

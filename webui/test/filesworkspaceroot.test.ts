@@ -9,11 +9,16 @@
 // Run: node --test test/filesworkspaceroot.test.ts
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { computed, ref, watch, type Ref } from "vue";
+import { computed, effectScope, ref, watch, type Ref } from "vue";
 
 import { switchWorkspace } from "../app/composables/chat.ts";
 import { fetchFilesBrowse, fetchSessions, setSessionContext } from "../app/composables/omega.ts";
 import { latestWins } from "../app/composables/latestfetch.ts";
+import {
+  defaultWorkspaceNow,
+  filesRootPath,
+  setDefaultWorkspace,
+} from "../app/composables/defaultWorkspace.ts";
 
 const SID = "sess-1";
 const A = "/home/endo/theirs";
@@ -29,8 +34,13 @@ interface Row {
 }
 
 let savedFetch: typeof globalThis.fetch;
+// a mounted pane's reactive scope: a suite-wide signal (the default workspace) must not
+// wake the watcher of a test that already ended.
+const scopes: (() => void)[] = [];
 afterEach(() => {
+  while (scopes.length) scopes.pop()!();
   globalThis.fetch = savedFetch;
+  setDefaultWorkspace("");
 });
 
 const json = (body: unknown): Response =>
@@ -59,7 +69,8 @@ function installStore(start: string, opts: StoreOpts = {}) {
     const u = String(url);
     const method = init?.method ?? "GET";
     if (u.startsWith("/files/browse")) {
-      const root = store.workspace || FALLBACK; // an unpinned row resolves the default
+      // an unpinned row resolves the configured default (the pane's own path fallback)
+      const root = store.workspace || defaultWorkspaceNow() || FALLBACK;
       store.browsed.push(root);
       return json({ entries: [], root, source: store.workspace ? "session" : "default" });
     }
@@ -105,13 +116,18 @@ function mountPane(sessions: Ref<Row[]>, focused: Ref<string | undefined>): Pane
     const id = focused.value;
     return id ? (sessions.value.find((s) => s.id === id)?.workspace ?? null) : null;
   });
-  watch(
-    [focused, rowWorkspace],
-    () => {
-      inflight.push(loadRoot());
-    },
-    { flush: "sync" },
-  );
+  const rootPath = computed(() => filesRootPath(rowWorkspace.value));
+  const scope = effectScope();
+  scope.run(() => {
+    watch(
+      [focused, rootPath],
+      () => {
+        inflight.push(loadRoot());
+      },
+      { flush: "sync" },
+    );
+  });
+  scopes.push(() => scope.stop());
   inflight.push(loadRoot()); // the mount read
   return {
     root,
@@ -258,5 +274,23 @@ describe("selecting a workspace re-roots the pane", () => {
     assert.equal(sessions.value[0]!.workspace, "", "the row follows the store");
     assert.equal(pane.root.value, FALLBACK);
     assert.equal(pane.reads.value - readsBefore, 1, "one read per switch");
+  });
+
+  it("a default_workspace change re-roots an unpinned session in one read", async () => {
+    // the bar shows the configured default for an unpinned row; the tab watches that
+    // path, so a settings change reaches the listing without a re-entry.
+    setDefaultWorkspace(A);
+    const install = installStore("");
+    const { pane } = mountSession("");
+    await pane.settle();
+    assert.equal(pane.root.value, A, "the unpinned session roots at the default");
+    const readsBefore = pane.reads.value;
+
+    setDefaultWorkspace(B);
+    await pane.settle();
+
+    assert.equal(pane.reads.value - readsBefore, 1, "one read per default change");
+    assert.equal(pane.root.value, B, "the listing follows the new default");
+    install.release();
   });
 });
