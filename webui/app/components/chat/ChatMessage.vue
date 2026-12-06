@@ -30,7 +30,7 @@
           class="msg-image"
           :src="dataUrl(img)"
           :alt="'attached image ' + (i + 1)"
-          @click="openImage(img)" />
+          @click="openImage(img, i)" />
       </div>
       <!-- attachments: type glyph + name + size, never an inline render -->
       <div
@@ -98,6 +98,7 @@
   import { copyText } from "../../composables/clipboard";
   import {
     codeMenuItems,
+    imageExtension,
     imageMenuItems,
     isSelectionDrag,
     linkMenuItems,
@@ -182,8 +183,14 @@
     openViewerRef?.({ kind: t.kind, name: t.name });
   }
 
-  function openImage(img: OmegaImage) {
-    window.open(dataUrl(img), "_blank");
+  function openImage(img: OmegaImage, index: number) {
+    // the viewer's image kind: the data URL is the subject, the tab is named for it. Never
+    // a new window - the desktop shell renders a blank one for a data: URL.
+    openViewerRef?.({
+      kind: "image",
+      name: `attached image ${index + 1}`,
+      src: dataUrl(img),
+    });
   }
 
   const rendered = ref("");
@@ -300,7 +307,14 @@
     const img = target?.closest("img") as HTMLImageElement | null;
     if (img) {
       const src = img.src;
-      openRows(imageMenuItems({ src, open: () => window.open(src, "_blank") }), e);
+      openRows(
+        imageMenuItems({
+          src,
+          // images go through the viewer too - window.open stays for external links only
+          open: () => openViewerRef?.({ kind: "image", name: `image.${imageExtension(src)}`, src }),
+        }),
+        e,
+      );
       return;
     }
     const text = userText.value;

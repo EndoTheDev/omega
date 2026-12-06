@@ -1838,9 +1838,13 @@ export function dockDropToZone(
 
 // the content viewer: a viewer tab is a MULTI - opening the same file twice FOCUSES it
 
-/** a viewer ref's equality: kind + name, undefined matches undefined */
+/** a viewer ref's equality: kind + name, undefined matches undefined. An image ref also
+ *  compares its src - two attachments can share a display name, never their bytes. */
 export function viewerRefEq(a?: ViewerRef, b?: ViewerRef): boolean {
   if (a === undefined || b === undefined) return a === b;
+  if (a.kind === "image" || b.kind === "image") {
+    return a.kind === b.kind && a.name === b.name && a.src === b.src;
+  }
   return a.kind === b.kind && a.name === b.name;
 }
 
@@ -1878,6 +1882,77 @@ export function openViewerTab(
   const pane = findPane(next, paneId);
   const index = pane ? pane.tabs.length - 1 : 0;
   return { tree: next, paneId, index, action: "created" };
+}
+
+/** the split that holds `id` as a direct child - a grown root's local tree included. */
+function parentSplitOf(tree: DockNode, id: string): DockSplit | null {
+  if (isSplit(tree)) {
+    if (tree.children.some((c) => c.id === id)) return tree;
+    for (const c of tree.children) {
+      const inner = isSplit(c) ? c : c.grown;
+      if (!inner) continue;
+      const found = parentSplitOf(inner, id);
+      if (found) return found;
+    }
+    return null;
+  }
+  return tree.grown ? parentSplitOf(tree.grown, id) : null;
+}
+
+/** the viewer pane BESIDE `chatPaneId`: its sibling pane that already hosts a viewer tab -
+ *  ONE viewer pane per chat pane, so a preview from another chat opens beside THAT chat. */
+export function viewerPaneBeside(tree: DockNode, chatPaneId: string): string | null {
+  const parent = parentSplitOf(tree, chatPaneId);
+  if (!parent) return null;
+  for (const c of parent.children) {
+    if (!isPane(c) || c.id === chatPaneId) continue;
+    if (c.tabs.some((t) => t.component === "viewer")) return c.id;
+  }
+  return null;
+}
+
+/** the preview opener's seat rule: focus a tab already showing `v`; else stack a tab in the
+ *  viewer pane beside the chat that opened it; else SPLIT a fresh pane in beside that chat.
+ *  A sidebar is never a candidate - the seat is always a main pane next to the caller. */
+export function openViewerBeside(
+  tree: DockNode,
+  v: ViewerRef,
+  chatPaneId: string,
+): { tree: DockNode; paneId: string; index: number; action: "focused" | "created" | "tabbed" } {
+  const found = findViewerTab(tree, v);
+  if (found) {
+    return {
+      tree: focusTab(tree, found.paneId, found.index),
+      paneId: found.paneId,
+      index: found.index,
+      action: "focused",
+    };
+  }
+  const tab: DockTab = { component: "viewer", viewer: v };
+  const beside = viewerPaneBeside(tree, chatPaneId);
+  if (beside) {
+    const next = openTab(tree, beside, tab);
+    const pane = findPane(next, beside);
+    return {
+      tree: next,
+      paneId: beside,
+      index: pane ? pane.tabs.length - 1 : 0,
+      action: "tabbed",
+    };
+  }
+  // the caller's own half: a row split puts the fresh pane BESIDE the chat, never inside it
+  if (splitLawRefusal(tree, chatPaneId, "row") === null) {
+    const fresh = makePane(null);
+    const next = insertPane(tree, chatPaneId, "row", "after", fresh);
+    if (next !== tree) {
+      const opened = openTab(next, fresh.id, tab);
+      return { tree: opened, paneId: fresh.id, index: 0, action: "created" };
+    }
+  }
+  // a depth-capped caller (a grown leaf) still gets a main pane, never the chat's own tabs
+  const fallback = insertMainPane(tree);
+  const opened = openTab(fallback.tree, fallback.paneId, tab);
+  return { tree: opened, paneId: fallback.paneId, index: 0, action: "created" };
 }
 
 export interface ChatTabLocation {
@@ -2221,8 +2296,14 @@ type RecordNode =
 function recordTree(tree: DockNode, containerPx: number): RecordNode {
   const walk = (n: DockNode): RecordNode => {
     if (isPane(n)) {
+      // an image viewer's src is a transcript data URL: megabytes on the layout record and
+      // gone on the next send. The tab is session-only, so the record never carries it.
+      const tabs = n.tabs.filter(
+        (t) => !(t.component === "viewer" && t.viewer?.kind === "image"),
+      );
+      const active = tabs.length ? Math.min(n.active, tabs.length - 1) : 0;
       return {
-        kind: "pane", id: n.id, tabs: n.tabs, active: n.active, fixed: n.fixed,
+        kind: "pane", id: n.id, tabs, active, fixed: n.fixed,
         ...(n.edge ? { edge: n.edge } : {}),
         // the local split tree rides its own record with the same px-share
         ...(n.grown ? { grown: walk(n.grown) } : {}),
@@ -2875,8 +2956,11 @@ export interface DockApi {
   setSessionRef: (key: string, sessionRef: string | null) => void;
   closeSession: (sessionRef: string) => void;
 /** open (or FOCUS) the viewer tab for `v`: a file or skill already shown anywhere is focused,
- *  never duplicated; otherwise one mints into the ensured main pane. */
+ *  never duplicated; otherwise it opens BESIDE the chat pane that asked - a tab in that pane's
+ *  viewer neighbour, else a fresh pane split in next to it. A sidebar is never a seat. */
   openViewer: (v: ViewerRef) => void;
+/** the pane a gesture landed in: the viewer opener's adjacency source. */
+  notePaneFocus: (paneId: string) => void;
   findChatTab: (key: string) => ChatTabLocation | null;
   firstChatTab: (sessionRef?: string) => ChatTabLocation | null;
   /** the first DRAFT chat tab - the '+' new flow focuses it instead of minting a duplicate. */
@@ -2956,6 +3040,9 @@ export function createDock(store: Storage): DockApi {
   // the latest pane-area px the resize watcher measured - the reveal's fit-check reads it
   let lastContentPx: number | null = null;
   const revealRefused = ref<"sidebar" | "inspector" | null>(null);
+  // the pane the last gesture landed in: the viewer opener's adjacency source (session ref
+  // only - the layout record never carries it)
+  const gesturePaneId = ref<string | null>(null);
   if (loaded?.hiddenEdges) {
     for (const comp of Object.keys(loaded.hiddenEdges) as DockEdgeComponent[]) {
       const pane = loaded.hiddenEdges[comp];
@@ -3161,8 +3248,12 @@ export function createDock(store: Storage): DockApi {
   const setComponent = (paneId: string, component: DockComponentName) => {
     tree.value = setPaneComponent(tree.value, paneId, component);
   };
+  const notePaneFocus = (paneId: string) => {
+    gesturePaneId.value = paneId;
+  };
   const focus = (paneId: string, index: number) => {
     tree.value = focusTab(tree.value, paneId, index);
+    gesturePaneId.value = paneId;
   };
   const openTabIn = (paneId: string, tab: DockTab) => {
     tree.value = openTab(tree.value, paneId, tab);
@@ -3225,9 +3316,21 @@ export function createDock(store: Storage): DockApi {
     tree.value = closeSessionTabs(tree.value, sessionRef);
   };
   const openViewer = (v: ViewerRef) => {
-    const pane = ensureMainPane();
-    const res = openViewerTab(tree.value, v, pane);
-    tree.value = res.tree;
+    const source = viewerSourcePane();
+    const before = tree.value;
+    applyLayout(before, openViewerBeside(before, v, source).tree);
+  };
+  /** the chat pane a preview opens beside: the pane the gesture landed in when it hosts chat,
+   *  else the first chat pane, else the ensured main pane - never a pinned shell. */
+  const viewerSourcePane = (): string => {
+    const id = gesturePaneId.value;
+    if (id) {
+      const pane = findPane(tree.value, id);
+      if (pane && !isPinnedPane(pane) && pane.tabs.some((t) => t.component === "chat")) {
+        return pane.id;
+      }
+    }
+    return firstChatMainPaneId(tree.value) ?? ensureMainPane();
   };
   const split = (paneId: string, direction: "row" | "column", side: "before" | "after") => {
     // the direction/depth law gates the menu path too: a refused split is a no-op
@@ -3375,7 +3478,7 @@ export function createDock(store: Storage): DockApi {
     setSectionCollapsed: setSectionCollapsedIn,
     dockDropToZone: dockDropToZoneIn, seatOk, zoneOf, sessionPane,
     openSingleton: openSingletonIn,
-    setSessionRef, closeSession, openViewer,
+    setSessionRef, closeSession, openViewer, notePaneFocus,
     findChatTab: (key: string) => findChatTab(tree.value, key),
     firstChatTab: (sessionRef?: string) => firstChatTab(tree.value, sessionRef),
     firstDraftChatTab: () => firstDraftChatTab(tree.value),

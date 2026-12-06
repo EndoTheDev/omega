@@ -66,6 +66,26 @@
           </button>
         </div>
         <!-- ONE body per content class. -->
+        <!-- the attachment image: the transcript's own data URL, fit to the pane -->
+        <div
+          v-if="viewer.kind === 'image'"
+          class="viewer-attimg"
+          :class="{ actual: imgActual }"
+          role="button"
+          tabindex="0"
+          :aria-label="`${viewer.name} - click for actual size`"
+          @click="imgActual = !imgActual"
+          @keydown.enter.prevent="imgActual = !imgActual"
+          @keydown.space.prevent="imgActual = !imgActual">
+          <img
+            v-if="viewer.src"
+            class="viewer-attimg-el"
+            :src="viewer.src"
+            :alt="viewer.name">
+          <p
+            v-else
+            class="viewer-status">image not kept across a reload - open it again from the transcript</p>
+        </div>
         <div
           v-if="view === 'image'"
           class="viewer-imgwrap">
@@ -102,7 +122,7 @@
           aria-label="markdown preview"
           v-html="renderedMd"></div>
         <div
-          v-else-if="!isDir"
+          v-else-if="!isDir && viewer.kind !== 'image'"
           class="viewer-body"
           role="document"
           :aria-label="viewer.name">
@@ -164,6 +184,8 @@
   // the FOLDER body's rows: one directory listing, the same /files/browse read.
   const dirEntries = ref<FileEntry[]>([]);
   const isDir = computed(() => props.viewer?.kind === "dir");
+  // the attachment image's zoom: fit by default, actual size on a click
+  const imgActual = ref(false);
 
   // the viewer's own opener: a folder row drills to another folder tab.
   const openViewerRef = inject(DOCK_VIEWER_OPEN_KEY, null);
@@ -174,9 +196,13 @@
     openViewerRef?.({ kind: e.is_dir ? "dir" : "file", name: dirChildPath(e) });
   }
 
-  // a refetch when the same tab instance is handed a DIFFERENT viewer.
+  // a refetch when the same tab instance is handed a DIFFERENT viewer (an image's src is
+  // its identity, so two same-named attachments never share a paint).
   watch(
-    () => (props.viewer ? `${props.viewer.kind}:${props.viewer.name}` : ""),
+    () =>
+      props.viewer
+        ? `${props.viewer.kind}:${props.viewer.name}:${props.viewer.src ?? ""}`
+        : "",
     () => void load(),
   );
 
@@ -191,6 +217,11 @@
     size.value = undefined;
     skillDesc.value = "";
     dirEntries.value = [];
+    // an attachment image IS its bytes: the data URL needs no fetch
+    if (props.viewer.kind === "image") {
+      loading.value = false;
+      return;
+    }
     try {
       if (props.viewer.kind === "skill") {
         const data = await fetchSkillContent(props.viewer.name);
@@ -217,9 +248,11 @@
 
   onMounted(() => void load());
 
-  // ONE view class per content kind.
+  // ONE view class per content kind. The attachment image is its own branch above (the
+  // data URL is never a file read), so the file classes stay FILE-only.
   const view = computed<FileViewKind>(() => {
     if (!props.viewer) return "code";
+    if (props.viewer.kind === "image") return "code";
     if (props.viewer.kind === "skill") return "markdown";
     if (props.viewer.kind === "dir") return "code";
     return fileViewKind(props.viewer.name, mime.value, binary.value);
@@ -254,14 +287,22 @@
   const headIcon = computed(() =>
     !props.viewer
       ? "file-generic"
-      : props.viewer.kind === "skill"
-        ? "skills"
-        : props.viewer.kind === "dir"
-          ? "folder"
-          : glyphIcon(glyphKindFor(props.viewer.name)),
+      : props.viewer.kind === "image"
+        ? "file-generic"
+        : props.viewer.kind === "skill"
+          ? "skills"
+          : props.viewer.kind === "dir"
+            ? "folder"
+            : glyphIcon(glyphKindFor(props.viewer.name)),
   );
   const kindLabel = computed(() =>
-    props.viewer?.kind === "skill" ? "skill" : props.viewer?.kind === "dir" ? "folder" : "",
+    props.viewer?.kind === "skill"
+      ? "skill"
+      : props.viewer?.kind === "dir"
+        ? "folder"
+        : props.viewer?.kind === "image"
+          ? "image"
+          : "",
   );
   const rawSrc = computed(() =>
     props.viewer && props.viewer.kind === "file"
@@ -391,6 +432,37 @@
     display: block;
     max-width: 100%;
     object-fit: contain;
+  }
+  /*
+   * the attachment image: fit to the pane on a theme-aware backdrop (a transparent PNG
+   * reads in both modes); a click swaps to actual size and back.
+   */
+  .viewer-attimg {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 8px 12px 12px;
+    background: var(--z1-raised);
+    cursor: zoom-in;
+  }
+  .viewer-attimg.actual {
+    cursor: zoom-out;
+  }
+  .viewer-attimg-el {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    margin: 0 auto;
+    object-fit: contain;
+    border: 1px solid var(--stroke);
+    border-radius: var(--r-chip);
+  }
+  .viewer-attimg.actual .viewer-attimg-el {
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
   }
   .viewer-pdf {
     flex: 1;

@@ -546,7 +546,9 @@ Everything else animates through `transition`, not keyframes.
   domains - the pinned shells (sessions sidebar left, the inspector
   tabs right, the bottom host under the main pane) plus the main-pane
   tabs: chat (multi, closable), the viewer (multi, closable,
-  row-click only), the browser (singleton main tab, closable - the
+  row-click only - the opener splits it in BESIDE the chat pane
+  that asked, and a second preview stacks a tab in that pane),
+  the browser (singleton main tab, closable - the
   menu opener focuses the one instance), the config documents
   (mcp.yaml and crons.yaml; singleton main tabs, closable, named
   after the file - the config-document door opens and focuses them,
