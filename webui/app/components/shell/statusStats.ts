@@ -19,8 +19,21 @@ export const STATUS_STATS: readonly StatusStat[] = [
   { id: "throughput", label: "Throughput" },
   { id: "speed", label: "Generation speed" },
   { id: "messages", label: "Message count" },
+  { id: "meter", label: "Context meter" },
   { id: "version", label: "Build version" },
 ];
+
+/**
+ * The context meter's fill: tokens used over the model's window, as a whole percent
+ * clamped to the track. The fill's width and the printed percentage read this ONE number,
+ * so the bar and the text can never disagree. A window the provider never reported (0 or
+ * less) has no meter at all - null, never a guessed denominator.
+ */
+export function contextPercent(used: number, max: number): number | null {
+  if (!Number.isFinite(max) || max <= 0) return null;
+  if (!Number.isFinite(used) || used <= 0) return 0;
+  return Math.min(100, Math.round((used / max) * 100));
+}
 
 /** a stat shows unless the persisted hidden set names it */
 export function statVisible(hidden: readonly string[], id: string): boolean {

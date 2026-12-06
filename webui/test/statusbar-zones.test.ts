@@ -27,6 +27,7 @@ import {
   type ChatPayloadWire,
   type TranscriptWireItem,
 } from "../app/composables/omega.ts";
+import { STATUS_STATS, contextPercent } from "../app/components/shell/statusStats.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const src = (p: string) => readFileSync(join(root, "app", p), "utf8");
@@ -148,20 +149,20 @@ describe("the bar's zones and the closed clickable set", () => {
     assert.match(left, /<WorkspaceSelect/);
   });
 
-  it("the version segment is the RIGHTMOST segment, the message count before it", () => {
+  it("the build pair closes the metrics, the context meter closes the bar", () => {
     const bar = statusBar();
     const right = bar.slice(bar.indexOf('class="zone right"'), bar.indexOf('class="health-pop"'));
     const version = right.indexOf("server build");
     const messages = right.indexOf("{{ messageCount }} messages");
     assert.ok(version > 0, "the version segment is still in the bar");
     assert.ok(messages > 0 && messages < version, "moved AFTER the messages segment");
-    // the BUILD PAIR closes the bar: the server's version, then the bundle the page runs,
-    // and no third segment after them - the two build identities read together at the edge.
+    // the build pair reads together, and the meter is the LAST thing on the bar - the
+    // tail slot the design names (the meter's own assertions live in their own block).
     const pairAt = right.lastIndexOf('class="seg hide-sm"', version);
     assert.deepEqual(
       [...right.slice(pairAt).matchAll(/class="(seg[^"]*)"/g)].map((m) => m[1]),
-      ["seg hide-sm", "seg hide-sm build-seg"],
-      "the version then its bundle, and nothing else after them",
+      ["seg hide-sm", "seg hide-sm build-seg", "seg hide-sm ctx-meter"],
+      "the version, its bundle, then the meter - and nothing after them",
     );
     // the segment reads the short version ALONE - the uptime the bar used to repeat ("·
     // up 8m 20s") moved into the health popover, so formatUp must not render in this
@@ -290,6 +291,88 @@ describe("the metric zones read as glyphs, the label rides the hover", () => {
     ]) {
       assert.ok(bar.includes(kept), `the figure left the bar: ${kept}`);
     }
+  });
+});
+
+// 9.
+
+describe("the flat context meter closes the bar", () => {
+  it("reads current tokens / the model's window, with a glyph and the label on hover", () => {
+    const bar = statusBar();
+    const at = bar.indexOf('class="seg hide-sm ctx-meter"');
+    assert.ok(at > 0, "the meter zone renders");
+    const zone = bar.slice(at, bar.indexOf("</template>", at));
+    assert.match(zone, /<Icon name="context" \/>/, "the kit's context glyph carries the zone");
+    assert.match(
+      zone,
+      /\{\{ tokensEstimated \? "~" : "" \}\}\{\{ tokens \}\} \/ \{\{ formatCtx \}\}/,
+      "the current figure precedes the model's window",
+    );
+    assert.match(
+      zone,
+      /:title="METRIC_LABEL\.meter"\s*:aria-label="METRIC_LABEL\.meter"/,
+      "the label is hover text and the accessible name, one string",
+    );
+    assert.ok(
+      bar.includes('meter: "context meter - tokens used of the model\'s context window"'),
+      "the label record carries the meter's word",
+    );
+    assert.doesNotMatch(zone, /<button/, "the meter is a read, never a control");
+  });
+
+  it("paints the ONE percent as both the fill width and the printed number", () => {
+    const bar = statusBar();
+    const zone = bar.slice(
+      bar.indexOf('class="seg hide-sm ctx-meter"'),
+      bar.indexOf("</template>", bar.indexOf('class="seg hide-sm ctx-meter"')),
+    );
+    assert.match(zone, /:style="\{ width: meterPercent \+ '%' \}"/, "the fill width is the percent");
+    assert.match(zone, /\{\{ meterPercent \}\}%/, "the percentage prints the same value");
+    assert.match(
+      bar,
+      /const meterPercent = computed\(\(\) => contextPercent\(props\.tokens, props\.contextSize\)\)/,
+      "one computed feeds both - they cannot drift apart",
+    );
+  });
+
+  it("fills by a clamped whole percent, and has no meter without a reported window", () => {
+    assert.equal(contextPercent(64000, 128000), 50);
+    assert.equal(contextPercent(40000, 128000), 31, "whole percent, rounded");
+    assert.equal(contextPercent(0, 128000), 0, "a fresh session starts empty, not absent");
+    assert.equal(contextPercent(200000, 128000), 100, "cumulative use never overruns the track");
+    assert.equal(contextPercent(500, 0), null, "no window = no meter, never a guessed denominator");
+    assert.equal(contextPercent(500, -1), null);
+    assert.equal(contextPercent(Number.NaN, 128000), 0, "junk usage fills nothing, never NaN");
+  });
+
+  it("is catalogued, so the stat menu can toggle it like every other segment", () => {
+    assert.ok(
+      STATUS_STATS.some((stat) => stat.id === "meter"),
+      "the meter is in the bar's inventory",
+    );
+  });
+
+  it("paints one token, flat - no ramp, no threshold, no radius", () => {
+    const sheet = css();
+    assert.match(sheet, /\.statusbar \.ctx-meter \{ gap: 5px; \}/);
+    assert.match(
+      sheet,
+      /\.statusbar \.meter-track \{[^}]*width: 56px;[^}]*height: 4px;[^}]*background: var\(--stroke\);[^}]*\}/,
+      "the track is thin and quiet",
+    );
+    assert.match(
+      sheet,
+      /\.statusbar \.meter-fill \{[^}]*background: var\(--text-dim\);[^}]*\}/,
+      "the fill is one token",
+    );
+    const block = sheet.slice(
+      sheet.indexOf(".statusbar .ctx-meter"),
+      sheet.indexOf("/* the CLOSED clickable set"),
+    );
+    assert.doesNotMatch(block, /--(ok|warn|err)\b/, "no state ramp");
+    assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}\b/, "no colour literal");
+    assert.doesNotMatch(block, /border-radius/, "the meter is flat");
+    assert.doesNotMatch(block, /@media|data-theme/, "one rule paints both themes");
   });
 });
 

@@ -150,6 +150,28 @@
       </span>
       </template>
 
+      <!-- the context meter CLOSES the bar: current tokens / the model's window, one
+           flat fill between them, the percentage. Flat forever - one token paints the
+           fill in both themes, never a ramp or a threshold. -->
+      <template v-if="shows('meter')">
+      <span
+        v-if="meterPercent != null"
+        class="seg hide-sm ctx-meter"
+        :title="METRIC_LABEL.meter"
+        :aria-label="METRIC_LABEL.meter">
+        <Icon name="context" />
+        <span class="meter-num">{{ tokensEstimated ? "~" : "" }}{{ tokens }} / {{ formatCtx }}</span>
+        <span
+          class="meter-track"
+          aria-hidden="true">
+          <span
+            class="meter-fill"
+            :style="{ width: meterPercent + '%' }" />
+        </span>
+        <span class="meter-pct">{{ meterPercent }}%</span>
+      </span>
+      </template>
+
       <div
         v-if="healthOpen"
         class="health-pop"
@@ -339,7 +361,7 @@
     bundleTitle,
     type BundleIdentity,
   } from "../../composables/buildstamp.ts";
-  import { statMenuItems, statVisible } from "./statusStats";
+  import { contextPercent, statMenuItems, statVisible } from "./statusStats";
   import {
     INSTANCE_CHANGED_EVENT,
     instanceAddressKey,
@@ -417,6 +439,7 @@
     liveRate: "canvas delta repaints per second (live)",
     throughput: "chunks per second, last run",
     speed: "generation speed, last run",
+    meter: "context meter - tokens used of the model's context window",
   } as const;
 
   const shows = (id: string) => statVisible(props.hiddenStats ?? [], id);
@@ -468,6 +491,10 @@
     if (n >= 1_000) return `${Math.round(n / 1000)}k`;
     return String(n);
   });
+
+  // the meter's ONE number: the fill width and the printed percentage both read it, so
+  // they can never disagree; a window the provider never reported has no zone (null).
+  const meterPercent = computed(() => contextPercent(props.tokens, props.contextSize));
 
   const formatUp = computed(() => {
     const total = Math.floor(props.upSeconds);
