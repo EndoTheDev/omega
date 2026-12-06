@@ -1,4 +1,9 @@
-// omega webui: the registry-browser TOOLS tab toggle behavior.
+// omega webui: the TOOLS tab - the tool-first panel model.
+//
+// The panel is built from ONE payload (GET /tool-registry): modules are group headers,
+// their tools list under them with the live registry description, and the loop's
+// built-ins ride a read-only tail group. These tests run the pure model; the rendered
+// result - counts, collapse, search, the not-offered marker - is journey 114's job.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -6,294 +11,219 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  registryNote,
-} from "../app/composables/omega.ts";
-import { toolRows, toggleTargets } from "../../harness/tools/ui/toolRows.ts";
+  builtinRows,
+  isGroupOpen,
+  MODULE_ONE_LINERS,
+  moduleToggleTargets,
+  toolGroups,
+  type RegistryWire,
+} from "../../harness/tools/ui/toolRows.ts";
+import { filterToolGroups, matchCount } from "../../harness/tools/ui/search.ts";
+import { registryNote } from "../app/composables/omega.ts";
 
-// module UI source lives at the repo root (webui/test is three levels under it)
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const toolsSrc = readFileSync(join(root, "harness", "tools", "ui", "ToolsList.vue"), "utf8");
 
-// tools rows: the one-domain grouping
-
-test("tool rows group by domain: actions as dotted detail, siblings merged, lone dotted rows stay", () => {
-  const tools = [
-    { name: "files", description: "read write edit", actions: [{ name: "write", description: "write a file" }] },
-    { name: "kanban", description: "the board", actions: [{ name: "list", description: "list tasks" }] },
-    { name: "delegate.task", description: "run a subagent" },
-    { name: "delegate.status", description: "watch the subagents" },
-    { name: "web.search", description: "search the web" },
-    { name: "web.fetch", description: "fetch a page" },
-    { name: "shell.run", description: "run a command" },
-  ];
-  const rows = toolRows(tools, ["shell.run"]);
-  assert.deepEqual(rows[0].detail, ["files.write - write a file"]);
-  assert.equal(rows[0].name, "files");
-  const delegateRow = rows.find((r) => r.name === "delegate");
-  assert.ok(delegateRow, "delegate renders as one parent row");
-  assert.deepEqual(delegateRow.detail, [
-    "delegate.task - run a subagent",
-    "delegate.status - watch the subagents",
-  ]);
-  // a lone dotted tool is NOT grouped into a one-member parent
-  const shellRow = rows.find((r) => r.name === "shell.run");
-  assert.ok(shellRow, "shell.run stays its own row");
-  assert.deepEqual(shellRow.detail, []);
-  assert.equal(shellRow.disabled, true, "the fold flags by exact tool name");
+const payload = (): RegistryWire => ({
+  modules: [
+    {
+      name: "terminal",
+      description: "shell: the agent's shell tool family",
+      enabled: true,
+      toggleable: true,
+      tools: [
+        { name: "shell.run", description: "run a command", offered: true },
+        { name: "shell.kill", description: "kill a shell", offered: true },
+      ],
+    },
+    {
+      name: "files",
+      description: "Files: the consolidated file tool",
+      enabled: true,
+      toggleable: true,
+      tools: [
+        { name: "files.write", description: "write a file", offered: true },
+        { name: "files.read", description: "read a file", offered: true },
+        { name: "files.batch", description: "atomic batch", offered: false },
+      ],
+    },
+    // a mounted module with no tools is not a tool group
+    { name: "browser", description: "browser: the web pane", enabled: true, toggleable: true, tools: [] },
+  ],
+  builtins: [
+    { name: "toolcalls.wait", description: "wait for background calls" },
+    { name: "toolcalls.get", description: "read one tool call" },
+  ],
 });
 
-test("the kanban split groups under one kanban row: seven dotted tools, one parent (t_f616ed78)", () => {
-  const tools = [
-    { name: "shell.run", description: "run a command" },
-    { name: "kanban.list", description: "list board tasks" },
-    { name: "kanban.create", description: "create a board task" },
-    { name: "kanban.update", description: "update a task" },
-    { name: "kanban.complete", description: "mark a task done" },
-    { name: "kanban.comment", description: "add a comment" },
-    { name: "kanban.delete", description: "remove a task" },
-    { name: "kanban.batch", description: "run several operations atomically" },
-  ];
-  const rows = toolRows(tools, []);
-  const kanbanRows = rows.filter((r) => r.name === "kanban");
-  assert.equal(kanbanRows.length, 1, "the seven dotted tools merge into ONE kanban row");
-  assert.deepEqual(
-    kanbanRows[0].detail,
-    [
-      "kanban.list - list board tasks",
-      "kanban.create - create a board task",
-      "kanban.update - update a task",
-      "kanban.complete - mark a task done",
-      "kanban.comment - add a comment",
-      "kanban.delete - remove a task",
-      "kanban.batch - run several operations atomically",
+test("groups are module headers, name-sorted, with their live tool count", () => {
+  const groups = toolGroups(payload());
+  assert.deepEqual(groups.map((g) => g.name), ["files", "terminal"], "modules sort by name");
+  const files = groups[0]!;
+  assert.equal(files.count, 3, "the header carries the live tool count");
+  assert.equal(files.tools.length, files.count);
+  assert.equal(groups.some((g) => g.name === "browser"), false, "a module with no tools renders no group");
+});
+
+test("tools list alphabetically inside their module (the prompt's order)", () => {
+  const files = toolGroups(payload())[0]!;
+  assert.deepEqual(files.tools.map((t) => t.name), ["files.batch", "files.read", "files.write"]);
+});
+
+test("the group header's line is an authored one-liner, never the payload's module text", () => {
+  const groups = toolGroups(payload());
+  const files = groups.find((g) => g.name === "files")!;
+  assert.equal(files.description, MODULE_ONE_LINERS.files);
+  assert.notEqual(files.description, "Files: the consolidated file tool", "the registry sentence is not the panel's voice");
+  const terminal = groups.find((g) => g.name === "terminal")!;
+  assert.equal(terminal.description, MODULE_ONE_LINERS.terminal);
+  // a module the map does not know still gets a line: the payload's own description
+  const extra = toolGroups({
+    modules: [{ name: "unmapped", description: "a new module", tools: [{ name: "unmapped.x", description: "x", offered: true }] }],
+  });
+  assert.equal(extra[0]!.description, "a new module");
+});
+
+test("no one-liner borrows a tool description", () => {
+  // the authored map is the panel's own voice: a tool row's text never doubles as the
+  // group header's subtitle (the hand-kept, borrowed-text shape this card deleted)
+  const tools = toolGroups(payload()).flatMap((g) => g.tools.map((t) => t.description));
+  for (const [name, line] of Object.entries(MODULE_ONE_LINERS)) {
+    assert.ok(line.trim().length > 0, `${name}: the one-liner is authored`);
+    assert.equal(tools.includes(line), false, `${name}: the one-liner is not a tool description`);
+  }
+});
+
+test("offered: a tool the config disables is marked, and the group toggle goes off only when all are", () => {
+  const groups = toolGroups(payload());
+  const files = groups.find((g) => g.name === "files")!;
+  assert.equal(files.tools.find((t) => t.name === "files.batch")!.offered, false);
+  assert.equal(files.tools.find((t) => t.name === "files.read")!.offered, true);
+  assert.equal(files.off, false, "one offered tool keeps the module toggle on");
+
+  const allOff = toolGroups({
+    modules: [
+      { name: "web", tools: [
+        { name: "web.fetch", description: "fetch", offered: false },
+        { name: "web.search", description: "search", offered: false },
+      ] },
     ],
-    "each member keeps its full dotted identity as a detail line",
-  );
-  assert.equal(rows.some((r) => r.name.startsWith("kanban.")), false, "no orphan kanban.* rows");
-  assert.deepEqual(toggleTargets("kanban", tools), [
-    "kanban.list",
-    "kanban.create",
-    "kanban.update",
-    "kanban.complete",
-    "kanban.comment",
-    "kanban.delete",
-    "kanban.batch",
-  ]);
+  });
+  assert.equal(allOff[0]!.off, true, "every tool unoffered = the module toggle is off");
 });
 
-test("the phase-2 split renders pure-dotted domains as one group row each (t_d8fbad57)", () => {
-  const tools = [
-    { name: "shell.run", description: "run a command" },
-    { name: "files.read", description: "read a file" },
-    { name: "files.write", description: "write a file" },
-    { name: "files.edit", description: "patch a file" },
-    { name: "files.batch", description: "atomic multi-file change" },
-    { name: "files.grep", description: "search contents" },
-    { name: "files.glob", description: "list matching paths" },
-    { name: "memory.add", description: "append an entry" },
-    { name: "memory.replace", description: "replace an entry" },
-    { name: "memory.remove", description: "remove an entry" },
-    { name: "memory.batch", description: "atomic multi-change" },
-    { name: "skills.read", description: "load a skill" },
-    { name: "skills.write", description: "create a skill" },
-    { name: "skills.update", description: "patch a skill" },
-    { name: "skills.curate", description: "curator pass" },
-    { name: "verdict.request", description: "issue a choice card" },
-  ];
-  const rows = toolRows(tools, []);
-  for (const domain of ["files", "memory", "skills"]) {
-    const groupRows = rows.filter((r) => r.name === domain);
-    assert.equal(groupRows.length, 1, `the dotted ${domain}.* tools merge into ONE ${domain} row`);
-    assert.equal(
-      rows.some((r) => r.name.startsWith(`${domain}.`)),
-      false,
-      `no orphan ${domain}.* rows`,
-    );
-    assert.deepEqual(
-      toggleTargets(domain, tools),
-      tools.filter((t) => t.name.startsWith(`${domain}.`)).map((t) => t.name),
-      `the ${domain} group toggle fans out to its exact members`,
-    );
-  }
-  // verdict.request is a ONE-member domain: no group parent, its own row
-  assert.equal(rows.some((r) => r.name === "verdict"), false, "a one-member domain never groups");
-  const verdictRow = rows.find((r) => r.name === "verdict.request");
-  if (!verdictRow) {
-    throw new Error("verdict.request stays its own top-level row");
-  }
-  assert.deepEqual(verdictRow.detail, []);
+test("collapsed by default: a group opens on click, and every group opens under a search", () => {
+  assert.equal(isGroupOpen("files", [], ""), false, "no click, no search: shut");
+  assert.equal(isGroupOpen("files", ["files"], ""), true, "the click opens it");
+  assert.equal(isGroupOpen("files", [], "read"), true, "a search reveals its matches without a click");
 });
 
-test("toggleTargets: an exact tool toggles itself, a group parent fans out to its members", () => {
-  const tools = [
-    { name: "kanban", description: "the board" },
-    { name: "delegate.task", description: "t" },
-    { name: "delegate.status", description: "s" },
-    { name: "shell.run", description: "r" },
-  ];
-  assert.deepEqual(toggleTargets("kanban", tools), ["kanban"], "domain tools are real names");
-  assert.deepEqual(toggleTargets("delegate", tools), ["delegate.task", "delegate.status"], "group parents fan out");
-  assert.deepEqual(toggleTargets("shell.run", tools), ["shell.run"]);
+test("search matches tool name or description, hides a group with no match, and counts the matches", () => {
+  const groups = toolGroups(payload());
+  const byName = filterToolGroups(groups, "SHELL");
+  assert.deepEqual(byName.map((g) => g.name), ["terminal"], "name match is case-insensitive");
+  const byDesc = filterToolGroups(groups, "atomic batch");
+  assert.deepEqual(byDesc.map((g) => g.name), ["files"], "description match");
+  assert.deepEqual(byDesc[0]!.tools.map((t) => t.name), ["files.batch"], "the group carries only the matching tools");
+  assert.equal(byDesc[0]!.count, 3, "the header keeps the live tool count");
+  assert.equal(matchCount(byDesc), 1, "the search shows a match count");
+  assert.deepEqual(filterToolGroups(groups, "zzz"), [], "a group with no matching tool hides");
+  assert.equal(matchCount(groups), 5, "an empty query counts every loaded tool");
 });
 
-// the dotless/dotted collision (files + files.grep + files.glob) - the domain row
-// ABSORBS the dotted siblings; two rows on one domain is a red shape that must stay
-// impossible
-
-test("a dotless domain row absorbs its dotted siblings: ONE files row, actions + grep + glob nested (t_7871a56a)", () => {
-  const tools = [
-    { name: "files", description: "read write edit", actions: [
-      { name: "read", description: "read a file" },
-      { name: "write", description: "write a file" },
-    ] },
-    { name: "files.grep", description: "search file contents" },
-    { name: "files.glob", description: "list matching paths" },
-  ];
-  const rows = toolRows(tools, []);
-  // the red shape: exactly one row per domain, never two "files" rows
-  const filesRows = rows.filter((r) => r.name === "files");
-  assert.equal(filesRows.length, 1, "one row per domain - the duplicate-row collision stays dead");
-  assert.deepEqual(rows.filter((r) => r.name.startsWith("files.")).length, 0, "no orphan dotted rows under an absorbed prefix");
-  // actions first, then the absorbed siblings by inventory order, all
-  // under the same detail-line contract
-  assert.deepEqual(filesRows[0].detail, [
-    "files.read - read a file",
-    "files.write - write a file",
-    "files.grep - search file contents",
-    "files.glob - list matching paths",
-  ]);
+test("the built-ins ride the payload as a name-sorted, toggle-free tail group", () => {
+  const builtins = builtinRows(payload());
+  assert.deepEqual(builtins.map((b) => b.name), ["toolcalls.get", "toolcalls.wait"]);
+  assert.equal(builtins.length, 2);
+  // built-ins are not a module: no group, no toggle targets
+  assert.equal(toolGroups(payload()).some((g) => g.name === "agent runtime"), false);
 });
 
-test("absorption holds wherever the domain tool sits in the inventory (order law)", () => {
-  // dotted members BEFORE the dotless tool: the skip law must still deliver one.
-  const tools = [
-    { name: "files.grep", description: "search file contents" },
-    { name: "files.glob", description: "list matching paths" },
-    { name: "files", description: "read write edit", actions: [
-      { name: "write", description: "write a file" },
-    ] },
-  ];
-  const rows = toolRows(tools, []);
-  assert.equal(rows.length, 1, "the absorbed members render no rows of their own");
-  assert.equal(rows[0].name, "files");
-  assert.deepEqual(rows[0].detail, [
-    "files.write - write a file",
-    "files.grep - search file contents",
-    "files.glob - list matching paths",
-  ]);
+test("the module toggle fans out to every exact tool name the group owns", () => {
+  const files = toolGroups(payload()).find((g) => g.name === "files")!;
+  assert.deepEqual(moduleToggleTargets(files), ["files.batch", "files.read", "files.write"]);
 });
 
-test("a merged domain row's disabled is group-style: off only when every member is off", () => {
-  const tools = [
-    { name: "files", description: "read write edit", actions: [{ name: "read", description: "read a file" }] },
-    { name: "files.grep", description: "search file contents" },
-    { name: "files.glob", description: "list matching paths" },
-  ];
-  const allOff = toolRows(tools, ["files", "files.grep", "files.glob"]);
-  assert.equal(allOff[0].disabled, true, "every member off = row off");
-  const partial = toolRows(tools, ["files.grep"]);
-  assert.equal(partial[0].disabled, false, "one member still on = row on");
-  const domainOnly = toolRows(tools, ["files"]);
-  assert.equal(domainOnly[0].disabled, false, "the domain tool off but siblings on = row on (the toggle fans to all)");
-});
-
-// the fold-aware management read (GET /tools?disabled=1).
-
-test("the fold-aware inventory keeps disabled web.* in their group row - dimmed, never gone", () => {
-  const tools = [
-    { name: "shell.run", description: "run a command" },
-    { name: "web.search", description: "search the web", disabled: true },
-    { name: "web.fetch", description: "fetch a page", disabled: true },
-  ];
-  const rows = toolRows(tools, ["web.search", "web.fetch"]);
-  const webRow = rows.find((r) => r.name === "web");
-  assert.ok(webRow, "the disabled web group keeps its row");
-  assert.equal(webRow.disabled, true, "both members off = the group row dims");
-  assert.deepEqual(webRow.detail, [
-    "web.search - search the web",
-    "web.fetch - fetch a page",
-  ]);
-});
-
-test("red shape: disabling a tool can never remove its re-enable path (t_5c9bb50a)", () => {
-  const tools = [
-    { name: "shell.run", description: "run a command" },
-    { name: "web.search", description: "search the web", disabled: true },
-    { name: "web.fetch", description: "fetch a page", disabled: true },
-  ];
-  const fold = ["web.search", "web.fetch"];
-  const rows = toolRows(tools, fold);
-  for (const name of fold) {
-    const seated = rows.some(
-      (r) => r.name === name || r.detail.some((d) => d.startsWith(`${name} - `)),
-    );
-    assert.ok(seated, `${name} keeps a row seat after its disable`);
-  }
-  // and the row's toggle still fans out to the EXACT disabled names.
-  assert.deepEqual(toggleTargets("web", tools), ["web.search", "web.fetch"]);
-});
-
-test("a fold-disabled absorbed sibling stays a member of its domain row, not a standalone row (t_7871a56a law under the fold)", () => {
-  const tools = [
-    { name: "files", description: "read write edit", actions: [{ name: "read", description: "read a file" }] },
-    { name: "files.grep", description: "search file contents", disabled: true },
-    { name: "files.glob", description: "list matching paths" },
-  ];
-  const rows = toolRows(tools, ["files.grep"]);
-  assert.equal(rows.filter((r) => r.name === "files").length, 1, "one row per domain holds with a disabled member aboard");
-  assert.equal(rows.some((r) => r.name === "files.grep"), false, "a disabled absorbed sibling renders no standalone row");
-  assert.equal(rows[0].disabled, false, "one member still on = row on (the group-style law)");
-  assert.deepEqual(rows[0].detail, [
-    "files.read - read a file",
-    "files.grep - search file contents",
-    "files.glob - list matching paths",
-  ]);
-  assert.deepEqual(toggleTargets("files", tools), ["files", "files.grep", "files.glob"]);
-});
-
-test("toggleTargets: a merged domain row fans out to the domain tool AND its absorbed siblings (t_7871a56a)", () => {
-  const tools = [
-    { name: "files", description: "read write edit", actions: [] },
-    { name: "files.grep", description: "search file contents" },
-    { name: "files.glob", description: "list matching paths" },
-    { name: "kanban", description: "the board" },
-  ];
+test("every tool the payload lists renders: the registry payload is the truth", () => {
+  // GET /tool-registry already excludes nothing; a client-side re-filter (the retired
+  // origin heuristic) would hide a tool the model is offered.
+  const wire: RegistryWire = {
+    modules: [
+      { name: "mcp", tools: [{ name: "server.thing", description: "an mcp tool", offered: true }] },
+      { name: "files", tools: [{ name: "files.read", description: "read", offered: true }] },
+    ],
+  };
   assert.deepEqual(
-    toggleTargets("files", tools),
-    ["files", "files.grep", "files.glob"],
-    "the exact-name shortcut must not strand the absorbed members",
+    toolGroups(wire).flatMap((g) => g.tools.map((t) => t.name)),
+    ["files.read", "server.thing"],
   );
-  // a dotless tool with NO dotted siblings still toggles itself alone
-  assert.deepEqual(toggleTargets("kanban", tools), ["kanban"]);
 });
 
-test("arming a tool disable names the tool-list consequence; enable is silent", () => {
+test("arming a module disable names the tool-list consequence; enable is silent", () => {
   assert.equal(registryNote("tools", false), "absent from the agent tool list");
   assert.equal(registryNote("tools", true), "");
 });
 
-test("ToolsList consumes the shared component and the fold wire", () => {
-  const src = readFileSync(join(root, "harness", "tools", "ui", "ToolsList.vue"), "utf8");
-  assert.ok(src.includes("<RegistryList"), "the shared component, not a bespoke list");
-  assert.ok(src.includes('kind="tools"'), "the tools namespace rides to the note law");
-  // the tab's source is the FOLD-AWARE read - a disabled tool keeps its row. The bare
-  // GET /tools (the executable registry the chat loop consumes) must never be this
-  // tab's source: it shrinks on a disable and strands the tool with no re-enable toggle
-  // - the one-way door.
-  assert.ok(src.includes('fetch("/tools?disabled=1")'), "self-contained fold-aware inventory fetch");
-  assert.ok(!src.includes('fetch("/tools")'), "the bare executable-registry fetch is never the tab's source");
-  assert.ok(src.includes("/disabled/tools"), "the toggle PUTs the tools namespace");
-  assert.ok(src.includes('from "./toolRows"'), "the row model lives in the pure helper (t_e06b38bc grouping)");
-  assert.ok(src.includes("toggleTargets"), "the group-parent toggle fans out to exact tool names");
-  assert.ok(!src.includes("composables/omega"), "no shell client dependency - module UI carries its own wiring");
-  assert.ok(src.includes("status === 501") && src.includes("toggleable.value = false"), "a missing seam renders read-only");
-  // the grouping contract lives in toolRows.ts (node-tested above).
+// the SFC wire pins (no DOM in this suite)
+
+test("ToolsList reads the ONE registry payload and keeps the fold seam for the toggle", () => {
+  assert.ok(toolsSrc.includes('fetch("/tool-registry")'), "the panel reads the registry payload");
+  assert.ok(!toolsSrc.includes('fetch("/tools'), "the old /tools inventory read is gone");
+  assert.ok(toolsSrc.includes("/disabled/tools"), "the toggle PUTs the tools namespace");
+  assert.ok(toolsSrc.includes("status === 501") && toolsSrc.includes("toggleable.value = false"), "a missing seam renders read-only");
+  assert.ok(!toolsSrc.includes("composables/omega"), "no shell client dependency - module UI carries its own wiring");
 });
 
-// regression: RegistryList gates with `v-if="rows.length"`. The rows binding must hand
-// RegistryList an array (computed, the AgentsPanel shape), not a function.
-test("ToolsList builds rows as a computed (arity trap: a plain function rows() renders empty)", () => {
-  const src = readFileSync(join(root, "harness", "tools", "ui", "ToolsList.vue"), "utf8");
-  assert.ok(src.includes("const rows = computed("), "rows computed, so :rows unwraps to the array");
-  assert.ok(!src.includes("function rows()"), "no plain-function row builder under :rows");
-  assert.ok(src.includes(':rows="visibleRows"'), "the shared component gets the rows binding (the band filter's survivors - card t_529628d5)");
+test("the panel is tool-first: header count, expander, tool rows, no per-tool toggle", () => {
+  assert.ok(toolsSrc.includes("const open = ref<string[]>([])"), "the collapse state starts empty (collapsed by default)");
+  assert.ok(toolsSrc.includes("tool-group-count"), "the header renders the live tool count");
+  assert.ok(toolsSrc.includes("tool-row-name"), "each tool is its own row");
+  assert.ok(toolsSrc.includes("tool-row-marker"), "a disabled tool wears the muted marker");
+  assert.equal((toolsSrc.match(/<TogglePill/g) ?? []).length, 1, "exactly ONE toggle face, on the group header");
+  // the pill sits in the group head, above the tool rows
+  const pillAt = toolsSrc.indexOf("<TogglePill");
+  const rowsAt = toolsSrc.indexOf('class="tool-rows"');
+  assert.ok(pillAt > 0 && pillAt < rowsAt, "the toggle is the header's control, never a tool's");
+  assert.ok(toolsSrc.includes("moduleToggleTargets"), "one click fans the module toggle out to its tools");
+  assert.ok(toolsSrc.includes('from "./toolRows"'), "the model lives in the pure helper");
+});
+
+test("the built-ins group is read-only: no pill and no expander in its section", () => {
+  const start = toolsSrc.indexOf("builtin-group");
+  assert.ok(start > 0, "the built-ins section renders");
+  const section = toolsSrc.slice(start, toolsSrc.indexOf("</section>", start));
+  assert.equal(section.includes("<TogglePill"), false, "built-ins are always on - nothing to toggle");
+  assert.equal(section.includes("tool-group-expander"), false, "built-ins are listed, not collapsed");
+  assert.ok(section.includes("agent runtime"), "the group's name is the loop, not a module");
+  assert.ok(section.includes("tool-row-name"), "each built-in is a row");
+});
+
+// regression: the count is a fact of the payload, not of the visible slice. A search
+// that shrank the header would relabel the module as having fewer tools than it owns.
+test("search narrows the rows, never the header count", () => {
+  const groups = toolGroups(payload());
+  const out = filterToolGroups(groups, "write");
+  assert.equal(out[0]!.count, 3);
+  assert.equal(out[0]!.tools.length, 1);
+});
+
+test("a module off in config carries its state, so the pill cannot pretend to enable it", () => {
+  const off = toolGroups({
+    modules: [
+      {
+        name: "mcp",
+        enabled: false,
+        toggleable: true,
+        tools: [{ name: "mcp.thing", description: "an mcp tool", offered: false }],
+      },
+    ],
+  });
+  assert.equal(off[0]!.enabled, false, "the config state rides the group");
+  assert.equal(off[0]!.off, true, "every tool is unoffered");
+  // a payload without the key stays enableable (the fold is the only switch)
+  assert.equal(toolGroups(payload())[0]!.enabled, true);
+  // the pill is disabled on a config-off module and names the real door
+  assert.ok(toolsSrc.includes("busy !== null || !g.enabled"), "the pill is disabled, not a no-op");
+  assert.ok(toolsSrc.includes("settings > modules"), "the pill names where the module switch lives");
+  assert.ok(toolsSrc.includes("!group.enabled"), "the toggle and its menu refuse a config-off module");
 });

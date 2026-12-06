@@ -1,54 +1,56 @@
-// omega webui: the TOOLS tab's MCP-origin exclusion. Pure-surface test like the
-// composition-test convention: the filter reads the ORIGIN FIELD the wire stamps
-// (core.Tool.Origin via GET /tools), never the name shape - native tools are dotted too
-// (sessions.search/shell.run stay), an MCP-origin tool is excluded whichever shape its
-// name has.
+// omega webui: the TOOLS tab renders the registry payload as the model sees it.
+//
+// The old panel filtered origin=mcp entries out of GET /tools ("MCP shows in the MCP tab
+// alone"). The tool-first panel reads GET /tool-registry instead: its modules array is the
+// model-facing inventory, and every tool the agent can be offered lists under the module
+// that registered it - MCP-registered tools included, under the mcp module. A client-side
+// origin filter would hide a tool the model can actually call, so this pins that the
+// grouping never re-filters the payload.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { nativeTools, toolRows, type ToolWire } from "../../harness/tools/ui/toolRows.ts";
+import { toolGroups, type RegistryWire } from "../../harness/tools/ui/toolRows.ts";
 
-// nativeTools: the exclusion (mandate 1 - MCP shows in the MCP tab alone)
-
-test("nativeTools excludes origin=mcp tools, keeps native dotted tools", () => {
-  const tools: ToolWire[] = [
-    { name: "files", description: "read write edit" },
-    { name: "sessions.search", description: "search past sessions" },
-    { name: "shell.run", description: "run a shell command" },
-    { name: "sequential-thinking.sequentialthinking", description: "think in steps", origin: "mcp" },
-    { name: "proof.echo", description: "server-qualified mcp tool", origin: "mcp" },
-  ];
-  const kept = nativeTools(tools).map((t) => t.name);
-  // native dotted tools STAY - dotted shape is not the disqualifier
-  assert.deepEqual(kept, ["files", "sessions.search", "shell.run"]);
+test("every payload tool lands in a group, whatever registered it", () => {
+  const wire: RegistryWire = {
+    modules: [
+      {
+        name: "files",
+        tools: [
+          { name: "files.read", description: "read a file", offered: true },
+          { name: "files.write", description: "write a file", offered: true },
+        ],
+      },
+      {
+        name: "mcp",
+        tools: [
+          { name: "sequential-thinking.sequentialthinking", description: "think in steps", offered: true },
+          { name: "proof.echo", description: "server-qualified mcp tool", offered: true },
+        ],
+      },
+    ],
+  };
+  const names = toolGroups(wire).flatMap((g) => g.tools.map((t) => t.name));
+  assert.deepEqual(names, [
+    "files.read",
+    "files.write",
+    "proof.echo",
+    "sequential-thinking.sequentialthinking",
+  ]);
+  assert.deepEqual(
+    toolGroups(wire).map((g) => g.name),
+    ["files", "mcp"],
+    "the mcp module is a group like any other",
+  );
 });
 
-test("nativeTools treats any dotted native tool as native (no name heuristics)", () => {
-  // a mcp-server-looking name with NO origin stamp is native data: the filter must.
-  const tools: ToolWire[] = [
-    { name: "server-looking.name", description: "native registry tool, unstamped" },
-  ];
-  assert.equal(nativeTools(tools).length, 1);
-});
-
-test("nativeTools does not mutate its input", () => {
-  const tools = [{ name: "shell.run", description: "run" }];
-  nativeTools(tools);
-  assert.equal(tools.length, 1);
-});
-
-// the rows pipeline consumes the FILTERED slice
-
-test("toolRows built from the filtered slice: no mcp rows or groups leak", () => {
-  const tools: ToolWire[] = [
-    { name: "delegate.task", description: "run a subagent" },
-    { name: "delegate.status", description: "watch the subagents" },
-    { name: "shell.run", description: "run a command" },
-    { name: "sequential-thinking.sequentialthinking", description: "think in steps", origin: "mcp" },
-  ];
-  const rows = toolRows(nativeTools(tools), []);
-  const names = rows.map((r) => r.name);
-  assert.equal(names.includes("sequential-thinking.sequentialthinking"), false);
-  assert.equal(names.includes("sequential-thinking"), false);
-  assert.deepEqual(names, ["delegate", "shell.run"]);
+test("the grouping is a pure projection: no mutation, no re-sorting of the wire objects", () => {
+  const wire: RegistryWire = {
+    modules: [
+      { name: "delegate", tools: [{ name: "delegate.task", description: "spawn", offered: true }] },
+    ],
+  };
+  const before = JSON.stringify(wire);
+  toolGroups(wire);
+  assert.equal(JSON.stringify(wire), before);
 });
