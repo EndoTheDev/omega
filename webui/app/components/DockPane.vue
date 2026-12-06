@@ -95,9 +95,36 @@
       </template>
     </DockSplitNode>
 
+    <!-- THE STACK: a container holding more than one view renders them as collapsible
+         sections, each with its own header; a one-view container keeps the plain outlet,
+         where the band title IS the view's title. -->
+    <div
+      v-if="stackViews.length > 1"
+      class="dock-stack">
+      <DockSection
+        v-for="(view, i) in stackViews"
+        :key="sectionKey(view)"
+        :title="tabTitle(view)"
+        :tab-key="sectionKey(view)"
+        :icon="tabIcon(view)"
+        :expanded="!collapsedRows.includes(sectionKey(view))"
+        :draggable="stackMemberIndex(view) !== null"
+        :pane-id="node.id"
+        :host-index="activeIndex"
+        :member-index="stackMemberIndex(view)"
+        @toggle="toggleSection(sectionKey(view))">
+        <div class="dock-content">
+          <slot
+            :name="sectionOutlet(view)"
+            :pane="node.id"
+            :tab="view" />
+        </div>
+      </DockSection>
+    </div>
+
     <!-- the pane's active tab: the slot app.vue forwards by outlet name -->
     <div
-      v-if="outletName"
+      v-else-if="outletName"
       class="dock-content">
       <slot
         :name="outletName"
@@ -173,6 +200,7 @@
     DOCK_CHAT_OPEN_KEY,
     DOCK_TAB_TITLE_KEY,
     DOCK_DRAFT_FOCUS_KEY,
+    containerViews,
     lastTabLocked as lastTabLockedIn,
     type DockPane as DockPaneNode,
     type DockTab,
@@ -189,10 +217,11 @@
     type StripChip,
   } from "../composables/dockables";
   import { CONTEXT_MENU_KEY, type ContextMenuEntry, type ContextMenuItem } from "../composables/contextMenu";
-  import { endGesture, onGestureEnd, tabDrag, zoneForPointer, zoneRectFractions, type DragZone, type ZoneRect } from "../composables/dockdnd";
+  import { endGesture, onGestureEnd, tabDrag, tabDropTarget, zoneForPointer, zoneRectFractions, type DragZone, type TabChipRect, type TabDropTarget, type ZoneRect } from "../composables/dockdnd";
   import { splitFitsZone, paneMenuItems, type SplitDirection } from "../composables/panes";
   import { ghostPreview, ghostRegistry, type GhostPreview } from "../composables/dockghost";
   import DockGhost from "./DockGhost.vue";
+  import DockSection from "./DockSection.vue";
   import TabBand from "./ui/TabBand.vue";
   import TabStrip from "./ui/TabStrip.vue";
   import type { TabStripEntry } from "./ui/tabStrip";
@@ -368,6 +397,34 @@
     return "pane-" + c as `pane-${DockComponentName}`;
   });
 
+  // THE STACK: the active container's views, host first. More than one renders sections;
+  // one keeps the plain outlet and the band title stays the view's title. A hidden
+  // view stays hidden here too - the chip's visibility flag governs its section alike.
+  // Collapse is per-pane session state.
+  const stackViews = computed(() =>
+    (activeTab.value ? containerViews(activeTab.value) : []).filter((v) => !tabHidden(v)),
+  );
+  /** the member's index among the container's members, unfiltered: the hidden-filtered
+   *  section list skips rows, so its position never addresses `members` directly. */
+  function stackMemberIndex(view: DockTab): number | null {
+    const tab = activeTab.value;
+    if (!tab) return null;
+    const index = containerViews(tab).indexOf(view) - 1;
+    return index >= 0 ? index : null;
+  }
+  const collapsedRows = ref<readonly string[]>([]);
+  function sectionKey(view: DockTab): string {
+    return view.component + "\u0000" + (view.key ?? view.viewer?.name ?? "");
+  }
+  function sectionOutlet(view: DockTab): `pane-${DockComponentName}` {
+    return "pane-" + view.component as `pane-${DockComponentName}`;
+  }
+  function toggleSection(key: string): void {
+    collapsedRows.value = collapsedRows.value.includes(key)
+      ? collapsedRows.value.filter((k) => k !== key)
+      : [...collapsedRows.value, key];
+  }
+
   const kindClass = computed(
     () => "kind-" + (activeTab.value?.component ?? "empty"),
   );
@@ -408,6 +465,7 @@
         badge: tabBadge(t),
         active: i === activeIndex.value,
         caret: dropIdx.value === i,
+        join: joinIdx.value === i,
         refused: refusedIdx.value === i,
         closable: tabClosable(t),
         locked: lastTabLocked.value,
@@ -452,6 +510,9 @@
 
   // one caret per pane: the index BEFORE which to insert.
   const dropIdx = ref<number | null>(null);
+  // THE JOIN: the chip whose container a release would move the dragged view INTO (drop-on).
+  // A caret and a join are exclusive - a chip's middle band joins, a gap takes the caret.
+  const joinIdx = ref<number | null>(null);
   const refusedIdx = ref<number | null>(null);
   const dropHover = ref(false);
   const dropZone = ref<DragZone | null>(null);
@@ -568,16 +629,34 @@
     return api.seatOk(d.component, props.node.id);
   }
 
-  function caretIndexFor(e: DragEvent): number {
-    const tabs = tabsEl.value?.querySelectorAll<HTMLElement>(".dock-tab") ?? [];
-    for (const el of tabs) {
+  /** the rendered chips in viewport coordinates: the pure drop read's input, in strip order. */
+  function chipRects(): TabChipRect[] {
+    const out: TabChipRect[] = [];
+    for (const el of tabsEl.value?.querySelectorAll<HTMLElement>(".dock-tab") ?? []) {
+      const index = Number.parseInt(el.dataset.index ?? "-1", 10);
+      if (index < 0) continue;
       const r = el.getBoundingClientRect();
-      if (e.clientX >= r.left && e.clientX <= r.right) {
-        const i = Number.parseInt(el.dataset.index ?? "-1", 10);
-        return e.clientX < r.left + r.width / 2 ? i : i + 1;
-      }
+      out.push({ index, left: r.left, width: r.width });
     }
-    return tabs.length; // over the bar but between/beyond tabs
+    return out;
+  }
+
+  /** the pure read over the strip; the dragged tab's OWN chip never joins (no self-move), and
+   *  a multi-instance tab never joins at all - as the dragged view or as the host - so the
+   *  strip's caret is the only landing it knows, exactly like the pure op's refusal. */
+  function dropTargetAt(e: DragEvent): TabDropTarget {
+    const target = tabDropTarget(chipRects(), e.clientX);
+    const d = tabDrag.current();
+    if (!d) return target;
+    if (dockableOf(d.component).policy === "multi") return { join: null, caret: target.join ?? target.caret };
+    if (target.join !== null) {
+      const host = props.node.tabs[target.join];
+      if (host && dockableOf(host.component).policy === "multi") return { join: null, caret: target.join };
+    }
+    if (target.join !== null && d.paneId === props.node.id && d.index === target.join) {
+      return { join: null, caret: target.join };
+    }
+    return target;
   }
 
   // toIndex contract (moveTab).
@@ -588,9 +667,11 @@
   function refuse(e: DragEvent): void {
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
-    refusedIdx.value = caretIndexFor(e);
+    const t = tabDropTarget(chipRects(), e.clientX);
+    refusedIdx.value = t.join ?? Math.min(t.caret, Math.max(0, props.node.tabs.length - 1));
     dropHover.value = false;
     dropIdx.value = null;
+    joinIdx.value = null;
     dropZone.value = null;
     predicted.value = null;
   }
@@ -603,9 +684,11 @@
     if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
     dropHover.value = true;
     refusedIdx.value = null;
-    dropZone.value = null; // the bar's band: the caret predicts, zones clear
+    dropZone.value = null; // the bar's band: the caret or the join predicts, zones clear
     predicted.value = null;
-    dropIdx.value = caretIndexFor(e);
+    const target = dropTargetAt(e);
+    joinIdx.value = target.join;
+    dropIdx.value = target.caret;
   }
 
   function onTabbarDrop(e: DragEvent) {
@@ -613,9 +696,16 @@
     e.stopPropagation();
     const d = payloadOf(e);
     if (d && dropAllowed()) {
-      const idx = dropIdx.value ?? caretIndexFor(e);
-      const adj = d.p === props.node.id ? postRemoval(idx, d.t) : idx;
-      api.moveTab(d.p, d.t, props.node.id, adj);
+      const join = joinIdx.value;
+      if (join !== null) {
+        // DROP-ON: the view moves INTO that container, where it stacks as a section
+        api.moveViewInto(d.p, d.t, props.node.id, join);
+      } else {
+        // DROP-BETWEEN: the strip reorders, no container touched
+        const idx = dropIdx.value ?? dropTargetAt(e).caret;
+        const adj = d.p === props.node.id ? postRemoval(idx, d.t) : idx;
+        api.moveTab(d.p, d.t, props.node.id, adj);
+      }
     }
     clearDrop();
   }
@@ -633,8 +723,10 @@
       refusedIdx.value = null;
       dropZone.value = null;
       predicted.value = null;
+      joinIdx.value = null; // the band's padding: no chip under the pointer
       return;
     }
+    joinIdx.value = null; // off the strip: only the caret/zone reads apply
     const d = tabDrag.current();
     // the split zones self-drop; THE SHAPE LAW bounds the read by the pane's ZONE - a
     // sidebar has no left/right half at all, so that split cannot even be entered.
@@ -671,6 +763,7 @@
     // kill the global gesture record the next pane's dragover still reads.
     dropHover.value = false;
     dropIdx.value = null;
+    joinIdx.value = null;
     refusedIdx.value = null;
     dropZone.value = null;
     predicted.value = null;
@@ -706,6 +799,7 @@
   const clearLocal = () => {
     dropHover.value = false;
     dropIdx.value = null;
+    joinIdx.value = null;
     refusedIdx.value = null;
     dropZone.value = null;
     predicted.value = null;

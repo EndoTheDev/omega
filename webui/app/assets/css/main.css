@@ -849,6 +849,16 @@ button.door-dimmed[aria-disabled="true"] {
   outline: 2px dashed var(--err);
   outline-offset: -3px;
 }
+/* THE JOIN TARGET: a release on this chip's middle band moves the dragged view INTO its
+   container. A filled accent ring, never the caret bar - the two gestures must read apart
+   at a glance (the caret is the reorder, the ring is the stack). Layout-inert like every
+   drop affordance. */
+.dock-tab.drop-join {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text);
+}
 
 /* card t_0e833eae: the docking prediction overlay - a tab dragged over
    ANOTHER pane's body lights its landing zone. The overlay is an absolute
@@ -945,6 +955,99 @@ button.door-dimmed[aria-disabled="true"] {
   flex: 1;
   min-height: 0;
 }
+
+/* THE STACK: a container holding more than one view renders its members as collapsible
+   sections under the band (Q14 - never an inner sub-tab bar). The stack takes the pane's
+   body and keeps the tucked card's -8px top, exactly like .dock-content does. Expanded
+   sections share the body's height; a collapsed one shrinks to its header row. */
+.dock-pane > .dock-stack {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  margin-top: calc(-1 * var(--r-pane));
+}
+.dock-section {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+}
+.dock-section.collapsed {
+  flex: 0 0 auto;
+}
+.dock-section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 26px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: var(--text-dim);
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--stroke);
+  cursor: pointer;
+  user-select: none;
+}
+.dock-section:first-child > .dock-section-head {
+  border-top: 0;
+}
+.dock-section-head:hover {
+  color: var(--text);
+  background: var(--z1-raised);
+}
+.dock-section-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.dock-section-head[draggable="true"] {
+  cursor: grab;
+}
+.dock-section-chevron {
+  flex: 0 0 auto;
+  opacity: 0.7;
+  transition: transform 120ms ease;
+}
+.dock-section-chevron.closed {
+  transform: rotate(-90deg);
+}
+.dock-section-ic {
+  flex: 0 0 auto;
+  opacity: 0.85;
+}
+.dock-section-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dock-section-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+/* the member rows reorder by their headers: a 2px accent line on the landing edge, the
+   same read the strip's caret uses */
+.dock-section.drop-before::before,
+.dock-section.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent);
+  z-index: 3;
+}
+.dock-section.drop-before::before { top: 0; }
+.dock-section.drop-after::after { bottom: 0; }
 
 .dock-menu {
   position: absolute;

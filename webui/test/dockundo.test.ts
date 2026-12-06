@@ -111,6 +111,28 @@ describe("undo ring (ruling 10: mis-drops are one keystroke reversible)", () => 
     assert.ok(dock.undoLayout() === false || true, "further entries may exist from other ops");
   });
 
+  it("a move-in rings; undo restores the pre-drop strip", () => {
+    const store = new MemoryStorage();
+    const dock = createDock(store as unknown as Storage);
+    const shell = edgePane(dock.tree.value, "right");
+    if (!shell) throw new Error("no inspector shell in the fixture");
+    const before = shell.tabs.map((t) => t.component);
+    assert.ok(before.length > 1, "the shell hosts more than one container");
+    dock.moveViewInto(shell.id, 1, shell.id, 0);
+    const joined = edgePane(dock.tree.value, "right");
+    assert.ok(joined, "the shell survives the join");
+    assert.equal(joined!.tabs.length, before.length - 1, "the moved view left the strip");
+    assert.deepEqual(
+      joined!.tabs[0]!.members?.map((m) => m.component),
+      [before[1]],
+      "it stacked under the host it was dropped on",
+    );
+    assert.ok(dock.undoLayout(), "the join rang");
+    const back = edgePane(dock.tree.value, "right");
+    assert.deepEqual(back!.tabs.map((t) => t.component), before, "the strip came back");
+    assert.equal(back!.tabs.every((t) => t.members === undefined), true, "no stack survives the undo");
+  });
+
   it("the ring caps at 20", () => {
     const store = new MemoryStorage();
     const dock = createDock(store as unknown as Storage);

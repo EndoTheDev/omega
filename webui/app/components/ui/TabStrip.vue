@@ -18,6 +18,7 @@
         :class="{
           active: tab.active,
           'caret-before': tab.caret,
+          'drop-join': tab.join,
           'drop-refused': tab.refused,
           'ic-only': tab.iconOnly,
         }"
