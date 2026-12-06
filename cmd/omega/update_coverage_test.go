@@ -309,22 +309,15 @@ func TestCopyFileEmptyReader(t *testing.T) {
 	}
 }
 
-// TestFindFileInArchiveExactName: the console twin arrives as "omega.com", which the
-// exe/extensionless probes of findInArchive never match.
-func TestFindFileInArchiveExactName(t *testing.T) {
-	tmp := t.TempDir()
-	nested := filepath.Join(tmp, "omega-v9.9.9")
-	if err := os.MkdirAll(nested, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := findFileInArchive(tmp, "omega.com"); got != "" {
-		t.Fatalf("findFileInArchive found %q in an archive carrying no twin", got)
-	}
-	twin := filepath.Join(nested, "omega.com")
-	if err := os.WriteFile(twin, []byte("twin"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := findFileInArchive(tmp, "omega.com"); got != twin {
-		t.Fatalf("findFileInArchive = %q, want %q", got, twin)
+// TestAssetMissErrorNamesTheCollapse: a binary older than the one-binary collapse asks
+// for a name that died at 0.19.6. The miss has to say so and point at the release page -
+// "no release asset for ..." alone leaves an old updater retrying a dead name.
+func TestAssetMissErrorNamesTheCollapse(t *testing.T) {
+	err := assetMissError("windows", "amd64", "v0.19.6")
+	msg := err.Error()
+	for _, want := range []string{"windows/amd64", "v0.19.6", "0.19.6", "one pre-built binary per OS", "releases"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("asset miss message %q lacks %q", msg, want)
+		}
 	}
 }

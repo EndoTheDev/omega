@@ -56,40 +56,28 @@ run and a deploy cannot hold that port at once.
 Division of labor: the Windows machine proves Windows things (the desktop, the sandbox,
 dev work); the Pi proves Linux things (this bench, and native arm64 from the same tree).
 
-## The desktop asset bench
+## The linux window smoke (from source)
 
-`scripts/desktop-bench-linux.sh <omega-<version>-desktop-linux-<arch>.tar.gz> [arm64|amd64]`
-runs the PACKAGED asset - the file a user downloads, not a dev build - inside one
-throwaway container on this host's engine, from the repository root:
+The linux window is not a release asset: the release carries one cgo-free binary per
+arch, and the window-capable build (`-tags "desktop,gtk3"`, cgo, GTK3 + WebKitGTK) is
+built from source when the shell changes. `scripts/desktop-window-smoke.sh <home>
+<omega-binary> <log> [screenshot.png]` boots one on the current display and requires a
+MAPPED `omega` window at the window's own size - never the unmapped 10x10 helper Wails
+keeps for its instance lock - plus a screenshot that carries more than one colour,
+because a mapped but blank webview screenshots just as green.
 
-1. extract the tarball and run its `install.sh` for real,
-2. require the installed binary, the `~/.local/bin` link, the app-menu entry (with the
-   window's own `Exec`) and the icon,
-3. `omega desktop --headless-health` against a fresh seeded home and require
-   `"status":"ok"`,
-4. serve that home and require `/settings` to carry the three window knobs and
-   `desktop.instances`, and `/instances` to answer,
-5. `xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session` boots the window twice.
-   First with `scripts/desktop-sni-watcher.py` holding `org.kde.StatusNotifierWatcher`
-   on the session bus: the shell must register its item (the host logs
-   `registered: /StatusNotifierItem`) and `xdotool` must find a MAPPED `omega` window at
-   the window's own size - never the unmapped 10x10 helper Wails keeps for its instance
-   lock. `window.png` is the visual receipt and it must carry more than one colour,
-   because a mapped but blank webview screenshots just as green. Then on a bare session
-   with no host: the window must still open and the missing tray must be one log line,
-   never the boot-failure dialog,
-6. `uninstall.sh` and require the link, the entry, the icon and the tree gone.
+Run it under a virtual display with a tray host on the session bus:
 
-On the Pi, the same command the deploy uses:
+    xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- bash -c '
+      python3 scripts/desktop-sni-watcher.py --timeout 90 > tray.log &
+      sleep 1
+      bash scripts/desktop-window-smoke.sh "$HOME" bin/omega window.log window.png'
 
-    ssh pibtw 'cd /home/endo/dev/omega && BENCH_OUT=/home/endo/dev/bench \
-      bash scripts/desktop-bench-linux.sh dist/omega-v0.19.2-desktop-linux-arm64.tar.gz arm64'
-
-A bare Xvfb session has no StatusNotifier host, so the tray registers its D-Bus object
-and is not drawn - that is the container's limit, not the asset's. The window, the
-settings section and the instance list are the parts this bench can prove. It is not a
-CI gate: the release workflow runs the same shape on native runners, and red there means
-no release.
+The host logs `registered: /StatusNotifierItem` when the tray item claims
+`org.kde.StatusNotifierWatcher`; on a bare session with no host the window must still
+open and the missing tray must be one log line, never the boot-failure dialog. The
+release workflow no longer runs this gate - `scripts/desktop-package_test.sh` pins that
+the linux desktop lane stays retired, so this is the bench a shell change runs by hand.
 
 ## The test door (Windows Sandbox)
 

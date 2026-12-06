@@ -63,21 +63,21 @@ if it isn't already:
 export PATH="$HOME/go/bin:$PATH"   # add to ~/.bashrc or ~/.zshrc
 ```
 
-Releases also ship prebuilt binaries for all platforms (with the webui
+Releases also ship one prebuilt binary per OS (with the webui
 embedded) at [github.com/EndoTheDev/omega/releases](https://github.com/EndoTheDev/omega/releases).
-Windows users can also grab the desktop zip from the same releases
-page - unpack it anywhere, run omega.exe, and the app window opens
-with tray control and the setup wizard on first run.
 
-On Windows the release carries two images: `omega.exe` (windowed - a
-double-click lands on the app window) and `omega.com` (the console twin
-cmd.exe and PowerShell wait on). PATHEXT resolves `.COM` before `.EXE`,
-so typing `omega` in a shell runs the console twin, and `omega update`
-installs both.
+Windows: `omega-vX.Y.Z-windows_amd64.zip` holds one image. Double-click
+`omega.exe` and the app window opens (tray control, the setup wizard on
+first run); run `omega` in a terminal and the same exe attaches to that
+console and runs the CLI. `install.ps1` inside the archive adds the Start
+Menu entry and an uninstall entry. The `-windows-desktop` archive retired
+at 0.19.6.
 
-Linux users take `omega-vX.Y.Z-desktop-linux-arm64.tar.gz` (arm64;
-`desktop-linux-amd64` for x86), unpack it, and run the bundled binary - the
-same window, tray, and settings as on Windows.
+Linux: `omega-vX.Y.Z-linux_amd64.tar.gz` (`linux_arm64` for 64-bit ARM).
+Unpack it, run `omega setup`, then `omega serve` and open the address in a
+browser. The `-desktop-linux` archive retired at 0.19.6: the window is a
+from-source build (`go build -tags "desktop,gtk3"`), because a
+WebKitGTK-linked binary cannot be the one binary a headless server runs.
 
 The macOS desktop ships too: `omega-vX.Y.Z-desktop-darwin-arm64.zip` for
 Apple Silicon, `desktop-darwin-amd64` for Intel. The app is unsigned - the

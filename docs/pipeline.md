@@ -508,112 +508,73 @@ dev tip (pinned - scheduled runs otherwise default to master):
    lane with no provider - model-driven journeys SKIP loudly, the
    presentation journeys decide the build.
 3. Green -> tag `vX.Y.(Z+1)-nightly.YYYYMMDD` and push it. `release.yml`
-   fires on the tag push for free and ships the platform assets plus the Windows,
-   macOS and linux desktop assets, flagged prerelease (the Discord announcement
-   step is quarantined to stable releases - the word is the marketing moment).
+   fires on the tag push for free and ships one pre-built binary per OS plus the macOS
+   desktop assets, flagged prerelease (the Discord announcement step is quarantined to
+   stable releases - the word is the marketing moment).
 4. Red or partial -> NO tag. The run summary carries an alert block and
    GitHub notifies the failed scheduled run; master keeps its current
    soak point.
 5. Green re-run on a day that already has its nightly skips loudly
    (one nightly per day).
 
-## The linux desktop asset (copy-boot before publish)
+## The Windows asset (one binary, copy-boot before publish)
 
-Every tag also ships `omega-<version>-desktop-linux-<arch>.tar.gz`, arm64 first (the
-Pi class hardware) and amd64 second. The `desktop-linux` job in `release.yml` runs as a
-matrix, each arch on its own native runner (`ubuntu-24.04`, `ubuntu-24.04-arm`): the
-window is a cgo build linking GTK3 + WebKitGTK, which cannot be cross-compiled without
-a sysroot. It builds the SPA, compiles with the tag baked in and
-`-tags "desktop,gtk3"` (`desktop` is the shell's own gate - the plain linux build stays
-cgo-free and windowless; `gtk3` is the Wails backend with the drag/resize bridge the
-page's frameless header drives), then `scripts/desktop-package-linux.sh` packs the
-binary with `install.sh`, `uninstall.sh`, the `.desktop` entry, the mark and the example
-configs. Install copies into `${XDG_DATA_HOME:-~/.local/share}/omega`, links
-`~/.local/bin/omega` and installs the app-menu entry.
+Every tag ships one Windows archive, `omega-<version>-windows_amd64.zip`. The `windows`
+job in `release.yml` (windows-latest) builds the SPA, compiles `omega.exe` with the tag
+baked in and the windowed subsystem (`-ldflags "-H=windowsgui"`), and
+`scripts/desktop-package.ps1` packs it with `install.ps1` and `uninstall.ps1`: install
+copies into `%LOCALAPPDATA%\Programs\omega`, writes a Start Menu shortcut that runs
+`omega desktop`, and writes the HKCU uninstall entry; uninstall removes all three.
 
-The packer reads the ELF before it stages anything: the machine must match the arch the
-asset names, and the binary must link `webkit2gtk` - a core build links neither, and an
-asset named desktop whose window cannot open is the failure the read exists to catch.
+The image is both faces. cmd/omega/console_windows.go attaches the calling console on a
+terminal launch, so the same exe prints in place for `omega --version` and runs the CLI
+loop, while a double-click (a launcher with no parent console) opens the window. The
+console-subsystem twin (`omega.com`) retired at 0.19.6 with the one-binary collapse:
+install.ps1 and the updater remove a twin an older release left in the install slot, and
+`omega update` heals it even on a no-op run. cmd.exe and PowerShell do not wait for a
+GUI-subsystem child, so a typed `omega` prints in place but the prompt returns first -
+scripts that need the exit code use `start /wait omega ...`, or bash/git-bash, which
+waits for the child it forked.
 
-The packer answers the `packaged <path>` line it wrote, and the job captures that line
-into its output: the copy-boot, the artifact upload and the publish list all read it, so
-the asset name has one spelling instead of one per consumer.
-`scripts/desktop-package_test.sh` reds when the workflow's names and the packers'
-disagree.
-
-The copy-boot gate runs BEFORE anything publishes, on each runner:
-
-1. extract the tarball and run `install.sh` for real,
-2. require the installed binary, the `~/.local/bin` link, the menu entry and the icon,
-3. boot the INSTALLED binary against a seeded home (`OMEGA_HOME=<seed> omega desktop
---headless-health`) and require `"status":"ok"`,
-4. serve that home and require `/settings` to carry the three desktop knobs and
-   `/instances` to answer - the surfaces the settings section and the tray read,
-5. `xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session --
-scripts/desktop-window-smoke.sh` boots the window on a virtual display with
-   `scripts/desktop-sni-watcher.py` holding `org.kde.StatusNotifierWatcher` on that
-   session bus, so the tray registers for real: the runner requires the item in the
-   host's log and a real `omega` window, MAPPED (Wails keeps an unmapped 10x10 helper
-   under the same name for its instance lock) and at least the window's own minimum
-   size, then captures `window.png` and requires it to carry more than one colour - a
-   mapped but blank webview is the other way this gate can lie,
-6. uninstall and require the link, the entry, the icon and the tree gone.
-
-A red step fails `desktop-linux`; the `release` job needs both desktop jobs, so a red
-smoke means no release at all. The release job downloads every `desktop-*` artifact into
-`dist/` before the checksum step, so `scripts/release-checksums.sh` hashes each archive
-that sits at the top level of `dist/` - one line per asset, under its release filename -
-and the `files:` list publishes them.
-
-`scripts/desktop-bench-linux.sh` runs the same shape against a built tarball inside a
-container on the Pi's Docker engine - the same asset a user downloads, not a dev build
-([bench.md](bench.md)).
-
-## The Windows desktop asset (copy-boot before publish)
-
-Every tag also ships `omega-<version>-windows-desktop.zip`. The
-`desktop-windows` job in `release.yml` (windows-latest) builds the SPA,
-compiles `omega.exe` with the tag baked in and the windowed subsystem
-(`-ldflags "-H=windowsgui"`), and `omega.com` with the same tag and the
-console subsystem (no `-H` flag), then
-`scripts/desktop-package.ps1` packs the pair with
-`install.ps1` and `uninstall.ps1`: install copies into
-`%LOCALAPPDATA%\Programs\omega`, writes a Start Menu shortcut that runs
-`omega desktop`, and writes the HKCU uninstall entry; uninstall removes
-all three.
-
-The pair is the shell contract: `omega.exe` keeps the double-click path
-(a windowed image never paints a console), `omega.com` is what PATHEXT
-resolves the typed word `omega` to (`.COM` before `.EXE`), and both
-cmd.exe and PowerShell wait on it instead of racing the prompt.
-
-The packer reads both images before it stages anything:
-`scripts/desktopicon -subsystem` refuses a PE whose subsystem is not 2
-(`IMAGE_SUBSYSTEM_WINDOWS_GUI`), naming the subsystem it found and the
-`-ldflags "-H=windowsgui"` fix, and `-console` refuses a twin whose
-subsystem is not 3 (`IMAGE_SUBSYSTEM_WINDOWS_CUI`). A console image
-allocates a terminal behind every windowed start, and a windowed twin
-races the prompt it exists to fix, so handing the packer either is a red
-step with nothing staged, not a release note. The `windows_amd64` cross
-build does not use the packer, so its step runs the same reads on its own
-two images before the zip.
+The packer reads the image before it stages anything: `scripts/desktopicon -subsystem`
+refuses a PE whose subsystem is not 2 (`IMAGE_SUBSYSTEM_WINDOWS_GUI`), naming the
+subsystem it found and the `-ldflags "-H=windowsgui"` fix.
 
 The copy-boot gate runs BEFORE anything publishes:
 
 1. extract the zip and run `install.ps1` for real,
-2. require the installed `omega.exe`, the installed `omega.com` (run it
-   with `--version`), the Start Menu shortcut and the
-   uninstall entry, with an `UninstallString`,
-3. boot the INSTALLED exe against a copy of a seeded home
+2. require the installed `omega.exe` with no `omega.com` beside it, the Start Menu
+   shortcut and the uninstall entry, with an `UninstallString`,
+3. run the INSTALLED exe with `--version` through a redirected `Start-Process -Wait` and
+   require exit 0 plus the tag in the output - the console attach, proven with no human
+   at the keyboard,
+4. boot the INSTALLED exe against a copy of a seeded home
    (`OMEGA_HOME=<copy> omega.exe desktop --headless-health`) and require
    `"status":"ok"` and exit 0,
-4. uninstall and require the tree, the shortcut and the entry gone.
+5. uninstall and require the tree, the shortcut and the entry gone.
 
-A red step fails `desktop-windows`; the `release` job needs that job, so
-a red smoke means no release at all. The release job downloads the zip
-into `dist/` before the checksum step, so `scripts/release-checksums.sh`
-hashes it under its release filename, and the `files:` list publishes it.
-The desktop asset leads the release body's Downloads block.
+A red step fails `windows`; the `release` job needs that job, so a red smoke means no
+release at all. The release job downloads the archive into `dist/` before the checksum
+step, so `scripts/release-checksums.sh` hashes it under its release filename, and the
+`files:` list publishes it. The archive leads the release body's Downloads block.
+
+## The linux assets (one tarball per arch)
+
+`omega-<version>-linux_amd64.tar.gz` and `omega-<version>-linux_arm64.tar.gz` are the
+release job's own cross builds: the cgo-free binary plus the example configs, one per
+arch. They are the one Linux download and the updater's target on both arches.
+
+The window-capable linux build (`-tags "desktop,gtk3"`, cgo, GTK3 + WebKitGTK) is not a
+release asset. It links WebKitGTK at build time, so a host without `libwebkit2gtk-4.1`
+fails at exec - which rules it out as the single Linux binary a headless server or Pi
+update installs, and rules out a second asset under the one-binary law. The from-source
+window build still compiles; `scripts/desktop-window-smoke.sh` boots one on a virtual
+display with `scripts/desktop-sni-watcher.py` holding the tray host, and is the witness
+when the shell changes ([bench.md](bench.md)).
+
+The linux desktop lane (job, packer, container bench) retired at 0.19.6 with the
+collapse: `scripts/desktop-package_test.sh` pins that it stays retired and that one
+tarball per arch is what publishes.
 
 The installer is those two scripts, not an external toolchain: Wails v3's
 `wails3 package` plans nsis/msix from a wails.yaml project manifest and
@@ -799,12 +760,10 @@ stable channel from ever seeing a nightly.
 | `scripts/fixture-boot.sh`          | boot a binary over a copied legacy-store fixture; health + green migration                                                                                        |
 | `scripts/store-fixture-extract.py` | sanitize a real legacy store into a committable fixture + its manifest                                                                                            |
 | `scripts/prod-deploy.sh`           | the push word's deploy leg: eight steps, copy-boot before the flip                                                                                                |
-| `.github/workflows/release.yml`    | the tag push's release: the platform assets + the copy-booted desktop assets (Windows, linux arm64/amd64), checksums, publish                                     |
-| `scripts/desktop-package.ps1`      | packs the Windows desktop asset: portable tree + `install.ps1`/`uninstall.ps1`, refusing an exe that is not a windowed image                                      |
-| `scripts/desktop-package-linux.sh` | packs the linux desktop asset: binary + `install.sh`/`uninstall.sh`, the `.desktop` entry and mark, refusing an ELF of the wrong machine or one without WebKitGTK |
-| `scripts/desktop-window-smoke.sh`  | the window gate: boot the desktop on the current display and require a MAPPED omega window at its own size, plus a painted screenshot                             |
-| `scripts/desktop-sni-watcher.py`   | the bench's tray host: claims `org.kde.StatusNotifierWatcher` so the StatusNotifierItem registers on a bare X session                                             |
-| `scripts/desktop-bench-linux.sh`   | runs the packaged linux asset through the same gate inside a container on the bench host                                                                          |
+| `.github/workflows/release.yml`    | the tag push's release: one pre-built binary per OS (windows zip, linux tarball per arch), the darwin assets, checksums, publish                                                                   |
+| `scripts/desktop-package.ps1`      | packs the one Windows asset: the GUI `omega.exe` + `install.ps1`/`uninstall.ps1`, refusing an exe that is not a windowed image                                   |
+| `scripts/desktop-window-smoke.sh`  | the window gate: boot a source-built linux window on the current display and require a MAPPED omega window at its own size, plus a painted screenshot             |
+| `scripts/desktop-sni-watcher.py`   | the window smoke's tray host: claims `org.kde.StatusNotifierWatcher` so the StatusNotifierItem registers on a bare X session                                     |
 
 Journeys (run 3b) wire their suite in as `scripts/journeys/run.sh`;
 train-pass already calls that path when it exists.

@@ -41,14 +41,28 @@ func assetNameForOS(goos, goarch string) string {
 	return goos + "_" + goarch
 }
 
+// assetGoneHint is the pointer a binary older than the one-binary collapse gets when the
+// release carries no archive it can match. The names it looked for died at 0.19.6; the
+// per-OS archive that replaced them is the download, not a retry of the same name.
+const assetGoneHint = "Release assets collapsed to one pre-built binary per OS at 0.19.6 - the -desktop archives are gone. Download the single archive for %s/%s from https://github.com/%s/releases"
+
+// assetMissError names the missing asset and, for a caller that can only be an older
+// binary, points at the collapsed shape instead of leaving it retrying a dead name.
+func assetMissError(goos, goarch, tag string) error {
+	return fmt.Errorf("no release asset for %s/%s in %s. %s", goos, goarch, tag,
+		fmt.Sprintf(assetGoneHint, goos, goarch, repoSlug))
+}
+
 // findAsset returns the download URL for the asset matching the current OS/arch,.
 func findAsset(assets []githubAsset, goos, goarch string) string {
 	target := assetNameForOS(goos, goarch)
 	for _, a := range assets {
-		// ponytail: the "." anchor excludes the -desktop assets (the linux
-		// desktop archive sorts before the server archive and a bare
-		// substring match installs a Wails binary on headless hosts);
-		// anchor on the archive suffix, not a name list.
+		// ponytail: the "." anchor matches the platform token only where a
+		// filename ends the token (goos_goarch.). A name that merely carries
+		// the token inside a dash-joined variant is not this platform's
+		// archive, and a bare substring match put a Wails window binary on
+		// headless hosts once already. Anchor on the archive suffix, not a
+		// name list.
 		if strings.Contains(a.Name, target+".") {
 			return a.BrowserDownloadURL
 		}
@@ -135,80 +149,33 @@ var githubAPIBase = "https://api.github.com"
 // repoSlug is the repo whose releases omega installs.
 const repoSlug = "EndoTheDev/omega"
 
-// consoleTwinName is the Windows console-subsystem twin shipped beside omega.exe.
-// PATHEXT resolves .COM before .EXE, so the typed word `omega` runs the twin, which
-// cmd.exe and PowerShell wait on; the windowed exe keeps the double-click path.
-const consoleTwinName = "omega.com"
+// retiredTwinName is the console-subsystem image releases carried beside omega.exe
+// before the one-binary collapse. PATHEXT resolved .COM before .EXE, so a twin left in
+// the install slot shadows the installed image for the typed word.
+const retiredTwinName = "omega.com"
 
-// consoleTwinPath is the twin's install slot beside the exe, or "" off Windows.
-func consoleTwinPath(exePath string) string {
-	if runtime.GOOS != "windows" {
-		return ""
-	}
-	return filepath.Join(filepath.Dir(exePath), consoleTwinName)
-}
-
-// installConsoleTwin lands the release's console twin beside the installed exe. An
-// older release that carries no twin is not an error: the exe keeps working, just
-// without the wait, and the next update installs both.
-func installConsoleTwin(archiveDir, installDir string) {
+// retireConsoleTwin removes a twin an older release left in the install slot. The
+// running image is never the target: a twin that updated itself renames into the slot it
+// does not run from, and one run from its own slot is skipped. A failure is a warning -
+// the update already landed, and the next run retries.
+func retireConsoleTwin(exePath string) {
 	if runtime.GOOS != "windows" {
 		return
 	}
-	src := findFileInArchive(archiveDir, consoleTwinName)
-	if src == "" {
+	dir := filepath.Dir(exePath)
+	if strings.EqualFold(filepath.Base(exePath), retiredTwinName) {
 		return
 	}
-	if err := replaceBinary(src, filepath.Join(installDir, consoleTwinName)); err != nil {
-		fmt.Fprintf(os.Stderr, "omega: warning - the console twin was not installed (%v): cmd.exe and PowerShell will not wait for `omega` until the next update\n", err)
-	}
-}
-
-// repairConsoleTwin heals an install whose twin never arrived. The version gate's "skip"
-// is a version fact, not a delivery fact: an install that crossed the twin boundary in a
-// single update was finished by a pre-twin updater, which left omega.com unextracted in
-// the archive it installed. The repair fetches the offered release only while the twin is
-// missing and never replaces the running binary, so the heal needs no version bump.
-func repairConsoleTwin(rel githubRelease, exePath string) {
-	twin := consoleTwinPath(exePath)
-	if twin == "" || fileExists(twin) {
-		return
-	}
-	fmt.Fprintf(os.Stderr, "omega: %s is missing beside %s: restoring it from %s...\n", consoleTwinName, filepath.Base(exePath), rel.TagName)
-	if err := installTwinFromRelease(rel, filepath.Dir(exePath)); err != nil {
-		fmt.Fprintf(os.Stderr, "omega: warning - the console twin was not restored (%v): cmd.exe and PowerShell will not wait for `omega`\n", err)
-		return
-	}
-	fmt.Printf("omega: restored the console twin (%s)\n", consoleTwinName)
-}
-
-// installTwinFromRelease downloads, verifies and extracts the release and lands its
-// console twin beside the installed exe. The running binary is never touched.
-func installTwinFromRelease(rel githubRelease, installDir string) error {
-	url := findAsset(rel.Assets, runtime.GOOS, runtime.GOARCH)
-	if url == "" {
-		return fmt.Errorf("no %s/%s asset in %s", runtime.GOOS, runtime.GOARCH, rel.TagName)
-	}
-	archivePath, err := downloadReleaseAsset(context.Background(), url, func(int64, int64) {})
-	if err != nil {
-		return fmt.Errorf("download: %w", err)
-	}
-	defer os.RemoveAll(filepath.Dir(archivePath))
-	if checksumsURL := findChecksumURL(rel.Assets); checksumsURL != "" {
-		if err := verifyChecksum(archivePath, checksumsURL, assetNameForOS(runtime.GOOS, runtime.GOARCH)); err != nil {
-			return fmt.Errorf("checksum verification failed: %w", err)
+	for _, p := range []string{filepath.Join(dir, retiredTwinName), filepath.Join(dir, retiredTwinName+".bak")} {
+		err := os.Remove(p)
+		if err == nil {
+			fmt.Fprintf(os.Stderr, "omega: removed the retired console twin (%s): omega.exe serves the terminal now\n", filepath.Base(p))
+			continue
+		}
+		if !os.IsNotExist(err) {
+			fmt.Fprintf(os.Stderr, "omega: warning - the retired console twin %s was not removed (%v)\n", filepath.Base(p), err)
 		}
 	}
-	extractDir, err := extractReleaseArchive(archivePath)
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(extractDir)
-	src := findFileInArchive(extractDir, consoleTwinName)
-	if src == "" {
-		return fmt.Errorf("%s carries no %s", rel.TagName, consoleTwinName)
-	}
-	return replaceBinary(src, filepath.Join(installDir, consoleTwinName))
 }
 
 // extractReleaseArchive unpacks a downloaded release archive into a fresh temp directory;
@@ -411,11 +378,10 @@ func cmdUpdate(rest []string) error {
 	}
 	if gate == "skip" {
 		fmt.Printf("omega: already up to date (%s)\n", omegaVersion)
-		// The version gate says nothing about the twin's delivery: an install that crossed
-		// the twin boundary in one update was finished by a pre-twin updater. Heal it here,
-		// before the early return, so the repair needs no version bump.
+		// A no-op update still heals an install that an older release left with a console
+		// twin: the one-binary shape is a delivery fact, so the heal needs no version bump.
 		if exePath, exeErr := updateExePath(); exeErr == nil {
-			repairConsoleTwin(rel, exePath)
+			retireConsoleTwin(exePath)
 		}
 		return nil
 	}
@@ -446,7 +412,7 @@ func cmdUpdate(rest []string) error {
 func installArchive(rel githubRelease, nightly bool) error {
 	url := findAsset(rel.Assets, runtime.GOOS, runtime.GOARCH)
 	if url == "" {
-		return fmt.Errorf("no release asset for %s/%s in %s; visit https://github.com/%s/releases", runtime.GOOS, runtime.GOARCH, rel.TagName, repoSlug)
+		return assetMissError(runtime.GOOS, runtime.GOARCH, rel.TagName)
 	}
 
 	assetName := assetNameForOS(runtime.GOOS, runtime.GOARCH)
@@ -519,9 +485,9 @@ func installArchive(rel githubRelease, nightly bool) error {
 	if err := replaceBinary(omegaBin, exePath); err != nil {
 		return fmt.Errorf("replace omega binary: %w", err)
 	}
-	// The console twin lands beside it: the update to a twin-carrying release is the last
-	// one that resolves the typed word to a windowed image.
-	installConsoleTwin(filepath.Dir(omegaBin), installDir)
+	// An install that carried the retired console twin loses it now: one image serves the
+	// terminal and the double-click, and a stale twin would shadow the new exe.
+	retireConsoleTwin(exePath)
 
 	extSrcDir := filepath.Join(filepath.Dir(omegaBin), "extensions")
 	extDstDir := filepath.Join(installDir, "extensions")
@@ -657,14 +623,9 @@ var rollbackTo = func(req rollbackRequest) error {
 	if err := rollbackSwap(req.ExePath, bakPath); err != nil {
 		return fmt.Errorf("rollback: %w", err)
 	}
-	// The console twin carries its own one-generation backup; a rollback that left the
-	// typed word on the failed release would undo the exe half only. A first install has
-	// no backup to restore, so the twin this rollback rejects is removed instead.
-	if twin := consoleTwinPath(req.ExePath); twin != "" {
-		if err := revertInstalledTwin(twin); err != nil {
-			fmt.Fprintf(os.Stderr, "omega: warning - the console twin was not rolled back: %v\n", err)
-		}
-	}
+	// A twin from an older release must not outlive the rollback: the restored exe is the
+	// one image the typed word should resolve to.
+	retireConsoleTwin(req.ExePath)
 
 	out, err := verifyBinaryHealth(req.ExePath)
 	if err != nil {
@@ -696,20 +657,6 @@ var (
 		return nil
 	}
 )
-
-// revertInstalledTwin is the manual rollback's twin half. A twin with a .bak was
-// replaced by the rejected release: swap the old one back. No .bak means the release
-// introduced the twin (a first install), so there is nothing to restore and the twin
-// goes - left in place, the typed word would keep resolving to the rejected release.
-func revertInstalledTwin(twin string) error {
-	if _, err := os.Stat(twin + ".bak"); err == nil {
-		return rollbackSwap(twin, twin+".bak")
-	}
-	if err := os.Remove(twin); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove the first-install twin: %w", err)
-	}
-	return nil
-}
 
 // probeLiveServe reports whether an omega serve answers on origin and how many runs it
 // holds. Reachability is the fact the store half needs - the serve owns the sqlite handle -
@@ -870,25 +817,6 @@ func findInArchive(dir, name string) string {
 			if _, err := os.Stat(p); err == nil {
 				return p
 			}
-		}
-	}
-	return ""
-}
-
-// findFileInArchive searches dir, then one level of subdirectories, for a file with
-// exactly this name - the console twin arrives as "omega.com", which findInArchive's
-// exe/extensionless probes never match.
-func findFileInArchive(dir, name string) string {
-	if p := filepath.Join(dir, name); fileExists(p) {
-		return p
-	}
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		if p := filepath.Join(dir, e.Name(), name); fileExists(p) {
-			return p
 		}
 	}
 	return ""

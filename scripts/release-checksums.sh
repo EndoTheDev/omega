@@ -17,9 +17,9 @@ set -euo pipefail
 #     look one up by suffix and find nothing - those installs are replaced by
 #     hand, not carried forward.
 #   - a copy nested under an artifact or staging directory
-#     (desktop-windows/omega-<ver>-windows-desktop.zip left by
-#     download-artifact, omega-<ver>-linux_arm64/ left by the server builds):
-#     build scaffolding, never released under that path.
+#     (windows-amd64/omega-<ver>-windows_amd64.zip left by download-artifact,
+#     omega-<ver>-linux_arm64/ left by the server builds): build scaffolding,
+#     never released under that path.
 #
 # Only top-level archives are hashed. scripts/release-checksums_test.sh pins
 # the shape, and the run ends with `sha256sum -c` over the file it wrote - a
