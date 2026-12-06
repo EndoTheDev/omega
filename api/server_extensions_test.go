@@ -77,8 +77,11 @@ func TestHandleExtensionsRealRegistry(t *testing.T) {
 		if got[i].Description != e.Description {
 			t.Fatalf("row %d (%s): description %q, want %q", i, e.Name, got[i].Description, e.Description)
 		}
-		if got[i].Tools != e.Tools {
-			t.Fatalf("row %d (%s): tools %d, want %d", i, e.Name, got[i].Tools, e.Tools)
+		if got[i].CommandNames == nil || len(got[i].CommandNames) != e.Commands {
+			t.Fatalf("row %d (%s): command names %d, want %d", i, e.Name, len(got[i].CommandNames), e.Commands)
+		}
+		if len(got[i].ToolNames) != e.Tools {
+			t.Fatalf("row %d (%s): tool names %d, want %d", i, e.Name, len(got[i].ToolNames), e.Tools)
 		}
 		if got[i].Commands != e.Commands {
 			t.Fatalf("row %d (%s): commands %d, want %d", i, e.Name, got[i].Commands, e.Commands)
@@ -101,9 +104,10 @@ func TestHandleExtensionsRealRegistry(t *testing.T) {
 		if row.Seams == nil {
 			t.Errorf("%s: seams must be an array on the wire, not null", row.Name)
 		}
-		// Expansion detail: the name arrays ride the same wire and must agree.
-		if row.ToolNames == nil || len(row.ToolNames) != row.Tools {
-			t.Errorf("%s: tool_names %v, want %d names", row.Name, row.ToolNames, row.Tools)
+		// Expansion detail: the name arrays ride the same wire and must agree (the count
+		// check above pins tool_names against the inventory).
+		if row.ToolNames == nil {
+			t.Errorf("%s: tool_names must be an array on the wire, not null", row.Name)
 		}
 		if row.CommandNames == nil || len(row.CommandNames) != row.Commands {
 			t.Errorf("%s: command_names %v, want %d names", row.Name, row.CommandNames, row.Commands)
@@ -229,8 +233,8 @@ func TestHandleExtensionsFollowsLiveToggle(t *testing.T) {
 	if cronRow == nil {
 		t.Fatalf("boot: cron missing from /extensions: %+v", rows)
 	}
-	if cronRow.Tools != 1 || cronRow.Commands != 1 {
-		t.Fatalf("boot: cron row counts tools=%d commands=%d, want 1/1", cronRow.Tools, cronRow.Commands)
+	if len(cronRow.ToolNames) != 1 || cronRow.Commands != 1 {
+		t.Fatalf("boot: cron row counts tools=%d commands=%d, want 1/1", len(cronRow.ToolNames), cronRow.Commands)
 	}
 
 	// Toggle OFF + the host's re-wire: the row must drop.
@@ -257,8 +261,8 @@ func TestHandleExtensionsFollowsLiveToggle(t *testing.T) {
 	if rows = extensionRows(); rowOf(rows, "cron") == nil {
 		t.Fatalf("toggle-on: cron not back on /extensions: %+v", rows)
 	}
-	if cronRow := rowOf(rows, "cron"); cronRow.Tools != 1 || cronRow.Commands != 1 {
-		t.Fatalf("toggle-on: cron row counts tools=%d commands=%d, want 1/1", cronRow.Tools, cronRow.Commands)
+	if cronRow := rowOf(rows, "cron"); len(cronRow.ToolNames) != 1 || cronRow.Commands != 1 {
+		t.Fatalf("toggle-on: cron row counts tools=%d commands=%d, want 1/1", len(cronRow.ToolNames), cronRow.Commands)
 	}
 
 	if got := a.ExtensionInfos(); len(got) != len(ctx.Inventory()) {

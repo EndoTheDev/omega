@@ -42,6 +42,13 @@ func (s *Server) runAgentFor(ctx context.Context, sessionID string) (*agent.Agen
 	return ag, nil
 }
 
+// AgentForSession resolves the agent home that owns sessionID: nil means the daemon's own
+// agent serves that session. A read surface that answers per session (the tool registry)
+// asks through the same routing a run takes.
+func (s *Server) AgentForSession(ctx context.Context, sessionID string) (*agent.Agent, error) {
+	return s.runAgentFor(ctx, sessionID)
+}
+
 // runAgent is the agent a prepared run serves through.
 func (s *Server) runAgent(req *chatRequest) *agent.Agent {
 	if req.runAgent != nil {

@@ -54,6 +54,7 @@ func NewServer(a *agent.Agent, tools map[string]core.Tool, store agent.StoreProv
 	mux.HandleFunc("/themes", s.handleThemes)
 	mux.HandleFunc("GET /modules", s.handleModules)
 	mux.HandleFunc("PUT /modules/{name}", s.handleModuleToggle)
+	mux.HandleFunc("GET /tool-registry", s.handleToolRegistry)
 	mux.HandleFunc("GET /disabled", s.handleDisabled)
 	mux.HandleFunc("PUT /disabled/skills", s.handleDisabledSkills)
 	mux.HandleFunc("PUT /disabled/tools", s.handleDisabledTools)
