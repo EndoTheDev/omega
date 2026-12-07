@@ -8,6 +8,7 @@
         'drop-hover': dropHover,
         'drop-refused': refusedIdx !== null,
         pinned,
+        narrow: paneNarrow,
         'edge-bottom': node.edge === 'bottom',
         // Endo's comment: the fullscreen VIEW rides the pane class - bottompanel.css
         // owns the takeover; the sidebars never hide (Endo: they stay as-is, still
@@ -238,9 +239,10 @@
   import DockSection from "./DockSection.vue";
   import TabBand from "./ui/TabBand.vue";
   import TabStrip from "./ui/TabStrip.vue";
-  import type { TabStripEntry } from "./ui/tabStrip";
+  import { iconOnlyStrip, type TabStripEntry } from "./ui/tabStrip";
   import { glyphKindFor, glyphIcon } from "../../../harness/files/ui/rowicon";
   import { notificationsBadgeText } from "./shell/notificationFeed";
+  import { useNarrow } from "../composables/narrow";
   const DockSplitNode = defineAsyncComponent(() => import("./DockSplit.vue"));
 
   const props = defineProps<{
@@ -253,6 +255,9 @@
   const draftFocus = inject(DOCK_DRAFT_FOCUS_KEY, null);
   // the shell's ONE menu service (CONTEXT_MENU_KEY): the pane never opens a menu of its own
   const contextMenu = inject(CONTEXT_MENU_KEY, null);
+  // the pane root: the zone math, the strip's reachability and the narrow measure all read it
+  const paneEl = ref<HTMLElement | null>(null);
+  const paneNarrow = useNarrow(paneEl);
 
   /** hand a row list to the injected menu; false when nothing fireable exists */
   function openRows(
@@ -464,10 +469,11 @@
     else api.setComponent(props.node.id, "chat"); // unreachable: app always provides the opener
   }
 
-  // THE ONE PIN PREDICATE, both ways: the edge marker OR the sidebar zone IS the pinned
-  // identity, and a pinned strip collapses to icon chips - so every pinned tab renders the
-  // glyph alone, named by aria-label and title.
-  const iconTabs = computed(() => pinned.value);
+  // ICON-ONLY IS A ROOM DECISION, never the pin alone: a sidebar strip sheds its labels (that
+  // rail's whole job), and so does any pane narrower than the kit's narrow measure - those are
+  // the two shapes where a label would not fit. A pinned BOTTOM pane keeps its labels: the
+  // strip is full width, so hiding them spends nothing and costs the names.
+  const iconTabs = computed(() => iconOnlyStrip(inSidebarZone.value, paneNarrow.value));
   function tabIcon(tab: DockTab): string | null {
     if (tab.component === "viewer" && tab.viewer) {
       if (tab.viewer.kind === "dir") return "folder";
@@ -576,7 +582,6 @@
   // the kit band is the strip's row: its root element is the DOM host every measurement reads
   const tabBandRef = ref<{ $el?: HTMLElement } | null>(null);
   const tabsEl = computed(() => tabBandRef.value?.$el ?? null);
-  const paneEl = ref<HTMLElement | null>(null); // the pane root (zone-math measurements)
 
   function toggleActionsMenu(): void {
     if (menuOpen.value) {

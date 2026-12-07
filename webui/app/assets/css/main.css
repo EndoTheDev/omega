@@ -807,8 +807,9 @@ button.door-dimmed[aria-disabled="true"] {
    numbers): 1px shorter than the base contract and edge-to-edge chips.
    Gap 0 is deliberate - the icon chips sit flush and their hover/active
    fills read as one continuous band (no padding or border is added to
-   "fix" it). SCOPE: .dock-pane.pinned only - every pinned pane takes it
-   (the two edge stripes AND the bottom strip, which is icon-only too). */
+   "fix" it). SCOPE: .dock-pane.pinned only - the two edge stripes AND the
+   bottom strip take it; the chips' own labels are a separate, room-driven
+   decision (only the edge stripes collapse to icons). */
 .dock-pane.pinned .dock-tabbar {
   height: 34px;
   gap: 0px;
@@ -1093,16 +1094,24 @@ button.door-dimmed[aria-disabled="true"] {
 .dock-tab.active .dock-tab-ic, .dock-tab:hover .dock-tab-ic { opacity: 1; }
 /* card t_a3b28c37: the icon-only chip's own shape - a fixed 32px chip (the
    tuned 2026-11-15 number; it was 28px) with the glyph optically centered
-   (zero padding, centered packing). Every pinned strip takes it (the
-   predicate that pins a pane is the one that collapses its chips), so no
-   text-tab shape survives for the pinned shell. The tabbar's zero gap plus
-   four chips still fit a 320px column with room. */
+   (zero padding, centered packing). The tabbar's zero gap plus four chips
+   still fit a 320px column with room. */
 .dock-pane.pinned .dock-tab.ic-only {
   flex: none;
   width: 32px;
   /* card t_80775d15: the icon chip's own floor. The base .dock-tab's
      72px min-width would otherwise override the 32px width (min-width
      beats width on the used value) and blow the chip shape open. */
+  min-width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+/* the same chip for an UNPINNED narrow pane (a main pane squeezed under the
+   kit's narrow measure): its ic-only class needs the shape too, or the base
+   72px text-tab floor would draw an empty wide chip. */
+.dock-pane.narrow .dock-tab.ic-only {
+  flex: none;
+  width: 32px;
   min-width: 32px;
   padding: 0;
   justify-content: center;

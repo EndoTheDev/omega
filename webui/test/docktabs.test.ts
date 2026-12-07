@@ -69,15 +69,15 @@ describe("the wiring: one pin predicate, two strip menus", () => {
   const pane = read("webui", "app", "components", "DockPane.vue");
   const strip = read("webui", "app", "components", "ui", "TabStrip.vue");
 
-  it("a pinned tab is icon-only - the pin predicate IS the icon collapse", () => {
-    assert.match(pane, /const iconTabs = computed\(\(\) => pinned\.value\);/);
+  it("the icon collapse is a ROOM decision: sidebar zone or narrow measure, never the pin", () => {
+    assert.match(pane, /const iconTabs = computed\(\(\) => iconOnlyStrip\(inSidebarZone\.value, paneNarrow\.value\)\);/);
     assert.match(
       pane,
       /const pinned = computed\(\(\) => props\.node\.edge !== undefined \|\| inSidebarZone\.value\)/,
       "the identity is the edge marker OR the sidebar zone",
     );
-    assert.match(strip, /v-if="!tab\.iconOnly"\s*class="dock-tab-title"/s, "a pinned chip renders no text");
-    assert.match(pane, /iconOnly: iconTabs\.value/, "the pin predicate reaches the kit");
+    assert.match(strip, /v-if="!tab\.iconOnly"\s*class="dock-tab-title"/s, "an icon-only chip renders no text");
+    assert.match(pane, /iconOnly: iconTabs\.value/, "the resolved mode reaches the kit");
     assert.match(strip, /:aria-label="tab\.iconOnly \? tab\.title : undefined"/, "the glyph keeps its name");
   });
 
