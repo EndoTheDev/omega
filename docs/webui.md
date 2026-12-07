@@ -498,6 +498,14 @@ Everything else animates through `transition`, not keyframes.
   exists (pinned shells don't count toward that census). **The last tab of
   a pane never closes** (see THE LOCKED LAST TAB below): that is how the
   pane stays non-empty, so nothing is seated in its place.
+- **THE CHIP LABEL RULE**: a chip sheds its title only when the strip is
+  short of room - a sidebar pane (the rail's whole job) or any pane
+  narrower than `NARROW_MAX_PX` (360, `composables/narrow.ts`). A bottom
+  panel strip keeps its labels: it spans the window, so hiding them
+  spends nothing and costs the names. `iconOnlyStrip` (`ui/tabStrip.ts`)
+  is the one predicate, fed by the pane's own measured width; an
+  icon-only chip keeps its `aria-label` and `title`, a text chip reads
+  its own label.
 - **THE SIDEBAR SHAPE** (canvas C2): a sidebar is one column of
   content - a tab bar plus a vertical STACK of panes. It never holds
   two columns side by side; the shell's two columns ARE the two

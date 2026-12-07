@@ -14,6 +14,11 @@ export interface TabStripEntry {
   closable: boolean;
   /** the locked last tab: the X is dimmed, aria-disabled and out of the tab order */
   locked: boolean;
-  /** a pinned strip collapses to icon chips (no title text) */
+  /** icon-only: room-driven (a sidebar strip, or a pane below the narrow measure) */
   iconOnly: boolean;
+}
+
+/** a room decision, never the pin alone: a sidebar strip, or a pane below NARROW_MAX_PX */
+export function iconOnlyStrip(inSidebar: boolean, narrow: boolean): boolean {
+  return inSidebar || narrow;
 }
