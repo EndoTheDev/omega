@@ -81,7 +81,7 @@ func DefaultShellChoice() string { return defaultShellID() }
 func selectedShell() (shellSpec, error) {
 	id := ShellPreference()
 	if id == "" {
-		id = defaultShellID()
+		id = DefaultShellChoice()
 	}
 	spec, ok := resolveShell(id)
 	if !ok {
