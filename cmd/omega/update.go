@@ -822,12 +822,6 @@ func findInArchive(dir, name string) string {
 	return ""
 }
 
-// fileExists reports whether path is an existing non-directory.
-func fileExists(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir()
-}
-
 // replaceBinary installs src over dst atomically, preserving the
 // replaced binary as dst+".bak" (one generation, overwritten on every
 // update — the rollback target for omega update --rollback).
