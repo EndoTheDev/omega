@@ -125,18 +125,22 @@ describe("both-flexible divider: the left pane floors at ITS contract floor (car
     assert.ok(Math.abs(out.split.sizes[0] * 996 - 676) < 1e-9);
     assert.ok(out.split.sizes[1] * 996 >= 320 - 0.001);
   });
-  it("a nested split on the left absorbs at 320 (contractFloorOf's split branch)", () => {
-    const nested = makeSplit("row", [makePane("chat", null), makePane(null)]);
-    const inner = makeSplit("row", [nested, makePane(null)]);
-    const out = dragSplitDivider(inner, 1, [498, 498], -900, 996);
-    assert.ok(Math.abs(out.split.sizes[0] * 996 - 320) < 1e-6);
-    // note: the flat absorb still rides on the nested split (the per-component honest
-    // floor lives on PANES; minDockPx recursion here would leak a row's horizontal sum
-    // into a vertical axis) - the nested split's own fractions are byte-identical the
-    // drag remaps only the outer split's pair; the nested split's own fractions are
-    // byte-identical
-    const outNested = asSplit(out.split.children[0]);
-    assert.deepEqual(outNested.sizes, nested.sizes);
+  it("a nested split on the left floors at ITS leaves, one pane at a time", () => {
+    // [group[v1, v2], chat]: the group's own children carry the floors, so the drag never
+    // parks the group on the flat 320 - the near leaf gives first, then the far one.
+    const group = makeSplit("row", [makePane("viewer"), makePane("viewer")]);
+    const inner = makeSplit("row", [group, makePane("chat", null)]);
+    const out = dragSplitDivider(inner, 1, [498, 498], -100, 996);
+    const nested = asSplit(out.split.children[0]);
+    assert.ok(Math.abs(out.split.sizes[0] * 996 - 398) < 1e-6, "the group box gives 100");
+    assert.ok(Math.abs(nested.sizes[0] * 394 - 247) < 1e-6, "the FAR leaf keeps its px");
+    assert.ok(Math.abs(nested.sizes[1] * 394 - 147) < 1e-6, "only the NEAR leaf gives");
+    // past both floors the group stops at their sum (128 + divider + 128), never 320
+    const floored = dragSplitDivider(inner, 1, [498, 498], -900, 996);
+    assert.ok(Math.abs(floored.split.sizes[0] * 996 - 260) < 1e-6);
+    const flooredGroup = asSplit(floored.split.children[0]);
+    assert.ok(Math.abs(flooredGroup.sizes[0] * 256 - 128) < 1e-6);
+    assert.ok(Math.abs(flooredGroup.sizes[1] * 256 - 128) < 1e-6);
   });
 });
 

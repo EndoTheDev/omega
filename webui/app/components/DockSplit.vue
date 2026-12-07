@@ -68,6 +68,7 @@
   import {
     DOCK_API_KEY,
     CHAT_FLOOR_PX,
+    leafPxOf,
     type DockNode,
     type DockPane as DockPaneNode,
     type DockSplit,
@@ -112,6 +113,9 @@
   // unit-tested.
   const dragging = ref<number | null>(null);
   let startPx: number[] | null = null;
+  // the gesture's frozen leaf px: the dragged tree mutates between events, so the nested
+  // payout needs the drag-start vector held here (leafPxOf, composables/dock).
+  let startLeaves: number[] | null = null;
   const pointerState: DividerPointerState = { base: null };
   const snappedIdx = ref<number | null>(null);
 
@@ -127,6 +131,7 @@
   function dropGesture() {
     dragging.value = null;
     startPx = null;
+    startLeaves = null;
     pointerState.base = null;
     snappedIdx.value = null;
   }
@@ -136,6 +141,8 @@
       if (dragging.value !== null) return; // another divider's gesture owns this pointer
       dragging.value = dividerIndex;
       startPx = measure();
+      const content0 = startPx.reduce((a, p) => a + p, 0);
+      startLeaves = leafPxOf(props.node as DockSplit, content0);
       // a RESIZE is ONE layout op per gesture.
       api.beginResize();
       pointerState.base = null; // fresh gesture: the reducer re-derives the base
@@ -144,7 +151,14 @@
     const cumulative = dividerDelta(pointerState, delta, raw);
     if (cumulative === null) return;
     const contentPx = startPx.reduce((a, p) => a + p, 0);
-    const res = api.drag((props.node as DockSplit).id, dividerIndex, startPx, cumulative, contentPx);
+    const res = api.drag(
+      (props.node as DockSplit).id,
+      dividerIndex,
+      startPx,
+      cumulative,
+      contentPx,
+      startLeaves,
+    );
     if (res.collapsedPaneId) {
       dropGesture();
       return;

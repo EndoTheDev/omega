@@ -183,19 +183,34 @@ lie: it is refused and the shell surfaces the one-line toast
 The gutter divider (`PaneDivider`) retains its snap rebase mechanics:
 the sidebars keep the +320 ladder (a rung at 320, 640, ... absorbs a drag
 within +/-15px), and on a drag between two FLEXIBLE panes the shares
-re-derive from the frozen pre-drag baseline (c50b749) - the squeeze chain
-is dead: a divider never pushes a third pane around (the wall-law). A
-divider with a FIXED pane on one side writes that pane's px and the
-ADJACENT neighbor absorbs the change 1:1 - every other flexible sibling
-holds its measured px (before it, the flex reflow spread the delta over
-the whole flex space, so a small pane beside a big one tracked the
-pointer at a fraction of the drag). Fixed panes drag down to the shared
-128 floor. The BOTTOM edge has no ladder: it follows the pointer 1:1
-between its floor and the chat floor above - no share ceiling - so the
-drag runs to the top of the range with no rung to fight. Below the
-mobile breakpoint the sidebars collapse into slide-in drawers over a
-scrim; chrome
-(menu/status bar) rides above all overlays: drawers z12, scrim z10.
+re-derive from the frozen pre-drag baseline (c50b749). The drag resizes
+ONLY the two panes adjacent to the divider (the VS Code rule): every
+other pane keeps its measured pixel width, so every other divider keeps
+its x. A divider with a FIXED pane on one side writes that pane's px and
+the ADJACENT neighbor absorbs the change 1:1 - every other flexible
+sibling holds its measured px (before it, the flex reflow spread the
+delta over the whole flex space, so a small pane beside a big one
+tracked the pointer at a fraction of the drag). Fixed panes drag down to
+the shared 128 floor. When an adjacent child is itself a split, the
+change lands on THAT split's child nearest the divider and the split's
+fractions are re-derived so its far children keep their pixel width - a
+group never scales as a whole (that was the bug: the dragged pane's
+sibling group shared the gain by ratio and moved its own divider too). A
+pane that hits its floor passes the overflow one pane further out, in
+the drag's direction; a divider with nothing left to take stops there
+(the flat pair's wall). The payout is recomputed WHOLE on every event from
+the drag-start leaf snapshot (not from the tree the last event left), so a
+stroke that returns out of a push restores the pushed panes instead of
+leaving them floored, and the wall is the leaves' actual give - a
+three-level push walks past the near leaf one pane at a time. A child split
+ACROSS the dragged axis has no
+near leaf - its children run parallel to the divider - so its whole box
+absorbs and its own fractions hold. The BOTTOM edge has no ladder: it
+follows the pointer 1:1 between its floor and the chat floor above - no
+share ceiling - so the drag runs to the top of the range with no rung to
+fight. Below the mobile breakpoint the sidebars collapse into slide-in
+drawers over a scrim; chrome (menu/status bar) rides above all overlays:
+drawers z12, scrim z10.
 
 **Same-pane split drag** (the VS Code read): tab
 drag-and-drop runs ONE pure formula behind both the commit and the
