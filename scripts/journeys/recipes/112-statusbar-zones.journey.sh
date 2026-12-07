@@ -7,8 +7,10 @@
 # Narrow screens collapse to the health dot + the workdir.
 #
 #   zones    - two children: .zone.left leads with the HEALTH segment, then
-#              the picker (.ws-btn); .zone.right hosts the metrics with the
-#              version LAST (card t_5656d52f); the composer renders NO .ws-btn.
+#              the picker (.ws-btn); .zone.right hosts the metrics in ENDO'S
+#              ORDER (card t_32eb3d4c): tokens, context, the meter's fill,
+#              cache, tok/s, messages, ch/s, the bundle - and the version
+#              LAST. The composer renders NO .ws-btn.
 #   closed   - the bar's only <button>s are health + (when live) pending;
 #              every metric segment stays a span. Buttons INSIDE the open
 #              panel are panel content, never bar segments.
@@ -150,10 +152,13 @@ v=$(probe_buttons)
 [ "$v" = "1" ] || die "the clickable set is not closed: $(jsq '(()=>{return [...document.querySelector(".statusbar").querySelectorAll("button")].map(b=>b.className).join("|")})()')"
 step "ok: only health (and a live pending) are buttons - every metric stays a read"
 
-# the BUILD PAIR and the context meter close the bar: the server's version, the bundle
-# the page itself runs, then the meter - the tail slot.
-# A provider that reports no model window (the unknown sentinel 0) leaves the build pair
-# at the edge: absence is honest, never a guessed denominator.
+# THE BAR'S ORDER (card t_32eb3d4c): tokens, context, the meter's fill, cache, tok/s,
+# messages, ch/s, the bundle - and the VERSION is the last item on the bar. The probe
+# grades the zones THE LANE ACTUALLY RENDERS (a bare lane has no session, so the token
+# and cache zones are absent) in the ruled sequence, then the tail: the version closes
+# the bar, the bundle right before it.
+# A provider that reports no model window (the unknown sentinel 0) leaves the meter off
+# the bar: absence is honest, never a guessed denominator.
 meter_window=$(curl -s -m 10 "${JOURNEY_BASE_URL}/models" | python3 -c '
 import sys, json
 try:
@@ -167,66 +172,67 @@ except Exception:
 ' 2>/dev/null)
 [ -n "$meter_window" ] || die "the lane answered no /models body - the meter's window has no source"
 
-probe_tail() {
+probe_order() {
   jsq '(()=>{const r=document.querySelector(".statusbar .zone.right");if(!r)return "no-zone";
-const segs=[...r.querySelectorAll(".seg")];if(segs.length<2)return "short";
-const bundle=segs.findIndex(s=>s.classList.contains("build-seg"));
-if(bundle<0)return "no-bundle";
-const vt=(segs[bundle-1].getAttribute("title")||"");
-if(vt.indexOf("server build")<0)return "version-not-before-bundle";
-const last=segs[segs.length-1];
-if(last===segs[bundle])return segs.length===bundle+1?"build-pair":"seg-after-bundle";
-if(last.classList.contains("ctx-meter"))return segs[segs.length-2]===segs[bundle]?"meter":"meter-not-after-bundle";
-return "tail["+last.className+"]"})()' 2>&1 | tail -1 | tr -d '"'
+const segs=[...r.querySelectorAll(".seg")];if(segs.length<1)return "short";
+const title=s=>s.getAttribute("title")||"";
+const idx=pred=>segs.findIndex(pred);
+const ver=idx(s=>title(s).indexOf("server build")>=0);
+if(ver<0)return "no-version";
+if(ver!==segs.length-1)return "version-not-last["+segs[segs.length-1].className+"]";
+const bundle=idx(s=>s.classList.contains("build-seg"));
+if(bundle>=0&&bundle!==ver-1)return "bundle-not-before-version["+bundle+"/"+ver+"]";
+const seq=[["tokens",idx(s=>title(s)==="tokens used, active session")],
+["context",idx(s=>title(s)==="model context window")],
+["meter",idx(s=>s.classList.contains("ctx-meter"))],
+["cache",idx(s=>title(s)==="prompt cache hit share of the latest response")],
+["tok/s",idx(s=>title(s)==="generation speed, last run")],
+["messages",idx(s=>/^[0-9]+ messages$/.test((s.textContent||"").replace(/\s+/g," ").trim()))],
+["ch/s",idx(s=>{const t=title(s);return t==="chunks per second, last run"||t.indexOf("canvas delta repaints")>=0})],
+["bundle",bundle],
+["version",ver]].filter(x=>x[1]>=0);
+for(let i=1;i<seq.length;i++){if(seq[i][1]<=seq[i-1][1])return "order["+seq.map(x=>x[0]+"@"+x[1]).join(",")+"]"}
+return "ok:"+seq.map(x=>x[0]).join(">")})()' 2>&1 | tail -1 | tr -d '"'
 }
-tail=$(probe_tail)
-if [ "$meter_window" -gt 0 ]; then
-  assert_eq "$tail" "meter" "the context meter closes the bar, the build pair right before it (window $meter_window)"
-  step "ok: version, bundle, then the context meter at the bar's tail"
-else
-  assert_eq "$tail" "build-pair" "no reported model window: the build pair closes the bar, no empty meter"
-  step "ok: the lane reports no model window (sentinel 0) - the bar ends at the build pair"
-fi
+order=$(probe_order)
+case "$order" in
+  ok:*) step "ok: the right zone reads in the ruled order [$order] - the version closes the bar" ;;
+  *) die "the status bar's zone order is off: $order" ;;
+esac
 
-# --- 1c. the context meter's numbers and its fill ---------------------------
-# The meter renders `current / window [fill] %` when the lane knows the window: the
-# printed percent is the fill's own width (within a pixel), the zone carries a kit glyph
-# and ONE label string for title + aria, and the fill paints. Without a window the zone
-# is absent - the tail probe above already judged that shape.
+# --- 1c. the context meter's fill and its percent ---------------------------
+# The meter renders the fill and the percent when the lane knows the window: the printed
+# percentage is the fill's own width (within a pixel), and the zone carries ONE label
+# string for title + aria. No figure and no glyph of its own - the tokens and context
+# zones carry those two numbers - and the meter is a MIDDLE zone, never the tail.
 probe_meter() {
   jsq '(()=>{const r=document.querySelector(".statusbar .zone.right");if(!r)return "no-zone";
 const m=r.querySelector(".ctx-meter");
 if(!m)return "absent";
 const t=m.getAttribute("title")||"",a=m.getAttribute("aria-label")||"";
 if(a!==t)return "label-mismatch["+t+"|"+a+"]";
-if(!m.querySelector("svg"))return "no-glyph";
-const num=((m.querySelector(".meter-num")||{}).textContent||"").trim();
-const parts=num.split(" / ");
-if(parts.length!==2)return "num["+num+"]";
-const used=parts[0].replace("~","").trim(),mx=parts[1].trim();
-const digits=s=>s.length>0&&s.split("").every(c=>"0123456789.".indexOf(c)>=0);
-if(!digits(used)||used.indexOf(".")>=0)return "num["+num+"]";
-if(!(digits(mx)||((mx.slice(-1)==="k"||mx.slice(-1)==="M")&&digits(mx.slice(0,-1)))))return "num["+num+"]";
+if(m.querySelector("svg"))return "glyph-present";
+if(m.querySelector(".meter-num"))return "fraction-present";
+const txt=(m.textContent||"").replace(/\s+/g," ").trim();
+if(!/^[0-9]+%$/.test(txt))return "text["+txt+"]";
 const track=m.querySelector(".meter-track"),fill=m.querySelector(".meter-fill");
 if(!track||!fill)return "no-track";
 const pctText=((m.querySelector(".meter-pct")||{}).textContent||"").trim();
-if(!pctText.endsWith("%"))return "pct["+pctText+"]";
 const pct=parseInt(pctText,10);
 if(!isFinite(pct))return "pct["+pctText+"]";
 const tw=track.getBoundingClientRect().width,fw=fill.getBoundingClientRect().width;
 if(tw<=0)return "track-zero";
 const want=tw*pct/100;
 if(Math.abs(fw-want)>1)return "fill["+fw.toFixed(1)+" vs "+want.toFixed(1)+" for "+pct+"%]";
-const segs=[...r.querySelectorAll(".seg")];
-if(segs[segs.length-1]!==m)return "not-tail";
+if([...r.querySelectorAll(".seg")].pop()===m)return "still-tail";
 const color=getComputedStyle(fill).backgroundColor;
 if(!color||color==="rgba(0, 0, 0, 0)")return "no-paint";
-return "ok:"+num+"|"+pct+"%|"+fw.toFixed(1)+"/"+tw.toFixed(1)+"|"+color})()' 2>&1 | tail -1 | tr -d '"'
+return "ok:"+txt+"|"+fw.toFixed(1)+"/"+tw.toFixed(1)+"|"+color})()' 2>&1 | tail -1 | tr -d '"'
 }
 v=$(probe_meter)
 if [ "$meter_window" -gt 0 ]; then
   case "$v" in
-    ok:*) step "ok: context meter - $v" ;;
+    ok:*) step "ok: context meter - fill and percent only, mid-bar [$v]" ;;
     *) die "the context meter is wrong (lane window=$meter_window): $v" ;;
   esac
 else
@@ -238,7 +244,7 @@ fi
 # uptime it used to repeat ("· up 8m 20s") now lives ONLY in the health
 # popover (step 4), so the bar must render no uptime string at all. The probe
 # targets the VERSION segment by its title, not by position - the bundle
-# segment (t_9a7a451e) now sits after it.
+# segment (t_9a7a451e) now sits just BEFORE it, with the version closing the bar.
 vseg=$(jsq '(()=>{const r=document.querySelector(".statusbar .zone.right");if(!r)return "no-zone";const segs=[...r.querySelectorAll(".seg")];const v=segs.find(s=>((s.getAttribute("title")||"").indexOf("server build")>=0));if(!v)return "no-version-seg";const t=(v.textContent||"").replace(/\s+/g," ").trim();if(/\bup\b/.test(t))return "uptime-in-bar:"+t;return t?("ok:"+t):"empty"})()' 2>&1 | tail -1 | tr -d '"')
 case "$vseg" in
   ok:*) step "ok: the version segment reads the short version alone [$vseg]" ;;

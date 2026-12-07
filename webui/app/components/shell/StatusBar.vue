@@ -50,7 +50,8 @@
       </template>
       <!-- every metric zone: the kit glyph carries the meaning, the label word rides the
            zone as ITS OWN hover title AND accessible name - METRIC_LABEL holds the one
-           string both attributes read -->
+           string both attributes read. The source order below IS the bar's order, left
+           to right, and the version closes it. -->
       <template v-if="shows('tokens')">
       <span
         v-if="tokens"
@@ -59,18 +60,6 @@
         :aria-label="METRIC_LABEL.tokens">
         <Icon name="tokens" />
         <span>{{ tokensEstimated ? "~" : "" }}{{ tokens }}</span>
-      </span>
-      </template>
-      <template v-if="shows('cache')">
-      <!-- the provider's own figure, and NO row when it reported none: a slot reading
-           "not reported" is noise on the bar -->
-      <span
-        v-if="cachePercent != null"
-        class="seg hide-sm"
-        :title="METRIC_LABEL.cache"
-        :aria-label="METRIC_LABEL.cache">
-        <Icon name="cache" />
-        <span>{{ formatCacheShare(cachePercent) }}</span>
       </span>
       </template>
       <template v-if="shows('context')">
@@ -83,22 +72,38 @@
         <span>{{ formatCtx }}</span>
       </span>
       </template>
-      <template v-if="shows('throughput')">
+
+      <!-- the context meter, third: one flat fill and its percent. The tokens and the
+           context zones before it already carry the two numbers, so the zone prints no
+           figure of its own and wears no glyph. Flat forever - one token paints the
+           fill in both themes, never a ramp or a threshold. -->
+      <template v-if="shows('meter')">
       <span
-        v-if="streaming && liveDeltasPerSecond"
-        class="seg hide-sm"
-        :title="METRIC_LABEL.liveRate"
-        :aria-label="METRIC_LABEL.liveRate">
-        <Icon name="throughput" />
-        <span>{{ liveDeltasPerSecond }}</span>
+        v-if="meterPercent != null"
+        class="seg hide-sm ctx-meter"
+        :title="METRIC_LABEL.meter"
+        :aria-label="METRIC_LABEL.meter">
+        <span
+          class="meter-track"
+          aria-hidden="true">
+          <span
+            class="meter-fill"
+            :style="{ width: meterPercent + '%' }" />
+        </span>
+        <span class="meter-pct">{{ meterPercent }}%</span>
       </span>
+      </template>
+
+      <template v-if="shows('cache')">
+      <!-- the provider's own figure, and NO row when it reported none: a slot reading
+           "not reported" is noise on the bar -->
       <span
-        v-else-if="lastChunksPerSecond"
+        v-if="cachePercent != null"
         class="seg hide-sm"
-        :title="METRIC_LABEL.throughput"
-        :aria-label="METRIC_LABEL.throughput">
-        <Icon name="throughput" />
-        <span>{{ lastChunksPerSecond }}</span>
+        :title="METRIC_LABEL.cache"
+        :aria-label="METRIC_LABEL.cache">
+        <Icon name="cache" />
+        <span>{{ formatCacheShare(cachePercent) }}</span>
       </span>
       </template>
       <template v-if="shows('speed')">
@@ -121,20 +126,33 @@
         <span v-else>{{ messageCount }} messages</span>
       </span>
       </template>
-      <!--
-        version LAST: the rightmost thing on the bar.
-        The cap rides the inner span, never this.seg: a display declaration here would
-        out-rule.hide-sm and put the build back on the narrow bar (the seg itself stays
-        flex + hide-sm).
-      -->
-      <UpdateChip />
-      <template v-if="shows('version')">
+      <template v-if="shows('throughput')">
       <span
-        v-if="version"
+        v-if="streaming && liveDeltasPerSecond"
         class="seg hide-sm"
-        :title="`server build - ${version}`">
-        <span class="build-text">{{ shortVersion(version) }}</span>
+        :title="METRIC_LABEL.liveRate"
+        :aria-label="METRIC_LABEL.liveRate">
+        <Icon name="throughput" />
+        <span>{{ liveDeltasPerSecond }}</span>
       </span>
+      <span
+        v-else-if="lastChunksPerSecond"
+        class="seg hide-sm"
+        :title="METRIC_LABEL.throughput"
+        :aria-label="METRIC_LABEL.throughput">
+        <Icon name="throughput" />
+        <span>{{ lastChunksPerSecond }}</span>
+      </span>
+      </template>
+      <UpdateChip />
+
+      <!--
+        the version LAST: the rightmost thing on the bar, and its hover names the
+        focused session's hash. The cap rides the inner span, never this.seg: a display
+        declaration here would out-rule .hide-sm and put the build back on the narrow bar
+        (the seg itself stays flex + hide-sm).
+      -->
+      <template v-if="shows('version')">
       <!--
         the BUNDLE beside the server's version: this page's own build stamp, which /health
         can never speak for (it describes the server, not the tab). When the server serves a
@@ -148,27 +166,11 @@
         :aria-label="`Bundle build: ${bundleText(bundle)}`">
         <span class="build-text">{{ bundleText(bundle) }}</span>
       </span>
-      </template>
-
-      <!-- the context meter CLOSES the bar: current tokens / the model's window, one
-           flat fill between them, the percentage. Flat forever - one token paints the
-           fill in both themes, never a ramp or a threshold. -->
-      <template v-if="shows('meter')">
       <span
-        v-if="meterPercent != null"
-        class="seg hide-sm ctx-meter"
-        :title="METRIC_LABEL.meter"
-        :aria-label="METRIC_LABEL.meter">
-        <Icon name="context" />
-        <span class="meter-num">{{ tokensEstimated ? "~" : "" }}{{ tokens }} / {{ formatCtx }}</span>
-        <span
-          class="meter-track"
-          aria-hidden="true">
-          <span
-            class="meter-fill"
-            :style="{ width: meterPercent + '%' }" />
-        </span>
-        <span class="meter-pct">{{ meterPercent }}%</span>
+        v-if="version"
+        class="seg hide-sm"
+        :title="versionTitle">
+        <span class="build-text">{{ shortVersion(version) }}</span>
       </span>
       </template>
 
@@ -399,6 +401,8 @@
     liveDeltasPerSecond: number;
     lastChunksPerSecond: number;
     version: string;
+    /** the focused session's id, for the version's hover text only - never painted */
+    sessionId?: string | null;
     /** the bundle the server says it serves (/health.bundle); absent on an older build */
     servedBundle?: string;
     upSeconds: number;
@@ -481,6 +485,13 @@
     const ms = Date.now() - unix * 1000;
     return ms > 0 ? `${formatDurationMs(ms)} ago` : "";
   }
+
+  // the version's hover: the full server build, plus the focused session's hash when
+  // there is one - a draft tab has no session yet, so it adds no line.
+  const versionTitle = computed(() => {
+    const build = `server build - ${props.version}`;
+    return props.sessionId ? `${build}\nsession ${props.sessionId}` : build;
+  });
 
   const formatCtx = computed(() => {
     const n = props.contextSize;

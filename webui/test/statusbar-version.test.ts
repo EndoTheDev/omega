@@ -44,9 +44,18 @@ test("the bar renders the shortened string, never the raw one", () => {
   assert.ok(!bar.includes("{{ version }} ·"), "raw version no longer in the bar text");
 });
 
-test("the tooltip keeps the FULL version string", () => {
-  const m = bar.match(/:title="`server build - \$\{version\}`"/);
-  assert.ok(m, "title binding still carries the raw version");
+test("the tooltip keeps the FULL version string, and names the focused session", () => {
+  assert.match(bar, /:title="versionTitle"/, "the version segment binds the one title computed");
+  assert.match(
+    bar,
+    /const versionTitle = computed\(\(\) => \{\s*const build = `server build - \$\{props\.version\}`;/,
+    "the hover carries the raw version",
+  );
+  assert.match(
+    bar,
+    /`\$\{build\}\\nsession \$\{props\.sessionId\}`/,
+    "the hover adds the session hash",
+  );
   assert.doesNotMatch(bar, /server build and uptime/, "the tooltip promises only the build");
 });
 
