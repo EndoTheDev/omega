@@ -822,6 +822,9 @@ button.door-dimmed[aria-disabled="true"] {
 }
 .dock-tab-new { position: relative; }
 .dock-tab-btn { margin-left: auto; }
+/* the bottom pane's X sits after the actions control: no second auto margin, or the
+   right cluster spreads instead of hugging the band's edge. */
+.dock-tab-btn.dock-pane-close { margin-left: 0; }
 .dock-tab-new:hover, .dock-tab-btn:hover { background: var(--z1-raised); color: var(--text); }
 /* insertion caret: 2px accent bar between tabs - 'caret-before' also rides
    the '+' button's left edge for the after-the-last-tab position */
@@ -2260,6 +2263,20 @@ labels stopped short of the right edge. */
   text-align: left;
 }
 .bubble .md th, .content-viewer .md th { background: var(--z2); }
+/* the viewer's markdown tables drag their column borders (composables/mdtableresize):
+   the width is inline on the header cells only, so a reload renders this table back.
+   The handle rides the header cell's right edge and is pointer-only in v1. */
+.content-viewer .md table.md-table-resizable th { position: relative; }
+.content-viewer .md table.md-table-resizable .md-col-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+}
 .bubble .md blockquote, .content-viewer .md blockquote {
   margin: 0.4em 0;
   padding: 0 10px;

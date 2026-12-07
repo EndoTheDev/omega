@@ -113,6 +113,7 @@
     sortFileEntries,
   } from "~/composables/omega";
   import { latestWins } from "~/composables/latestfetch";
+  import { filesRootPath } from "~/composables/defaultWorkspace";
   import type { FileEntry, FilesBrowsePayload, SelectedNode } from "~/composables/omega";
   import { CHAT_HOST_KEY } from "~/composables/chat";
   import { useNarrow } from "~/composables/narrow";
@@ -184,8 +185,11 @@
     return id ? (chatHost?.sessionRow(id)?.workspace ?? null) : null;
   });
   // the row is written from the server's list, never optimistically: a row flipped ahead
-  // of the store spends this one read on the old root and the pane sticks.
-  watch([sessionId, rowWorkspace], () => {
+  // of the store spends this one read on the old root and the pane sticks. The path is the
+  // status bar's own (filesRootPath): an unpinned row falls to the configured default, so
+  // a default_workspace change re-roots the listing the same way a row write does.
+  const rootPath = computed(() => filesRootPath(rowWorkspace.value));
+  watch([sessionId, rootPath], () => {
     void refreshFiles();
   });
 

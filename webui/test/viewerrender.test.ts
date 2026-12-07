@@ -74,7 +74,7 @@ describe("ViewerTab's content-class branches (t_42c8aced)", () => {
 
   it("fenced blocks get the shared codebar decoration after the render", () => {
     assert.match(viewer, /decorateCodeblocks\(mdEl\.value, collapsed\)/, "the chat's decoration pass");
-    assert.match(viewer, /nextTick\(\(\) => decorateCodeblocks/, "applied after the v-html paints");
+    assert.match(viewer, /nextTick\(\(\) => \{[\s\S]*?decorateCodeblocks\(mdEl\.value, collapsed\)/, "applied after the v-html paints");
   });
 
   it("pdf rides the browser's native viewer inside an iframe on the raw route", () => {
