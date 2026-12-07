@@ -195,8 +195,9 @@ MP
 exit 0
 IP
   chmod +x "$REPO/scripts/identity-purity.sh"
-  # code-health.sh rides the per-merge gocyclo leg (v0.19.4's ratchet); same
-  # staging rule as above - the real budgets have their own suite.
+  # code-health.sh rides the per-merge ratchet leg (the deadcode + gocyclo
+  # budgets); same staging rule as above - the real budgets have their own
+  # suite.
   cat >"$REPO/scripts/code-health.sh" <<'CH'
 #!/usr/bin/env bash
 exit 0
@@ -1302,6 +1303,135 @@ for id in t_rt1 t_rt2 t_rt3; do
 done
 git -C "$REPO" rev-parse --verify -q refs/train/0003-t_rt3 >/dev/null ||
   badf "S16: the retry must write one marker per card (0001..0003)"
+
+# ---- the code-health leg on the merged tree (before the push) ------------
+# The fixture ratchet: green unless the tree carries a breach marker - the
+# shape of a deadcode orphan the LANDING introduced. It witnesses its own
+# argument vector, so a test can prove the FULL run (no --leg) reached it.
+code_health_breach_stub() {
+  cat >"$REPO/scripts/code-health.sh" <<'CH'
+#!/usr/bin/env bash
+printf 'code-health %s\n' "$*" >>"${CH_WITNESS:-/dev/null}"
+if [ -f deadcode-breach.txt ]; then
+  printf 'code-health: deadcode 39 (baseline 38) GREW +1\n'
+  printf '    example.com/fixture/pkg/fileExists: unreachable func (pkg/x.go)\n'
+  printf 'CODE-HEALTH RED: 1 budget(s) grew past baseline (deadcode 39/38)\n'
+  exit 1
+fi
+exit 0
+CH
+  chmod +x "$REPO/scripts/code-health.sh"
+  git -C "$REPO" add -A
+  git -C "$REPO" commit -qm "test(fixture): code-health stub reds on the breach marker"
+}
+
+# a local bare origin seeded with dev: the push is real, so "nothing was
+# pushed" is read off the remote itself, never off a log line.
+fixture_origin() {
+  ORIGIN="$HARNESS/origin.git"
+  git init -q --bare "$ORIGIN"
+  git -C "$REPO" remote add origin "$ORIGIN"
+  git -C "$REPO" push -q origin dev
+}
+
+# the real gate path (no TRAIN_GATES_CMD) with the push allowed
+run_go_push() {
+  rc=0
+  ( cd "$REPO" && PATH="$GOBIN_STUB:$PATH" GO_RACE_RC=0 \
+      "$TRAIN" >"$HARNESS/run.out" 2>&1 ) || rc=$?
+}
+
+echo "== S17a: a deadcode breach on the merged tree refuses BEFORE the push"
+ok
+
+mk_harness
+new_board
+new_repo
+fixture_go_module
+code_health_breach_stub
+go_stub
+fixture_origin
+# the landing IS the breach: the marker arrives only via the card branch, so
+# the red can only come from the MERGED tree.
+git -C "$REPO" checkout -q -b wt/t_deadcode dev
+mkdir -p "$REPO/pkg"
+echo "package pkg" >"$REPO/pkg/x.go"
+echo "orphan" >"$REPO/deadcode-breach.txt"
+git -C "$REPO" add -A
+git -C "$REPO" commit -qm "feat(card): t_deadcode work + the orphan"
+git -C "$REPO" checkout -q dev
+card_row t_deadcode wt/t_deadcode 850
+pre="$(git -C "$REPO" rev-parse dev)"
+export CH_WITNESS="$HARNESS/code-health.witness"
+run_go_push
+unset CH_WITNESS
+if [ "$rc" != 6 ]; then badf "S17a: a deadcode breach must refuse the merge (rc 6), got $rc: $(cat "$HARNESS/run.out")"; fi
+[ "$(git -C "$REPO" rev-parse dev)" = "$pre" ] || badf "S17a: dev must be un-landed"
+[ "$(git -C "$ORIGIN" rev-parse --verify -q dev)" = "$pre" ] || badf "S17a: NOTHING may be pushed on a ratchet red"
+[ -z "$(git -C "$ORIGIN" for-each-ref refs/train)" ] || badf "S17a: no marker may reach origin on a ratchet red"
+[ -f "$HARNESS/code-health.witness" ] || badf "S17a: the battery never ran the ratchet"
+grep -qx 'code-health ' "$HARNESS/code-health.witness" || badf "S17a: the ratchet must run BOTH budgets (no --leg), got: $(cat "$HARNESS/code-health.witness")"
+grep -q 'CODE-HEALTH RED' "$HARNESS/run.out" || badf "S17a: the refusal must carry the ratchet's own verdict line: $(cat "$HARNESS/run.out")"
+grep -q 'fileExists: unreachable func (pkg/x.go)' "$HARNESS/run.out" || badf "S17a: the log must name the orphaned symbol and its file: $(cat "$HARNESS/run.out")"
+ev="$(sqlite3 "$KANBAN_DB" "SELECT body FROM task_comments WHERE task_id='t_deadcode';")"
+grep -q 'fileExists: unreachable func (pkg/x.go)' <<<"$ev" || badf "S17a: the card evidence must carry the ratchet's symbol line: $ev"
+[ "$(status_of t_deadcode)" = "ready" ] || badf "S17a: the red gate must send the card back to ready, got $(status_of t_deadcode)"
+git -C "$REPO" show-ref --verify --quiet refs/heads/wt/t_deadcode || badf "S17a: the rebased branch must be kept for the cure"
+ev="$(sqlite3 "$KANBAN_DB" "SELECT payload FROM task_events WHERE task_id='t_deadcode' AND kind='promoted_manual';")"
+grep -q 'rebased branch wt/t_deadcode is KEPT' <<<"$ev" || badf "S17a: the demote must name the branch the cure works on: $ev"
+
+echo "== S17b: a clean tree still merges and pushes under the full ratchet"
+ok
+
+mk_harness
+new_board
+new_repo
+fixture_go_module
+code_health_breach_stub
+go_stub
+fixture_origin
+git -C "$REPO" checkout -q -b wt/t_clean dev
+mkdir -p "$REPO/pkg"
+echo "package pkg" >"$REPO/pkg/x.go"
+git -C "$REPO" add -A
+git -C "$REPO" commit -qm "feat(card): t_clean work"
+git -C "$REPO" checkout -q dev
+card_row t_clean wt/t_clean 860
+export CH_WITNESS="$HARNESS/code-health.witness"
+run_go_push
+unset CH_WITNESS
+if [ "$rc" != 0 ]; then badf "S17b: a clean tree must land (rc 0), got $rc: $(cat "$HARNESS/run.out")"; fi
+grep -qx 'code-health ' "$HARNESS/code-health.witness" || badf "S17b: the ratchet must run on a clean landing too, got: $(cat "$HARNESS/code-health.witness")"
+grep -q "DONE t_clean" "$HARNESS/run.out" || badf "S17b: no landing: $(cat "$HARNESS/run.out")"
+[ -f "$REPO/pkg/x.go" ] || badf "S17b: the card's work must land on dev"
+[ "$(git -C "$ORIGIN" rev-parse --verify -q dev)" = "$(git -C "$REPO" rev-parse dev)" ] ||
+  badf "S17b: a green landing must push dev to origin"
+git -C "$ORIGIN" rev-parse --verify -q refs/train/0001-t_clean >/dev/null ||
+  badf "S17b: the marker must ride the push"
+
+echo "== S17c: TRAIN_GATES_CMD still replaces the WHOLE gate list (ratchet skipped)"
+ok
+
+mk_harness
+new_board
+new_repo
+fixture_go_module
+code_health_breach_stub
+go_stub
+git -C "$REPO" checkout -q -b wt/t_ovr dev
+mkdir -p "$REPO/pkg"
+echo "package pkg" >"$REPO/pkg/x.go"
+echo "orphan" >"$REPO/deadcode-breach.txt"
+git -C "$REPO" add -A
+git -C "$REPO" commit -qm "feat(card): t_ovr work + the orphan"
+git -C "$REPO" checkout -q dev
+card_row t_ovr wt/t_ovr 870
+export CH_WITNESS="$HARNESS/code-health.witness"
+export TRAIN_GATES_CMD="exit 0"
+run_go_push
+unset CH_WITNESS TRAIN_GATES_CMD
+if [ "$rc" != 0 ]; then badf "S17c: the override must still land a tree it calls green (rc 0), got $rc: $(cat "$HARNESS/run.out")"; fi
+[ -f "$HARNESS/code-health.witness" ] && badf "S17c: the override must replace the whole list - the ratchet never runs"
 
 echo ""
 echo "train-pass_test: $pass ok, $fail failed"

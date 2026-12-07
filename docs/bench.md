@@ -124,8 +124,8 @@ the receipt path printed, and a missing receipt inside the budget exits 3.
 
 `scripts/train-pass.sh` reaches the same door through `TRAIN_SANDBOX_TESTS=1` (default
 off until a real card proves it green). The Go and webui legs move into the sandbox, the
-other legs (the row-menu ratchet, dep law, identity law, the code-health gocyclo
-budget, the fence eval, the `-race` probe on touched packages, the embed lane) stay
+other legs (the row-menu ratchet, dep law, identity law, the code-health
+ratchet, the fence eval, the `-race` probe on touched packages, the embed lane) stay
 native, and the receipt path rides the gate log. A host without PowerShell reds that
 flag loudly rather than silently gating natively.
 

@@ -132,8 +132,9 @@ the pins that each past red must never trip again.
   `.github/workflows/release.yml` runs `scripts/code-health.sh` - the deadcode
   and gocyclo budgets recorded in `scripts/code-health.baseline`, DOWN-only -
   and the fixture that proves a grown number reds. The `release` job needs
-  it, so a grown number blocks the publish. The per-merge train leg carries
-  the sub-second gocyclo budget alone (`docs/pipeline.md`).
+  it, so a grown number blocks the publish. The per-merge train leg runs both
+  budgets on the merged tree before the push (`docs/pipeline.md`), so a grown
+  number refuses the merge instead of reddening the tip.
 - **Pin tests** (compile-time shapes a browser cannot witness) run in
   `go test ./...` and in the train gate list. The set's current pins:
   the shared-fold toggle race (`TestToggleConcurrentSharedFoldLock`),

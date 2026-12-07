@@ -260,9 +260,10 @@ jobs:
   code-health:
     # The ratchet (scripts/code-health.sh): two budgets that may only move
     # DOWN. Both legs run here, once per release round, before anything is
-    # published; the per-merge train leg carries the sub-second gocyclo
-    # budget alone because the deadcode leg is a whole-program build. The
-    # fixture runs too: a ratchet nobody has watched bite is not proven.
+    # published; the per-merge train leg runs both budgets on the merged tree
+    # before the push, so a deadcode breach refuses the merge instead of
+    # reddening the tip. The fixture runs too: a ratchet nobody has watched
+    # bite is not proven.
     #
     # windows-latest, not ubuntu: the deadcode budget counts whole-program
     # reachability, which is GOOS-dependent - functions reachable only
