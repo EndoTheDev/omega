@@ -61,9 +61,10 @@ function cssTokens(block: string): Map<string, string> {
 
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** the raw index where `selector {` opens its block */
+/** the raw index where `selector {` opens its block (a selector that heads a
+ *  combined list - `.a, .b {` - matches too; the block is shared) */
 function ruleIndex(raw: string, selector: string): number {
-  const re = new RegExp(`(^|\\n)\\s*${escape(selector)}\\s*\\{`);
+  const re = new RegExp(`(^|\\n)\\s*${escape(selector)}\\s*(?:,|\\{)`);
   const m = re.exec(raw);
   if (!m) throw new Error(`${selector} has a rule block`);
   return m.index + m[1]!.length;
@@ -105,6 +106,11 @@ interface Body {
 // code size. No literal is allowed to survive on any of them.
 const BODIES: readonly Body[] = [
   { file: "webui/app/assets/css/main.css", raw: mainCssRaw, selector: "body", token: "--ui-font-size", size: "14px" },
+  { file: "webui/app/assets/css/main.css", raw: mainCssRaw, selector: ".bubble .md", token: "--ui-font-size", size: "14px" },
+  { file: "webui/app/assets/css/main.css", raw: mainCssRaw, selector: ".composer .composer-input", token: "--ui-font-size", size: "14px" },
+  // the markdown grammar's code rule is combined with `.content-viewer .md code`,
+  // so one entry pins both the chat's and the viewer's inline/blocks code.
+  { file: "webui/app/assets/css/main.css", raw: mainCssRaw, selector: ".bubble .md code", token: "--code-font-size", size: "13px" },
   { file: "webui/app/components/ViewerTab.vue", raw: viewerRaw, selector: ".viewer-body", token: "--code-font-size", size: "13px" },
   { file: "webui/app/components/ViewerTab.vue", raw: viewerRaw, selector: ".viewer-md", token: "--ui-font-size", size: "14px" },
   { file: "harness/files/ui/GitPane.vue", raw: gitRaw, selector: ".git-pane", token: "--ui-font-size", size: "14px" },
