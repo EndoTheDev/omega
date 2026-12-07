@@ -2682,7 +2682,7 @@ labels stopped short of the right edge. */
   cursor: pointer;
 }
 .expand-btn:hover { color: var(--text); border-color: var(--text-dim); }
-.composer:focus-within { border-color: rgba(232, 131, 58, 0.55); }
+.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 
 /* The composer law lives in .agents/DESIGN.md (card t_1750a9e3). These
    rules scope to the base card only - NOT expanded (the fullscreen
@@ -2989,7 +2989,7 @@ labels stopped short of the right edge. */
   border-radius: var(--r-chip);
   outline: none;
 }
-.model-search:focus { border-color: rgba(232, 131, 58, 0.55); }
+.model-search:focus { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 .model-list {
   margin: 0;
   padding: 0;
@@ -3044,7 +3044,7 @@ labels stopped short of the right edge. */
 .model-inherit:hover { color: var(--text); border-color: var(--text-dim); }
 .model-inherit.current {
   color: var(--accent);
-  border-color: rgba(232, 131, 58, 0.55);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 /* grouped catalog (card t_1914a8c9): one collapsible section per
@@ -3105,7 +3105,7 @@ labels stopped short of the right edge. */
   white-space: nowrap;
 }
 .model-foot-btn:hover { color: var(--text); border-color: var(--text-dim); }
-.model-foot-btn.on { color: var(--accent); border-color: rgba(232, 131, 58, 0.55); }
+.model-foot-btn.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 .model-foot-btn:disabled { opacity: 0.5; cursor: default; }
 .model-addform, .model-editlist {
   display: flex;

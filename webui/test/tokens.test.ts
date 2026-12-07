@@ -116,6 +116,34 @@ test("every light-ladder override is registered, and only real overrides are", (
   );
 });
 
+// -------------------------------------------------- the accent's one home
+
+// Brand orange belongs to the token: --accent's own declaration, and a var()
+// fallback (which paints only when the token is undefined). Any other literal
+// ignores the user's accent.
+const BRAND_ORANGE_LITERAL = /rgba?\(\s*232\s*,\s*131\s*,\s*58|#e8833a/gi;
+
+test("main.css hardcodes no brand orange outside the accent's own home", () => {
+  const offenders: string[] = [];
+  // the raw file, so a failure names the real line
+  read(webui, "app", "assets", "css", "main.css")
+    .split("\n")
+    .forEach((line, index) => {
+      if (/^\s*--accent\s*:/.test(line)) return;
+      for (const hit of line.matchAll(BRAND_ORANGE_LITERAL)) {
+        const before = line.slice(0, hit.index);
+        if (/var\(\s*--[a-z0-9-]+\s*,\s*$/.test(before)) continue;
+        offenders.push(`main.css:${index + 1}: ${line.trim()}`);
+        break;
+      }
+    });
+  assert.deepEqual(
+    offenders,
+    [],
+    "every brand-orange use reads var(--accent) (translucent via color-mix) so a theme's accent reaches it",
+  );
+});
+
 // ------------------------------------------------------- the theme allowlist
 
 // api/themes.go themeTokenKeys is the user theme's allowlist. The map is the

@@ -324,7 +324,11 @@ describe("fullscreen composer: column anatomy (card t_08ef793b)", () => {
       "no orange on the pane-sized card",
     );
     const compact = rule(".composer:focus-within {");
-    assert.match(compact, /rgba\(232,\s*131,\s*58,\s*0\.55\)/);
+    assert.match(
+      compact,
+      /border-color:\s*color-mix\(in srgb, var\(--accent\) 55%, transparent\)/,
+      "the ring reads the accent token, so a theme recolors it",
+    );
   });
 
   it("card geometry: inset margin on all four sides, radius kept", () => {
