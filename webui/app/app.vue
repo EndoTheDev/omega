@@ -479,7 +479,6 @@
     normalizeChatPayload,
     persistedTelemetry,
     formatDurationMs,
-    fetchThemes,
     fetchSettingKnob,
     applyThemeTokens,
     clearThemeTokens,
@@ -487,10 +486,9 @@
     COLOR_MODE_KEY,
     THEME_ID_KEY,
     restoreThemeKnobs,
-    resolveThemeId,
-    type UserTheme,
     type ColorMode,
   } from "./composables/omega";
+  import { themePaint, useThemeList } from "./composables/themeList";
   import type {
     Session,
     Appearance,
@@ -513,6 +511,7 @@
     edgeOfArea,
     findPane,
     findEdgePane,
+    findComponentPane,
     findComponentTab,
     isPinnedPane,
     lastTabLocked,
@@ -1878,6 +1877,9 @@
   // falls back to the first main pane (minted when the tree holds none).
   function openSettingsTab() {
     claimSettingsPath();
+    // an explicit open is a request for the CURRENT theme list: the tab may already be up
+    // (nothing to focus, no on-screen edge), and a theme file added since then must appear
+    void refreshUserThemes();
     const found = findComponentTab(dock.tree.value, "settings");
     if (found) {
       dock.focus(found.paneId, found.index);
@@ -2120,24 +2122,26 @@
   const themeId = ref<string>(DEFAULT_THEME_ID);
   let systemPrefersDark = true;
   let mediaQuery: MediaQueryList | null = null;
-  const userThemes = ref<UserTheme[]>([]);
-  let userThemesLoaded = false;
+  const {
+    themes: userThemes,
+    loaded: userThemesLoaded,
+    refresh: refreshUserThemes,
+    noteOpen: noteSettingsThemes,
+  } = useThemeList();
 
   function applyTheme() {
     if (typeof document === "undefined") return;
-    if (themeId.value !== DEFAULT_THEME_ID) {
-      const theme = userThemes.value.find((t) => t.id === themeId.value && !t.error);
-      if (theme) {
-        document.documentElement.dataset.theme = theme.base;
-        applyThemeTokens(document.documentElement.style, theme.tokens);
-        return;
-      }
-      if (userThemesLoaded) {
-        // the theme file vanished or turned invalid: fall back to the
-        // default theme; the color mode is never touched
-        themeId.value = DEFAULT_THEME_ID;
-        localStorage.setItem(THEME_ID_KEY, DEFAULT_THEME_ID);
-      }
+    const paint = themePaint(themeId.value, userThemes.value);
+    if (paint) {
+      document.documentElement.dataset.theme = paint.base;
+      applyThemeTokens(document.documentElement.style, paint.tokens);
+      return;
+    }
+    if (themeId.value !== DEFAULT_THEME_ID && userThemesLoaded.value) {
+      // the theme file vanished or turned invalid: fall back to the
+      // default theme; the color mode is never touched
+      themeId.value = DEFAULT_THEME_ID;
+      localStorage.setItem(THEME_ID_KEY, DEFAULT_THEME_ID);
     }
     clearThemeTokens(document.documentElement.style);
     const dark =
@@ -2167,30 +2171,14 @@
     { deep: true },
   );
 
-  // the gear is BACK: settings opens from the menubar button as an on-demand main tab.
-  watch(
-    () => dock.has("settings"),
-    (present, was) => {
-      if (present && !was) void loadUserThemes();
-    },
+  // The settings tab is a PERSISTENT dock tab: its presence changes once, at the first open
+  // and never again, while the theme list must refresh on every LOOK. Key the refetch on the
+  // tab being the active one, so a themes/*.yaml dropped while omega runs shows up in the
+  // picker the next time settings comes on screen.
+  const settingsOnScreen = computed(
+    () => findComponentPane(dock.tree.value, "settings") !== null,
   );
-
-  // loadUserThemes refreshes the picker's list.
-  async function loadUserThemes() {
-    try {
-      userThemes.value = await fetchThemes();
-    } catch {
-      userThemes.value = [];
-    } finally {
-      userThemesLoaded = true;
-    }
-    const resolved = resolveThemeId(themeId.value, userThemes.value);
-    if (resolved !== themeId.value) {
-      themeId.value = resolved;
-      localStorage.setItem(THEME_ID_KEY, resolved);
-    }
-    applyTheme();
-  }
+  watch(settingsOnScreen, (on) => void noteSettingsThemes(on));
 
   const TITLE_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
   let spinnerTimer: ReturnType<typeof setInterval> | null = null;
@@ -2242,7 +2230,7 @@
     themeId.value = restored.theme;
     localStorage.setItem(COLOR_MODE_KEY, restored.mode);
     localStorage.setItem(THEME_ID_KEY, restored.theme);
-    void loadUserThemes();
+    void refreshUserThemes();
 
     appearance.value = parseAppearance(localStorage.getItem(APPEARANCE_KEY));
 
