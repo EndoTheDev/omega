@@ -10,21 +10,10 @@ export interface TabDragInfo {
   component: DockComponentName;
 }
 
-/** THE STACK'S OWN GESTURE: a member row leaving its container. The record keeps the row's
- *  identity through the drag, so a pane can read the source during dragover (the data
- *  transfer hides its payload until drop). */
-export interface MemberDragInfo {
-  paneId: string;
-  hostIndex: number;
-  memberIndex: number;
-  component: DockComponentName;
-}
-
-/** the section row's MIME: a member drag, distinct from a tab's */
-export const ROW_MIME = "application/x-omega-dock-row";
+/** THE STACK'S OWN GESTURE lives in composables/stackmember.ts: a member row drags by
+ *  POINTER (touch reaches it), so this record carries tab drags only. */
 
 let current: TabDragInfo | null = null;
-let currentMember: MemberDragInfo | null = null;
 
 type GestureEndHandler = () => void;
 const gestureEndHandlers = new Set<GestureEndHandler>();
@@ -43,7 +32,6 @@ export function onGestureEnd(handler: GestureEndHandler): () => void {
  */
 export function endGesture(): void {
   current = null;
-  currentMember = null;
   for (const handler of [...gestureEndHandlers]) handler();
 }
 
@@ -98,18 +86,6 @@ export const tabDrag = {
   },
   end(): void {
     endGesture();
-  },
-};
-
-export const memberDrag = {
-  current(): MemberDragInfo | null {
-    return currentMember;
-  },
-  /** a member row begins its gesture; a tab drag ends first, so the two never coexist. */
-  start(info: MemberDragInfo): void {
-    endGesture();
-    currentMember = info;
-    ensureGuard();
   },
 };
 

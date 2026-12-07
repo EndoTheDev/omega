@@ -1,9 +1,39 @@
 <template>
   <!--
+    THE STACKED MEMBER: the section's row IS the header (chevron, icon, title, the drag
+    handle), so a member's band contributes only the seats it owns - its lead and its
+    actions - never a second title row. The seats mount as the section's row does, hence
+    the deferred teleport.
+  -->
+  <template v-if="member">
+    <Teleport
+      v-if="member.leadEl.value && $slots.lead"
+      defer
+      :to="member.leadEl.value">
+      <div class="tab-band-lead">
+        <slot name="lead" />
+      </div>
+    </Teleport>
+    <Teleport
+      v-if="member.actionsEl.value && $slots.default"
+      defer
+      :to="member.actionsEl.value">
+      <!-- the wrapper rides along: it carries this band's own scoped styling (the search
+           seat's width, the .band-tool look), which a naked slot would lose -->
+      <div
+        class="tab-band-actions stack"
+        role="toolbar"
+        :aria-label="title + ' actions'">
+        <slot />
+      </div>
+    </Teleport>
+  </template>
+  <!--
     THE UNIVERSAL PANEL TOP BAR. NON-SCROLLING BY STRUCTURE: the band renders BEFORE the
     tab's scroll body, so scrolling never moves it. Geometry rides the Files-band contract.
   -->
   <header
+    v-else
     class="tab-band"
     :class="{ flush: lead === false, strip }">
     <template v-if="strip">
@@ -32,6 +62,9 @@
 </template>
 
 <script setup lang="ts">
+  import { inject } from "vue";
+  import { STACK_MEMBER_KEY } from "../../composables/stackmember";
+
   withDefaults(
     defineProps<{
       title?: string;
@@ -46,6 +79,9 @@
     }>(),
     { title: "", lead: true, strip: false },
   );
+
+  // the stacked member's row: present only under a DockSection, whose row takes over
+  const member = inject(STACK_MEMBER_KEY, null);
 </script>
 
 <style scoped>
@@ -121,6 +157,20 @@
     width: 128px;
     min-width: 96px;
     flex: 0 0 auto;
+  }
+  /*
+   * INSIDE A STACK the row spends its width on the member's name first: the search seat
+   * gives way (down to a readable 64px) instead of squeezing the title to an ellipsis.
+   */
+  .tab-band-actions.stack {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .tab-band-actions.stack :deep(.band-search) {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 64px;
+    max-width: 128px;
   }
   .tab-band-actions :deep(.band-search .search-input input) {
     padding: 2px 20px 2px 6px;
