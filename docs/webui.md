@@ -198,7 +198,12 @@ group never scales as a whole (that was the bug: the dragged pane's
 sibling group shared the gain by ratio and moved its own divider too). A
 pane that hits its floor passes the overflow one pane further out, in
 the drag's direction; a divider with nothing left to take stops there
-(the flat pair's wall). A child split ACROSS the dragged axis has no
+(the flat pair's wall). The payout is recomputed WHOLE on every event from
+the drag-start leaf snapshot (not from the tree the last event left), so a
+stroke that returns out of a push restores the pushed panes instead of
+leaving them floored, and the wall is the leaves' actual give - a
+three-level push walks past the near leaf one pane at a time. A child split
+ACROSS the dragged axis has no
 near leaf - its children run parallel to the divider - so its whole box
 absorbs and its own fractions hold. The BOTTOM edge has no ladder: it
 follows the pointer 1:1 between its floor and the chat floor above - no
