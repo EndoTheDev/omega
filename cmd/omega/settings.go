@@ -646,7 +646,7 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 		case "provider.api_key", "server.bind", "system_prompt":
 			// gated knobs: config.yaml is the only door - bind is the escalation lever for the
 			// whole LAN surface, api_key is the provider credential, and the system prompt is
-			// inspected rather than edited (the prompt.inspect tool serves the effective one).
+			// hand-authored rather than edited over the API.
 			err = fmt.Errorf("%s: config.yaml is the only door for this knob - not settable over the API", key)
 		case "server.port":
 			err = setInt(&cfg.Server.Port, key, raw, 1, math.MaxUint16)

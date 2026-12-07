@@ -1,7 +1,7 @@
 package api
 
 // GET /tool-registry tests: ONE payload names every registered tool exactly once under the
-// module that registered it, carries the live description (a tools.describe override lands
+// module that registered it, carries the live description (a tool_descriptions override lands
 // there), marks the offered flag from the serving agent's own rule, and names the loop's
 // built-ins off the toolcalls table.
 
@@ -75,9 +75,11 @@ func hostInfos() []core.ExtensionInfo {
 		{
 			Name:        "files",
 			Description: "files: read, search and edit files in the workspace",
-			Tools:       2,
+			Tools:       4,
 			ToolList: []core.ToolInfo{
 				{Name: "files.edit", Description: "edit a file"},
+				{Name: "files.glob", Description: "find files by name"},
+				{Name: "files.grep", Description: "search file contents"},
 				{Name: "files.read", Description: "read a file"},
 			},
 		},
@@ -94,6 +96,8 @@ func hostInfos() []core.ExtensionInfo {
 func hostTools() map[string]core.Tool {
 	return map[string]core.Tool{
 		"files.edit":  {Description: "edit a file"},
+		"files.glob":  {Description: "find files by name"},
+		"files.grep":  {Description: "search file contents"},
 		"files.read":  {Description: "read a file"},
 		"memory.save": {Description: "save a fact"},
 	}
@@ -138,14 +142,34 @@ func TestToolRegistryGlobalPayload(t *testing.T) {
 	for _, tool := range files.Tools {
 		toolNames = append(toolNames, tool.Name)
 		if tool.Name == "files.edit" && tool.Description != "edit a file (house style)" {
-			t.Fatalf("files.edit description = %q, want the tools.describe override", tool.Description)
+			t.Fatalf("files.edit description = %q, want the tool_descriptions override", tool.Description)
 		}
 		if !tool.Offered {
 			t.Fatalf("%s offered = false, want true for a fresh agent", tool.Name)
 		}
 	}
-	if len(toolNames) != 2 || toolNames[0] != "files.edit" || toolNames[1] != "files.read" {
-		t.Fatalf("files tools = %v, want [files.edit files.read]", toolNames)
+	if want := []string{"files.edit", "files.glob", "files.grep", "files.read"}; len(toolNames) != len(want) {
+		t.Fatalf("files tools = %v, want %v", toolNames, want)
+	} else {
+		for i, name := range want {
+			if toolNames[i] != name {
+				t.Fatalf("files tools = %v, want %v", toolNames, want)
+			}
+		}
+	}
+
+	// The tools module's old agent-side verbs are gone: no group, and no builtin, names them.
+	for _, module := range payload.Modules {
+		for _, tool := range module.Tools {
+			if tool.Name == "prompt.inspect" || tool.Name == "tools.describe" {
+				t.Fatalf("%s is still in the registry under %q", tool.Name, module.Name)
+			}
+		}
+	}
+	for _, builtin := range payload.Builtins {
+		if builtin.Name == "prompt.inspect" || builtin.Name == "tools.describe" {
+			t.Fatalf("%s is still a loop builtin", builtin.Name)
+		}
 	}
 
 	seen := map[string]int{}
@@ -200,6 +224,8 @@ func TestToolRegistrySessionOffering(t *testing.T) {
 	// (a module its config never mounted, a tool its fold names) answer offered=false.
 	session := toolRegistryAgent([]core.ExtensionInfo{hostInfos()[0]}, map[string]core.Tool{
 		"files.edit": {Description: "edit a file"},
+		"files.glob": {Description: "find files by name"},
+		"files.grep": {Description: "search file contents"},
 		"files.read": {Description: "read a file"},
 	}, nil, []string{"files.edit"})
 	ran := ""
@@ -219,10 +245,10 @@ func TestToolRegistrySessionOffering(t *testing.T) {
 	if len(memory.Tools) != 1 || memory.Tools[0].Name != "memory.save" || memory.Tools[0].Offered {
 		t.Fatalf("memory = %+v, want memory.save offered=false", memory)
 	}
-	// The fold, not the mount, turns files.edit off; files.read stays offered.
+	// The fold, not the mount, turns files.edit off; every other files tool stays offered.
 	files := groupOf(t, payload, "files")
 	for _, tool := range files.Tools {
-		wantOffered := tool.Name == "files.read"
+		wantOffered := tool.Name != "files.edit"
 		if tool.Offered != wantOffered {
 			t.Fatalf("%s offered = %v, want %v", tool.Name, tool.Offered, wantOffered)
 		}

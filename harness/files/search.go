@@ -1,4 +1,4 @@
-package tools
+package files
 
 // The search domain: content search (grep) and name match (glob) as one provider.
 // Ignored trees (VCS metadata, dependency caches, build output) are pruned at the
@@ -141,18 +141,6 @@ func (p *SearchProvider) Tools() map[string]core.Tool {
 			Run: p.RunGlob,
 		},
 	}
-}
-
-func argString(args map[string]any, key string) (string, error) {
-	v, ok := args[key]
-	if !ok {
-		return "", fmt.Errorf("missing required argument %q", key)
-	}
-	s, ok := v.(string)
-	if !ok {
-		return "", fmt.Errorf("argument %q must be a string, got %T", key, v)
-	}
-	return s, nil
 }
 
 func argInt(args map[string]any, key string) (int, bool, error) {

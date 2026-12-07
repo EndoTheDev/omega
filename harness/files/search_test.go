@@ -1,4 +1,4 @@
-package tools
+package files
 
 // The search tools' self-check: a seeded tree, both tools run for real against it.
 // Every test builds its own scratch tree and never touches anything outside its

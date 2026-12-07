@@ -1726,9 +1726,8 @@ func TestDesktopInstancesOneWriter(t *testing.T) {
 }
 
 // TestSystemPromptIsInspectedNotEdited pins the ruling: the settings tree carries no
-// system_prompt knob (the prompt.inspect tool serves the effective prompt), the config
-// key still loads so hand-written configs keep working, and the write lane refuses the
-// key instead of silently dropping it.
+// system_prompt knob, the config key still loads so hand-written configs keep working, and
+// the write lane refuses the key instead of silently dropping it.
 func TestSystemPromptIsInspectedNotEdited(t *testing.T) {
 	path := writeTestConfig(t, "provider:\n  model_name: test-model\nsystem_prompt: hand-written prompt\n")
 

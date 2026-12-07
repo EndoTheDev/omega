@@ -1,14 +1,12 @@
 package main
 
-// tool_descriptions_test.go: the per-agent tool description overrides. Three legs: the agent
-// layer carries the map to THIS agent only, the map reaches the provider manifest the model
-// reads, and the write doors (the agents PUT and the agent-side tools.describe entry) land in
-// the same config file.
+// tool_descriptions_test.go: the per-agent tool description overrides. Two legs: the agent
+// layer carries the map to THIS agent only, and the map reaches the provider manifest the
+// model reads.
 
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -226,58 +224,3 @@ func TestAgentConfigUpdateWritesTheMap(t *testing.T) {
 	}
 }
 
-// TestSetToolDescriptionKeepsTheRestOfTheFile is the agent-side door: one entry, written into
-// whichever config owns the agent (the home config for the default agent), comments intact.
-func TestSetToolDescriptionKeepsTheRestOfTheFile(t *testing.T) {
-	home := t.TempDir()
-	cfgPath := filepath.Join(home, "config", "config.yaml")
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	original := "# hand-owned home config\nprovider:\n  model_name: glm-5.3\n"
-	if err := os.WriteFile(cfgPath, []byte(original), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := agent.SetToolDescription(home, agent.DefaultAgentName, "files.read", "home read text"); err != nil {
-		t.Fatalf("set description: %v", err)
-	}
-	data, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "# hand-owned home config") {
-		t.Fatalf("the node write dropped the file's comment:\n%s", data)
-	}
-	var raw struct {
-		Provider         map[string]any    `yaml:"provider"`
-		ToolDescriptions map[string]string `yaml:"tool_descriptions"`
-	}
-	if err := yaml.Unmarshal(data, &raw); err != nil {
-		t.Fatal(err)
-	}
-	if raw.ToolDescriptions["files.read"] != "home read text" {
-		t.Fatalf("entry not written: %v", raw.ToolDescriptions)
-	}
-	if raw.Provider["model_name"] != "glm-5.3" {
-		t.Fatalf("neighbouring key lost: %v", raw.Provider)
-	}
-	// a second write adds a second entry, keeping the first.
-	if err := agent.SetToolDescription(home, agent.DefaultAgentName, "shell.run", "home shell text"); err != nil {
-		t.Fatalf("second set: %v", err)
-	}
-	if err := yaml.Unmarshal(mustRead(t, cfgPath), &raw); err != nil {
-		t.Fatal(err)
-	}
-	if raw.ToolDescriptions["files.read"] != "home read text" || raw.ToolDescriptions["shell.run"] != "home shell text" {
-		t.Fatalf("second write lost a sibling: %v", raw.ToolDescriptions)
-	}
-}
-
-func mustRead(t *testing.T, path string) []byte {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return data
-}

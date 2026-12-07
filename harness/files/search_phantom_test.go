@@ -1,4 +1,4 @@
-package tools
+package files
 
 // grep walks the live tree on every call, never an index. These tests pin the property a
 // future regression would break: rows served by grep must track the filesystem between

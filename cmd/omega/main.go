@@ -515,7 +515,7 @@ func buildPlugins(cfg Config) ([]agent.Plugin, error) {
 		// ordering.
 		notifications.NewPlugin(),
 		prompt.NewPlugin(),
-		tools.NewPluginWithHome(omegaHome()),
+		tools.NewPlugin(),
 		files.NewPlugin(),
 		// The shell capsule: ONE registration for both faces of the shell domain.
 		terminal.NewPlugin(cwd(), cfg.Server.DefaultWorkspace),

@@ -66,7 +66,7 @@ func (s *Server) handleToolRegistry(w http.ResponseWriter, r *http.Request) {
 }
 
 // registryView is one agent's tool inventory: its module rows (tool ownership), its live
-// tool union (descriptions with the config's tools.describe overrides applied) and the
+// tool union (descriptions with the config's tool_descriptions overrides applied) and the
 // disable fold.
 type registryView struct {
 	infos []core.ExtensionInfo
