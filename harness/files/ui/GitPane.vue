@@ -298,7 +298,8 @@
 </script>
 
 <style scoped>
-  /* the pane fills its dock cell: band, then the changed-path list, then the diff */
+  /* the pane fills its dock cell: band, then the changed-path list, then the diff.
+     Prose reads the reading size; the mono surfaces below read the code size. */
   .git-pane {
     display: flex;
     flex-direction: column;
@@ -308,6 +309,7 @@
     background: var(--z1);
     color: var(--text);
     font-family: var(--sans);
+    font-size: var(--ui-font-size);
   }
 
   .git-body {
@@ -330,7 +332,7 @@
     padding: 2px 6px;
     border-radius: var(--r-chip);
     background: color-mix(in srgb, var(--accent) 10%, transparent);
-    font-size: 11.5px;
+    font-size: var(--ui-font-size);
   }
   .git-scope-label {
     flex: 1;
@@ -346,7 +348,6 @@
     background: transparent;
     color: var(--text-dim);
     font: inherit;
-    font-size: 11px;
     padding: 0;
     cursor: pointer;
     text-decoration: underline;
@@ -396,7 +397,7 @@
     flex: none;
     width: 12px;
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: var(--code-font-size);
     font-weight: 700;
     text-align: center;
   }
@@ -429,7 +430,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-family: var(--mono);
-    font-size: 12px;
+    font-size: var(--code-font-size);
   }
   .git-orig {
     flex: none;
@@ -437,7 +438,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 11px;
+    font-size: var(--code-font-size);
     opacity: 0.55;
   }
 
@@ -464,7 +465,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: var(--code-font-size);
     opacity: 0.8;
   }
   .git-diff-tag {
@@ -488,7 +489,7 @@
     background: var(--z1-raised);
     color: var(--text-dim);
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: var(--code-font-size);
     white-space: pre;
     overflow-x: auto;
   }
@@ -505,7 +506,7 @@
     gap: 8px;
     padding: 0 6px;
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: var(--code-font-size);
     line-height: 1.5;
     white-space: pre;
   }
@@ -536,7 +537,7 @@
 
   .git-note {
     margin: 6px 2px;
-    font-size: 11.5px;
+    font-size: var(--ui-font-size);
     opacity: 0.6;
   }
   .git-error {

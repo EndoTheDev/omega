@@ -116,6 +116,21 @@ test("every light-ladder override is registered, and only real overrides are", (
   );
 });
 
+// ------------------------------------------------------- the size tokens
+
+test("--code-font-size is a structural font token with one value on both sides", () => {
+  const spec = TOKENS["code-font-size"];
+  assert.ok(spec, "--code-font-size is registered in the bridge");
+  assert.equal(spec.value, "13px", "the one code size");
+  assert.equal(spec.kind, "font", "a size, not a color or a layout knob");
+  assert.equal(spec.overridable, false, "a theme never restyles type (DESIGN.md)");
+  assert.equal(
+    rootTokens.get("code-font-size"),
+    spec.value,
+    "main.css :root declares the same --code-font-size value",
+  );
+});
+
 // -------------------------------------------------- the accent's one home
 
 // Brand orange belongs to the token: --accent's own declaration, and a var()

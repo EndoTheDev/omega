@@ -45,6 +45,7 @@
      kit's own 13px base never wins where a kit component renders; the family and
      dim slots alias the app tokens - one home per stack and gray, never a copy. */
   --ui-font-size: 14px;
+  --code-font-size: 13px;
   --ui-font-sans: var(--sans);
   --ui-font-mono: var(--mono);
   --ui-line-height: 1.2;
@@ -121,7 +122,8 @@ body {
   background: var(--z0);
   color: var(--text);
   font-family: var(--sans);
-  font-size: 15px;
+  /* the reading size: the chat body and every prose surface inherit it */
+  font-size: var(--ui-font-size);
 }
 
 /* ---- the kit: the band seat's action-button paint, kit-owned. Only the shell
@@ -2133,6 +2135,9 @@ labels stopped short of the right edge. */
    hljs token spans, colored below - strictly from the palette above,
    accent keywords, ok strings, dim comments/structure, err deletions.
    No new tokens, no imported hljs theme. */
+/* the chat's prose body: pinned to the reading token so a later bubble rule
+   cannot re-split the size the body inherits today */
+.bubble .md { font-size: var(--ui-font-size); }
 .bubble .md, .content-viewer .md { white-space: normal; }
 .bubble .md > :first-child, .content-viewer .md > :first-child { margin-top: 0; }
 .bubble .md > :last-child, .content-viewer .md > :last-child { margin-bottom: 0; }
@@ -2161,7 +2166,7 @@ labels stopped short of the right edge. */
 }
 .bubble .md code, .content-viewer .md code {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--code-font-size);
 }
 .bubble .md p code,
 .content-viewer .md p code,
@@ -2736,7 +2741,7 @@ labels stopped short of the right edge. */
   background: transparent;
   color: var(--text);
   font-family: var(--sans);
-  font-size: 15px;
+  font-size: var(--ui-font-size);
   line-height: 21px; /* deterministic row height: 4 rows = 84px cap in AppComposer */
   padding: 10px 12px 4px;
   overflow-y: auto;

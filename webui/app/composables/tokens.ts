@@ -41,8 +41,10 @@ export const TOKENS = {
 
   // the identity tier: the kit root's type knobs. Families and the dim gray alias
   // the app tokens (var() values), so a kit surface inherits the same stack and the
-  // same gray instead of a second copy. The sizes are a ruling, never a preference.
+  // same gray instead of a second copy. The sizes are a ruling, never a preference:
+  // one reading size for prose, one code size for scripts, logs and diffs.
   "ui-font-size": { value: "14px", kind: "font", overridable: false },
+  "code-font-size": { value: "13px", kind: "font", overridable: false },
   "ui-font-sans": { value: "var(--sans)", kind: "font", overridable: false },
   "ui-font-mono": { value: "var(--mono)", kind: "font", overridable: false },
   "ui-line-height": { value: "1.2", kind: "font", overridable: false },

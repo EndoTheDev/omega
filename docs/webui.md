@@ -27,14 +27,15 @@ value map, `assets/css/main.css`:
 - Radii: 8px (panes) / 6px (cards) / 4px (chips).
 - Type: Public Sans (`--sans`) + JetBrains Mono (`--mono`) - tokens in
   main.css `:root`. Two type tiers, both px:
-  the identity tier (`--ui-font-size` 14px, `--ui-line-height` 1.2,
-  `--ui-font-sans`/`--ui-font-mono` aliasing the two stacks) is the kit
-  root's type system, so a kit component inherits the app's size and not
-  its own 13px base; the row tier (`--row-name` 14px at
-  `--row-name-weight` 500, `--row-desc` 12px, `--row-meta` 11px,
-  `--row-pad` 10px) is the dense list row. Body text stays 15px; there
-  is no rem scale and no hero heading style, and sizes outside the two
-  tiers remain per-component.
+  the identity tier (`--ui-font-size` 14px - the one reading size for
+  prose; `--code-font-size` 13px - scripts, logs and diffs;
+  `--ui-line-height` 1.2, `--ui-font-sans`/`--ui-font-mono` aliasing the
+  two stacks) is the kit root's type system, so a kit component inherits
+  the app's size and not its own 13px base; the row tier (`--row-name`
+  14px at `--row-name-weight` 500, `--row-desc` 12px, `--row-meta` 11px,
+  `--row-pad` 10px) is the dense list row. Body text reads
+  `--ui-font-size`; there is no rem scale and no hero heading style, and
+  sizes outside the two tiers remain per-component.
 - The light ladder (the `html[data-theme='light']` block in main.css):
   `#ececec` z0 / `#f7f7f8` z1 / `#ededf0` z1-raised /
   `#ffffff` z2, stroke `#d5d5da`, text `#1a1a1d`, text-dim `#6a6a72`,
