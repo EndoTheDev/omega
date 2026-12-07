@@ -1,4 +1,4 @@
-package tools
+package files
 
 // The session-script verify: grep and glob run for real inside the production agent
 // loop - a FakeProvider scripts two turns (one grep call, then one glob call), the loop
@@ -22,7 +22,7 @@ func TestSearchToolsRunInScriptedSession(t *testing.T) {
 	root := seedTree(t)
 
 	mctx := &core.Context{}
-	if _, err := agent.MountAllAPI([]agent.Plugin{NewPluginWithHome(t.TempDir())}, mctx, nil, nil); err != nil {
+	if _, err := agent.MountAllAPI([]agent.Plugin{NewPlugin()}, mctx, nil, nil); err != nil {
 		t.Fatalf("mount: %v", err)
 	}
 	if len(mctx.ToolProviders) != 1 {

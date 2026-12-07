@@ -119,7 +119,7 @@ type AgentConfigUpdates struct {
 	Inherit          *AgentInherit
 	// ToolDescriptions REPLACES the layer's tool_descriptions map (name -> text); an empty
 	// map clears it. A tool the map does not name keeps the description its capsule
-	// registered. One entry is written by SetToolDescription, the agent-side gated path.
+	// registered.
 	ToolDescriptions *map[string]string
 	Unset            []string
 
@@ -675,60 +675,6 @@ func upsertToolDescriptions(mapping *yaml.Node, values map[string]string) {
 	for _, name := range names {
 		upsertScalar(block, name, strings.TrimSpace(values[name]))
 	}
-}
-
-// SetToolDescription writes ONE tool_descriptions entry into the layer that owns name's
-// definition: agents/<name>/config/config.yaml for a secondary agent, the home config for the
-// default agent (its layer IS the home config - the door the agents surface locks). The write
-// is node-preserving, so the rest of the file keeps its bytes, and it lands on disk: the next
-// run/wake carries the override, while the calling process's running manifest stays fixed.
-func SetToolDescription(home, name, tool, description string) error {
-	tool = strings.TrimSpace(tool)
-	description = strings.TrimSpace(description)
-	if err := ValidAgentName(name); err != nil {
-		return &AgentConfigScaffoldError{Message: fmt.Sprintf("rewrite tool description: %v", err)}
-	}
-	if tool == "" || strings.ContainsAny(tool, " \t\r\n") {
-		return &AgentConfigScaffoldError{Message: fmt.Sprintf("tool_descriptions key %q is not a tool name (a manifest row is a dotted name with no spaces)", tool)}
-	}
-	if description == "" {
-		return &AgentConfigScaffoldError{Message: fmt.Sprintf("tool_descriptions[%q] is empty - a rewrite must carry replacement text", tool)}
-	}
-	var path string
-	if name == DefaultAgentName {
-		path = HostConfigPath(home)
-		if path == "" {
-			return fmt.Errorf("the default agent's config is the home config and no config file exists under %s - run omega setup first", filepath.Join(home, "config"))
-		}
-	} else {
-		if _, err := LoadProfile(home, name); err != nil {
-			return err
-		}
-		path = AgentConfigPath(home, name)
-	}
-	root := &yaml.Node{}
-	if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) > 0 {
-		if err := yaml.Unmarshal(data, root); err != nil {
-			return fmt.Errorf("parse %s: %w", path, err)
-		}
-	} else if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read %s: %w", path, err)
-	}
-	mapping := rootMapping(root)
-	if mapping == nil {
-		root = docOf(mappingNode())
-		mapping = rootMapping(root)
-	}
-	upsertScalar(ensureMapping(mapping, "tool_descriptions"), tool, description)
-	out, err := yaml.Marshal(root)
-	if err != nil {
-		return fmt.Errorf("render %s: %w", path, err)
-	}
-	mode := os.FileMode(0o644)
-	if fi, err := os.Stat(path); err == nil {
-		mode = fi.Mode().Perm()
-	}
-	return WriteFileAtomic(path, out, mode)
 }
 
 // DeleteAgentHome removes one secondary agent's HOME as one verb. A name with no home

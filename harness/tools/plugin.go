@@ -7,20 +7,14 @@ import (
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
-	"github.com/EndoTheDev/omega/harness/datadir"
-	"github.com/EndoTheDev/omega/harness/store"
 )
 
-type Plugin struct {
-	search *SearchProvider
-	// home is the ROOT omega home the rewrite door writes through; "" = datadir.Home().
-	home string
-}
+type Plugin struct{}
 
 func (p *Plugin) Name() string { return "tools" }
 
 func (p *Plugin) Description() string {
-	return "the tools registry: the grep/glob search tools, the prompt.inspect dump of the effective system prompt, tool claim and conflict law, the /tools command, the ToolsList panel and the prompt section"
+	return "the tools registry: tool claim and conflict law, the /tools command, the ToolsList panel and the prompt section"
 }
 
 func (p *Plugin) ConfigKey() string { return "" }
@@ -32,31 +26,8 @@ func (p *Plugin) Requires() []string { return nil }
 func (p *Plugin) Toggleable() bool { return true }
 
 func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error {
-	// The search tools pass the same db-door guard the file tools use: the guard is built
-	// from the store config (the instance db path); nil/zero-value guards are
-	// pass-through.
-	var guard *datadir.Guard
-	if c, ok := ctx.Configs["store"].(store.Config); ok {
-		guard = datadir.NewGuard(c.DBPath)
-	} else {
-		guard = datadir.NewGuard("")
-	}
-	p.search = NewSearchProvider(guard)
-
 	steps := []func() error{
-		func() error {
-			// files.grep / files.glob: the search verbs keep their model-facing names
-			for name, t := range p.search.Tools() {
-				if err := api.RegisterBuiltinTool(name, t); err != nil {
-					return err
-				}
-			}
-			return nil
-		},
 		func() error { return api.RegisterPromptSectioner(p) },
-		func() error { return api.RegisterBuiltinTool(promptInspectName, promptInspectTool()) },
-		// tools.describe: the agent-side tool_descriptions write, one approval-gated entry.
-		func() error { return api.RegisterBuiltinTool(describeToolName, describeTool(ctx, p.home)) },
 		// /tools stays an extension command.
 		func() error {
 			return api.RegisterCommand("/tools", "list tools or toggle tool result display [on|off|auto|list]",
@@ -156,6 +127,6 @@ func firstLineOfDesc(desc string) string {
 	return desc
 }
 
-// NewPluginWithHome creates the plugin against an explicit root home, so the rewrite door
-// writes the same home the rest of the process serves (the continuous capsule's shape).
-func NewPluginWithHome(home string) *Plugin { return &Plugin{home: home} }
+// NewPlugin creates the tools capsule: the /tools command, the ToolsList panel and the
+// tools prompt section. The tool set itself belongs to the capsules that own the verbs.
+func NewPlugin() *Plugin { return &Plugin{} }

@@ -1,4 +1,4 @@
-package tools
+package files
 
 // Regression pins: a directory that failed the walk must name its path and cause, never
 // vanish as an anonymous skip count. Tests restore walkDirFn via defer and never leave it

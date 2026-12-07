@@ -18,7 +18,7 @@ type Plugin struct {
 func (p *Plugin) Name() string { return "files" }
 
 func (p *Plugin) Description() string {
-	return "Files: the consolidated file tool (read/write/edit, atomic batch) and the webui's file explorer"
+	return "Files: the consolidated file tool (read/write/edit/batch, the grep/glob search pair) and the webui's file explorer"
 }
 
 func (p *Plugin) ConfigKey() string { return "files" }
@@ -46,11 +46,20 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 		guard = datadir.NewGuard("")
 	}
 	provider := &FileProvider{guard: guard}
+	search := NewSearchProvider(guard)
 	p.routes = newRoutes(ctx)
 
 	steps := []func() error{
 		func() error {
 			for name, t := range provider.Tools() {
+				if err := api.RegisterTool(name, t); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		func() error {
+			for name, t := range search.Tools() {
 				if err := api.RegisterTool(name, t); err != nil {
 					return err
 				}

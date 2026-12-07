@@ -28,7 +28,7 @@ func mountRealRegistry(t *testing.T) *agent.Agent {
 		observability.NewPlugin(),
 		&provider.Plugin{},
 		skills.NewPlugin(),
-		tools.NewPluginWithHome(t.TempDir()),
+		tools.NewPlugin(),
 		compactor.NewPlugin(),
 	}
 	cfgs := map[string]any{

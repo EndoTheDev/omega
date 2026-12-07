@@ -12,7 +12,7 @@ import (
 // action-bearing tool renders the domain line plus its sub-verb one-liners, the part a
 // schema enum cannot carry.
 func TestPromptSectionsRendersOnlyTheDelta(t *testing.T) {
-	p := NewPluginWithHome(t.TempDir())
+	p := NewPlugin()
 	secs := p.PromptSections(core.PromptBuildOptions{
 		Extensions: []core.ExtensionInfo{
 			{
@@ -72,7 +72,7 @@ func TestPromptSectionsImplementsSeam(t *testing.T) {
 // the section is the model's tool list, so an entry the fold switched off must not be
 // advertised - the model would call a tool the wire no longer carries.
 func TestPromptSectionsSkipsDisabledTools(t *testing.T) {
-	p := NewPluginWithHome(t.TempDir())
+	p := NewPlugin()
 	secs := p.PromptSections(core.PromptBuildOptions{
 		Extensions: []core.ExtensionInfo{
 			{
@@ -115,7 +115,7 @@ func TestPromptSectionsSkipsDisabledTools(t *testing.T) {
 // tools carry no action annotations and a home with every tool off both contribute no
 // section - never a dangling "## Tools" heading.
 func TestPromptSectionsEmptyCasesContributeNothing(t *testing.T) {
-	p := NewPluginWithHome(t.TempDir())
+	p := NewPlugin()
 	plain := p.PromptSections(core.PromptBuildOptions{
 		Extensions: []core.ExtensionInfo{
 			{Name: "files", ToolList: []core.ToolInfo{

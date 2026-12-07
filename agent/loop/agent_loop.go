@@ -129,9 +129,6 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		}
 	}
 	if prompt != "" {
-		// The snapshot is the dump's source: an inspector tool serves back the bytes this
-		// run just assembled instead of rebuilding a prompt of its own.
-		ctx = agent.WithSystemPromptSnapshot(ctx, prompt)
 		messages = append([]core.Message{core.NewSystem(prompt)}, messages...)
 	}
 
