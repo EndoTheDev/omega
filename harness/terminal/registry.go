@@ -322,7 +322,11 @@ func (r *Registry) Spawn(ctx context.Context, command, id, dir string) (*Entry, 
 		return nil, fmt.Errorf("open shell log: %w", err)
 	}
 
-	cmd := detachedShellCommand(command)
+	cmd, err := detachedShellCommand(command)
+	if err != nil {
+		logFile.Close()
+		return nil, err
+	}
 	tree := detachChild(cmd)
 	cmd.Dir = core.RunWorkspace(ctx)
 	if dir != "" {

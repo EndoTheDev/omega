@@ -90,15 +90,45 @@ func TestConPTYKill(t *testing.T) {
 	}
 }
 
-// TestShellPathWindowsComSpec pins the pick law.
+// TestShellPathWindowsComSpec pins the pick law: an unset `shell` runs COMSPEC (cmd),
+// the same shell shell.run ran before the setting existed.
 func TestShellPathWindowsComSpec(t *testing.T) {
+	if err := SetShell(""); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
 	t.Setenv("COMSPEC", `C:\Windows\System32\cmd.exe`)
-	if got := shellPath(); got != `C:\Windows\System32\cmd.exe` {
+	got, err := shellPath()
+	if err != nil {
+		t.Fatalf("shellPath: %v", err)
+	}
+	if !strings.EqualFold(got, `C:\Windows\System32\cmd.exe`) {
 		t.Fatalf("shellPath: %q, want the ComSpec door", got)
 	}
 	t.Setenv("COMSPEC", "")
-	got := shellPath()
-	if !strings.Contains(strings.ToLower(got), "cmd.exe") && !strings.Contains(strings.ToLower(got), "powershell") {
-		t.Fatalf("shellPath fallback: %q, want cmd.exe or powershell.exe", got)
+	got, err = shellPath()
+	if err != nil {
+		t.Fatalf("shellPath fallback: %v", err)
+	}
+	if !strings.Contains(strings.ToLower(got), "cmd.exe") {
+		t.Fatalf("shellPath fallback: %q, want cmd.exe", got)
+	}
+}
+
+// TestShellPathFollowsTheSetting pins the one-setting law on the terminal face: the
+// chosen shell's executable is what the pty spawns.
+func TestShellPathFollowsTheSetting(t *testing.T) {
+	if _, ok := resolveShell("powershell"); !ok {
+		t.Skip("no PowerShell on this machine")
+	}
+	t.Cleanup(func() { _ = SetShell("") })
+	if err := SetShell("powershell"); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	got, err := shellPath()
+	if err != nil {
+		t.Fatalf("shellPath: %v", err)
+	}
+	if !strings.Contains(strings.ToLower(got), "powershell") {
+		t.Fatalf("shellPath: %q, want the PowerShell executable", got)
 	}
 }

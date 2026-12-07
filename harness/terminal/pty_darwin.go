@@ -52,18 +52,3 @@ func openpty() (int, *os.File, error) {
 	}
 	return m, os.NewFile(uintptr(s), name), nil
 }
-
-// shellPath picks the shell the same way VS Code's default profile does.
-func shellPath() string {
-	candidates := []string{}
-	if sh := os.Getenv("SHELL"); sh != "" {
-		candidates = append(candidates, sh)
-	}
-	candidates = append(candidates, "/bin/zsh", "/bin/bash", "/bin/sh")
-	for _, c := range candidates {
-		if st, err := os.Stat(c); err == nil && !st.IsDir() {
-			return c
-		}
-	}
-	return "/bin/sh"
-}

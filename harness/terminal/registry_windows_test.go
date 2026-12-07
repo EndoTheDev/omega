@@ -8,10 +8,17 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The serializer's windows pin: the shell string must ride a RAW child command line.
+// The serializer's windows pin: the default (cmd) shell string must ride a RAW child
+// command line.
 func TestBuildShellRawCommandLineWindows(t *testing.T) {
+	if err := SetShell(""); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
 	command := `powershell -NoProfile -Command "$x=5; Write-Output $x"`
-	c := detachedShellCommand(command)
+	c, err := detachedShellCommand(command)
+	if err != nil {
+		t.Fatalf("detachedShellCommand: %v", err)
+	}
 	if c.SysProcAttr == nil || c.SysProcAttr.CmdLine != "cmd /C "+command {
 		t.Fatalf("the shell string must ride a raw command line verbatim, got CmdLine=%q", c.SysProcAttr.CmdLine)
 	}
@@ -24,7 +31,10 @@ func TestBuildShellRawCommandLineWindows(t *testing.T) {
 // detachChild, which ORs the process-group flag into the same field - the suppression
 // must survive that OR, not merely exist before it.
 func TestDetachedShellSuppressesConsoleWindow(t *testing.T) {
-	c := detachedShellCommand("echo no-window-pin")
+	c, err := detachedShellCommand("echo no-window-pin")
+	if err != nil {
+		t.Fatalf("detachedShellCommand: %v", err)
+	}
 	tree := detachChild(c)
 	defer tree.close()
 

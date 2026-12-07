@@ -15,6 +15,7 @@ import (
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/compactor"
 	"github.com/EndoTheDev/omega/harness/provider"
+	"github.com/EndoTheDev/omega/harness/terminal"
 	"github.com/EndoTheDev/omega/harness/verdict"
 	"github.com/EndoTheDev/omega/llm"
 	"gopkg.in/yaml.v3"
@@ -43,6 +44,7 @@ func settingsKnobKeys(t *testing.T) map[string]bool {
 		"server.cron_heartbeat_timeout":  true,
 		"server.default_workspace":       true,
 		"store.db_path":                  true,
+		"shell":                          true,
 		"updates.channel":                true,
 		"updates.auto_check":             true,
 		"updates.auto_update":            true,
@@ -976,6 +978,74 @@ func TestSchemaKnobDefaultRidesTheGET(t *testing.T) {
 		if live, _ := knob["live"].(bool); live != want.live {
 			t.Errorf("%s live = %v, want %v", want.key, live, want.live)
 		}
+	}
+}
+
+// TestShellKnob is the picker's server half: an unset key reads the platform default
+// (cmd on windows, sh on unix) - what omega always ran - and the options are the shells
+// detected on this machine, with the default among them.
+func TestShellKnob(t *testing.T) {
+	path := writeTestConfig(t, testConfigYAML)
+	payload, err := settingsSchema(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	knob, ok := payload.Knob("shell")
+	if !ok {
+		t.Fatal("the schema lost the shell knob")
+	}
+	if knob.Type != "select" {
+		t.Fatalf("shell knob type = %q, want select", knob.Type)
+	}
+	if knob.Value != terminal.DefaultShellChoice() {
+		t.Fatalf("unset shell value = %v, want the platform default %q", knob.Value, terminal.DefaultShellChoice())
+	}
+	if knob.Default != terminal.DefaultShellChoice() {
+		t.Fatalf("shell default = %v, want %q", knob.Default, terminal.DefaultShellChoice())
+	}
+	hasDefault := false
+	for _, opt := range knob.Options {
+		if opt == terminal.DefaultShellChoice() {
+			hasDefault = true
+		}
+		if label, ok := knob.Labels[opt]; !ok || label == "" {
+			t.Fatalf("option %q has no label", opt)
+		}
+	}
+	if !hasDefault {
+		t.Fatalf("the detected options %v omit the default %q", knob.Options, terminal.DefaultShellChoice())
+	}
+}
+
+// TestShellDefaultMatchesTheCapsule pins the host's default against the capsule's: the
+// settings knob and the spawn resolver must name the same shell when config.yaml is silent.
+func TestShellDefaultMatchesTheCapsule(t *testing.T) {
+	if got, want := DefaultConfig().Shell, terminal.DefaultShellChoice(); got != want {
+		t.Fatalf("config shell default %q != the capsule's %q", got, want)
+	}
+}
+
+// TestShellSettingRefusesAnUnavailableWord: a hand edit and a save share one validator,
+// so a word this machine cannot run fails loudly instead of decaying into another shell.
+func TestShellSettingRefusesAnUnavailableWord(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Provider.ModelName = "test-model"
+	if err := applySettingValues(&cfg, map[string]any{"shell": "no-such-shell-xyz"}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if cfg.Shell != "no-such-shell-xyz" {
+		t.Fatalf("the value did not land on the field: %q", cfg.Shell)
+	}
+	err := cfg.Validate()
+	if err == nil || !strings.Contains(err.Error(), "no-such-shell-xyz") {
+		t.Fatalf("Validate accepted an unavailable shell: %v", err)
+	}
+	// An explicit empty clears back to the platform default.
+	if err := applySettingValues(&cfg, map[string]any{"shell": ""}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("the cleared shell must validate: %v", err)
 	}
 }
 

@@ -42,6 +42,12 @@ type Config struct {
 	Store        StoreConfig                     `yaml:"store"`
 	Compaction   agent.CompactionConfig          `yaml:"compaction"`
 	SystemPrompt string                          `yaml:"system_prompt"`
+	// Shell is the shell BOTH shell faces run - the agent's shell.run tool and the
+	// terminal tab's pty - per home. The word is a detected id (cmd / powershell /
+	// git-bash, sh / bash / zsh / fish); empty means the platform default omega always
+	// ran (cmd on windows, sh on unix). A word this machine cannot resolve fails the
+	// load: the pick never decays into another shell.
+	Shell string `yaml:"shell"`
 	// VisionModel is the auxiliary captioner (vision_model knob). The special value
 	// "default" (provider.DefaultAuxModel) follows whichever model the current run serves
 	// and persists as the literal word, never a frozen model name. Empty = images ride to
@@ -473,6 +479,16 @@ type ProcessConfig struct {
 	KillGraceSeconds int   `yaml:"kill_grace_seconds"`
 }
 
+// shellDefault is the per-platform default the `shell` key falls back to: the shells
+// omega ran before the setting existed. Pinned against the capsule's own default by a
+// test, so the two can never drift.
+func shellDefault() string {
+	if runtime.GOOS == "windows" {
+		return "cmd"
+	}
+	return "sh"
+}
+
 func DefaultConfig() Config {
 	return Config{
 		Provider: ProviderConfig{
@@ -541,6 +557,9 @@ func DefaultConfig() Config {
 		// The desktop window options: today's behavior is the default, so an untouched
 		// config keeps hiding on close and never launches to the tray.
 		Desktop: DesktopConfig{CloseToTray: true},
+		// The shell both shell faces run when config.yaml names none: what omega always
+		// ran before the setting existed.
+		Shell: shellDefault(),
 	}
 }
 
@@ -970,6 +989,9 @@ func (c Config) Validate() error {
 	}
 	if !approval.ValidMonitor(c.Approvals.Monitor) {
 		return fmt.Errorf("config: approvals.monitor must be log-only or enforce, got %q", c.Approvals.Monitor)
+	}
+	if err := terminal.ResolveShellID(c.Shell); err != nil {
+		return fmt.Errorf("config: shell: %w", err)
 	}
 	if c.Verdicts.TimeoutS < 0 {
 		return fmt.Errorf("config: verdicts.timeout_s must be >= 0 (0 = no timer), got %d", c.Verdicts.TimeoutS)
