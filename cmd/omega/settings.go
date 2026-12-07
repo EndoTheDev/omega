@@ -18,6 +18,7 @@ import (
 	"github.com/EndoTheDev/omega/harness/compactor"
 	"github.com/EndoTheDev/omega/harness/provider"
 	"github.com/EndoTheDev/omega/harness/store"
+	"github.com/EndoTheDev/omega/harness/terminal"
 	"github.com/EndoTheDev/omega/llm"
 	"gopkg.in/yaml.v3"
 )
@@ -168,6 +169,31 @@ func defaultConfig() Config {
 	return cfg
 }
 
+// shellGroup renders the shell section from the capsule's detected list: the options are
+// the ids detected now, the labels their display text, and the value the stored pick (the
+// platform default when config.yaml names none).
+func shellGroup(cfg *Config, choices []terminal.ShellChoice) core.SettingsGroup {
+	ids := make([]string, 0, len(choices))
+	labels := make(map[string]string, len(choices))
+	for _, choice := range choices {
+		ids = append(ids, choice.ID)
+		labels[choice.ID] = choice.Label
+	}
+	return core.SettingsGroup{
+		Key:   "shell",
+		Label: "shell",
+		Knobs: []core.SettingsKnob{
+			{Key: "shell", Label: "shell", Type: "select",
+				Value:   cfg.Shell,
+				Default: defaultConfig().Shell,
+				Options: ids,
+				Labels:  labels,
+				Live:    true,
+				Help:    "the shell both faces run: the terminal tab and the shell.run tool read this one pick, so they always agree. The options are the shells detected on this machine; on unix the login shell ($SHELL) leads the list, offered but never applied automatically. Unset = what omega always ran (cmd on windows, sh on unix). A running terminal keeps its shell; the next pane and the next shell.run read the pick. Applies live"},
+		},
+	}
+}
+
 // settingGroups builds the full knob inventory from a config.
 func settingGroups(cfg *Config) []core.SettingsGroup {
 	def := defaultConfig()
@@ -218,6 +244,7 @@ func settingGroups(cfg *Config) []core.SettingsGroup {
 					Help: "decision model the smart approval gate consults; instance:model routes the consult through a named provider instance (empty = fail-closed, every gated command escalates); applies live"},
 			},
 		},
+		shellGroup(cfg, terminal.ShellChoices()),
 		{
 			Key:   "desktop",
 			Label: "desktop",
@@ -664,7 +691,7 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 				break
 			}
 			cfg.Server.DefaultWorkspace = canonPath(abs)
-		case "store.db_path", "theme",
+		case "store.db_path", "theme", "shell",
 			"skills.dir", "memory.file", "memory.user_file", "logging.file":
 			err = setStringField(cfg, key, raw)
 		case "sessions.retention_days":
@@ -777,6 +804,8 @@ func setStringField(cfg *Config, key string, raw any) error {
 		cfg.ApprovalsModel = v
 	case "store.db_path":
 		cfg.Store.DBPath = v
+	case "shell":
+		cfg.Shell = v
 	case "skills.dir":
 		cfg.Skills.Dir = v
 	case "memory.file":
@@ -1038,6 +1067,13 @@ func writeConfigFile(path string, cfg *Config) error {
 // hotApply runs the knobs the running process can use without a restart.
 func hotApply(cfg Config, prevWorkspace string, pctx *agent.Context, setFilesWorkspace func(string), setChannelWorkspace func(string), setTerminalWorkspace func(string), setAgentConfig func(string, int)) {
 	llm.SetHTTPTimeout(cfg.HTTPTimeout)
+	// The shell pick reaches the next spawn on both faces (no restart: a running pty
+	// keeps its shell, the next pane and the next shell.run read the pick). A hand edit
+	// that names a vanished shell keeps the previous one and says so - a save was
+	// validated, so this arm is the config-watch lane.
+	if err := terminal.SetShell(cfg.Shell); err != nil {
+		fmt.Fprintf(os.Stderr, "omega: shell: %v - keeping the previous shell\n", err)
+	}
 	if pctx == nil {
 		return
 	}

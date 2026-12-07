@@ -51,13 +51,17 @@ type SettingsKnob struct {
 	// reset-to-default compare against exactly this field.
 	Default any      `json:"default"`
 	Options []string `json:"options,omitempty"`
-	Min     *float64 `json:"min,omitempty"`
-	Max     *float64 `json:"max,omitempty"`
-	Step    *float64 `json:"step,omitempty"`
-	Help    string   `json:"help,omitempty"`
-	Live    bool     `json:"live,omitempty"`
-	Filter  string   `json:"filter,omitempty"`
-	Slot    bool     `json:"slot,omitempty"`
+	// Labels names an option's DISPLAY text when it differs from its value: the select
+	// still saves the option string, so the picker can offer "zsh - your login shell
+	// ($SHELL)" while config.yaml stores the word "zsh".
+	Labels map[string]string `json:"labels,omitempty"`
+	Min    *float64          `json:"min,omitempty"`
+	Max    *float64          `json:"max,omitempty"`
+	Step   *float64          `json:"step,omitempty"`
+	Help   string            `json:"help,omitempty"`
+	Live   bool              `json:"live,omitempty"`
+	Filter string            `json:"filter,omitempty"`
+	Slot   bool              `json:"slot,omitempty"`
 	// DefaultOption marks an AUXILIARY model knob whose picker offers the "default" entry:
 	// the aux lane then follows whatever model the current run serves, resolved at call
 	// time - the choice persists as the literal word, never frozen to a model name.

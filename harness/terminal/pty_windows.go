@@ -4,8 +4,6 @@ package terminal
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"sync"
 	"unsafe"
 
@@ -100,7 +98,10 @@ func attachShell(hPC, inW, outR windows.Handle, workdir string) (*conptyProcess,
 	// the second bug that burned the first run, pinned by TestConPTYShellEcho.
 	siex.Flags = windows.STARTF_USESTDHANDLES
 
-	shell := shellPath()
+	shell, err := shellPath()
+	if err != nil {
+		return nil, err
+	}
 	cmd16, err := windows.UTF16FromString(shell)
 	if err != nil {
 		return nil, fmt.Errorf("shell path: %w", err)
@@ -138,28 +139,15 @@ func closeHandles(h ...windows.Handle) {
 	}
 }
 
-// shellPath picks the shell the way VS Code's Windows profiles do.
-func shellPath() string {
-	if comspec := os.Getenv("COMSPEC"); comspec != "" {
-		return comspec
+// shellPath picks the terminal tab's shell: cmd.exe (COMSPEC) when the home sets no
+// `shell`, or the chosen shell's executable. It is omega's own rule, NOT a mirror of VS
+// Code's Windows default profile - that one is PowerShell.
+func shellPath() (string, error) {
+	spec, err := selectedShell()
+	if err != nil {
+		return "", err
 	}
-	root := os.Getenv("SystemRoot")
-	if root != "" {
-		cmd := filepath.Join(root, "System32", "cmd.exe")
-		if exist(cmd) {
-			return cmd
-		}
-		ps := filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-		if exist(ps) {
-			return ps
-		}
-	}
-	return "cmd.exe"
-}
-
-func exist(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
+	return spec.path, nil
 }
 
 type conptyProcess struct {

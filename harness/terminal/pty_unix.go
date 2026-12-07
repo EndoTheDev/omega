@@ -19,7 +19,10 @@ import (
 const ptySupported = true
 
 func spawnProcess(workdir string) (process, error) {
-	shell := shellPath()
+	shell, err := shellPath()
+	if err != nil {
+		return nil, err
+	}
 	masterFD, slave, err := openpty()
 	if err != nil {
 		return nil, fmt.Errorf("openpty: %w", err)

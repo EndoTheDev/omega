@@ -2128,6 +2128,9 @@ export interface SettingKnob {
   // reset-to-default compare against exactly this field.
   default?: unknown;
   options?: (string | { value: string; label: string })[];
+  // labels names an option's display text when it differs from its value (the shell
+  // picker's "zsh - your login shell ($SHELL)" row); the saved value stays the id.
+  labels?: Record<string, string>;
   filter?: "decision" | "vision";
   slot?: boolean;
   // defaultOption marks an AUXILIARY model knob whose picker offers the "default"

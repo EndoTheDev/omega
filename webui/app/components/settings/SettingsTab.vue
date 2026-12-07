@@ -467,6 +467,7 @@
     type ProviderInstanceRow,
   } from "~/composables/omega";
   import { refreshModelCatalog } from "~/composables/modelCatalog";
+  import { shellKnobOptions, shellKnobValue } from "~/composables/shellpick";
   import ModelField from "./ModelField.vue";
   import ProvidersField from "./ProvidersField.vue";
   import InstancesField from "./InstancesField.vue";
@@ -731,6 +732,7 @@
     typeof opt === "string" ? opt : opt.value;
 
   function knobOptions(knob: SettingKnob) {
+    if (knob.key === "shell") return shellKnobOptions(knob);
     return (knob.options ?? []).map((opt) => ({
       value: optValue(opt),
       label: optLabel(opt),
@@ -1554,6 +1556,8 @@
   }
 
   function selectValue(group: SettingGroup, knob: SettingKnob): string {
+    // the shell picker shows the platform default when config.yaml leaves the key unset
+    if (knob.key === "shell") return shellKnobValue(knob);
     const v = isClient(group, knob) ? clientValue(knob) : serverValue(knob);
     return typeof v === "string" ? v : String(v);
   }

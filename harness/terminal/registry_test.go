@@ -358,9 +358,12 @@ func TestBuildShellRawCommandLine(t *testing.T) {
 		t.Skip("the raw command-line pin is a windows contract (process_windows_test.go)")
 	}
 	command := `powershell -NoProfile -Command "$x=5; Write-Output $x"`
-	c := detachedShellCommand(command)
+	c, err := detachedShellCommand(command)
+	if err != nil {
+		t.Fatalf("detachedShellCommand: %v", err)
+	}
 	// unix: the argv contract is correct, sh -c takes the command verbatim.
-	if len(c.Args) != 3 || c.Args[0] != "sh" || c.Args[1] != "-c" || c.Args[2] != command {
+	if len(c.Args) != 3 || filepath.Base(c.Args[0]) != "sh" || c.Args[1] != "-c" || c.Args[2] != command {
 		t.Fatalf("unix shell shape drifted: %v", c.Args)
 	}
 }
@@ -374,7 +377,10 @@ func TestBuildShellPowerShellQuotedScript(t *testing.T) {
 		{`powershell -NoProfile -Command "$x=5; Write-Output $x"`, "5", "=5;"},
 	}
 	for _, tc := range cases {
-		c := detachedShellCommand(tc.command)
+		c, cerr := detachedShellCommand(tc.command)
+		if cerr != nil {
+			t.Fatalf("%s: %v", tc.command, cerr)
+		}
 		c.Dir = t.TempDir()
 		out, err := c.CombinedOutput()
 		if err != nil {
@@ -398,7 +404,10 @@ func TestBuildShellChainRedirectTiming(t *testing.T) {
 		t.Skip("ping -n timing is the windows delay idiom")
 	}
 	start := time.Now()
-	c := detachedShellCommand("echo chain-done & ping -n 2 127.0.0.1 >nul")
+	c, err := detachedShellCommand("echo chain-done & ping -n 2 127.0.0.1 >nul")
+	if err != nil {
+		t.Fatalf("detachedShellCommand: %v", err)
+	}
 	c.Dir = t.TempDir()
 	out, err := c.CombinedOutput()
 	elapsed := time.Since(start)

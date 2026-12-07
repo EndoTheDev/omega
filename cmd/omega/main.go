@@ -544,6 +544,11 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 	if err != nil {
 		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("build plugins: %w", err)
 	}
+	// The shell pick is the process-wide state both shell faces read; install it before
+	// the mount so the first pty claim and the first shell.run already see it.
+	if err := terminal.SetShell(cfg.Shell); err != nil {
+		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("shell: %w", err)
+	}
 	ctx := &agent.Context{
 		CWD:           cwd(),
 		Configs:       agent.RouteConfigs(plugins, cfg),
