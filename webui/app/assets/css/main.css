@@ -3486,14 +3486,14 @@ labels stopped short of the right edge. */
   color: var(--err);
 }
 
-/* the context meter, the bar's tail slot: current tokens / the model's window, one
-   flat fill between them, the percentage. ONE paint rule for both themes (both paints
-   are tokens), never a ramp or a threshold - the bar reads the same at any percentage.
-   The fill's width and the printed number share one value (contextPercent). */
+/* the context meter, third in the right zone: one flat fill and the percentage. The
+   tokens and context zones beside it carry the two numbers, so the zone prints no
+   fraction of its own. ONE paint rule for both themes (both paints are tokens), never a
+   ramp or a threshold - the bar reads the same at any percentage. The fill's width and
+   the printed number share one value (contextPercent). */
 .statusbar .ctx-meter { gap: 5px; }
-.statusbar .meter-num,
-.statusbar .meter-pct { font-variant-numeric: tabular-nums; }
 .statusbar .meter-pct {
+  font-variant-numeric: tabular-nums;
   min-width: 3ch;
   text-align: right;
 }

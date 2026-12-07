@@ -8,9 +8,13 @@
 //   4. a live `N pending` segment, scoped to the OPEN session, click = jump.
 //   5. NO model segment in the bar.
 //   6. narrow collapses to health dot + workdir (hide-sm on the rest).
-//   7. no session label.
+//   7. no session label (the session hash rides the version's hover instead).
 //   8. every METRIC zone renders a kit glyph; the label word is the zone's title AND
-//      aria-label - the same string in both, never visible text.
+//      aria-label - the same string in both, never visible text. The five metric zones
+//      wear five DISTINCT glyphs.
+//   9. THE ORDER, left to right: tokens, context, the meter's fill, cache, tok/s,
+//      messages, ch/s, then the build pair with the version LAST. The meter prints the
+//      fill and its percent only - the tokens and context zones carry those two numbers.
 // Plus the health popover's facts: the ones with a wire source render, the
 // ones without it say "not reported" (never an invented value).
 // Run: node --test test/statusbar-zones.test.ts
@@ -149,28 +153,50 @@ describe("the bar's zones and the closed clickable set", () => {
     assert.match(left, /<WorkspaceSelect/);
   });
 
-  it("the build pair closes the metrics, the context meter closes the bar", () => {
+  it("the version is the LAST item on the bar, the bundle right before it", () => {
     const bar = statusBar();
     const right = bar.slice(bar.indexOf('class="zone right"'), bar.indexOf('class="health-pop"'));
-    const version = right.indexOf("server build");
-    const messages = right.indexOf("{{ messageCount }} messages");
-    assert.ok(version > 0, "the version segment is still in the bar");
-    assert.ok(messages > 0 && messages < version, "moved AFTER the messages segment");
-    // the build pair reads together, and the meter is the LAST thing on the bar - the
-    // tail slot the design names (the meter's own assertions live in their own block).
-    const pairAt = right.lastIndexOf('class="seg hide-sm"', version);
+    const segs = [...right.matchAll(/class="(seg[^"]*)"/g)].map((m) => m[1]);
     assert.deepEqual(
-      [...right.slice(pairAt).matchAll(/class="(seg[^"]*)"/g)].map((m) => m[1]),
-      ["seg hide-sm", "seg hide-sm build-seg", "seg hide-sm ctx-meter"],
-      "the version, its bundle, then the meter - and nothing after them",
+      segs.slice(-2),
+      ["seg hide-sm build-seg", "seg hide-sm"],
+      "the page's bundle, then the server's version - the version closes the bar",
     );
     // the segment reads the short version ALONE - the uptime the bar used to repeat ("·
     // up 8m 20s") moved into the health popover, so formatUp must not render in this
     // segment any more.
+    const version = right.lastIndexOf('class="seg hide-sm"');
     const seg = right.slice(version, right.indexOf("</span>", version));
     assert.match(seg, /\{\{ shortVersion\(version\) \}\}/, "the segment renders the short version");
     assert.doesNotMatch(seg, /formatUp/, "the bar segment no longer renders the uptime");
     assert.doesNotMatch(seg, /· up/, 'no "· up <duration>" tail on the bar');
+  });
+
+  it("reads left to right: tokens, context, the meter, cache, tok/s, messages, ch/s, version", () => {
+    const bar = statusBar();
+    const right = bar.slice(bar.indexOf('class="zone right"'), bar.indexOf('class="health-pop"'));
+    const order = [
+      'METRIC_LABEL.tokens',
+      'METRIC_LABEL.context',
+      'class="seg hide-sm ctx-meter"',
+      'METRIC_LABEL.cache',
+      'METRIC_LABEL.speed',
+      '{{ messageCount }} messages',
+      'METRIC_LABEL.throughput',
+      'class="seg hide-sm build-seg"',
+      ':title="versionTitle"',
+    ];
+    let prev = -1;
+    for (const needle of order) {
+      const at = right.indexOf(needle);
+      assert.ok(at > 0, `the bar lost its ${needle} zone`);
+      assert.ok(at > prev, `${needle} is out of order - the bar reads the ruled sequence`);
+      prev = at;
+    }
+    // the meter is a MIDDLE zone now: it no longer closes the bar
+    const meter = right.indexOf('class="seg hide-sm ctx-meter"');
+    const cache = right.indexOf("METRIC_LABEL.cache");
+    assert.ok(meter < cache, "the meter sits between context and cache");
   });
 
   it("the clickable set is CLOSED: workdir, health, pending - nothing else", () => {
@@ -198,11 +224,16 @@ describe("the bar's zones and the closed clickable set", () => {
     }
   });
 
-  it("no model segment and no session label (rulings 5 and 7)", () => {
+  it("no model segment, and no session label - the hash rides the version's hover", () => {
     const bar = statusBar();
     assert.doesNotMatch(bar, /<ModelSelect/, "the bar renders no model chip");
     assert.doesNotMatch(bar, /:model=|model-name|:thinking/, "the bar binds no model/effort value");
-    assert.doesNotMatch(bar, /sessionRef|:session=|session-title|sessionLabel/, "the bar takes no session prop");
+    // the session id is never a zone: it names the focused session in the version's
+    // title alone, so nothing on the bar prints it
+    assert.doesNotMatch(bar, /\{\{ sessionId \}\}/, "the bar never paints the session id");
+    assert.doesNotMatch(bar, /class="seg[^"]*sess/, "no session chip sits on the bar");
+    assert.match(bar, /sessionId\?: string \| null;/, "the bar takes the id for its hover");
+    assert.match(bar, /session \$\{props\.sessionId\}/, "the version's hover names the session");
   });
 
   it("the pending segment is scoped to the open session and jumps to it", () => {
@@ -244,6 +275,17 @@ describe("the metric zones read as glyphs, the label rides the hover", () => {
       const zone = bar.slice(bar.lastIndexOf("<span", at), bar.indexOf("</span>", at));
       assert.match(zone, new RegExp(`<Icon name="${glyph}" />`), `${key} renders its glyph`);
     }
+  });
+
+  it("five metric zones, five distinct glyphs", () => {
+    const bar = statusBar();
+    const names = [...bar.matchAll(/<Icon name="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(
+      [...new Set(names)].sort(),
+      ["cache", "context", "speed", "throughput", "tokens"],
+      "tokens, context, cache, tok/s and ch/s each wear their own kit glyph",
+    );
+    assert.equal(names.length, 6, "the throughput zone's two branches share its one glyph");
   });
 
   it("the label survives as hover text: title and aria-label read ONE record key", () => {
@@ -296,18 +338,17 @@ describe("the metric zones read as glyphs, the label rides the hover", () => {
 
 // 9.
 
-describe("the flat context meter closes the bar", () => {
-  it("reads current tokens / the model's window, with a glyph and the label on hover", () => {
+describe("the flat context meter", () => {
+  it("prints the fill and its percent only - the two numbers live in their own zones", () => {
     const bar = statusBar();
     const at = bar.indexOf('class="seg hide-sm ctx-meter"');
     assert.ok(at > 0, "the meter zone renders");
     const zone = bar.slice(at, bar.indexOf("</template>", at));
-    assert.match(zone, /<Icon name="context" \/>/, "the kit's context glyph carries the zone");
-    assert.match(
-      zone,
-      /\{\{ tokensEstimated \? "~" : "" \}\}\{\{ tokens \}\} \/ \{\{ formatCtx \}\}/,
-      "the current figure precedes the model's window",
-    );
+    assert.doesNotMatch(zone, /<Icon /, "no glyph - the meter is the fill and the percent");
+    assert.doesNotMatch(zone, /\{\{ tokens \}\}/, "no tokens figure - the tokens zone carries it");
+    assert.doesNotMatch(zone, /formatCtx/, "no window figure - the context zone carries it");
+    assert.match(zone, /class="meter-track"/, "the track renders");
+    assert.match(zone, /\{\{ meterPercent \}\}%/, "the percent prints");
     assert.match(
       zone,
       /:title="METRIC_LABEL\.meter"\s*:aria-label="METRIC_LABEL\.meter"/,

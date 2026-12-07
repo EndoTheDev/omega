@@ -417,6 +417,7 @@
       :live-deltas-per-second="liveDeltasPerSecond"
       :last-chunks-per-second="lastChunksPerSecond"
       :version="healthVersion"
+      :session-id="focusedSessionId"
       :served-bundle="healthBundle"
       :up-seconds="upSeconds"
       :workdir="barWorkdir"
