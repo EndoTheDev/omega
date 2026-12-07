@@ -3055,21 +3055,29 @@ import { shallowRef, watch, ref, type InjectionKey, type Ref } from "vue";
 export function graftSplit(root: DockNode, replacement: DockSplit): DockNode {
   if (isSplit(root) && root.id === replacement.id) return replacement;
   const copy = clone(root);
-  // a grown root's local splits graft too
-  const walk = (n: DockSplit): boolean => {
+  // a grown shell's local split is a SLOT on its pane: its children never carry its id, so
+  // the pane's own local root must be matched before descending (the bottom band's
+  // Logs | Terminal drag hangs off exactly this).
+  const graft = (n: DockNode): boolean => {
+    if (isPane(n)) {
+      if (!n.grown) return false;
+      if (n.grown.id === replacement.id) {
+        n.grown = clone(replacement);
+        return true;
+      }
+      return graft(n.grown);
+    }
     for (let i = 0; i < n.children.length; i++) {
       const c = n.children[i]!;
       if (c.id === replacement.id) {
         n.children[i] = clone(replacement);
         return true;
       }
-      if (isSplit(c) && walk(c)) return true;
-      if (isPane(c) && c.grown && walk(c.grown)) return true;
+      if (graft(c)) return true;
     }
     return false;
   };
-  if (isPane(copy) && copy.grown && walk(copy.grown)) return copy;
-  return isSplit(copy) && walk(copy) ? copy : root;
+  return graft(copy) ? copy : root;
 }
 
 export function treeShapesMatch(a: DockNode, b: DockNode): boolean {
