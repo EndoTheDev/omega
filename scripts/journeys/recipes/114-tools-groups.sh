@@ -42,7 +42,6 @@ if [ -z "${OMEGA_HOME:-}" ]; then
 fi
 CONFIG="$OMEGA_HOME/config/config.yaml"
 [ -d "$OMEGA_HOME" ] || die "OMEGA_HOME does not exist: $OMEGA_HOME (set it to the serving lane's home, never a checkout root)"
-FILES_NAMES="files.batch files.edit files.read files.write"
 
 # --- wire helpers -----------------------------------------------------------
 
@@ -209,6 +208,14 @@ toggle_click() {
   jsq "(()=>{const b=[...document.querySelectorAll('.tools-list button.registry-toggle')].find(x=>(x.getAttribute('aria-label')||'')==='$1');if(!b){return 0}b.click();return 1})()" 2>&1 | tail -1
 }
 
+# --- the files group's own set: the payload's, never a pinned count ---------
+# The module owns its tool list, so the fold expectations and the row-count pins
+# move with the payload (files.glob/files.grep joined the group once) instead of
+# going stale on every registry change.
+FILES_NAMES="$(wire_group_tools files | tr ',' ' ')"
+[ -n "$FILES_NAMES" ] || die "the payload lists no files module tools - the group has nothing to fold"
+FILES_COUNT="$(printf '%s\n' $FILES_NAMES | wc -l | tr -d ' \r')"
+
 # --- pre-flight: the fold this recipe toggles must start clean ---------------
 leftover=$(files_fold)
 if [ -n "$leftover" ]; then
@@ -277,9 +284,9 @@ assert_eq "$(files_fold | tr ' ' '\n' | sort | tr '\n' ' ')" "$(printf '%s\n' $F
 assert_eq "$(wire_offered files.read)" "false" "the payload's offered rule went off for files.read"
 wait_js "(()=>{const g=[...document.querySelectorAll('.tools-list .tool-group')].find(x=>((x.querySelector('.reg-row-name')||{}).textContent||'').trim()==='files');return !!g&&g.classList.contains('registry-off')})()" 10 \
   || die "the disabled module's header never dimmed"
-assert_eq "$(group_state files)" "1|4|4" "the rows STAY seated, every one marked not offered"
+assert_eq "$(group_state files)" "1|$FILES_COUNT|$FILES_COUNT" "the rows STAY seated, every one marked not offered"
 assert_eq "$(group_expanded files)" "true" "the disabled group stays expanded (no vanish, no reload)"
-step "ok: (d) module toggle fanned out; 4 rows marked not offered"
+step "ok: (d) module toggle fanned out; $FILES_COUNT rows marked not offered"
 
 clicked=$(toggle_click "enable files")
 assert_eq "$clicked" "1" "the re-enable click landed"
@@ -291,7 +298,7 @@ if ! wait_js "(()=>{const g=[...document.querySelectorAll('.tools-list .tool-gro
 fi
 assert_eq "$(files_fold)" "" "the fold cleared on the wire"
 assert_eq "$(wire_offered files.read)" "true" "the payload offers files.read again"
-assert_eq "$(group_state files)" "0|0|4" "no marker survives the re-enable"
+assert_eq "$(group_state files)" "0|0|$FILES_COUNT" "no marker survives the re-enable"
 step "ok: (d) re-enable cleared the fold and the markers"
 
 # --- (e) search: hide the empty groups, show the matches, count them -------
@@ -319,7 +326,7 @@ poll_js "(()=>document.querySelectorAll('.tools-list .tool-group').length===$WIR
   || die "clearing the search never restored the full group list (groups: $(group_names))"
 assert_eq "$(group_expanded files)" "true" "the group the user opened stays open across a search"
 assert_eq "$(group_expanded terminal)" "false" "a group the search opened shuts again when it clears"
-assert_eq "$(tool_row_count)" "4" "only the user-opened group's rows remain after the clear"
+assert_eq "$(tool_row_count)" "$FILES_COUNT" "only the user-opened group's rows remain after the clear"
 step "ok: (e) search hides empty groups, counts matches, clears clean"
 
 # --- (f) the built-ins: present, read-only, toggle-free --------------------
