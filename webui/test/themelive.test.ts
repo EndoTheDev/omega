@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { nextTick, watch } from "vue";
 
 import { createThemeList, themePaint } from "../app/composables/themeList.ts";
 import { makePane, openTab, focusTab, findComponentPane } from "../app/composables/dock.ts";
@@ -86,6 +87,33 @@ test("the new theme paints in place - the token set swaps with no reload", async
   assert.equal(style.get("--accent"), "#00ff00");
 
   assert.equal(themePaint(DEFAULT_THEME_ID, list.themes.value), null, "default keeps the built-in palette");
+});
+
+test("the seeded default.yaml never paints over the built-in palette", () => {
+  // seedDefaultTheme writes this file into every themes dir (base: dark), so it is
+  // ALWAYS in the list - its id names the built-in palettes and must stay unpainted
+  const seeded = wire([
+    { id: "default", name: "Default", base: "dark", tokens: { accent: "#7aa2f7" } },
+    jade,
+  ]);
+  assert.equal(themePaint(DEFAULT_THEME_ID, seeded), null);
+  assert.equal(themePaint("jade", seeded)?.base, "dark", "a user theme still paints");
+});
+
+test("the load gate opens with the list, not after it: the boot watcher sees a settled load", async () => {
+  const list = createThemeList(async () => wire([palm]));
+  let seen: boolean | null = null;
+  const stop = watch(
+    list.themes,
+    () => {
+      seen = list.loaded.value;
+    },
+    { deep: true },
+  );
+  await list.refresh();
+  await nextTick();
+  stop();
+  assert.equal(seen, true, "the assignment watcher runs with loaded already true");
 });
 
 test("a server-flagged broken theme never enters the options and never paints", async () => {
