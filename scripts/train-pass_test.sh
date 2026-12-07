@@ -1313,8 +1313,15 @@ code_health_breach_stub() {
 #!/usr/bin/env bash
 printf 'code-health %s\n' "$*" >>"${CH_WITNESS:-/dev/null}"
 if [ -f deadcode-breach.txt ]; then
+  # Production shape: 38 baseline orphans, the breach's own symbol FIRST - a
+  # byte tail keeps the last lines and cuts it.
   printf 'code-health: deadcode 39 (baseline 38) GREW +1\n'
   printf '    example.com/fixture/pkg/fileExists: unreachable func (pkg/x.go)\n'
+  i=1
+  while [ "$i" -le 38 ]; do
+    printf '    example.com/fixture/core/census%02d.go:111:25: unreachable func baseline%02d\n' "$i" "$i"
+    i=$((i + 1))
+  done
   printf 'CODE-HEALTH RED: 1 budget(s) grew past baseline (deadcode 39/38)\n'
   exit 1
 fi
@@ -1375,6 +1382,7 @@ grep -q 'CODE-HEALTH RED' "$HARNESS/run.out" || badf "S17a: the refusal must car
 grep -q 'fileExists: unreachable func (pkg/x.go)' "$HARNESS/run.out" || badf "S17a: the log must name the orphaned symbol and its file: $(cat "$HARNESS/run.out")"
 ev="$(sqlite3 "$KANBAN_DB" "SELECT body FROM task_comments WHERE task_id='t_deadcode';")"
 grep -q 'fileExists: unreachable func (pkg/x.go)' <<<"$ev" || badf "S17a: the card evidence must carry the ratchet's symbol line: $ev"
+grep -q 'census01.go:111:25: unreachable func baseline01' <<<"$ev" || badf "S17a: the card evidence must carry the WHOLE symbol list, first baseline orphan included: $ev"
 [ "$(status_of t_deadcode)" = "ready" ] || badf "S17a: the red gate must send the card back to ready, got $(status_of t_deadcode)"
 git -C "$REPO" show-ref --verify --quiet refs/heads/wt/t_deadcode || badf "S17a: the rebased branch must be kept for the cure"
 ev="$(sqlite3 "$KANBAN_DB" "SELECT payload FROM task_events WHERE task_id='t_deadcode' AND kind='promoted_manual';")"

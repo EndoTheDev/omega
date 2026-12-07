@@ -187,6 +187,25 @@ SELF_DIR="${SELF%/*}"
 die() { echo "FATAL: train-pass: $*" >&2; exit 2; }
 note() { echo "==> train: $*"; }
 
+# red_evidence <gate-log>: the failure window a card comment and the pass
+# stderr both carry. The ratchet prints its symbol list in ascending order
+# LAST in the log, so a byte tail keeps the verdict and drops the FIRST
+# lines - where the landing's own orphan sits. The code-health block carries
+# its own bound (judge caps each budget at 60 lines), so take it whole;
+# every other red keeps the line tail.
+red_evidence() {
+  local log="$1" block
+  block=""
+  if grep -q '^CODE-HEALTH RED' "$log" 2>/dev/null; then
+    block="$(awk '/^==> code-health/ { seen = 1 } seen { print } seen && /^CODE-HEALTH RED/ { exit }' "$log")"
+  fi
+  if [ -n "$block" ]; then
+    printf '%s\n' "$block"
+  else
+    tail -n 25 "$log"
+  fi
+}
+
 usage() {
   cat >&2 <<'EOF'
 usage: train-pass.sh [--no-push] [--gate-only]
@@ -431,7 +450,7 @@ if [ "$GATE_ONLY" = "1" ]; then
   export GATE_PROBE
   run_battery "$pre"
   if [ "$gates_rc" != 0 ]; then
-    tail -25 "$gates_log" >&2 || true
+    red_evidence "$gates_log" >&2 || true
     exit "$gates_rc"
   fi
   grep -q '^FIN$' "$gates_log" \
@@ -1158,9 +1177,9 @@ unland_culprit() {
   git clean -qfd api/static >/dev/null 2>&1 || true
   note "un-landed $culprit: $BASE back to ${pretip:0:12}"
 
-  board_comment "$culprit" "train: red gate on the batch battery ($batch_ids) - train-bisect names this card's landing ($culsha) as the culprit. Un-landed, back to ready. Failure evidence (tail):
+  board_comment "$culprit" "train: red gate on the batch battery ($batch_ids) - train-bisect names this card's landing ($culsha) as the culprit. Un-landed, back to ready. Failure evidence:
 
-$(tail -c 1200 "$evid")
+$(red_evidence "$evid")
 
 Full gate log: $evid
 Bisect log: ${bisect_log:-<none>}"
@@ -1218,9 +1237,9 @@ rollback_batch() {
     id="${entry%%|*}"; bra="$(cut -d'|' -f2 <<<"$entry")"
     st="$(task_field "$id" status || true)"
     [ "$st" = "done" ] || continue
-    board_comment "$id" "train: red gate on the batch battery ($batch_ids) and the red could not be pinned to one card - the WHOLE batch was un-landed, back to ready. Failure evidence (tail):
+    board_comment "$id" "train: red gate on the batch battery ($batch_ids) and the red could not be pinned to one card - the WHOLE batch was un-landed, back to ready. Failure evidence:
 
-$(tail -c 1200 "$evid")
+$(red_evidence "$evid")
 
 Full gate log: $evid
 Bisect log: ${bisect_log:-<none>}"
@@ -1233,7 +1252,7 @@ run_battery "$batch_base"
 bisect_used="no"
 
 if [ "$gates_rc" != "0" ]; then
-  tail -25 "$gates_log" >&2 || true
+  red_evidence "$gates_log" >&2 || true
   CULPRIT=""
   if [ "${#B_LAND[@]}" = "1" ]; then
     # One merged card is its own attribution - a walk over one candidate
@@ -1267,7 +1286,7 @@ if [ "$gates_rc" != "0" ]; then
   note "battery re-run on the culprit-free tip (${#B_LAND[@]} card(s))"
   run_battery "$batch_base"
   if [ "$gates_rc" != "0" ]; then
-    tail -25 "$gates_log" >&2 || true
+    red_evidence "$gates_log" >&2 || true
     note "red gate again without $CULPRIT - un-landing the WHOLE batch (nothing is pushed ungated)"
     rollback_batch "$gates_log"
     note "batch: cards=$batch_ids battery=${battery_total}s runs=$battery_runs bisect=$bisect_used landed=0"
