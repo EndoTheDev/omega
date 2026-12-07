@@ -45,6 +45,7 @@
      kit's own 13px base never wins where a kit component renders; the family and
      dim slots alias the app tokens - one home per stack and gray, never a copy. */
   --ui-font-size: 14px;
+  --code-font-size: 13px;
   --ui-font-sans: var(--sans);
   --ui-font-mono: var(--mono);
   --ui-line-height: 1.2;
@@ -121,7 +122,8 @@ body {
   background: var(--z0);
   color: var(--text);
   font-family: var(--sans);
-  font-size: 15px;
+  /* the reading size: the chat body and every prose surface inherit it */
+  font-size: var(--ui-font-size);
 }
 
 /* ---- the kit: the band seat's action-button paint, kit-owned. Only the shell

@@ -420,7 +420,7 @@
     overflow: auto;
     padding: 6px 12px 12px;
     font-family: var(--mono);
-    font-size: 11px;
+    font-size: var(--code-font-size);
     line-height: 1.5;
   }
   /*
@@ -496,13 +496,13 @@
   .viewer-dl:hover {
     text-decoration: underline;
   }
-  /* the markdown body rides the bubble's.md grammar (main.css). */
+  /* the markdown body rides the bubble's.md grammar (main.css) at the reading size. */
   .viewer-md {
     flex: 1;
     min-height: 0;
     overflow: auto;
     padding: 6px 12px 12px;
-    font-size: 12px;
+    font-size: var(--ui-font-size);
   }
   .viewer-md :deep(a) {
     color: var(--accent);
