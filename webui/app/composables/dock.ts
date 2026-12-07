@@ -2116,6 +2116,161 @@ function absorbNeighbor(
   next.sizes = sizes;
 }
 
+/** the dock divider's thickness along the flex axis (main.css .dock-divider). */
+const DIVIDER_PX = 4;
+
+/** a split's FREE px: its box minus the dividers and the fixed children's own px. */
+function splitFreePx(split: DockSplit, boxPx: number): number {
+  let fixedSum = 0;
+  for (const c of split.children) if (isPane(c) && c.fixed !== null) fixedSum += c.fixed;
+  return Math.max(0, boxPx - (split.children.length - 1) * DIVIDER_PX - fixedSum);
+}
+
+/** the px model a nested drag computes on: every node's box along the dragged axis. A split
+ *  ACROSS the axis is terminal - its children run parallel to the divider, so its box is
+ *  what gives or takes and its own layout is not this drag's business. */
+interface PxNode {
+  node: DockNode;
+  px: number;
+  kids: PxNode[] | null;
+}
+
+function buildPxNode(node: DockNode, boxPx: number, axis: "row" | "column"): PxNode {
+  if (isPane(node) || node.direction !== axis) return { node, px: boxPx, kids: null };
+  const n = node.children.length;
+  const free = splitFreePx(node, boxPx);
+  let flexSum = 0;
+  node.children.forEach((c, k) => {
+    if (!(isPane(c) && c.fixed !== null)) flexSum += node.sizes[k] ?? 0;
+  });
+  return {
+    node,
+    px: boxPx,
+    kids: node.children.map((c, k) => {
+      if (isPane(c) && c.fixed !== null) return buildPxNode(c, c.fixed, axis);
+      const share = flexSum > 0 ? (node.sizes[k] ?? 0) / flexSum : 1 / n;
+      return buildPxNode(c, free * share, axis);
+    }),
+  };
+}
+
+/** the px model back to the record: fractions per split (normalized over its FLEXIBLE
+ *  children) and px per fixed pane. A split with fewer than two flexible children has no
+ *  ratio to re-derive. */
+function writePxNode(pn: PxNode): void {
+  if (!pn.kids) return;
+  const split = pn.node as DockSplit;
+  for (const k of pn.kids) writePxNode(k);
+  const n = pn.kids.length;
+  const flexSum = pn.kids.reduce(
+    (a, k) => (isPane(k.node) && k.node.fixed !== null ? a : a + k.px),
+    0,
+  );
+  const flexible = pn.kids.filter((k) => !(isPane(k.node) && k.node.fixed !== null)).length;
+  pn.kids.forEach((k, i) => {
+    if (isPane(k.node) && k.node.fixed !== null) {
+      k.node.fixed = k.px;
+      return;
+    }
+    if (flexible < 2) return;
+    split.sizes[i] = flexSum > 0 ? k.px / flexSum : 1 / n;
+  });
+  pn.px = pn.kids.reduce((a, k) => a + k.px, 0) + (n - 1) * DIVIDER_PX;
+}
+
+/** the leaves under a node in document order (left/top first). */
+function pxLeaves(pn: PxNode, out: PxNode[] = []): PxNode[] {
+  if (!pn.kids) {
+    out.push(pn);
+    return out;
+  }
+  for (const k of pn.kids) pxLeaves(k, out);
+  return out;
+}
+
+/** the smallest px a subtree renders at ALONG an axis: a split on that axis sums its
+ *  children (they lay end to end), a split across it tracks its widest child. */
+function minAxisPx(node: DockNode, axis: "row" | "column"): number {
+  if (isPane(node)) return contractFloorOf(node);
+  if (node.direction !== axis) return Math.max(0, ...node.children.map((c) => minAxisPx(c, axis)));
+  return (
+    node.children.reduce((a, c) => a + minAxisPx(c, axis), 0) +
+    (node.children.length - 1) * DIVIDER_PX
+  );
+}
+
+/** the nested divider drag: only the leaves ADJACENT to the divider trade px. The change
+ *  lands on the adjacent split's near leaf (never its whole group - a group would share the
+ *  gain by ratio and drag every far divider with it); the far leaves keep their px, and a
+ *  leaf already on its floor passes the overflow one pane further out. A child split ACROSS
+ *  the dragged axis has no near leaf (its children run parallel to the divider): its whole
+ *  box absorbs, its own fractions untouched. */
+function dragNestedDivider(
+  split: DockSplit,
+  li: number,
+  i: number,
+  startPx: number[],
+  deltaPx: number,
+  contentPx: number,
+): DividerDragResult {
+  const axis = split.direction;
+  const left = split.children[li]!;
+  const right = split.children[i]!;
+  const lpx = startPx[li] ?? 0;
+  const rpx = startPx[i] ?? 0;
+  const othersPx = startPx.reduce((a, p, k) => (k === li || k === i ? a : a + p), 0);
+  const room = Math.max(0, contentPx - othersPx);
+  const leftFixed = isPane(left) && left.fixed !== null;
+  const rightFixed = isPane(right) && right.fixed !== null;
+
+  // the target is the boundary (the left child's right edge), pair-relative - the same
+  // three lanes the flat divider runs.
+  let target: number;
+  if (leftFixed || rightFixed) {
+    const req = leftFixed ? lpx + deltaPx : rpx - deltaPx;
+    if (req < MIN_PANE_PX) {
+      return { split, collapsedPaneId: (leftFixed ? left : right).id };
+    }
+    const cap = Math.max(MIN_PANE_PX, room - contractFloorOf(leftFixed ? right : left));
+    // the bottom edge follows the pointer 1:1 inside its floors; the ladder is the sides'
+    const snapped = axis === "column" && rightFixed ? null : snapCandidateAt(req, SNAP_STEP);
+    const landed = clamp(snapped ?? req, MIN_PANE_PX, cap);
+    target = leftFixed ? landed : rpx + (lpx - landed);
+  } else {
+    const lo = minAxisPx(left, axis);
+    const hi = Math.max(lo, room - minAxisPx(right, axis));
+    const raw = clamp(lpx + deltaPx, lo, hi);
+    // the pair lane's travel magnet: only a drag that BRINGS the boundary into a zone snaps
+    const rung = travelSnapAt(lpx, raw, SNAP_STEP);
+    target = clamp(rung ?? raw, lo, hi);
+  }
+
+  // the tree already carries this gesture's earlier events and every non-adjacent leaf
+  // holds its start px, so only the gap between the boundary's target and where the last
+  // event left it has to be paid out now.
+  const boxPx = contentPx + (split.children.length - 1) * DIVIDER_PX;
+  const model = buildPxNode(split, boxPx, axis);
+  const adjust = target - model.kids![li]!.px;
+  if (adjust === 0) return { split, collapsedPaneId: null };
+
+  const grow = adjust > 0;
+  const leftLeaves = pxLeaves(model.kids![li]!);
+  const rightLeaves = pxLeaves(model.kids![i]!);
+  const growLeaf = grow ? leftLeaves[leftLeaves.length - 1]! : rightLeaves[0]!;
+  const shrinkLeaves = grow ? rightLeaves : [...leftLeaves].reverse();
+
+  let need = Math.abs(adjust);
+  for (const leaf of shrinkLeaves) {
+    if (need <= 0) break;
+    const give = Math.min(Math.max(0, leaf.px - contractFloorOf(leaf.node)), need);
+    leaf.px -= give;
+    need -= give;
+  }
+  growLeaf.px += Math.abs(adjust) - need;
+  writePxNode(model);
+  return { split, collapsedPaneId: null };
+}
+
 /** pure divider drag between [i-1, i]: the neighbor never donates - the far side is a 2nd gesture. */
 export function dragSplitDivider(
   split: DockSplit,
@@ -2132,6 +2287,9 @@ export function dragSplitDivider(
   if (!left || !right || li < 0) return none;
 
   const next = structuredClone(split);
+
+  // an adjacent child that is itself a split: the change belongs to that group's NEAR leaf
+  if (isSplit(left) || isSplit(right)) return dragNestedDivider(next, li, i, startPx, deltaPx, contentPx);
 
   // everything NOT adjacent to this divider (px at drag start) never moves
   const othersPx = startPx.reduce((a, p, k) => (k === li || k === i ? a : a + p), 0);
