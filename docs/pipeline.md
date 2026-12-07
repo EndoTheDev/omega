@@ -220,9 +220,11 @@ nightly keeps its full-suite soak unchanged.
 - The authoritative full-suite verdict is the nightly, which builds the lane
   from the tree it tests. The pass's own battery stays: build/vet/test,
   `-race` on touched packages, dep law, the fence eval, the webui node suite,
-  the code-health ratchet (`scripts/code-health.sh --leg gocyclo` - the
-  sub-second budget; the deadcode budget is a whole-program build and rides
-  the release job's both-leg run), the embed lane.
+  the code-health ratchet (`scripts/code-health.sh` - BOTH budgets, deadcode
+  and gocyclo, on the merged tree before the push: a deadcode orphan the
+  landing introduced refuses the merge instead of reddening the tip; the
+  deadcode leg is a whole-program build, seconds against hours of frozen
+  tip), the embed lane.
 - **The race leg skips, it never reds, on a host with no cgo toolchain.**
   `go test -race` cannot run without one (winbtw has no C compiler and
   `CGO_ENABLED=0`). Ruling 2026-11-10 (card t_7cc44bf1): the leg is

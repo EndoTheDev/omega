@@ -26,11 +26,12 @@ set -uo pipefail
 # nothing must never read as a perfect score, which is the exact false green
 # the ratchet exists to stop.
 #
-# HOOKS: per-merge, train-pass.sh runs `--leg gocyclo` (sub-second - the rot
-# starts in one function); per-release, the `code-health` job in
-# .github/workflows/release.yml runs both legs (deadcode is a whole-program
-# build, tens of seconds, too heavy for every landing) plus the fixture
-# scripts/code-health_test.sh that proves both directions bite.
+# HOOKS: per-merge, train-pass.sh runs BOTH legs on the merged tree before the
+# push - a grown number refuses the merge instead of reddening the tip (the
+# deadcode leg is a whole-program build, seconds per passing lane run); per
+# release, the `code-health` job in .github/workflows/release.yml runs both
+# legs plus the fixture scripts/code-health_test.sh that proves both directions
+# bite.
 #
 # Usage:
 #   scripts/code-health.sh                  both budgets against the baseline

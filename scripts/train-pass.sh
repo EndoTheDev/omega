@@ -300,12 +300,13 @@ gates_pass() {
       # nothing downstream notices - static `git log`, under a second, pre-push.
       echo "==> identity law"
       IDENTITY_BASE="$pre" ./scripts/identity-purity.sh
-      # Code-health ratchet, per-merge leg: the gocyclo budget is sub-second
-      # and the rot starts in one function. The deadcode budget is a
-      # whole-program build (tens of seconds) - it rides the release job's
-      # both-leg run instead of every landing.
-      echo "==> code-health (gocyclo budget)"
-      bash scripts/code-health.sh --leg gocyclo
+      # Code-health ratchet, BOTH budgets, on the MERGED TREE and before the
+      # push: an orphan the landing introduced (a helper left unused) used to
+      # red the tip AFTER the push and freeze every worker until a hand-landed
+      # cure. The leg costs seconds here (deadcode is a whole-program build)
+      # against hours of frozen tip.
+      echo "==> code-health (deadcode + gocyclo budgets)"
+      bash scripts/code-health.sh
       # worker fence eval (card t_8abdbb15): the regression set's
       # landing eval. A worker session's push/landing must refuse or be
       # mechanically blocked - the eval FAILS if the operation
