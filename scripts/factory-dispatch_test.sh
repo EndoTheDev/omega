@@ -2689,6 +2689,117 @@ grep -qF 'Spawned: 1 (t_grfree)' <<<"$out" \
 [ "$(sql "$(spdb tip-door-gate-red-locked-live)" "SELECT status FROM tasks WHERE id='t_grlock';")" != "running" ] \
 	&& ok || bad "T36c: the locked gate-red card went running (status: $(sql "$(spdb tip-door-gate-red-locked-live)" "SELECT status FROM tasks WHERE id='t_grlock';"))"
 
+# T37: the door's REVIEW end reads the SAME title exemption the spawn end reads.
+# The release driver cuts a gate-red cure that may touch runtime bytes (the
+# narrow-width cure named webui/app/composables/narrow.ts), and the review end
+# used to admit only the recipe/test surface - so the cure could not be
+# reviewed while the tip it cured was red, and the tip could not go green while
+# the cure sat unreviewed. The title now opens both ends. Every other bound of
+# the review release is untouched: ONE row per pass, no live review run, a free
+# seat in BUDGET, and the REV read order.
+#
+# T37a: a gate-red review row on a RUNTIME surface under a red tip. The door
+# opens on the review row, announces its own header, prints the admission with
+# the card's title, and the plain review row beside it keeps the hold.
+GRREV_SEED="INSERT INTO tasks VALUES('t_grrev','review','gate red: useNarrow returns the measured width','FILES: webui/app/composables/narrow.ts',NULL,NULL,9,'2026-12-08T20:35',NULL,NULL);
+INSERT INTO tasks VALUES('t_revplain','review','plain handoff','FILES: modules/kanban/store.go',NULL,NULL,5,'2026-12-08T20:36',NULL,NULL);"
+GH_STUB_LIST=12345; GH_STUB_JOBS="$JOB_RED"; GH_STUB_FAIL=""
+export GH_STUB_LIST GH_STUB_JOBS GH_STUB_FAIL
+out=$(SPAWNRUN tip-door-gate-red-rev "$GRREV_SEED" --dry-run)
+grep -qF 'tip CI: HOLD' <<<"$out" \
+	&& ok || bad "T37a: the fixture no longer reads a red tip - the leg tests nothing (out: $out)"
+grep -qF 'tip CI: gate-red door OPEN (review row) - spawn set under the hold: none' <<<"$out" \
+	&& ok || bad "T37a: a gate-red review row on a runtime surface must open the door on the review end (out: $out)"
+grep -qF -- '- review release: t_grrev' <<<"$out" \
+	&& ok || bad "T37a: the door line must name the gate-red review row as the release (out: $out)"
+grep -qF -- '- review held: t_revplain' <<<"$out" \
+	&& ok || bad "T37a: the plain review row must still be named held (out: $out)"
+grep -qF 'tip CI: red - gate-red review admitted: t_grrev gate red: useNarrow returns the measured width' <<<"$out" \
+	&& ok || bad "T37a: the review admission must print with the card's title (out: $out)"
+[ "$(grep -cF 'gate-red review admitted' <<<"$out")" = "1" ] \
+	&& ok || bad "T37a: the lane cap is ONE - $(grep -cF 'gate-red review admitted' <<<"$out") review admissions printed (out: $out)"
+grep -qF 'gate-red review admitted: t_revplain' <<<"$out" \
+	&& bad "T37a: a plain review row earned the gate-red review admission (out: $out)" || ok
+out=$(SPAWNRUN tip-door-gate-red-rev-live "$GRREV_SEED" --max 2)
+grep -qF 'Spawned: 1 (t_grrev)' <<<"$out" \
+	&& ok || bad "T37a: a held pass must spawn exactly the gate-red review row (out: $out)"
+grep -qxF 'kanban dispatch --max 1' "$(splog tip-door-gate-red-rev-live)" \
+	&& ok || bad "T37a: the review door must budget one run (got: $(tr '\n' ';' <"$(splog tip-door-gate-red-rev-live)"))"
+[ "$(sql "$(spdb tip-door-gate-red-rev-live)" "SELECT status FROM tasks WHERE id='t_grrev';")" = "running" ] \
+	&& ok || bad "T37a: the gate-red review row did not spawn (status: $(sql "$(spdb tip-door-gate-red-rev-live)" "SELECT status FROM tasks WHERE id='t_grrev';"))"
+[ "$(sql "$(spdb tip-door-gate-red-rev-live)" "SELECT status FROM tasks WHERE id='t_revplain';")" = "review" ] \
+	&& ok || bad "T37a: the plain review row left the review lane (status: $(sql "$(spdb tip-door-gate-red-rev-live)" "SELECT status FROM tasks WHERE id='t_revplain';"))"
+
+# T37b: the GREEN tip is untouched - the title marker buys the tip hold and
+# nothing else, so the same row spawns by the review lane exactly as before and
+# no door line prints.
+GH_STUB_JOBS="$JOB_DONE"; export GH_STUB_JOBS
+out=$(SPAWNRUN tip-green-gate-red-rev "$GRREV_SEED" --max 2)
+grep -qF 'tip CI: green' <<<"$out" \
+	&& ok || bad "T37b: the fixture no longer reads a green tip (out: $out)"
+grep -qF 'fix-forward' <<<"$out" \
+	&& bad "T37b: the door must stay silent on a green tip (out: $out)" || ok
+grep -qF 'gate-red review admitted' <<<"$out" \
+	&& bad "T37b: the gate-red admission printed on a green tip (out: $out)" || ok
+grep -qF 'review lane: live=0 cap=1 - spawn: t_grrev' <<<"$out" \
+	&& ok || bad "T37b: the green review lane selection changed (out: $out)"
+grep -qF 'Spawned: 1 (t_grrev)' <<<"$out" \
+	&& ok || bad "T37b: the green pass must spawn the gate-red review row exactly as before (out: $out)"
+[ "$(sql "$(spdb tip-green-gate-red-rev)" "SELECT status FROM tasks WHERE id='t_revplain';")" = "review" ] \
+	&& ok || bad "T37b: the lane cap must still hold the second review row (status: $(sql "$(spdb tip-green-gate-red-rev)" "SELECT status FROM tasks WHERE id='t_revplain';"))"
+
+# T37c: NEGATIVE CONTROL - the case that must not move. The same runtime surface
+# under an ordinary title keeps the hold on both ends, and the CLOSED line names
+# the row it holds.
+GH_STUB_JOBS="$JOB_RED"; export GH_STUB_JOBS
+PLAINREV_SEED="INSERT INTO tasks VALUES('t_revplain','review','plain handoff','FILES: modules/kanban/store.go',NULL,NULL,9,'2026-12-08T20:36',NULL,NULL);"
+out=$(SPAWNRUN tip-door-plain-rev "$PLAINREV_SEED" --dry-run)
+grep -qF 'tip CI: HOLD' <<<"$out" \
+	&& ok || bad "T37c: the fixture no longer reads a red tip (out: $out)"
+grep -q 'fix-forward door OPEN' <<<"$out" \
+	&& bad "T37c: a plain review row opened the door (out: $out)" || ok
+grep -qF 'fix-forward door CLOSED' <<<"$out" \
+	&& ok || bad "T37c: a plain runtime review row must keep the door CLOSED (out: $out)"
+grep -qF -- '- review row(s) held: t_revplain' <<<"$out" \
+	&& ok || bad "T37c: the CLOSED line must name the held review row (out: $out)"
+grep -qF 'gate-red review admitted' <<<"$out" \
+	&& bad "T37c: a plain review row earned the gate-red review admission (out: $out)" || ok
+out=$(SPAWNRUN tip-door-plain-rev-live "$PLAINREV_SEED" --max 2)
+grep -qF 'no dispatch (tip CI red' <<<"$out" \
+	&& ok || bad "T37c: the closed door must read as the plain hold (out: $out)"
+grep -qF 'Spawned' <<<"$out" \
+	&& bad "T37c: the plain review row spawned under the hold (out: $out)" || ok
+[ "$(sql "$(spdb tip-door-plain-rev-live)" "SELECT status FROM tasks WHERE id='t_revplain';")" = "review" ] \
+	&& ok || bad "T37c: the plain review row left the review lane (status: $(sql "$(spdb tip-door-plain-rev-live)" "SELECT status FROM tasks WHERE id='t_revplain';"))"
+
+# T37d: the review lane's own bounds outrank the title. A live review run holds
+# the lane, and no free seat in BUDGET holds it too - the row is named held in
+# both cases and no admission prints.
+out=$(REVRUN tip-door-gate-red-rev-live-run "INSERT INTO tasks(id,status,title,body,claim_lock,claim_expires,priority,created_at,worker_pid,last_heartbeat_at,current_run_id)
+VALUES('t_grrev','review','gate red: the narrow cure','FILES: webui/app/composables/narrow.ts',NULL,NULL,9,'2026-12-08T20:35',NULL,NULL,NULL);
+$REV_LIVE" "" --dry-run)
+grep -qF 'review lane: live=1 (t_rvr) cap=1' <<<"$out" \
+	&& ok || bad "T37d: the fixture no longer reads a live review run (out: $out)"
+grep -qF 'fix-forward door CLOSED' <<<"$out" \
+	&& ok || bad "T37d: a live review run must keep the door CLOSED for the gate-red row (out: $out)"
+grep -qF -- '- review row(s) held: t_grrev' <<<"$out" \
+	&& ok || bad "T37d: the live review run must name the gate-red row held (out: $out)"
+grep -qF 'gate-red review admitted' <<<"$out" \
+	&& bad "T37d: the door announced a review a live run makes unclaimable (out: $out)" || ok
+grep -qF 'gate-red door OPEN' <<<"$out" \
+	&& bad "T37d: the door opened beside a live review run (out: $out)" || ok
+out=$(REVRUN tip-door-gate-red-rev-budget "INSERT INTO tasks(id,status,title,body,claim_lock,claim_expires,priority,created_at,worker_pid,last_heartbeat_at,current_run_id)
+VALUES('t_impl','running','an implementation','FILES: modules/kanban/store.go','pibtw:9',NULL,5,'2026-12-08T20:00',1,NULL,NULL);
+INSERT INTO tasks(id,status,title,body,claim_lock,claim_expires,priority,created_at,worker_pid,last_heartbeat_at,current_run_id)
+VALUES('t_grrev','review','gate red: the narrow cure','FILES: webui/app/composables/narrow.ts',NULL,NULL,9,'2026-12-08T20:35',NULL,NULL,NULL);" \
+	"" --max 1 --dry-run)
+grep -qF 'fix-forward door CLOSED' <<<"$out" \
+	&& ok || bad "T37d: BUDGET 0 must keep the door CLOSED for the gate-red row (out: $out)"
+grep -qF -- '- review row(s) held: t_grrev' <<<"$out" \
+	&& ok || bad "T37d: BUDGET 0 must name the gate-red row held (out: $out)"
+grep -qF 'gate-red review admitted' <<<"$out" \
+	&& bad "T37d: the door announced a review with no seat to run it (out: $out)" || ok
+
 GUARD="$GUARD_SAVED"
 export FD_GH="$FD_GH_PIN"
 unset GH_STUB_LIST GH_STUB_JOBS GH_STUB_LOG GH_STUB_FAIL
