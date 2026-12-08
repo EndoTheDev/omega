@@ -186,10 +186,13 @@ describe("nav cluster wiring", () => {
     assert.match(css, /\.nav-cluster\s*\{[^}]*position:\s*absolute/);
     assert.match(css, /\.nav-cluster\s*\{[^}]*left:\s*50%/);
     assert.match(css, /\.nav-cluster\s*\{[^}]*translateX\(-50%\)/);
-    // below the drawer breakpoint the cluster HIDES.
-    assert.match(
+    // below the drawer breakpoint the cluster HIDES - the old compact band: it is deleted.
+    // ONE anatomy at every width now, the cluster steps its own pieces down (narrow.ts
+    // bandFold) instead of vanishing, so no rule may hide it at any width.
+    assert.doesNotMatch(
       css,
-      /@media \(max-width: 768px\) \{\s*\.nav-cluster \{ display: none; \}/,
+      /\.nav-cluster\s*\{[^}]*display:\s*none/,
+      "below the drawer breakpoint the cluster HIDES: one anatomy at every width - nothing hides the cluster",
     );
     assert.doesNotMatch(menubar, /Omega v?\d+\.\d+/);
     assert.doesNotMatch(menubar, /\/health/);

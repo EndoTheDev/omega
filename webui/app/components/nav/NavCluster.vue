@@ -39,6 +39,7 @@
     -->
     <button
       v-if="!paletteOpen"
+      v-show="!clockHidden"
       class="nav-palette-input"
       type="button"
       aria-label="Command palette (Ctrl+K)"
@@ -74,10 +75,13 @@
   // values down - cluster stays a dumb four-control strip). `paletteOpen` is the
   // takeover's one bit: the cluster hides its chrome (the arrows + the Ctrl+K toggle)
   // so the seat never moves, and the affordance stands down for the teleported field.
+  // `clockHidden` is the band's own fold step: the clock seat steps down while the
+  // Ctrl+K toggle and the Ctrl+K chord still open the palette.
   defineProps<{
     canBack: boolean;
     canForward: boolean;
     paletteOpen: boolean;
+    clockHidden: boolean;
   }>();
 
   defineEmits<{
