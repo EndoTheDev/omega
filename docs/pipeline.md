@@ -57,8 +57,9 @@ gate + soak automation.
    touches - the race leg is SKIPPED with one receipt line on a host with
    no cgo toolchain, see below - dep-law gate, worker fence eval, the store
    fixture boot when the landing touches a store-format path, webui
-   node suite, embed-lane static regen; the browser legs are CI-owned and
-   never run in the pass, see below), then push
+   node suite, embed-lane static regen, and the journeys regression set on a
+   private lane built from this tree - the browser gate runs before the push,
+   see below), then push
    `origin dev` and one marker ref `refs/train/<seq>-<task_id>` per card at
    its merge commit. Green or red, the state machine is the same for every
    card. A card that conflicts or replays wrong is dropped from the batch
@@ -83,9 +84,11 @@ gate + soak automation.
    runs once more on that tree before the push. A red the walk cannot pin
    to a card (a pre-existing red on dev, a served-lane red) un-lands the
    whole batch: nothing is pushed ungated. Probe mode keeps the code legs
-   and skips the two legs a probe checkout cannot measure - the webui
+   and skips the legs a probe checkout cannot measure - the webui
    node suite and the embed lane both need the main checkout's
-   `node_modules`; the journeys are CI-owned and run nowhere locally.
+   `node_modules`, and the journeys leg needs a served build (a browser red
+   also cannot be attributed by a probe, so the pass un-lands the batch whole
+   instead of walking it).
 
    The queued branch is the row's `branch_name`, or `wt/<task_id>` when the
    row carries none - a scratch-spawned card lands with a NULL
@@ -174,8 +177,8 @@ assumptions were wrong on a host whose live home was remapped.
   (landing another board's queue silently is worse than a dead pass), and
   a pass with no candidate names every probed path.
 - **The journeys debugging unit's lane env is derived or demanded BEFORE
-  the merge.** The battery owns no browser leg (below), so this applies
-  exactly when `TRAIN_JOURNEYS_CMD` names one command. Six recipes seed
+  the merge.** The default journeys leg boots its own lane (below), so this
+  applies exactly when `TRAIN_JOURNEYS_CMD` names one command. Six recipes seed
   agent homes into the serving lane home and die loudly
   when `$OMEGA_HOME`/`$OMEGA_BIN` do not name it (110, 114, 60, 92, 94,
   96). The train derives `<checkout>/bin` when that directory is a serving
@@ -188,35 +191,68 @@ assumptions were wrong on a host whose live home was remapped.
   its verdict. `factory-merge.sh` prints a `NOTE` naming the class, so the
   review seat reads "the environment is wrong", not "the work is wrong".
 
-### The journeys gate is CI-owned (ruling 2026-11-22)
+### The journeys gate runs before the push (ruling 2026-12-08)
 
-The merge gate's browser legs run in CI, not in the pass. Every push to dev
-triggers `.github/workflows/ci.yml`, whose two jobs are the legs the gate
-reads: `test` (vet, the Go suite, the shell suites) and the `Journeys
-regression` job, which builds the binary, boots a provider-less validation
-lane and runs `scripts/journeys/run.sh --regression` inside the runner. The
-nightly keeps its full-suite soak unchanged.
+This section supersedes "The journeys gate is CI-owned (ruling 2026-11-22)".
+The 11-22 ruling moved the merge gate's browser legs into CI because the one
+host that can serve a lane also runs the workers and the gateway, and a local
+chrome battery there starved itself and reported the starvation as a tree red
+(journey 118 timed out in `wait_js` at 30s/39s two nights running with 47
+recipes green around it). The trade it accepted - a browser red arriving
+20-40 min after the push - cost a night: the dev tip went red on five journeys
+at 12:52 on 2026-12-08 and stayed red for nine hours, freezing every spawn.
+The measurement is back in the battery, isolated instead of dropped.
 
-- **Why.** The one host that can serve a lane also runs the workers and the
-  gateway. A local chrome battery there starves itself and reports the
-  starvation as a tree red: journey 118 timed out in `wait_js` at 30s/39s two
-  nights running with 47 recipes green around it.
-- **Trades (accepted).** A browser red arrives post-hoc, 20-40 min after the
-  push, instead of blocking the landing. The mitigations are fix-forward, the
-  un-land discipline (the tick reverts the merge exactly like a local red,
-  branch kept, card back to ready), the tip check in
-  `scripts/factory-dispatch.sh` (no new dispatch while ANY job of the dev
-  tip's ci.yml run is red or in flight), and the nightly soak as the 24h fence.
+- **The pass runs the regression set before the push, on its own lane.** After
+  the batch's merges and the embed lane, the battery builds `./cmd/omega` from
+  the tree under test into a scratch dir (the SPA bundle is that tree's own
+  `api/static`, made true by the embed-lane leg above), writes a scratch
+  `OMEGA_HOME` with a provider-less `config.yaml` (the `ci.yml` lane shape - no
+  recipe reaches a model, model-driven recipes SKIP loudly), serves it on a
+  FREE-picked loopback port (never `:8098` - the standing dev lane belongs to
+  the workers), exports `JOURNEY_BASE_URL` to that port plus
+  `JOURNEY_AB_REQUIRE_VERSION=1` (the 0.42.0 pin CI uses), waits on `/health`
+  with a bounded poll, and runs `scripts/journeys/run.sh --regression`. The
+  serve is killed through an EXIT/signal handler on every path: a red leg
+  never leaves a listener behind. The leg IS the gate window - the tick runs
+  nothing gate-scale beside it.
+- **A red journey refuses the landing.** The gate log carries
+  `journey RED <name>: <the run.sh red line, verbatim>` (with the recipe's own
+  evidence lines), the merged tree never reaches the push, and the card takes
+  the red-battery shape: a batch of one names its own card, a bigger batch
+  un-lands whole (a probe battery skips the browser leg, so the bisect cannot
+  attribute a journeys red), and the culprit goes back to ready with the lines
+  on the card and its branch kept - the same non-strike semantics every other
+  red gate has.
+- **A lane that never came up is a precondition, not a tree red.** No go
+  toolchain, no free port, an unpinned browser (`run.sh` refuses under
+  `JOURNEY_AB_REQUIRE_VERSION=1`), or a suite that dies before any recipe: the
+  pass prints the lane tail and exits 8 with the batch un-landed and every card
+  untouched - status, branch, no comment. An environment refusal is never the
+  work's verdict.
+- **The receipt is one line, green or red:** `journeys leg: <n> recipes,
+  <secs>s`. Wall time is the gate window's own measurement, and a green pass
+  prints it into the pass log.
+- **CI keeps its job as the runner-side certification.** The
+  `Journeys regression` job in `.github/workflows/ci.yml` still builds the
+  binary, boots a provider-less validation lane and runs
+  `scripts/journeys/run.sh --regression` on every push to dev - the same set,
+  on a clean runner, on the pushed tip; its trigger is unchanged. What changed
+  is that a landing no longer goes out unmeasured: a runner-side red now
+  confirms a gate that already ran instead of being the first measurement.
 - **Every job on the tip gates, never one.** The guard's tip verdict is the
   union of the run's job rows, so a green journeys job cannot stand down a red
   `test` job. The verdict once matched the journeys row and returned, and
   three tips carried a red tree leg through dispatch passes that announced a
   green tip.
-- **No local chrome at all, not even a subset.** The lane-smoke covers boot
-  liveness; any local chrome recreates the starvation class at smaller scale.
-- **`TRAIN_JOURNEYS_CMD` is the debugging unit.** One command, hand-run when
-  a CI red must be reproduced locally; it is the only way a local chrome
-  starts, and the lane-home and lane-health preconditions apply exactly then.
+- **No local chrome against the STANDING lane, not even a subset.** The leg's
+  lane is private, with its own home and port; a hand-run against the workers'
+  lane recreates the starvation class at smaller scale. The nightly remains
+  the full-suite home.
+- **`TRAIN_JOURNEYS_CMD` is the debugging unit.** One command replacing the
+  default leg whole, hand-run when a red must be reproduced locally; the
+  lane-home and lane-health preconditions apply exactly then, before the
+  merge.
 - The authoritative full-suite verdict is the nightly, which builds the lane
   from the tree it tests. The pass's own battery stays: build/vet/test,
   `-race` on touched packages, dep law, the fence eval, the webui node suite,
@@ -224,7 +260,7 @@ nightly keeps its full-suite soak unchanged.
   and gocyclo, on the merged tree before the push: a deadcode orphan the
   landing introduced refuses the merge instead of reddening the tip; the
   deadcode leg is a whole-program build, seconds against hours of frozen
-  tip), the embed lane.
+  tip), the embed lane, and the journeys regression set.
 - **The race leg skips, it never reds, on a host with no cgo toolchain.**
   `go test -race` cannot run without one (winbtw has no C compiler and
   `CGO_ENABLED=0`). Ruling 2026-11-10 (card t_7cc44bf1): the leg is
@@ -240,9 +276,9 @@ nightly keeps its full-suite soak unchanged.
 ### The regression set is the journeys gate (ruling 2026-11-19, home moved 2026-11-22)
 
 `regression.list` is the set a recipe enters only after it burned a lane
-once, so it is the gate-time minimum. The CI regression job runs exactly that
-set (`run.sh --regression`); the full suite is the nightly's job, and the
-nightly alone exports the lane env for it.
+once, so it is the gate-time minimum. The pass's journeys leg and the CI
+regression job run exactly that set (`run.sh --regression`); the full suite is
+the nightly's job, and the nightly alone exports the lane env for it.
 
 - **Receipts for the narrowing** (2026-11-19, dev lane serving `9f77f768`):
   the whole regression set ran 12/12 green in 706s, and

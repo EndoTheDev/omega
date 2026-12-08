@@ -98,11 +98,14 @@ jobs:
           bash scripts/journeys/terminal_residue_test.sh
           bash scripts/journeys/sweep_daemons_test.sh
 
-  # The merge gate's browser legs live HERE (docs/pipeline.md, "The journeys
-  # gate is CI-owned"): the train pass runs the fast battery only, because the
-  # one host that can serve a lane also runs the workers and the gateway, and a
-  # local chrome battery there starved itself and reported the starvation as a
-  # tree red (journey 118, wait_js 30s/39s with 47 recipes green around it).
+  # The merge gate's browser legs also run in the train pass now (docs/pipeline.md,
+  # "The journeys gate runs before the push"): the battery builds the binary from
+  # the merged tree, boots a private provider-less lane and runs the regression
+  # set before the push. This job is the runner-side CERTIFICATION - the same set
+  # on a clean runner, on the pushed tip - so a red here confirms a gate that
+  # already ran instead of being the first measurement. (The 2026-11-22 CI-only
+  # ruling this comment used to state was reversed on 2026-12-08: a browser red
+  # arriving 20-40 min after the push left the dev tip red for nine hours.)
   # Dev pushes only: master is a soak point, and a PR's tip is not a landing.
   # The NIGHTLY keeps the full-suite soak - this job runs regression.list.
   journeys:
