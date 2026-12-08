@@ -265,9 +265,10 @@ body {
    deleted 'Omega' wordmark used (robust to any left/right width), now the
    cluster's seat: back / forward / the palette SEAT (clock closed, the
    palette's own field open, in place - card t_cc6d0920) /
-   the Ctrl+K trigger. Below the drawer breakpoint the cluster HIDES - the
-   three edge toggles are the drawer handles there. The ends dim via the
-   real disabled attribute - VS Code states. */
+   the Ctrl+K trigger. ONE anatomy at every width: the band never hides the
+   cluster nor moves any piece - narrow.ts bandFold steps the clock down
+   first, then folds the layout icons into the band's Layout menu. The ends
+   dim via the real disabled attribute - VS Code states. */
 .nav-cluster {
   position: absolute;
   left: 50%;
@@ -286,9 +287,6 @@ body {
      and the list it opens share one axis - in both states, closed and
      open, so the takeover still never moves the seat. */
   padding-right: 26px;
-}
-@media (max-width: 768px) {
-  .nav-cluster { display: none; }
 }
 /* card t_20fd8745: the palette SEAT - closed, a button dressed as an input
    whose placeholder is the LIVE clock NavCluster re-renders on each minute
