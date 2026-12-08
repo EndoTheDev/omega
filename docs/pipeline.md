@@ -455,14 +455,18 @@ same classes that has finished into `review` may still be reviewed - the same
 exemption read at both ends, so a fix the hold allowed to start can also land.
 Those bytes gate the tip and touch no runtime, so they are the only classes the
 surface door releases; a single runtime file on the same `FILES:` line keeps the
-whole card out, and every product-surface review row stays held.
-The gate-red door is a card class, not a surface: a ready card whose TITLE
-starts with `gate red:` - the marker the release driver puts on the card it
-cuts to cure a red leg - still spawns whatever its `FILES:` line names, one
-cure per pass, and each admission prints `tip CI: red - gate-red card admitted:
-<id> <title>`. Every other guard still outranks it (a claim lock, a same-file
-or go-beside-go capacity hold, a pair decline), and the review end stays
-surface-only. The review end rides the review lane's own bounds: no live review
+whole card out, and a product-surface review row without the gate-red marker
+stays held.
+The gate-red door is a card class, not a surface: a card whose TITLE starts
+with `gate red:` - the marker the release driver puts on the card it cuts to
+cure a red leg - is door-eligible whatever its `FILES:` line names, at both
+ends of the door. A ready card still spawns, one cure per pass, and each build
+admission prints `tip CI: red - gate-red card admitted: <id> <title>`. A card
+that has finished into `review` is released for review the same way, printing
+`tip CI: red - gate-red review admitted: <id> <title>`, and the door line's
+header then reads `gate-red door OPEN (review row)`. Every other guard still
+outranks it (a claim lock, a same-file or go-beside-go capacity hold, a pair
+decline). The review end rides the review lane's own bounds: no live review
 run, a free seat, and the lane cap of one - a second door-eligible row waits
 for the next pass exactly as a second review does on a green tip.
 The door covers the TIP hold and nothing else: a door-eligible card

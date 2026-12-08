@@ -1605,18 +1605,21 @@ fi
 # cure may have to touch runtime bytes. A surface test would hold the very card
 # the red needs, so a red leg would deadlock its own fix - the hold would
 # freeze the factory on the one card that can clear it. The title is the class
-# marker, never the file list: a ready card whose title carries the prefix is
-# door-eligible whatever its `FILES:` line names. It buys the tip hold and
-# nothing else - the surface door is unchanged, the build seat opens ONE cure
-# per pass (a second gate-red card waits for the next), a claim-locked card is
-# not a candidate at all and a same-pass capacity hold still lands in
-# `locked`, and the review end stays surface-only so a gate-red card lands by
-# review like any other card.
+# marker, never the file list: a card whose title carries the prefix is
+# door-eligible whatever its `FILES:` line names, at BOTH ends of the door. It
+# buys the tip hold and nothing else - the surface door is unchanged, the build
+# seat opens ONE cure per pass (a second gate-red card waits for the next), a
+# claim-locked card is not a candidate at all and a same-pass capacity hold
+# still lands in `locked`.
 # The door is TWO-ENDED: the same exemption releases a door-eligible card that
-# is READY (spawn) and one that has FINISHED into `review` (land).
+# is READY (spawn) and one that has FINISHED into `review` (land), and both
+# ends read the SAME tests - the surface classes and the gate-red title.
 # Spawn-only, the door released the fix but not its landing: the finished fix
 # sat in the review lane while the tip stayed red on the very recipe it fixed,
-# and only an operator merge could break that circle.
+# and only an operator merge could break that circle. A title exemption that
+# stopped at the spawn end repeats that circle for a runtime cure: the cure
+# cannot be reviewed because the tip is red, and the tip cannot go green
+# because the cure cannot be reviewed.
 # The door covers the TIP hold and nothing else: a card the candidate loop has
 # ALREADY held carries an independent capacity hold (same-file, go-beside-go,
 # unprovable surface) that owns it for this pass, and a head card the pair
@@ -1641,7 +1644,7 @@ declined_has() {  # id -> 0 when the pair verdict declines it this pass
   done
   return 1
 }
-FIXFWD=(); FIXREV=(); FIXGR=(); FIXFWD_HOLD=0; TIP_DOOR=0; FIXN=0; FIXRN=0
+FIXFWD=(); FIXREV=(); FIXGR=(); FIXGRR=(); FIXFWD_HOLD=0; TIP_DOOR=0; FIXN=0; FIXRN=0
 FIXHELD=""; FIXLOCK=""; FIXCAP=""; FIXDECL=""; FIXREVHELD=""
 # The door exempts cards that CAN spawn; an unassigned ready card cannot (the
 # spawner skips it), so it is named apart from the held set rather than folded
@@ -1703,18 +1706,20 @@ if [ "$TIP_HOLD" = 1 ]; then
       FIXHELD="$FIXHELD $c"
     fi
   done
-  # The review end. A finished fix-forward card is claimable by the review lane
-  # alone, so the lane's own bounds are the release conditions: no live review
-  # run, a free seat in BUDGET, and the lane cap of ONE - a second door-eligible
-  # row waits for the next pass exactly as a second review does on a green tip.
-  # Rows are read in REV order (priority, then oldest); a product-surface row
-  # keeps the hold, which is what keeps a product red needing an operator or a
-  # green tip.
+  # The review end. A finished door-eligible card is claimable by the review
+  # lane alone, so the lane's own bounds are the release conditions: no live
+  # review run, a free seat in BUDGET, and the lane cap of ONE - a second
+  # door-eligible row waits for the next pass exactly as a second review does on
+  # a green tip. Rows are read in REV order (priority, then oldest). The two
+  # tests are the spawn end's two: a recipe/test surface, or the gate-red title
+  # - a product-surface row without the marker keeps the hold, which is what
+  # keeps a product red needing an operator or a green tip.
   for c in "${REV[@]:-}"; do
     [ -n "$c" ] || continue
     if [ "${#FIXREV[@]}" -lt 1 ] && [ "$RUNREV_N" -eq 0 ] && [ "$BUDGET" -gt 0 ] \
-       && fix_forward_surface "$c"; then
+       && { fix_forward_surface "$c" || gate_red_card "$c"; }; then
       FIXREV+=("$c")
+      if gate_red_card "$c"; then FIXGRR+=("$c"); fi
     else
       FIXREVHELD="$FIXREVHELD $c"
     fi
@@ -1738,7 +1743,13 @@ if [ "$TIP_HOLD" = 1 ]; then
         FIXFWD=("${FIXFWD[@]:0:$FIXN}")
       fi
       TIP_DOOR=1
-      echo "tip CI: fix-forward door OPEN - spawn set under the hold: ${FIXFWD[*]:-none}${FIXHELD:+ - held:${FIXHELD}}${FIXDECL:+ - declined:${FIXDECL}}${FIXCAP:+ - over cap:${FIXCAP}}${FIXLOCK:+ - locked:${FIXLOCK}}${FIXRN:+ - review release: ${FIXREV[*]}}${FIXREVHELD:+ - review held:${FIXREVHELD}} (every admitted card declares a journey recipe, a shell test suite or its fixture data, or carries the gate-red title marker; nothing else spawns)"
+      # The door line's header names the lane the gate-red marker opened: a
+      # released gate-red review row is the case that deadlocked (the cure
+      # unreviewable while its own red stood), so it is announced as its own
+      # door rather than folded into the surface door's header.
+      DOORHEAD="fix-forward door OPEN"
+      if [ "${#FIXGRR[@]}" -gt 0 ]; then DOORHEAD="gate-red door OPEN (review row)"; fi
+      echo "tip CI: $DOORHEAD - spawn set under the hold: ${FIXFWD[*]:-none}${FIXHELD:+ - held:${FIXHELD}}${FIXDECL:+ - declined:${FIXDECL}}${FIXCAP:+ - over cap:${FIXCAP}}${FIXLOCK:+ - locked:${FIXLOCK}}${FIXRN:+ - review release: ${FIXREV[*]}}${FIXREVHELD:+ - review held:${FIXREVHELD}} (every admitted card declares a journey recipe, a shell test suite or its fixture data, or carries the gate-red title marker; nothing else spawns)"
       # The admitted set is final here (locked, declined and over-cap cards are
       # out), so the gate-red line prints beside the door line rather than at
       # the verdict echo above - an admission the cap or a lock refused must
@@ -1749,6 +1760,16 @@ if [ "$TIP_HOLD" = 1 ]; then
         for f in "${FIXFWD[@]:-}"; do [ "$f" = "$c" ] && { gr_ok=1; break; }; done
         [ "$gr_ok" = 1 ] || continue
         echo "tip CI: red - gate-red card admitted: $c $(title_of_card "$c")"
+      done
+      # The review end's gate-red admissions print the same way, for the same
+      # reason: a row the lane cap, the live review run or BUDGET refused is
+      # held and never announced.
+      for c in "${FIXGRR[@]:-}"; do
+        [ -n "$c" ] || continue
+        rr_ok=0
+        for f in "${FIXREV[@]:-}"; do [ "$f" = "$c" ] && { rr_ok=1; break; }; done
+        [ "$rr_ok" = 1 ] || continue
+        echo "tip CI: red - gate-red review admitted: $c $(title_of_card "$c")"
       done
     else
       echo "tip CI: fix-forward door BLOCKED - ${FIXFWD[*]}${FIXLOCK:+ $FIXLOCK}${FIXDECL:+ $FIXDECL} carries a fix-forward surface or the gate-red title marker but no slot sanctions it this pass (verdict cap $VERDICT_CAP)"
