@@ -1,11 +1,11 @@
 // omega webui: THE MEMBER'S HEADER LIVES INSIDE ITS OWN CARD.
 //
-// Endo's ruling: one card per stacked member - the header is the card's top row, inside the
-// card's border, the body sits directly under it, and ONE border wraps both. The stack's own
+// One card per stacked member: the header is the card's top row, inside the card's border,
+// the body sits directly under it, and ONE border wraps both. The stack's own
 // header strip and its stand-in spacing are deleted, never kept beside the new shape. The
 // header renders through the kit's StackHeader, whose empty seats keep their width so titles
-// align down the stack. The sash between two cards is the only gap, and its grip line is
-// visible at rest.
+// align down the stack. The cards' own margins are the stack's spacing, and the sash
+// between two of them draws a grip line that is visible at rest.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -77,7 +77,26 @@ describe("one card per member, the header inside the card", () => {
   it("a collapsed member is its header row alone", () => {
     assert.match(sheet, /\.dock-section\.collapsed\s*\{[^}]*flex:\s*0 0 auto/, "the card shrinks to its row");
     assert.match(sheet, /\.dock-section\.collapsed\s*\{[^}]*min-height:\s*0/, "no body floor survives the collapse");
+    assert.match(
+      sheet,
+      /\.dock-section\.collapsed > \.stack-header\s*\{[^}]*border-bottom:\s*0/,
+      "the row drops its divider inside a collapsed card: the card's border is the foot, so one stroke, not two",
+    );
     assert.match(header, /:class="\{ closed: !expanded \}"/, "the header's chevron reads the collapse state");
+  });
+
+  it("the cards carry the stack's rhythm: first card flush, the gap carried by the card and the sash", () => {
+    assert.match(
+      sheet,
+      /\.dock-pane > \.dock-stack\s*\{[^}]*padding:\s*0;/,
+      "the stack adds no inset of its own: the first card sits flush under the band",
+    );
+    assert.match(
+      sheet,
+      /\.dock-section\s*\{[^}]*margin:\s*0 8px 8px/,
+      "each card carries its own 8px inset and bottom margin",
+    );
+    assert.match(sheet, /\.dock-sash\s*\{[^}]*height:\s*10px/, "the sash takes the middle of the gap");
   });
 });
 

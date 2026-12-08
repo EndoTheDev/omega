@@ -962,8 +962,9 @@ button.door-dimmed[aria-disabled="true"] {
 
 /* THE STACK: a container holding more than one view renders ONE CARD PER MEMBER under the
    band (Q14 - never an inner sub-tab bar). The stack is only the column that holds the
-   cards: no header strip of its own, no stand-in spacing. The column's 8px band is the
-   cards' inset from the pane's edges; the sash between two cards is their only gap.
+   cards: no header strip of its own, no stand-in spacing. The cards carry their own inset
+   and bottom margin, so the first card sits flush under the band and the sash between two
+   cards is their only gap.
    Expanded cards share the body's height by the record's weights; a collapsed member is its
    header row alone and every expanded member keeps a readable floor. */
 .dock-pane > .dock-stack {
@@ -972,7 +973,7 @@ button.door-dimmed[aria-disabled="true"] {
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px 0;
+  padding: 0;
 }
 
 /* ONE CARD PER MEMBER: the header is the card's own top row, the body sits directly under
@@ -984,7 +985,7 @@ button.door-dimmed[aria-disabled="true"] {
   /* the SECTION_MIN_PX law in composables/dock.ts: the top row plus a readable body sliver */
   min-height: 64px;
   position: relative;
-  margin: 0 8px;
+  margin: 0 8px 8px;
   background: var(--z1-raised);
   border: 1px solid var(--stroke);
   border-radius: var(--r-card);
@@ -994,6 +995,11 @@ button.door-dimmed[aria-disabled="true"] {
 .dock-section.collapsed {
   flex: 0 0 auto;
   min-height: 0;
+}
+/* a collapsed card is its header row alone: the card's border is the row's foot, so the
+   row drops its own divider - otherwise the foot reads 2px against the other three sides */
+.dock-section.collapsed > .stack-header {
+  border-bottom: 0;
 }
 /* the member's body is INSIDE the card's border: the view's own pane chrome would draw a
    second box around it and break the one-card read */
