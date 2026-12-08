@@ -339,8 +339,10 @@ func desktopShellLaunch(cfg Config, configPath string, platform desktopPlatform)
 }
 
 // desktopBaseWindowOptions is the window every desktop build opens: omega's own header
-// IS the title bar, so the frame is off and the whole window rect is the page's. 340 is
-// the floor the SPA's narrow layout is designed for (narrow.ts NARROW_MAX_PX = 360).
+// IS the title bar, so the frame is off and the whole window rect is the page's. 420 is
+// the floor because the band's fold range sits inside the designed layout: narrow.ts
+// folds the clock below 620 and the layout icons below 470, so a window dragged to its
+// floor still spans both rungs instead of opening under the whole ladder.
 // AllowSimpleEventEmit is the caption cells' return path: the page sends the bare
 // omega:window:* name back and the host performs it.
 func desktopBaseWindowOptions(origin string) application.WebviewWindowOptions {
@@ -349,7 +351,7 @@ func desktopBaseWindowOptions(origin string) application.WebviewWindowOptions {
 		URL:                  origin,
 		Width:                1280,
 		Height:               860,
-		MinWidth:             340,
+		MinWidth:             420,
 		MinHeight:            480,
 		Frameless:            true,
 		AllowSimpleEventEmit: true,
