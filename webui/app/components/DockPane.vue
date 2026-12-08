@@ -108,32 +108,43 @@
       </template>
     </DockSplitNode>
 
-    <!-- THE STACK: a container holding more than one view renders them as collapsible
-         sections, each with its own header; a one-view container keeps the plain outlet,
-         where the band title IS the view's title. -->
+    <!-- THE STACK: a container holding more than one view renders them as sections, each
+         with ONE header row of its own (the section's chrome + the view's controls); a
+         one-view container keeps the plain outlet, where the band title IS the view's title.
+         A sash between members trades their heights. -->
     <div
       v-if="stackViews.length > 1"
+      ref="stackEl"
       class="dock-stack">
-      <DockSection
+      <template
         v-for="(view, i) in stackViews"
-        :key="sectionKey(view)"
-        :title="tabTitle(view)"
-        :tab-key="sectionKey(view)"
-        :component="view.component"
-        :icon="tabIcon(view)"
-        :expanded="!sectionCollapsed(view)"
-        :draggable="stackMemberIndex(view) !== null"
-        :pane-id="node.id"
-        :host-index="activeIndex"
-        :member-index="stackMemberIndex(view)"
-        @toggle="toggleSection(sectionKey(view))">
-        <div class="dock-content">
-          <slot
-            :name="sectionOutlet(view)"
-            :pane="node.id"
-            :tab="view" />
-        </div>
-      </DockSection>
+        :key="sectionKey(view)">
+        <DockSection
+          :title="tabTitle(view)"
+          :tab-key="sectionKey(view)"
+          :icon="tabIcon(view)"
+          :expanded="!sectionCollapsed(view)"
+          :style="sectionStyle(view)"
+          :draggable="stackMemberIndex(view) !== null"
+          :pane-id="node.id"
+          :host-index="activeIndex"
+          :member-index="stackMemberIndex(view)"
+          @toggle="toggleSection(sectionKey(view))">
+          <div class="dock-content">
+            <slot
+              :name="sectionOutlet(view)"
+              :pane="node.id"
+              :tab="view" />
+          </div>
+        </DockSection>
+        <div
+          v-if="i < stackViews.length - 1"
+          class="dock-sash"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="resize the members"
+          @pointerdown="startSash($event, view)" />
+      </template>
     </div>
 
     <!-- the pane's active tab: the slot app.vue forwards by outlet name -->
@@ -232,7 +243,7 @@
     type StripChip,
   } from "../composables/dockables";
   import { CONTEXT_MENU_KEY, type ContextMenuEntry, type ContextMenuItem } from "../composables/contextMenu";
-  import { endGesture, memberDrag, onGestureEnd, tabDrag, tabDropTarget, zoneForPointer, zoneRectFractions, type DragZone, type TabChipRect, type TabDropTarget, type ZoneRect } from "../composables/dockdnd";
+  import { endGesture, onGestureEnd, tabDrag, tabDropTarget, zoneForPointer, zoneRectFractions, type DragZone, type TabChipRect, type TabDropTarget, type ZoneRect } from "../composables/dockdnd";
   import { splitFitsZone, paneMenuItems, type SplitDirection } from "../composables/panes";
   import { ghostPreview, ghostRegistry, type GhostPreview } from "../composables/dockghost";
   import DockGhost from "./DockGhost.vue";
@@ -460,6 +471,84 @@
       !(activeTab.value.collapsed ?? []).includes(key),
     );
   }
+
+  // THE MEMBER'S SHARE: the record's weights are px-shaped, so the render shares height by
+  // ratio and a pane resize keeps the trade. A member without a weight takes the mean of the
+  // ones that have them, so a view revealed into an already-sized stack lands fair.
+  function sectionWeight(view: DockTab): number {
+    const sizes = activeTab.value?.sizes;
+    const own = sizes?.[sectionKeyOf(view)];
+    if (typeof own === "number" && Number.isFinite(own) && own > 0) return own;
+    const known = Object.values(sizes ?? {}).filter(
+      (w) => typeof w === "number" && Number.isFinite(w) && w > 0,
+    );
+    if (!known.length) return 1;
+    return known.reduce((a, w) => a + w, 0) / known.length;
+  }
+  function sectionStyle(view: DockTab): Record<string, string> {
+    return sectionCollapsed(view) ? {} : { flexGrow: String(sectionWeight(view)) };
+  }
+
+  // THE SASH: only the pair around it trades height (the adjacent-only rule the pane
+  // dividers run); a collapsed member is a floor, so the sash beside one is inert.
+  const stackEl = ref<HTMLElement | null>(null);
+
+  /** the sash holds its pointer past the pane's edge; the window listeners already carry
+   *  the gesture, so a refused capture (no live pointer for the id) costs nothing. */
+  function capturePointer(el: HTMLElement, id: number): void {
+    if (!el.setPointerCapture) return;
+    try {
+      el.setPointerCapture(id);
+    } catch {
+      // no capture to take: the listeners are the gesture
+    }
+  }
+  function startSash(e: PointerEvent, above: DockTab): void {
+    if (e.button !== 0) return;
+    const tab = activeTab.value;
+    const stack = stackEl.value;
+    if (!tab || !stack) return;
+    const views = containerViews(tab);
+    const a = views.indexOf(above);
+    const b = a + 1;
+    if (a < 0 || b >= views.length) return;
+    if (sectionCollapsed(views[a]!) || sectionCollapsed(views[b]!)) return;
+    // the gesture's frozen heights, in containerViews order: the drag always pays out from
+    // the start vector, so a return stroke lands back where it began
+    const startPx: number[] = views.map(() => 0);
+    const cells = [...stack.querySelectorAll<HTMLElement>(":scope > .dock-section")];
+    cells.forEach((el, k) => {
+      const view = stackViews.value[k];
+      if (!view) return;
+      const index = views.indexOf(view);
+      if (index >= 0) startPx[index] = el.offsetHeight;
+    });
+    e.preventDefault();
+    stopSash?.(); // a second pointerdown mid-gesture replaces the drag, never stacks it
+    const sash = e.currentTarget as HTMLElement;
+    capturePointer(sash, e.pointerId);
+    api.beginResize();
+    const origin = e.clientY;
+    const onMove = (ev: PointerEvent) => {
+      api.resizeSections(props.node.id, activeIndex.value, a, startPx, ev.clientY - origin);
+    };
+    const onUp = () => {
+      stopSash?.();
+    };
+    sash.classList.add("active");
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    stopSash = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      sash.classList.remove("active");
+      stopSash = null;
+    };
+  }
+  /** the live sash gesture's teardown (a drag dies with its pane, never leaves listeners) */
+  let stopSash: (() => void) | null = null;
   const kindClass = computed(
     () => "kind-" + (activeTab.value?.component ?? "empty"),
   );
@@ -711,24 +800,7 @@
     predicted.value = null;
   }
 
-  /** THE UNSTACK'S DRAG DOOR (Q11): a member row released outside its container returns the
-   *  view to its seat-map home. The row's payload is protected until drop, so the gesture
-   *  record is the identity a dragover can read; the strip shows the landing, never a caret
-   *  or a zone - the outcome is the home seat, not where the pointer happens to sit. */
-  function acceptMemberDrag(e: DragEvent): void {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-    dropHover.value = true;
-    refusedIdx.value = null;
-    dropIdx.value = null;
-    joinIdx.value = null;
-    dropZone.value = null;
-    predicted.value = null;
-  }
-
   function onTabbarDragOver(e: DragEvent) {
-    if (memberDrag.current()) return acceptMemberDrag(e);
     if (!isTabDrag(e)) return;
     e.stopPropagation(); // a grown root must not re-handle its leaf's bar
     if (!dropAllowed()) return refuse(e); // locked drag, wrong shell
@@ -746,12 +818,6 @@
   function onTabbarDrop(e: DragEvent) {
     e.preventDefault();
     e.stopPropagation();
-    const row = memberDrag.current();
-    if (row) {
-      api.unstackView(row.paneId, row.hostIndex, row.memberIndex);
-      clearDrop();
-      return;
-    }
     const d = payloadOf(e);
     if (d && dropAllowed()) {
       const join = joinIdx.value;
@@ -769,12 +835,6 @@
   }
 
   function onPaneDragOver(e: DragEvent) {
-    const row = memberDrag.current();
-    if (row) {
-      // the member's own body IS its container: only another pane reads as "dragged out"
-      if (row.paneId !== props.node.id) acceptMemberDrag(e);
-      return;
-    }
     if (!isTabDrag(e)) return;
     e.stopPropagation(); // a grown root must not re-handle its leaf's body
     if (!dropAllowed()) return refuse(e); // locked drag, wrong shell
@@ -838,14 +898,6 @@
   function onPaneDrop(e: DragEvent) {
     e.preventDefault();
     e.stopPropagation(); // the leaf owns the drop; a grown root re-handles nothing
-    const row = memberDrag.current();
-    if (row) {
-      if (row.paneId !== props.node.id) {
-        api.unstackView(row.paneId, row.hostIndex, row.memberIndex);
-      }
-      clearDrop();
-      return;
-    }
     const d = payloadOf(e);
     const zone = dropZone.value;
     if (d && dropAllowed()) {
@@ -887,6 +939,7 @@
     stripObserver?.disconnect();
     stripObserver = null;
     document.removeEventListener("click", onDocClick);
+    stopSash?.();
     unbindGesture();
   });
 </script>

@@ -962,10 +962,12 @@ button.door-dimmed[aria-disabled="true"] {
   min-height: 0;
 }
 
-/* THE STACK: a container holding more than one view renders its members as collapsible
-   sections under the band (Q14 - never an inner sub-tab bar). The stack takes the pane's
-   body and keeps the tucked card's -8px top, exactly like .dock-content does. Expanded
-   sections share the body's height; a collapsed one shrinks to its header row. */
+/* THE STACK: a container holding more than one view renders its members as sections under
+   the band (Q14 - never an inner sub-tab bar). The stack takes the pane's body and keeps the
+   tucked card's -8px top, exactly like .dock-content does. VS CODE'S SHAPE: one 28px header
+   row per member, a sash between members, and the row is the drag handle.
+   Expanded sections share the body's height by the record's weights; a collapsed member
+   holds its row alone and every member keeps a readable floor. */
 .dock-pane > .dock-stack {
   flex: 1;
   display: flex;
@@ -977,29 +979,26 @@ button.door-dimmed[aria-disabled="true"] {
 .dock-section {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 1 1 0;
+  /* the SECTION_MIN_PX law in composables/dock.ts: the row plus a readable body sliver */
+  min-height: 64px;
   position: relative;
 }
 .dock-section.collapsed {
   flex: 0 0 auto;
+  min-height: 0;
 }
 .dock-section-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: 0 0 auto;
-  width: 100%;
-  min-height: 26px;
-  padding: 0 8px;
-  font: inherit;
+  /* one row, one height, every member: the member title's rhythm never depends on content */
+  height: 28px;
+  padding: 0 6px;
   font-size: 12px;
-  text-align: left;
   color: var(--text-dim);
-  background: transparent;
-  border: 0;
   border-top: 1px solid var(--stroke);
-  cursor: pointer;
   user-select: none;
 }
 .dock-section:first-child > .dock-section-head {
@@ -1009,12 +1008,39 @@ button.door-dimmed[aria-disabled="true"] {
   color: var(--text);
   background: var(--z1-raised);
 }
-.dock-section-head:focus-visible {
+/* the row drags by its title area; its seats keep their own pointer work */
+.dock-section-head.draggable {
+  cursor: grab;
+}
+.dock-section.dragging > .dock-section-head {
+  cursor: grabbing;
+  opacity: 0.6;
+}
+/* OUT OF THE STACK'S BOUNDS: a release here opens the view as its own tab */
+.dock-section.outside > .dock-section-head {
+  opacity: 0.4;
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+}
+.dock-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.dock-section-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-}
-.dock-section-head[draggable="true"] {
-  cursor: grab;
 }
 .dock-section-chevron {
   flex: 0 0 auto;
@@ -1023,6 +1049,14 @@ button.door-dimmed[aria-disabled="true"] {
 }
 .dock-section-chevron.closed {
   transform: rotate(-90deg);
+}
+/* the glyph's slot keeps its width when a view declares no icon: titles align down the stack */
+.dock-section-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 14px;
 }
 .dock-section-ic {
   flex: 0 0 auto;
@@ -1034,11 +1068,50 @@ button.door-dimmed[aria-disabled="true"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* the seats the member's own band teleports into: its lead (the board selector) and the
+   view's actions, on the row's own baseline. The band teleports its wrappers, so the
+   search seat's width and the .band-tool look keep their own scoped rules */
+.dock-section-lead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 0 auto;
+  margin-left: 6px;
+}
+.dock-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+}
 .dock-section-body {
   flex: 1;
   display: flex;
   min-height: 0;
   min-width: 0;
+}
+/* a collapsed member keeps its view MOUNTED (the row's teleported controls stay live) and
+   hides the body instead: display:none leaves the tab order and the a11y tree alike */
+.dock-section-body.hidden {
+  display: none;
+}
+/* THE SASH: only the pair around it trades height; a collapsed member is the floor, so a
+   sash beside one is inert (the gesture refuses before it starts) */
+.dock-sash {
+  flex: 0 0 auto;
+  height: 5px;
+  cursor: row-resize;
+  background: transparent;
+  border-top: 1px solid transparent;
+  touch-action: none;
+}
+.dock-sash:hover,
+.dock-sash.active {
+  background: var(--accent);
+  border-top-color: var(--accent);
 }
 /* the member rows reorder by their headers: a 2px accent line on the landing edge, the
    same read the strip's caret uses */

@@ -1,43 +1,62 @@
 <template>
   <!--
-    ONE STACKED VIEW: the section a container renders for each of its views once a second one
-    joins - sections, never an inner sub-tab bar. The HEADER is the collapse control and
-    the row a member drags by; the body is the host's outlet slot, forwarded from the pane.
+    ONE STACKED VIEW, VS CODE'S SHAPE: the section's row is the member's ONLY header - the
+    chevron, the view's glyph, its title, and the seats the member's own band teleports its
+    controls into. The row is also the drag handle: a pointer drag reorders the member inside
+    the stack, and a release outside the stack's bounds opens the view as its own tab. The
+    body is the host's outlet slot, forwarded from the pane.
   -->
   <section
     class="dock-section"
-    :class="{ collapsed: !expanded, 'drop-before': dropEdge === 'before', 'drop-after': dropEdge === 'after' }"
-    :data-component="tabKey">
-    <button
-      type="button"
-      class="dock-section-head"
-      :id="headId"
-      :aria-expanded="expanded"
-      :aria-controls="expanded ? bodyId : undefined"
-      :aria-label="title"
-      :title="title"
-      :draggable="draggable"
-      @click="toggle"
-      @keydown="onKeydown"
-      @dragstart="onDragStart"
-      @dragend="clearDrop"
-      @dragover="onRowDragOver"
-      @dragleave="onRowDragLeave"
-      @drop="onRowDrop">
-      <Icon
-        name="chevron-down"
-        class="dock-section-chevron"
-        :class="{ closed: !expanded }" />
-      <Icon
-        v-if="icon"
-        :name="icon"
-        class="dock-section-ic" />
-      <span class="dock-section-title">{{ title }}</span>
-    </button>
+    :class="{
+      collapsed: !expanded,
+      dragging: isDragging,
+      outside: outsideStack,
+      'drop-before': dropEdge === 'before',
+      'drop-after': dropEdge === 'after',
+    }"
+    :data-component="tabKey"
+    :data-member="memberIndex ?? -1">
     <div
-      v-if="expanded"
-      class="dock-section-body"
+      ref="headEl"
+      class="dock-section-head"
+      :class="{ draggable }"
+      @pointerdown="onRowPointerDown"
+      @keydown="onRowKeydown">
+      <button
+        type="button"
+        class="dock-section-toggle"
+        :id="headId"
+        :aria-expanded="expanded"
+        :aria-controls="bodyId"
+        :aria-label="title"
+        :title="title"
+        @click="toggle">
+        <Icon
+          name="chevron-down"
+          class="dock-section-chevron"
+          :class="{ closed: !expanded }" />
+        <span class="dock-section-glyph">
+          <Icon
+            v-if="icon"
+            :name="icon"
+            class="dock-section-ic" />
+        </span>
+        <span class="dock-section-title">{{ title }}</span>
+      </button>
+      <!-- the member's own band teleports its lead and action seats here -->
+      <span
+        ref="leadEl"
+        class="dock-section-lead" />
+      <span
+        ref="actionsEl"
+        class="dock-section-actions" />
+    </div>
+    <div
       :id="bodyId"
+      class="dock-section-body"
+      :class="{ hidden: !expanded }"
+      :inert="!expanded || undefined"
       role="region"
       :aria-labelledby="headId">
       <slot />
@@ -46,9 +65,16 @@
 </template>
 
 <script setup lang="ts">
-  import { inject, ref, useId } from "vue";
-  import { DOCK_API_KEY, type DockComponentName } from "../composables/dock";
-  import { ROW_MIME, endGesture, memberDrag } from "../composables/dockdnd";
+  import { computed, inject, onBeforeUnmount, provide, ref, useId } from "vue";
+  import { DOCK_API_KEY } from "../composables/dock";
+  import {
+    STACK_MEMBER_KEY,
+    endStackDrag,
+    memberDropSlot,
+    rowDropTargetAt,
+    stackDrag,
+    type StackRowRect,
+  } from "../composables/stackmember";
   import Icon from "./ui/Icon.vue";
 
   const props = withDefaults(
@@ -56,12 +82,10 @@
       title: string;
       /** the section's identity in the collapse set (component + instance key) */
       tabKey: string;
-      /** the view this section renders - the member drag's identity */
-      component: DockComponentName;
       expanded: boolean;
       /** the view's glyph, when the registry declares one */
       icon?: string | null;
-      /** a member row drags to reorder; the host row is the container's identity and does not */
+      /** a member row drags to reorder and out to unstack; the host row keeps its slot */
       draggable?: boolean;
       /** the container this section belongs to: its pane, its host tab, the member's index */
       paneId: string;
@@ -75,45 +99,168 @@
   const emit = defineEmits<{ (e: "toggle"): void }>();
   const api = inject(DOCK_API_KEY)!;
 
-  // the header owns the body's accessible name; aria-controls names only a body that
-  // exists, so it is bound while expanded (a collapsed body is unmounted, not hidden)
+  // the row owns the body's accessible name; the body always exists (a collapsed member
+  // keeps its view mounted, so the row's teleported controls stay live), so the row names
+  // the body it controls in both states
   const headId = useId();
   const bodyId = useId();
 
-  const dropEdge = ref<"before" | "after" | null>(null);
+  const headEl = ref<HTMLElement | null>(null);
+  const leadEl = ref<HTMLElement | null>(null);
+  const actionsEl = ref<HTMLElement | null>(null);
 
-  interface RowPayload {
-    p: string;
-    h: number;
-    m: number;
-  }
-  function isRowDrag(e: DragEvent): boolean {
-    return e.dataTransfer?.types.includes(ROW_MIME) ?? false;
-  }
-  function payloadOf(e: DragEvent): RowPayload | null {
-    const raw = e.dataTransfer?.getData(ROW_MIME);
-    if (!raw) return null;
-    try {
-      const d = JSON.parse(raw) as RowPayload;
-      return typeof d.p === "string" && Number.isInteger(d.h) && Number.isInteger(d.m) ? d : null;
-    } catch {
-      return null;
-    }
-  }
+  provide(STACK_MEMBER_KEY, { leadEl, actionsEl });
+
+  // the row drag reads the LIVE gesture: every row renders its own landing marker from it
+  const isDragging = computed(() => {
+    const d = stackDrag.value;
+    return (
+      !!d &&
+      props.memberIndex !== null &&
+      d.paneId === props.paneId &&
+      d.hostIndex === props.hostIndex &&
+      d.memberIndex === props.memberIndex
+    );
+  });
+  const outsideStack = computed(() => isDragging.value && stackDrag.value?.outside === true);
+  const dropEdge = computed<"before" | "after" | null>(() => {
+    const d = stackDrag.value;
+    if (!d || props.memberIndex === null || d.memberIndex === props.memberIndex) return null;
+    if (d.paneId !== props.paneId || d.hostIndex !== props.hostIndex) return null;
+    return d.over === props.memberIndex ? d.edge : null;
+  });
+
+  /** a drag past this many px is a gesture; below it the click is the collapse door */
+  const DRAG_THRESHOLD = 4;
+  let press: { id: number; x: number; y: number } | null = null;
+  const dragging = ref(false);
+  // the click that follows a real drag must not toggle the section
+  let swallowClick = false;
 
   function toggle(): void {
+    if (swallowClick) {
+      swallowClick = false;
+      return;
+    }
     emit("toggle");
   }
 
-  /** the section headers form ONE keyboard group: Enter/Space toggle (native button
-   *  activation), the arrows walk between headers, Home/End take the ends. */
-  function onKeydown(e: KeyboardEvent): void {
+  function onRowPointerDown(e: PointerEvent): void {
+    swallowClick = false;
+    if (e.button !== 0 || !props.draggable || props.memberIndex === null) return;
+    const target = e.target as HTMLElement | null;
+    // the seats' controls keep their own gestures (a search field, a menu, a link)
+    if (
+      target?.closest?.(
+        ".dock-section-lead, .dock-section-actions, input, textarea, select, a, [contenteditable='true']",
+      )
+    ) {
+      return;
+    }
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    // NO capture here: a plain click must reach the row's button, and capturing would
+    // retarget it. The capture starts when the gesture proves itself a drag.
+    window.addEventListener("pointermove", onRowPointerMove);
+    window.addEventListener("pointerup", onRowPointerUp);
+    window.addEventListener("pointercancel", onRowPointerUp);
+  }
+
+  function onRowPointerMove(e: PointerEvent): void {
+    if (!press || e.pointerId !== press.id) return;
+    if (!dragging.value) {
+      const moved = Math.max(Math.abs(e.clientX - press.x), Math.abs(e.clientY - press.y));
+      if (moved < DRAG_THRESHOLD) return;
+      if (props.memberIndex === null) return;
+      dragging.value = true;
+      capturePointer(e.pointerId);
+      stackDrag.value = {
+        paneId: props.paneId,
+        hostIndex: props.hostIndex,
+        memberIndex: props.memberIndex,
+        over: null,
+        edge: null,
+        outside: false,
+      };
+    }
+    e.preventDefault();
+    readTarget(e.clientX, e.clientY);
+  }
+
+  /** the landing read: the pane's own sections are the measured rows, and a pointer outside
+   *  the stack's box is the unstack's door - never a drop onto some other surface. */
+  function readTarget(x: number, y: number): void {
+    const state = stackDrag.value;
+    const stack = headEl.value?.closest(".dock-stack") as HTMLElement | null;
+    if (!state || !stack || props.memberIndex === null) return;
+    const box = stack.getBoundingClientRect();
+    const outside = x < box.left || x > box.right || y < box.top || y > box.bottom;
+    const rows: StackRowRect[] = [];
+    for (const el of stack.querySelectorAll<HTMLElement>(":scope > .dock-section")) {
+      const index = Number.parseInt(el.dataset.member ?? "-1", 10);
+      if (index < 0) continue;
+      const r = el.getBoundingClientRect();
+      rows.push({ index, top: r.top, bottom: r.bottom });
+    }
+    const hit = outside ? null : rowDropTargetAt(rows, props.memberIndex, y);
+    stackDrag.value = {
+      ...state,
+      over: hit?.over ?? null,
+      edge: hit?.edge ?? null,
+      outside,
+    };
+  }
+
+  function onRowPointerUp(e: PointerEvent): void {
+    if (!press || e.pointerId !== press.id) return;
+    unwatchPointer();
+    const state = stackDrag.value;
+    const wasDragging = dragging.value;
+    dragging.value = false;
+    press = null;
+    if (!wasDragging) return; // a plain click: the toggle button's own handler runs
+    swallowClick = true;
+    endStackDrag();
+    if (!state || props.memberIndex === null) return;
+    // OUT OF THE STACK'S BOUNDS: the view opens as its own tab
+    if (state.outside) {
+      api.unstackView(props.paneId, props.hostIndex, props.memberIndex);
+      return;
+    }
+    if (state.over === null || state.edge === null) return;
+    const to = memberDropSlot(state.over, state.edge, props.memberIndex);
+    if (to !== props.memberIndex) {
+      api.reorderMembers(props.paneId, props.hostIndex, props.memberIndex, to);
+    }
+  }
+
+  function unwatchPointer(): void {
+    window.removeEventListener("pointermove", onRowPointerMove);
+    window.removeEventListener("pointerup", onRowPointerUp);
+    window.removeEventListener("pointercancel", onRowPointerUp);
+  }
+
+  /** the drag keeps its pointer even past the pane's edge. The window listeners already
+   *  carry the gesture, so a browser that refuses the capture (no live pointer for the id)
+   *  costs nothing - the drag simply runs on the listeners. */
+  function capturePointer(id: number): void {
+    const el = headEl.value;
+    if (!el?.setPointerCapture) return;
+    try {
+      el.setPointerCapture(id);
+    } catch {
+      // no capture to take: the listeners are the gesture
+    }
+  }
+
+  /** the section headers form ONE keyboard group: the arrows walk between them, Home/End
+   *  take the ends (Enter/Space are the toggle button's own native activation). */
+  function onRowKeydown(e: KeyboardEvent): void {
     const nav = e.key;
     if (nav !== "ArrowDown" && nav !== "ArrowUp" && nav !== "Home" && nav !== "End") return;
     const stack = (e.currentTarget as HTMLElement).closest(".dock-stack");
     if (!stack) return;
-    const heads = [...stack.querySelectorAll<HTMLElement>(".dock-section-head")];
-    const at = heads.indexOf(e.currentTarget as HTMLElement);
+    const heads = [...stack.querySelectorAll<HTMLElement>(".dock-section-toggle")];
+    const at = heads.indexOf(e.target as HTMLElement);
     if (at < 0 || heads.length < 2) return;
     e.preventDefault();
     const next =
@@ -124,67 +271,8 @@
     heads[next]?.focus();
   }
 
-  function onDragStart(e: DragEvent): void {
-    if (!props.draggable || props.memberIndex === null) return;
-    // a member drag is its OWN gesture: the tab record stays cold, or the pane's body
-    // handlers would read it as a tab looking for a pane
-    e.stopPropagation();
-    e.dataTransfer?.setData(
-      ROW_MIME,
-      JSON.stringify({ p: props.paneId, h: props.hostIndex, m: props.memberIndex }),
-    );
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-    memberDrag.start({
-      paneId: props.paneId,
-      hostIndex: props.hostIndex,
-      memberIndex: props.memberIndex,
-      component: props.component,
-    });
-  }
-
-  /** the drop lands between rows: above the row's midpoint is "before", below is "after" */
-  function onRowDragOver(e: DragEvent): void {
-    if (!isRowDrag(e)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    dropEdge.value = e.clientY < rect.top + rect.height / 2 ? "before" : "after";
-  }
-
-  function onRowDragLeave(e: DragEvent): void {
-    if (e.target !== e.currentTarget) return;
-    dropEdge.value = null;
-  }
-
-  function onRowDrop(e: DragEvent): void {
-    if (!isRowDrag(e)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const d = payloadOf(e);
-    const edge = dropEdge.value;
-    clearDrop();
-    if (!d) return;
-    // OUTSIDE ITS OWN CONTAINER the row unstacks: the view returns to its seat-map home,
-    // whether it was released on another pane or on a different container's header
-    if (d.p !== props.paneId || d.h !== props.hostIndex) {
-      api.unstackView(d.p, d.h, d.m);
-      return;
-    }
-    // a row reorders inside the container it started in
-    if (edge === null) return;
-    const over = props.memberIndex ?? 0;
-    const insertBefore = edge === "before" ? over : over + 1;
-    api.reorderMembers(
-      props.paneId,
-      props.hostIndex,
-      d.m,
-      insertBefore > d.m ? insertBefore - 1 : insertBefore,
-    );
-  }
-
-  function clearDrop(): void {
-    dropEdge.value = null;
-    endGesture();
-  }
+  onBeforeUnmount(() => {
+    unwatchPointer();
+    if (dragging.value) endStackDrag();
+  });
 </script>

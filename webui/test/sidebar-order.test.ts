@@ -126,26 +126,26 @@ describe("the stacked sidebar's section order and header contract", () => {
     assert.match(dockPane, /:title="tabTitle\(view\)"/, "each header is named by its view's title");
   });
 
-  it("each header is a real button: titled, aria-expanded, Enter/Space toggles", () => {
-    const head = dockSection.match(/<button[\s\S]*?class="dock-section-head"[\s\S]*?>/)?.[0] ?? "";
-    assert.ok(head.length > 0, "the header renders");
+  it("each row is a real button: titled, aria-expanded, Enter/Space toggles", () => {
+    const head = dockSection.match(/<button[\s\S]*?class="dock-section-toggle"[\s\S]*?>/)?.[0] ?? "";
+    assert.ok(head.length > 0, "the row renders");
     assert.match(head, /type="button"/, "a real button: Enter and Space fire its click natively");
     assert.match(head, /:aria-label="title"/, "the view's title is the accessible name");
-    assert.match(head, /:aria-expanded="expanded"/, "the header reports its state");
-    assert.match(head, /:aria-controls="expanded \? bodyId : undefined"/, "the header names the body it controls, only while that body exists");
+    assert.match(head, /:aria-expanded="expanded"/, "the row reports its state");
+    assert.match(head, /:aria-controls="bodyId"/, "the row names the body it controls");
     assert.match(dockSection, /role="region"/, "the body is a named region");
-    assert.match(dockSection, /:aria-labelledby="headId"/, "the body is named by its header");
+    assert.match(dockSection, /:aria-labelledby="headId"/, "the body is named by its row");
     assert.match(head, /@click="toggle"/, "click toggles");
   });
 
-  it("the arrows walk the headers, and a collapsed body leaves the tab order", () => {
-    assert.match(dockSection, /@keydown="onKeydown"/);
-    assert.match(dockSection, /closest\("\.dock-stack"\)/, "the header group is the stack");
-    assert.match(dockSection, /heads\[next\]\?\.focus\(\)/, "focus moves between headers");
+  it("the arrows walk the rows, and a collapsed body leaves the tab order", () => {
+    assert.match(dockSection, /@keydown="onRowKeydown"/);
+    assert.match(dockSection, /closest\("\.dock-stack"\)/, "the row group is the stack");
+    assert.match(dockSection, /heads\[next\]\?\.focus\(\)/, "focus moves between rows");
     assert.match(
       dockSection,
-      /v-if="expanded"[\s\S]{0,120}?class="dock-section-body"/,
-      "collapsed: header only (the body unmounts, so it leaves the tab order)",
+      /class="dock-section-body"[\s\S]{0,160}?:inert="!expanded \|\| undefined"/,
+      "collapsed: the body hides and goes inert (display:none leaves the tab order)",
     );
     assert.doesNotMatch(dockSection, /v-show="expanded"/, "no hidden-but-focusable body");
   });

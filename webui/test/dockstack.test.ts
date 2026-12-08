@@ -261,7 +261,7 @@ describe("the render law: sections for many, the merged band for one", () => {
     assert.match(paneSrc, /v-if="stackViews\.length > 1"/, "a one-view container keeps the plain outlet");
     assert.match(
       paneSrc,
-      /<DockSection[\s\S]*?v-for="\(view, i\) in stackViews"/,
+      /v-for="\(view, i\) in stackViews"[\s\S]*?<DockSection/,
       "one section per member",
     );
     assert.match(paneSrc, /:name="sectionOutlet\(view\)"/, "each section hosts its own outlet");
@@ -271,19 +271,20 @@ describe("the render law: sections for many, the merged band for one", () => {
       "the outlet name follows the section's own view",
     );
     const section = read("webui", "app", "components", "DockSection.vue");
-    assert.match(section, /class="dock-section-head"/, "the header is the collapse control");
-    assert.match(section, /:aria-expanded="expanded"/, "the header reports its state");
-    assert.match(section, /<button\s+type="button"\s+class="dock-section-head"/, "the header is a REAL button (Enter/Space toggle natively)");
-    assert.match(section, /:aria-label="title"/, "the view's title is the header's accessible name");
-    assert.match(section, /@click="toggle"/, "the header toggles the section");
-    assert.match(section, /@keydown="onKeydown"/, "the header joins the arrow-key group");
+    assert.match(section, /class="dock-section-head"/, "the row is the collapse control");
+    assert.match(section, /:aria-expanded="expanded"/, "the row reports its state");
+    assert.match(section, /<button\s+type="button"\s+class="dock-section-toggle"/, "the row's button is a REAL button (Enter/Space toggle natively)");
+    assert.match(section, /:aria-label="title"/, "the view's title is the row's accessible name");
+    assert.match(section, /@click="toggle"/, "the row toggles the section");
+    assert.match(section, /@keydown="onRowKeydown"/, "the row joins the arrow-key group");
     assert.match(
       section,
-      /querySelectorAll<HTMLElement>\("\.dock-section-head"\)/,
-      "the arrows walk the header group",
+      /querySelectorAll<HTMLElement>\("\.dock-section-toggle"\)/,
+      "the arrows walk the row group",
     );
-    assert.match(section, /v-if="expanded"[\s\S]{0,120}?class="dock-section-body"/, "a collapsed section keeps its header only (the body unmounts, so it leaves the tab order)");
-    assert.match(section, /role="region"[\s\S]{0,80}?:aria-labelledby="headId"/, "the body is the header's region");
+    assert.match(section, /class="dock-section-body"/, "the body renders under the row");
+    assert.match(section, /:inert="!expanded \|\| undefined"/, "a collapsed body leaves the tab order");
+    assert.match(section, /role="region"[\s\S]{0,120}?:aria-labelledby="headId"/, "the body is the row's region");
   });
 
   it("the host keeps its identity: no badge and no named group on the container tab", () => {
@@ -628,19 +629,14 @@ describe("the wiring: the drag door, the verb, and the plain '+'", () => {
   const pane = read("webui", "app", "components", "DockPane.vue");
   const section = read("webui", "app", "components", "DockSection.vue");
 
-  it("a section row records the member gesture; any strip and a foreign body take it", () => {
-    assert.match(section, /memberDrag\.start\(\{/, "the row names the view it drags");
+  it("a section row records the member gesture; a release outside unstacks it", () => {
+    assert.match(section, /stackDrag\.value = \{/, "the row names the view it drags");
     assert.match(
       section,
-      /if \(d\.p !== props\.paneId \|\| d\.h !== props\.hostIndex\) \{\s*api\.unstackView\(d\.p, d\.h, d\.m\);/,
-      "a row dropped outside its container unstacks",
+      /if \(state\.outside\) \{\s*api\.unstackView\(props\.paneId, props\.hostIndex, props\.memberIndex\);/,
+      "a row released outside its container unstacks",
     );
-    assert.match(pane, /if \(memberDrag\.current\(\)\) return acceptMemberDrag\(e\);/, "the strip takes the row");
-    assert.match(
-      pane,
-      /if \(row\.paneId !== props\.node\.id\) \{\s*api\.unstackView\(row\.paneId, row\.hostIndex, row\.memberIndex\);/,
-      "another pane's body takes the row; its own body is its container",
-    );
+    assert.match(pane, /@pointerdown="startSash\(\$event, view\)"/, "the pane's rows are pointer-addressable");
   });
 
   it("the host chip carries the unstack verb", () => {

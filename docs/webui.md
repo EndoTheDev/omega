@@ -528,6 +528,23 @@ Everything else animates through `transition`, not keyframes.
   lands focused and visible, and the last member leaving retires the member list, never
   the host. The strip's restore list shows the member tree under its host (nested rows),
   and `+` stays the new-session door alone - drag is the only way INTO a group.
+- **A STACKED MEMBER IS VS CODE'S SHAPE** (one header row, a sash, the row as the handle).
+  `DockSection` draws ONE 28px row per member - chevron, the view's glyph, its title - and
+  the member's own `TabBand` teleports its lead and action seats INTO that row (stacked,
+  the band draws no header of its own: `STACK_MEMBER_KEY`, `composables/stackmember.ts`).
+  A view without a band (the terminal, a config document) gets the same row, minus the
+  seats, so titles align down the stack. The body stays MOUNTED while collapsed and hides
+  with `display: none` + `inert` (the row's teleported controls must stay live; the hidden
+  body still leaves the tab order).
+  A `.dock-sash` between adjacent rows trades height between exactly that pair
+  (`dragSectionSash`): the weights are px-shaped and keyed by `sectionKeyOf` on the host
+  tab's `sizes`, so a pane resize keeps the proportions and a reload reproduces the stack.
+  A collapsed member is a floor - the sash beside it is inert, and every expanded member
+  keeps a `SECTION_MIN_PX` floor so nothing is pushed past the pane's bottom.
+  The ROW IS THE DRAG HANDLE, pointer-driven (touch reaches it): a drag past 4px reorders
+  the member inside the stack, a release OUTSIDE the stack's box calls `unstackView` and
+  the view opens as its own tab. The context menu's `Unstack <view>` row stays the
+  non-drag door. The old HTML5 member drag (`ROW_MIME`) is retired with it.
 - **THE LOCKED LAST TAB** (the live eyeball on commit
   8eabefc7's never-zero placeholder): a pane's LAST
   tab is locked. `closeTab` refuses the request and `DockPane`'s
@@ -1005,6 +1022,10 @@ reactive-proxy binding an in-place id/content write must invalidate),
 (tree model), `canvas.test.ts` (the canvas snapshot/delta/action flow),
 `composition.test.ts` (module UI composition),
 `themes.test.ts`, `images.test.ts`, `stacked.test.ts`,
+`dockstackhead.test.ts` (one header row per stacked member + the row's
+teleported seats), `dockstacksash.test.ts` (the member sash: adjacent-only,
+collapsed = floor, weights on the record), `dockstackdrag.test.ts` (the header
+as the drag handle: reorder inside, unstack out of bounds),
 `reattach.test.ts` (stream reattach via runHub events).
 
 ## The embed lane
