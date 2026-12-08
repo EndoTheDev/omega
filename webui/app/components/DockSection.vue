@@ -14,6 +14,9 @@
       outside: outsideStack,
       'drop-before': dropEdge === 'before',
       'drop-after': dropEdge === 'after',
+      // the stack-arrival preview: where a view released on this row would land
+      'insert-before': insertEdge === 'before',
+      'insert-after': insertEdge === 'after',
     }"
     :data-component="tabKey"
     :data-member="memberIndex ?? -1">
@@ -92,8 +95,11 @@
       hostIndex: number;
       /** null on the host's own section */
       memberIndex: number | null;
+      /** where a FOREIGN view released on this row would land - the section's preview
+       *  line. The reorder gesture's own edge lives in the stack drag record. */
+      insertEdge?: "before" | "after" | null;
     }>(),
-    { icon: null, draggable: false, memberIndex: null },
+    { icon: null, draggable: false, memberIndex: null, insertEdge: null },
   );
 
   const emit = defineEmits<{ (e: "toggle"): void }>();

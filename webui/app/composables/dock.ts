@@ -1533,14 +1533,17 @@ export function moveTab(
 /** THE STACK GESTURE: a tab released ON another tab moves its view INTO that tab's
  *  container, where it renders as a stacked member. The target container keeps its identity
  *  (its tab, its title); an arriving container's own members travel with it, flattened into
- *  the target's member list. A same-tab release and the locked sessions tab are no-ops, and
- *  the seat law gates the landing exactly as a plain tab move does. */
+ *  the target's member list. `insertAt` is the member-list seat a release named (a release
+ *  on a section's header row reads it from the pointer); omitted, the view appends, which is
+ *  what the band's DROP-ON means. A same-tab release and the locked sessions tab are
+ *  no-ops, and the seat law gates the landing exactly as a plain tab move does. */
 export function moveViewInto(
   tree: DockNode,
   fromPaneId: string,
   fromIndex: number,
   toPaneId: string,
   toTabIndex: number,
+  insertAt?: number,
 ): DockNode {
   const from = findPane(tree, fromPaneId);
   const to = findPane(tree, toPaneId);
@@ -1577,7 +1580,12 @@ export function moveViewInto(
     : toTabIndex;
   const hostTab = dstPane.tabs[hostIndex];
   if (!hostTab) return tree;
-  hostTab.members = [...(hostTab.members ?? []), moved, ...travelled];
+  // the arriving view takes the seat the pointer named; the band's DROP-ON names none and
+  // appends. The host's own row is index -1, so its seat is the list's top (0)
+  const seat = hostTab.members?.length ?? 0;
+  const at = clamp(insertAt ?? seat, 0, seat);
+  const kept = hostTab.members ? [...hostTab.members] : [];
+  hostTab.members = [...kept.slice(0, at), moved, ...travelled, ...kept.slice(at)];
   pruneSectionState(hostTab);
 
   // an emptied source pane merges away exactly like a plain move's
@@ -3222,12 +3230,14 @@ export interface DockApi {
   closeTab: (paneId: string, index: number) => void;
   moveTab: (fromPaneId: string, fromIndex: number, toPaneId: string, toIndex: number) => void;
   /** THE STACK: release a dragged tab ON another tab - the view moves INTO that container
-   *  (its members render as stacked sections). A refusal is a no-op. */
+   *  (its members render as stacked sections). A refusal is a no-op. `insertAt` is the
+   *  member-list seat the release named; omitted, the view appends. */
   moveViewInto: (
     fromPaneId: string,
     fromIndex: number,
     toPaneId: string,
     toTabIndex: number,
+    insertAt?: number,
   ) => void;
   /** drag a stacked member's header to reorder it inside its container. */
   reorderMembers: (paneId: string, hostIndex: number, from: number, to: number) => void;
@@ -3592,10 +3602,11 @@ export function createDock(store: Storage): DockApi {
     fromIndex: number,
     toPaneId: string,
     toTabIndex: number,
+    insertAt?: number,
   ) => {
     applyLayout(
       tree.value,
-      moveViewInto(tree.value, fromPaneId, fromIndex, toPaneId, toTabIndex),
+      moveViewInto(tree.value, fromPaneId, fromIndex, toPaneId, toTabIndex, insertAt),
     );
   };
   const reorderMembersIn = (paneId: string, hostIndex: number, from: number, to: number) => {

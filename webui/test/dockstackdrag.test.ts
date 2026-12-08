@@ -13,13 +13,19 @@ import {
   findPane,
   makePane,
   makeSplit,
+  moveViewInto,
   reorderMembers,
   sectionKeyOf,
   serialize,
   type DockSplit,
   type DockPane,
 } from "../app/composables/dock.ts";
-import { memberDropSlot, rowDropTargetAt } from "../app/composables/stackmember.ts";
+import {
+  foreignDropTargetAt,
+  foreignInsertIndex,
+  memberDropSlot,
+  rowDropTargetAt,
+} from "../app/composables/stackmember.ts";
 
 class MemoryStorage {
   private m = new Map<string, string>();
@@ -121,6 +127,83 @@ describe("a reorder drag reorders the members and persists", () => {
       keyed.sizes,
       "a keyed weight follows its view, never the row index",
     );
+  });
+});
+
+describe("a drop on a member's header is the STACK path, never a split", () => {
+  /** chat carries the dragged view; files hosts the stack [files, tools, git] */
+  function lanes(): { tree: DockSplit; src: DockPane; host: DockPane } {
+    const src = makePane("chat");
+    src.tabs = [{ component: "skills" }];
+    const host = makePane("files");
+    host.tabs = [
+      { component: "files", members: [{ component: "tools" }, { component: "git" }] },
+    ];
+    return { tree: makeSplit("row", [src, host]), src, host };
+  }
+  const views = (tree: Parameters<typeof findPane>[0], id: string): string[] =>
+    containerViews(findPane(tree, id)!.tabs[0]!).map((v) => v.component);
+
+  it("the band's DROP-ON and a drop below the last member write the SAME record", () => {
+    const a = lanes();
+    const viaBand = moveViewInto(a.tree, a.src.id, 0, a.host.id, 0);
+    const viaHeader = moveViewInto(a.tree, a.src.id, 0, a.host.id, 0, foreignInsertIndex({ over: 1, edge: "after" }));
+    assert.deepEqual(serialize(viaHeader), serialize(viaBand), "one layout, two entry points");
+    assert.deepEqual(views(viaHeader, a.host.id), ["files", "tools", "git", "skills"]);
+  });
+
+  it("the pointer's side of the member row names the seat", () => {
+    const rows = [
+      { index: -1, top: 0, bottom: 28 }, // the host's own row: the list's top
+      { index: 0, top: 28, bottom: 56 },
+      { index: 1, top: 56, bottom: 84 },
+    ];
+    assert.deepEqual(foreignDropTargetAt(rows, 10), { over: -1, edge: "before" });
+    assert.equal(foreignInsertIndex(foreignDropTargetAt(rows, 10)!), 0);
+    assert.deepEqual(foreignDropTargetAt(rows, 20), { over: -1, edge: "after" });
+    assert.equal(foreignInsertIndex(foreignDropTargetAt(rows, 20)!), 0, "the host never leaves its slot");
+    assert.deepEqual(foreignDropTargetAt(rows, 35), { over: 0, edge: "before" });
+    assert.equal(foreignInsertIndex(foreignDropTargetAt(rows, 35)!), 0);
+    assert.deepEqual(foreignDropTargetAt(rows, 50), { over: 0, edge: "after" });
+    assert.equal(foreignInsertIndex(foreignDropTargetAt(rows, 50)!), 1);
+    assert.deepEqual(foreignDropTargetAt(rows, 80), { over: 1, edge: "after" });
+    assert.equal(foreignInsertIndex(foreignDropTargetAt(rows, 80)!), 2);
+    assert.equal(foreignDropTargetAt([], 10), null, "no rows, no seat");
+  });
+
+  it("upper half inserts BEFORE the member, lower half AFTER", () => {
+    const up = lanes();
+    const before = moveViewInto(up.tree, up.src.id, 0, up.host.id, 0, foreignInsertIndex({ over: 0, edge: "before" }));
+    assert.deepEqual(views(before, up.host.id), ["files", "skills", "tools", "git"]);
+    const down = lanes();
+    const after = moveViewInto(down.tree, down.src.id, 0, down.host.id, 0, foreignInsertIndex({ over: 0, edge: "after" }));
+    assert.deepEqual(views(after, down.host.id), ["files", "tools", "skills", "git"]);
+    const round = deserializeLayout(serialize(before))!;
+    assert.deepEqual(views(round.tree, up.host.id), ["files", "skills", "tools", "git"], "the seat persists");
+  });
+
+  it("the pane routes a release on a section header to moveViewInto, not the split zones", () => {
+    assert.match(pane, /\.closest\?\.\("\.dock-section-head"\)/, "the header row is its own landing");
+    assert.match(
+      pane,
+      /api\.moveViewInto\(d\.p, d\.t, props\.node\.id, activeIndex\.value, insertAt\.value\)/,
+      "the header drop stacks at the pointer's seat",
+    );
+    const head = pane.slice(pane.indexOf('.closest?.(".dock-section-head")'));
+    assert.match(
+      head.slice(0, 1200),
+      /dropZone\.value = null/,
+      "the header branch clears the split zone: no zone overlay paints over a row",
+    );
+    assert.match(pane, /foreignDropTargetAt\(/, "the seat read is the shared row geometry");
+  });
+
+  it("the section previews the section outcome on the landing edge", () => {
+    assert.match(pane, /insert-edge="insertEdgeFor\(view\)"/, "the pane hands each row its preview edge");
+    assert.match(section, /insertEdge\?: "before" \| "after" \| null/, "the row's preview prop");
+    assert.match(section, /insert-before': insertEdge === 'before'/, "the row carries the before line");
+    assert.match(section, /insert-after': insertEdge === 'after'/, "the row carries the after line");
+    assert.match(sheet, /\.dock-section\.insert-before::before/, "the line is the house accent bar");
   });
 });
 

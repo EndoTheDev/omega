@@ -129,6 +129,7 @@
           :pane-id="node.id"
           :host-index="activeIndex"
           :member-index="stackMemberIndex(view)"
+          :insert-edge="insertEdgeFor(view)"
           @toggle="toggleSection(sectionKey(view))">
           <div class="dock-content">
             <slot
@@ -246,6 +247,11 @@
   import { endGesture, onGestureEnd, tabDrag, tabDropTarget, zoneForPointer, zoneRectFractions, type DragZone, type TabChipRect, type TabDropTarget, type ZoneRect } from "../composables/dockdnd";
   import { splitFitsZone, paneMenuItems, type SplitDirection } from "../composables/panes";
   import { ghostPreview, ghostRegistry, type GhostPreview } from "../composables/dockghost";
+  import {
+    foreignDropTargetAt,
+    foreignInsertIndex,
+    type StackRowRect,
+  } from "../composables/stackmember";
   import DockGhost from "./DockGhost.vue";
   import DockSection from "./DockSection.vue";
   import TabBand from "./ui/TabBand.vue";
@@ -462,6 +468,13 @@
   function sectionOutlet(view: DockTab): `pane-${DockComponentName}` {
     return "pane-" + view.component as `pane-${DockComponentName}`;
   }
+  /** the section a foreign drag would land above/below: the pointer's row, read once for
+   *  every row, so the line renders on the row the geometry named */
+  function insertEdgeFor(view: DockTab): "before" | "after" | null {
+    const row = insertRow.value;
+    if (row === null) return null;
+    return (stackMemberIndex(view) ?? -1) === row ? insertEdge.value : null;
+  }
   function toggleSection(key: string): void {
     if (!activeTab.value) return;
     api.setSectionCollapsed(
@@ -638,6 +651,12 @@
   // THE JOIN: the chip whose container a release would move the dragged view INTO (drop-on).
   // A caret and a join are exclusive - a chip's middle band joins, a gap takes the caret.
   const joinIdx = ref<number | null>(null);
+  // THE SECTION SEAT: a release on a member's header row stacks at the pointer's slot. The
+  // row is the section the read hit (the host row is -1) and the slot is its member-list
+  // index; the band's DROP-ON names no seat and appends.
+  const insertAt = ref<number | null>(null);
+  const insertRow = ref<number | null>(null);
+  const insertEdge = ref<"before" | "after" | null>(null);
   const refusedIdx = ref<number | null>(null);
   const dropHover = ref(false);
   const dropZone = ref<DragZone | null>(null);
@@ -664,6 +683,20 @@
     const bar = pane.querySelector(".dock-tabbar");
     const top = bar ? bar.getBoundingClientRect().bottom : pr.top;
     return { x: pr.left, y: top, w: pr.width, h: Math.max(0, pr.bottom - top) };
+  }
+  /** the section HEADER rows in viewport coordinates - the header landing's input. The row
+   *  is the drop surface, so its rect is the header's own: a section's body rides below it
+   *  and would drag the row's midpoint past the header's half. The host's row reads -1. */
+  function stackRows(): StackRowRect[] {
+    const out: StackRowRect[] = [];
+    const stack = paneEl.value?.querySelector<HTMLElement>(":scope > .dock-stack");
+    for (const el of stack?.querySelectorAll<HTMLElement>(":scope > .dock-section") ?? []) {
+      const head = el.querySelector<HTMLElement>(":scope > .dock-section-head");
+      if (!head) continue;
+      const r = head.getBoundingClientRect();
+      out.push({ index: Number.parseInt(el.dataset.member ?? "-1", 10), top: r.top, bottom: r.bottom });
+    }
+    return out;
   }
   const menuOpen = ref(false); // the pane-actions (split / remove) menu
   // the pane-actions menu's clipped-tab rows, measured when it opens
@@ -798,6 +831,9 @@
     joinIdx.value = null;
     dropZone.value = null;
     predicted.value = null;
+    insertAt.value = null;
+    insertRow.value = null;
+    insertEdge.value = null;
   }
 
   function onTabbarDragOver(e: DragEvent) {
@@ -810,6 +846,9 @@
     refusedIdx.value = null;
     dropZone.value = null; // the bar's band: the caret or the join predicts, zones clear
     predicted.value = null;
+    insertAt.value = null;
+    insertRow.value = null;
+    insertEdge.value = null;
     const target = dropTargetAt(e);
     joinIdx.value = target.join;
     dropIdx.value = target.caret;
@@ -848,9 +887,32 @@
       dropZone.value = null;
       predicted.value = null;
       joinIdx.value = null; // the band's padding: no chip under the pointer
+      insertAt.value = null;
+      insertRow.value = null;
+      insertEdge.value = null;
+      return;
+    }
+    // THE SECTION HEADER IS THE STACK'S LANDING: a release on a member's row stacks the
+    // dragged view into this container at the pointer's seat - the SAME outcome the band's
+    // DROP-ON writes, never a split. The split zones own the pane BODY only, so this branch
+    // clears the zone instead of reading it.
+    if (el?.closest?.(".dock-section-head")) {
+      const hit = foreignDropTargetAt(stackRows(), e.clientY);
+      dropHover.value = false;
+      dropIdx.value = null;
+      joinIdx.value = null;
+      refusedIdx.value = null;
+      dropZone.value = null;
+      predicted.value = null;
+      insertRow.value = hit?.over ?? null;
+      insertEdge.value = hit?.edge ?? null;
+      insertAt.value = hit ? foreignInsertIndex(hit) : null;
       return;
     }
     joinIdx.value = null; // off the strip: only the caret/zone reads apply
+    insertAt.value = null;
+    insertRow.value = null;
+    insertEdge.value = null;
     const d = tabDrag.current();
     // the split zones self-drop; THE SHAPE LAW bounds the read by the pane's ZONE - a
     // sidebar has no left/right half at all, so that split cannot even be entered.
@@ -891,6 +953,9 @@
     refusedIdx.value = null;
     dropZone.value = null;
     predicted.value = null;
+    insertAt.value = null;
+    insertRow.value = null;
+    insertEdge.value = null;
   }
 
   // body drop: same pane + a SPLIT zone = the pane splits around it. The pure op refuses its
@@ -900,9 +965,16 @@
     e.stopPropagation(); // the leaf owns the drop; a grown root re-handles nothing
     const d = payloadOf(e);
     const zone = dropZone.value;
+    const overHead = (e.target as HTMLElement | null)?.closest?.(".dock-section-head") ?? null;
     if (d && dropAllowed()) {
       const samePane = d.p === props.node.id;
-      if (zone && (!samePane || zone !== "center")) {
+      if (overHead) {
+        // THE HEADER LANDING: the view stacks into this container at the seat the pointer
+        // named - the band's DROP-ON outcome, positioned. No split zone reads here.
+        if (insertAt.value !== null) {
+          api.moveViewInto(d.p, d.t, props.node.id, activeIndex.value, insertAt.value);
+        }
+      } else if (zone && (!samePane || zone !== "center")) {
         api.dockDropToZone(d.p, d.t, props.node.id, zone);
       } else if (samePane) {
         api.focus(props.node.id, d.t);
@@ -927,6 +999,9 @@
     refusedIdx.value = null;
     dropZone.value = null;
     predicted.value = null;
+    insertAt.value = null;
+    insertRow.value = null;
+    insertEdge.value = null;
   };
   const unbindGesture = onGestureEnd(clearLocal);
   onMounted(() => {

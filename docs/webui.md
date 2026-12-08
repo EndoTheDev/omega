@@ -218,6 +218,8 @@ ghost preview. Dropping a tab on an EDGE zone splits the target pane
 and lands the dragged tab in the new half-pane; a drop on the CENTER
 zone focuses/reorders within the target's bar. A pane's OWN edge
 half-zones split that pane - center body drops stay focus-only.
+A STACKED MEMBER'S HEADER ROW IS NOT A BODY ZONE: a release there takes
+the stack path instead (the section seat, below), never a split.
 Refusals render the hatched-red ghost with the reason (depth caps, a
 grown re-growth, the locked sessions tab - it never leaves the left
 shell).
@@ -519,7 +521,12 @@ Everything else animates through `transition`, not keyframes.
 - **THE STACK PERSISTS** (a `members` list on the record's tab): a view dragged onto a tab
   becomes that container's member and the grouping rides the layout record as per-user
   state - the tree stays the single truth, no manifest declares a group, and a record
-  written before the field loads as the merged one-view shape. A member the app no longer
+  written before the field loads as the merged one-view shape. A release on a stacked
+  member's HEADER ROW takes the same path at the pointer's seat: the view lands as a
+  section above or below the row it hit (`foreignDropTargetAt`), the row previews that
+  seat with the accent insertion line, and the band's drop-on and the header drop write
+  the same record for the same seat. Stored layouts are not migrated - a pane already in
+  the older shape keeps rendering until its next drop. A member the app no longer
   registers drops on load and the container returns to that default, never a refused
   record or an empty pane. **UNSTACK returns the view to its seat-map home**: the class's
   own zone's shell, else the first zone the class may occupy that is still open - through

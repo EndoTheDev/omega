@@ -1114,9 +1114,13 @@ button.door-dimmed[aria-disabled="true"] {
   border-top-color: var(--accent);
 }
 /* the member rows reorder by their headers: a 2px accent line on the landing edge, the
-   same read the strip's caret uses */
+   same read the strip's caret uses. A view released on a header row lands as a SECTION
+   at the same edge, so the stack-arrival preview (insert-*) paints the same line - one
+   affordance family, one edge read, layout-inert. */
 .dock-section.drop-before::before,
-.dock-section.drop-after::after {
+.dock-section.drop-after::after,
+.dock-section.insert-before::before,
+.dock-section.insert-after::after {
   content: "";
   position: absolute;
   left: 0;
@@ -1125,8 +1129,10 @@ button.door-dimmed[aria-disabled="true"] {
   background: var(--accent);
   z-index: 3;
 }
-.dock-section.drop-before::before { top: 0; }
-.dock-section.drop-after::after { bottom: 0; }
+.dock-section.drop-before::before,
+.dock-section.insert-before::before { top: 0; }
+.dock-section.drop-after::after,
+.dock-section.insert-after::after { bottom: 0; }
 
 .dock-menu {
   position: absolute;
