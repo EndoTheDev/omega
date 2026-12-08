@@ -14,6 +14,9 @@
         // owns the takeover; the sidebars never hide (Endo: they stay as-is, still
         // self-toggled)
         'bottom-fullscreen': node.edge === 'bottom' && api.bottomFullscreen.value,
+        // a narrow strip's band paints no pill: its blank tail would read as a second,
+        // empty tab beside the 32px chip
+        'band-flat': bandFlat,
       },
     ]"
     :style="cellStyle"
@@ -173,7 +176,7 @@
       aria-label="pane actions"
       @click.stop>
       <button
-        v-for="row in clippedRows"
+        v-for="row in menuRows"
         :key="row.id"
         class="dock-menu-btn"
         role="menuitem"
@@ -256,7 +259,7 @@
   import DockSection from "./DockSection.vue";
   import TabBand from "./ui/TabBand.vue";
   import TabStrip from "./ui/TabStrip.vue";
-  import { iconOnlyStrip, type TabStripEntry } from "./ui/tabStrip";
+  import { chipSeats, flatBand, iconOnlyStrip, type TabStripEntry } from "./ui/tabStrip";
   import { glyphKindFor, glyphIcon } from "../../../harness/files/ui/rowicon";
   import { notificationsBadgeText } from "./shell/notificationFeed";
   import { useNarrow } from "../composables/narrow";
@@ -576,6 +579,9 @@
   // the two shapes where a label would not fit. A pinned BOTTOM pane keeps its labels: the
   // strip is full width, so hiding them spends nothing and costs the names.
   const iconTabs = computed(() => iconOnlyStrip(inSidebarZone.value, paneNarrow.value));
+  // the strip's band: a narrow unpinned pane drops the pill (flatBand), so the blank tail
+  // after the '+' stops reading as a second, empty tab
+  const bandFlat = computed(() => flatBand(paneNarrow.value, pinned.value));
   function tabIcon(tab: DockTab): string | null {
     if (tab.component === "viewer" && tab.viewer) {
       if (tab.viewer.kind === "dir") return "folder";
@@ -605,7 +611,7 @@
         caret: dropIdx.value === i,
         join: joinIdx.value === i,
         refused: refusedIdx.value === i,
-        closable: tabClosable(t),
+        close: chipSeats(iconTabs.value, tabClosable(t)).close,
         locked: lastTabLocked.value,
         iconOnly: iconTabs.value,
       })),
@@ -699,8 +705,9 @@
     return out;
   }
   const menuOpen = ref(false); // the pane-actions (split / remove) menu
-  // the pane-actions menu's clipped-tab rows, measured when it opens
-  const clippedRows = ref<ContextMenuItem[]>([]);
+  // the pane-actions menu's rows, measured when it opens: the active tab's close door,
+  // then the chips the band cuts off
+  const menuRows = ref<ContextMenuItem[]>([]);
   // the kit band is the strip's row: its root element is the DOM host every measurement reads
   const tabBandRef = ref<{ $el?: HTMLElement } | null>(null);
   const tabsEl = computed(() => tabBandRef.value?.$el ?? null);
@@ -710,8 +717,19 @@
       menuOpen.value = false;
       return;
     }
-    clippedRows.value = clippedRowsNow();
+    menuRows.value = [...activeTabRows(), ...clippedRowsNow()];
     menuOpen.value = true;
+  }
+
+  // THE ACTIVE TAB'S CLOSE: an icon-only chip renders no inline X (chipSeats), so the
+  // pane-actions menu is that chip's close door - the same tab:close verb a right-click
+  // carries. One tab left keeps the dock's refusal: the row is absent exactly where the X
+  // would be dimmed, never a verb that silently does nothing.
+  function activeTabRows(): ContextMenuItem[] {
+    const index = activeIndex.value;
+    const tab = props.node.tabs[index];
+    if (!tab || lastTabLocked.value || !tabClosable(tab)) return [];
+    return [{ id: "tab:close", label: "Close " + tabTitle(tab), run: () => onTabClose(index) }];
   }
 
   // active-tab reachability: the strip scrolls at narrow widths, so a selection can land

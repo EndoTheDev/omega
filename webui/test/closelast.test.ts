@@ -383,9 +383,9 @@ describe("the chrome wiring (DockPane source pins)", () => {
 
   it("the tab X rides component closability ALONE - population no longer removes it", () => {
     const pane = src("app/components/DockPane.vue");
-    // the chip resolves closability from the component; the kit gates the button on it
-    assert.match(pane, /closable: tabClosable\(t\)/);
-    assert.match(strip(), /v-if="tab\.closable"/);
+    // the chip resolves closability from the component, then sheds it with the title
+    assert.match(pane, /close: chipSeats\(iconTabs\.value, tabClosable\(t\)\)\.close,/);
+    assert.match(strip(), /v-if="tab\.close"/);
     assert.doesNotMatch(
       pane,
       /tabClosable.*isLastMainPane/,

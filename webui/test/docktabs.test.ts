@@ -86,10 +86,10 @@ describe("the wiring: one pin predicate, two strip menus", () => {
     assert.match(pane, /if \(paneZone\.value !== "right"\) return \[\];/, "hiding stays the right sidebar's axis");
   });
 
-  it("the pane actions menu carries the same rows and measures them when it opens", () => {
+  it("the pane actions menu carries the active tab's verbs and the clipped rows, measured when it opens", () => {
     assert.match(pane, /@click\.stop="toggleActionsMenu"/);
-    assert.match(pane, /v-for="row in clippedRows"/);
-    assert.match(pane, /clippedRows\.value = clippedRowsNow\(\);/);
+    assert.match(pane, /v-for="row in menuRows"/);
+    assert.match(pane, /menuRows\.value = \[\.\.\.activeTabRows\(\), \.\.\.clippedRowsNow\(\)\];/);
   });
 
   it("the rows are measured from the strip's scroll band, never from a stale list", () => {
