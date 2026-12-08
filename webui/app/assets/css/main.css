@@ -1195,6 +1195,17 @@ button.door-dimmed[aria-disabled="true"] {
   padding: 0;
   justify-content: center;
 }
+/* THE EMPTY BAND: a narrow unpinned strip's band paints no pill - no raised fill, no side
+   strokes, no rounded top - so the blank tail after the '+' cannot read as a second, empty
+   tab beside the 32px chip. The chip and the trailing doors ARE the strip then. Scoped by
+   flatBand(): a wide strip keeps the pill, because there the band is the pane's own chrome. */
+.dock-pane.band-flat .dock-tabbar {
+  background: none;
+  border-left: 0;
+  border-right: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
 /* card t_180db2cb: the notifications tab chip's unread badge - the bell
    chip's voice (count, 99+ cap, mono digits) rehomed onto the dockable's
    icon chip. Sits INSIDE the tab chip's own box (t_aca53fee's lesson: no
@@ -3857,7 +3868,10 @@ labels stopped short of the right edge. */
 
   .divider { display: none; }
   .dock-divider { display: none; }
-  .dock-menu, .dock-tabbar { display: none; }
+  /* the drawer hosts a module pane, not a dock strip - but a NARROW WINDOW still renders
+     the real strip (the band's own flex rule outranks this one), and that strip's "..."
+     menu is an icon-only chip's close door. Only the band goes; the menu stays. */
+  .dock-tabbar { display: none; }
   .dock-pane > .dock-content, .dock-pane > .dock-empty { margin-top: 0; }
   /* card t_0e833eae: the docking overlay is desktop-only - the drawer's
      cards own the touch surface on narrow, so the inset rule would be a

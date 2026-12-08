@@ -46,8 +46,10 @@
         <span
           v-if="!tab.iconOnly"
           class="dock-tab-title">{{ tab.title }}</span>
+        <!-- the close is an INLINE seat: it leaves with the title (chipSeats), so an
+             icon-only chip never reads as a lone X - its doors are the menu and middle-click -->
         <button
-          v-if="tab.closable"
+          v-if="tab.close"
           class="dock-tab-close"
           :class="{ locked: tab.locked }"
           :aria-disabled="tab.locked || undefined"
