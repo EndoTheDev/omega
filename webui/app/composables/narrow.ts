@@ -13,7 +13,7 @@ export function isNarrowWidth(px: number): boolean {
 
 /** watch `el`'s rendered width; the ref flips true while it is narrow. */
 export function useNarrow(el: Ref<HTMLElement | null>): Ref<boolean> {
-  return useElementWidth(el, isNarrowWidth);
+  return useWidthRef(el, isNarrowWidth);
 }
 
 /** the top band's fold ladder: which of its foldable pieces step down at a rendered width */
