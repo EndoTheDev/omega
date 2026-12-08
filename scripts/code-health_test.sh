@@ -7,9 +7,11 @@ set -uo pipefail
 # Two bug classes are the point, and neither is visible from a green run:
 #   1. the comparison never bites (a grown budget still passes), and
 #   2. a measurement that FAILED reads as zero (the tool dies, the tree then
-#      scores perfect). Every case below pins one direction.
+#      scores perfect). Every case below pins one direction, for every budget
+#      family: the two Go numbers (scripted emitters) and the three webui SDK
+#      numbers (a real fixture tree the ledger scans).
 #
-# The measurement is overridden with a scripted emitter (CH_DEADCODE_CMD /
+# The Go measurement is overridden with a scripted emitter (CH_DEADCODE_CMD /
 # CH_GOCYCLO_CMD), so a case costs milliseconds; the real toolchain runs once,
 # in the last case, against the recorded baseline to prove the wiring.
 
@@ -26,8 +28,60 @@ bad() {
 
 tmpf() { mktemp "${TMPDIR:-/tmp}/ch-test.XXXXXX"; }
 
-# fx_base <deadcode> <gocyclo>: a fixture baseline whose comment line must
-# survive --update (a rewrite that drops comments is a silent file rewrite).
+# The SDK fixture tree: three components, one per ledger class.
+#   KitOnly  kit chrome + a raw hex      -> Tier A only, 1 webui literal
+#   Both     kit chrome + token styles   -> on the SDK
+#   Capsule  no kit + an rgba() literal  -> Tier B only, 1 capsule literal
+sdk_fixture() {
+  local fx
+  fx="$(mktemp -d "${TMPDIR:-/tmp}/ch-sdk.XXXXXX")" || return 1
+  mkdir -p "$fx/webui/app/components/chat" "$fx/harness/demo/ui"
+  cat >"$fx/webui/app/components/chat/KitOnly.vue" <<'VUE'
+<template>
+  <Icon name="dot" />
+</template>
+
+<style scoped>
+.legacy {
+  color: #fff;
+}
+</style>
+VUE
+  cat >"$fx/webui/app/components/chat/Both.vue" <<'VUE'
+<template>
+  <TabBand />
+</template>
+
+<style scoped>
+.both {
+  color: var(--fg);
+}
+</style>
+VUE
+  cat >"$fx/harness/demo/ui/Capsule.vue" <<'VUE'
+<template>
+  <div class="cap" />
+</template>
+
+<style scoped>
+.cap {
+  background: rgba(0, 0, 0, 0.5);
+}
+</style>
+VUE
+  printf '%s' "$fx"
+}
+
+SDK_FX="$(sdk_fixture)" || {
+  echo "ch-test: could not build the SDK fixture tree" >&2
+  exit 1
+}
+trap 'rm -rf "$SDK_FX"' EXIT
+
+# fx_base <deadcode> <gocyclo> [legacy] [raw] [capsules]: a fixture baseline
+# whose comment line must survive --update (a rewrite that drops comments is a
+# silent file rewrite). The SDK numbers default to the fixture tree's own
+# measurement (2 legacy, 1 webui literal, 1 capsule literal).
 fx_base() {
   local f
   f="$(tmpf)" || return 1
@@ -35,6 +89,9 @@ fx_base() {
     echo "# fixture baseline - the comment must survive --update"
     echo "deadcode $1"
     echo "gocyclo40 $2"
+    echo "sdk-legacy-components ${3:-2}"
+    echo "raw-style-literals ${4:-1}"
+    echo "capsules-raw-literals ${5:-1}"
   } >"$f"
   printf '%s' "$f"
 }
@@ -55,12 +112,12 @@ emitter() {
   printf '%s' "$f"
 }
 
-# run <baseline> <dead-cmd> <cyc-cmd> [gate args...]: stdout+stderr captured
-# by the caller, status returned.
+# run <baseline> <dead-cmd> <cyc-cmd> [gate args...]: the SDK leg scans the
+# fixture tree, so no case reads the checkout's own webui.
 run() {
   local base="$1" dcmd="$2" ccmd="$3"
   shift 3
-  CH_BASELINE="$base" CH_DEADCODE_CMD="$dcmd" CH_GOCYCLO_CMD="$ccmd" \
+  CH_BASELINE="$base" CH_DEADCODE_CMD="$dcmd" CH_GOCYCLO_CMD="$ccmd" CH_SDK_ROOT="$SDK_FX" \
     bash "$GATE" "$@"
 }
 
@@ -69,10 +126,10 @@ b="$(fx_base 3 1)"
 out="$(run "$b" "bash $(emitter dead 3)" "bash $(emitter cyc 1)" 2>&1)"
 rc=$?
 [ "$rc" = 0 ] && ok || bad "at baseline: expected rc 0, got $rc: $out"
-grep -qxF 'code-health: GREEN (deadcode 3/3, gocyclo>40 1/1)' <<<"$out" \
+grep -qxF 'code-health: GREEN (deadcode 3/3, gocyclo>40 1/1, sdk-legacy-components 2/2, raw-style-literals 1/1, capsules-raw-literals 1/1)' <<<"$out" \
   && ok || bad "at baseline: the GREEN receipt is missing or misshapen: $out"
 
-# ---- direction 2: growth bites, one leg at a time ----------------------
+# ---- direction 2: growth bites, one budget at a time ------------------
 out="$(run "$b" "bash $(emitter dead 4)" "bash $(emitter cyc 1)" 2>&1)"
 rc=$?
 [ "$rc" = 1 ] && ok || bad "deadcode growth: expected rc 1, got $rc: $out"
@@ -89,14 +146,56 @@ rc=$?
 grep -qF 'code-health: gocyclo>40 2 (baseline 1) GREW +1' <<<"$out" \
   && ok || bad "gocyclo growth: the named delta line is missing: $out"
 
-# ---- direction 3: a drop passes and names the ratchet ------------------
+# ---- direction 3: each SDK budget bites and names the literal ---------
+b="$(fx_base 3 1 1 1 1)"
+out="$(run "$b" "bash $(emitter dead 3)" "bash $(emitter cyc 1)" 2>&1)"
+rc=$?
+[ "$rc" = 1 ] && ok || bad "sdk legacy growth: expected rc 1, got $rc: $out"
+grep -qF 'code-health: sdk-legacy-components 2 (baseline 1) GREW +1' <<<"$out" \
+  && ok || bad "sdk legacy growth: the named delta line is missing: $out"
+grep -qF 'webui/app/components/chat/KitOnly.vue' <<<"$out" \
+  && ok || bad "sdk legacy growth: the offending component is not named: $out"
+# WORK 2: the red names the file AND the literal, as deadcode names its result.
+grep -qF 'webui/app/components/chat/KitOnly.vue:7: color: #fff;' <<<"$out" \
+  && ok || bad "sdk legacy growth: the offending literal is not quoted: $out"
+
+b="$(fx_base 3 1 2 0 1)"
+out="$(run "$b" "bash $(emitter dead 3)" "bash $(emitter cyc 1)" 2>&1)"
+rc=$?
+[ "$rc" = 1 ] && ok || bad "raw literal growth: expected rc 1, got $rc: $out"
+grep -qF 'code-health: raw-style-literals 1 (baseline 0) GREW +1' <<<"$out" \
+  && ok || bad "raw literal growth: the named delta line is missing: $out"
+grep -qF 'webui/app/components/chat/KitOnly.vue' <<<"$out" \
+  && ok || bad "raw literal growth: the offending file is not named: $out"
+grep -qF 'webui/app/components/chat/KitOnly.vue:7: color: #fff;' <<<"$out" \
+  && ok || bad "raw literal growth: the offending literal is not quoted: $out"
+
+b="$(fx_base 3 1 2 1 0)"
+out="$(run "$b" "bash $(emitter dead 3)" "bash $(emitter cyc 1)" 2>&1)"
+rc=$?
+[ "$rc" = 1 ] && ok || bad "capsule literal growth: expected rc 1, got $rc: $out"
+grep -qF 'code-health: capsules-raw-literals 1 (baseline 0) GREW +1' <<<"$out" \
+  && ok || bad "capsule literal growth: the named delta line is missing: $out"
+grep -qF 'harness/demo/ui/Capsule.vue' <<<"$out" \
+  && ok || bad "capsule literal growth: the offending file is not named: $out"
+grep -qF 'harness/demo/ui/Capsule.vue:7: background: rgba(0, 0, 0, 0.5);' <<<"$out" \
+  && ok || bad "capsule literal growth: the offending literal is not quoted: $out"
+
+# ---- direction 4: a drop passes and names the ratchet -----------------
+b="$(fx_base 3 1 3 2 2)"
 out="$(run "$b" "bash $(emitter dead 1)" "bash $(emitter cyc 1)" 2>&1)"
 rc=$?
 [ "$rc" = 0 ] && ok || bad "a drop: expected rc 0, got $rc: $out"
 grep -qF 'deadcode 1 (baseline 3) DOWN 2 - ratchet it: scripts/code-health.sh --update' <<<"$out" \
   && ok || bad "a drop: the ratchet hint is missing: $out"
+for key in sdk-legacy-components raw-style-literals capsules-raw-literals; do
+  grep -qF "code-health: $key" <<<"$out" \
+    && ok || bad "a drop: the $key line is missing: $out"
+done
+grep -qF 'code-health: sdk-legacy-components 2 (baseline 3) DOWN 1' <<<"$out" \
+  && ok || bad "a drop: the sdk ratchet hint is missing: $out"
 
-# ---- direction 4: a failed tool is unmeasurable, never zero -----------
+# ---- direction 5: a failed tool is unmeasurable, never zero -----------
 out="$(run "$b" false "bash $(emitter cyc 1)" 2>&1)"
 rc=$?
 [ "$rc" = 2 ] && ok || bad "deadcode tool failure: expected rc 2, got $rc: $out"
@@ -104,7 +203,18 @@ out="$(run "$b" "bash $(emitter dead 3)" false 2>&1)"
 rc=$?
 [ "$rc" = 2 ] && ok || bad "gocyclo tool failure: expected rc 2, got $rc: $out"
 
-# ---- direction 5: an unrecognized output shape is unmeasurable --------
+# An SDK tree with no .vue at all is unmeasurable, never three zeros.
+empty="$(mktemp -d "${TMPDIR:-/tmp}/ch-empty.XXXXXX")"
+out="$(CH_BASELINE="$b" CH_DEADCODE_CMD="bash $(emitter dead 3)" CH_GOCYCLO_CMD="bash $(emitter cyc 1)" CH_SDK_ROOT="$empty" \
+  bash "$GATE" --leg sdk 2>&1)"
+rc=$?
+rm -rf "$empty"
+[ "$rc" = 2 ] && ok || bad "sdk empty tree: expected rc 2, got $rc: $out"
+grep -qF 'sdk ledger did not run' <<<"$out" \
+  && ok || bad "sdk empty tree: the unmeasurable cause is not named: $out"
+
+# ---- direction 6: an unrecognized output shape is unmeasurable --------
+b="$(fx_base 3 1)"
 out="$(run "$b" 'echo noise' "bash $(emitter cyc 1)" 2>&1)"
 rc=$?
 [ "$rc" = 2 ] && ok || bad "deadcode shape rot: expected rc 2, got $rc: $out"
@@ -121,15 +231,26 @@ grep -qF 'refusing --update - deadcode grew 3 -> 4' <<<"$out" \
   && ok || bad "--update raise: the refusal is not named: $out"
 grep -qxF 'deadcode 3' "$b" && ok || bad "--update raise: the baseline was rewritten to a raise"
 
+b="$(fx_base 3 1 1 1 1)"
+out="$(run "$b" "bash $(emitter dead 3)" "bash $(emitter cyc 1)" --update 2>&1)"
+rc=$?
+[ "$rc" = 1 ] && ok || bad "--update sdk raise: expected rc 1, got $rc: $out"
+grep -qF 'refusing --update - sdk-legacy-components grew 1 -> 2' <<<"$out" \
+  && ok || bad "--update sdk raise: the refusal is not named: $out"
+
+b="$(fx_base 3 1)"
 out="$(run "$b" "bash $(emitter dead 1)" "bash $(emitter cyc 0)" --update 2>&1)"
 rc=$?
 [ "$rc" = 0 ] && ok || bad "--update drop: expected rc 0, got $rc: $out"
 grep -qxF 'deadcode 1' "$b" && ok || bad "--update drop: deadcode did not ratchet down"
 grep -qxF 'gocyclo40 0' "$b" && ok || bad "--update drop: gocyclo did not ratchet down"
+grep -qxF 'sdk-legacy-components 2' "$b" && ok || bad "--update drop: sdk-legacy-components did not ratchet down"
+grep -qxF 'raw-style-literals 1' "$b" && ok || bad "--update drop: raw-style-literals did not ratchet down"
+grep -qxF 'capsules-raw-literals 1' "$b" && ok || bad "--update drop: capsules-raw-literals did not ratchet down"
 grep -qF 'the comment must survive --update' "$b" \
   && ok || bad "--update drop: the rewrite ate the file's comments"
 
-# ---- --leg gocyclo leaves the deadcode leg alone ----------------------
+# ---- --leg isolation ---------------------------------------------------
 b="$(fx_base 3 1)"
 out="$(run "$b" false "bash $(emitter cyc 1)" --leg gocyclo 2>&1)"
 rc=$?
@@ -138,12 +259,27 @@ grep -qF 'deadcode' <<<"$out" \
   && bad "--leg gocyclo: a deadcode line leaked into a gocyclo-only run: $out"
 ok
 
+out="$(run "$b" false false --leg sdk 2>&1)"
+rc=$?
+[ "$rc" = 0 ] && ok || bad "--leg sdk: expected rc 0 with the Go legs off, got $rc: $out"
+grep -qF 'deadcode' <<<"$out" \
+  && bad "--leg sdk: a deadcode line leaked into an sdk-only run: $out"
+ok
+
 # ---- baseline rot is unmeasurable, not unbounded ----------------------
 f="$(tmpf)"
 printf 'deadcode 3\n' >"$f"
 out="$(run "$f" "bash $(emitter dead 3)" "bash $(emitter cyc 0)" 2>&1)"
 rc=$?
 [ "$rc" = 2 ] && ok || bad "baseline rot: expected rc 2 for a missing leg, got $rc: $out"
+
+# ---- the recorded baseline carries the three SDK keys -----------------
+for pair in sdk-legacy-components:35 raw-style-literals:91 capsules-raw-literals:138; do
+  key="${pair%%:*}"
+  want="${pair##*:}"
+  got="$(awk -v k="$key" '$1 == k { print $2; exit }' "$BASELINE_REAL")"
+  [ "$got" = "$want" ] && ok || bad "baseline: '$key' is '$got', expected '$want'"
+done
 
 # ---- the real wiring: this tree at the recorded baseline --------------
 # Two directions on the REAL measurement, not the emitters: the recorded
@@ -184,6 +320,15 @@ else
   ok
   ok
 fi
+
+# ---- the real SDK ledger measured against the recorded baseline --------
+out="$(CH_BASELINE="$BASELINE_REAL" bash "$GATE" --leg sdk 2>&1)"
+rc=$?
+[ "$rc" = 0 ] && ok || bad "real tree: the SDK budgets do not hold at the recorded baseline: $out"
+for key in sdk-legacy-components raw-style-literals capsules-raw-literals; do
+  grep -qF "code-health: $key" <<<"$out" \
+    && ok || bad "real tree: no '$key' measurement: $out"
+done
 
 echo "code-health_test: $pass ok, $fail fail"
 [ "$fail" -eq 0 ] || exit 1

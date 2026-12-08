@@ -8,6 +8,14 @@
 # deadcode    unreachable functions/methods over the module's package roots,
 #             `go run golang.org/x/tools/cmd/deadcode@v0.53.0` (pinned).
 # gocyclo40   production functions over cyclomatic 40, non-test,
-#             `gocyclo -over 40 -ignore '_test\.go'`.
+#             `gocyclo -over 40 -ignore '_test\\.go'`.
+# sdk-*       the webui SDK ledger (scripts/sdk-adoption.sh): components whose
+#             own <style> still carries a raw literal, and the literal-bearing
+#             style LINES per tree. Recorded at the 2026-12-07 tree (67
+#             components; the vault snapshot in Workshop/omega/todos/
+#             sdk-adoption.md).
 deadcode 38
 gocyclo40 6
+sdk-legacy-components 35
+raw-style-literals 91
+capsules-raw-literals 138
