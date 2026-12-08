@@ -203,13 +203,17 @@ note() { echo "==> train: $*"; }
 # stderr both carry. The ratchet prints its symbol list in ascending order
 # LAST in the log, so a byte tail keeps the verdict and drops the FIRST
 # lines - where the landing's own orphan sits. The code-health block carries
-# its own bound (judge caps each budget at 60 lines), so take it whole;
-# every other red keeps the line tail.
+# its own bound (judge caps each budget at 60 lines), so take it whole; the
+# journeys leg's block (header, receipt, one line per red recipe, verdict)
+# fits the same way, and its receipt must survive for the card's evidence.
+# Every other red keeps the line tail.
 red_evidence() {
   local log="$1" block
   block=""
   if grep -q '^CODE-HEALTH RED' "$log" 2>/dev/null; then
     block="$(awk '/^==> code-health/ { seen = 1 } seen { print } seen && /^CODE-HEALTH RED/ { exit }' "$log")"
+  elif grep -q '^journeys leg:' "$log" 2>/dev/null; then
+    block="$(awk '/^==> validation journeys/ { seen = 1 } seen { print }' "$log")"
   fi
   if [ -n "$block" ]; then
     printf '%s\n' "$block"

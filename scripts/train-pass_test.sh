@@ -1596,6 +1596,8 @@ grep -qE '^journeys leg: 1 recipes, [0-9]+s$' "$HARNESS/run.out" ||
 git -C "$REPO" show-ref --verify --quiet refs/heads/wt/t_jred || badf "S18b: the rebased branch must be kept"
 ev="$(sqlite3 "$KANBAN_DB" "SELECT body FROM task_comments WHERE task_id='t_jred';")"
 grep -q 'journey RED 60-fixture' <<<"$ev" || badf "S18b: the card evidence must carry the journey line: $ev"
+grep -qE 'journeys leg: 1 recipes, [0-9]+s' <<<"$ev" ||
+  badf "S18b: the card evidence must carry the leg's receipt: $ev"
 if [ -z "$spid" ]; then badf "S18b: the lane stub never recorded its pid"; fi
 if kill -0 "$spid" 2>/dev/null; then badf "S18b: a red leg must not leave a listener behind (pid $spid alive)"; fi
 
@@ -1612,15 +1614,18 @@ lane_stub
 journey_lane_stub
 export JOURNEY_WITNESS="$HARNESS/journey.env"
 export STUB_SERVE_PID="$HARNESS/serve.pid"
+mkdir -p "$HARNESS/gatetmp"
 rc=0
-( cd "$REPO" && PATH="$STUBBIN:$GOBIN_STUB:$PATH" GO_RACE_RC=0 \
+( cd "$REPO" && TMPDIR="$HARNESS/gatetmp" PATH="$STUBBIN:$GOBIN_STUB:$PATH" GO_RACE_RC=0 \
     "$TRAIN" --gate-only >"$HARNESS/run.out" 2>&1 ) || rc=$?
 journey_stubs_unset
 if [ "$rc" != 0 ]; then badf "S18c: a probe gate must stay green, got $rc: $(cat "$HARNESS/run.out")"; fi
 [ -f "$HARNESS/journey.env" ] && badf "S18c: the probe gate must not run the browser leg"
 [ -f "$HARNESS/serve.pid" ] && badf "S18c: the probe gate must not boot a lane"
-grep -q 'validation journeys: SKIPPED (probe gate' "$HARNESS/run.out" ||
-  badf "S18c: the probe log must name the skip: $(cat "$HARNESS/run.out")"
+glog="$(ls -t "$HARNESS/gatetmp"/train-gates.*.log 2>/dev/null | head -1)"
+if [ -z "$glog" ]; then badf "S18c: the probe battery left no gate log under its TMPDIR"; fi
+grep -q 'validation journeys: SKIPPED (probe gate' "$glog" ||
+  badf "S18c: the probe gate log must name the skip: $(cat "$glog" 2>/dev/null)"
 
 echo "== S18d: a lane that never comes up is a precondition refusal - the card keeps its status"
 ok
