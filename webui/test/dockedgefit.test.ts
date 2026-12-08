@@ -148,7 +148,7 @@ describe("both-flexible divider: the left pane floors at ITS contract floor (car
 
 // D2: the reveal fit-check - mints refuse, stowed reopens clamp ----------------
 
-describe("revealEdgePane fit-check (cards t_8bcbe72e + t_d57151ed)", () => {
+describe("revealEdgePane fit-check: mints refuse, stowed reopens clamp", () => {
   it("refuses when minDockPx(after) > contentPx: the SAME tree comes back", () => {
     const { tree, contentPx } = grownRoot();
     const out = revealEdgePane(tree, "inspector", "after", null, null, contentPx);
@@ -271,7 +271,7 @@ describe("toggleEdge refusal - zero churn (card t_8bcbe72e)", () => {
 
 // the store-level reopen clamp: Endo's sequence ------------------------------
 
-describe("toggleEdge reopen clamp (card t_d57151ed)", () => {
+describe("toggleEdge reopen clamp: shrink then reopen", () => {
   it("stored 900, closed, window at 380: reopens at 320, no toast, record keeps 900", async () => {
     const mem = new MemoryStorage();
     const dock = createDock(mem as unknown as Storage);
@@ -292,5 +292,57 @@ describe("toggleEdge reopen clamp (card t_d57151ed)", () => {
       900,
       "the layout record still carries the wide width",
     );
+  });
+
+  it("the watcher's next squeeze at the same width keeps the revealed sidebar", async () => {
+    // The boot chat is FLEXIBLE (floor 320), so the tree needs 320 + 320 + 4 = 644 to seat
+    // a reopened sidebar. Under that the reveal's own squeeze hides by fallback order and
+    // used to take the pane it had just restored with it - it must not.
+    for (const contentPx of [632, 412]) {
+      const mem = new MemoryStorage();
+      const dock = createDock(mem as unknown as Storage);
+      await flush();
+      dock.tree.value = makeSplit("row", [makePane("sidebar", 900, "left"), makePane("chat", null)]);
+      await flush();
+      dock.toggleEdge("sidebar", "before"); // close: the record remembers 900
+      await flush();
+      dock.narrowSqueeze(contentPx); // the window shrank below the stored width
+      dock.toggleEdge("sidebar", "before"); // reopen
+      await flush();
+      dock.narrowSqueeze(contentPx); // app.vue's tree watcher issues this right after
+      const pane = findEdgePane(dock.tree.value, "sidebar");
+      assert.ok(pane, `content ${contentPx}: the give-way keeps the pane it just restored`);
+      assert.equal(pane!.fixed, 320, `content ${contentPx}: the sidebar floor`);
+      assert.equal(dock.revealRefused.value, null, `content ${contentPx}: no toast`);
+      assert.equal(
+        recalledEdgePx(mem as unknown as Storage, "sidebar"),
+        900,
+        `content ${contentPx}: the record keeps the stored width`,
+      );
+    }
+  });
+
+  it("with the other edge docked, the give-way stows IT and the sidebar keeps its room", async () => {
+    const mem = new MemoryStorage();
+    const dock = createDock(mem as unknown as Storage);
+    await flush();
+    dock.tree.value = makeSplit("row", [
+      makePane("sidebar", 900, "left"),
+      makePane("chat", null),
+      makePane("insights", 320, "right"),
+    ]);
+    await flush();
+    dock.toggleEdge("sidebar", "before");
+    await flush();
+    dock.narrowSqueeze(700);
+    dock.toggleEdge("sidebar", "before");
+    await flush();
+    // 700 - 320 chat - 4 divider = 376: the clamp reads the room the inspector frees
+    assert.equal(findEdgePane(dock.tree.value, "sidebar")!.fixed, 376);
+    dock.narrowSqueeze(700); // the reveal's own squeeze
+    assert.equal(findEdgePane(dock.tree.value, "sidebar")!.fixed, 376, "the sidebar keeps its room");
+    assert.equal(findEdgePane(dock.tree.value, "inspector"), null, "the inspector gives way");
+    assert.equal(recalledEdgePx(mem as unknown as Storage, "sidebar"), 900, "the sidebar record keeps 900");
+    assert.equal(recalledEdgePx(mem as unknown as Storage, "inspector"), 320, "the stowed inspector records 320");
   });
 });

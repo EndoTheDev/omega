@@ -1179,11 +1179,14 @@ export interface NarrowHiddenEntry {
 
 /** pure window-narrow give-away: while `contentPx` cannot seat every fixed pane plus the
  *  flexible floors, edge panes collapse (inspector first unless just revealed, then
- *  sidebar). A tree that still doesn't fit stops - a resize never prunes user splits. */
+ *  sidebar). `hold` names the pane a stowed reopen just restored: it never yields to its
+ *  own squeeze - the other edge gives way and the flexible main absorbs the remainder. A
+ *  tree that still doesn't fit stops - a resize never prunes user splits. */
 export function narrowGiveWay(
   tree: DockNode,
   contentPx: number,
   justRevealed: "sidebar" | "inspector" | null = null,
+  hold: "sidebar" | "inspector" | null = null,
 ): { tree: DockNode; hidden: NarrowHiddenEntry[] } {
   const hidden: NarrowHiddenEntry[] = [];
   let t = tree;
@@ -1191,6 +1194,7 @@ export function narrowGiveWay(
     justRevealed === "inspector" ? ["sidebar", "inspector"] : ["inspector", "sidebar"];
   for (const comp of order) {
     if (minDockPx(t) <= contentPx) break;
+    if (comp === hold) continue;
     const pane = findEdgePane(t, comp);
     if (!pane) continue;
     hidden.push({ component: comp, px: pane.fixed ?? 0, pane: clone(pane) });
@@ -1237,23 +1241,25 @@ export function revealEdgePane(
     Number.isFinite(contentPx) &&
     minDockPx(candidate) > contentPx
   ) {
-    // the reopen law: a stowed pane NEVER refuses - it takes min(stored, space today),
-    // floored at PANE_OPEN_MIN. Under the floor the pane's floor wins and the watcher's
-    // give-way squeezes the other edge; the stored width stays in the layout record.
-    if (stowed) {
-      const px = pane.fixed ?? PANE_OPEN_MIN;
-      pane.fixed = reopenClamp(px, contentPx - (minDockPx(candidate) - px));
-      return insertRootEdge(tree, side, pane);
-    }
-    // the wall law (a MINT that cannot fit): checked against what the watcher's give-way
-    // could actually free - the overflow that matters lives INSIDE a grown root split,
-    // where hideEdgePane frees nothing and the insert would be reaped on sight.
+    // what the watcher's give-way could actually free - the overflow that matters lives
+    // INSIDE a grown root split, where hideEdgePane frees nothing and the insert would be
+    // reaped on sight.
     let probe = candidate;
     for (const comp of ["inspector", "sidebar"] as const) {
       if (comp !== component && findEdgePane(probe, comp)) {
         probe = hideEdgePane(probe, comp);
       }
     }
+    // the reopen law: a stowed pane NEVER refuses - it takes min(stored, the room left
+    // once the other edge gives way), floored at PANE_OPEN_MIN. The reveal's own squeeze
+    // holds it (narrowGiveWay's `hold`), so the flexible main absorbs the remainder; the
+    // stored width stays in the layout record for a roomier window.
+    if (stowed) {
+      const px = pane.fixed ?? PANE_OPEN_MIN;
+      pane.fixed = reopenClamp(px, contentPx - (minDockPx(probe) - px));
+      return insertRootEdge(tree, side, pane);
+    }
+    // the wall law (a MINT that cannot fit) against the same relieved probe
     if (minDockPx(probe) > contentPx) return tree;
   }
   return candidate;
@@ -3372,7 +3378,9 @@ export function createDock(store: Storage): DockApi {
   // the gate's parked seats ride MODULE_STASH_KEY, so the layout record never carries a ghost
   let parkedTabs: ParkedTab[] = parseParkedTabs(store.getItem(MODULE_STASH_KEY));
   let liveGate: ModuleGate = EMPTY_MODULE_GATE;
-  let revealPending: "sidebar" | "inspector" | null = null;
+  // the reveal's own squeeze: `component` orders the give-way, `hold` keeps the pane a
+  // STOWED reopen restored (a mint already fits by the wall law and needs no hold)
+  let revealPending: { component: "sidebar" | "inspector"; hold: boolean } | null = null;
   // the latest pane-area px the resize watcher measured - the reveal's fit-check reads it
   let lastContentPx: number | null = null;
   const revealRefused = ref<"sidebar" | "inspector" | null>(null);
@@ -3769,8 +3777,8 @@ export function createDock(store: Storage): DockApi {
       // reopen-clamp: a stale sub-floor remembered width reopens AT 320
       setClosed(component, false);
       delete hiddenState[component];
-      // the reveal owns the NEXT squeeze.
-      revealPending = component;
+      // the reveal owns the NEXT squeeze; a stowed reopen's pane is held against it
+      revealPending = { component, hold: stowed !== null };
       applyLayout(tree.value, res.tree);
       syncModuleGate(liveGate);
     }
@@ -3805,9 +3813,14 @@ export function createDock(store: Storage): DockApi {
   // the give-way's width goes through the toggle's own memory, and the closure persists
   const narrowSqueeze = (contentPx: number) => {
     lastContentPx = contentPx;
-    const justRevealed = revealPending;
+    const pending = revealPending;
     revealPending = null;
-    const res = narrowGiveWay(tree.value, contentPx, justRevealed);
+    const res = narrowGiveWay(
+      tree.value,
+      contentPx,
+      pending?.component ?? null,
+      pending?.hold ? pending.component : null,
+    );
     if (!res.hidden.length) return;
     // the pre-give-way snapshot first
     undoPush(tree.value);
