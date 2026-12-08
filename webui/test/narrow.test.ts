@@ -49,6 +49,26 @@ test("SettingsTab binds the width-driven narrow class", () => {
   assert.ok(/\.settings\.narrow \.setting-item/.test(css), "the narrow rules are in");
 });
 
+test("useNarrow projects the comparison into its declared Ref<boolean>", () => {
+  // The panels read useNarrow as a boolean. Returning the raw measured width instead makes
+  // every consumer narrow at any non-zero width, so each panel renders its narrow branch at
+  // desktop width. The boolean must be the project step of the shared measure.
+  const src = readFileSync(join(root, "app", "composables", "narrow.ts"), "utf8");
+  const decl = src.match(/export function useNarrow\([^)]*\)\s*:\s*Ref<boolean>\s*\{([\s\S]*?)\n\}/);
+  assert.ok(decl, "useNarrow declares Ref<boolean>");
+  const body = decl![1];
+  assert.match(
+    body,
+    /useWidthRef\(\s*el\s*,\s*isNarrowWidth\s*\)/,
+    "the width comparison is the project step",
+  );
+  assert.doesNotMatch(
+    body,
+    /useElementWidth/,
+    "useElementWidth drops the projector and returns the width as a number",
+  );
+});
+
 test("the shell narrow composable exists and is mounted-safe", () => {
   const src = readFileSync(join(root, "app", "composables", "narrow.ts"), "utf8");
   assert.match(src, /export const NARROW_MAX_PX = 360/);
