@@ -411,6 +411,8 @@
       :message-count="messageCount"
       :tokens="tokens"
       :tokens-estimated="tokensEstimated"
+      :run-tokens="runTokens"
+      :context-tokens="contextTokens"
       :cache-percent="cachePercent"
       :context-size="contextSize"
       :tokens-per-second="tokensPerSecond"
@@ -1336,6 +1338,8 @@
   });
   const tokens = computed(() => focusedChatState.value.tokens);
   const tokensEstimated = computed(() => focusedChatState.value.tokensEstimated);
+  const runTokens = computed(() => focusedChatState.value.runTokens);
+  const contextTokens = computed(() => focusedChatState.value.contextTokens);
   const cachePercent = computed(() => focusedChatState.value.cachePercent);
   const tokensPerSecond = computed(() => focusedChatState.value.tokensPerSecond);
   const liveDeltasPerSecond = computed(() => focusedChatState.value.liveDeltasPerSecond);

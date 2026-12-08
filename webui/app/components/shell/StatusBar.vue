@@ -355,7 +355,7 @@
     shortVersion,
   } from "../../composables/omega";
   import { openContextMenu } from "../../composables/contextMenu";
-  import { formatCacheShare } from "../../composables/tokenstat";
+  import { formatCacheShare, meterTokens } from "../../composables/tokenstat";
   import { BUNDLE_BUILD } from "../../composables/buildstamp.generated.ts";
   import {
     bundleIdentity,
@@ -394,6 +394,10 @@
     tokens: number;
     // true while `tokens` carries a run-time estimate instead of reported usage
     tokensEstimated?: boolean;
+    // the context meter's two numbers: the active branch's latest completed run
+    // (provider-reported) and the wire estimate it falls back to when no run answers
+    runTokens?: number;
+    contextTokens?: number;
     // the latest response's prompt-cache share (percent); null = not reported
     cachePercent?: number | null;
     contextSize: number;
@@ -437,13 +441,13 @@
   // the metric labels: the glyph replaced the word on the bar, so each word lives on as
   // its zone's hover title AND accessible name. One record, so the two can never drift.
   const METRIC_LABEL = {
-    tokens: "tokens used, active session",
+    tokens: "tokens spent, active session",
     cache: "prompt cache hit share of the latest response",
     context: "model context window",
     liveRate: "canvas delta repaints per second (live)",
     throughput: "chunks per second, last run",
     speed: "generation speed, last run",
-    meter: "context meter - tokens used of the model's context window",
+    meter: "context meter - the active branch's latest run, of the model's context window",
   } as const;
 
   const shows = (id: string) => statVisible(props.hiddenStats ?? [], id);
@@ -505,7 +509,11 @@
 
   // the meter's ONE number: the fill width and the printed percentage both read it, so
   // they can never disagree; a window the provider never reported has no zone (null).
-  const meterPercent = computed(() => contextPercent(props.tokens, props.contextSize));
+  // The numerator is the active branch's LATEST RUN - never the session lifetime sum,
+  // which a retry sibling would swell.
+  const meterPercent = computed(() =>
+    contextPercent(meterTokens(props.runTokens ?? 0, props.contextTokens ?? 0), props.contextSize),
+  );
 
   const formatUp = computed(() => {
     const total = Math.floor(props.upSeconds);

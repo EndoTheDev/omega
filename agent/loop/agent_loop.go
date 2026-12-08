@@ -149,6 +149,10 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 
 	turns := 0
 	overflowRetries := 0
+	// The run's provider-reported usage, summed over its provider calls exactly as the
+	// channel bills it. Each persisted assistant record carries the total so far, so the
+	// run's LAST record carries the run's usage - the number the context meter shows.
+	runPrompt, runCompletion := 0, 0
 
 	// The run's home id: yield-class calls dispatch only for a run with a HOME. Store-backed
 	// sessions re-enter through the durable table, `eph-` homes through the serving shell's
@@ -256,6 +260,12 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			case core.StreamEnd:
 				finishReason = e.FinishReason
 				streamErr = e.Error
+				if e.PromptEvalCount != nil {
+					runPrompt += *e.PromptEvalCount
+				}
+				if e.EvalCount != nil {
+					runCompletion += *e.EvalCount
+				}
 			}
 			opts.Events <- core.StreamEvent{Event: event}
 		}
@@ -300,6 +310,10 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			assistant.Thinking = &text
 		}
 		assistant.ToolCalls = toolCalls
+		if runPrompt > 0 || runCompletion > 0 {
+			assistant.PromptTokens = runPrompt
+			assistant.CompletionTokens = runCompletion
+		}
 		if thinkMs, respMs := meter.spans(); thinkMs > 0 || respMs > 0 {
 			assistant.Timing = &core.Timing{ThinkingMs: thinkMs, ResponseMs: respMs}
 		}

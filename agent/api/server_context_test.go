@@ -9,7 +9,10 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/loop"
+	"github.com/EndoTheDev/omega/agent/testutil"
 	"github.com/EndoTheDev/omega/core"
+	"github.com/EndoTheDev/omega/harness/store"
 )
 
 // sessionContextOf drives GET /sessions/{id}/context and decodes the answer.
@@ -94,5 +97,117 @@ func TestSessionContextProbeMethodGuard(t *testing.T) {
 	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sessions/ctx1/context", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d, want 405", rec.Code)
+	}
+}
+
+// TestSessionContextRunTokensIsOneRun: the meter's number is the ACTIVE branch's LATEST
+// run, never the session lifetime sum. Two turns report 100+20 then 140+25: the endpoint
+// answers turn 2's 165 while the row keeps adding to 240+45 - the ledger is not reset.
+func TestSessionContextRunTokensIsOneRun(t *testing.T) {
+	prov := testutil.NewScripts[agent.Provider]("fake",
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "one"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop",
+				PromptEvalCount: ptrInt(100), EvalCount: ptrInt(20)},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "two"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop",
+				PromptEvalCount: ptrInt(140), EvalCount: ptrInt(25)},
+		},
+	)
+	a := agent.NewAgent(prov, nil, 0)
+	a.SetLoopProvider(loop.Loop{})
+	s := NewServer(a, nil, nil, nil, nil, nil)
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	s.store = st
+	ctx := context.Background()
+	if err := st.CreateSession(ctx, "rk1", "", "labeled"); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	if code := postChat(s, "rk1"); code != http.StatusOK {
+		t.Fatalf("turn 1 status = %d, want 200", code)
+	}
+	if code := postChat(s, "rk1"); code != http.StatusOK {
+		t.Fatalf("turn 2 status = %d, want 200", code)
+	}
+
+	_, info := sessionContextOf(t, s, "/sessions/rk1/context")
+	if info.RunTokens != 165 {
+		t.Fatalf("run_tokens = %d, want 165 (turn 2's own report, never the two-turn sum)", info.RunTokens)
+	}
+	if info.Tokens == 0 || info.Tokens == info.RunTokens {
+		t.Fatalf("tokens = %d, want the wire estimate beside the reported number", info.Tokens)
+	}
+
+	sess, err := st.GetSession(ctx, "rk1")
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if sess.PromptTokens != 240 || sess.CompletionTokens != 45 {
+		t.Fatalf("ledger = %d/%d, want 240/45 - the lifetime sum still adds across runs",
+			sess.PromptTokens, sess.CompletionTokens)
+	}
+	if sess.LastRun == nil || sess.LastRun.PromptTokens != 140 || sess.LastRun.CompletionTokens != 25 {
+		t.Fatalf("last_run = %+v, want the row's own run usage 140/25", sess.LastRun)
+	}
+}
+
+// TestSessionContextRunTokensFollowsVariant: a retry sibling set answers with ONE run's
+// usage, and a variant switch moves it to the selected branch's own latest run - the
+// session row's last_run follows the same read.
+func TestSessionContextRunTokensFollowsVariant(t *testing.T) {
+	s, st, _, _ := newInstanceTestServer(t)
+	ctx := context.Background()
+	if err := st.CreateSession(ctx, "rk2", "", "labeled"); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "rk2", core.NewUser("hi")); err != nil {
+		t.Fatalf("append user: %v", err)
+	}
+	view, err := st.GetActiveView(ctx, "rk2")
+	if err != nil || len(view.Path) != 1 {
+		t.Fatalf("view = %+v, %v; want the one user row", view.Path, err)
+	}
+	userID := core.MsgID(view.Path[0].ID)
+	first := core.NewAssistant("first answer")
+	first.PromptTokens, first.CompletionTokens = 1000, 100
+	if err := st.AppendMessage(ctx, "rk2", core.WithParentID(first, userID)); err != nil {
+		t.Fatalf("append first run: %v", err)
+	}
+	second := core.NewAssistant("second answer")
+	second.PromptTokens, second.CompletionTokens = 2000, 200
+	if err := st.AppendMessage(ctx, "rk2", core.WithParentID(second, userID)); err != nil {
+		t.Fatalf("append second run: %v", err)
+	}
+
+	// The newest sibling is active with no selector recorded: one run's usage, not 3300.
+	_, info := sessionContextOf(t, s, "/sessions/rk2/context")
+	if info.RunTokens != 2200 {
+		t.Fatalf("run_tokens = %d, want 2200 (the active sibling's own run)", info.RunTokens)
+	}
+
+	// Select the FIRST sibling: the meter and the row both move to that branch's run.
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sessions/rk2/variants",
+		strings.NewReader(`{"message_id": "`+userID+`", "select": 0}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("variant select status = %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	_, picked := sessionContextOf(t, s, "/sessions/rk2/context")
+	if picked.RunTokens != 1100 {
+		t.Fatalf("run_tokens after switch = %d, want 1100 (the selected branch's run)", picked.RunTokens)
+	}
+	sess, err := st.GetSession(ctx, "rk2")
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if sess.LastRun == nil || sess.LastRun.PromptTokens != 1000 || sess.LastRun.CompletionTokens != 100 {
+		t.Fatalf("last_run after switch = %+v, want the selected branch's 1000/100", sess.LastRun)
 	}
 }

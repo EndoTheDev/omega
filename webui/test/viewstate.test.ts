@@ -58,6 +58,15 @@ function stubTranscript(stamp: () => string): { calls: string[]; queues: string[
         json: async () => ({ queued: [] }),
       } as unknown as Response;
     }
+    // the context meter's own probe (load() reads it too): its own lane, never the
+    // transcript witness this stub counts
+    if (url.includes("/context")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ tokens: 0, run_tokens: 0, context_window: 4096 }),
+      } as unknown as Response;
+    }
     calls.push(url);
     return {
       ok: true,

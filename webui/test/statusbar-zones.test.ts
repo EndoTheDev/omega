@@ -299,7 +299,7 @@ describe("the metric zones read as glyphs, the label rides the hover", () => {
     }
     const record = bar.slice(bar.indexOf("const METRIC_LABEL = {"), bar.indexOf("} as const;"));
     for (const label of [
-      "tokens used, active session",
+      "tokens spent, active session",
       "prompt cache hit share of the latest response",
       "model context window",
       "canvas delta repaints per second (live)",
@@ -355,7 +355,9 @@ describe("the flat context meter", () => {
       "the label is hover text and the accessible name, one string",
     );
     assert.ok(
-      bar.includes('meter: "context meter - tokens used of the model\'s context window"'),
+      bar.includes(
+        'meter: "context meter - the active branch\'s latest run, of the model\'s context window"',
+      ),
       "the label record carries the meter's word",
     );
     assert.doesNotMatch(zone, /<button/, "the meter is a read, never a control");
@@ -371,7 +373,7 @@ describe("the flat context meter", () => {
     assert.match(zone, /\{\{ meterPercent \}\}%/, "the percentage prints the same value");
     assert.match(
       bar,
-      /const meterPercent = computed\(\(\) => contextPercent\(props\.tokens, props\.contextSize\)\)/,
+      /const meterPercent = computed\(\(\) =>[\s\S]{0,160}contextPercent\(meterTokens\(props\.runTokens \?\? 0, props\.contextTokens \?\? 0\), props\.contextSize\),/,
       "one computed feeds both - they cannot drift apart",
     );
   });

@@ -81,9 +81,15 @@ type Assistant struct {
 	Thinking  *string    `json:"thinking,omitempty"`
 	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
 	Content   string     `json:"content"`
-	Timing    *Timing    `json:"timing,omitempty"`
-	Timestamp string     `json:"timestamp,omitempty"`
-	ParentID  string     `json:"parent_id,omitempty"`
+	// PromptTokens and CompletionTokens are the run's provider-REPORTED usage so far,
+	// summed over its provider calls: the run's last record therefore carries the run
+	// total. 0 means the provider reported none. The context meter reads the newest
+	// stamped record on the active path; the session row's lifetime ledger never does.
+	PromptTokens     int     `json:"prompt_tokens,omitempty"`
+	CompletionTokens int     `json:"completion_tokens,omitempty"`
+	Timing           *Timing `json:"timing,omitempty"`
+	Timestamp        string  `json:"timestamp,omitempty"`
+	ParentID         string  `json:"parent_id,omitempty"`
 }
 
 func (Assistant) isMessage() {}

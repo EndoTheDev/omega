@@ -14,9 +14,46 @@ import (
 // is agent.EstimateTokens over agent.DeriveWire, the same pair the compaction machinery
 // budgets with, so the dialog can never quote a number the compactor disagrees with.
 type sessionContextInfo struct {
-	Tokens        int    `json:"tokens"`
+	Tokens int `json:"tokens"`
+	// RunTokens is the ACTIVE branch's latest completed run: that run's own
+	// provider-reported prompt plus completion, read off the newest stamped assistant
+	// record on the active path. No estimate lands here. 0 means no stamped run answers
+	// this path (a session whose runs predate the stamp); the client falls back to Tokens.
+	RunTokens     int    `json:"run_tokens"`
 	ContextWindow int    `json:"context_window"`
 	Model         string `json:"model,omitempty"`
+}
+
+// stampedUsage is one assistant record's provider-reported usage; 0 where it carries none.
+func stampedUsage(a core.Assistant) int {
+	return a.PromptTokens + a.CompletionTokens
+}
+
+// activeRunTokens walks an active-path wire from its tail and answers the newest stamped
+// assistant's usage. The walk is what follows a variant switch: the ACTIVE sibling's own
+// record answers, never the retry that lost the selection.
+func activeRunTokens(wire []core.Message) int {
+	for i := len(wire) - 1; i >= 0; i-- {
+		if a, ok := wire[i].(core.Assistant); ok {
+			if usage := stampedUsage(a); usage > 0 {
+				return usage
+			}
+		}
+	}
+	return 0
+}
+
+// stampedUsageOnPath answers the newest stamped assistant's provider-reported split on
+// the path. Zero and zero means no record on this path carries usage.
+func stampedUsageOnPath(path []core.StoredMessage) (prompt, completion int) {
+	for i := len(path) - 1; i >= 0; i-- {
+		if a, ok := path[i].Message.(core.Assistant); ok {
+			if stampedUsage(a) > 0 {
+				return a.PromptTokens, a.CompletionTokens
+			}
+		}
+	}
+	return 0, 0
 }
 
 // contextWindowFor resolves one model slot to its provider's context window, probing once
@@ -106,6 +143,7 @@ func (s *Server) handleSessionContext(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, sessionContextInfo{
 		Tokens:        agent.EstimateTokens(wire),
+		RunTokens:     activeRunTokens(wire),
 		ContextWindow: window,
 		Model:         slot,
 	})
