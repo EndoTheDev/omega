@@ -125,6 +125,42 @@ func TestExitCodeRecorded(t *testing.T) {
 	}
 }
 
+// TestFindLeavesReaperOwnedExit is the deterministic pin for the reconcile race: a
+// child's pid dies before cmd.Wait returns, so a Find landing in that gap must leave the
+// entry to the reaper that owns its exit, never record exited-unknown over the real code.
+func TestFindLeavesReaperOwnedExit(t *testing.T) {
+	skipOnWindows(t)
+	r := NewRegistry(RegistryConfig{Home: t.TempDir(), KillGraceSeconds: 1, LogMaxBytes: DefaultLogMaxBytes})
+	// A pid no kernel hands out, so the liveness check must see it as gone.
+	const deadPID = 1 << 30
+	e := &Entry{
+		ID: "owned", Command: "exit 7", PID: deadPID, StartedAt: time.Now().Unix(),
+		LogPath: filepath.Join(r.logsDir(), "owned.log"), done: make(chan struct{}),
+	}
+	r.mu.Lock()
+	r.entries[e.ID] = e
+	r.reapers[e.PID] = &reaper{done: e.done} // live watcher: the exit is still in flight
+	r.mu.Unlock()
+
+	got, ok := r.Find("owned")
+	if !ok {
+		t.Fatal("registry lost the owned entry")
+	}
+	if got.Exited || got.ExitCode != nil || got.FinishedAt != 0 {
+		t.Fatalf("Find reconciled a reaper-owned entry: %+v", got)
+	}
+	// The reaper's verdict is the one that lands.
+	code := 7
+	r.mu.Lock()
+	e.Exited, e.ExitCode, e.FinishedAt = true, &code, time.Now().Unix()
+	close(e.done)
+	delete(r.reapers, e.PID)
+	r.mu.Unlock()
+	if e := stateEntry(t, r, "owned"); !strings.Contains(stateOf(&e), "code=7") {
+		t.Fatalf("reaper verdict lost: %s", stateOf(&e))
+	}
+}
+
 // TestKillEscalation proves the TERM-then-KILL contract.
 func TestKillEscalation(t *testing.T) {
 	skipOnWindows(t)
