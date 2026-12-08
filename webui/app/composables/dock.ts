@@ -1252,10 +1252,11 @@ export function revealEdgePane(
       }
     }
     // the reopen law: a stowed pane NEVER refuses - it takes min(stored, the room left
-    // once the other edge gives way), floored at PANE_OPEN_MIN. The give-way holds the
-    // restored pane while the window stays at least this wide (narrowGiveWay's `hold`),
-    // so the flexible main absorbs the remainder; the stored width stays in the layout
-    // record for a roomier window. A shrink past this width resumes the give-way.
+    // once the other edge gives way), floored at PANE_OPEN_MIN. A reveal against no
+    // measure or a stale one cannot clamp here; the first squeeze that sees the real
+    // width re-clamps it (narrowSqueeze) before the give-way holds it. The stored width
+    // stays in the layout record for a roomier window; a shrink past the clamp resumes
+    // the give-way.
     if (stowed) {
       const px = pane.fixed ?? PANE_OPEN_MIN;
       pane.fixed = reopenClamp(px, contentPx - (minDockPx(probe) - px));
@@ -3380,11 +3381,14 @@ export function createDock(store: Storage): DockApi {
   // the gate's parked seats ride MODULE_STASH_KEY, so the layout record never carries a ghost
   let parkedTabs: ParkedTab[] = parseParkedTabs(store.getItem(MODULE_STASH_KEY));
   let liveGate: ModuleGate = EMPTY_MODULE_GATE;
-  // the reveal's own squeeze: `component` orders the give-way, `hold` keeps the pane a
-  // STOWED reopen restored (a mint already fits by the wall law and needs no hold)
+  // the reveal's own squeeze: `component` orders the give-way, `hold` marks a STOWED
+  // reopen. The first squeeze it lands on re-clamps the pane to the real room, then holds
+  // it only if it still overflows at its floor - never a pane wider than the room. A mint
+  // already fits by the wall law and needs neither.
   let revealPending: { component: "sidebar" | "inspector"; hold: boolean } | null = null;
   // a held reopen outlives its own squeeze: the give-way keeps the restored pane while the
-  // window stays at least as wide as the reveal, and resumes the law once it shrinks past it
+  // window stays at least as wide as the squeeze that clamped it, and resumes the law once
+  // it shrinks past that width
   let revealedHold: { component: "sidebar" | "inspector"; atPx: number } | null = null;
   // the latest pane-area px the resize watcher measured - the reveal's fit-check reads it
   let lastContentPx: number | null = null;
@@ -3822,7 +3826,27 @@ export function createDock(store: Storage): DockApi {
     lastContentPx = contentPx;
     const pending = revealPending;
     revealPending = null;
-    if (pending?.hold) revealedHold = { component: pending.component, atPx: contentPx };
+    if (pending?.hold) {
+      // the reveal may have landed with no measure or a stale one (a mobile boot, a window
+      // that changed without a tree change): the first squeeze that sees the real width
+      // takes the pane down to the room the other edge's give-away leaves, floored at
+      // PANE_OPEN_MIN. The record keeps the wide width. What still overflows after this is
+      // AT its floor, so the hold below protects exactly that pane - never one wider.
+      const pane = findEdgePane(tree.value, pending.component);
+      if (pane && pane.fixed !== null) {
+        const other = pending.component === "sidebar" ? "inspector" : "sidebar";
+        const relieved = findEdgePane(tree.value, other)
+          ? hideEdgePane(tree.value, other)
+          : tree.value;
+        const clamped = reopenClamp(pane.fixed, contentPx - (minDockPx(relieved) - pane.fixed));
+        if (clamped !== pane.fixed) {
+          tree.value = cloneTreeWith(tree.value, (n) => {
+            if (isPane(n) && n.id === pane.id) n.fixed = clamped;
+          });
+        }
+        revealedHold = { component: pending.component, atPx: contentPx };
+      }
+    }
     // a genuine shrink past the width the reveal took retires the hold: the give-way resumes
     if (revealedHold && contentPx < revealedHold.atPx) revealedHold = null;
     const res = narrowGiveWay(

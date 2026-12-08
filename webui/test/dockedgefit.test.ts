@@ -368,3 +368,94 @@ describe("toggleEdge reopen clamp: shrink then reopen", () => {
     assert.equal(recalledEdgePx(mem as unknown as Storage, "inspector"), 320, "the stowed inspector records 320");
   });
 });
+
+// the first squeeze at the real width re-clamps a reopen with no fresh measure ----
+
+describe("toggleEdge reopen without a fresh measure: the first squeeze clamps to the room", () => {
+  it("no measure: the pane lands at 900, then the 992 window takes it to 668 and holds it", async () => {
+    const mem = new MemoryStorage();
+    const dock = createDock(mem as unknown as Storage);
+    await flush();
+    dock.tree.value = makeSplit("row", [makePane("sidebar", 900, "left"), makePane("chat", null)]);
+    await flush();
+    dock.toggleEdge("sidebar", "before"); // close: the record remembers 900, nothing measured yet
+    await flush();
+    dock.toggleEdge("sidebar", "before"); // reopen with no measure at all
+    await flush();
+    assert.equal(
+      findEdgePane(dock.tree.value, "sidebar")!.fixed,
+      900,
+      "the unmeasured reveal comes back at the stored width",
+    );
+    for (const pass of [1, 2]) {
+      dock.narrowSqueeze(992); // the first real measure: 992 - 320 chat - 4 divider = 668
+      const pane = findEdgePane(dock.tree.value, "sidebar");
+      assert.ok(pane, `squeeze ${pass}: the pane stays`);
+      assert.equal(pane!.fixed, 668, `squeeze ${pass}: no wider than the room`);
+      assert.equal(dock.revealRefused.value, null, `squeeze ${pass}: no toast`);
+      assert.equal(
+        recalledEdgePx(mem as unknown as Storage, "sidebar"),
+        900,
+        `squeeze ${pass}: the record keeps the stored width`,
+      );
+    }
+  });
+
+  it("stale measure: the reopen clamps to the old width, the first squeeze takes the room", async () => {
+    const mem = new MemoryStorage();
+    const dock = createDock(mem as unknown as Storage);
+    await flush();
+    dock.tree.value = makeSplit("row", [makePane("sidebar", 900, "left"), makePane("chat", null)]);
+    await flush();
+    dock.toggleEdge("sidebar", "before"); // close
+    await flush();
+    dock.narrowSqueeze(1192); // the last measure was the wide window
+    dock.toggleEdge("sidebar", "before"); // reopen clamps to the stale measure
+    await flush();
+    assert.equal(
+      findEdgePane(dock.tree.value, "sidebar")!.fixed,
+      868,
+      "the stale measure clamps the reveal (1192 - 320 - 4)",
+    );
+    for (const pass of [1, 2]) {
+      dock.narrowSqueeze(992);
+      assert.equal(
+        findEdgePane(dock.tree.value, "sidebar")!.fixed,
+        668,
+        `squeeze ${pass}: the real room wins`,
+      );
+      assert.equal(
+        recalledEdgePx(mem as unknown as Storage, "sidebar"),
+        900,
+        `squeeze ${pass}: the record keeps the stored width`,
+      );
+    }
+  });
+
+  it("inspector open in that state: the clamp leaves room, so the open is not silently undone", async () => {
+    const mem = new MemoryStorage();
+    const dock = createDock(mem as unknown as Storage);
+    await flush();
+    dock.tree.value = makeSplit("row", [makePane("sidebar", 900, "left"), makePane("chat", null)]);
+    await flush();
+    dock.toggleEdge("sidebar", "before");
+    await flush();
+    dock.narrowSqueeze(1192);
+    dock.toggleEdge("sidebar", "before");
+    await flush();
+    dock.narrowSqueeze(992); // the first real measure re-clamps the sidebar to 668
+    dock.narrowSqueeze(992);
+    dock.toggleEdge("inspector", "after");
+    await flush();
+    assert.equal(dock.revealRefused.value, null, "the inspector's open is not refused");
+    dock.narrowSqueeze(992); // the watcher's squeeze behind the inspector's own reveal
+    const inspector = findEdgePane(dock.tree.value, "inspector");
+    assert.ok(inspector, "the inspector open survives the squeeze");
+    assert.equal(inspector!.fixed, 320, "at its floor");
+    assert.equal(
+      findEdgePane(dock.tree.value, "sidebar"),
+      null,
+      "the give-way takes the older edge instead of the new one",
+    );
+  });
+});
