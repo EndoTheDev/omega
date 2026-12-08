@@ -14,6 +14,7 @@ import {
   PANE_OPEN_MIN,
   SNAP_STEP,
   openClamp,
+  reopenClamp,
   snapCandidate,
   snapCandidateAt,
   splitFitsZone,
@@ -1209,7 +1210,8 @@ export function revealEdgePane(
 /** the closed shell's stowed pane: reopen restores THE pane (tabs, active, fixed, grown as the
  *  hide captured them), its own px winning over `fixedPx`. Nothing stowed mints the default. */
   hidden?: DockPane | null,
-  /** the measured content px: a reveal the window cannot seat is refused before any mutation. */
+  /** the measured content px: a reveal the window cannot seat clamps down to it when it
+   *  restores a stowed pane, and refuses (same tree back) only when it must CREATE one. */
   contentPx?: number | null,
 ): DockNode {
   const edge = component === "sidebar" ? "left" : "right";
@@ -1217,6 +1219,7 @@ export function revealEdgePane(
   const fresh = () =>
     component === "sidebar" ? makePane("sidebar", fixed, "left") : defaultInspectorPane(tree, fixed);
   let pane: DockPane = fresh();
+  let stowed = false;
   if (hidden && hidden.edge === edge) {
     const revived = revivePane(hidden, fixed, PANE_OPEN_MIN);
     // the no-duplication law re-checked on the way back.
@@ -1224,11 +1227,9 @@ export function revealEdgePane(
     if (revived.tabs.length > 0) {
       revived.active = clamp(revived.active, 0, revived.tabs.length - 1);
       pane = revived;
+      stowed = true;
     } // every restored tab already lives elsewhere: mint the default
   }
-  // the wall law: a reveal that cannot fit is checked against what the watcher's give-way
-  // could actually free - the overflow that matters lives INSIDE a grown root split, where
-  // hideEdgePane frees nothing and the insert would be reaped on sight.
   const candidate = insertRootEdge(tree, side, pane);
   if (
     contentPx !== null &&
@@ -1236,9 +1237,17 @@ export function revealEdgePane(
     Number.isFinite(contentPx) &&
     minDockPx(candidate) > contentPx
   ) {
-    // the protected component is NEVER reaped and every OTHER root edge gives way; if that
-    // fully-relieved floor still exceeds the content px the watcher could never reach a
-    // fitting state - the reveal is hopeless and the caller gets the SAME tree back.
+    // the reopen law: a stowed pane NEVER refuses - it takes min(stored, space today),
+    // floored at PANE_OPEN_MIN. Under the floor the pane's floor wins and the watcher's
+    // give-way squeezes the other edge; the stored width stays in the layout record.
+    if (stowed) {
+      const px = pane.fixed ?? PANE_OPEN_MIN;
+      pane.fixed = reopenClamp(px, contentPx - (minDockPx(candidate) - px));
+      return insertRootEdge(tree, side, pane);
+    }
+    // the wall law (a MINT that cannot fit): checked against what the watcher's give-way
+    // could actually free - the overflow that matters lives INSIDE a grown root split,
+    // where hideEdgePane frees nothing and the insert would be reaped on sight.
     let probe = candidate;
     for (const comp of ["inspector", "sidebar"] as const) {
       if (comp !== component && findEdgePane(probe, comp)) {

@@ -1,8 +1,9 @@
 // omega webui: - two wall-law follow-ups from the same wave. D1: the both-flexible
 // divider branch floors the LEFT pane at ITS contract floor (320 for a flexible chat
 // pane), symmetric with the right side - the drag may never park a flexible pane at
-// 128. D2: a reveal the window cannot seat refuses cleanly BEFORE any state mutates
-// (same tree back, no churn, no clean-up for the watcher's give-way to race).
+// 128. D2: the reveal fit-check - an open that must CREATE a pane refuses cleanly
+// BEFORE any state mutates (same tree back); a stowed pane's reopen never refuses,
+// it clamps to the space the window has today.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { type DockComponentName } from "../app/composables/dockables.ts";
@@ -19,6 +20,7 @@ import {
   makeSplit,
   minDockPx,
   nextNodeId,
+  recalledEdgePx,
   revealEdgePane,
   splitPane,
   tryRevealEdgePane,
@@ -144,9 +146,9 @@ describe("both-flexible divider: the left pane floors at ITS contract floor (car
   });
 });
 
-// D2: the reveal refuses when the result cannot fit -------------------------
+// D2: the reveal fit-check - mints refuse, stowed reopens clamp ----------------
 
-describe("revealEdgePane fit-check (card t_8bcbe72e)", () => {
+describe("revealEdgePane fit-check (cards t_8bcbe72e + t_d57151ed)", () => {
   it("refuses when minDockPx(after) > contentPx: the SAME tree comes back", () => {
     const { tree, contentPx } = grownRoot();
     const out = revealEdgePane(tree, "inspector", "after", null, null, contentPx);
@@ -156,7 +158,29 @@ describe("revealEdgePane fit-check (card t_8bcbe72e)", () => {
     assert.equal(res.revealed, false);
     assert.equal(findEdgePane(tree, "inspector"), null, "nothing appeared");
   });
-  it("refuses with a stowed pane too (the t_9ed6cad7 restore path stays clean)", () => {
+  it("Endo's sequence: a stowed pane stored wide reopens clamped, never refused", () => {
+    // the rest of the tree needs 60px, so 900 + 60 + one 4px divider overflows 380
+    const tree = makePane("chat", 60);
+    const stow: DockPane = {
+      kind: "pane",
+      id: nextNodeId(),
+      tabs: [{ component: "insights" }],
+      active: 0,
+      fixed: 900,
+      edge: "right",
+    };
+    const res = tryRevealEdgePane(tree, "inspector", "after", 900, stow, 380);
+    assert.equal(res.revealed, true, "a stowed reopen never refuses");
+    assert.equal(findEdgePane(res.tree, "inspector")!.fixed, 320, "clamped to the sidebar floor");
+    assert.equal(stow.fixed, 900, "the stow - the layout record's twin - keeps the stored width");
+    // between the floor and the stored width the clamp is min(stored, space today)
+    const mid = tryRevealEdgePane(tree, "inspector", "after", 900, stow, 700);
+    assert.equal(findEdgePane(mid.tree, "inspector")!.fixed, 636);
+    // room again: the SAME stow reopens at its full stored width
+    const roomy = tryRevealEdgePane(tree, "inspector", "after", 900, stow, 1000);
+    assert.equal(findEdgePane(roomy.tree, "inspector")!.fixed, 900);
+  });
+  it("the old stowed-refusal case clamps too: sub-floor space takes the pane's floor", () => {
     const { tree, contentPx } = grownRoot();
     const stow: DockPane = {
       kind: "pane",
@@ -166,8 +190,24 @@ describe("revealEdgePane fit-check (card t_8bcbe72e)", () => {
       fixed: 360,
       edge: "right",
     };
+    const res = tryRevealEdgePane(tree, "inspector", "after", null, stow, contentPx);
+    assert.equal(res.revealed, true, "no refusal - the reopen clamps");
+    assert.equal(findEdgePane(res.tree, "inspector")!.fixed, 320, "space is 0 - the floor wins");
+  });
+  it("a reopen that must CREATE a pane still refuses (the mint keeps the wall law)", () => {
+    // every stowed tab already lives elsewhere: the reopen MINTS the default pane,
+    // and a mint the window cannot seat refuses with the SAME tree back.
+    const { tree, contentPx } = grownRoot();
+    const stow: DockPane = {
+      kind: "pane",
+      id: nextNodeId(),
+      tabs: [{ component: "chat" }],
+      active: 0,
+      fixed: 360,
+      edge: "right",
+    };
     const out = revealEdgePane(tree, "inspector", "after", null, stow, contentPx);
-    assert.strictEqual(out, tree);
+    assert.strictEqual(out, tree, "pane creation keeps the refusal");
   });
   it("boundary: minDockPx(after) == contentPx fits (the wall is <=, not <)", () => {
     const { tree, contentPx } = grownRoot();
@@ -226,5 +266,31 @@ describe("toggleEdge refusal - zero churn (card t_8bcbe72e)", () => {
     const pane = findEdgePane(dock.tree.value, "inspector");
     assert.ok(pane, "the same toggle opens once room exists");
     assert.notEqual(mem.getItem(DOCK_LAYOUT_KEY), before, "the successful reveal persists");
+  });
+});
+
+// the store-level reopen clamp: Endo's sequence ------------------------------
+
+describe("toggleEdge reopen clamp (card t_d57151ed)", () => {
+  it("stored 900, closed, window at 380: reopens at 320, no toast, record keeps 900", async () => {
+    const mem = new MemoryStorage();
+    const dock = createDock(mem as unknown as Storage);
+    await flush();
+    dock.tree.value = makeSplit("row", [makePane("sidebar", 900, "left"), makePane("chat", null)]);
+    await flush();
+    dock.toggleEdge("sidebar", "before"); // close: the record remembers 900
+    await flush();
+    dock.narrowSqueeze(380); // the window shrank below the stored width
+    dock.toggleEdge("sidebar", "before"); // reopen
+    await flush();
+    assert.equal(dock.revealRefused.value, null, "no refusal toast - the reopen clamps");
+    const pane = findEdgePane(dock.tree.value, "sidebar");
+    assert.ok(pane, "the sidebar reopened");
+    assert.equal(pane!.fixed, 320, "clamped to the sidebar floor");
+    assert.equal(
+      recalledEdgePx(mem as unknown as Storage, "sidebar"),
+      900,
+      "the layout record still carries the wide width",
+    );
   });
 });

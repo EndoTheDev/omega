@@ -6,7 +6,8 @@ import type { ContextMenuEntry } from "./contextMenu";
 export const SNAP_STEP = 320;
 export const SNAP_ZONE = 15;
 
-// open-clamp: a collapsed sidebar with a stale sub-floor width reopens at this width
+// the sidebars' reopen floor: openClamp lifts a stale sub-floor width up to it,
+// reopenClamp never squeezes a reveal below it
 export const PANE_OPEN_MIN = 320;
 
 /** returns the exact snap size when the drag is inside a zone, else null */
@@ -29,6 +30,13 @@ export function snapLadder(maxPx: number): number[] {
 
 export function openClamp(w: number): number {
   return Math.max(PANE_OPEN_MIN, w);
+}
+
+/** the reopen clamp: a stowed sidebar reopens at the smaller of its stored width and the
+ *  space the window has today, floored at PANE_OPEN_MIN - the stored width lives on in
+ *  the layout record for a roomier window. */
+export function reopenClamp(storedPx: number, availablePx: number): number {
+  return Math.max(PANE_OPEN_MIN, Math.min(storedPx, availablePx));
 }
 
 export function travelSnapAt(startPx: number, intended: number, step: number): number | null {
