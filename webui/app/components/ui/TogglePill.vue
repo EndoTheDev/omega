@@ -74,10 +74,10 @@
     background: var(--text-dim);
   }
   .toggle-pill.on {
-    border-color: var(--ok);
+    border-color: var(--accent);
   }
   .toggle-pill.on .toggle-pill-thumb {
     left: 12px;
-    background: var(--ok);
+    background: var(--accent);
   }
 </style>

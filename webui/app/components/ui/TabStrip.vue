@@ -33,8 +33,9 @@
         @dragstart="$emit('dragstart', tab.index, $event)"
         @dragover="$emit('dragover', $event)"
         @drop="$emit('drop', $event)">
+        <!-- the glyph belongs to an ICON-ONLY chip: a text chip carries its title and no glyph -->
         <Icon
-          v-if="tab.icon"
+          v-if="tab.icon && tab.iconOnly"
           :name="tab.icon"
           class="dock-tab-ic" />
         <span
