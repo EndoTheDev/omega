@@ -974,7 +974,10 @@ button.door-dimmed[aria-disabled="true"] {
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
-  margin-top: calc(-1 * var(--r-pane));
+  /* the stack is rows, not the tucked card: a content tuck would hide the first row's
+     top under the strip. The pad stands in for the sash every later member has above
+     its header, so the first row sits the same distance from the strip as the rest. */
+  padding-top: 5px;
 }
 .dock-section {
   display: flex;
@@ -1000,9 +1003,6 @@ button.door-dimmed[aria-disabled="true"] {
   color: var(--text-dim);
   border-top: 1px solid var(--stroke);
   user-select: none;
-}
-.dock-section:first-child > .dock-section-head {
-  border-top: 0;
 }
 .dock-section-head:hover {
   color: var(--text);
