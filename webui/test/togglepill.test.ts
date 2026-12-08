@@ -124,6 +124,20 @@ test("the armed confirm notes are gone from every host (no row note waits on a s
   }
 });
 
+test("the ON state reads the ACCENT token: border and knob, never the success token", () => {
+  const src = read(...PILL);
+  const onBlock = src.slice(src.indexOf(".toggle-pill.on {"), src.indexOf("</style>"));
+  assert.ok(onBlock.includes(".toggle-pill.on {"), "the ON block exists");
+  // the pill has no track fill: the ON shape IS the 1px border plus the solid knob.
+  const border = onBlock.match(/\.toggle-pill\.on\s*\{([^}]*)\}/);
+  assert.ok(border, "the ON border rule exists");
+  assert.match(border[1], /border-color:\s*var\(--accent\)/, "the ON border is the accent");
+  const thumb = onBlock.match(/\.toggle-pill\.on \.toggle-pill-thumb\s*\{([^}]*)\}/);
+  assert.ok(thumb, "the ON knob rule exists");
+  assert.match(thumb[1], /background:\s*var\(--accent\)/, "the ON knob is the accent");
+  assert.ok(!onBlock.includes("var(--ok)"), "no --ok survives in the ON blocks (ok is the success token)");
+});
+
 test("the busy lock survives: a stacked click cannot overlap two writes", () => {
   for (const host of HOSTS) {
     const src = read(...host.path);

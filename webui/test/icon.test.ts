@@ -137,23 +137,22 @@ test("sidebar tab strips are ICON-ONLY chips with accessible names", () => {
   assert.match(pane, /inSidebarZone/, "the sidebar zone drives the strip");
   assert.match(pane, /const pinned = computed\(\(\) => props\.node\.edge !== undefined \|\| inSidebarZone\.value\)/,
     "both sidebars - and their stack leaves - iconified");
-  // the chips are the kit's data read: the icon no longer rides the iconTabs gate.
+  // the chips are the kit's data read: the host still passes the resolved glyph, and the
+  // KIT gates its rendering on the icon-only flag (a text chip renders no glyph).
   assert.match(pane, /icon: tabIcon\(t\)/, "the chip gets the resolved glyph");
-  assert.match(strip, /v-if="tab\.icon"/, "the chip is the icon");
+  assert.match(strip, /v-if="tab\.icon && tab\.iconOnly"/, "the glyph rides the icon-only chip only");
   assert.match(pane, /iconOnly: iconTabs\.value/, "the pinned rule reaches the kit");
   assert.match(strip, /:aria-label="tab\.iconOnly \? tab\.title : undefined"/,
     "aria-label carries the tab name");
   assert.match(strip, /:title="tab\.title"/, "the tooltip stays");
 });
 
-test("main/bottom tabs show the glyph leading the session name", () => {
+test("a TEXT chip renders the title and no glyph; an ICON-ONLY chip the reverse", () => {
   const strip = read("app/components/ui/TabStrip.vue");
   assert.match(strip, /v-if="!tab\.iconOnly"\s*class="dock-tab-title"/s,
-    "sidebars keep icon-only, main/bottom keep the label");
-  const ic = strip.indexOf('class="dock-tab-ic"');
-  const tx = strip.indexOf('class="dock-tab-title"');
-  assert.ok(ic !== -1 && tx !== -1 && ic < tx,
-    "the icon vnode leads the title span");
+    "text chips keep the label");
+  assert.match(strip, /v-if="tab\.icon && tab\.iconOnly"/,
+    "the glyph rides the icon-only chip alone - no icon + title pair ever renders");
 });
 
 test("sidebar icon chips are 32px centered (t_a3b28c37, tuned t_b53dc6e0)", () => {

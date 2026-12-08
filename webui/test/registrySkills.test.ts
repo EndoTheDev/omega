@@ -260,5 +260,5 @@ test("RegistryList's toggle is the shared TogglePill; the checkbox shape is dead
   assert.ok(!src.includes("registry-confirm"), "the armed confirm note under the row is gone");
   const css = readFileSync(join(root, "webui", "app", "components", "ui", "TogglePill.vue"), "utf8");
   assert.match(css, /width:\s*26px/, "the MCP reference's pill dimensions live once, in ui/");
-  assert.match(css, /border-color:\s*var\(--ok\)/, "the on border rides the ok token");
+  assert.match(css, /border-color:\s*var\(--accent\)/, "the on border rides the accent token (ok is the success token)");
 });
