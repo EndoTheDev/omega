@@ -127,15 +127,16 @@ describe("the stacked sidebar's section order and header contract", () => {
   });
 
   it("each row is a real button: titled, aria-expanded, Enter/Space toggles", () => {
-    const head = dockSection.match(/<button[\s\S]*?class="dock-section-toggle"[\s\S]*?>/)?.[0] ?? "";
+    const stackHeader = src("app/components/ui/StackHeader.vue");
+    const head = stackHeader.match(/<button[\s\S]*?class="stack-header-toggle"[\s\S]*?>/)?.[0] ?? "";
     assert.ok(head.length > 0, "the row renders");
     assert.match(head, /type="button"/, "a real button: Enter and Space fire its click natively");
-    assert.match(head, /:aria-label="title"/, "the view's title is the accessible name");
+    assert.match(head, /:aria-label="label"/, "the view's title is the accessible name");
     assert.match(head, /:aria-expanded="expanded"/, "the row reports its state");
-    assert.match(head, /:aria-controls="bodyId"/, "the row names the body it controls");
+    assert.match(head, /:aria-controls="controls"/, "the row names the body it controls");
     assert.match(dockSection, /role="region"/, "the body is a named region");
     assert.match(dockSection, /:aria-labelledby="headId"/, "the body is named by its row");
-    assert.match(head, /@click="toggle"/, "click toggles");
+    assert.match(head, /@click="\$emit\('toggle'\)"/, "click toggles");
   });
 
   it("the arrows walk the rows, and a collapsed body leaves the tab order", () => {

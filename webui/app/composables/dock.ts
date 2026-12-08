@@ -172,10 +172,11 @@ function pruneSectionState(tab: DockTab): void {
   }
 }
 
-/** the member's own row: one header row, one height, every member (main.css pins the same
- *  numbers - webui/test/dockstackhead.test.ts holds the two together). */
+/** the member's own header row: the card's top row, one height for every member (main.css
+ *  pins the same number on .stack-header - webui/test/dockstackhead.test.ts holds the two
+ *  together). */
 export const SECTION_HEAD_PX = 28;
-/** an expanded member's floor: its row plus a readable body sliver. */
+/** an expanded member's floor: its header row plus a readable body sliver. */
 export const SECTION_MIN_PX = SECTION_HEAD_PX + 36;
 
 export interface DockPane {

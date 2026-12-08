@@ -111,10 +111,10 @@
       </template>
     </DockSplitNode>
 
-    <!-- THE STACK: a container holding more than one view renders them as sections, each
-         with ONE header row of its own (the section's chrome + the view's controls); a
-         one-view container keeps the plain outlet, where the band title IS the view's title.
-         A sash between members trades their heights. -->
+    <!-- THE STACK: a container holding more than one view renders ONE CARD PER MEMBER, each
+         with its own header row inside its border (the kit's StackHeader); a one-view
+         container keeps the plain outlet, where the band title IS the view's title. A sash
+         between cards trades their heights. -->
     <div
       v-if="stackViews.length > 1"
       ref="stackEl"
@@ -697,7 +697,7 @@
     const out: StackRowRect[] = [];
     const stack = paneEl.value?.querySelector<HTMLElement>(":scope > .dock-stack");
     for (const el of stack?.querySelectorAll<HTMLElement>(":scope > .dock-section") ?? []) {
-      const head = el.querySelector<HTMLElement>(":scope > .dock-section-head");
+      const head = el.querySelector<HTMLElement>(":scope > .stack-header");
       if (!head) continue;
       const r = head.getBoundingClientRect();
       out.push({ index: Number.parseInt(el.dataset.member ?? "-1", 10), top: r.top, bottom: r.bottom });
@@ -914,7 +914,7 @@
     // dragged view into this container at the pointer's seat - the SAME outcome the band's
     // DROP-ON writes, never a split. The split zones own the pane BODY only, so this branch
     // clears the zone instead of reading it.
-    if (el?.closest?.(".dock-section-head")) {
+    if (el?.closest?.(".stack-header")) {
       const hit = foreignDropTargetAt(stackRows(), e.clientY);
       dropHover.value = false;
       dropIdx.value = null;
@@ -983,7 +983,7 @@
     e.stopPropagation(); // the leaf owns the drop; a grown root re-handles nothing
     const d = payloadOf(e);
     const zone = dropZone.value;
-    const overHead = (e.target as HTMLElement | null)?.closest?.(".dock-section-head") ?? null;
+    const overHead = (e.target as HTMLElement | null)?.closest?.(".stack-header") ?? null;
     if (d && dropAllowed()) {
       const samePane = d.p === props.node.id;
       if (overHead) {

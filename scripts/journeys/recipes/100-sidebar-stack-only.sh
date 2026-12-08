@@ -162,37 +162,37 @@ js '(()=>{
 wait_js '(()=>{const p=document.querySelector(".dock-pane.kind-files:not(.edge-bottom)");return !!(p && p.querySelectorAll(".dock-section").length===2)})()' 10
 panesAfterJoin=$(jsq 'document.querySelectorAll("[data-pane-id]").length' 2>&1 | tr -d '"')
 assert_eq "$panesAfterJoin" "$panesBeforeJoin" "the join minted no pane (a container, not a second pane)"
-memberTitle=$(jsq '(()=>{const p=document.querySelector(".dock-pane.kind-files:not(.edge-bottom)");const t=[...p.querySelectorAll(".dock-section-head .dock-section-toggle")].map(h=>h.getAttribute("aria-label"));return t.length===2?t[1]:""})()' 2>&1 | tr -d '"')
+memberTitle=$(jsq '(()=>{const p=document.querySelector(".dock-pane.kind-files:not(.edge-bottom)");const t=[...p.querySelectorAll(".stack-header-toggle")].map(h=>h.getAttribute("aria-label"));return t.length===2?t[1]:""})()' 2>&1 | tr -d '"')
 assert_ne "$memberTitle" "Files" "the joined section is a second view, not the host"
-sectionTitles=$(jsq '[...document.querySelectorAll(".dock-pane.kind-files:not(.edge-bottom) .dock-section-head .dock-section-toggle")].map(h=>h.getAttribute("aria-label")).join("|")' 2>&1 | tr -d '"')
+sectionTitles=$(jsq '[...document.querySelectorAll(".dock-pane.kind-files:not(.edge-bottom) .stack-header-toggle")].map(h=>h.getAttribute("aria-label")).join("|")' 2>&1 | tr -d '"')
 assert_eq "$sectionTitles" "Files|$memberTitle" "the host section comes first, each named by its view title"
-expandedAll=$(jsq '[...document.querySelectorAll(".dock-pane.kind-files:not(.edge-bottom) .dock-section-head .dock-section-toggle")].every(h=>h.getAttribute("aria-expanded")==="true") ? 1 : 0' 2>&1 | tr -d '"')
+expandedAll=$(jsq '[...document.querySelectorAll(".dock-pane.kind-files:not(.edge-bottom) .stack-header-toggle")].every(h=>h.getAttribute("aria-expanded")==="true") ? 1 : 0' 2>&1 | tr -d '"')
 assert_eq "$expandedAll" "1" "every section starts expanded"
 
 # collapse the host's section: the row stays, the body goes hidden (out of the rendering and,
 # via inert, out of the tab order)
-jsq '(()=>{const h=[...document.querySelectorAll(".dock-pane.kind-files:not(.edge-bottom) .dock-section-head .dock-section-toggle")].find(h=>h.getAttribute("aria-label")==="Files");if(!h)return 0;h.click();return 1})()' >/dev/null 2>&1 || true
-wait_js '(()=>{const p=document.querySelector(".dock-pane.kind-files:not(.edge-bottom)");const h=[...p.querySelectorAll(".dock-section-head .dock-section-toggle")].find(h=>h.getAttribute("aria-label")==="Files");return !!(h && h.getAttribute("aria-expanded")==="false")})()' 10
+jsq '(()=>{const h=[...document.querySelectorAll(".dock-pane.kind-files:not(.edge-bottom) .stack-header-toggle")].find(h=>h.getAttribute("aria-label")==="Files");if(!h)return 0;h.click();return 1})()' >/dev/null 2>&1 || true
+wait_js '(()=>{const p=document.querySelector(".dock-pane.kind-files:not(.edge-bottom)");const h=[...p.querySelectorAll(".stack-header-toggle")].find(h=>h.getAttribute("aria-label")==="Files");return !!(h && h.getAttribute("aria-expanded")==="false")})()' 10
 collapsedBodies=$(jsq '(()=>{const s=document.querySelector(".dock-pane.kind-files:not(.edge-bottom) .dock-section.collapsed");if(!s)return -1;return [...s.querySelectorAll(".dock-section-body")].filter(b=>getComputedStyle(b).display!=="none").length})()' 2>&1 | tr -d '"')
 assert_eq "$collapsedBodies" "0" "the collapsed section shows its header only"
-otherOpen=$(jsq '(()=>{const hs=[...document.querySelectorAll(".dock-pane.kind-files:not(.edge-bottom) .dock-section-head .dock-section-toggle")];const o=hs.find(h=>h.getAttribute("aria-label")!=="Files");return o && o.getAttribute("aria-expanded")==="true" ? 1 : 0})()' 2>&1 | tr -d '"')
+otherOpen=$(jsq '(()=>{const hs=[...document.querySelectorAll(".dock-pane.kind-files:not(.edge-bottom) .stack-header-toggle")];const o=hs.find(h=>h.getAttribute("aria-label")!=="Files");return o && o.getAttribute("aria-expanded")==="true" ? 1 : 0})()' 2>&1 | tr -d '"')
 assert_eq "$otherOpen" "1" "the other section stays expanded (one collapsed, one open)"
 
 # the keyboard contract, with REAL key events: Space and Enter both activate the focused
 # toggle (it is a native button), and ArrowDown walks to the next section's toggle.
-headerSel='.dock-pane.kind-files .dock-section-toggle[aria-label="Files"]'
+headerSel='.dock-pane.kind-files .stack-header-toggle[aria-label="Files"]'
 ab focus "$headerSel" >/dev/null 2>&1 || true
 ab press Space >/dev/null 2>&1 || true
-wait_js '(()=>{const h=document.querySelector(".dock-pane.kind-files .dock-section-toggle[aria-label=\"Files\"]");return !!(h && h.getAttribute("aria-expanded")==="true")})()' 10
+wait_js '(()=>{const h=document.querySelector(".dock-pane.kind-files .stack-header-toggle[aria-label=\"Files\"]");return !!(h && h.getAttribute("aria-expanded")==="true")})()' 10
 step "ok: Space expands the focused section header"
 ab press Space >/dev/null 2>&1 || true
-wait_js '(()=>{const h=document.querySelector(".dock-pane.kind-files .dock-section-toggle[aria-label=\"Files\"]");return !!(h && h.getAttribute("aria-expanded")==="false")})()' 10
+wait_js '(()=>{const h=document.querySelector(".dock-pane.kind-files .stack-header-toggle[aria-label=\"Files\"]");return !!(h && h.getAttribute("aria-expanded")==="false")})()' 10
 step "ok: Space collapses it again"
 ab press Enter >/dev/null 2>&1 || true
-wait_js '(()=>{const h=document.querySelector(".dock-pane.kind-files .dock-section-toggle[aria-label=\"Files\"]");return !!(h && h.getAttribute("aria-expanded")==="true")})()' 10
+wait_js '(()=>{const h=document.querySelector(".dock-pane.kind-files .stack-header-toggle[aria-label=\"Files\"]");return !!(h && h.getAttribute("aria-expanded")==="true")})()' 10
 step "ok: Enter expands the same header"
 ab press Enter >/dev/null 2>&1 || true
-wait_js '(()=>{const h=document.querySelector(".dock-pane.kind-files .dock-section-toggle[aria-label=\"Files\"]");return !!(h && h.getAttribute("aria-expanded")==="false")})()' 10
+wait_js '(()=>{const h=document.querySelector(".dock-pane.kind-files .stack-header-toggle[aria-label=\"Files\"]");return !!(h && h.getAttribute("aria-expanded")==="false")})()' 10
 step "ok: Enter collapses it again"
 ab press ArrowDown >/dev/null 2>&1 || true
 arrowTo=$(jsq '(()=>{const a=document.activeElement;return a?(a.getAttribute("aria-label")||""):""})()' 2>&1 | tr -d '"')
@@ -201,7 +201,7 @@ assert_eq "$arrowTo" "$memberTitle" "ArrowDown moves focus to the next section h
 # the record keeps the collapse: a reload restores the same closed section
 ab open "$JOURNEY_BASE_URL/" >/dev/null 2>&1 || true
 ab wait --load networkidle >/dev/null 2>&1 || true
-wait_js '(()=>{const p=document.querySelector(".dock-pane.kind-files:not(.edge-bottom)");if(!p||p.querySelectorAll(".dock-section").length!==2)return false;const h=[...p.querySelectorAll(".dock-section-head .dock-section-toggle")].find(h=>h.getAttribute("aria-label")==="Files");return !!(h && h.getAttribute("aria-expanded")==="false")})()' 20
+wait_js '(()=>{const p=document.querySelector(".dock-pane.kind-files:not(.edge-bottom)");if(!p||p.querySelectorAll(".dock-section").length!==2)return false;const h=[...p.querySelectorAll(".stack-header-toggle")].find(h=>h.getAttribute("aria-label")==="Files");return !!(h && h.getAttribute("aria-expanded")==="false")})()' 20
 step "ok: the collapsed section survived the reload (the layout record keeps it)"
 
 assert_no_console_errors

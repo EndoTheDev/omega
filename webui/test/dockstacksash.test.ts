@@ -213,6 +213,16 @@ describe("the wiring: one sash between adjacent rows, pointer-driven", () => {
       "every move pays out from the start vector",
     );
     assert.match(sheet, /\.dock-sash\s*\{[^}]*cursor:\s*row-resize/, "the sash reads as a divider");
-    assert.match(sheet, /\.dock-sash\s*\{[^}]*height:\s*5px/, "a 5px hit band");
+    assert.match(sheet, /\.dock-sash\s*\{[^}]*height:\s*10px/, "a 10px band holding the grip");
+    assert.match(
+      sheet,
+      /\.dock-sash::before\s*\{[^}]*background:\s*var\(--stroke\)/,
+      "the grip line is VISIBLE at rest, not an invisible hit area",
+    );
+    assert.match(
+      sheet,
+      /\.dock-sash:hover::before,[\s\S]{0,80}?background:\s*var\(--accent\)/,
+      "and it brightens under the pointer",
+    );
   });
 });
