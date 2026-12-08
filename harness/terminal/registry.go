@@ -190,9 +190,16 @@ func (r *Registry) saveNote() {
 
 // reconcileLocked marks a not-yet-exited entry whose pid is gone as exited-unknown.
 // This is the restart contract: a process that died while omega was down (or before the
-// reaper was set) still reaches a terminal state. Callers hold mu.
+// reaper was set) still reaches a terminal state. An entry owned by a live reaper is
+// exempt: the pid dies moments before cmd.Wait returns, so reconciling there would
+// overwrite the real exit code the reaper is about to write. Callers hold mu.
 func (r *Registry) reconcileLocked(e *Entry) {
 	if e.Exited || groupAlive(e.PID) {
+		return
+	}
+	// Ownership is identity, not just the pid: an entry loaded from disk carries no done
+	// channel, and a reaper belongs to exactly one entry lifetime.
+	if w, ok := r.reapers[e.PID]; ok && e.done != nil && w.done == e.done {
 		return
 	}
 	e.Exited = true
