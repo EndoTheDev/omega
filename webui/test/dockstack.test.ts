@@ -271,15 +271,16 @@ describe("the render law: sections for many, the merged band for one", () => {
       "the outlet name follows the section's own view",
     );
     const section = read("webui", "app", "components", "DockSection.vue");
-    assert.match(section, /class="dock-section-head"/, "the row is the collapse control");
-    assert.match(section, /:aria-expanded="expanded"/, "the row reports its state");
-    assert.match(section, /<button\s+type="button"\s+class="dock-section-toggle"/, "the row's button is a REAL button (Enter/Space toggle natively)");
-    assert.match(section, /:aria-label="title"/, "the view's title is the row's accessible name");
-    assert.match(section, /@click="toggle"/, "the row toggles the section");
+    const header = read("webui", "app", "components", "ui", "StackHeader.vue");
+    assert.match(section, /<StackHeader/, "the row is the card's own header (the kit template)");
+    assert.match(header, /:aria-expanded="expanded"/, "the row reports its state");
+    assert.match(header, /<button\s+type="button"\s+class="stack-header-toggle"/, "the row's button is a REAL button (Enter/Space toggle natively)");
+    assert.match(header, /:aria-label="label"/, "the view's title is the row's accessible name");
+    assert.match(header, /@click="\$emit\('toggle'\)"/, "the row toggles the section");
     assert.match(section, /@keydown="onRowKeydown"/, "the row joins the arrow-key group");
     assert.match(
       section,
-      /querySelectorAll<HTMLElement>\("\.dock-section-toggle"\)/,
+      /querySelectorAll<HTMLElement>\("\.stack-header-toggle"\)/,
       "the arrows walk the row group",
     );
     assert.match(section, /class="dock-section-body"/, "the body renders under the row");

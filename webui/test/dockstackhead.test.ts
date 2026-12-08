@@ -1,10 +1,11 @@
-// omega webui: ONE HEADER ROW PER STACKED MEMBER (VS Code's Explorer shape).
+// omega webui: ONE HEADER ROW PER STACKED MEMBER, INSIDE THE MEMBER'S OWN CARD.
 //
 // Endo's bug report: a stacked member drew the stack's section header (chevron, glyph,
 // title) AND the view's own band again (title, actions), so the chevron, the title and the
 // actions sat on different rows and the rhythm broke at every member. The law now: the
-// section's row owns the chrome, the member's own band teleports its lead and its actions
-// INTO that row, and a stacked band draws no title of its own.
+// member is ONE card, its top row IS the header (the kit's StackHeader), the member's own
+// band teleports its lead and its actions INTO that row, and a stacked band draws no title
+// of its own.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -16,29 +17,30 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (...p: string[]) => readFileSync(join(root, ...p), "utf8");
 
 const section = read("webui", "app", "components", "DockSection.vue");
+const header = read("webui", "app", "components", "ui", "StackHeader.vue");
 const pane = read("webui", "app", "components", "DockPane.vue");
 const band = read("webui", "app", "components", "ui", "TabBand.vue");
 const sheet = read("webui", "app", "assets", "css", "main.css");
 
 describe("one header row per member", () => {
   it("the section draws exactly ONE row: the toggle, then the two seats", () => {
-    const heads = section.match(/class="dock-section-head"/g) ?? [];
+    const heads = section.match(/<StackHeader/g) ?? [];
     assert.equal(heads.length, 1, "one row element per section, never a second header");
-    assert.match(section, /class="dock-section-toggle"/, "the row's collapse control");
+    assert.match(header, /class="stack-header-toggle"/, "the row's collapse control");
     assert.match(section, /ref="leadEl"[\s\S]{0,80}?class="dock-section-lead"/, "the lead seat");
     assert.match(section, /ref="actionsEl"[\s\S]{0,80}?class="dock-section-actions"/, "the action seat");
-    const titles = section.match(/class="dock-section-title"/g) ?? [];
+    const titles = header.match(/<slot name="title"/g) ?? [];
     assert.equal(titles.length, 1, "the view's title is drawn once, by the row");
   });
 
   it("the chevron toggles the section FROM that row", () => {
-    const toggle = section.match(/<button[\s\S]*?class="dock-section-toggle"[\s\S]*?<\/button>/)?.[0] ?? "";
+    const toggle = header.match(/<button[\s\S]*?class="stack-header-toggle"[\s\S]*?<\/button>/)?.[0] ?? "";
     assert.ok(toggle.length > 0, "the toggle renders");
-    assert.match(toggle, /@click="toggle"/, "the row's button is the collapse door");
+    assert.match(toggle, /@click="\$emit\('toggle'\)"/, "the row's button is the collapse door");
     assert.match(toggle, /:aria-expanded="expanded"/, "it reports the open state");
-    assert.match(toggle, /:aria-controls="bodyId"/, "it names the body it controls (always there)");
+    assert.match(toggle, /:aria-controls="controls"/, "it names the body it controls (always there)");
     assert.match(toggle, /name="chevron-down"/, "the chevron rides the row");
-    assert.match(section, /emit\("toggle"\)/, "the row hands the toggle up to the pane");
+    assert.match(section, /@toggle="toggle"/, "the row hands the toggle up to the pane");
     assert.match(pane, /@toggle="toggleSection\(sectionKey\(view\)\)"/, "the pane writes the record");
     assert.match(pane, /api\.setSectionCollapsed\(/, "the collapse persists on the host tab");
   });
@@ -81,10 +83,10 @@ describe("one header row per member", () => {
   it("one row, one height: the CSS numbers and the model's floors agree", () => {
     assert.match(
       sheet,
-      /\.dock-section-head\s*\{[^}]*height:\s*(\d+)px/,
+      /\.stack-header\s*\{[^}]*height:\s*(\d+)px/,
       "the row is a fixed height, never content-driven",
     );
-    const headPx = Number(sheet.match(/\.dock-section-head\s*\{[^}]*height:\s*(\d+)px/)![1]);
+    const headPx = Number(sheet.match(/\.stack-header\s*\{[^}]*height:\s*(\d+)px/)![1]);
     assert.equal(headPx, SECTION_HEAD_PX, "main.css and SECTION_HEAD_PX are the same number");
     const floorPx = Number(
       sheet.match(/\.dock-section\s*\{[^}]*min-height:\s*(\d+)px/)![1],
@@ -93,7 +95,7 @@ describe("one header row per member", () => {
     // the glyph slot keeps its space with no icon, so titles align down the stack
     assert.match(
       sheet,
-      /\.dock-section-glyph\s*\{[^}]*width:\s*14px/,
+      /\.stack-header-icon\s*\{[^}]*width:\s*14px/,
       "an iconless member still holds the glyph column",
     );
     assert.match(

@@ -960,36 +960,56 @@ button.door-dimmed[aria-disabled="true"] {
   min-height: 0;
 }
 
-/* THE STACK: a container holding more than one view renders its members as sections under
-   the band (Q14 - never an inner sub-tab bar). The stack takes the pane's body and keeps the
-   tucked card's -8px top, exactly like .dock-content does. VS CODE'S SHAPE: one 28px header
-   row per member, a sash between members, and the row is the drag handle.
-   Expanded sections share the body's height by the record's weights; a collapsed member
-   holds its row alone and every member keeps a readable floor. */
+/* THE STACK: a container holding more than one view renders ONE CARD PER MEMBER under the
+   band (Q14 - never an inner sub-tab bar). The stack is only the column that holds the
+   cards: no header strip of its own, no stand-in spacing. The cards carry their own inset
+   and bottom margin, so the first card sits flush under the band and the sash between two
+   cards is their only gap.
+   Expanded cards share the body's height by the record's weights; a collapsed member is its
+   header row alone and every expanded member keeps a readable floor. */
 .dock-pane > .dock-stack {
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
-  /* the stack is rows, not the tucked card: a content tuck would hide the first row's
-     top under the strip. The pad stands in for the sash every later member has above
-     its header, so the first row sits the same distance from the strip as the rest. */
-  padding-top: 5px;
+  padding: 0;
 }
+
+/* ONE CARD PER MEMBER: the header is the card's own top row, the body sits directly under
+   it, and ONE border wraps both - the standard card border, corner and fill. */
 .dock-section {
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
-  /* the SECTION_MIN_PX law in composables/dock.ts: the row plus a readable body sliver */
+  /* the SECTION_MIN_PX law in composables/dock.ts: the top row plus a readable body sliver */
   min-height: 64px;
   position: relative;
+  margin: 0 8px 8px;
+  background: var(--z1-raised);
+  border: 1px solid var(--stroke);
+  border-radius: var(--r-card);
+  /* the card's own corners clip its rows: the body's square top cannot paint over them */
+  overflow: hidden;
 }
 .dock-section.collapsed {
   flex: 0 0 auto;
   min-height: 0;
 }
-.dock-section-head {
+/* a collapsed card is its header row alone: the card's border is the row's foot, so the
+   row drops its own divider - otherwise the foot reads 2px against the other three sides */
+.dock-section.collapsed > .stack-header {
+  border-bottom: 0;
+}
+/* the member's body is INSIDE the card's border: the view's own pane chrome would draw a
+   second box around it and break the one-card read */
+.dock-section .dock-content > .pane {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+/* THE MEMBER'S HEADER: the card's top row, rendered by the kit's StackHeader. */
+.stack-header {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -999,28 +1019,28 @@ button.door-dimmed[aria-disabled="true"] {
   padding: 0 6px;
   font-size: 12px;
   color: var(--text-dim);
-  border-top: 1px solid var(--stroke);
+  border-bottom: 1px solid var(--stroke);
   user-select: none;
 }
-.dock-section-head:hover {
+.stack-header:hover {
   color: var(--text);
-  background: var(--z1-raised);
+  background: var(--z2);
 }
 /* the row drags by its title area; its seats keep their own pointer work */
-.dock-section-head.draggable {
+.stack-header.draggable {
   cursor: grab;
 }
-.dock-section.dragging > .dock-section-head {
+.dock-section.dragging > .stack-header {
   cursor: grabbing;
   opacity: 0.6;
 }
 /* OUT OF THE STACK'S BOUNDS: a release here opens the view as its own tab */
-.dock-section.outside > .dock-section-head {
+.dock-section.outside > .stack-header {
   opacity: 0.4;
   outline: 1px dashed var(--accent);
   outline-offset: -1px;
 }
-.dock-section-toggle {
+.stack-header-toggle {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1036,31 +1056,38 @@ button.door-dimmed[aria-disabled="true"] {
   border: 0;
   cursor: pointer;
 }
-.dock-section-toggle:focus-visible {
+.stack-header-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.dock-section-chevron {
-  flex: 0 0 auto;
-  opacity: 0.7;
-  transition: transform 120ms ease;
-}
-.dock-section-chevron.closed {
-  transform: rotate(-90deg);
-}
-/* the glyph's slot keeps its width when a view declares no icon: titles align down the stack */
-.dock-section-glyph {
+/* empty seats keep their width: the chevron and the glyph columns hold their box with no
+   glyph, so titles align down the stack whether or not a view declares an icon */
+.stack-header-chevron {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
   width: 14px;
 }
-.dock-section-ic {
+.stack-header-chevron-ic {
+  opacity: 0.7;
+  transition: transform 120ms ease;
+}
+.stack-header-chevron-ic.closed {
+  transform: rotate(-90deg);
+}
+.stack-header-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 14px;
+}
+.stack-header-ic {
   flex: 0 0 auto;
   opacity: 0.85;
 }
-.dock-section-title {
+.stack-header-title {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1069,21 +1096,31 @@ button.door-dimmed[aria-disabled="true"] {
 /* the seats the member's own band teleports into: its lead (the board selector) and the
    view's actions, on the row's own baseline. The band teleports its wrappers, so the
    search seat's width and the .band-tool look keep their own scoped rules */
+.stack-header-lead {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 0 0 auto;
+  margin-left: 6px;
+}
+.stack-header-actions {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 0 1 auto;
+  margin-left: auto;
+}
 .dock-section-lead {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  flex: 0 0 auto;
-  margin-left: 6px;
 }
 .dock-section-actions {
   display: flex;
   align-items: center;
   gap: 2px;
-  flex: 0 1 auto;
   min-width: 0;
-  margin-left: auto;
 }
 .dock-section-body {
   flex: 1;
@@ -1096,20 +1133,29 @@ button.door-dimmed[aria-disabled="true"] {
 .dock-section-body.hidden {
   display: none;
 }
-/* THE SASH: only the pair around it trades height; a collapsed member is the floor, so a
-   sash beside one is inert (the gesture refuses before it starts) */
+/* THE SASH: the only gap between two cards, and only the pair around it trades height; a
+   collapsed member is the floor, so a sash beside one is inert (the gesture refuses before
+   it starts). A visible grip line at rest, brightened under the pointer. */
 .dock-sash {
   flex: 0 0 auto;
-  height: 5px;
+  height: 10px;
+  display: grid;
+  place-items: center;
   cursor: row-resize;
   background: transparent;
-  border-top: 1px solid transparent;
   touch-action: none;
 }
-.dock-sash:hover,
-.dock-sash.active {
+.dock-sash::before {
+  content: "";
+  width: 42px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--stroke);
+  transition: background 120ms ease;
+}
+.dock-sash:hover::before,
+.dock-sash.active::before {
   background: var(--accent);
-  border-top-color: var(--accent);
 }
 /* the member rows reorder by their headers: a 2px accent line on the landing edge, the
    same read the strip's caret uses. A view released on a header row lands as a SECTION

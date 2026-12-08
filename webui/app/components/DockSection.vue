@@ -1,10 +1,11 @@
 <template>
   <!--
-    ONE STACKED VIEW, VS CODE'S SHAPE: the section's row is the member's ONLY header - the
-    chevron, the view's glyph, its title, and the seats the member's own band teleports its
-    controls into. The row is also the drag handle: a pointer drag reorders the member inside
-    the stack, and a release outside the stack's bounds opens the view as its own tab. The
-    body is the host's outlet slot, forwarded from the pane.
+    ONE CARD PER MEMBER: the header is the card's own top row, inside the card's border, and
+    the body sits directly under it - one border around both. The header renders through the
+    kit's StackHeader (chevron, glyph, title, the seats the member's own band teleports its
+    controls into); no member draws header markup of its own. The row is also the drag handle:
+    a pointer drag reorders the member inside the stack, and a release outside the stack's
+    bounds opens the view as its own tab.
   -->
   <section
     class="dock-section"
@@ -20,41 +21,35 @@
     }"
     :data-component="tabKey"
     :data-member="memberIndex ?? -1">
-    <div
-      ref="headEl"
-      class="dock-section-head"
+    <StackHeader
+      ref="headerRef"
+      :id="headId"
+      :controls="bodyId"
+      :label="title"
+      :expanded="expanded"
       :class="{ draggable }"
       @pointerdown="onRowPointerDown"
-      @keydown="onRowKeydown">
-      <button
-        type="button"
-        class="dock-section-toggle"
-        :id="headId"
-        :aria-expanded="expanded"
-        :aria-controls="bodyId"
-        :aria-label="title"
-        :title="title"
-        @click="toggle">
+      @keydown="onRowKeydown"
+      @toggle="toggle">
+      <template #icon>
         <Icon
-          name="chevron-down"
-          class="dock-section-chevron"
-          :class="{ closed: !expanded }" />
-        <span class="dock-section-glyph">
-          <Icon
-            v-if="icon"
-            :name="icon"
-            class="dock-section-ic" />
-        </span>
-        <span class="dock-section-title">{{ title }}</span>
-      </button>
-      <!-- the member's own band teleports its lead and action seats here -->
-      <span
-        ref="leadEl"
-        class="dock-section-lead" />
-      <span
-        ref="actionsEl"
-        class="dock-section-actions" />
-    </div>
+          v-if="icon"
+          :name="icon"
+          class="stack-header-ic" />
+      </template>
+      <template #title>{{ title }}</template>
+      <!-- the member's own band teleports its lead and action seats into this row -->
+      <template #lead>
+        <span
+          ref="leadEl"
+          class="dock-section-lead" />
+      </template>
+      <template #actions>
+        <span
+          ref="actionsEl"
+          class="dock-section-actions" />
+      </template>
+    </StackHeader>
     <div
       :id="bodyId"
       class="dock-section-body"
@@ -79,6 +74,7 @@
     type StackRowRect,
   } from "../composables/stackmember";
   import Icon from "./ui/Icon.vue";
+  import StackHeader from "./ui/StackHeader.vue";
 
   const props = withDefaults(
     defineProps<{
@@ -111,7 +107,9 @@
   const headId = useId();
   const bodyId = useId();
 
-  const headEl = ref<HTMLElement | null>(null);
+  // the row is the kit header's root element: the gesture reads the DOM node, not the component
+  const headerRef = ref<{ $el?: HTMLElement } | null>(null);
+  const headEl = computed<HTMLElement | null>(() => headerRef.value?.$el ?? null);
   const leadEl = ref<HTMLElement | null>(null);
   const actionsEl = ref<HTMLElement | null>(null);
 
@@ -265,7 +263,7 @@
     if (nav !== "ArrowDown" && nav !== "ArrowUp" && nav !== "Home" && nav !== "End") return;
     const stack = (e.currentTarget as HTMLElement).closest(".dock-stack");
     if (!stack) return;
-    const heads = [...stack.querySelectorAll<HTMLElement>(".dock-section-toggle")];
+    const heads = [...stack.querySelectorAll<HTMLElement>(".stack-header-toggle")];
     const at = heads.indexOf(e.target as HTMLElement);
     if (at < 0 || heads.length < 2) return;
     e.preventDefault();

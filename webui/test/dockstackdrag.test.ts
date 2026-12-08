@@ -183,13 +183,13 @@ describe("a drop on a member's header is the STACK path, never a split", () => {
   });
 
   it("the pane routes a release on a section header to moveViewInto, not the split zones", () => {
-    assert.match(pane, /\.closest\?\.\("\.dock-section-head"\)/, "the header row is its own landing");
+    assert.match(pane, /\.closest\?\.\("\.stack-header"\)/, "the header row is its own landing");
     assert.match(
       pane,
       /api\.moveViewInto\(d\.p, d\.t, props\.node\.id, activeIndex\.value, insertAt\.value\)/,
       "the header drop stacks at the pointer's seat",
     );
-    const head = pane.slice(pane.indexOf('.closest?.(".dock-section-head")'));
+    const head = pane.slice(pane.indexOf('.closest?.(".stack-header")'));
     assert.match(
       head.slice(0, 1200),
       /dropZone\.value = null/,
@@ -214,7 +214,7 @@ describe("the wiring: the row is the handle", () => {
     assert.match(section, /addEventListener\("pointermove", onRowPointerMove\)/, "a live drag");
     assert.match(section, /DRAG_THRESHOLD/, "a threshold separates the drag from the click");
     assert.doesNotMatch(section, /@dragstart|\bROW_MIME\b|memberDrag/, "the HTML5 door is retired");
-    assert.match(sheet, /\.dock-section-head\.draggable\s*\{[^}]*cursor:\s*grab/, "it reads as a handle");
+    assert.match(sheet, /\.stack-header\.draggable\s*\{[^}]*cursor:\s*grab/, "it reads as a handle");
   });
 
   it("a release OUT of the stack's bounds calls unstackView", () => {
