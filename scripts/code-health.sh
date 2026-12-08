@@ -26,7 +26,9 @@ set -uo pipefail
 #
 # The ledger owns the definitions (a literal is a style LINE, not an
 # occurrence; Tier A/Tier B live in its header); this gate compares its three
-# numbers to the baseline. A red prints the offending files, one per line.
+# numbers to the baseline. A red prints the offending RESULTS, one per line:
+# a component with its missing class and an example literal, or a literal
+# style line as `file:line: <text>` - the same shape deadcode's red uses.
 #
 # THE NUMBER NEVER GROWS SILENTLY. Above baseline is a RED: the fix is a
 # cleanup, or an explicit card that raises the baseline WITH a ruling quote. A
@@ -261,7 +263,7 @@ SDK_RAW_LINES=()
 SDK_CAPS_LINES=()
 
 measure_sdk() {
-  local out key path detail val
+  local out key detail val
   [ -f "$SDK_SCRIPT" ] || {
     echo "code-health: sdk legs need the ledger script $SDK_SCRIPT" >&2
     return 2
@@ -294,12 +296,12 @@ measure_sdk() {
     printf '%s\n' "$out" | sed 's/^/    /' >&2
     return 2
   fi
-  while IFS=$'\t' read -r key path detail; do
+  while IFS=$'\t' read -r key detail; do
     [ -n "$key" ] || continue
     case "$key" in
-      sdk-legacy-components) SDK_LEGACY_LINES+=("$path ($detail)") ;;
-      raw-style-literals) SDK_RAW_LINES+=("$path ($detail)") ;;
-      capsules-raw-literals) SDK_CAPS_LINES+=("$path ($detail)") ;;
+      sdk-legacy-components) SDK_LEGACY_LINES+=("$detail") ;;
+      raw-style-literals) SDK_RAW_LINES+=("$detail") ;;
+      capsules-raw-literals) SDK_CAPS_LINES+=("$detail") ;;
       *)
         echo "code-health: sdk ledger printed an unrecognized culprit class '$key' - its output shape changed" >&2
         return 2

@@ -127,6 +127,35 @@ grep -qF 'Both.vue' <<<"$out" \
   && bad "--list: Both.vue holds both tiers and must not be listed: $out"
 ok
 
+out="$(SDK_ROOT="$MAIN" bash "$SCRIPT" --culprits 2>&1)"
+rc=$?
+[ "$rc" = 0 ] && ok || bad "--culprits failed (rc $rc): $out"
+# A legacy row names the component, its missing class AND the literal it owes -
+# a grown sdk-legacy budget must point at the line, not just the file.
+grep -qF 'webui/app/components/chat/KitOnly.vue (missing=tokens literals=1, e.g. webui/app/components/chat/KitOnly.vue:7: color: #fff;)' <<<"$out" \
+  && ok || bad "--culprits: the legacy row for KitOnly.vue does not quote its literal: $out"
+grep -qF 'harness/demo/ui/CapsHex.vue (missing=both literals=1, e.g. harness/demo/ui/CapsHex.vue:7: color: #1a2b3c;)' <<<"$out" \
+  && ok || bad "--culprits: the legacy row for CapsHex.vue does not quote its literal: $out"
+grep -qF 'harness/demo/ui/CapsFont.vue (missing=tokens literals=1, e.g. harness/demo/ui/CapsFont.vue:7: font-family: Inter, sans-serif;)' <<<"$out" \
+  && ok || bad "--culprits: the legacy row for CapsFont.vue does not quote its literal: $out"
+grep -qF 'TokensOnly.vue (missing=no-kit)' <<<"$out" \
+  && ok || bad "--culprits: a no-kit component is not named with its class: $out"
+if grep -qF 'Both.vue' <<<"$out"; then
+  bad "--culprits: Both.vue is on the SDK and must not be a culprit: $out"
+else
+  ok
+fi
+# Each literal-bearing style line is its own result line, in the code-health
+# vocabulary (`file:line: <text>`), filed under the budget that owns the tree.
+grep -qF $'raw-style-literals\twebui/app/components/chat/KitOnly.vue:7: color: #fff;' <<<"$out" \
+  && ok || bad "--culprits: the raw literal line is not named as file:line: text: $out"
+grep -qF $'capsules-raw-literals\tharness/demo/ui/CapsHex.vue:7: color: #1a2b3c;' <<<"$out" \
+  && ok || bad "--culprits: the capsule hex line is not named as file:line: text: $out"
+grep -qF $'capsules-raw-literals\tharness/demo/ui/CapsFont.vue:7: font-family: Inter, sans-serif;' <<<"$out" \
+  && ok || bad "--culprits: the capsule font-family line is not named as file:line: text: $out"
+again="$(SDK_ROOT="$MAIN" bash "$SCRIPT" --culprits 2>&1)"
+[ "$again" = "$out" ] && ok || bad "--culprits is not deterministic"
+
 out="$(SDK_ROOT="$MAIN" bash "$SCRIPT" --markdown 2>&1)"
 rc=$?
 [ "$rc" = 0 ] && ok || bad "--markdown failed (rc $rc): $out"

@@ -146,7 +146,7 @@ rc=$?
 grep -qF 'code-health: gocyclo>40 2 (baseline 1) GREW +1' <<<"$out" \
   && ok || bad "gocyclo growth: the named delta line is missing: $out"
 
-# ---- direction 3: each SDK budget bites and names the file ------------
+# ---- direction 3: each SDK budget bites and names the literal ---------
 b="$(fx_base 3 1 1 1 1)"
 out="$(run "$b" "bash $(emitter dead 3)" "bash $(emitter cyc 1)" 2>&1)"
 rc=$?
@@ -155,6 +155,9 @@ grep -qF 'code-health: sdk-legacy-components 2 (baseline 1) GREW +1' <<<"$out" \
   && ok || bad "sdk legacy growth: the named delta line is missing: $out"
 grep -qF 'webui/app/components/chat/KitOnly.vue' <<<"$out" \
   && ok || bad "sdk legacy growth: the offending component is not named: $out"
+# WORK 2: the red names the file AND the literal, as deadcode names its result.
+grep -qF 'webui/app/components/chat/KitOnly.vue:7: color: #fff;' <<<"$out" \
+  && ok || bad "sdk legacy growth: the offending literal is not quoted: $out"
 
 b="$(fx_base 3 1 2 0 1)"
 out="$(run "$b" "bash $(emitter dead 3)" "bash $(emitter cyc 1)" 2>&1)"
@@ -164,6 +167,8 @@ grep -qF 'code-health: raw-style-literals 1 (baseline 0) GREW +1' <<<"$out" \
   && ok || bad "raw literal growth: the named delta line is missing: $out"
 grep -qF 'webui/app/components/chat/KitOnly.vue' <<<"$out" \
   && ok || bad "raw literal growth: the offending file is not named: $out"
+grep -qF 'webui/app/components/chat/KitOnly.vue:7: color: #fff;' <<<"$out" \
+  && ok || bad "raw literal growth: the offending literal is not quoted: $out"
 
 b="$(fx_base 3 1 2 1 0)"
 out="$(run "$b" "bash $(emitter dead 3)" "bash $(emitter cyc 1)" 2>&1)"
@@ -173,6 +178,8 @@ grep -qF 'code-health: capsules-raw-literals 1 (baseline 0) GREW +1' <<<"$out" \
   && ok || bad "capsule literal growth: the named delta line is missing: $out"
 grep -qF 'harness/demo/ui/Capsule.vue' <<<"$out" \
   && ok || bad "capsule literal growth: the offending file is not named: $out"
+grep -qF 'harness/demo/ui/Capsule.vue:7: background: rgba(0, 0, 0, 0.5);' <<<"$out" \
+  && ok || bad "capsule literal growth: the offending literal is not quoted: $out"
 
 # ---- direction 4: a drop passes and names the ratchet -----------------
 b="$(fx_base 3 1 3 2 2)"

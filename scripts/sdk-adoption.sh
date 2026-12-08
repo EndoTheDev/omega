@@ -36,7 +36,15 @@ set -uo pipefail
 #   scripts/sdk-adoption.sh --list        the components still off the SDK, per area
 #   scripts/sdk-adoption.sh --markdown    the vault snapshot table (two rows + total)
 #   scripts/sdk-adoption.sh --budgets     key=value lines for scripts/code-health.sh
-#   scripts/sdk-adoption.sh --culprits    one tab-separated line per offending file
+#   scripts/sdk-adoption.sh --culprits    one tab-separated line per offending
+#                                         RESULT, in the code-health vocabulary:
+#                                         a legacy component with its missing
+#                                         class and an example literal line
+#                                         (`<rel> (missing=X literals=N, e.g.
+#                                         <rel>:<line>: <text>)`), or one line
+#                                         per literal-bearing style line
+#                                         (`<rel>:<line>: <text>`) under the
+#                                         literal budget that owns the file.
 #
 # Environment:
 #   SDK_ROOT   tree to scan (default: the checkout root)
@@ -80,10 +88,12 @@ ROOT="$(cd "$ROOT" && pwd)" || die "cannot enter SDK_ROOT '$ROOT'"
 
 AREAS="chat settings viewer shell app capsules"
 
-# One pass per file, tab-separated: <path> <kit 0|1> <literal lines>. The
-# awk state machine is what keeps a kit tag in a script string, and a literal
-# outside <style>, out of the count: only template text names kit chrome, only
-# <style> text carries a style literal.
+# One pass per file. Two tab-separated record kinds: `F <path> <kit 0|1>
+# <literal lines>` once per file, and `L <path> <line> <text>` per
+# literal-bearing style line (the text is what a grown budget's red quotes).
+# The awk state machine is what keeps a kit tag in a script string, and a
+# literal outside <style>, out of the count: only template text names kit
+# chrome, only <style> text carries a style literal.
 LIST="$(mktemp "${TMPDIR:-/tmp}/sdk-adoption-list.XXXXXX")" || die "mktemp failed (no scratch dir)"
 {
   [ -d "$ROOT/webui/app" ] && find "$ROOT/webui/app" -type f -name '*.vue'
@@ -95,7 +105,7 @@ rm -f "$LIST"
 
 ROWS="$(
   awk '
-    function emit() { if (prev != "") printf "%s\t%d\t%d\n", prev, kit, lit }
+    function emit() { if (prev != "") printf "F\t%s\t%d\t%d\n", prev, kit, lit }
     FNR == 1 {
       emit()
       prev = FILENAME
@@ -108,7 +118,12 @@ ROWS="$(
       line = $0
       if (instyle) {
         if (line ~ /<\/style>/) { instyle = 0; next }
-        if (line ~ /#[0-9a-fA-F]{3,8}/ || line ~ /rgba?\(/ || line ~ /font-family[ \t]*:/) lit++
+        if (line ~ /#[0-9a-fA-F]{3,8}/ || line ~ /rgba?\(/ || line ~ /font-family[ \t]*:/) {
+          lit++
+          txt = line
+          sub(/^[ \t]+/, "", txt)
+          printf "L\t%s\t%d\t%s\n", FILENAME, FNR, txt
+        }
         next
       }
       if (inscript) {
@@ -142,31 +157,58 @@ area_of() {
   esac
 }
 
-# Accumulators keyed by area position in $AREAS.
+# Accumulators: totals plus one slot per area in $AREAS.
 N_TOTAL=0
 KIT_TOTAL=0
 LITFREE_TOTAL=0
 LIT_TOTAL=0
+declare -A AREA_N=() AREA_KIT=() AREA_FREE=() AREA_LIT=()
 for a in $AREAS; do
-  eval "n_$a=0 kit_$a=0 free_$a=0 lit_$a=0"
+  AREA_N[$a]=0
+  AREA_KIT[$a]=0
+  AREA_FREE[$a]=0
+  AREA_LIT[$a]=0
 done
 
 DETAIL="$(mktemp "${TMPDIR:-/tmp}/sdk-adoption.XXXXXX")" || die "mktemp failed (no scratch dir)"
-trap 'rm -f "$DETAIL"' EXIT
+LITS="$(mktemp "${TMPDIR:-/tmp}/sdk-adoption-lits.XXXXXX")" || die "mktemp failed (no scratch dir)"
+trap 'rm -f "$DETAIL" "$LITS"' EXIT
 
-while IFS=$'\t' read -r path kit lit; do
-  [ -n "$path" ] || continue
-  rel="${path#"$ROOT"/}"
-  area_of "$rel"
-  eval "n_$area=\$((n_$area + 1))"
-  eval "kit_$area=\$((kit_$area + kit))"
-  eval "lit_$area=\$((lit_$area + lit))"
-  [ "$lit" -eq 0 ] && eval "free_$area=\$((free_$area + 1))"
-  printf '%s\t%s\t%s\t%s\n' "$rel" "$area" "$kit" "$lit" >>"$DETAIL"
-  N_TOTAL=$((N_TOTAL + 1))
-  KIT_TOTAL=$((KIT_TOTAL + kit))
-  LIT_TOTAL=$((LIT_TOTAL + lit))
-  [ "$lit" -eq 0 ] && LITFREE_TOTAL=$((LITFREE_TOTAL + 1))
+# FIRST_LIT[rel] caches a file's first literal-bearing style line, so a legacy
+# component's red line can quote the literal it owes without a second scan.
+declare -A FIRST_LIT=()
+
+while IFS=$'\t' read -r kind a b c; do
+  [ -n "$kind" ] || continue
+  case "$kind" in
+    F)
+      path="$a"
+      kit="$b"
+      lit="$c"
+      [ -n "$path" ] || continue
+      rel="${path#"$ROOT"/}"
+      area_of "$rel"
+      AREA_N[$area]=$(( ${AREA_N[$area]} + 1 ))
+      AREA_KIT[$area]=$(( ${AREA_KIT[$area]} + kit ))
+      AREA_LIT[$area]=$(( ${AREA_LIT[$area]} + lit ))
+      [ "$lit" -eq 0 ] && AREA_FREE[$area]=$(( ${AREA_FREE[$area]} + 1 ))
+      printf '%s\t%s\t%s\t%s\n' "$rel" "$area" "$kit" "$lit" >>"$DETAIL"
+      N_TOTAL=$((N_TOTAL + 1))
+      KIT_TOTAL=$((KIT_TOTAL + kit))
+      LIT_TOTAL=$((LIT_TOTAL + lit))
+      [ "$lit" -eq 0 ] && LITFREE_TOTAL=$((LITFREE_TOTAL + 1))
+      ;;
+    L)
+      rel="${a#"$ROOT"/}"
+      case "$rel" in
+        harness/*) class=capsules-raw-literals ;;
+        *) class=raw-style-literals ;;
+      esac
+      detail="$rel:$b: $c"
+      [ -n "${FIRST_LIT[$rel]+x}" ] || FIRST_LIT[$rel]="$detail"
+      printf '%s\t%s\n' "$class" "$detail" >>"$LITS"
+      ;;
+  esac
 done <<<"$ROWS"
 
 WEBUI_LIT=0
@@ -175,7 +217,10 @@ CAPS_KIT=0
 CAPS_FREE=0
 CAPS_LIT=0
 for a in $AREAS; do
-  eval "lit=\$lit_$a n=\$n_$a kit=\$kit_$a free=\$free_$a"
+  lit="${AREA_LIT[$a]}"
+  n="${AREA_N[$a]}"
+  kit="${AREA_KIT[$a]}"
+  free="${AREA_FREE[$a]}"
   if [ "$a" = capsules ]; then
     CAPS_N=$n
     CAPS_KIT=$kit
@@ -197,26 +242,30 @@ case "$MODE" in
     printf 'capsules-raw-literals=%s\n' "$CAPS_LIT"
     ;;
   culprits)
-    # Legacy: every component off the SDK. Literal budgets: the files carrying
-    # the literals, so a grown budget's red names what owes the cleanup.
+    # Legacy: every component off the SDK, its missing class, and the first
+    # literal line it owes (when it owes one) - a red names the RESULT, as
+    # deadcode's `file:line: unreachable <func>` does. Literal budgets: one
+    # `<rel>:<line>: <text>` line per literal-bearing style line, so a grown
+    # count points at the exact literal to clean up.
     while IFS=$'\t' read -r rel area kit lit; do
       if [ "$kit" -eq 0 ] || [ "$lit" -gt 0 ]; then
         if [ "$kit" -eq 0 ] && [ "$lit" -gt 0 ]; then miss="both"
         elif [ "$kit" -eq 0 ]; then miss="no-kit"
         else miss="tokens"
         fi
-        printf 'sdk-legacy-components\t%s\tmissing=%s literals=%s\n' "$rel" "$miss" "$lit"
-      fi
-      if [ "$lit" -gt 0 ] && [ "$area" = capsules ]; then
-        printf 'capsules-raw-literals\t%s\t%s literal line(s)\n' "$rel" "$lit"
-      elif [ "$lit" -gt 0 ]; then
-        printf 'raw-style-literals\t%s\t%s literal line(s)\n' "$rel" "$lit"
+        if [ "$lit" -gt 0 ]; then
+          printf 'sdk-legacy-components\t%s (missing=%s literals=%s, e.g. %s)\n' \
+            "$rel" "$miss" "$lit" "${FIRST_LIT[$rel]}"
+        else
+          printf 'sdk-legacy-components\t%s (missing=%s)\n' "$rel" "$miss"
+        fi
       fi
     done <"$DETAIL"
+    cat "$LITS"
     ;;
   list)
     for area in $AREAS; do
-      eval "n=\$n_$area"
+      n="${AREA_N[$area]}"
       remaining=0
       body=""
       while IFS=$'\t' read -r rel rarea kit l; do
@@ -246,7 +295,10 @@ case "$MODE" in
   table)
     printf '%-10s %10s %8s %8s %8s\n' area components tier-a tier-b literals
     for area in $AREAS; do
-      eval "n=\$n_$area kit=\$kit_$area free=\$free_$area lit=\$lit_$area"
+      n="${AREA_N[$area]}"
+      kit="${AREA_KIT[$area]}"
+      free="${AREA_FREE[$area]}"
+      lit="${AREA_LIT[$area]}"
       printf '%-10s %10s %8s %8s %8s\n' "$area" "$n" "$kit" "$free" "$lit"
     done
     printf '%-10s %10s %8s %8s %8s\n' total "$N_TOTAL" "$KIT_TOTAL" "$LITFREE_TOTAL" "$LIT_TOTAL"
