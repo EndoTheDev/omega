@@ -27,8 +27,8 @@ func TestDesktopWindowOptionsKeepsTheNativeTitleBar(t *testing.T) {
 	if opts.Mac.TitleBar.Hide {
 		t.Error("the mac title bar is hidden: the window would have no traffic lights and no drag band")
 	}
-	if opts.MinWidth != 340 {
-		t.Errorf("MinWidth = %d, want 340: the SPA's narrow layout is designed for 340", opts.MinWidth)
+	if opts.MinWidth != 420 {
+		t.Errorf("MinWidth = %d, want 420: the band's fold range (620 then 470) sits inside the designed layout", opts.MinWidth)
 	}
 	if opts.MinHeight != 480 {
 		t.Errorf("MinHeight = %d, want 480: header, one message row, composer and statusbar need that height", opts.MinHeight)
