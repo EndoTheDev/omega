@@ -1179,9 +1179,10 @@ export interface NarrowHiddenEntry {
 
 /** pure window-narrow give-away: while `contentPx` cannot seat every fixed pane plus the
  *  flexible floors, edge panes collapse (inspector first unless just revealed, then
- *  sidebar). `hold` names the pane a stowed reopen just restored: it never yields to its
- *  own squeeze - the other edge gives way and the flexible main absorbs the remainder. A
- *  tree that still doesn't fit stops - a resize never prunes user splits. */
+ *  sidebar). `hold` names the pane a stowed reopen restored: it never yields while the
+ *  window stays at least as wide as that reopen - the other edge gives way and the
+ *  flexible main absorbs the remainder. A tree that still doesn't fit stops - a resize
+ *  never prunes user splits. */
 export function narrowGiveWay(
   tree: DockNode,
   contentPx: number,
@@ -1251,9 +1252,10 @@ export function revealEdgePane(
       }
     }
     // the reopen law: a stowed pane NEVER refuses - it takes min(stored, the room left
-    // once the other edge gives way), floored at PANE_OPEN_MIN. The reveal's own squeeze
-    // holds it (narrowGiveWay's `hold`), so the flexible main absorbs the remainder; the
-    // stored width stays in the layout record for a roomier window.
+    // once the other edge gives way), floored at PANE_OPEN_MIN. The give-way holds the
+    // restored pane while the window stays at least this wide (narrowGiveWay's `hold`),
+    // so the flexible main absorbs the remainder; the stored width stays in the layout
+    // record for a roomier window. A shrink past this width resumes the give-way.
     if (stowed) {
       const px = pane.fixed ?? PANE_OPEN_MIN;
       pane.fixed = reopenClamp(px, contentPx - (minDockPx(probe) - px));
@@ -3381,6 +3383,9 @@ export function createDock(store: Storage): DockApi {
   // the reveal's own squeeze: `component` orders the give-way, `hold` keeps the pane a
   // STOWED reopen restored (a mint already fits by the wall law and needs no hold)
   let revealPending: { component: "sidebar" | "inspector"; hold: boolean } | null = null;
+  // a held reopen outlives its own squeeze: the give-way keeps the restored pane while the
+  // window stays at least as wide as the reveal, and resumes the law once it shrinks past it
+  let revealedHold: { component: "sidebar" | "inspector"; atPx: number } | null = null;
   // the latest pane-area px the resize watcher measured - the reveal's fit-check reads it
   let lastContentPx: number | null = null;
   const revealRefused = ref<"sidebar" | "inspector" | null>(null);
@@ -3741,6 +3746,7 @@ export function createDock(store: Storage): DockApi {
       if (gone) {
         const comp = edgeComponentOf(gone);
         if (comp) {
+          if (revealedHold?.component === comp) revealedHold = null;
           if (gone.fixed !== null) rememberEdgePx(store, comp, gone.fixed);
           hiddenState[comp] = clone(gone);
           setClosed(comp, true);
@@ -3758,6 +3764,7 @@ export function createDock(store: Storage): DockApi {
       if (pane.fixed !== null) rememberEdgePx(store, component, pane.fixed);
       hiddenState[component] = clone(pane);
       setClosed(component, true);
+      if (revealedHold?.component === component) revealedHold = null;
       tree.value = hideEdgePane(tree.value, component);
     } else {
       // the fit-check runs BEFORE any state mutates.
@@ -3815,13 +3822,20 @@ export function createDock(store: Storage): DockApi {
     lastContentPx = contentPx;
     const pending = revealPending;
     revealPending = null;
+    if (pending?.hold) revealedHold = { component: pending.component, atPx: contentPx };
+    // a genuine shrink past the width the reveal took retires the hold: the give-way resumes
+    if (revealedHold && contentPx < revealedHold.atPx) revealedHold = null;
     const res = narrowGiveWay(
       tree.value,
       contentPx,
       pending?.component ?? null,
-      pending?.hold ? pending.component : null,
+      revealedHold?.component ?? null,
     );
-    if (!res.hidden.length) return;
+    if (!res.hidden.length) {
+      // seated again (a held pane may still be keeping it over): retire the protection
+      if (minDockPx(tree.value) <= contentPx) revealedHold = null;
+      return;
+    }
     // the pre-give-way snapshot first
     undoPush(tree.value);
     for (const h of res.hidden) {
@@ -3831,6 +3845,7 @@ export function createDock(store: Storage): DockApi {
       setClosed(h.component, true);
     }
     tree.value = res.tree;
+    if (minDockPx(res.tree) <= contentPx) revealedHold = null;
   };
 
   return {

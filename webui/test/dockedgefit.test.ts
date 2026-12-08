@@ -297,7 +297,8 @@ describe("toggleEdge reopen clamp: shrink then reopen", () => {
   it("the watcher's next squeeze at the same width keeps the revealed sidebar", async () => {
     // The boot chat is FLEXIBLE (floor 320), so the tree needs 320 + 320 + 4 = 644 to seat
     // a reopened sidebar. Under that the reveal's own squeeze hides by fallback order and
-    // used to take the pane it had just restored with it - it must not.
+    // used to take the pane it had just restored with it - it must not, and neither must
+    // the squeeze a later structural change issues at the same width.
     for (const contentPx of [632, 412]) {
       const mem = new MemoryStorage();
       const dock = createDock(mem as unknown as Storage);
@@ -309,17 +310,38 @@ describe("toggleEdge reopen clamp: shrink then reopen", () => {
       dock.narrowSqueeze(contentPx); // the window shrank below the stored width
       dock.toggleEdge("sidebar", "before"); // reopen
       await flush();
-      dock.narrowSqueeze(contentPx); // app.vue's tree watcher issues this right after
-      const pane = findEdgePane(dock.tree.value, "sidebar");
-      assert.ok(pane, `content ${contentPx}: the give-way keeps the pane it just restored`);
-      assert.equal(pane!.fixed, 320, `content ${contentPx}: the sidebar floor`);
-      assert.equal(dock.revealRefused.value, null, `content ${contentPx}: no toast`);
-      assert.equal(
-        recalledEdgePx(mem as unknown as Storage, "sidebar"),
-        900,
-        `content ${contentPx}: the record keeps the stored width`,
-      );
+      for (const pass of [1, 2]) {
+        dock.narrowSqueeze(contentPx); // app.vue's tree watcher issues this right after
+        const pane = findEdgePane(dock.tree.value, "sidebar");
+        assert.ok(pane, `content ${contentPx}, squeeze ${pass}: the give-way keeps the restored pane`);
+        assert.equal(pane!.fixed, 320, `content ${contentPx}, squeeze ${pass}: the sidebar floor`);
+        assert.equal(dock.revealRefused.value, null, `content ${contentPx}, squeeze ${pass}: no toast`);
+        assert.equal(
+          recalledEdgePx(mem as unknown as Storage, "sidebar"),
+          900,
+          `content ${contentPx}, squeeze ${pass}: the record keeps the stored width`,
+        );
+      }
     }
+  });
+
+  it("a shrink past the reveal width resumes the give-way", async () => {
+    const mem = new MemoryStorage();
+    const dock = createDock(mem as unknown as Storage);
+    await flush();
+    dock.tree.value = makeSplit("row", [makePane("sidebar", 900, "left"), makePane("chat", null)]);
+    await flush();
+    dock.toggleEdge("sidebar", "before");
+    await flush();
+    dock.narrowSqueeze(632);
+    dock.toggleEdge("sidebar", "before"); // reopen at 320, held
+    await flush();
+    dock.narrowSqueeze(632);
+    assert.ok(findEdgePane(dock.tree.value, "sidebar"), "held at the reveal width");
+    // the user drags the window narrower still: the give-way law takes over again
+    dock.narrowSqueeze(500);
+    assert.equal(findEdgePane(dock.tree.value, "sidebar"), null, "the pane yields on a real shrink");
+    assert.equal(recalledEdgePx(mem as unknown as Storage, "sidebar"), 320, "the stow records its visible width");
   });
 
   it("with the other edge docked, the give-way stows IT and the sidebar keeps its room", async () => {
