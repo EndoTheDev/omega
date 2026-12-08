@@ -34,11 +34,39 @@ export function rowDropTargetAt(
   y: number,
 ): StackDropTarget | null {
   const others = rows.filter((r) => r.index !== from);
-  if (!others.length) return null;
-  let hit = others[0]!;
-  for (const r of others) if (y >= r.top) hit = r;
+  const hit = rowHitAt(others, y);
+  return hit ? { over: hit.row.index, edge: hit.edge } : null;
+}
+
+/** PURE: the row and side a FOREIGN view's drop at `y` names. Every rendered row joins the
+ *  read, the host's own row (index -1) included: it is the list's top, since the host never
+ *  leaves its slot. Shares rowDropTargetAt's geometry - one read, two gestures. */
+export function foreignDropTargetAt(
+  rows: readonly StackRowRect[],
+  y: number,
+): StackDropTarget | null {
+  const hit = rowHitAt(rows, y);
+  return hit ? { over: hit.row.index, edge: hit.edge } : null;
+}
+
+/** PURE: the member-list index a foreign landing takes. No lift happens in this list, so
+ *  the side of the hit row IS the slot; the host row folds to the top. */
+export function foreignInsertIndex(target: StackDropTarget): number {
+  if (target.over < 0) return 0;
+  return target.edge === "before" ? target.over : target.over + 1;
+}
+
+/** the pointer's row: the last one whose top the pointer has passed, its nearer half the
+ *  side. Null when there is no row to land on. */
+function rowHitAt(
+  rows: readonly StackRowRect[],
+  y: number,
+): { row: StackRowRect; edge: "before" | "after" } | null {
+  if (!rows.length) return null;
+  let hit = rows[0]!;
+  for (const r of rows) if (y >= r.top) hit = r;
   const edge = y < hit.top + (hit.bottom - hit.top) / 2 ? "before" : "after";
-  return { over: hit.index, edge };
+  return { row: hit, edge };
 }
 
 /** PURE: the `to` index reorderMembers takes (the insertion point AFTER the lift). */
