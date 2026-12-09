@@ -70,7 +70,8 @@ type Config struct {
 	Kanban          KanbanConfig      `yaml:"kanban"`
 	Continuous      continuous.Config `yaml:"continuous"`
 	// Trust is the whole trust module's section: the approval guard and the verdict cards
-	// live under it. The per-folder levels are trust.yaml beside this file, not a key here.
+	// live under it, and levels_file names the per-folder level store (empty = trust.yaml
+	// beside this file).
 	Trust   TrustConfig   `yaml:"trust"`
 	Process ProcessConfig `yaml:"process"`
 	// Updates is the update channel: one engine, release-managed installs only.
