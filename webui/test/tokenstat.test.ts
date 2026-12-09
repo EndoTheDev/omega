@@ -89,7 +89,7 @@ describe("one writer, one meaning (source pins)", () => {
   });
 
   it("the bar marks the estimate and keeps the ONE label", () => {
-    assert.match(bar, /tokens: "tokens used, active session"/, "the label word lives in the record");
+    assert.match(bar, /tokens: "tokens spent, active session"/, "the label word lives in the record");
     assert.match(bar, /:title="METRIC_LABEL\.tokens"\s*:aria-label="METRIC_LABEL\.tokens"/, "one string serves title and aria");
     assert.match(bar, /\{\{ tokensEstimated \? "~" : "" \}\}\{\{ tokens \}\}/, "the estimate marker rides the figure");
     assert.match(bar, /tokensEstimated\?: boolean/);

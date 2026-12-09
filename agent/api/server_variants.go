@@ -3,6 +3,7 @@ package api
 // Variant surface: GET /sessions/{id}/variants serves the branch-point metadata.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -68,12 +69,28 @@ func (s *Server) handleSessionVariants(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "get session: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.persistActiveRunUsage(r.Context(), id, updated)
 	if c := s.chat; c != nil && c.srv.Load() != nil {
 		if focusID, running := c.focus(); focusID == id {
 			c.push(c.buildPanel(id, running))
 		}
 	}
 	s.writeVariants(w, http.StatusOK, updated)
+}
+
+// persistActiveRunUsage rewrites the session row's last_run usage from the path this
+// selection just made active, so the session list row follows a branch switch the same
+// way the context meter does. The rates stay the session's own - a switch measures none.
+// A failed write never unmakes the selection: GET /sessions/{id}/context reads the path
+// itself, so the meter stays truthful and the row catches up on the next run.
+func (s *Server) persistActiveRunUsage(ctx context.Context, id string, view core.ActiveView) {
+	prompt, completion := stampedUsage(pathMessages(view.Path))
+	block := &core.LastRunStats{PromptTokens: prompt, CompletionTokens: completion}
+	if sess, err := s.store.GetSession(ctx, id); err == nil && sess.LastRun != nil {
+		block.TokensPerSecond = sess.LastRun.TokensPerSecond
+		block.ChunksPerSecond = sess.LastRun.ChunksPerSecond
+	}
+	_ = s.store.SetSessionLastRun(ctx, id, block)
 }
 
 // writeVariants serves the variants block.

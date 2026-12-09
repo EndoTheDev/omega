@@ -93,10 +93,15 @@ type Session struct {
 	Summary string `json:"summary,omitempty"`
 }
 
-// LastRunStats is one completed run's average rates, written with the run's final usage.
+// LastRunStats is one completed run's provider-reported usage plus its average rates,
+// written with the run's final usage. The token fields are the run's own report - the
+// same numbers the context meter reads off the run's last assistant record - and 0 means
+// the provider reported none.
 type LastRunStats struct {
-	TokensPerSecond int `json:"tokens_per_second"`
-	ChunksPerSecond int `json:"chunks_per_second"`
+	PromptTokens     int `json:"prompt_tokens,omitempty"`
+	CompletionTokens int `json:"completion_tokens,omitempty"`
+	TokensPerSecond  int `json:"tokens_per_second"`
+	ChunksPerSecond  int `json:"chunks_per_second"`
 }
 
 type SessionCounts struct {

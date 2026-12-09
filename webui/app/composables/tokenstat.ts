@@ -2,6 +2,8 @@
 // CUMULATIVE provider-reported usage - the store adds every run's prompt and
 // completion to the session row (store.AddSessionTokens), so a live run and
 // its reload must render the same number. Every writer paints through here.
+// The context meter is a DIFFERENT number: the active branch's latest run
+// (meterTokens below), so a retry sibling never swells it.
 
 export interface SessionTokens {
   /** cumulative tokens used by the session: the store row's prompt + completion */
@@ -30,6 +32,17 @@ export function usageTokens(
  */
 export function estimateTokens(base: number, runOutputChars: number): SessionTokens {
   return { total: base + Math.ceil(Math.max(0, runOutputChars) / 4), estimated: true };
+}
+
+/**
+ * The context meter's numerator: the ACTIVE branch's latest completed run - that run's
+ * provider-reported prompt + completion, never the session's lifetime sum (a retry
+ * sibling must not add to it). A path with no stamped run answers with the wire
+ * estimate: no report is not a zero context.
+ */
+export function meterTokens(runTokens: number, wireTokens: number): number {
+  if (Number.isFinite(runTokens) && runTokens > 0) return runTokens;
+  return Number.isFinite(wireTokens) && wireTokens > 0 ? wireTokens : 0;
 }
 
 /**

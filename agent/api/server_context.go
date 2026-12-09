@@ -14,9 +14,37 @@ import (
 // is agent.EstimateTokens over agent.DeriveWire, the same pair the compaction machinery
 // budgets with, so the dialog can never quote a number the compactor disagrees with.
 type sessionContextInfo struct {
-	Tokens        int    `json:"tokens"`
+	Tokens int `json:"tokens"`
+	// RunTokens is the ACTIVE branch's latest completed run: that run's own
+	// provider-reported prompt plus completion, read off the newest stamped assistant
+	// record on the active path. No estimate lands here. 0 means no stamped run answers
+	// this path (a session whose runs predate the stamp); the client falls back to Tokens.
+	RunTokens     int    `json:"run_tokens"`
 	ContextWindow int    `json:"context_window"`
 	Model         string `json:"model,omitempty"`
+}
+
+// stampedUsage walks a path from its tail and answers the newest stamped assistant's
+// provider-reported usage - the closing call's report of the latest run. The walk is
+// what follows a variant switch: the ACTIVE sibling's own record answers, never the
+// retry that lost the selection. Zero and zero means no record on the path carries a
+// report (runs that predate the stamp).
+func stampedUsage(msgs []core.Message) (prompt, completion int) {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if a, ok := msgs[i].(core.Assistant); ok && (a.PromptTokens > 0 || a.CompletionTokens > 0) {
+			return a.PromptTokens, a.CompletionTokens
+		}
+	}
+	return 0, 0
+}
+
+// pathMessages maps a stored path onto its message payloads for stampedUsage.
+func pathMessages(path []core.StoredMessage) []core.Message {
+	msgs := make([]core.Message, len(path))
+	for i, row := range path {
+		msgs[i] = row.Message
+	}
+	return msgs
 }
 
 // contextWindowFor resolves one model slot to its provider's context window, probing once
@@ -104,8 +132,10 @@ func (s *Server) handleSessionContext(w http.ResponseWriter, r *http.Request) {
 	if window <= 0 {
 		window = agent.DefaultContextWindow
 	}
+	runPrompt, runCompletion := stampedUsage(wire)
 	writeJSON(w, http.StatusOK, sessionContextInfo{
 		Tokens:        agent.EstimateTokens(wire),
+		RunTokens:     runPrompt + runCompletion,
 		ContextWindow: window,
 		Model:         slot,
 	})

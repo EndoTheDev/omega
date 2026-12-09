@@ -223,10 +223,13 @@ func TestRunMeterStats(t *testing.T) {
 		t.Fatalf("stats = %+v, want 30 tok/s 6 ch/s", got)
 	}
 
-	// Shorter than the 0.2s floor: no honest average, nothing written.
+	// Shorter than the 0.2s floor: no honest average, so the rates stay zero - the run's
+	// own usage still rides, because the session row renders it.
 	m = &runMeter{started: time.Unix(1000, 0), lastChunk: time.Unix(1000, 100000000), chunks: 3}
-	if got := m.stats(streamUsage{completion: 40}); got != nil {
-		t.Fatalf("sub-floor stats = %+v, want nil", got)
+	if got := m.stats(streamUsage{prompt: 5, completion: 40}); got == nil ||
+		got.PromptTokens != 5 || got.CompletionTokens != 40 ||
+		got.TokensPerSecond != 0 || got.ChunksPerSecond != 0 {
+		t.Fatalf("sub-floor stats = %+v, want the run's usage and zero rates", got)
 	}
 
 	m = &runMeter{started: time.Unix(1000, 0), lastChunk: time.Unix(1010, 0), chunks: 12}
@@ -234,10 +237,11 @@ func TestRunMeterStats(t *testing.T) {
 		t.Fatalf("no-usage stats = %+v, want nil", got)
 	}
 
-	// No chunks (an error run that never streamed): nothing written.
+	// No chunks (an error run that never streamed): the usage still rides, rates stay zero.
 	m = &runMeter{started: time.Unix(1000, 0)}
-	if got := m.stats(streamUsage{completion: 40}); got != nil {
-		t.Fatalf("no-chunk stats = %+v, want nil", got)
+	if got := m.stats(streamUsage{prompt: 5, completion: 40}); got == nil ||
+		got.PromptTokens != 5 || got.CompletionTokens != 40 || got.TokensPerSecond != 0 {
+		t.Fatalf("no-chunk stats = %+v, want the run's usage and zero rates", got)
 	}
 
 	// Rounding: 10 tokens over 3 chunks in 0.3s -> 33 tok/s, 10 ch/s.

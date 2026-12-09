@@ -48,6 +48,7 @@ import {
   fetchQueue,
   deleteQueueRow,
   sendSteer,
+  fetchSessionContext,
   type QueuedRow,
   type OmegaMessage,
   type RestoreTranscript,
@@ -99,6 +100,11 @@ export interface ChatState {
   tokensEstimated: boolean;
   // the last STORE-reported cumulative total: the base a live run counts onto
   tokensDurable: number;
+  // the context meter's two numbers, both from GET /sessions/{id}/context: the active
+  // branch's latest completed run (provider-reported) and the wire estimate it falls
+  // back to when no run on the path carries a report
+  runTokens: number;
+  contextTokens: number;
   // the latest response's prompt-cache share (percent, one decimal); null = the
   // provider reported no cache figure - the bar leaves the slot empty, never 0%
   cachePercent: number | null;
@@ -143,6 +149,8 @@ export const DEFAULT_CHAT_STATE: ChatState = {
   tokens: 0,
   tokensEstimated: false,
   tokensDurable: 0,
+  runTokens: 0,
+  contextTokens: 0,
   cachePercent: null,
   tokensPerSecond: 0,
   liveDeltasPerSecond: 0,
@@ -478,6 +486,23 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
     st.tokensDurable = Math.max(0, total);
   }
 
+  // The context meter's numbers, from the ONE source of truth. A load, a run end and a
+  // variant switch all land here, so the meter follows the active branch - a retry
+  // sibling never adds to it - and the session row reads the same reported usage.
+  async function refreshContext(st: ChatState): Promise<void> {
+    const sid = st.sessionId;
+    if (!sid) return;
+    try {
+      const info = await fetchSessionContext(sid, "");
+      // a tab re-pointed mid-read never adopts foreign numbers
+      if (st.sessionId !== sid) return;
+      st.runTokens = info.run_tokens ?? 0;
+      st.contextTokens = info.tokens ?? 0;
+    } catch {
+      // a probe is a nicety: a fault leaves the numbers the surface already holds
+    }
+  }
+
   function ensureState(key: string, sessionId: string | null = null, ephemeral?: boolean): ChatState {
     let st = states.get(key);
     if (!st) {
@@ -492,6 +517,8 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
         tokens: 0,
         tokensEstimated: false,
         tokensDurable: 0,
+        runTokens: 0,
+        contextTokens: 0,
         cachePercent: null,
         tokensPerSecond: 0,
         liveDeltasPerSecond: 0,
@@ -517,6 +544,8 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
       st.sessionId = sessionId;
       // a DIFFERENT session starts at its own total: the previous one is not its base
       paintDurable(st, 0);
+      st.runTokens = 0;
+      st.contextTokens = 0;
       st.cachePercent = null;
     }
     if (ephemeral !== undefined) st.ephemeral = ephemeral;
@@ -755,6 +784,7 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
         st.tokensPerSecond = durable.tps;
         st.lastChunksPerSecond = durable.cps;
       }
+      await refreshContext(st);
       // the title goroutine writes the label seconds after the run ends; ephemeral sessions never grow one
       if (!st.ephemeral && (!row || !row.label)) {
         setTimeout(() => {
@@ -813,6 +843,7 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
       paintDurable(st, durable.tokens);
       st.tokensPerSecond = durable.tps;
       st.lastChunksPerSecond = durable.cps;
+      await refreshContext(st);
       // restore IS rendering where the canvas panel does not cover, through the cache, so rows keep their instance.
       // The run's write record rides the response: the notice row is the last transcript row.
       st.restored = restoreFor(st).apply(detail.items, sessionId, detail.files);

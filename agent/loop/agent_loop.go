@@ -149,6 +149,12 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 
 	turns := 0
 	overflowRetries := 0
+	// The latest provider call's own reported usage. Each call re-sends the same wire,
+	// so a call's report IS the run's context; summing across calls would bill the
+	// context once per tool round. Every persisted assistant record carries the latest
+	// call's pair, so the run's LAST record carries the closing call's report - the
+	// number the context meter shows.
+	callPrompt, callCompletion := 0, 0
 
 	// The run's home id: yield-class calls dispatch only for a run with a HOME. Store-backed
 	// sessions re-enter through the durable table, `eph-` homes through the serving shell's
@@ -256,6 +262,17 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			case core.StreamEnd:
 				finishReason = e.FinishReason
 				streamErr = e.Error
+				// Replace, never accumulate: this call's report is the context. The
+				// reset first means a call reporting none leaves the pair empty, so
+				// its record goes unstamped and the meter walks back to the call
+				// before it - the last report the provider actually made.
+				callPrompt, callCompletion = 0, 0
+				if e.PromptEvalCount != nil {
+					callPrompt = *e.PromptEvalCount
+				}
+				if e.EvalCount != nil {
+					callCompletion = *e.EvalCount
+				}
 			}
 			opts.Events <- core.StreamEvent{Event: event}
 		}
@@ -300,6 +317,10 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			assistant.Thinking = &text
 		}
 		assistant.ToolCalls = toolCalls
+		if callPrompt > 0 || callCompletion > 0 {
+			assistant.PromptTokens = callPrompt
+			assistant.CompletionTokens = callCompletion
+		}
 		if thinkMs, respMs := meter.spans(); thinkMs > 0 || respMs > 0 {
 			assistant.Timing = &core.Timing{ThinkingMs: thinkMs, ResponseMs: respMs}
 		}

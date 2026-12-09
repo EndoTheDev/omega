@@ -943,22 +943,25 @@ func (m *runMeter) tick(event core.Event) {
 	}
 }
 
-// stats computes the run's average rates over its streaming wall
-// clock. A provider that reported no completion tokens, or a run too
-// short to average honestly (same 0.2s floor the live meter applies),
-// yields nil - the caller keeps any previous block instead.
+// stats carries the run's provider-reported usage, plus its average rates when they can
+// be measured honestly. The usage always rides (nil only when the provider reported
+// none); a run too short for an honest average (same 0.2s floor the live meter applies)
+// answers zero rates and the caller keeps the previous ones.
 func (m *runMeter) stats(usage streamUsage) *core.LastRunStats {
-	if usage.completion <= 0 || m.chunks == 0 || m.lastChunk.IsZero() {
+	if usage.prompt <= 0 && usage.completion <= 0 {
 		return nil
+	}
+	stats := &core.LastRunStats{PromptTokens: usage.prompt, CompletionTokens: usage.completion}
+	if usage.completion <= 0 || m.chunks == 0 || m.lastChunk.IsZero() {
+		return stats
 	}
 	elapsed := m.lastChunk.Sub(m.started).Seconds()
 	if elapsed <= 0.2 {
-		return nil
+		return stats
 	}
-	return &core.LastRunStats{
-		TokensPerSecond: int(math.Round(float64(usage.completion) / elapsed)),
-		ChunksPerSecond: int(math.Round(float64(m.chunks) / elapsed)),
-	}
+	stats.TokensPerSecond = int(math.Round(float64(usage.completion) / elapsed))
+	stats.ChunksPerSecond = int(math.Round(float64(m.chunks) / elapsed))
+	return stats
 }
 
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
@@ -1529,8 +1532,24 @@ func (s *Server) persistAssistant(ctx context.Context, prov agent.Provider, req 
 	if err := s.store.AddSessionTokens(ctx, req.SessionID, usage.prompt, usage.completion); err != nil {
 		return fmt.Errorf("persist usage: %w", err)
 	}
-	// the run's last-known rates ride the same persist; a nil block.
+	// the run's last-known rates ride the same persist; a block with zero rates (a run too
+	// short to average) keeps the previous rates and carries only the run's usage.
 	if last != nil {
+		if last.TokensPerSecond == 0 && last.ChunksPerSecond == 0 {
+			if sess, err := s.store.GetSession(ctx, req.SessionID); err == nil && sess.LastRun != nil {
+				last.TokensPerSecond = sess.LastRun.TokensPerSecond
+				last.ChunksPerSecond = sess.LastRun.ChunksPerSecond
+			}
+		}
+		// The block's usage is the same read the meter answers - the active path's
+		// newest stamp - so the row can never disagree with run_tokens. stats() hands
+		// the run's SUMMED usage, which a tool round would bill once per provider
+		// call; it stands only for paths with no stamp to read (runs that predate it).
+		if view, err := s.store.GetActiveView(ctx, req.SessionID); err == nil {
+			if prompt, completion := stampedUsage(pathMessages(view.Path)); prompt > 0 || completion > 0 {
+				last.PromptTokens, last.CompletionTokens = prompt, completion
+			}
+		}
 		if err := s.store.SetSessionLastRun(ctx, req.SessionID, last); err != nil {
 			return fmt.Errorf("persist last run: %w", err)
 		}

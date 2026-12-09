@@ -81,9 +81,16 @@ type Assistant struct {
 	Thinking  *string    `json:"thinking,omitempty"`
 	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
 	Content   string     `json:"content"`
-	Timing    *Timing    `json:"timing,omitempty"`
-	Timestamp string     `json:"timestamp,omitempty"`
-	ParentID  string     `json:"parent_id,omitempty"`
+	// PromptTokens and CompletionTokens are the LATEST provider call's own reported
+	// usage for the run this record belongs to: every call re-sends the same wire,
+	// so the closing call's report is the run's context - the number the meter
+	// measures, never the sum over calls (the ledger keeps that). 0 means the call
+	// reported none.
+	PromptTokens     int     `json:"prompt_tokens,omitempty"`
+	CompletionTokens int     `json:"completion_tokens,omitempty"`
+	Timing           *Timing `json:"timing,omitempty"`
+	Timestamp        string  `json:"timestamp,omitempty"`
+	ParentID         string  `json:"parent_id,omitempty"`
 }
 
 func (Assistant) isMessage() {}

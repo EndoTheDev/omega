@@ -83,6 +83,10 @@ export interface Session {
 
 // one completed run's average rates, server-computed; absent on sessions that never ran.
 export interface LastRunStats {
+  // the run's provider-reported usage: the same numbers GET /sessions/{id}/context
+  // answers as run_tokens (0/absent when the provider reported none)
+  prompt_tokens?: number;
+  completion_tokens?: number;
   tokens_per_second?: number;
   chunks_per_second?: number;
 }
@@ -1366,7 +1370,11 @@ export function rowMeta(s: Session): string {
   if (s.message_count != null && s.message_count > 0)
     parts.push(`${s.message_count} msgs`);
   if ((s.tool_count ?? 0) > 0) parts.push(`${s.tool_count} tools`);
-  const tokens = (s.prompt_tokens ?? 0) + (s.completion_tokens ?? 0);
+  // The row reads the ACTIVE branch's latest run - the same number the context meter
+  // shows - never the session lifetime sum, which climbs once per retry sibling. A row
+  // whose runs predate the stamp falls back to the lifetime figure it always showed.
+  const run = (s.last_run?.prompt_tokens ?? 0) + (s.last_run?.completion_tokens ?? 0);
+  const tokens = run > 0 ? run : (s.prompt_tokens ?? 0) + (s.completion_tokens ?? 0);
   if (tokens > 0) parts.push(`${formatTokens(tokens)} tok`);
   return parts.join(" - ");
 }
@@ -2044,8 +2052,9 @@ export async function fetchHealthInfo(): Promise<HealthInfo | null> {
 }
 
 // persistedTelemetry picks the status bar's durable values from a session row: the
-// row's token total (prompt + completion, exactly what the sidebar's tok readout shows)
-// and the last-run average rates.
+// LIFETIME token sum (prompt + completion, the cost ledger the store keeps adding across
+// runs) and the last-run average rates. The context meter does NOT read this figure -
+// it reads the active branch's latest run (GET /sessions/{id}/context run_tokens).
 export function persistedTelemetry(
   s: Session | undefined,
 ): { tokens: number; tps: number; cps: number } {
@@ -2962,7 +2971,10 @@ export async function setSessionContext(
 
 /** one GET /sessions/{id}/context answer: the model-switch dialog's two numbers. */
 export interface SessionContextInfo {
+  /** the live context ESTIMATE of the active-path wire (the compactor's own budget) */
   tokens: number;
+  /** the active branch's latest completed run, provider-REPORTED; 0 = no stamped run */
+  run_tokens: number;
   context_window: number;
   model?: string;
 }
