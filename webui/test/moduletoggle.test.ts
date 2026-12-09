@@ -67,3 +67,29 @@ test("not-toggleable states the always-on law instead", () => {
   assert.equal(toggleNote(row({ toggleable: false }), false), law);
   assert.equal(toggleNote(row({ toggleable: false }), true), law);
 });
+
+// the merged trust module: ONE row, one switch, no approval/verdict twins
+
+test("the merged module list carries one trust row and no approval/verdict rows", () => {
+  const out = normalizeModulesPayload({
+    modules: [
+      { name: "trust", state: "mounted", toggleable: true, dependents: [] },
+      { name: "terminal", state: "mounted", toggleable: true, dependents: [] },
+    ],
+    refusals: [],
+  });
+  const names = out.modules.map((m) => m.name);
+  assert.ok(names.includes("trust"), "the trust row is the module's one row");
+  assert.ok(!names.includes("approval"), "the old approval module row is gone");
+  assert.ok(!names.includes("verdict"), "the old verdict module row is gone");
+  assert.equal(out.modules.filter((m) => m.name === "trust").length, 1, "exactly one trust row");
+});
+
+test("the trust row takes the one-click toggle like any switchable module", () => {
+  assert.equal(toggleNote(row({ name: "trust" }), true), "", "enable needs no confirm");
+  assert.equal(
+    toggleNote(row({ name: "trust", dependents: [] }), false),
+    "",
+    "off names no dependent it would strand",
+  );
+});

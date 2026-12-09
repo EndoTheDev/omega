@@ -19,7 +19,7 @@ import (
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
-	"github.com/EndoTheDev/omega/harness/verdict"
+	"github.com/EndoTheDev/omega/harness/trust/verdict"
 	"github.com/EndoTheDev/omega/llm"
 )
 

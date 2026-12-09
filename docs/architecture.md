@@ -11,7 +11,7 @@ webui (Nuxt SPA, embedded) -> HTTP channel -> agent (loop + tools) -> llm (provi
 | LLM     | `llm`       | Shared provider infra: SSE streaming client, retry, the think-level ladder, image sniffing; the core wire-shape aliases (`llm.ToolSchema`, `llm.ModelInfo`) - it carries no provider contract (consumers declare their own faces)                                                                                                                                                                                                                                                                         |
 | CLI     | `cmd/omega` | Entry point, CLI loop + setup, project context, trust gate, config loading (YAML + env + defaults), hot-reload                                                                                                                                                                                                                                                                                                                                                                                            |
 | Desktop | `cmd/omega` | `omega desktop`: a Wails v3 window that guarantees one agent instance exists and connects to its origin (detached `omega serve` when none answers; the shell never runs a core). Windows, macOS and linux assets (linux builds with `-tags "desktop,gtk3"`; the plain linux build has no window); `--headless-health` is the portable gate surface. See [adr/0010](adr/0010-embedded-core-desktop-shell.md)                                                                                               |
-| Modules | `harness/`  | In-process Go packages: provider, store, datadir, skills, compactor, observability (logging + the run-event ring, the 0.17.3 fold), memory, prompt, tools, files (the files tool + the /files explorer routes, split out of tools), mcp, delegate, cron, verdict, approval, continuous, notifications, terminal (module `terminal` - the dir, the plugin name and the dockable id agree; it carries shell.run/list/read/kill + the terminal pane), browser, kanban, trust + `datadir` (the imported leaf) |
+| Modules | `harness/`  | In-process Go packages: provider, store, datadir, skills, compactor, observability (logging + the run-event ring, the 0.17.3 fold), memory, prompt, tools, files (the files tool + the /files explorer routes, split out of tools), mcp, delegate, cron, continuous, notifications, terminal (module `terminal` - the dir, the plugin name and the dockable id agree; it carries shell.run/list/read/kill + the terminal pane), browser, kanban, trust (one module: the gate, the approval guard and the verdict cards live in `harness/trust`, `harness/trust/approval`, `harness/trust/verdict`) + `datadir` (the imported leaf) |
 
 ### Import direction
 
@@ -220,7 +220,7 @@ outside the list is a design event, argued in a card:
 | `logger`    | operational logging        | `harness/observability` (the folded logging half)    |
 | `compactor` | context compaction         | `harness/compactor`                                  |
 | `prompt`    | system prompt + guidelines | `harness/prompt`                                     |
-| `approvals` | the smart approval gate    | `harness/approval`                                   |
+| `approvals` | the smart approval gate    | `harness/trust/approval` (a part of the trust module) |
 
 Floor detail: `provider` refuses the boot upstream (the unconfigured
 host posture). The host binds `store` itself (`cmd/omega/main.go`,
@@ -424,7 +424,7 @@ The movers' tombstones (the capsule their surface rides):
 | `server_insights.go`   | harness/store (GET /insights)                    |
 | `server_agents.go`     | harness/continuous (the roster)                  |
 | `server_workspaces.go` | harness/files (the workspaces picker)            |
-| `server_verdicts.go`   | harness/verdict (the verdict answer surface)     |
+| `server_verdicts.go`   | harness/trust (the verdict cards' answer surface)|
 | `server_notify.go`     | harness/notifications (the finished-things face) |
 | `server_skills.go`     | harness/skills (the skills content view)         |
 

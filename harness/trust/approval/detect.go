@@ -11,7 +11,7 @@ import (
 
 type Risk struct {
 	WouldInterrupt bool
-	Reasons []string
+	Reasons        []string
 	// Findings carries the same hits as structured records, one per reason with its
 	// severity tier. The LEGACY shell rules ride Tiered=false, so their routing is
 	// untouched (a hit still means "interrupt"); the severity is what the audit row and

@@ -9,15 +9,15 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-func verdictHandler(p *Plugin) func(context.Context, string, string) (core.CommandResult, error) {
+func verdictHandler(hub *Hub) func(context.Context, string, string) (core.CommandResult, error) {
 	return func(_ context.Context, name, args string) (core.CommandResult, error) {
 		if name != "/verdict" {
 			return core.CommandResult{}, core.CommandMiss(name)
 		}
-		if p.hub == nil {
+		if hub == nil {
 			return core.CommandResult{}, fmt.Errorf("verdicts seam not mounted")
 		}
-		cards := p.hub.Pending("")
+		cards := hub.Pending("")
 		if len(cards) == 0 {
 			return core.CommandResult{Text: "[verdicts] no pending verdict cards"}, nil
 		}
@@ -42,7 +42,7 @@ func verdictHandler(p *Plugin) func(context.Context, string, string) (core.Comma
 		if perr != nil {
 			return core.CommandResult{}, perr
 		}
-		if _, err := p.hub.Answer("", card.ID, v); err != nil {
+		if _, err := hub.Answer("", card.ID, v); err != nil {
 			return core.CommandResult{}, err
 		}
 		return core.CommandResult{Text: "answered: " + formatVerdict(card, v)}, nil

@@ -321,6 +321,51 @@ func TestRunUnknownTool(t *testing.T) {
 	}
 }
 
+// TestRunGatedToolNamesItsModule: a call naming a tool the gate cut answers the module that
+// owns the switch, never the "unknown tool" loop-back a typo gets.
+func TestRunGatedToolNamesItsModule(t *testing.T) {
+	provider := testutil.NewScripts[agent.Provider]("test",
+		[]core.ProviderStreamEvent{
+			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "shell.run", Arguments: map[string]any{"command": "echo hi"}}},
+			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "done"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+	)
+
+	events := make(chan core.Event, 64)
+	go func() {
+		defer close(events)
+		Loop{}.Run(context.Background(), agent.LoopOptions{
+			Provider:   provider,
+			Messages:   []core.Message{core.NewUser("run echo hi")},
+			Tools:      map[string]core.Tool{},
+			GatedTools: map[string]string{"shell.run": "trust"},
+			Events:     events,
+		})
+	}()
+
+	var toolResult *core.ToolResult
+	for e := range events {
+		if tre, ok := e.(core.ToolResultEvent); ok {
+			tr := tre.Message
+			toolResult = &tr
+		}
+	}
+	if toolResult == nil {
+		t.Fatal("no ToolResultEvent received")
+	}
+	if !strings.Contains(toolResult.Content, "the trust module is off") ||
+		!strings.Contains(toolResult.Content, "shell.run") {
+		t.Fatalf("tool result = %q, want the trust module named", toolResult.Content)
+	}
+	if !toolResult.IsError {
+		t.Error("tool result should have IsError=true")
+	}
+}
+
 // TestRunThinkingChunk covers lines 153-154: the provider sends ThinkingChunk events.
 func TestRunThinkingChunk(t *testing.T) {
 	provider := testutil.New[agent.Provider]("test",

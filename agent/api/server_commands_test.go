@@ -18,7 +18,7 @@ import (
 	"github.com/EndoTheDev/omega/harness/notifications"
 	"github.com/EndoTheDev/omega/harness/observability"
 	"github.com/EndoTheDev/omega/harness/store"
-	"github.com/EndoTheDev/omega/harness/verdict"
+	"github.com/EndoTheDev/omega/harness/trust"
 )
 
 // listingSkills serves the serving surface's own face.
@@ -209,7 +209,7 @@ func mountRealChain(t *testing.T) *core.Context {
 		observability.NewPlugin(),
 		store.NewPlugin(),
 		notifications.NewPlugin(),
-		verdict.NewPlugin(),
+		trust.NewPlugin(),
 		cron.NewPlugin(),
 	}
 	ctx := &core.Context{CWD: t.TempDir(), Configs: agent.RouteConfigs(plugins, nil)}

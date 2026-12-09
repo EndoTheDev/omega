@@ -15,43 +15,18 @@ type Config struct {
 	TimeoutSeconds int
 }
 
-// Plugin mounts the verdicts seam and its surfaces. The hub is built once and shared by the
-// tool (the blocking Ask), the HTTP channel (the answer POSTs) and the /verdict command -
-// that one object is the single-answer race.
-type Plugin struct {
-	hub    *Hub
-	routes *Routes
-}
-
-var _ agent.Plugin = (*Plugin)(nil)
-
-func (p *Plugin) Name() string { return "verdict" }
-
-func (p *Plugin) Description() string {
-	return "verdict cards: the request action hard-pauses a turn until the user answers by click or type"
-}
-
-func (p *Plugin) ConfigKey() string { return "verdicts" }
-
-// Provides: verdicts (exclusive) plus the tools and prompt sections this capsule ships.
-// Requires store and logger (the hub captures the logger offer at Mount).
-func (p *Plugin) Provides() []string { return []string{"verdicts", "tools", "prompt_sections"} }
-func (p *Plugin) Requires() []string { return []string{"store", "logger"} }
-
-// MountWithAPI builds the hub from the seams the mount reads in place. Capsule posture:
-// this registration is the module's whole surface - the seam, the blocking verdict tool,
-// the /verdict command, the /verdicts REST routes and the prompt section. The CLI loop's
-// busy-time answer path reads the same seam and is nil-guarded: no mount, no answering.
-func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error {
-	p.hub = NewHub(seam[agent.StoreProvider](ctx, "store"), seam[agent.LoggerProvider](ctx, "logger"))
-	// The configured timer lands before anything can issue a card. An absent section (a
-	// host that routes none) keeps the hub's own default.
-	if cfg, ok := ctx.Configs["verdicts"].(Config); ok {
-		p.hub.SetDeadline(time.Duration(cfg.TimeoutSeconds) * time.Second)
-	}
-	p.routes = newRoutes(p.hub)
-	if err := api.Offer("verdicts", p.hub); err != nil {
-		return err
+// Mount registers the verdict cards - one PART of the trust module: the verdicts offer,
+// the blocking verdict.request tool, the /verdict command, the /verdicts REST routes and
+// the prompt section. The hub it returns is built once and shared by all of them, so it
+// is still the single-answer race.
+func Mount(ctx *core.Context, api *agent.ExtensionAPI, cfg Config) (*Hub, error) {
+	hub := NewHub(seam[agent.StoreProvider](ctx, "store"), seam[agent.LoggerProvider](ctx, "logger"))
+	// The configured timer lands before anything can issue a card. Zero is a real setting:
+	// no timer, the card waits for a human.
+	hub.SetDeadline(time.Duration(cfg.TimeoutSeconds) * time.Second)
+	routes := newRoutes(hub)
+	if err := api.Offer("verdicts", hub); err != nil {
+		return nil, err
 	}
 	// The answer surface is the capsule's REST face: the pending listing and the
 	// answering POST mount and die with the hub.
@@ -59,42 +34,48 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 		pattern string
 		h       func(http.ResponseWriter, *http.Request)
 	}{
-		{"/verdicts", p.routes.handleVerdicts},
-		{"/sessions/{id}/verdicts", p.routes.handleVerdicts},
+		{"/verdicts", routes.handleVerdicts},
+		{"/sessions/{id}/verdicts", routes.handleVerdicts},
 	} {
 		if err := api.RegisterRoute(r.pattern, r.h); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	for name, tool := range (&verdictToolProvider{hub: p.hub}).Tools() {
-		if err := api.RegisterTool(name, tool); err != nil {
-			return err
+	// The tool rides the built-in vocabulary rail: its model-facing name stays
+	// verdict.request (the prompt, the transcripts and the fold all address it), while the
+	// offering module is trust - the /tool-registry row the switch reads is trust's.
+	for name, tool := range (&verdictToolProvider{hub: hub}).Tools() {
+		if err := api.RegisterBuiltinTool(name, tool); err != nil {
+			return nil, err
 		}
 	}
 	if err := api.RegisterCommand("/verdict",
 		"list pending verdict cards / answer one: /verdict <N> <num|1,3|y|n|skip|text>",
-		[]string{}, verdictHandler(p)); err != nil {
-		return err
+		[]string{}, verdictHandler(hub)); err != nil {
+		return nil, err
 	}
-	return api.RegisterPromptSectioner(p)
+	if err := api.RegisterPromptSectioner(&verdictSectioner{hub: hub}); err != nil {
+		return nil, err
+	}
+	return hub, nil
 }
 
-func NewPlugin() *Plugin { return &Plugin{} }
-
 const promptSectionOrder = 35 // after memory (10), skills (20), tools (30)
+
+type verdictSectioner struct{ hub *Hub }
 
 // PromptSections renders the model guidance for the verdict tool: when to ask (the
 // agent decides, no gate or config) and the block/answer contract. The contract is the
 // verdict.request tool's, so it renders only while that tool is on the wire.
-func (p *Plugin) PromptSections(opts core.PromptBuildOptions) []core.PromptSection {
+func (s *verdictSectioner) PromptSections(opts core.PromptBuildOptions) []core.PromptSection {
 	if !opts.ToolEnabled("verdict.request") {
 		return nil
 	}
 	// The expiry clause is the LIVE timer's truth: with no timer configured the card
 	// never expires, and the guidance must not promise an auto-verdict that will not fire.
 	hold := "until they answer or the run is cancelled (no timer is set: the card waits for a human)"
-	if p.hub != nil {
-		if d := p.hub.Timeout(); d > 0 {
+	if s.hub != nil {
+		if d := s.hub.Timeout(); d > 0 {
 			hold = fmt.Sprintf("until they answer, the card expires (%s default), or the run is cancelled", timerWords(d))
 		}
 	}
@@ -103,8 +84,6 @@ func (p *Plugin) PromptSections(opts core.PromptBuildOptions) []core.PromptSecti
 		{Title: "Verdict Cards", Body: body, Order: promptSectionOrder},
 	}
 }
-
-func (p *Plugin) Toggleable() bool { return true }
 
 // timerWords renders the configured timer for prompt prose: whole minutes read as
 // minutes, anything else as seconds.

@@ -353,6 +353,13 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		for i, call := range toolCalls {
 			tool, ok := tools[call.Name]
 			if !ok {
+				// A gated tool names its gate module: the switch, not a typo, took it off the
+				// wire. Every other miss is the old hallucination loop-back.
+				if mod := opts.GatedTools[call.Name]; mod != "" {
+					results[i] = core.NewToolResult("the "+mod+" module is off: "+call.Name+" is not offered", call.ID, true)
+					lane[i] = 1
+					continue
+				}
 				// Unknown tools keep today's loop-back error-inject: a hallucinated call costs one
 				// extra completion, never a stuck conversation.
 				results[i] = core.NewToolResult("unknown tool: "+call.Name, call.ID, true)

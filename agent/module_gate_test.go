@@ -32,8 +32,7 @@ var capsuleOwnership = []struct {
 	{"skills", []string{"skills.curate", "skills.read", "skills.update", "skills.write"}},
 	{"delegate", []string{"delegate.status", "delegate.task"}},
 	{"store", []string{"sessions.hygiene", "sessions.search"}},
-	{"verdict", []string{"verdict.request"}},
-	{"mcp", []string{"proof.echo"}},
+	{"trust", []string{"verdict.request"}}, {"mcp", []string{"proof.echo"}},
 }
 
 // capsuleTools is one module-bound provider: the shape the mount surface wraps every
@@ -286,6 +285,63 @@ func TestModuleSwitchOffRefusesItsCommandsAndPanel(t *testing.T) {
 		t.Fatal(err)
 	}
 	hasAll(t, bootCtx, bootReg, false)
+}
+
+// TestGatedToolsFollowTheirGateModule: a tool that declares GatedBy leaves the executable
+// registry while that module is off - its own module staying on - and the gate map the loop
+// reads names the module, so the call answers the switch, not "unknown tool". A catalog
+// without the gate module never cuts.
+func TestGatedToolsFollowTheirGateModule(t *testing.T) {
+	build := func() *agent.Agent {
+		a := agent.NewAgent(nil, nil, 0)
+		a.SetToolProviders([]core.ToolProvider{
+			capsuleTools{module: "terminal", tools: map[string]core.Tool{
+				"shell.run":     {Description: "gated", GatedBy: "trust"},
+				"shell.list":    {Description: "gated", GatedBy: "trust"},
+				"shell.private": {Description: "ungated"},
+			}},
+		})
+		return a
+	}
+	switchCatalog := func(off ...string) func(name string) (bool, bool) {
+		known := map[string]bool{"terminal": true, "trust": true}
+		offSet := map[string]bool{}
+		for _, n := range off {
+			offSet[n] = true
+		}
+		return func(name string) (bool, bool) {
+			if !known[name] {
+				return true, false
+			}
+			return !offSet[name], true
+		}
+	}
+
+	on := build()
+	on.SetModuleStateSource(switchCatalog())
+	if _, ok := on.Tools()["shell.run"]; !ok {
+		t.Fatal("shell.run missing with the gate module on")
+	}
+
+	off := build()
+	off.SetModuleStateSource(switchCatalog("trust"))
+	tools := off.Tools()
+	if _, ok := tools["shell.run"]; ok {
+		t.Fatal("shell.run offered with its gate module off")
+	}
+	if _, ok := tools["shell.list"]; ok {
+		t.Fatal("shell.list offered with its gate module off")
+	}
+	if _, ok := tools["shell.private"]; !ok {
+		t.Fatal("an ungated sibling was cut with the gate module off")
+	}
+
+	// A catalog that does not carry the gate module: no switch, no cut.
+	absent := build()
+	absent.SetModuleStateSource(func(string) (bool, bool) { return true, false })
+	if _, ok := absent.Tools()["shell.run"]; !ok {
+		t.Fatal("a gated tool was cut by a module the catalog does not carry")
+	}
 }
 
 // TestModuleCutLeavesThePerToolFoldWorking: inside a module that is on, the per-tool fold

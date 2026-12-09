@@ -116,7 +116,7 @@ test("the issuance frame rides the chat topic only - the SSE path is untouched",
 // the server side of the seam --------------------------------------
 
 test("the hub notifies at issuance and the server subscribes at boot", () => {
-  const hub = read(repo, "harness", "verdict", "hub.go");
+  const hub = read(repo, "harness", "trust", "verdict", "hub.go");
   assert.ok(hub.includes("func (h *Hub) OnCardRegistered(fn func(core.QuestionPrompt))"));
   const ask = hub.slice(hub.indexOf("func (h *Hub) Ask("));
   const body = ask.slice(0, ask.indexOf("timer := time.AfterFunc"));

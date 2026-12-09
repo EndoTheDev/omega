@@ -25,7 +25,6 @@ import (
 	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/api"
 	"github.com/EndoTheDev/omega/core"
-	"github.com/EndoTheDev/omega/harness/approval"
 	browserModule "github.com/EndoTheDev/omega/harness/browser"
 	"github.com/EndoTheDev/omega/harness/compactor"
 	"github.com/EndoTheDev/omega/harness/continuous"
@@ -45,7 +44,6 @@ import (
 	"github.com/EndoTheDev/omega/harness/terminal"
 	"github.com/EndoTheDev/omega/harness/tools"
 	"github.com/EndoTheDev/omega/harness/trust"
-	"github.com/EndoTheDev/omega/harness/verdict"
 	"github.com/EndoTheDev/omega/harness/web"
 	"github.com/EndoTheDev/omega/llm"
 )
@@ -523,11 +521,11 @@ func buildPlugins(cfg Config) ([]agent.Plugin, error) {
 		terminal.NewPlugin(cwd(), cfg.Server.DefaultWorkspace),
 		// The web capsule: the web.search/web.fetch pair behind its own switch.
 		web.NewPlugin(),
-		verdict.NewPlugin(),
-		approval.NewPlugin(),
 		mcpPlugin,
 		delegate.NewPlugin(),
 		api.NewPlugin(),
+		// The trust capsule: the gate, the approval guard and the verdict cards behind one
+		// switch.
 		trust.NewPlugin(),
 		cron.NewPlugin(),
 		kanbanModule.NewPlugin(),

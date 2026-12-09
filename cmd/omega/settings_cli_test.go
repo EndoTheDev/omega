@@ -37,7 +37,7 @@ func TestSettingsCLIListsEveryKnobGroup(t *testing.T) {
 		"provider.instances = [", // the ONE providers list, one row per instance
 		"server",
 		"compaction.keep_last",
-		"approvals.mode",
+		"trust.approval.mode",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("list output omits %q\n---\n%s", want, out)

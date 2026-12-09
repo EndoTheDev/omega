@@ -5,36 +5,15 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-type Plugin struct {
-	gate *Gate
-}
-
-var _ agent.Plugin = (*Plugin)(nil)
-
-func (p *Plugin) Name() string { return "approval" }
-
-func (p *Plugin) Description() string {
-	return "approval: the smart approval gate - risky shell commands reach a decision model + deterministic ladder, escalations ride verdict cards"
-}
-
-func (p *Plugin) ConfigKey() string { return "approvals" }
-
-// Provides approvals (exclusive). Requires verdicts: an escalation HARD-PAUSES inside
-// the gate on a verdict card - a host without verdict cards cannot block for a human.
-// Read-only use of the Context's notifications emitter is nil-safe; no Requires edge (a
-// disabled notifications module still gates, it just does not ring).
-func (p *Plugin) Provides() []string { return []string{"approvals"} }
-func (p *Plugin) Requires() []string { return []string{"verdicts"} }
-
-func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error {
-	cfg := Default()
-	if c, ok := ctx.Configs["approvals"].(Config); ok {
-		cfg = c
-	}
+// Mount registers the approval guard - one PART of the trust module, not a module of its
+// own. The trust plugin calls it from its MountWithAPI, so every registration lands on the
+// trust tenant and the module switch that cuts trust cuts the guard with it.
+func Mount(ctx *core.Context, api *agent.ExtensionAPI, cfg Config) (*Gate, error) {
 	if cfg.NormalizedMode() == ModeOff {
-		return nil
+		return nil, nil // the documented floor: no gate, tools run unchanged
 	}
-	// One hub per Context is the single-answer race.
+	// One hub per Context is the single-answer race; the resolve is lazy so the cards
+	// mount may land after this one inside the same plugin.
 	verdicts := func() verdictHub {
 		h, _ := ctx.Services().Resolve("verdicts").(verdictHub)
 		return h
@@ -43,21 +22,26 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 		n, _ := ctx.Services().Resolve("notifications").(finishedThings)
 		return n
 	}
-	p.gate = NewGate(cfg, verdicts, notes, seam[agent.LoggerProvider](ctx, "logger"))
-	if err := api.Offer("approvals", p.gate); err != nil {
-		return err
+	gate := NewGate(cfg, verdicts, notes, seam[agent.LoggerProvider](ctx, "logger"))
+	if err := api.Offer("approvals", gate); err != nil {
+		return nil, err
 	}
-	return api.RegisterPromptSectioner(p)
+	if err := api.RegisterPromptSectioner(approvalSectioner{}); err != nil {
+		return nil, err
+	}
+	return gate, nil
 }
 
 const promptSectionOrder = 36 // after verdict cards (35)
+
+type approvalSectioner struct{}
 
 // PromptSections tells the agent (both origins) how the gate behaves: which commands
 // flag, what an escalation looks like in its context, and that an escalated command
 // never executed. The section is prose about shell.run, so it renders only while shell.run
 // is on the wire - a session whose fold switched the shell off has nothing to gate and
 // must not be told it does.
-func (p *Plugin) PromptSections(opts core.PromptBuildOptions) []core.PromptSection {
+func (approvalSectioner) PromptSections(opts core.PromptBuildOptions) []core.PromptSection {
 	if !opts.ToolEnabled("shell.run") {
 		return nil
 	}
@@ -66,8 +50,3 @@ func (p *Plugin) PromptSections(opts core.PromptBuildOptions) []core.PromptSecti
 		"- In manual mode every flagged command asks you to approve via a card. Keep ordinary operations in files tools and routine commands; batch related shell work into fewer commands.\n"
 	return []core.PromptSection{{Title: "Approval Gate", Body: body, Order: promptSectionOrder}}
 }
-
-// Toggleable marks this capsule as a module capsule.
-func (p *Plugin) Toggleable() bool { return true }
-
-func NewPlugin() *Plugin { return &Plugin{} }

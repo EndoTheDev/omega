@@ -282,7 +282,7 @@ line a capsule adds silently; `agent/seams_test.go` scans every `Offer` and
 | `logger`    | operational logging        | `harness/observability`                                                                                          |
 | `compactor` | context compaction         | `harness/compactor`                                                                                              |
 | `prompt`    | system prompt + guidelines | `harness/prompt`                                                                                                 |
-| `approvals` | the smart approval gate    | `harness/approval`                                                                                               |
+| `approvals` | the smart approval gate    | `harness/trust/approval`                                                                                         |
 
 **Capsule-service keys** - capsule-to-capsule sharing, reached through the consumer's
 own local interface:
@@ -294,7 +294,7 @@ own local interface:
 | `trust`         | project trust gate           | `harness/trust`                           |
 | `cron`          | scheduled prompts            | `harness/cron`                            |
 | `notifications` | the finished-things store    | `harness/notifications`                   |
-| `verdicts`      | verdict cards                | `harness/verdict`                         |
+| `verdicts`      | verdict cards                | `harness/trust/verdict`                   |
 | `chat-runs`     | live-run state for a session | the serving shell (`api/`), not a capsule |
 
 Fourteen keys, one owner each. `harness/README.md` is the authoring guide for the

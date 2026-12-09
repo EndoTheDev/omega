@@ -19,7 +19,6 @@ import (
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/api"
 	"github.com/EndoTheDev/omega/core"
-	"github.com/EndoTheDev/omega/harness/approval"
 	"github.com/EndoTheDev/omega/harness/continuous"
 	files "github.com/EndoTheDev/omega/harness/files"
 	kanbanModule "github.com/EndoTheDev/omega/harness/kanban"
@@ -30,7 +29,8 @@ import (
 	"github.com/EndoTheDev/omega/harness/store"
 	"github.com/EndoTheDev/omega/harness/terminal"
 	"github.com/EndoTheDev/omega/harness/trust"
-	"github.com/EndoTheDev/omega/harness/verdict"
+	"github.com/EndoTheDev/omega/harness/trust/approval"
+	"github.com/EndoTheDev/omega/harness/trust/verdict"
 	"github.com/EndoTheDev/omega/harness/web"
 	"gopkg.in/yaml.v3"
 )
@@ -69,9 +69,10 @@ type Config struct {
 	Web             WebConfig         `yaml:"web"`
 	Kanban          KanbanConfig      `yaml:"kanban"`
 	Continuous      continuous.Config `yaml:"continuous"`
-	Approvals       ApprovalConfig    `yaml:"approvals"`
-	Verdicts        VerdictsConfig    `yaml:"verdicts"`
-	Process         ProcessConfig     `yaml:"process"`
+	// Trust is the whole trust module's section: the approval guard and the verdict cards
+	// live under it. The per-folder levels are trust.yaml beside this file, not a key here.
+	Trust   TrustConfig   `yaml:"trust"`
+	Process ProcessConfig `yaml:"process"`
 	// Updates is the update channel: one engine, release-managed installs only.
 	Updates UpdatesConfig `yaml:"updates"`
 	// Desktop is the desktop shell's own config: the saved connection list the webui's
@@ -454,6 +455,17 @@ type KanbanConfig struct {
 	DBPath string `yaml:"db_path"`
 }
 
+// TrustConfig is the trust module's section: the approval guard and the verdict cards.
+// The module is ONE switch (disabled: [trust]); a top-level approvals: or verdicts:
+// section is retired and fails the load naming these keys.
+type TrustConfig struct {
+	// LevelsFile is the per-folder level store. Empty = the documented resolution: the
+	// home-root trust.yaml when it exists (the trusted-on-upgrade law), else config/trust.yaml.
+	LevelsFile string         `yaml:"levels_file"`
+	Approval   ApprovalConfig `yaml:"approval"`
+	Verdict    VerdictsConfig `yaml:"verdict"`
+}
+
 type ApprovalConfig struct {
 	Mode        string `yaml:"mode"`
 	SmartPolicy string `yaml:"smart_policy"`
@@ -466,7 +478,7 @@ type ApprovalConfig struct {
 	JudgeFailClosed bool `yaml:"judge_fail_closed"`
 }
 
-// VerdictsConfig is the verdict capsule's own config: the auto-verdict timer.
+// VerdictsConfig is the trust module's verdict part: the auto-verdict timer.
 type VerdictsConfig struct {
 	// TimeoutS is how long a verdict card waits for an answer before it expires with the
 	// safe answer (deny / no pick). 0 = NO TIMER: the card never auto-fires and waits for
@@ -544,16 +556,16 @@ func DefaultConfig() Config {
 		HTTPTimeout: 300,
 		MaxTurns:    100,
 		// the ship-dark default: manual IS the explicit default - the knob render reads the
-		// field directly, no helper (the pure-failure law: the approval vocabulary must die
-		// whole under scripts/nm-purity.sh --module approval, and a helper derived entirely
-		// from the config field leaves an illegal empty func behind).
-		Approvals: ApprovalConfig{
-			Mode:    "manual",
-			Monitor: approval.MonitorLogOnly,
+		// field directly, no helper.
+		Trust: TrustConfig{
+			Approval: ApprovalConfig{
+				Mode:    "manual",
+				Monitor: approval.MonitorLogOnly,
+			},
+			// The verdict timer's default IS the hub's own floor, read from one constant so
+			// a config-less hub and a default config can never disagree.
+			Verdict: VerdictsConfig{TimeoutS: int(verdict.DefaultTimeout / time.Second)},
 		},
-		// The verdict timer's default IS the hub's own floor, read from one constant so a
-		// config-less hub and a default config can never disagree.
-		Verdicts: VerdictsConfig{TimeoutS: int(verdict.DefaultTimeout / time.Second)},
 		// The desktop window options: today's behavior is the default, so an untouched
 		// config keeps hiding on close and never launches to the tray.
 		Desktop: DesktopConfig{CloseToTray: true},
@@ -574,6 +586,14 @@ func refuseRetiredSections(data []byte) error {
 	}
 	if _, ok := top["http_channel"]; ok {
 		return fmt.Errorf("config: the \"http_channel:\" section is retired - rename it to \"server:\" (the HTTP channel is now the server module)")
+	}
+	// The trust module owns the approval guard and the verdict cards; their old top-level
+	// sections fold under ONE key each, never a silent alias and never two names alive.
+	if _, ok := top["approvals"]; ok {
+		return fmt.Errorf("config: the \"approvals:\" section is retired - move it under \"trust:\" as \"trust.approval\" (the trust module owns the approval guard)")
+	}
+	if _, ok := top["verdicts"]; ok {
+		return fmt.Errorf("config: the \"verdicts:\" section is retired - move it under \"trust:\" as \"trust.verdict\" (the trust module owns the verdict cards)")
 	}
 	return nil
 }
@@ -915,7 +935,7 @@ func applyEnv(cfg *Config) {
 		{"OMEGA_SKILLS_DIR", &cfg.Skills.Dir},
 		{"OMEGA_LOGGING_FILE", &cfg.Logging.File},
 		{"OMEGA_DEFAULT_WORKSPACE", &cfg.Server.DefaultWorkspace},
-		{"OMEGA_APPROVALS_MODE", &cfg.Approvals.Mode},
+		{"OMEGA_APPROVALS_MODE", &cfg.Trust.Approval.Mode},
 	} {
 		if v := os.Getenv(s.env); v != "" {
 			*s.target = v
@@ -1006,17 +1026,17 @@ func (c Config) Validate() error {
 	if c.HTTPTimeout < 0 {
 		return fmt.Errorf("config: http_timeout must be >= 0, got %d", c.HTTPTimeout)
 	}
-	if !approval.ValidMode(c.Approvals.Mode) {
-		return fmt.Errorf("config: approvals.mode must be off, manual, or smart, got %q", c.Approvals.Mode)
+	if !approval.ValidMode(c.Trust.Approval.Mode) {
+		return fmt.Errorf("config: trust.approval.mode must be off, manual, or smart, got %q", c.Trust.Approval.Mode)
 	}
-	if !approval.ValidMonitor(c.Approvals.Monitor) {
-		return fmt.Errorf("config: approvals.monitor must be log-only or enforce, got %q", c.Approvals.Monitor)
+	if !approval.ValidMonitor(c.Trust.Approval.Monitor) {
+		return fmt.Errorf("config: trust.approval.monitor must be log-only or enforce, got %q", c.Trust.Approval.Monitor)
 	}
 	if err := terminal.ResolveShellID(c.Shell); err != nil {
 		return fmt.Errorf("config: shell: %w", err)
 	}
-	if c.Verdicts.TimeoutS < 0 {
-		return fmt.Errorf("config: verdicts.timeout_s must be >= 0 (0 = no timer), got %d", c.Verdicts.TimeoutS)
+	if c.Trust.Verdict.TimeoutS < 0 {
+		return fmt.Errorf("config: trust.verdict.timeout_s must be >= 0 (0 = no timer), got %d", c.Trust.Verdict.TimeoutS)
 	}
 	// The update channel: two channels, and the managed declaration is one of the three
 	// words - a typo must fail here, never silently read as "off".
@@ -1082,7 +1102,12 @@ func (c Config) ConfigSection(name string) (any, bool) {
 	case "compactor":
 		return compactionSection(c), true
 	case "trust":
-		return trust.Config{Home: omegaHome()}, true
+		return trust.Config{
+			Home:       omegaHome(),
+			LevelsFile: c.Trust.LevelsFile,
+			Approval:   approvalSection(c),
+			Verdict:    verdict.Config{TimeoutSeconds: c.Trust.Verdict.TimeoutS},
+		}, true
 	case "files":
 		return files.Config{DefaultWorkspace: c.Server.DefaultWorkspace}, true
 	case "kanban":
@@ -1091,10 +1116,6 @@ func (c Config) ConfigSection(name string) (any, bool) {
 		cont := c.Continuous
 		cont.Disabled = slices.Clone(c.Disabled.Agents) // the disabled.agents fold rides the section
 		return cont, true
-	case "approvals":
-		return approvalSection(c), true
-	case "verdicts":
-		return verdict.Config{TimeoutSeconds: c.Verdicts.TimeoutS}, true
 	case "process":
 		return terminal.RegistryConfig{
 			Home:             omegaHome(),
@@ -1138,14 +1159,29 @@ func pickOrEmpty(resolved bool, name string) string {
 	return name
 }
 
+// trustLevelsFile is the trust store the settings pane points at: a configured
+// trust.levels_file wins; otherwise the home-root file when it exists (the
+// trusted-on-upgrade law), else the config/ copy.
+func trustLevelsFile(c Config) string {
+	if c.Trust.LevelsFile != "" {
+		return c.Trust.LevelsFile
+	}
+	home := omegaHome()
+	root := filepath.Join(home, "trust.yaml")
+	if _, err := os.Stat(root); err == nil {
+		return root
+	}
+	return filepath.Join(home, "config", "trust.yaml")
+}
+
 func approvalSection(c Config) approval.Config {
 	host, key, model := approvalSlot(c)
 	return approval.Config{
-		Mode:            c.Approvals.Mode,
+		Mode:            c.Trust.Approval.Mode,
 		Model:           model,
-		SmartPolicy:     c.Approvals.SmartPolicy,
-		Monitor:         c.Approvals.Monitor,
-		JudgeFailClosed: c.Approvals.JudgeFailClosed,
+		SmartPolicy:     c.Trust.Approval.SmartPolicy,
+		Monitor:         c.Trust.Approval.Monitor,
+		JudgeFailClosed: c.Trust.Approval.JudgeFailClosed,
 		HTTPHost:        host,
 		APIKey:          key,
 		Home:            omegaHome(),

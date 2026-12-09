@@ -885,4 +885,3 @@ func TestOutcomeErrorExpiredDistinct(t *testing.T) {
 		t.Fatalf("non-expiry escalations keep the generic prefix, got %v", other)
 	}
 }
-

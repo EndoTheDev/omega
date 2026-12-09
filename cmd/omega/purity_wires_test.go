@@ -39,7 +39,7 @@ func cmdGoFiles(t *testing.T) []string {
 }
 
 // TestVerdictExchangeStaysInCapsule pins the inline-verdict rehoming. The exchange
-// lives in harness/verdict (AnswerInline) behind ONE wire line whose shape the line
+// lives in harness/trust/verdict (AnswerInline) behind ONE wire line whose shape the line
 // deletion cannot break: a named return on the host function.
 func TestVerdictExchangeStaysInCapsule(t *testing.T) {
 	for _, f := range cmdGoFiles(t) {
@@ -48,7 +48,7 @@ func TestVerdictExchangeStaysInCapsule(t *testing.T) {
 			t.Fatalf("read %s: %v", f, err)
 		}
 		if strings.Contains(string(b), "ParseCardAnswer") {
-			t.Errorf("%s names ParseCardAnswer: the verdict answer exchange must live in harness/verdict - an inline host copy re-strands dead identifiers under the verdict rotation (bea6abc, card t_8abdbb15)", f)
+			t.Errorf("%s names ParseCardAnswer: the verdict answer exchange must live in harness/trust/verdict - an inline host copy re-strands dead identifiers under the verdict rotation (bea6abc, card t_8abdbb15)", f)
 		}
 	}
 	b, err := os.ReadFile("loop.go")

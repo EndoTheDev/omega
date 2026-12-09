@@ -1102,7 +1102,7 @@ for line in sys.stdin:
 // consumer and the serving surface); the seam interface was consumed by
 // each consumer's own local one, so no core seam type remains.
 // The proof asserts the wire shapes compile.
-func TestVerdictRemovalProof(t *testing.T) {
+func TestTrustVerdictsMountProof(t *testing.T) {
 	t.Setenv("OMEGA_HOME", t.TempDir())
 	cfg := DefaultConfig()
 
@@ -1112,7 +1112,7 @@ func TestVerdictRemovalProof(t *testing.T) {
 	}
 	for _, p := range plugins {
 		for _, req := range p.Requires() {
-			if req == "verdicts" && p.Name() != "approval" {
+			if req == "verdicts" {
 				t.Fatalf("FULL MOUNT precondition: %q requires verdicts - the removal takes a dependent", p.Name())
 			}
 		}
@@ -1212,12 +1212,11 @@ func TestVerdictRemovalProof(t *testing.T) {
 	}
 	t.Log("PROOF action-pipe: no panel, no actions - the pipe answers ErrUnknownModule on the full mount (module ships no canvas surface by design)")
 
-	// mount 2: the capsule removed --- approval goes with it: it Requires verdicts - a
-	// dependent cannot mount in a world without its source; its own removal proof
-	// (TestApprovalRemovalProof) covers that world's shape
+	// mount 2: the trust capsule removed --- the cards, the guard and the gate go with it;
+	// the shell family stays offered (a capsule out of the build has no switch to cut).
 	var removed []agent.Plugin
 	for _, p := range plugins {
-		if p.Name() == "verdict" {
+		if p.Name() == "trust" {
 			continue
 		}
 		needsVerdicts := false
@@ -1372,18 +1371,32 @@ func TestTrustRemovalProof(t *testing.T) {
 	}
 	t.Log("PROOF gate faces: untrusted skip, approve + persist + load, trusted status, --no-approve wins - all answered through the seam")
 
-	for _, tp := range ctx.ToolProviders {
-		for name := range tp.Tools() {
-			if strings.Contains(name, "trust") {
-				t.Fatalf("FULL MOUNT: trust-shaped tool %q in the registry (the capsule ships no tools)", name)
-			}
-		}
+	// The merged surface: one module, three parts. The gate seam, the guard seam and the
+	// cards seam all ride this one plugin; the cards' tool, command and sections ride it too.
+	proofResolve(t, ctx, "approvals")
+	proofResolve(t, ctx, "verdicts")
+	if _, err := pluginTool(ctx, "verdict.request"); err != nil {
+		t.Fatalf("FULL MOUNT: the cards' tool is missing: %v", err)
 	}
+	foundVerdictCommand := false
 	for _, c := range ctx.Commands {
-		if c.Name == "/trust" {
-			t.Fatal("FULL MOUNT: unexpected /trust command (the capsule ships no commands)")
+		if c.Name == "/verdict" {
+			foundVerdictCommand = true
 		}
 	}
+	if !foundVerdictCommand {
+		t.Fatal("FULL MOUNT: no /verdict command - the cards' answer surface rides the module")
+	}
+	titles := map[string]bool{}
+	for _, ps := range ctx.PromptSectioners {
+		for _, s := range ps.PromptSections(core.PromptBuildOptions{}) {
+			titles[s.Title] = true
+		}
+	}
+	if !titles["Approval Gate"] || !titles["Verdict Cards"] {
+		t.Fatalf("FULL MOUNT: prompt sections = %v, want the guard's and the cards' blocks", titles)
+	}
+	t.Log("PROOF merged surface: trust + approvals + verdicts seams, verdict.request, /verdict and both prompt blocks from the one Mount")
 	canvas, err := agent.NewCanvas(ctx, nil)
 	if err != nil {
 		t.Fatalf("canvas: %v", err)
@@ -1418,6 +1431,24 @@ func TestTrustRemovalProof(t *testing.T) {
 	}
 	if ctx2.Services().Resolve("trust") != nil {
 		t.Fatal("REMOVED MOUNT: trust seam still mounted")
+	}
+	if ctx2.Services().Resolve("approvals") != nil {
+		t.Fatal("REMOVED MOUNT: the approval guard survived the module removal")
+	}
+	if ctx2.Services().Resolve("verdicts") != nil {
+		t.Fatal("REMOVED MOUNT: the verdict cards survived the module removal")
+	}
+	if _, err := pluginTool(ctx2, "verdict.request"); err == nil {
+		t.Fatal("REMOVED MOUNT: verdict.request survived the module removal")
+	}
+	for _, c := range ctx2.Commands {
+		if c.Name == "/verdict" {
+			t.Fatal("REMOVED MOUNT: the /verdict command survived the module removal")
+		}
+	}
+	// A capsule out of the build has no switch: the shell family it gates stays offered.
+	if _, err := pluginTool(ctx2, "shell.run"); err != nil {
+		t.Fatalf("REMOVED MOUNT: the shell family was cut by a module the build does not carry: %v", err)
 	}
 	// the frontends stay alive: the host entry paths are nil-guarded.
 	if got := trustGate(nil, proj, trustFlags{approve: true}, true); got != "" {
@@ -1657,9 +1688,9 @@ func TestTerminalRemovalProof(t *testing.T) {
 //     provably zero-cost: the loop consults nothing, no audit
 //     file is created, no calls or rows exist.
 //  3. REMOVED: the module is out of buildPlugins - the seam is nil,
-//     nothing Requires it, and removing harness/approval takes the
+//     nothing Requires it, and removing harness/trust takes the
 //     feature whole (the capsule law).
-func TestApprovalRemovalProof(t *testing.T) {
+func TestTrustGuardMountProof(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("OMEGA_HOME", home)
 
@@ -1669,7 +1700,7 @@ func TestApprovalRemovalProof(t *testing.T) {
 	}
 	for _, p := range plugins {
 		for _, req := range p.Requires() {
-			if p.Name() != "approval" && req == "approvals" {
+			if req == "approvals" {
 				t.Fatalf("FULL MOUNT precondition: %q requires approvals - the removal takes a dependent", p.Name())
 			}
 		}
@@ -1698,7 +1729,7 @@ func TestApprovalRemovalProof(t *testing.T) {
 	t.Log("PROOF mount=full: seam mounted (ctx.Approvals), prompt section from the same Mount, default mode manual")
 
 	offCfg := DefaultConfig()
-	offCfg.Approvals.Mode = "off"
+	offCfg.Trust.Approval.Mode = "off"
 	ctxOff := &core.Context{Configs: agent.RouteConfigs(plugins, offCfg)}
 	reg20, err := agent.MountAllAPI(plugins, ctxOff, nil, nil)
 	dismountCleanup(t, reg20, ctxOff)
@@ -1722,7 +1753,7 @@ func TestApprovalRemovalProof(t *testing.T) {
 
 	var removed []agent.Plugin
 	for _, p := range plugins {
-		if p.Name() == "approval" {
+		if p.Name() == "trust" {
 			continue
 		}
 		removed = append(removed, p)

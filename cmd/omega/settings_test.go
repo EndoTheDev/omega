@@ -16,7 +16,7 @@ import (
 	"github.com/EndoTheDev/omega/harness/compactor"
 	"github.com/EndoTheDev/omega/harness/provider"
 	"github.com/EndoTheDev/omega/harness/terminal"
-	"github.com/EndoTheDev/omega/harness/verdict"
+	"github.com/EndoTheDev/omega/harness/trust/verdict"
 	"github.com/EndoTheDev/omega/llm"
 	"gopkg.in/yaml.v3"
 )
@@ -25,54 +25,55 @@ import (
 func settingsKnobKeys(t *testing.T) map[string]bool {
 	t.Helper()
 	return map[string]bool{
-		"provider.model_name":            true,
-		"provider.vision_model":          true,
-		"provider.title_model":           true,
-		"provider.compaction_model":      true,
-		"provider.summarizer_model":      true,
-		"provider.skills_model":          true,
-		"provider.approvals_model":       true,
-		"provider.instances":             true,
-		"provider.serving":               true,
-		"desktop.instances":              true,
-		"desktop.start_minimized":        true,
-		"desktop.minimize_to_tray":       true,
-		"desktop.close_to_tray":          true,
-		"server.port":                    true,
-		"server.bind":                    true,
-		"server.run_timeout":             true,
-		"server.cron_heartbeat_timeout":  true,
-		"server.default_workspace":       true,
-		"store.db_path":                  true,
-		"shell":                          true,
-		"updates.channel":                true,
-		"updates.auto_check":             true,
-		"updates.auto_update":            true,
-		"updates.managed":                true,
-		"sessions.retention_days":        true,
-		"sessions.summarize_after_hours": true,
-		"compaction.enabled":             true,
-		"compaction.threshold":           true,
-		"compaction.context_window":      true,
-		"compaction.keep_last":           true,
-		"compaction.reserve_tokens":      true,
-		"compaction.max_tool_output":     true,
-		"http_timeout":                   true,
-		"max_turns":                      true,
-		"skills.dir":                     true,
-		"memory.enabled":                 true,
-		"memory.user_profile_enabled":    true,
-		"memory.char_limit":              true,
-		"memory.user_char_limit":         true,
-		"memory.file":                    true,
-		"memory.user_file":               true,
-		"logging.enabled":                true,
-		"logging.file":                   true,
-		"approvals.mode":                 true,
-		"approvals.smart_policy":         true,
-		"approvals.monitor":              true,
-		"approvals.judge_fail_closed":    true,
-		"verdicts.timeout_s":             true,
+		"provider.model_name":              true,
+		"provider.vision_model":            true,
+		"provider.title_model":             true,
+		"provider.compaction_model":        true,
+		"provider.summarizer_model":        true,
+		"provider.skills_model":            true,
+		"provider.approvals_model":         true,
+		"provider.instances":               true,
+		"provider.serving":                 true,
+		"desktop.instances":                true,
+		"desktop.start_minimized":          true,
+		"desktop.minimize_to_tray":         true,
+		"desktop.close_to_tray":            true,
+		"server.port":                      true,
+		"server.bind":                      true,
+		"server.run_timeout":               true,
+		"server.cron_heartbeat_timeout":    true,
+		"server.default_workspace":         true,
+		"store.db_path":                    true,
+		"shell":                            true,
+		"updates.channel":                  true,
+		"updates.auto_check":               true,
+		"updates.auto_update":              true,
+		"updates.managed":                  true,
+		"sessions.retention_days":          true,
+		"sessions.summarize_after_hours":   true,
+		"compaction.enabled":               true,
+		"compaction.threshold":             true,
+		"compaction.context_window":        true,
+		"compaction.keep_last":             true,
+		"compaction.reserve_tokens":        true,
+		"compaction.max_tool_output":       true,
+		"http_timeout":                     true,
+		"max_turns":                        true,
+		"skills.dir":                       true,
+		"memory.enabled":                   true,
+		"memory.user_profile_enabled":      true,
+		"memory.char_limit":                true,
+		"memory.user_char_limit":           true,
+		"memory.file":                      true,
+		"memory.user_file":                 true,
+		"logging.enabled":                  true,
+		"logging.file":                     true,
+		"trust.approval.mode":              true,
+		"trust.approval.smart_policy":      true,
+		"trust.approval.monitor":           true,
+		"trust.approval.judge_fail_closed": true,
+		"trust.levels_file":                true,
+		"trust.verdict.timeout_s":          true,
 	}
 }
 
@@ -1129,13 +1130,13 @@ func TestVerdictTimerRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if cfg.Verdicts.TimeoutS != def {
-		t.Fatalf("an absent verdicts key = %d, want the %d default", cfg.Verdicts.TimeoutS, def)
+	if cfg.Trust.Verdict.TimeoutS != def {
+		t.Fatalf("an absent trust.verdict key = %d, want the %d default", cfg.Trust.Verdict.TimeoutS, def)
 	}
 
 	for _, want := range []int{0, 900} {
 		payload, err := saveSettings(path, nil, nil, nil, nil, nil, map[string]any{
-			"verdicts.timeout_s": float64(want),
+			"trust.verdict.timeout_s": float64(want),
 		})
 		if err != nil {
 			t.Fatalf("save %d: %v", want, err)
@@ -1144,12 +1145,12 @@ func TestVerdictTimerRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatalf("reload after saving %d: %v", want, err)
 		}
-		if reloaded.Verdicts.TimeoutS != want {
-			t.Fatalf("reloaded verdicts.timeout_s = %d, want %d", reloaded.Verdicts.TimeoutS, want)
+		if reloaded.Trust.Verdict.TimeoutS != want {
+			t.Fatalf("reloaded trust.verdict.timeout_s = %d, want %d", reloaded.Trust.Verdict.TimeoutS, want)
 		}
-		knob, ok := payload.Knob("verdicts.timeout_s")
+		knob, ok := payload.Knob("trust.verdict.timeout_s")
 		if !ok {
-			t.Fatal("the refreshed schema lost verdicts.timeout_s")
+			t.Fatal("the refreshed schema lost trust.verdict.timeout_s")
 		}
 		if knob.Value != want {
 			t.Errorf("knob value = %v, want %d", knob.Value, want)
@@ -1173,8 +1174,8 @@ func TestVerdictTimerRoundTrip(t *testing.T) {
 	}
 
 	// The knob refuses a negative timer: 0 is the floor, not a signed range.
-	if _, err := saveSettings(path, nil, nil, nil, nil, nil, map[string]any{"verdicts.timeout_s": float64(-1)}); err == nil {
-		t.Fatal("a negative verdicts.timeout_s must be refused")
+	if _, err := saveSettings(path, nil, nil, nil, nil, nil, map[string]any{"trust.verdict.timeout_s": float64(-1)}); err == nil {
+		t.Fatal("a negative trust.verdict.timeout_s must be refused")
 	}
 }
 
@@ -1194,19 +1195,19 @@ func TestHotApplyPushesVerdictTimer(t *testing.T) {
 	pctx.ApplyOffer("verdicts", "test", stub)
 
 	cfg := DefaultConfig()
-	cfg.Verdicts.TimeoutS = 0
+	cfg.Trust.Verdict.TimeoutS = 0
 	hotApply(cfg, cfg.Server.DefaultWorkspace, pctx, nil, nil, nil, nil)
 	if stub.calls != 1 || stub.got != 0 {
 		t.Fatalf("push of 0 = %s (calls %d), want a real no-timer write", stub.got, stub.calls)
 	}
 
-	cfg.Verdicts.TimeoutS = 600
+	cfg.Trust.Verdict.TimeoutS = 600
 	hotApply(cfg, cfg.Server.DefaultWorkspace, pctx, nil, nil, nil, nil)
 	if stub.got != 10*time.Minute {
 		t.Fatalf("re-push = %s, want the config's 600s", stub.got)
 	}
 
-	// An unmounted verdict capsule is a no-op.
+	// An unmounted trust module is a no-op.
 	hotApply(cfg, cfg.Server.DefaultWorkspace, &agent.Context{}, nil, nil, nil, nil)
 }
 

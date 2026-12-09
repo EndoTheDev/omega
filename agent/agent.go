@@ -213,15 +213,23 @@ func (a *Agent) Tools() map[string]core.Tool {
 // ToolsWithDisabled is the fold-aware management read. Tools stays the executable
 // registry the loop and the bare GET /tools serve: the model must not see disabled
 // tools. A module switched off owns no rows in either read; the tools master cut above
-// empties the executable read alone.
+// empties the executable read alone. A tool whose gate module is off rides this read's
+// fold too: the registry pane names why it is gone, and Tools subtracts it like any
+// folded name.
 func (a *Agent) ToolsWithDisabled() (tools map[string]core.Tool, disabled map[string]bool) {
 	a.tpMu.RLock()
 	fold := a.disabledTools
+	src := a.moduleState
 	a.tpMu.RUnlock()
 	tools = a.toolUnion()
 	out := make(map[string]bool, len(fold))
 	for n := range fold {
 		out[n] = true
+	}
+	for n, t := range tools {
+		if t.GatedBy != "" && moduleOff(src, t.GatedBy) {
+			out[n] = true
+		}
 	}
 	return tools, out
 }
@@ -270,6 +278,25 @@ func moduleOff(src func(name string) (mounted, known bool), name string) bool {
 	}
 	mounted, known := src(name)
 	return known && !mounted
+}
+
+// gatedToolNames answers the tools on this run's map whose gate module is switched off:
+// name -> gate module. The loop turns a call on one of them into the gate's refusal instead
+// of "unknown tool", so the answer names WHY the tool is gone.
+func gatedToolNames(src func(name string) (mounted, known bool), tools map[string]core.Tool) map[string]string {
+	if src == nil || len(tools) == 0 {
+		return nil
+	}
+	var out map[string]string
+	for name, t := range tools {
+		if t.GatedBy != "" && moduleOff(src, t.GatedBy) {
+			if out == nil {
+				out = make(map[string]string)
+			}
+			out[name] = t.GatedBy
+		}
+	}
+	return out
 }
 
 // providerOff reports whether the module that landed one provider is switched off.
@@ -726,6 +753,23 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 		// master cut above empties the whole block; this one empties one module's share.
 		toolProviders = liveProviders(moduleState, toolProviders)
 		extensionInfos = liveInfos(moduleState, extensionInfos)
+		// The gate cut: a tool whose GatedBy module is off is off the wire - out of the
+		// model's tool block and marked folded for the prompt, while the gate map keeps the
+		// refusal text for a call that names one.
+		gatedTools := gatedToolNames(moduleState, runTools)
+		if len(gatedTools) > 0 {
+			cut := make(map[string]core.Tool, len(runTools))
+			for n, t := range runTools {
+				if _, gated := gatedTools[n]; !gated {
+					cut[n] = t
+				}
+			}
+			runTools = cut
+		}
+		disabledList := disabledToolList(disabledTools)
+		for name := range gatedTools {
+			disabledList = append(disabledList, name)
+		}
 		// The navigation surface: the loop's own built-ins over the ledger it runs. Their
 		// schemas ride the tools[] block like any capsule's, so the model can call them
 		// without a prompt of their own; the Tools section gains one row naming the domain.
@@ -753,13 +797,14 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 			Messages:           messages,
 			Tools:              runTools,
 			ToolProviders:      toolProviders,
-			DisabledTools:      disabledToolList(disabledTools),
+			DisabledTools:      disabledList,
+			GatedTools:         gatedTools,
 			ToolDescriptions:   toolDescriptions,
 			CompactionProvider: a.compactor,
 			PromptBuilder:      a.promptBuilder,
 			// The registry entry's disable flag rides the prompt build: the Tools section lists
 			// what the model can actually call, never a tool the fold switched off.
-			ExtensionInfos: core.StampDisabledTools(extensionInfos, disabledToolList(disabledTools)),
+			ExtensionInfos: core.StampDisabledTools(extensionInfos, disabledList),
 			MaxTurns:       maxTurns,
 			MaxToolOutput:  a.maxToolOutput,
 			CWD:            runCWD,

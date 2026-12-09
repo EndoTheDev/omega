@@ -15,7 +15,6 @@ import (
 	"github.com/EndoTheDev/omega/harness/skills"
 	"github.com/EndoTheDev/omega/harness/store"
 	"github.com/EndoTheDev/omega/harness/trust"
-	"github.com/EndoTheDev/omega/harness/verdict"
 	"github.com/EndoTheDev/omega/harness/web"
 )
 
@@ -306,7 +305,6 @@ func TestConfigSectionTable(t *testing.T) {
 		{"notifications", "notifications"},
 		{"prompt", ""},
 		{"tools", ""},
-		{"verdict", "verdicts"},
 		{"mcp", ""},
 		{"delegate", ""},
 		{"server", "server"},
@@ -390,12 +388,11 @@ func TestBuildConfigs(t *testing.T) {
 	}
 	configs := agent.RouteConfigs(plugins, cfg)
 
-	// All 15 expected keys must be present.
+	// All 14 expected keys must be present.
 	wantKeys := []string{
 		"store", "provider", "server", "web", "skills",
 		"memory", "logging", "compactor", "trust",
-		"kanban", "continuous", "approvals", "process",
-		"files", "verdicts",
+		"kanban", "continuous", "process", "files",
 	}
 	for _, k := range wantKeys {
 		if _, ok := configs[k]; !ok {
@@ -501,23 +498,26 @@ func TestBuildConfigs(t *testing.T) {
 		t.Errorf("compactor = %+v, want %+v", cc, cfg.Compaction)
 	}
 
-	// trust: trust.Config{Home} must equal omegaHome (i.e. OMEGA_HOME).
+	// trust: trust.Config{Home, Approval, Verdict} - one section for the merged module.
 	tc, ok := configs["trust"].(trust.Config)
 	if !ok {
 		t.Fatalf("trust config is %T, want trust.Config", configs["trust"])
 	}
-	// trust: trust.Config{Home} must equal omegaHome (i.e. OMEGA_HOME) on canon spelling.
 	if tc.Home != filepath.ToSlash(home) {
 		t.Errorf("trust.Home = %q, want %q (omegaHome)", tc.Home, filepath.ToSlash(home))
 	}
-
-	// verdicts: verdict.Config{TimeoutSeconds} - the auto-verdict timer the hub reads.
-	vc, ok := configs["verdicts"].(verdict.Config)
-	if !ok {
-		t.Fatalf("verdicts config is %T, want verdict.Config", configs["verdicts"])
+	if tc.Verdict.TimeoutSeconds != cfg.Trust.Verdict.TimeoutS {
+		t.Errorf("trust.Verdict.TimeoutSeconds = %d, want %d", tc.Verdict.TimeoutSeconds, cfg.Trust.Verdict.TimeoutS)
 	}
-	if vc.TimeoutSeconds != cfg.Verdicts.TimeoutS {
-		t.Errorf("verdicts.TimeoutSeconds = %d, want %d", vc.TimeoutSeconds, cfg.Verdicts.TimeoutS)
+	if tc.Approval.Mode != cfg.Trust.Approval.Mode {
+		t.Errorf("trust.Approval.Mode = %q, want %q", tc.Approval.Mode, cfg.Trust.Approval.Mode)
+	}
+	// The retired sections: no approvals:/verdicts: section rides the route map any more.
+	if _, ok := configs["approvals"]; ok {
+		t.Error("a separate approvals section is still routed - the trust module owns it")
+	}
+	if _, ok := configs["verdicts"]; ok {
+		t.Error("a separate verdicts section is still routed - the trust module owns it")
 	}
 }
 
@@ -637,6 +637,53 @@ func TestLoadConfigRefusesRetiredHTTPSection(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "http_channel:") {
 		t.Fatalf("the refusal must name the stale section, got %v", err)
+	}
+}
+
+// TestLoadConfigRefusesRetiredTrustSections pins the merge's one name: a config that still
+// carries the old approvals: or verdicts: section fails the start and the message names the
+// new key under trust:. Never a silent alias, never two names alive.
+func TestLoadConfigRefusesRetiredTrustSections(t *testing.T) {
+	for _, tc := range []struct {
+		section string
+		want    string
+	}{
+		{"approvals:\n  mode: manual\n", "trust.approval"},
+		{"verdicts:\n  timeout_s: 60\n", "trust.verdict"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.yaml")
+			stale := "provider:\n  model_name: test-model\n" + tc.section
+			if err := os.WriteFile(path, []byte(stale), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := LoadConfig(path)
+			if err == nil {
+				t.Fatalf("a config with the retired %q section loaded - the stale section was dropped in silence", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("the refusal must name %s, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+// TestLoadConfigAcceptsTheMergedTrustSection is the positive half: the merged section
+// loads and reaches the trust config with both parts.
+func TestLoadConfigAcceptsTheMergedTrustSection(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	merged := "provider:\n  model_name: test-model\ntrust:\n  approval:\n    mode: smart\n  verdict:\n    timeout_s: 45\n"
+	if err := os.WriteFile(path, []byte(merged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("the merged trust section did not load: %v", err)
+	}
+	if cfg.Trust.Approval.Mode != "smart" || cfg.Trust.Verdict.TimeoutS != 45 {
+		t.Fatalf("trust section = %+v, want smart / 45s", cfg.Trust)
 	}
 }
 

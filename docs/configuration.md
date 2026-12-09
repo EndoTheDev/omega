@@ -74,8 +74,8 @@ pick are live, no restart.
 
 ## Module toggles
 
-The opinionated capsules (kanban, cron, delegate, verdict, mcp,
-trust, notifications, memory, continuous, and since the 0.17.3 tier
+The opinionated capsules (kanban, cron, delegate, mcp, trust,
+notifications, memory, continuous, and since the 0.17.3 tier
 re-law store, skills, compactor, prompt, tools and terminal) are
 toggleable: the webui settings pane's MODULES section flips them, or
 you can name them in config.yaml directly:
@@ -344,31 +344,47 @@ the tooltip. The flag is advisory: nothing stops, disables or blocks the
 fire for it, and a fire that never reports again still ends at
 `server.run_timeout`.
 
-## The approval gate
+## The trust module
 
-The approval capsule (`harness/approval/`, ship-dark default
-`manual`) takes four config.yaml knobs (full story:
-[approvals.md](approvals.md)); the decision model rides the provider
-settings (the `approvals_model` slot, above):
+`trust` is ONE module with three parts: the per-folder gate (`trust.yaml`),
+the approval guard and the verdict cards. `disabled: [trust]` turns all
+three off - no AGENTS.md context, no approval check, no verdict card, and
+the shell family leaves the wire. The config section:
 
-| Key                           | Default    | Meaning                                                                                                                    |
-| ----------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `approvals.mode`              | `manual`   | `off` \| `manual` \| `smart`. Empty = manual                                                                               |
-| `approvals.smart_policy`      | -          | The operator policy text the reviewer sees (never command text)                                                            |
-| `approvals.monitor`           | `log-only` | `log-only` \| `enforce`. The request-only detector set's rollout: log-only records WOULD-BLOCK and never blocks (the soak) |
-| `approvals.judge_fail_closed` | `false`    | The evidence-only judge unreachable: `false` fails open (the human still decides), `true` refuses the call                 |
+```yaml
+trust:
+  levels_file: ""        # the per-folder level store; empty = the home's trust.yaml
+  approval:
+    mode: manual
+    smart_policy: ""
+    monitor: log-only
+    judge_fail_closed: false
+  verdict:
+    timeout_s: 1200
+```
 
-## The verdict timer
+A top-level `approvals:` or `verdicts:` section is retired and fails the
+load with a message naming the new key (the same law as
+`http_channel:` -> `server:`).
 
-A verdict card hard-pauses the turn until a human answers it. The
-auto-verdict timer caps that wait: on expiry the card settles with the
-safe answer (deny / no pick) and the run is told it expired. One
-config.yaml knob, also editable in the settings pane's `verdicts`
-group:
+The approval guard (ship-dark default `manual`) takes four knobs (full
+story: [approvals.md](approvals.md)); the decision model rides the
+provider settings (the `approvals_model` slot, above):
 
-| Key                  | Default | Meaning                                                                                                                                                                                                                  |
-| -------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `verdicts.timeout_s` | `1200`  | Seconds a card waits before it auto-expires. `0` = NO TIMER: the card never fires on its own, it waits for a human - a first-class value, not a fallback. Applies live; a card already pending keeps its issued deadline |
+| Key                             | Default    | Meaning                                                                                                                    |
+| ------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `trust.approval.mode`           | `manual`   | `off` \| `manual` \| `smart`. Empty = manual                                                                               |
+| `trust.approval.smart_policy`   | -          | The operator policy text the reviewer sees (never command text)                                                            |
+| `trust.approval.monitor`        | `log-only` | `log-only` \| `enforce`. The request-only detector set's rollout: log-only records WOULD-BLOCK and never blocks (the soak) |
+| `trust.approval.judge_fail_closed` | `false` | The evidence-only judge unreachable: `false` fails open (the human still decides), `true` refuses the call                 |
+
+The verdict cards' auto-verdict timer caps the wait: on expiry the card
+settles with the safe answer (deny / no pick) and the run is told it
+expired. One knob, in the settings pane's `trust` page:
+
+| Key                        | Default | Meaning                                                                                                                                                                                                                  |
+| -------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `trust.verdict.timeout_s`  | `1200`  | Seconds a card waits before it auto-expires. `0` = NO TIMER: the card never fires on its own, it waits for a human - a first-class value, not a fallback. Applies live; a card already pending keeps its issued deadline |
 
 A per-card `timeout_s` (the `verdict.request` tool argument) still
 overrides the knob for that one card, whatever the config says.
