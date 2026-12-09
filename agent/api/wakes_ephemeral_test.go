@@ -184,7 +184,7 @@ func TestSessionTypedLedgerRoutesByNamespace(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	eph := agent.NewMemYieldLedger()
-	l := sessionTypedLedger{durable: st, ephemeral: eph}
+	l := sessionTypedLedger{durable: func() agent.YieldLedger { return st }, ephemeral: eph}
 
 	if err := l.Register(agent.PendingCall{SessionID: "eph-x1", CallID: "ce", ToolName: "probe", DispatchedAt: core.NowISO()}); err != nil {
 		t.Fatalf("register eph: %v", err)

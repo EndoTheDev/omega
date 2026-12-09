@@ -101,11 +101,12 @@ func (s *Server) handleSessionContext(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		if s.store == nil {
-			http.Error(w, "session store not configured", http.StatusNotImplemented)
+		store := s.Store()
+		if store == nil {
+			s.storeOffRefusal(w)
 			return
 		}
-		row, err := s.store.GetSession(r.Context(), id)
+		row, err := store.GetSession(r.Context(), id)
 		if err != nil {
 			http.Error(w, "session not found: "+err.Error(), http.StatusNotFound)
 			return
@@ -113,7 +114,7 @@ func (s *Server) handleSessionContext(w http.ResponseWriter, r *http.Request) {
 		if slot == "" {
 			slot = row.Model
 		}
-		view, err := s.store.GetActiveView(r.Context(), id)
+		view, err := store.GetActiveView(r.Context(), id)
 		if err != nil {
 			http.Error(w, "load history: "+err.Error(), http.StatusInternalServerError)
 			return

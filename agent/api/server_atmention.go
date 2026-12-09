@@ -41,7 +41,7 @@ func (s *Server) expandAtMentions(incoming []core.Message, dir string) []core.Me
 		return incoming
 	}
 	env := core.AtMentionEnv{
-		Store:         s.store,
+		Store:         s.Store(),
 		Docs:          s.contextDocs(),
 		DetectImage:   llm.DetectImage,
 		MessageText:   agent.MessageText,

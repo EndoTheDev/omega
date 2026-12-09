@@ -131,16 +131,32 @@ func (h *wakeHub) park(sessionID string) bool {
 // mode's own contract, not a new loss class: the whole session dies at restart anyway,
 // and a pending result cannot outlive a home that no longer exists.
 type sessionTypedLedger struct {
-	durable   agent.YieldLedger
+	// durable resolves the durable lane on every call - the store capsule's ledger, nil
+	// while the module is off. A boot-time value would pin the handle its dismount closed
+	// and a remount would never be seen.
+	durable   func() agent.YieldLedger
 	ephemeral agent.YieldLedger
 }
 
-// lane picks the backing by session id namespace.
+// durableLane resolves the durable lane, nil when the store module is off.
+func (l sessionTypedLedger) durableLane() agent.YieldLedger {
+	if l.durable == nil {
+		return nil
+	}
+	return l.durable()
+}
+
+// lane picks the backing by session id namespace. A saved session while the store module
+// is off falls to the in-memory lane: its work still settles, and a restart eats it - the
+// contract the `eph-` lane already carries.
 func (l sessionTypedLedger) lane(sessionID string) agent.YieldLedger {
 	if isEphemeralID(sessionID) {
 		return l.ephemeral
 	}
-	return l.durable
+	if d := l.durableLane(); d != nil {
+		return d
+	}
+	return l.ephemeral
 }
 
 // Register records one dispatched call in its lane (YieldLedger).
@@ -153,7 +169,11 @@ func (l sessionTypedLedger) Register(pc agent.PendingCall) error {
 // no-op, and boot-recovery residue (an eph row that predates the lane split) settles
 // through the same call without the sweep guessing lanes.
 func (l sessionTypedLedger) Settle(sessionID, callID string) error {
-	if err := l.durable.Settle(sessionID, callID); err != nil {
+	d := l.durableLane()
+	if d == nil || d == l.ephemeral {
+		return l.ephemeral.Settle(sessionID, callID)
+	}
+	if err := d.Settle(sessionID, callID); err != nil {
 		return err
 	}
 	return l.ephemeral.Settle(sessionID, callID)
@@ -166,7 +186,11 @@ func (l sessionTypedLedger) Pending(sessionID string) []agent.PendingCall {
 
 // All lists every unsettled call across both lanes, durable lane first (YieldLedger).
 func (l sessionTypedLedger) All() []agent.PendingCall {
-	out := append([]agent.PendingCall(nil), l.durable.All()...)
+	d := l.durableLane()
+	if d == nil || d == l.ephemeral {
+		return l.ephemeral.All()
+	}
+	out := append([]agent.PendingCall(nil), d.All()...)
 	return append(out, l.ephemeral.All()...)
 }
 
@@ -420,12 +444,13 @@ func (s *Server) appendSessionBookkeeping(sessionID string, msg core.Message) {
 		s.eph.appendUser(sessionID, []core.Message{msg}, time.Now())
 		return
 	}
-	if s.store == nil {
+	store := s.Store()
+	if store == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := s.store.AppendMessage(ctx, sessionID, msg); err != nil && lgr != nil {
+	if err := store.AppendMessage(ctx, sessionID, msg); err != nil && lgr != nil {
 		lgr.Errorf("park note for %s: %v", sessionID, err)
 	}
 }

@@ -33,7 +33,10 @@ type Server struct {
 	// sockets is the push channel's fan-out. eph is the no-persist (ephemeral) session
 	// registry: `eph-` ids live here, never in the store - invisible to every
 	// store-derived surface, gone at restart.
-	eph     ephRegistry
+	eph ephRegistry
+	// store is the boot-time store the host handed NewServer. A live Server reads the
+	// CURRENT store through Store(); this field is the fallback for a Server with no
+	// rewired Context (tests, embedding).
 	store   agent.StoreProvider
 	sockets *SocketHub
 	verdictMu  sync.Mutex
@@ -202,11 +205,10 @@ func NewServer(a *agent.Agent, tools map[string]core.Tool, store agent.StoreProv
 	// pending results: the mode's own contract, see sessionTypedLedger), and nothing it
 	// owns may land in the store.
 	s.ephLedger = agent.NewMemYieldLedger()
-	if yl, ok := store.(agent.YieldLedger); ok {
-		s.yieldLedger = sessionTypedLedger{durable: yl, ephemeral: s.ephLedger}
-	} else {
-		s.yieldLedger = s.ephLedger
-	}
+	// The durable lane resolves the live seam per call (durableLedger): a store toggle
+	// closes the old handle on dismount and opens a new one on remount, and the table
+	// must follow both.
+	s.yieldLedger = sessionTypedLedger{durable: s.durableLedger, ephemeral: s.ephLedger}
 	if a != nil {
 		a.SetYieldLedger(s.yieldLedger)
 		a.SetYieldWake(s.wakeHome)
@@ -316,9 +318,40 @@ func (s *Server) Active(id string) bool { return s.runs.active(id) }
 // Agent exposes the agent handle.
 func (s *Server) Agent() *agent.Agent { return s.agent }
 
-// Store exposes the store seam. Nil when no store module is mounted - the health body
-// then carries no database fact.
-func (s *Server) Store() agent.StoreProvider { return s.store }
+// Store exposes the live store seam. A live Server resolves the CURRENT offer, so a
+// module toggle is visible on the next request: while the store capsule is off the seam
+// is nil, and a remount hands back the newly opened store - never the boot-time handle
+// whose dismount closed it. A Server with no rewired Context (tests, embedding) keeps
+// the store NewServer was handed.
+func (s *Server) Store() agent.StoreProvider {
+	if svc := s.LiveServices(); svc != nil {
+		st, _ := svc.Resolve("store").(agent.StoreProvider)
+		return st
+	}
+	return s.store
+}
+
+// durableLedger resolves the CURRENT durable pending-calls lane: the live store's
+// YieldLedger upgrade. Nil while the store module is off, or when the offered store
+// carries no upgrade - sessionTypedLedger then falls to its in-memory lane.
+func (s *Server) durableLedger() agent.YieldLedger {
+	st := s.Store()
+	if st == nil {
+		return nil
+	}
+	yl, _ := st.(agent.YieldLedger)
+	return yl
+}
+
+// storeOffMessage is the plain refusal a saved-session request gets while the store seam
+// is nil. It names the module: the state is not a fault, and the closed-handle error a
+// stale seam used to leak ("sql: database is closed") reads as one.
+const storeOffMessage = "store module is off"
+
+// storeOffRefusal answers a session request that needs persistence while the seam is nil.
+func (s *Server) storeOffRefusal(w http.ResponseWriter) {
+	http.Error(w, storeOffMessage, http.StatusNotImplemented)
+}
 
 // ModuleToggles exposes the module-toggle seam (GET/PUT /modules).
 func (s *Server) ModuleToggles() core.ModuleToggles { return s.modules }
@@ -749,7 +782,8 @@ type chatPrepare struct {
 
 // prepareRun performs the shared pre-launch steps of a session-backed chat run.
 func (s *Server) prepareRun(ctx context.Context, req *chatRequest, incoming []core.Message) (*chatPrepare, error) {
-	if err := replayGuards(req, s.store != nil); err != nil {
+	store := s.Store()
+	if err := replayGuards(req, store != nil); err != nil {
 		return nil, err
 	}
 
@@ -783,8 +817,8 @@ func (s *Server) prepareRun(ctx context.Context, req *chatRequest, incoming []co
 
 	var sess core.Session
 	sessionKnown := false
-	if s.store != nil && req.SessionID != "" && !req.Ephemeral {
-		if v, err := s.store.GetSession(ctx, req.SessionID); err == nil {
+	if store != nil && req.SessionID != "" && !req.Ephemeral {
+		if v, err := store.GetSession(ctx, req.SessionID); err == nil {
 			sess, sessionKnown = v, true
 		}
 	}
@@ -846,7 +880,7 @@ func (s *Server) prepareRun(ctx context.Context, req *chatRequest, incoming []co
 	if sessionKnown && !agentOwned {
 		if req.Provider != "" {
 			if req.Provider != sess.ProviderName {
-				if scx, ok := s.store.(agent.SessionContextStore); ok {
+				if scx, ok := store.(agent.SessionContextStore); ok {
 					_ = scx.SetSessionProvider(ctx, req.SessionID, req.Provider)
 				}
 			}
@@ -859,7 +893,7 @@ func (s *Server) prepareRun(ctx context.Context, req *chatRequest, incoming []co
 	if sessionKnown && !agentOwned {
 		if req.Model != "" {
 			if req.Model != sess.Model {
-				if scx, ok := s.store.(agent.SessionContextStore); ok {
+				if scx, ok := store.(agent.SessionContextStore); ok {
 					_ = scx.SetSessionModel(ctx, req.SessionID, req.Model)
 				}
 			}
@@ -873,7 +907,7 @@ func (s *Server) prepareRun(ctx context.Context, req *chatRequest, incoming []co
 	// - nothing more to say here.
 	s.resolveSlotModel(req, wireProvider)
 	if sessionKnown && !agentOwned {
-		if scx, ok := s.store.(agent.SessionContextStore); ok {
+		if scx, ok := store.(agent.SessionContextStore); ok {
 			switch {
 			case req.Provider != "" && req.Provider != sess.ProviderName:
 				_ = scx.SetSessionProvider(ctx, req.SessionID, req.Provider)
@@ -965,6 +999,10 @@ func (m *runMeter) stats(usage streamUsage) *core.LastRunStats {
 }
 
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
+	// This handler reads the seam once and threads the snapshot through its own work.
+	// The helpers it reaches (prepareRun, sessionHistory, turnSinkFor, ...) resolve their
+	// own, so a toggle landing mid-request reaches them as the next state, not this one.
+	store := s.Store()
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -991,13 +1029,13 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Replay guards run BEFORE auto-create.
-	if err := replayGuards(&req, s.store != nil); err != nil {
+	if err := replayGuards(&req, store != nil); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	// The draft workspace intent pins ONLY the bare create.
 	if req.Workspace != "" &&
-		(req.SessionID != "" || req.Ephemeral || req.Fork != "" || req.Retry || s.store == nil) {
+		(req.SessionID != "" || req.Ephemeral || req.Fork != "" || req.Retry || store == nil) {
 		http.Error(w, "workspace rides session creation only", http.StatusBadRequest)
 		return
 	}
@@ -1014,7 +1052,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "ephemeral session not found: expired or restarted", http.StatusNotFound)
 			return
 		}
-	} else if s.store != nil && req.SessionID == "" {
+	} else if store != nil && req.SessionID == "" {
 		id, err := s.mintSessionID()
 		if err != nil {
 			http.Error(w, "mint session id: "+err.Error(), http.StatusInternalServerError)
@@ -1028,18 +1066,18 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "workspace: "+err.Error(), http.StatusBadRequest)
 				return
 			}
-			if _, ok := s.store.(agent.SessionContextStore); !ok {
+			if _, ok := store.(agent.SessionContextStore); !ok {
 				http.Error(w, "session store has no session-context surface", http.StatusNotImplemented)
 				return
 			}
 			wsDir = dir
 		}
-		if err := s.store.CreateSession(r.Context(), id, "", ""); err != nil {
+		if err := store.CreateSession(r.Context(), id, "", ""); err != nil {
 			http.Error(w, "create session: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		if wsDir != "" {
-			scx := s.store.(agent.SessionContextStore)
+			scx := store.(agent.SessionContextStore)
 			if err := scx.SetSessionWorkspace(r.Context(), id, wsDir); err != nil {
 				http.Error(w, "set session workspace: "+err.Error(), http.StatusInternalServerError)
 				return
@@ -1065,7 +1103,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The legacy no-store path runs inline AFTER the SSE headers.
-	if s.store != nil || req.Ephemeral {
+	if store != nil || req.Ephemeral {
 		cr, prepErr := s.prepareRun(r.Context(), &req, messages)
 		if prepErr != nil {
 			code := http.StatusInternalServerError
@@ -1100,7 +1138,14 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.store == nil && !req.Ephemeral {
+	if store == nil && !req.Ephemeral {
+		if req.SessionID != "" {
+			// A saved session lives in the store. With the module off there is nothing to
+			// read it with, so the request is refused by name - never a turn that silently
+			// forgets the conversation it was asked to continue.
+			s.storeOffRefusal(w)
+			return
+		}
 		if isEphemeralID(req.SessionID) {
 			http.Error(w, "ephemeral session id requires the ephemeral flag", http.StatusBadRequest)
 			return
@@ -1171,6 +1216,7 @@ func (s *Server) stopRun(id string) (ok, cancellable bool) {
 // are returned unchanged. Failures come back as runErrors - the caller owns its error
 // surface (one history load for the /chat entry AND the chat panel's retry action).
 func (s *Server) sessionHistory(ctx context.Context, req *chatRequest, incoming []core.Message) ([]core.Message, error) {
+	store := s.Store()
 	if isEphemeralID(req.SessionID) {
 		// Ephemeral context: the registry's in-memory history IS the conversation - the store
 		// is never read.
@@ -1184,14 +1230,14 @@ func (s *Server) sessionHistory(ctx context.Context, req *chatRequest, incoming 
 		req.persistInput = incoming
 		return append(s.eph.history(req.SessionID), incoming...), nil
 	}
-	if s.store == nil || req.SessionID == "" {
+	if store == nil || req.SessionID == "" {
 		return incoming, nil
 	}
-	sessionRow, err := s.store.GetSession(ctx, req.SessionID)
+	sessionRow, err := store.GetSession(ctx, req.SessionID)
 	if err != nil {
 		return nil, &runError{http.StatusNotFound, "session not found: " + err.Error()}
 	}
-	view, err := s.store.GetActiveView(ctx, req.SessionID)
+	view, err := store.GetActiveView(ctx, req.SessionID)
 	if err != nil {
 		return nil, &runError{http.StatusInternalServerError, "load history: " + err.Error()}
 	}
@@ -1262,7 +1308,7 @@ func (s *Server) sessionHistory(ctx context.Context, req *chatRequest, incoming 
 // contextBlocks reads the session's compact structure, tolerant of a store that cannot hold
 // one (it then serves the legacy boundary shape).
 func (s *Server) contextBlocks(ctx context.Context, sessionID string) ([]core.ContextBlock, error) {
-	blocks, ok := s.store.(agent.SessionBlockStore)
+	blocks, ok := s.Store().(agent.SessionBlockStore)
 	if !ok {
 		return nil, nil
 	}
@@ -1372,10 +1418,11 @@ func (s *Server) turnSinkFor(req chatRequest) agent.TurnSink {
 	if req.Ephemeral && req.SessionID != "" {
 		sink = &ephTurnSink{r: &s.eph, id: req.SessionID}
 	} else {
-		if s.store == nil || req.SessionID == "" {
+		store := s.Store()
+		if store == nil || req.SessionID == "" {
 			return nil
 		}
-		sink = agent.NewStoreTurnSink(s.store, req.SessionID, req.branchParent)
+		sink = agent.NewStoreTurnSink(store, req.SessionID, req.branchParent)
 	}
 	if req.wake {
 		// A wake run must never end with zero persisted output: the wrapper stands a visible
@@ -1428,7 +1475,7 @@ func (s *Server) streamAgentEvents(ctx context.Context, w http.ResponseWriter, f
 
 // accumulateAssistant appends streamed response-chunk content to the segment.
 func (s *Server) accumulateAssistant(recs *[]assistantRecord, rec *assistantRecord, event core.Event, req chatRequest) {
-	if s.store == nil || req.SessionID == "" {
+	if s.Store() == nil || req.SessionID == "" {
 		return
 	}
 	now := time.Now()
@@ -1520,7 +1567,8 @@ func (s *Server) persistAssistant(ctx context.Context, prov agent.Provider, req 
 		s.eph.commit(req.SessionID, recs, usage, last, time.Now())
 		return nil
 	}
-	if s.store == nil || req.SessionID == "" || len(recs) == 0 {
+	store := s.Store()
+	if store == nil || req.SessionID == "" || len(recs) == 0 {
 		return nil
 	}
 	lastContent := ""
@@ -1529,14 +1577,14 @@ func (s *Server) persistAssistant(ctx context.Context, prov agent.Provider, req 
 			lastContent = rec.content
 		}
 	}
-	if err := s.store.AddSessionTokens(ctx, req.SessionID, usage.prompt, usage.completion); err != nil {
+	if err := store.AddSessionTokens(ctx, req.SessionID, usage.prompt, usage.completion); err != nil {
 		return fmt.Errorf("persist usage: %w", err)
 	}
 	// the run's last-known rates ride the same persist; a block with zero rates (a run too
 	// short to average) keeps the previous rates and carries only the run's usage.
 	if last != nil {
 		if last.TokensPerSecond == 0 && last.ChunksPerSecond == 0 {
-			if sess, err := s.store.GetSession(ctx, req.SessionID); err == nil && sess.LastRun != nil {
+			if sess, err := store.GetSession(ctx, req.SessionID); err == nil && sess.LastRun != nil {
 				last.TokensPerSecond = sess.LastRun.TokensPerSecond
 				last.ChunksPerSecond = sess.LastRun.ChunksPerSecond
 			}
@@ -1545,12 +1593,12 @@ func (s *Server) persistAssistant(ctx context.Context, prov agent.Provider, req 
 		// newest stamp - so the row can never disagree with run_tokens. stats() hands
 		// the run's SUMMED usage, which a tool round would bill once per provider
 		// call; it stands only for paths with no stamp to read (runs that predate it).
-		if view, err := s.store.GetActiveView(ctx, req.SessionID); err == nil {
+		if view, err := store.GetActiveView(ctx, req.SessionID); err == nil {
 			if prompt, completion := stampedUsage(pathMessages(view.Path)); prompt > 0 || completion > 0 {
 				last.PromptTokens, last.CompletionTokens = prompt, completion
 			}
 		}
-		if err := s.store.SetSessionLastRun(ctx, req.SessionID, last); err != nil {
+		if err := store.SetSessionLastRun(ctx, req.SessionID, last); err != nil {
 			return fmt.Errorf("persist last run: %w", err)
 		}
 	}
@@ -1560,7 +1608,7 @@ func (s *Server) persistAssistant(ctx context.Context, prov agent.Provider, req 
 		// interleave provisional and final writes - both go through SetSessionTitle's
 		// state-machine guard and last write wins on the label, an accepted cosmetic race
 		// at single-user load.
-		if sess, err := s.store.GetSession(ctx, req.SessionID); err == nil && sess.TitleState <= 1 {
+		if sess, err := store.GetSession(ctx, req.SessionID); err == nil && sess.TitleState <= 1 {
 			go s.maybeTitleSession(context.WithoutCancel(ctx), prov, req, lastContent, true)
 		}
 	}
@@ -1573,11 +1621,17 @@ func (s *Server) persistAssistant(ctx context.Context, prov agent.Provider, req 
 // missing or provisional (state 0 or 1) - and a manually set label
 // (PUT /sessions/{id}, /label) is never overwritten by a generated one.
 func (s *Server) maybeTitleSession(ctx context.Context, prov agent.Provider, req chatRequest, lastAssistant string, final bool) {
+	// The detached title call resolves its own seam read: the toggle can land between the
+	// run's persistence and this goroutine, and a nil seam just means no title.
+	store := s.Store()
+	if store == nil {
+		return
+	}
 	// title_model knob: when set, BOTH title calls route through it.
 	if s.titleModel != "" {
 		prov = prov.WithModel(s.titleModel)
 	}
-	sess, err := s.store.GetSession(ctx, req.SessionID)
+	sess, err := store.GetSession(ctx, req.SessionID)
 	if err != nil {
 		return
 	}
@@ -1642,7 +1696,7 @@ func (s *Server) maybeTitleSession(ctx context.Context, prov agent.Provider, req
 	if len(title) > 60 {
 		title = title[:60]
 	}
-	_ = s.store.SetSessionTitle(ctx, req.SessionID, title, final)
+	_ = store.SetSessionTitle(ctx, req.SessionID, title, final)
 }
 
 // truncate cuts s at n runes, appending an ellipsis marker when cut.
@@ -1664,8 +1718,9 @@ func (s *Server) mintSessionID() (string, error) {
 
 // handleSessionCreate serves POST /sessions.
 func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
-	if s.store == nil {
-		http.Error(w, "session store not configured", http.StatusNotImplemented)
+	store := s.Store()
+	if store == nil {
+		s.storeOffRefusal(w)
 		return
 	}
 	switch r.Method {
@@ -1701,24 +1756,24 @@ func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "workspace: "+err.Error(), http.StatusBadRequest)
 				return
 			}
-			if _, ok := s.store.(agent.SessionContextStore); !ok {
+			if _, ok := store.(agent.SessionContextStore); !ok {
 				http.Error(w, "session store has no session-context surface", http.StatusNotImplemented)
 				return
 			}
 			wsDir = dir
 		}
-		if err := s.store.CreateSession(r.Context(), req.ID, "", ""); err != nil {
+		if err := store.CreateSession(r.Context(), req.ID, "", ""); err != nil {
 			http.Error(w, "create session: "+err.Error(), http.StatusConflict)
 			return
 		}
 		if wsDir != "" {
-			scx := s.store.(agent.SessionContextStore)
+			scx := store.(agent.SessionContextStore)
 			if err := scx.SetSessionWorkspace(r.Context(), req.ID, wsDir); err != nil {
 				http.Error(w, "set session workspace: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
 		}
-		sess, err := s.store.GetSession(r.Context(), req.ID)
+		sess, err := store.GetSession(r.Context(), req.ID)
 		if err != nil {
 			http.Error(w, "get session: "+err.Error(), http.StatusInternalServerError)
 			return
@@ -1751,8 +1806,9 @@ func (s *Server) handleSessionNew(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if s.store == nil {
-		http.Error(w, "store not mounted", http.StatusNotImplemented)
+	store := s.Store()
+	if store == nil {
+		s.storeOffRefusal(w)
 		return
 	}
 	id := r.PathValue("id")
@@ -1762,7 +1818,7 @@ func (s *Server) handleSessionNew(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	row, err := s.store.GetSession(ctx, id)
+	row, err := store.GetSession(ctx, id)
 	if err != nil {
 		http.Error(w, "session not found: "+err.Error(), http.StatusNotFound)
 		return
@@ -1775,7 +1831,7 @@ func (s *Server) handleSessionNew(w http.ResponseWriter, r *http.Request) {
 	// context with a foothold, never an empty one. A compact with no summary to carry
 	// writes nothing - dropping the middle with nothing in its place costs more than it
 	// saves.
-	out, err := agent.CompactSessionKeep(ctx, s.store, s.manualCompactor(), id, 1)
+	out, err := agent.CompactSessionKeep(ctx, store, s.manualCompactor(), id, 1)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, errNoCompactFace) {
@@ -1807,8 +1863,9 @@ func (s *Server) handleSessionByID(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if s.store == nil {
-		http.Error(w, "session store not configured", http.StatusNotImplemented)
+	store := s.Store()
+	if store == nil {
+		s.storeOffRefusal(w)
 		return
 	}
 	id := r.PathValue("id")
@@ -1818,13 +1875,13 @@ func (s *Server) handleSessionByID(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		sess, err := s.store.GetSession(r.Context(), id)
+		sess, err := store.GetSession(r.Context(), id)
 		if err != nil {
 			http.Error(w, "session not found: "+err.Error(), http.StatusNotFound)
 			return
 		}
 		// Typed messages marshal without a role field.
-		bare, err := s.store.GetMessagesWithTimes(r.Context(), id)
+		bare, err := store.GetMessagesWithTimes(r.Context(), id)
 		if err != nil {
 			http.Error(w, "get messages: "+err.Error(), http.StatusInternalServerError)
 			return
@@ -1845,7 +1902,7 @@ func (s *Server) handleSessionByID(w http.ResponseWriter, r *http.Request) {
 			"running": s.runs.active(id),
 		})
 	case http.MethodDelete:
-		if err := s.store.DeleteSession(r.Context(), id); err != nil {
+		if err := store.DeleteSession(r.Context(), id); err != nil {
 			http.Error(w, "delete session: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -1863,11 +1920,11 @@ func (s *Server) handleSessionByID(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "label must not be empty", http.StatusBadRequest)
 			return
 		}
-		if err := s.store.UpdateSession(r.Context(), id, body.Label); err != nil {
+		if err := store.UpdateSession(r.Context(), id, body.Label); err != nil {
 			http.Error(w, "update session: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		sess, err := s.store.GetSession(r.Context(), id)
+		sess, err := store.GetSession(r.Context(), id)
 		if err != nil {
 			http.Error(w, "session not found: "+err.Error(), http.StatusNotFound)
 			return
@@ -1915,26 +1972,26 @@ func (s *Server) handleSessionByID(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if body.Pinned != nil {
-			if err := s.store.SetSessionPinned(r.Context(), id, *body.Pinned); err != nil {
+			if err := store.SetSessionPinned(r.Context(), id, *body.Pinned); err != nil {
 				http.Error(w, "pin session: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
 		}
 		if body.Read != nil {
-			if err := s.store.SetSessionRead(r.Context(), id); err != nil {
+			if err := store.SetSessionRead(r.Context(), id); err != nil {
 				http.Error(w, "read session: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
 		}
 		if body.Archived != nil {
-			if err := s.store.SetSessionArchived(r.Context(), id, *body.Archived); err != nil {
+			if err := store.SetSessionArchived(r.Context(), id, *body.Archived); err != nil {
 				http.Error(w, "archive session: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
 		}
 		// Session context rides the optional SessionContextStore seam.
 		if body.Model != nil || body.Workspace != nil {
-			scx, ok := s.store.(agent.SessionContextStore)
+			scx, ok := store.(agent.SessionContextStore)
 			if !ok {
 				http.Error(w, "session store has no session-context surface", http.StatusNotImplemented)
 				return
@@ -1952,7 +2009,7 @@ func (s *Server) handleSessionByID(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		sess, err := s.store.GetSession(r.Context(), id)
+		sess, err := store.GetSession(r.Context(), id)
 		if err != nil {
 			http.Error(w, "session not found: "+err.Error(), http.StatusNotFound)
 			return

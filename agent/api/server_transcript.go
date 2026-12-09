@@ -73,16 +73,17 @@ func (s *Server) handleSessionTranscript(w http.ResponseWriter, r *http.Request)
 	if s.serveEphemeralTranscript(w, id) {
 		return
 	}
-	if s.store == nil {
-		http.Error(w, "session store not configured", http.StatusNotImplemented)
+	store := s.Store()
+	if store == nil {
+		s.storeOffRefusal(w)
 		return
 	}
-	sess, err := s.store.GetSession(r.Context(), id)
+	sess, err := store.GetSession(r.Context(), id)
 	if err != nil {
 		http.Error(w, "session not found: "+err.Error(), http.StatusNotFound)
 		return
 	}
-	view, err := s.store.GetActiveView(r.Context(), id)
+	view, err := store.GetActiveView(r.Context(), id)
 	if err != nil {
 		http.Error(w, "get transcript: "+err.Error(), http.StatusInternalServerError)
 		return

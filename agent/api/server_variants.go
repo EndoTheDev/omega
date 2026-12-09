@@ -24,8 +24,9 @@ func (s *Server) handleSessionVariants(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if s.store == nil {
-		http.Error(w, "session store not configured", http.StatusNotImplemented)
+	store := s.Store()
+	if store == nil {
+		s.storeOffRefusal(w)
 		return
 	}
 	id := r.PathValue("id")
@@ -33,7 +34,7 @@ func (s *Server) handleSessionVariants(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing session id", http.StatusBadRequest)
 		return
 	}
-	view, err := s.store.GetActiveView(r.Context(), id)
+	view, err := store.GetActiveView(r.Context(), id)
 	if err != nil {
 		http.Error(w, "session not found: "+err.Error(), http.StatusNotFound)
 		return
@@ -60,11 +61,11 @@ func (s *Server) handleSessionVariants(w http.ResponseWriter, r *http.Request) {
 		s.writeVariants(w, http.StatusOK, view)
 		return
 	}
-	if err := s.store.AppendMessage(r.Context(), id, core.NewVariantSelect(branch, child)); err != nil {
+	if err := store.AppendMessage(r.Context(), id, core.NewVariantSelect(branch, child)); err != nil {
 		http.Error(w, "persist selection: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	updated, err := s.store.GetActiveView(r.Context(), id)
+	updated, err := store.GetActiveView(r.Context(), id)
 	if err != nil {
 		http.Error(w, "get session: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -84,13 +85,17 @@ func (s *Server) handleSessionVariants(w http.ResponseWriter, r *http.Request) {
 // A failed write never unmakes the selection: GET /sessions/{id}/context reads the path
 // itself, so the meter stays truthful and the row catches up on the next run.
 func (s *Server) persistActiveRunUsage(ctx context.Context, id string, view core.ActiveView) {
+	store := s.Store()
+	if store == nil {
+		return
+	}
 	prompt, completion := stampedUsage(pathMessages(view.Path))
 	block := &core.LastRunStats{PromptTokens: prompt, CompletionTokens: completion}
-	if sess, err := s.store.GetSession(ctx, id); err == nil && sess.LastRun != nil {
+	if sess, err := store.GetSession(ctx, id); err == nil && sess.LastRun != nil {
 		block.TokensPerSecond = sess.LastRun.TokensPerSecond
 		block.ChunksPerSecond = sess.LastRun.ChunksPerSecond
 	}
-	_ = s.store.SetSessionLastRun(ctx, id, block)
+	_ = store.SetSessionLastRun(ctx, id, block)
 }
 
 // writeVariants serves the variants block.

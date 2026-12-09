@@ -75,11 +75,11 @@ test("fetchInsights carries days: 0 = all time, N = explicit window", async () =
 test("fetchInsights throws the server's message, not a bare status", async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = (() => Promise.resolve(new Response(
-    JSON.stringify({ error: "session store not configured" }),
+    JSON.stringify({ error: "store module is off" }),
     { status: 501, headers: { "content-type": "application/json" } },
   ))) as typeof globalThis.fetch;
   try {
-    await assert.rejects(fetchInsights(), /session store not configured/);
+    await assert.rejects(fetchInsights(), /store module is off/);
   } finally {
     globalThis.fetch = realFetch;
   }

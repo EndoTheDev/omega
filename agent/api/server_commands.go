@@ -55,7 +55,7 @@ const compactAction = core.CmdRunCompact
 // actually did. The compact and its wording live in agent.CompactSession/agent.CompactLine -
 // the CLI loop runs the SAME helper, so the two surfaces cannot answer differently.
 func (s *Server) runCompact(ctx context.Context, sessionID string) (string, error) {
-	out, err := agent.CompactSession(ctx, s.store, s.manualCompactor(), sessionID)
+	out, err := agent.CompactSession(ctx, s.Store(), s.manualCompactor(), sessionID)
 	if err != nil {
 		return "", err
 	}

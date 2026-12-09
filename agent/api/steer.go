@@ -257,8 +257,8 @@ func (s *Server) steerSend(w http.ResponseWriter, r *http.Request, req *chatRequ
 // steerWorkspace resolves the folder @-mentions expand against for a mid-turn send: the
 // session's pin, else the default workspace knob (the same root the run itself serves).
 func (s *Server) steerWorkspace(ctx context.Context, req *chatRequest) string {
-	if s.store != nil && req.SessionID != "" && !req.Ephemeral {
-		if sess, err := s.store.GetSession(ctx, req.SessionID); err == nil && sess.Workspace != "" {
+	if store := s.Store(); store != nil && req.SessionID != "" && !req.Ephemeral {
+		if sess, err := store.GetSession(ctx, req.SessionID); err == nil && sess.Workspace != "" {
 			return sess.Workspace
 		}
 	}
@@ -357,7 +357,7 @@ func (s *Server) steerNow(req *chatRequest) bool {
 	if req.SessionID == "" || req.Retry || req.Fork != "" {
 		return false
 	}
-	if s.store == nil && !req.Ephemeral {
+	if s.Store() == nil && !req.Ephemeral {
 		return false
 	}
 	return s.runs.active(req.SessionID)
