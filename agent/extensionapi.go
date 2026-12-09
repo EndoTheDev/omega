@@ -194,6 +194,20 @@ func (r *Registry) isActive(name string) bool {
 	return r.active[name]
 }
 
+// MountState reports one module's live mount state: mounted, plus whether the catalog
+// carries the module at all. A capsule removed from the build is not a switch that is off -
+// it has no switch, and the host's master cuts leave its capability intact.
+func (r *Registry) MountState(name string) (mounted, known bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, p := range r.catalogOrder {
+		if p.Name() == name {
+			return r.active[name], true
+		}
+	}
+	return false, false
+}
+
 // recordJournal lands a successfully mounted module's contributions in the ledger.
 func (r *Registry) recordJournal(j *journal) {
 	r.mu.Lock()

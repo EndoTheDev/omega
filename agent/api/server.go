@@ -2002,9 +2002,15 @@ func (s *Server) handleTools(w http.ResponseWriter, r *http.Request) {
 	if inventory == nil {
 		inventory = map[string]core.Tool{}
 	}
-	for name, t := range s.tools {
-		if _, exists := inventory[name]; !exists {
-			inventory[name] = t
+	// The tools module's master cut: off, the executable registry serves no tool from the
+	// agent and none from the shell's base map either.
+	if s.agent != nil && !s.agent.ToolsOffered() {
+		inventory = map[string]core.Tool{}
+	} else {
+		for name, t := range s.tools {
+			if _, exists := inventory[name]; !exists {
+				inventory[name] = t
+			}
 		}
 	}
 	names := make([]string, 0, len(inventory))

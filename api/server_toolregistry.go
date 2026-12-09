@@ -45,10 +45,13 @@ type toolRegistryTool struct {
 	Offered     bool   `json:"offered"`
 }
 
-// toolRegistryBuiltin is one loop built-in: always offered to the model, so no offered key.
+// toolRegistryBuiltin is one loop built-in: always offered while the tools module is on,
+// so no offered key. Module names the switch that owns it - the built-ins go dark with the
+// tools module, never on their own.
 type toolRegistryBuiltin struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Module      string `json:"module"`
 }
 
 // handleToolRegistry serves GET /tool-registry[?session=<id>]. A named session answers for
@@ -66,12 +69,13 @@ func (s *Server) handleToolRegistry(w http.ResponseWriter, r *http.Request) {
 }
 
 // registryView is one agent's tool inventory: its module rows (tool ownership), its live
-// tool union (descriptions with the config's tool_descriptions overrides applied) and the
-// disable fold.
+// tool union (descriptions with the config's tool_descriptions overrides applied), the
+// disable fold, and the tools module's master cut.
 type registryView struct {
-	infos []core.ExtensionInfo
-	tools map[string]core.Tool
-	fold  map[string]bool
+	infos    []core.ExtensionInfo
+	tools    map[string]core.Tool
+	fold     map[string]bool
+	toolsOff bool
 }
 
 // registryViewOf reads one agent's live view. A nil agent is an empty inventory, never a
@@ -84,13 +88,14 @@ func registryViewOf(a *agent.Agent) registryView {
 	if tools == nil {
 		tools = map[string]core.Tool{}
 	}
-	return registryView{infos: a.ExtensionInfos(), tools: tools, fold: fold}
+	return registryView{infos: a.ExtensionInfos(), tools: tools, fold: fold, toolsOff: !a.ToolsOffered()}
 }
 
 // offeredRule is the prompt build's own disable rule, reused verbatim: a tool is offered
-// when the run's inventory carries it and the fold does not name it.
+// when the run's inventory carries it and the fold does not name it. The tools module's
+// master cut rides the same rule - no second copy of the decision exists.
 func (v registryView) offeredRule() core.PromptBuildOptions {
-	opts := core.PromptBuildOptions{Extensions: v.infos}
+	opts := core.PromptBuildOptions{Extensions: v.infos, ToolsOff: v.toolsOff}
 	for name := range v.fold {
 		opts.DisabledTools = append(opts.DisabledTools, name)
 	}
@@ -134,7 +139,7 @@ func (s *Server) toolRegistryPayload(ctx context.Context, sessionID string) (too
 	for module := range groups {
 		sort.Slice(groups[module], func(i, j int) bool { return groups[module][i].Name < groups[module][j].Name })
 	}
-	return toolRegistryPayload{Modules: s.moduleGroups(host, groups), Builtins: builtinRows()}, nil
+	return toolRegistryPayload{Modules: s.moduleGroups(host, groups), Builtins: serving.builtinRows()}, nil
 }
 
 // toolRows collects every tool the host can offer with the module that registered it. A
@@ -235,12 +240,20 @@ func (s *Server) moduleGroups(host registryView, groups map[string][]toolRegistr
 	return out
 }
 
-// builtinRows renders the loop's built-in table, name-sorted.
-func builtinRows() []toolRegistryBuiltin {
+// builtinToolsModule is the switch the loop's built-ins ride: the tools module owns every
+// callable the loop ships, so its master cut darkens them with the module tools.
+const builtinToolsModule = "tools"
+
+// builtinRows renders the loop's built-in table, name-sorted, while the tools module is on.
+// Off, the model can call none of them, so the payload names none.
+func (v registryView) builtinRows() []toolRegistryBuiltin {
+	out := make([]toolRegistryBuiltin, 0)
+	if v.toolsOff {
+		return out
+	}
 	specs := agent.BuiltinTools()
-	out := make([]toolRegistryBuiltin, 0, len(specs))
 	for _, spec := range specs {
-		out = append(out, toolRegistryBuiltin{Name: spec.Name, Description: spec.Description})
+		out = append(out, toolRegistryBuiltin{Name: spec.Name, Description: spec.Description, Module: builtinToolsModule})
 	}
 	return out
 }

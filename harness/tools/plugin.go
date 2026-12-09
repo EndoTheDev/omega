@@ -14,7 +14,7 @@ type Plugin struct{}
 func (p *Plugin) Name() string { return "tools" }
 
 func (p *Plugin) Description() string {
-	return "the tools registry: tool claim and conflict law, the /tools command, the ToolsList panel and the prompt section"
+	return "the tools registry: tool claim and conflict law, the /tools command, the ToolsList panel, the prompt section and the master switch over tool offering"
 }
 
 func (p *Plugin) ConfigKey() string { return "" }

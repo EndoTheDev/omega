@@ -626,7 +626,11 @@ Everything else animates through `transition`, not keyframes.
     toggles, the expandable tools/commands/panels detail, the always-on tier
     (agent-loop, provider, observability) as a chip - the toggle endpoint
     refuses it at the seam; `/modules`,
-    `/extensions` and `/panels` open that section). Settings is an ON-DEMAND
+    `/extensions` and `/panels` open that section). The `tools` row carries
+    the loop's four `toolcalls.*` built-ins in its expanded detail, marked
+    "always on while the module is on" with no individual toggle: the tools
+    switch is their master cut, and the row's own tool count stays the
+    module's own tools. Settings is an ON-DEMAND
     main tab: the menubar gear beside the right-sidebar
     toggle opens it, it closes like any tab, and the boot retires a
     persisted inspector seat (`retireInspectorSettings`). The `+` menu

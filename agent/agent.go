@@ -21,7 +21,8 @@ type Agent struct {
 	// both sets mid-process while concurrent runs and the /tools and /extensions
 	// inventories read them under the loop.
 	tpMu             sync.RWMutex
-	tpLive           bool // NewFromContext built this agent from a mounted Context
+	tpLive           bool                                    // NewFromContext built this agent from a mounted Context
+	moduleState      func(name string) (mounted, known bool) // live mount truth (tpMu-guarded); nil = every module reads as mounted
 	disabledTools    map[string]bool
 	toolDescriptions map[string]string // the agent config's tool_descriptions overrides (tpMu-guarded)
 	approvals        ApprovalProvider  // smart-approval seam snapshot (tpMu-guarded)
@@ -196,8 +197,12 @@ func (a *Agent) toolUnion() map[string]core.Tool {
 	return core.ApplyToolDescriptions(tools, overrides)
 }
 
-// Tools returns a snapshot of the agent's executable tool registry.
+// Tools returns a snapshot of the agent's executable tool registry. The tools module's
+// master cut is read here: while that module is off the registry serves nothing.
 func (a *Agent) Tools() map[string]core.Tool {
+	if !a.ToolsOffered() {
+		return map[string]core.Tool{}
+	}
 	tools, disabled := a.ToolsWithDisabled()
 	for n := range disabled {
 		delete(tools, n)
@@ -234,6 +239,36 @@ func (a *Agent) SetDisabledTools(names []string) {
 	}
 	a.disabledTools = out
 }
+
+// SetModuleStateSource installs the live mount-state read the agent's master cuts consult.
+// The source answers one module's state: mounted, and whether the catalog carries the module
+// at all. A module the catalog does not carry has no switch and never cuts - removing a
+// capsule from the build leaves the capability it charged intact. Nil = no toggle seam:
+// every module reads as mounted, the boot posture.
+func (a *Agent) SetModuleStateSource(src func(name string) (mounted, known bool)) {
+	a.tpMu.Lock()
+	defer a.tpMu.Unlock()
+	a.moduleState = src
+}
+
+// moduleMounted answers one module's live mount state: false only when the catalog carries
+// the module and it is not mounted.
+func (a *Agent) moduleMounted(name string) bool {
+	a.tpMu.RLock()
+	src := a.moduleState
+	a.tpMu.RUnlock()
+	if src == nil {
+		return true
+	}
+	mounted, known := src(name)
+	return !known || mounted
+}
+
+// ToolsOffered reports whether the tools module is mounted. It is the master cut over tool
+// OFFERING: while that module is off no tool from any module reaches the model, the
+// executable registry serves nothing, and the loop's built-ins go dark with the rest. The
+// per-tool fold (disabled.tools) stays the finer switch inside a module that is on.
+func (a *Agent) ToolsOffered() bool { return a.moduleMounted("tools") }
 
 // SetToolDescriptions installs the agent config's tool_descriptions map: name -> description
 // overrides the loop applies to the manifest and the prompt's Tools section. Nil/empty =
@@ -549,6 +584,12 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 		if st, ok := RunTurnSink(ctx).(*storeTurnSink); ok {
 			ctx = WithSessionID(ctx, st.sessionID)
 		}
+	}
+	// The tools module's master cut, read at the request boundary: with that module off the
+	// run is toolless, so no merged provider tool or loop built-in reaches the provider and
+	// the prompt fold names every tool. One decision, read where the tool set is assembled.
+	if !a.ToolsOffered() {
+		ctx = WithToolless(ctx)
 	}
 	// The event spine: a snapshot of the registered observers forwards every event.
 	// Inline, never buffered: a slow observer slows the run (the contract says cheap), but

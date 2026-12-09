@@ -22,6 +22,9 @@ type Fake[P any] struct {
 	calls              int
 	lastRequestedLevel string
 	LastMessages       []core.Message
+	// LastTools is the tool schema list the last Stream call carried: the request boundary
+	// proof - a run with no offered tools sends an empty block.
+	LastTools []core.ToolSchema
 	// instances carries the named fakes the Instance resolver serves. Nil = no instances;
 	// a nil-map copy in WithModel/WithThinkingLevel keeps resolving the same set.
 	instances map[string]P
@@ -97,8 +100,9 @@ func (p *Fake[P]) ModelInfo() (core.ModelInfo, error) {
 }
 
 // Stream replays the scripted events on a channel, respecting context cancellation.
-func (p *Fake[P]) Stream(ctx context.Context, messages []core.Message, _ []core.ToolSchema) <-chan core.ProviderStreamEvent {
+func (p *Fake[P]) Stream(ctx context.Context, messages []core.Message, tools []core.ToolSchema) <-chan core.ProviderStreamEvent {
 	p.LastMessages = messages
+	p.LastTools = tools
 	events := make(chan core.ProviderStreamEvent)
 	go func() {
 		defer close(events)
