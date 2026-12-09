@@ -110,16 +110,26 @@ _pin_hits="$(grep -vE '^[[:space:]]*#' "$_PIN_SELF" | grep -nE "$_PIN_SHAPE" || 
 #                              toolchain verdict the -race leg skips on
 #                              (0 = toolchain present). Unset in real passes:
 #                              they probe by compiling a trivial cgo file.
+#   TRAIN_JOURNEYS_LEG=1       arms the default journeys leg - the regression
+#                              set on a PRIVATE lane built from the tree under
+#                              test (the journeys leg below). OFF by default
+#                              on every host: armed here, the 19-recipe set
+#                              reds from environment classes while CI is green
+#                              on the same tree, so landings would be refused
+#                              by the host, not the work (ruling 2026-12-09,
+#                              option 2). Turn it on only after a full-set run
+#                              has been green on this host twice in a row under
+#                              normal load. Off, the gate log prints one line
+#                              naming the skip and this switch.
 #   TRAIN_JOURNEYS_CMD         the hand-run debugging unit. UNSET by
-#                              default: the battery runs the regression set
-#                              on a PRIVATE lane built from the tree under
-#                              test (ruling 2026-12-08, the journeys leg
-#                              below). Set it to a single recipe wrapper
-#                              when a red must be reproduced by hand; it
-#                              replaces the default leg WHOLE. Flags
-#                              allowed - the gate runs it through bash -c.
-#                              Setting it re-arms the lane preconditions
-#                              below.
+#                              default and independent of
+#                              TRAIN_JOURNEYS_LEG: setting it runs ONE
+#                              command in place of the default leg. Set it to
+#                              a single recipe wrapper when a red must be
+#                              reproduced by hand; it replaces the default leg
+#                              WHOLE. Flags allowed - the gate runs it through
+#                              bash -c. Setting it re-arms the lane
+#                              preconditions below.
 #   OMEGA_HOME / OMEGA_BIN     the SERVING lane home the journey recipes seed
 #                              into (used only when TRAIN_JOURNEYS_CMD is
 #                              set). Unset, the train derives <checkout>/bin
@@ -187,7 +197,14 @@ HERMES_BIN="${HERMES:-hermes}"
 # nothing beside it). CI keeps its `Journeys regression` job as the
 # runner-side certification. TRAIN_JOURNEYS_CMD stays the debugging seam: one
 # command replacing the default leg (docs/pipeline.md).
+#
+# The leg is armed only by TRAIN_JOURNEYS_LEG=1 and is OFF by default
+# (ruling 2026-12-09, option 2): measured on this host, the 19-recipe set
+# reds from environment classes while CI is green on the same tree. The
+# switch turns it on only after a full-set run has been green on this host
+# twice in a row under normal load.
 JOURNEYS_CMD="${TRAIN_JOURNEYS_CMD:-}"
+JOURNEYS_LEG="${TRAIN_JOURNEYS_LEG:-0}"
 SANDBOX_TESTS="${TRAIN_SANDBOX_TESTS:-0}"
 RECONCILER_ASSIGNEE="${TRAIN_RECONCILER_ASSIGNEE:-default}"
 PIN="${TRAIN_CARD:-}"
@@ -313,11 +330,16 @@ sandbox_gates() {
 # made true by the embed-lane leg directly above), serves it on a free-picked
 # loopback port with a provider-less scratch home, and runs
 # scripts/journeys/run.sh --regression. It IS the gate window: the tick runs
-# nothing gate-scale beside it.
+# nothing gate-scale beside it. The leg is armed by TRAIN_JOURNEYS_LEG=1 only
+# (JOURNEYS_LEG above); off, gates_pass prints the skip line and the landing
+# goes out unmeasured by this host, certified by CI as before.
 #
 # Returns 0 green, 1 TREE RED (a recipe failed), 75 PRECONDITION (the lane
 # never measured the tree: no toolchain, lane never came up, browser
 # unpinned). The caller keeps that split - 75 is never a tree red.
+#
+# The body runs in journeys_leg_body; journeys_leg wraps it so the lane is
+# stopped and the scratch dir removed on EVERY path, red or precondition.
 
 # pick_free_port: one free loopback port. Never 8098 - the standing dev lane
 # owns it. python's ephemeral bind is the probe; without python a /dev/tcp
@@ -379,7 +401,24 @@ lane_stop() {
   journeys_lane_pid=""
 }
 
+# journeys_scratch remembers the scratch dir (MSYS spelling, so rm can take
+# it) for the wrapper's cleanup.
+journeys_scratch=""
+
+# journeys_leg: the cleanup wrapper. The lane is stopped and the scratch dir
+# (binary, lane.db, home: ~40 MB) removed on every path - green, tree red or
+# precondition - so no landing leaves a listener or a temp tree behind.
 journeys_leg() {
+  local jrc=0
+  journeys_leg_body || jrc=$?
+  lane_stop
+  trap - EXIT INT TERM HUP
+  if [ -n "$journeys_scratch" ]; then rm -rf "$journeys_scratch"; fi
+  journeys_scratch=""
+  return "$jrc"
+}
+
+journeys_leg_body() {
   local scratch jhome jbin jlog lane_log repo_native url port attempt
   local started secs rc nrec reds line name
   if ! command -v go >/dev/null 2>&1; then
@@ -394,6 +433,7 @@ journeys_leg() {
     echo "journeys leg: PRECONDITION REFUSAL - cannot create a scratch dir under ${TMPDIR:-/tmp}"
     return 75
   }
+  journeys_scratch="$scratch"
   # Native tools (go.exe, the built omega.exe) cannot open an MSYS /tmp path;
   # the scratch dir is handed to them in native spelling when cygpath can.
   if command -v cygpath >/dev/null 2>&1; then scratch="$(cygpath -m "$scratch")"; fi
@@ -442,7 +482,14 @@ LANE_CONFIG
 
   # Serve the tree under test. A lost port race kills the process at once;
   # the poll reads that death and retries on a fresh port instead of burning
-  # the health budget.
+  # the health budget. The shutdown trap is installed BEFORE the boot loop:
+  # a signal during the /health poll must not leave a serve running. The
+  # signal handlers exit after the teardown - a gate that was told to stop
+  # does not go on to measure anything.
+  trap 'lane_stop' EXIT
+  trap 'lane_stop; exit 143' TERM
+  trap 'lane_stop; exit 130' INT
+  trap 'lane_stop; exit 129' HUP
   for attempt in 1 2 3; do
     port="$(pick_free_port)" || {
       echo "journeys leg: PRECONDITION REFUSAL - cannot pick a free loopback port"
@@ -471,7 +518,6 @@ LANE_CONFIG
     tail -n 20 "$lane_log" 2>/dev/null || true
     return 75
   fi
-  trap 'lane_stop' EXIT INT TERM HUP
   echo "    lane: $url (pid $journeys_lane_pid)"
 
   started="$(date +%s)"
@@ -481,7 +527,6 @@ LANE_CONFIG
     bash scripts/journeys/run.sh --regression ) >"$jlog" 2>&1 || rc=$?
   secs=$(( $(date +%s) - started ))
   lane_stop
-  trap - EXIT INT TERM HUP
 
   # One receipt line, green or red. n counts the recipes run.sh actually
   # started (a model-less lane's SKIPped recipes are not "run").
@@ -632,7 +677,10 @@ gates_pass() {
   # tree, before the push (ruling 2026-12-08; see the legs block above). A
   # probe skips it - a probe tree has no served build, and a browser red
   # cannot be attributed by a probe. TRAIN_JOURNEYS_CMD still replaces the
-  # default leg with one hand-run debugging command.
+  # default leg with one hand-run debugging command. The default leg itself
+  # is armed only by TRAIN_JOURNEYS_LEG=1 (JOURNEYS_LEG above, off by
+  # default per the 2026-12-09 ruling); off, the skip line names the switch
+  # so no landing is silently unmeasured here.
   if [ "${GATE_PROBE:-0}" = "1" ]; then
     echo "==> validation journeys: SKIPPED (probe gate: the served lane measures the LANE, not this tree)"
   elif [ -n "$JOURNEYS_CMD" ]; then
@@ -652,18 +700,23 @@ gates_pass() {
   elif [ -d cmd/omega ]; then
     # An omega tree owes the suite: a checkout that carries cmd/omega but no
     # regression set is a broken tree, not a tree without a gate. Refuse as a
-    # precondition (75) - never a silent skip and never a tree red.
+    # precondition (75) - never a silent skip and never a tree red. This
+    # check runs before the switch: the tree's shape is not a host decision.
     if [ ! -f scripts/journeys/run.sh ] || [ ! -f scripts/journeys/regression.list ]; then
       echo "journeys leg: PRECONDITION REFUSAL - ./cmd/omega exists but scripts/journeys/{run.sh,regression.list} is missing from this tree"
       exit 75
     fi
-    jrc=0
-    journeys_leg || jrc=$?
-    case "$jrc" in
-      0) ;;
-      75) exit 75 ;;
-      *) exit 1 ;;
-    esac
+    if [ "$JOURNEYS_LEG" != "1" ]; then
+      echo "==> validation journeys: SKIPPED (journeys leg OFF on this host - set TRAIN_JOURNEYS_LEG=1 to run the regression set before the push; turn it on only after the full set has been green here twice in a row under normal load - docs/pipeline.md)"
+    else
+      jrc=0
+      journeys_leg || jrc=$?
+      case "$jrc" in
+        0) ;;
+        75) exit 75 ;;
+        *) exit 1 ;;
+      esac
+    fi
   else
     echo "==> validation journeys: SKIPPED (no ./cmd/omega in this tree - not an omega checkout)"
   fi

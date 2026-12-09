@@ -59,7 +59,8 @@
 #   OMEGA_BIN        unit seeds into (inherited; unset, the train derives
 #                    <checkout>/bin and refuses BEFORE the merge when it
 #                    cannot). The battery's default journeys leg builds its
-#                    own binary and lane home (docs/pipeline.md)
+#                    own binary and lane home, and is armed only by
+#                    TRAIN_JOURNEYS_LEG=1 (off by default; docs/pipeline.md)
 #   JOURNEY_BASE_URL the lane the TRAIN_JOURNEYS_CMD debugging unit drives
 #                    (inherited; health-checked as a precondition)
 #   TRAIN_GATES_CMD  forwarded - the test override for the gate list

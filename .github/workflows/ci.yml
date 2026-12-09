@@ -99,9 +99,12 @@ jobs:
           bash scripts/journeys/sweep_daemons_test.sh
 
   # The merge gate's browser legs also run in the train pass now (docs/pipeline.md,
-  # "The journeys gate runs before the push"): the battery builds the binary from
+  # "The journeys gate runs before the push") when the landing host's
+  # TRAIN_JOURNEYS_LEG=1 switch is armed: the battery builds the binary from
   # the merged tree, boots a private provider-less lane and runs the regression
-  # set before the push. This job is the runner-side CERTIFICATION - the same set
+  # set before the push. The switch is off by default until the full set is green
+  # on that host twice in a row, so while it is off this job IS the measurement.
+  # Either way this job is the runner-side CERTIFICATION - the same set
   # on a clean runner, on the pushed tip - so a red here confirms a gate that
   # already ran instead of being the first measurement. (The 2026-11-22 CI-only
   # ruling this comment used to state was reversed on 2026-12-08: a browser red

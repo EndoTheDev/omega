@@ -58,7 +58,8 @@ gate + soak automation.
    no cgo toolchain, see below - dep-law gate, worker fence eval, the store
    fixture boot when the landing touches a store-format path, webui
    node suite, embed-lane static regen, and the journeys regression set on a
-   private lane built from this tree - the browser gate runs before the push,
+   private lane built from this tree when the host's switch
+   `TRAIN_JOURNEYS_LEG=1` is armed - the browser gate runs before the push,
    see below), then push
    `origin dev` and one marker ref `refs/train/<seq>-<task_id>` per card at
    its merge commit. Green or red, the state machine is the same for every
@@ -203,6 +204,18 @@ recipes green around it). The trade it accepted - a browser red arriving
 at 12:52 on 2026-12-08 and stayed red for nine hours, freezing every spawn.
 The measurement is back in the battery, isolated instead of dropped.
 
+- **The leg is behind a host switch, off by default (ruling 2026-12-09,
+  option 2).** `TRAIN_JOURNEYS_LEG=1` arms the default journeys leg; unset, it
+  is OFF. The switch exists because the leg measured red on this host (6 of
+  19 regression recipes, all environment classes) while CI was green on the
+  same tree - armed unconditionally it would refuse landings for the host,
+  not for the work. Turn it on only after a full regression-set run has been
+  green **on this host, twice in a row, under normal load**. Off, the gate log
+  carries one line naming the skip and the switch
+  (`validation journeys: SKIPPED (journeys leg OFF on this host - set
+  TRAIN_JOURNEYS_LEG=1 ...)`), so no landing is silently unmeasured here; CI's
+  job certifies the pushed tip exactly as it did under the 11-22 ruling.
+  The switch does not touch `TRAIN_JOURNEYS_CMD` (the debugging unit below).
 - **The pass runs the regression set before the push, on its own lane.** After
   the batch's merges and the embed lane, the battery builds `./cmd/omega` from
   the tree under test into a scratch dir (the SPA bundle is that tree's own
