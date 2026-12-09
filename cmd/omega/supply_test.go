@@ -232,7 +232,7 @@ func TestBootWithStoreDisabledKeepsTheStoreOff(t *testing.T) {
 server:
   port: %d
 disabled:
-  modules: [approval, continuous, store, verdict]
+  modules: [continuous, store, trust]
 `, port))
 	cfg, _, err := desktopConfig(cfgPath)
 	if err != nil {
