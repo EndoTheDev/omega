@@ -7,7 +7,10 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-// handleModuleOrSPA is the catch-all the fixed shell handlers fall through to.
+// handleModuleOrSPA is the catch-all the fixed shell handlers fall through to. A module
+// root belongs to the capsule mux. Everything else is either the app or a missed API
+// route, and the two must not trade answers: a reader that asks for JSON gets a 404
+// naming the path, never the page (an HTML body is a parse error, not data).
 func (s *Server) handleModuleOrSPA(w http.ResponseWriter, r *http.Request) {
 	modmux, roots := s.ModuleMux()
 	if modmux != nil {
@@ -21,7 +24,18 @@ func (s *Server) handleModuleOrSPA(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if wantsJSON(r) && !assetLike(r.URL.Path) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no route: " + r.URL.Path})
+		return
+	}
 	spaHandler(webuiFS).ServeHTTP(w, r)
+}
+
+// wantsJSON reads the request's own declaration. A browser navigation sends text/html;
+// fetch() defaults to */* (a page), so only a client that names JSON is answered JSON.
+func wantsJSON(r *http.Request) bool {
+	accept := r.Header.Get("Accept")
+	return strings.Contains(accept, "application/json") && !strings.Contains(accept, "text/html")
 }
 
 // moduleRouter builds the capsule mux and the route-root set. The

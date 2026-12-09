@@ -101,17 +101,21 @@ func writeJSON(w http.ResponseWriter, status int, v any)   { agentapi.WriteJSON(
 func getOnly(w http.ResponseWriter, r *http.Request) bool  { return agentapi.GetOnly(w, r) }
 func writeSettingsJSON(w http.ResponseWriter, payload any) { agentapi.WriteSettingsJSON(w, payload) }
 
+// assetLike: the shell serves route paths, never missing files - /_nuxt/** explicitly,
+// plus any dotted path (favicon.ico, robots.txt, *.js).
+func assetLike(name string) bool {
+	name = strings.Trim(name, "/")
+	return strings.HasPrefix(name, "_nuxt/") || strings.Contains(path.Base(name), ".")
+}
+
+// spaHandler serves the embedded SPA: a real file, or index.html for a client route.
 func spaHandler(fsys fs.FS) http.Handler {
 	fileServer := http.FileServer(http.FS(fsys))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := strings.Trim(r.URL.Path, "/")
 		if name != "" {
 			if _, err := fs.Stat(fsys, name); err != nil {
-				// asset-like miss: /_nuxt/** explicitly, plus any dotted path (favicon.ico,
-				// robots.txt, *.js) - the shell is for route paths, never for missing files
-				assetLike := strings.HasPrefix(name, "_nuxt/") ||
-					strings.Contains(path.Base(name), ".")
-				if assetLike {
+				if assetLike(name) {
 					fileServer.ServeHTTP(w, r)
 					return
 				}
