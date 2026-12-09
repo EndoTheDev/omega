@@ -22,8 +22,10 @@
 #   e  search            - a tool-name query hides every group with no matching tool, opens
 #                         the survivors, shows only the matching rows and a match count;
 #                         clearing restores the collapsed list.
-#   f  built-ins         - an "agent runtime" tail group lists the payload's built-ins with
-#                         their descriptions, and carries NO toggle and NO expander.
+#   f  built-ins         - the tail group is named for the module the payload names as its
+#                         owner (the tools switch, card t_c44e8ecf - never a hand-kept
+#                         label), lists the payload's built-ins with their descriptions,
+#                         and carries NO toggle and NO expander.
 #
 # Lane-home scoped by law: the fold this recipe toggles lives in the serving lane's
 # config.yaml, so OMEGA_HOME must name the lane's home (the bin/ dir the serve process
@@ -110,6 +112,17 @@ for b in d.get("builtins") or []:
         print(b.get("description", ""))
         raise SystemExit
 ' "$1" 2>/dev/null | tr -d '\r'
+}
+
+# wire_builtin_module: the distinct module values the payload stamps on builtins[],
+# comma separated - the owner the panel names the read-only group after. Two owners
+# is a shape no single header can render, so the caller dies naming the list rather
+# than picking one silently.
+wire_builtin_module() {
+  registry_body | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+print(",".join(sorted({b.get("module", "") for b in (d.get("builtins") or [])})))' 2>/dev/null | tr -d '\r'
 }
 
 # wire_offered <tool>: "true"/"false" - the payload's offered verdict for one tool.
@@ -332,12 +345,18 @@ step "ok: (e) search hides empty groups, counts matches, clears clean"
 # --- (f) the built-ins: present, read-only, toggle-free --------------------
 WANT_BUILTINS="$(wire_builtin_names)"
 [ -n "$WANT_BUILTINS" ] || die "the payload carries no built-ins - the read-only group has nothing to pin"
+BUILTIN_MODULES="$(wire_builtin_module)"
+case "$BUILTIN_MODULES" in
+  "") die "the payload names no owning module for its built-ins - the read-only group has no header to render" ;;
+  *,*) die "the payload names more than one owning module for its built-ins ($BUILTIN_MODULES) - the read-only group carries one header, never a pick" ;;
+esac
+WANT_BUILTIN_MODULE="$BUILTIN_MODULES"
 WAIT_BUILTINS='(()=>{const rows=[...document.querySelectorAll(".builtin-group .tool-row")];return rows.length>0})()'
 wait_js "$WAIT_BUILTINS" 10 || die "the built-ins group never rendered"
 GOT_BUILTINS="$(jsq '(()=>[...document.querySelectorAll(".builtin-group .tool-row-name")].map(n=>(n.textContent||"").trim()).sort().join(","))()' 2>&1 | tail -1 | tr -d '"')"
 assert_eq "$GOT_BUILTINS" "$WANT_BUILTINS" "the built-ins group lists the payload's built-ins"
 assert_eq "$(jsq '(()=>((document.querySelector(".builtin-group .builtin-head .reg-row-name")||{}).textContent||"").trim())()' 2>&1 | tail -1 | tr -d '"')" \
-  "agent runtime" "the read-only group is named for the loop"
+  "$WANT_BUILTIN_MODULE" "the read-only group is named for the loop's owning module"
 GOT_GET_DESC="$(jsq '(()=>{const r=[...document.querySelectorAll(".builtin-group .tool-row")].find(x=>((x.querySelector(".tool-row-name")||{}).textContent||"").trim()==="toolcalls.get");return r?((r.querySelector(".tool-row-desc")||{}).textContent||"").trim():"NO_ROW"})()' 2>&1 | tail -1 | tr -d '"')"
 assert_eq "$GOT_GET_DESC" "$(wire_builtin_description toolcalls.get)" "a built-in row explains itself in the payload's words"
 assert_eq "$(jsq 'document.querySelectorAll(".builtin-group button.toggle-pill, .builtin-group .tool-group-expander").length' 2>&1 | tail -1)" \
