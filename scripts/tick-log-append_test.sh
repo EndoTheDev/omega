@@ -20,7 +20,12 @@ set -uo pipefail
 #      header-less block, a non-ISO header, an empty log and a stale block
 #      (--max-age) all fail;
 #   T5 static pins on the SUT: no cp/mv/install in code, the one write is an
-#      append, and the growth + identity assertions are still there.
+#      append, and the growth + identity assertions are still there;
+#   T6 --reconcile against a fixture registry: one stub per completed fire whose
+#      window holds no real header, nothing for a logged fire, a non-completed
+#      fire, another job's fire or a fire older than the log itself, a second run
+#      appends nothing, the registry is opened read-only, and a stub's fresh
+#      header keeps --max-age green.
 #
 # Fault injection is a PATH shim for `cat` (the SUT's only external write verb):
 # it truncates or swaps the target the way a bad chain would, then execs the
@@ -348,7 +353,195 @@ grep -qF 'delta=$((post - pre))' <<<"$sut_code" && ok \
 grep -qF 'post_id" != "$pre_id"' <<<"$sut_code" && ok \
   || bad 'T5d: the post-append file identity is gone - a replaced log can match the arithmetic'
 
-# --- summary ---------------------------------------------------------------
+# --- T6: --reconcile against a fixture registry ----------------------------
+
+# The reconciler's inputs are a log and a cron registry. Neither exists in CI, so
+# the case builds both: a fixture registry (sqlite, via the same python the SUT
+# needs) and a log whose real headers are the only evidence a pass logged.
+PY_BIN=""
+for cand in python3 python; do
+  if command -v "$cand" >/dev/null 2>&1 &&
+    "$cand" -c 'import sqlite3' >/dev/null 2>&1; then
+    PY_BIN="$(command -v "$cand")"
+    break
+  fi
+done
+
+if [ -z "$PY_BIN" ]; then
+  skipped 'T6: no python with sqlite3 on this host - the reconcile cases need a registry'
+else
+  export FACTORY_TICK_PYTHON="$PY_BIN"
+
+  # A native interpreter cannot open an MSYS /tmp/... path.
+  native_path() { # <path>
+    local dir base
+    dir=$(cd "$(dirname "$1")" 2>/dev/null && pwd -W 2>/dev/null) || {
+      printf '%s' "$1"
+      return 0
+    }
+    base=$(basename "$1")
+    printf '%s/%s' "$dir" "$base"
+  }
+
+  JOB='9e0ed45f4660'
+  OTHER_JOB='437c3c649235'
+  REG="$TMP/t6-registry.db"
+  HDRS=$("$PY_BIN" - "$(native_path "$REG")" "$JOB" "$OTHER_JOB" <<'PYREGS'
+import datetime as dt
+import sqlite3
+import sys
+import time
+
+path, job, other_job = sys.argv[1], sys.argv[2], sys.argv[3]
+now = int(time.time())
+
+
+def iso(offset):
+    return dt.datetime.fromtimestamp(now + offset, dt.timezone.utc).isoformat()
+
+
+con = sqlite3.connect(path)
+con.execute(
+    "CREATE TABLE executions (id TEXT PRIMARY KEY, job_id TEXT NOT NULL,"
+    " status TEXT NOT NULL, started_at TEXT, finished_at TEXT)"
+)
+rows = [
+    # one completed fire, no header anywhere near it -> a stub
+    ("aaaa1111aaaa1111aaaa1111aaaa1111", job, "completed", iso(-7000), iso(-6800)),
+    # a completed fire whose window holds the second real header -> nothing
+    ("bbbb2222bbbb2222bbbb2222bbbb2222", job, "completed", iso(-3200), iso(-3000)),
+    # a fire still running -> nothing (only completed fires are reconciled)
+    ("cccc3333cccc3333cccc3333cccc3333", job, "running", iso(-2000), None),
+    # a second unlogged fire in the same run -> its own stub
+    ("dddd4444dddd4444dddd4444dddd4444", job, "completed", iso(-6000), iso(-5900)),
+    # older than the log's own first header -> nothing (the log cannot cover it)
+    ("eeee5555eeee5555eeee5555eeee5555", job, "completed", iso(-20000), iso(-19900)),
+    # another cron job's fire in an empty window -> nothing (never the tick's)
+    ("ffff6666ffff6666ffff6666ffff6666", other_job, "completed", iso(-2400), iso(-2300)),
+]
+con.executemany("INSERT INTO executions VALUES (?,?,?,?,?)", rows)
+con.commit()
+con.close()
+print(iso(-14400) + "\t" + iso(-3100))
+PYREGS
+)
+  HDRS=$(printf '%s' "$HDRS" | tr -d '\r')
+  FIRST_HDR=${HDRS%%$'\t'*}
+  SECOND_HDR=${HDRS#*$'\t'}
+
+  LOGGED="$TMP/t6-reconcile.log"
+  printf '==== %s tick\nBOARD: 3 ready, 0 running.\n==== end\n' "$FIRST_HDR" >"$LOGGED"
+  printf '==== %s tick\nBOARD: 2 ready, 1 running.\n==== end\n' "$SECOND_HDR" >>"$LOGGED"
+
+  reg_sum=$(cksum <"$REG")
+  pre=$(bytes "$LOGGED")
+  run "$LOGGED" --reconcile --job "$JOB" --db "$REG"
+  post=$(bytes "$LOGGED")
+  [ "$RC" -eq 0 ] && ok || bad "T6a: a reconcile run exited $RC (stderr: $(cat "$ERR"))"
+  [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "RECONCILE 2 stub(s) appended, 3 completed fire(s) inspected" ] && ok \
+    || bad "T6a: receipt was '$OUT'"
+  [ "$(grep -c 'RECONSTRUCTED - no block was written by this pass' "$LOGGED")" -eq 2 ] && ok \
+    || bad 'T6b: the run did not append exactly one stub per unlogged fire'
+  [ "$post" -gt "$pre" ] && ok || bad "T6b: the log did not grow ($pre -> $post)"
+  [ "$(grep -c '^==== end$' "$LOGGED")" -eq 4 ] && ok \
+    || bad 'T6b: the stubs are not terminated blocks of their own'
+
+  stub_a=$(awk '/^fire: aaaa1111/ { found = 1 } END { print found + 0 }' "$LOGGED")
+  [ "$stub_a" -eq 1 ] && ok || bad 'T6c: the unlogged completed fire got no stub'
+  grep -q '^fire: dddd4444dddd4444dddd4444dddd4444$' "$LOGGED" && ok \
+    || bad 'T6c: the overlapping unlogged fire got no stub (a stub masked it)'
+  for silent in bbbb2222 cccc3333 eeee5555 ffff6666; do
+    if grep -q "^fire: $silent" "$LOGGED"; then
+      bad "T6c: $silent was stubbed but should not be"
+    else ok; fi
+  done
+  # the stub names the fire's own window and claims nothing about the pass
+  grep -q '^fire window: started .* finished .*$' "$LOGGED" && ok \
+    || bad 'T6d: the stub carries no fire window'
+  grep -q 'no claim about what the pass decided' "$LOGGED" && ok \
+    || bad 'T6d: the stub does not disclaim what it cannot know'
+  # ... and it is headed with the reconcile instant, not the fire's start: the
+  # tail header is what --max-age and the watchdog read, so an old one would
+  # report a healthy log as stale.
+  run "$LOGGED" --check --max-age 5m
+  [ "$RC" -eq 0 ] && ok || bad "T6e: --check --max-age 5m failed after a reconcile ($RC: $(cat "$ERR"))"
+  run "$LOGGED" --check
+  [ "$RC" -eq 0 ] && ok || bad "T6e: --check failed after a reconcile ($RC: $(cat "$ERR"))"
+
+  # the registry is opened read-only: the scan must leave it byte-identical
+  [ "$(cksum <"$REG")" = "$reg_sum" ] && ok || bad 'T6f: the reconcile wrote to the registry'
+
+  # idempotent: a second run appends nothing at all
+  pre=$post
+  run "$LOGGED" --reconcile --job "$JOB" --db "$REG"
+  post=$(bytes "$LOGGED")
+  [ "$RC" -eq 0 ] && ok || bad "T6g: a second reconcile exited $RC (stderr: $(cat "$ERR"))"
+  [ "$OUT" = "RECONCILE 0 stub(s) appended, 3 completed fire(s) inspected" ] && ok \
+    || bad "T6g: a second run reported '$OUT'"
+  [ "$post" -eq "$pre" ] && ok || bad "T6g: a second run grew the log $pre -> $post"
+
+  # A fire that completes AFTER a reconcile ran: its window holds the earlier
+  # stubs' headers, and a stub must never count as "this pass logged". Without
+  # that exclusion this fire would read as logged and stay missing forever.
+  "$PY_BIN" - "$(native_path "$REG")" "$JOB" <<'PYLATE'
+import datetime as dt
+import sqlite3
+import sys
+import time
+
+path, job = sys.argv[1], sys.argv[2]
+now = int(time.time())
+con = sqlite3.connect(path)
+con.execute(
+    "insert into executions values (?,?,?,?,?)",
+    (
+        "9999eeee9999eeee9999eeee9999eeee",
+        job,
+        "completed",
+        dt.datetime.fromtimestamp(now - 60, dt.timezone.utc).isoformat(),
+        dt.datetime.fromtimestamp(now - 30, dt.timezone.utc).isoformat(),
+    ),
+)
+con.commit()
+con.close()
+PYLATE
+  pre=$(bytes "$LOGGED")
+  run "$LOGGED" --reconcile --job "$JOB" --db "$REG"
+  post=$(bytes "$LOGGED")
+  [ "$RC" -eq 0 ] && ok || bad "T6i: the late-fire reconcile exited $RC (stderr: $(cat "$ERR"))"
+  [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "RECONCILE 1 stub(s) appended, 4 completed fire(s) inspected" ] && ok \
+    || bad "T6i: receipt was '$OUT'"
+  grep -q '^fire: 9999eeee9999eeee9999eeee9999eeee$' "$LOGGED" && ok \
+    || bad 'T6i: a stub in the fire window masked the late fire'
+  [ "$post" -gt "$pre" ] && ok || bad 'T6i: the late fire grew the log by nothing'
+
+  # refusals: no job id (the registry holds every job's fires), no registry, a
+  # block file, and --max-age in the wrong mode
+  : >"$ERR"
+  OUT=$(FACTORY_TICK_JOB='' FACTORY_TICK_LOG="$LOGGED" bash "$SUT" --reconcile --db "$REG" 2>"$ERR")
+  RC=$?
+  [ "$RC" -eq 2 ] && ok || bad "T6h: a reconcile without --job exited $RC, not 2"
+  grep -q 'needs the tick.s cron job id' "$ERR" && ok \
+    || bad "T6h: the missing job id was not named (stderr: $(cat "$ERR"))"
+  pre=$(bytes "$LOGGED")
+  run "$LOGGED" --reconcile --job "$JOB" --db "$TMP/t6-absent.db"
+  [ "$RC" -eq 2 ] && ok || bad "T6h: an absent registry exited $RC, not 2"
+  run "$LOGGED" --reconcile --job "$JOB" --db "$REG" "$BLOCK"
+  [ "$RC" -eq 2 ] && ok || bad "T6h: a block file with --reconcile exited $RC, not 2"
+  run "$LOGGED" --reconcile --job "$JOB" --db "$REG" --max-age 60m
+  [ "$RC" -eq 2 ] && ok || bad "T6h: --max-age with --reconcile exited $RC, not 2"
+  [ "$(bytes "$LOGGED")" -eq "$pre" ] && ok || bad 'T6h: a refused run still wrote to the log'
+
+  # A wrong job id must not read as a quiet healthy run.
+  run "$LOGGED" --reconcile --job 'no-such-job' --db "$REG"
+  [ "$RC" -eq 0 ] && ok || bad "T6j: an unknown job id exited $RC, not 0"
+  grep -q 'RECONCILE NOTE no completed fire for job no-such-job' <<<"$OUT" && ok \
+    || bad "T6j: an empty scan did not name the job it found nothing for (output: $OUT)"
+
+  unset FACTORY_TICK_PYTHON
+fi
+
+
 
 echo
 echo "tick-log-append_test: $pass ok, $fail fail, $skip skip"
