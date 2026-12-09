@@ -472,8 +472,8 @@ func (s *Server) handleSessionEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	// Ephemeral reattach: the run hub is the truth, no store needed.
-	if s.store == nil && !isEphemeralID(id) {
-		http.Error(w, "session store not configured", http.StatusNotImplemented)
+	if s.Store() == nil && !isEphemeralID(id) {
+		s.storeOffRefusal(w)
 		return
 	}
 	if id == "" {

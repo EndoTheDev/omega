@@ -88,11 +88,15 @@ type HealthProvider struct {
 	Detail    string `json:"detail,omitempty"`
 }
 
-// HealthDatabase is the store-health fact: whether the store's database answered a
-// round trip on this very health read (it is probed inline, not cached, so the row is
-// never stale).
+// HealthDatabase is the store seam's fact: the module's state (on or off) and, when the
+// mounted store carries the optional ping upgrade, whether its database answered a round
+// trip on this very health read (it is probed inline, not cached, so the row is never
+// stale). A store that is off is a healthy state; a mounted store whose database cannot
+// answer is not. Healthy is nil when the mounted store carries no ping - no claim beats
+// a guess.
 type HealthDatabase struct {
-	Healthy bool   `json:"healthy"`
+	State   string `json:"state"` // on | off
+	Healthy *bool  `json:"healthy,omitempty"`
 	Detail  string `json:"detail,omitempty"`
 }
 

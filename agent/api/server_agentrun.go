@@ -24,10 +24,11 @@ func (s *Server) SetAgentRunFactory(f AgentRunFactory) {
 // agent home. A nil answer means "the daemon's agent", the single home every session
 // lived in before per-agent routing.
 func (s *Server) runAgentFor(ctx context.Context, sessionID string) (*agent.Agent, error) {
-	if s.agentRuns == nil || s.store == nil || sessionID == "" || isEphemeralID(sessionID) {
+	store := s.Store()
+	if s.agentRuns == nil || store == nil || sessionID == "" || isEphemeralID(sessionID) {
 		return nil, nil
 	}
-	owners, ok := s.store.(agent.SessionOwnerStore)
+	owners, ok := store.(agent.SessionOwnerStore)
 	if !ok {
 		return nil, nil
 	}

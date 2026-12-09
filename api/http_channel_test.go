@@ -156,6 +156,9 @@ func TestTitleModelDefaultFollowsTheRunModel(t *testing.T) {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { st.Close() })
+	// The live Context is the seam registry: the store this test hands the channel must
+	// be offered there, exactly as the serve host offers it at boot.
+	ctx.ApplyOffer("store", "test", st)
 
 	if len(plugin.mounted) != 1 {
 		t.Fatalf("binds = %d, want 1", len(plugin.mounted))
@@ -226,6 +229,9 @@ func TestMultiBindWebsocketSharesOneHub(t *testing.T) {
 	}}
 	ctx.ApplyOffer("provider", "test", prov)
 	ctx.ApplyOffer("loop", "test", testLoop{})
+	// The live Context is the seam registry: the store rides it, as the serve host
+	// offers it at boot.
+	ctx.ApplyOffer("store", "test", st)
 	if _, err := agent.MountAllAPI([]agent.Plugin{p}, ctx, nil, nil); err != nil {
 		t.Fatalf("mount: %v", err)
 	}

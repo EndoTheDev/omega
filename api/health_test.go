@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
 )
 
 // probeProvider is a Provider whose model list fails on demand.
@@ -192,26 +193,54 @@ func TestHealthReadsNeverProbe(t *testing.T) {
 	}
 }
 
-// TestHealthDatabaseFact: the store seam's ping rides the body inline.
+// TestHealthDatabaseFact: the store seam's state rides the body in both states, and a
+// mounted store that carries the ping upgrade adds the round-trip verdict.
 func TestHealthDatabaseFact(t *testing.T) {
 	healthy := NewServer(newTestServer().Agent(), nil, pingingStore{}, nil, nil, nil)
 	fact, ok := healthBody(t, healthy)["database"].(map[string]any)
-	if !ok || fact["healthy"] != true {
-		t.Fatalf("database fact = %v, want healthy", healthBody(t, healthy)["database"])
+	if !ok || fact["state"] != "on" || fact["healthy"] != true {
+		t.Fatalf("database fact = %v, want on/healthy", healthBody(t, healthy)["database"])
 	}
 
 	broken := NewServer(newTestServer().Agent(), nil, pingingStore{err: errString("database is locked")}, nil, nil, nil)
 	fact, ok = healthBody(t, broken)["database"].(map[string]any)
-	if !ok || fact["healthy"] != false {
-		t.Fatalf("database fact = %v, want unhealthy", healthBody(t, broken)["database"])
+	if !ok || fact["state"] != "on" || fact["healthy"] != false {
+		t.Fatalf("database fact = %v, want on/unhealthy", healthBody(t, broken)["database"])
 	}
 	if detail, _ := fact["detail"].(string); !strings.Contains(detail, "locked") {
 		t.Fatalf("detail = %q, want the ping's error", detail)
 	}
 
+	// A store without the ping upgrade still names the module state; it makes no
+	// round-trip claim, so the body carries no healthy key.
 	upgradeless := NewServer(newTestServer().Agent(), nil, plainStore{}, nil, nil, nil)
-	if _, ok := healthBody(t, upgradeless)["database"]; ok {
-		t.Fatal("a store without Ping sourced a database fact")
+	fact, ok = healthBody(t, upgradeless)["database"].(map[string]any)
+	if !ok || fact["state"] != "on" {
+		t.Fatalf("database fact = %v, want state on", healthBody(t, upgradeless)["database"])
+	}
+	if _, claimed := fact["healthy"]; claimed {
+		t.Fatalf("a store without Ping claimed health: %v", fact)
+	}
+}
+
+// TestHealthDatabaseOffIsAState: with the store module switched off the body says so -
+// off is a healthy state, and the body must never carry a stale handle's healthy claim.
+func TestHealthDatabaseOffIsAState(t *testing.T) {
+	s := newTestServer()
+	ctx := &core.Context{}
+	ctx.ApplyOffer("provider", "test", s.Agent().Provider())
+	if err := s.rewireSeams(ctx); err != nil {
+		t.Fatalf("rewire: %v", err)
+	}
+	fact, ok := healthBody(t, s)["database"].(map[string]any)
+	if !ok {
+		t.Fatalf("a rewired Context with no store offered carried no database fact")
+	}
+	if fact["state"] != "off" || fact["healthy"] != true {
+		t.Fatalf("database fact = %v, want off/healthy", fact)
+	}
+	if detail, _ := fact["detail"].(string); detail != "" {
+		t.Fatalf("detail = %q, want none for a healthy off state", detail)
 	}
 }
 

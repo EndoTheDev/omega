@@ -82,24 +82,38 @@ func (s *Server) providerHealth() *agentapi.HealthProvider {
 	return &fact
 }
 
-// databaseHealth pings the store seam inline. Nil when no store module is mounted, or
-// when the mounted store does not carry the optional agent.StorePinger upgrade (a test
-// double, an alternative capsule): the body then carries no database fact.
+// databaseHealth reads the store seam's fact: the module's state (on or off) and, when
+// the mounted store carries the optional agent.StorePinger upgrade, whether its database
+// answered a round trip on this very health read. A store that is off is a healthy state
+// - the body says so instead of dropping the fact, so a lane whose chat cannot open a
+// session never reports a plain "ok" with nothing beside it. Nil only for a process with
+// no seam source at all (a directly constructed Server, no Context and no store): the
+// body then stays the shape it had before the fact existed.
 func (s *Server) databaseHealth() *agentapi.HealthDatabase {
 	store := s.Store()
 	if store == nil {
-		return nil
+		if s.LiveServices() == nil {
+			return nil
+		}
+		off := true
+		return &agentapi.HealthDatabase{State: "off", Healthy: &off}
 	}
+	fact := &agentapi.HealthDatabase{State: "on"}
 	pinger, ok := store.(agent.StorePinger)
 	if !ok {
-		return nil
+		return fact
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), storeProbeBudget)
 	defer cancel()
 	if err := pinger.Ping(ctx); err != nil {
-		return &agentapi.HealthDatabase{Detail: clampOneLine(err.Error(), lastErrorCap)}
+		down := false
+		fact.Healthy = &down
+		fact.Detail = clampOneLine(err.Error(), lastErrorCap)
+		return fact
 	}
-	return &agentapi.HealthDatabase{Healthy: true}
+	up := true
+	fact.Healthy = &up
+	return fact
 }
 
 // lastErrorFact reads the logger seam's newest error through the optional. Nil when no

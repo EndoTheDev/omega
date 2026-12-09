@@ -420,12 +420,13 @@ func (s *Server) appendSessionBookkeeping(sessionID string, msg core.Message) {
 		s.eph.appendUser(sessionID, []core.Message{msg}, time.Now())
 		return
 	}
-	if s.store == nil {
+	store := s.Store()
+	if store == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := s.store.AppendMessage(ctx, sessionID, msg); err != nil && lgr != nil {
+	if err := store.AppendMessage(ctx, sessionID, msg); err != nil && lgr != nil {
 		lgr.Errorf("park note for %s: %v", sessionID, err)
 	}
 }
