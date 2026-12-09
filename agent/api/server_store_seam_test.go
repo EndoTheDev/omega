@@ -23,6 +23,8 @@ type seamStore struct {
 	agent.StoreProvider
 	mu       sync.Mutex
 	sessions []string
+	pending  []agent.PendingCall
+	regs     int
 	closed   bool
 	pingErr  error
 }
@@ -68,6 +70,64 @@ func (s *seamStore) created() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.sessions...)
+}
+
+// The pending-calls lane (agent.YieldLedger): the second store reader the switch reaches.
+func (s *seamStore) Register(pc agent.PendingCall) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.regs++
+	if s.closed {
+		return errClosedDB
+	}
+	s.pending = append(s.pending, pc)
+	return nil
+}
+
+func (s *seamStore) registerCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.regs
+}
+
+func (s *seamStore) Settle(sessionID, callID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errClosedDB
+	}
+	kept := s.pending[:0]
+	for _, pc := range s.pending {
+		if pc.SessionID != sessionID || pc.CallID != callID {
+			kept = append(kept, pc)
+		}
+	}
+	s.pending = kept
+	return nil
+}
+
+func (s *seamStore) Pending(sessionID string) []agent.PendingCall {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	var out []agent.PendingCall
+	for _, pc := range s.pending {
+		if pc.SessionID == sessionID {
+			out = append(out, pc)
+		}
+	}
+	return out
+}
+
+func (s *seamStore) All() []agent.PendingCall {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	return append([]agent.PendingCall(nil), s.pending...)
 }
 
 // serve runs one request through the server's real handler.
@@ -130,6 +190,23 @@ func TestStoreSeamFollowsTheSwitch(t *testing.T) {
 		}
 	}
 
+	// The pending-calls table is the second store reader: while the module is off its
+	// durable lane has no store, so a saved session's row lands in memory (it settles, and
+	// the closed handle is never touched).
+	offCall := agent.PendingCall{SessionID: "s-on", CallID: "c-off", ToolName: "probe", DispatchedAt: core.NowISO()}
+	if err := s.yieldLedger.Register(offCall); err != nil {
+		t.Fatalf("register with the module off = %v, want the in-memory lane", err)
+	}
+	if got := s.yieldLedger.Pending("s-on"); len(got) != 1 || got[0].CallID != "c-off" {
+		t.Fatalf("pending with the module off = %+v, want the in-memory row", got)
+	}
+	if err := s.yieldLedger.Settle("s-on", "c-off"); err != nil {
+		t.Fatalf("settle with the module off = %v", err)
+	}
+	if got := first.registerCount(); got != 0 {
+		t.Fatalf("the closed store saw %d pending registers while the module was off, want 0", got)
+	}
+
 	// Switch ON: the remount builds a new store and offers it. The seam is that store,
 	// and a session create lands on it - the boot-time handle is gone for good.
 	fresh := &seamStore{}
@@ -149,6 +226,25 @@ func TestStoreSeamFollowsTheSwitch(t *testing.T) {
 	}
 	if got := first.created(); len(got) != 1 || got[0] != "s-on" {
 		t.Fatalf("dismounted store created %v, want only its own row", got)
+	}
+
+	// The pending-calls table follows the switch too: after the remount a saved session's
+	// register settles on the FRESH store, and the closed handle is never touched.
+	onCall := agent.PendingCall{SessionID: "s-again", CallID: "c1", ToolName: "probe", DispatchedAt: core.NowISO()}
+	if err := s.yieldLedger.Register(onCall); err != nil {
+		t.Fatalf("register after the switch-on = %v, want the remounted store", err)
+	}
+	if got := fresh.Pending("s-again"); len(got) != 1 || got[0].CallID != "c1" {
+		t.Fatalf("remounted store pending = %+v, want the registered call", got)
+	}
+	if got := first.registerCount(); got != 0 {
+		t.Fatalf("the closed store saw %d pending registers after the remount, want 0", got)
+	}
+	if err := s.yieldLedger.Settle("s-again", "c1"); err != nil {
+		t.Fatalf("settle after the switch-on = %v", err)
+	}
+	if got := fresh.All(); len(got) != 0 {
+		t.Fatalf("remounted store kept the settled call: %+v", got)
 	}
 }
 

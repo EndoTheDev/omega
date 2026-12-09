@@ -82,7 +82,7 @@ func TestModuleLiteralRescuedFromBaseWildcard(t *testing.T) {
 	h := s.Handler()
 
 	// the search seat: the capsule's literal, not the base detail handler (which without
-	// the fix answers 501 "session store not configured" at this nil-store constructor).
+	// the fix answers 501 "store module is off" at this nil-store constructor).
 	rec := httptest2.NewRecorder()
 	h.ServeHTTP(rec, httptest2.NewRequest(http.MethodGet, "/sessions/search?q=fibo", nil))
 	if rec.Code != http.StatusOK || rec.Body.String() != "[]" {

@@ -205,11 +205,10 @@ func NewServer(a *agent.Agent, tools map[string]core.Tool, store agent.StoreProv
 	// pending results: the mode's own contract, see sessionTypedLedger), and nothing it
 	// owns may land in the store.
 	s.ephLedger = agent.NewMemYieldLedger()
-	if yl, ok := store.(agent.YieldLedger); ok {
-		s.yieldLedger = sessionTypedLedger{durable: yl, ephemeral: s.ephLedger}
-	} else {
-		s.yieldLedger = s.ephLedger
-	}
+	// The durable lane resolves the live seam per call (durableLedger): a store toggle
+	// closes the old handle on dismount and opens a new one on remount, and the table
+	// must follow both.
+	s.yieldLedger = sessionTypedLedger{durable: s.durableLedger, ephemeral: s.ephLedger}
 	if a != nil {
 		a.SetYieldLedger(s.yieldLedger)
 		a.SetYieldWake(s.wakeHome)
@@ -330,6 +329,18 @@ func (s *Server) Store() agent.StoreProvider {
 		return st
 	}
 	return s.store
+}
+
+// durableLedger resolves the CURRENT durable pending-calls lane: the live store's
+// YieldLedger upgrade. Nil while the store module is off, or when the offered store
+// carries no upgrade - sessionTypedLedger then falls to its in-memory lane.
+func (s *Server) durableLedger() agent.YieldLedger {
+	st := s.Store()
+	if st == nil {
+		return nil
+	}
+	yl, _ := st.(agent.YieldLedger)
+	return yl
 }
 
 // storeOffMessage is the plain refusal a saved-session request gets while the store seam
@@ -988,8 +999,9 @@ func (m *runMeter) stats(usage streamUsage) *core.LastRunStats {
 }
 
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
-	// One seam read for the whole request: a toggle landing mid-request never leaves this
-	// handler half on the old store and half on the new one.
+	// This handler reads the seam once and threads the snapshot through its own work.
+	// The helpers it reaches (prepareRun, sessionHistory, turnSinkFor, ...) resolve their
+	// own, so a toggle landing mid-request reaches them as the next state, not this one.
 	store := s.Store()
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
