@@ -962,9 +962,10 @@ button.door-dimmed[aria-disabled="true"] {
 
 /* THE STACK: a container holding more than one view renders ONE CARD PER MEMBER under the
    band (Q14 - never an inner sub-tab bar). The stack is only the column that holds the
-   cards: no header strip of its own, no stand-in spacing. The cards carry their own inset
-   and bottom margin, so the first card sits flush under the band and the sash between two
-   cards is their only gap.
+   cards: no header strip of its own, no stand-in spacing. A card shares the unstacked
+   pane's geometry: no side margin (its edges sit on the pane's own edges), the pane's
+   radius and border, and the sash alone between two cards. The stack tucks its first card
+   under the band exactly as the pane tucks, so no second rounded top edge shows.
    Expanded cards share the body's height by the record's weights; a collapsed member is its
    header row alone and every expanded member keeps a readable floor. */
 .dock-pane > .dock-stack {
@@ -974,10 +975,14 @@ button.door-dimmed[aria-disabled="true"] {
   min-height: 0;
   overflow-y: auto;
   padding: 0;
+  /* the same -8px tuck the unstacked pane takes under the strip */
+  margin-top: calc(-1 * var(--r-pane));
 }
 
 /* ONE CARD PER MEMBER: the header is the card's own top row, the body sits directly under
-   it, and ONE border wraps both - the standard card border, corner and fill. */
+   it, and ONE border wraps both - the pane's own border, corner and fill, so a stacked
+   member and an unstacked view read as the same object. No margin: the sash between two
+   cards is the only gap. */
 .dock-section {
   display: flex;
   flex-direction: column;
@@ -985,10 +990,10 @@ button.door-dimmed[aria-disabled="true"] {
   /* the SECTION_MIN_PX law in composables/dock.ts: the top row plus a readable body sliver */
   min-height: 64px;
   position: relative;
-  margin: 0 8px 8px;
+  margin: 0;
   background: var(--z1-raised);
   border: 1px solid var(--stroke);
-  border-radius: var(--r-card);
+  border-radius: var(--r-pane);
   /* the card's own corners clip its rows: the body's square top cannot paint over them */
   overflow: hidden;
 }
@@ -1008,7 +1013,9 @@ button.door-dimmed[aria-disabled="true"] {
   border-radius: 0;
   background: transparent;
 }
-/* THE MEMBER'S HEADER: the card's top row, rendered by the kit's StackHeader. */
+/* THE MEMBER'S HEADER: the card's top row, rendered by the kit's StackHeader. Its 8px side
+   padding is the pane's content inset inside the 1px border, so the chevron and the
+   teleported seats land on the unstacked content's x. */
 .stack-header {
   display: flex;
   align-items: center;
@@ -1016,7 +1023,7 @@ button.door-dimmed[aria-disabled="true"] {
   flex: 0 0 auto;
   /* one row, one height, every member: the member title's rhythm never depends on content */
   height: 28px;
-  padding: 0 6px;
+  padding: 0 8px;
   font-size: 12px;
   color: var(--text-dim);
   border-bottom: 1px solid var(--stroke);
