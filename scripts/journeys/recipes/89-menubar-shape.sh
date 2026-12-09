@@ -3,8 +3,8 @@
 # 2026-11-13 reshape; supersedes the t_3aed367e center wordmark this
 # recipe used to pin).
 #
-# THE RULINGS this witnesses, at TWO desktop widths plus the mobile
-# breakpoint, because a left/right width skew must never pass:
+# THE RULINGS this witnesses, at TWO desktop widths plus the band's two
+# fold rungs (t_051e0b66), because a left/right width skew must never pass:
 #   brand   - ONE brand element, far left: the glyph and the word in a
 #             single span, text 'Ωmega', left edge hugging the bar.
 #   wordmark- .menubar-wordmark is DEAD (no element, no CSS).
@@ -19,9 +19,13 @@
 #   palette - clicking the affordance opens the ctrl+k overlay; a
 #             pointerdown outside it closes it (the outside-click rider);
 #             the Ctrl+K trigger + Escape still round-trip.
-#   toggles - the three edge toggles render at every width, pinned right.
-#   mobile  - below 768px the CLUSTER hides and the three toggles STAY
-#             (they drive the drawers).
+#   toggles - the four layout toggles render pinned right above the band's
+#             470px fold; below it they fold into ONE Layout menu button
+#             whose rows keep every toggle reachable.
+#   anatomy - ONE anatomy at every width (t_051e0b66): the CLUSTER never
+#             hides. At 700px it holds the same four-control center as
+#             desktop; below 470px the layout icons fold into the Layout
+#             menu while the brand and the cluster stay.
 #   version - zero version text anywhere in the bar.
 . "${JROOT:?run must export JROOT}/lib.sh"
 
@@ -113,12 +117,45 @@ wait_layout   # the width cross re-lays out the bar: settle before probing
 check_menubar "narrow desktop probe (880x720)"
 step "ok: 880x720 - the same seats, no left/right skew"
 
-# --- 5. below the drawer breakpoint: the cluster HIDES, the toggles STAY ---
+# --- 5. the one-anatomy contract at the narrow widths (t_051e0b66) ---------
+# 700x800 sits above both fold thresholds: the band is the SAME anatomy as
+# desktop - the four-control cluster dead center plus the four named layout
+# toggles - never the retired shape where the cluster hid and only the
+# toggles stayed.
 ab set viewport 700 800 >/dev/null 2>&1
-wait_js '!!(()=>{const c=document.querySelector(".nav-cluster");return c&&getComputedStyle(c).display==="none"})()' 10 \
-  || die "below 768px the nav cluster still renders"
-mobile=$(jsq '(()=>{const tg=[...document.querySelectorAll(".menubar button.edge-toggle")],b=document.querySelector(".menubar .brand");if(tg.length<3)return 0;if(!b||b.offsetParent===null)return 0;return tg.every(t=>t.offsetParent!==null)?1:0})()')
-assert_eq "$mobile" "1" "mobile: cluster hidden, the three edge toggles + brand still render"
+wait_layout   # the width cross re-lays out the bar: settle before probing
+check_menubar "narrow probe (700x800)"
+step "ok: 700x800 - the cluster holds its four-control center; the named toggles still render"
+
+# 420x840 sits below BAND_LAYOUT_FOLD_MAX_PX (470): the four named toggles
+# fold into ONE Layout button whose menu keeps each of them reachable. The
+# brand and the cluster never hide - the band keeps one anatomy here too.
+ab set viewport 420 840 >/dev/null 2>&1
+wait_layout
+folded=$(js '(()=>{
+  const names=["Toggle left sidebar","Toggle bottom panel","Toggle right sidebar","Open settings"];
+  const named=names.reduce((n,l)=>n+document.querySelectorAll(`button.edge-toggle[aria-label="${l}"]`).length,0);
+  const layout=document.querySelectorAll("button.edge-toggle.band-layout-btn[aria-label=\"Layout\"]").length;
+  const c=document.querySelector(".nav-cluster"),b=document.querySelector(".menubar .brand");
+  if(!c||!b||b.offsetParent===null)return 0;
+  if(getComputedStyle(c).display==="none"||c.querySelectorAll("button").length!==4)return 0;
+  if(named!==0)return 0;
+  return layout===1?1:0;
+})()')
+assert_eq "$folded" "1" "420x840: the four named toggles fold into ONE Layout button; the cluster (4 controls) and brand still render"
+
+# the fold keeps every toggle reachable: the Layout menu carries one row
+# each, and a row FIRES its toggle (clicks through, never existence-only).
+js 'document.querySelector("button.edge-toggle.band-layout-btn").click()' >/dev/null 2>&1
+wait_js '!!document.querySelector(".context-menu.measured")' 10
+rows=$(jsq '[...document.querySelectorAll(".context-menu-item .context-menu-label")].map(e=>e.textContent.trim()).join(",")')
+rows=${rows#\"}; rows=${rows%\"}
+assert_eq "$rows" "Left sidebar,Bottom panel,Right sidebar,Settings" "420x840: the Layout menu carries all four folded toggles as rows"
+js '(()=>{const l=[...document.querySelectorAll(".context-menu-item .context-menu-label")].find(e=>e.textContent.trim()==="Left sidebar");l?.closest(".context-menu-item")?.click()})()' >/dev/null 2>&1
+wait_js '!!document.querySelector(".mobile-drawer.left.open")' 10
+step "ok: the Layout menu's Left sidebar row opens the mobile drawer (the folded toggle still fires)"
+js 'document.querySelector(".scrim")?.click()' >/dev/null 2>&1
+wait_js '!document.querySelector(".scrim")' 10
 
 # restore desktop for the next recipe in the run
 ab set viewport 1280 800 >/dev/null 2>&1 || true

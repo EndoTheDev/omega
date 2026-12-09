@@ -12,9 +12,22 @@
 # No model needed: the drawer is pure shell UI. Runs against the dev lane
 # (JOURNEY_BASE_URL, default :8098).
 # Card t_aca53fee (16ac10a): the mobile drawer-btn handles are deleted -
-# the menubar edge toggles are the drawer open path below 768px; the
-# repros pin the drawer behavior through that path now.
+# the menubar edge toggles are the drawer open path below 768px. Card
+# t_051e0b66 folds those four toggles into ONE Layout menu button below
+# the band's 470px layout fold, so at 420px the repros open the drawers
+# through the Layout menu's rows; the drawer behavior is unchanged.
 . "${JROOT:?run must export JROOT}/lib.sh"
+
+# t_051e0b66: below BAND_LAYOUT_FOLD_MAX_PX (470) the band folds its four
+# named edge toggles into ONE Layout button; each toggle stays reachable
+# as a context-menu row. The 420px repros open the drawers through a row.
+open_layout_row() { # $1: row label ("Left sidebar", "Right sidebar", "Bottom panel", "Settings")
+  js 'document.querySelector("button.edge-toggle.band-layout-btn")?.click()' >/dev/null 2>&1
+  wait_js '!!document.querySelector(".context-menu.measured")' 10
+  found=$(jsq "(()=>[...document.querySelectorAll('.context-menu-item .context-menu-label')].some(e=>e.textContent.trim()===\"$1\")?1:0)()")
+  [ "$found" = "1" ] || die "the Layout menu has no \"$1\" row"
+  js "(()=>{const l=[...document.querySelectorAll('.context-menu-item .context-menu-label')].find(e=>e.textContent.trim()===\"$1\");l?.closest('.context-menu-item')?.click()})()" >/dev/null 2>&1
+}
 
 open_app
 ab set viewport 1200 800 >/dev/null 2>&1
@@ -80,23 +93,22 @@ wait_layout   # the breakpoint cross re-lays out the tree: settle, never pause
 # the drawer handles are GONE by design (16ac10a, card t_aca53fee):
 # one set of menubar edge toggles serves every width - below 768px they
 # drive the drawer flips (app.vue routes the same emits on isMobile).
-# Pin both halves of the contract: no drawer-btn, toggles visible.
+# Below the band's 470px layout fold they fold into ONE Layout button
+# (t_051e0b66): the open path is a menu row, the cluster never hides.
+# Pin both halves: no drawer-btn, one Layout toggle + a visible cluster.
 handles=$(jsq 'document.querySelectorAll("button.icon-btn.drawer-btn").length')
 assert_eq "$handles" "0" "16ac10a: the mobile drawer-btn handles are gone (one toggle set, every breakpoint)"
-visible=$(jsq '(() => {
-  const labels = ["Toggle left sidebar", "Toggle bottom panel", "Toggle right sidebar"];
-  return labels.every((l) => {
-    const b = Array.from(document.querySelectorAll("button.icon-btn.edge-toggle"))
-      .find((b) => b.getAttribute("aria-label") === l);
-    return b && getComputedStyle(b).display !== "none";
-  }) ? 1 : 0;
+layout=$(jsq '(() => {
+  const l = document.querySelector("button.edge-toggle.band-layout-btn[aria-label=\"Layout\"]");
+  const c = document.querySelector(".nav-cluster");
+  return l && getComputedStyle(l).display !== "none" && c && getComputedStyle(c).display !== "none" ? 1 : 0;
 })()')
-assert_eq "$visible" "1" "mobile: the menubar edge toggles render under 768px (the drawer open path)"
+assert_eq "$layout" "1" "mobile: one Layout toggle is the open path and the cluster is visible (t_051e0b66)"
 
-# open the sessions drawer via the menubar toggle; REPRO 1 asserts it
+# open the sessions drawer via the Layout menu row; REPRO 1 asserts it
 # opens WITH content (not a bare scrim) even though the edge pane was
 # pruned at desktop
-js 'Array.from(document.querySelectorAll("button.icon-btn.edge-toggle")).find(b=>b.getAttribute("aria-label")==="Toggle left sidebar").click()' >/dev/null 2>&1
+open_layout_row "Left sidebar"
 wait_js '!!document.querySelector(".mobile-drawer.left.open")' 10   # the drawer opening is the event
 scrim=$(jsq 'document.querySelector(".scrim")?1:0')
 open=$(jsq 'document.querySelector(".mobile-drawer.left.open")?1:0')
@@ -107,8 +119,9 @@ assert_eq "$content" "1" "REPRO 1: drawer opens WITH content after desktop-close
 step "ok: REPRO 1 - desktop-close -> mobile -> drawer opens with content"
 
 # --- REPRO 2: the inspector drawer shows its tab bar and tabs switch ---
-# the right drawer opens via the menubar inspector toggle (16ac10a)
-js 'Array.from(document.querySelectorAll("button.icon-btn.edge-toggle")).find(b=>b.getAttribute("aria-label")==="Toggle right sidebar").click()' >/dev/null 2>&1
+# the right drawer opens via the Layout menu's "Right sidebar" row (16ac10a;
+# the named toggle folded at 420px, t_051e0b66)
+open_layout_row "Right sidebar"
 wait_js '!!document.querySelector(".mobile-drawer.right.open")' 10
 open=$(jsq 'document.querySelector(".mobile-drawer.right.open")?1:0')
 assert_eq "$open" "1" "REPRO 2: inspector drawer opens (right.open)"
@@ -164,7 +177,7 @@ step "ok: REPRO 2 - drawer tab bar switches content (Files -> Skills -> Insights
 # collapses to a drawer), never as an inspector drawer tab.
 js 'document.querySelector(".scrim")?.click()' >/dev/null 2>&1
 wait_js '!document.querySelector(".scrim")' 10
-js 'Array.from(document.querySelectorAll("button.icon-btn.edge-toggle")).find(b=>b.getAttribute("aria-label")==="Open settings").click()' >/dev/null 2>&1
+open_layout_row "Settings"
 wait_js '[...document.querySelectorAll(".dock-tab")].filter(t=>t.title==="Settings").length===1' 15
 gtab=$(jsq '[...document.querySelectorAll(".dock-tab")].filter(t=>t.title==="Settings").length')
 assert_eq "$gtab" "1" "REPRO 2b: the menubar gear opens a settings TAB on mobile"
@@ -176,11 +189,12 @@ step "ok: REPRO 2b - the gear reaches settings from every pane context on mobile
 # below the breakpoint the zero-collapse CSS takes the .edge-bottom cell
 # out of flow regardless of tree state - the toggle must drive the BOTTOM
 # DRAWER (side="bottom"), and the desktop tree must survive the round-trip.
+# At 420px the toggle is the Layout menu's "Bottom panel" row (t_051e0b66).
 js 'document.querySelector(".scrim")?.click()' >/dev/null 2>&1
 wait_js '!document.querySelector(".scrim")' 10
 bottom_pane=$(jsq 'document.querySelector(".dock-pane.edge-bottom")?1:0')
 [ "$bottom_pane" = "1" ] || die "no edge-bottom pane in the tree before the bottom-drawer repro"
-js 'Array.from(document.querySelectorAll("button.icon-btn.edge-toggle")).find(b=>b.getAttribute("aria-label")==="Toggle bottom panel").click()' >/dev/null 2>&1
+open_layout_row "Bottom panel"
 wait_js '!!document.querySelector(".mobile-drawer.bottom.open")' 10
 bscrim=$(jsq 'document.querySelector(".scrim")?1:0')
 bdrawer=$(jsq 'document.querySelector(".mobile-drawer.bottom.open")?1:0')
@@ -225,8 +239,8 @@ bobs=$(jsq 'document.querySelector(".mobile-drawer.bottom.open .obs-pane")?1:0')
 assert_eq "$bobs" "1" "REPRO 3: $second_tab tab seats the observability stream (.obs-pane, c006f9ac - the raw tail is retired)"
 bterm=$(jsq 'document.querySelector(".mobile-drawer.bottom.open .terminal-pane")?1:0')
 assert_eq "$bterm" "0" "REPRO 3: the previous view unmounts (content actually switched)"
-# close: the same toggle closes the drawer again
-js 'Array.from(document.querySelectorAll("button.icon-btn.edge-toggle")).find(b=>b.getAttribute("aria-label")==="Toggle bottom panel").click()' >/dev/null 2>&1
+# close: the same Layout menu row closes the drawer again
+open_layout_row "Bottom panel"
 wait_js '!document.querySelector(".mobile-drawer.bottom.open")' 10
 bclosed=$(jsq 'document.querySelector(".mobile-drawer.bottom.open")?1:0')
 assert_eq "$bclosed" "0" "REPRO 3: the toggle closes the bottom drawer again"
