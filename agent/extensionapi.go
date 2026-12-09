@@ -455,6 +455,10 @@ type moduleProvider struct {
 
 func (m moduleProvider) Tools() map[string]core.Tool { return m.inner.Tools() }
 
+// Module names the capsule that landed this provider set. It is the offering side's one
+// handle on tool ownership: a module switch reads it to cut exactly its own tools.
+func (m moduleProvider) Module() string { return m.module }
+
 // RegisterPanelProvider registers a panel provider.
 func (api *ExtensionAPI) RegisterPanelProvider(p core.PanelProvider) error {
 	if p == nil {

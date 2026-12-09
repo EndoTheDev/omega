@@ -105,11 +105,21 @@ func posture(opts core.PromptBuildOptions) string {
 
 // Guidelines returns the default guideline lines rendered under "## Guidelines", gated by
 // the run's fold: a line that names a capability the wire does not carry never renders, so
-// the prose cannot advertise what the tools block left out.
+// the prose cannot advertise what the tools block left out. A line that names two modules'
+// capabilities splits to name only the ones still on: the files module and the terminal
+// module switch on their own, so the all-on sentence stays whole and a cut one leaves no
+// half-sentence standing.
 func (b *PromptBuilder) Guidelines(opts core.PromptBuildOptions) []string {
 	var out []string
-	if opts.ToolsEnabled("files.read", "files.grep", "files.glob", "shell.run") {
+	readFiles := opts.ToolsEnabled("files.read", "files.grep", "files.glob")
+	runCommands := opts.ToolEnabled("shell.run")
+	switch {
+	case readFiles && runCommands:
 		out = append(out, "Use tools to read files and run commands before making assumptions.")
+	case readFiles:
+		out = append(out, "Use tools to read files before making assumptions.")
+	case runCommands:
+		out = append(out, "Use tools to run commands before making assumptions.")
 	}
 	out = append(out, "Prefer the simplest solution that works. Avoid unnecessary abstraction.")
 	if opts.ToolsEnabled("files.edit", "files.write", "files.batch") {
