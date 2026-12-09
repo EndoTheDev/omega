@@ -148,6 +148,10 @@
     <div
       v-if="hintText"
       class="send-hint">{{ hintText }}</div>
+    <div
+      v-if="notSavedNotice"
+      class="not-saved"
+      role="status">{{ notSavedNotice }}</div>
 
     <AppComposer
       ref="composerEl"
@@ -255,6 +259,7 @@
   import { DOCK_CHAT_OPEN_KEY, type DockTab } from "../composables/dock";
   import { groupToolRuns, isToolRun, foldAddress, type ChatEntry } from "../composables/toolGroup";
   import { stripDayStamp, userDayStamp } from "../composables/datestamp";
+  import { modulesOff } from "../composables/moduleState";
   import { pendingVerdictList, refreshNotifications } from "./shell/notificationFeed";
   import AppComposer from "./chat/AppComposer.vue";
   import ChatItem from "./ChatItem.vue";
@@ -286,15 +291,32 @@
   const sessionId = computed(() =>
     props.tab.sessionRef === EPHEMERAL_DRAFT_REF ? null : props.tab.sessionRef ?? null,
   );
-  // the ephemeral bit: the draft marker or a bound `eph-` id - a reload re-mints the
-  // state, so the no-persist contract rides the binding
+  // The store module off is fully off, so a fresh chat is the unsaved chat. The bit is
+  // captured ONCE at setup and never flips back: a store that returns mid-chat never
+  // writes this conversation silently - the next new chat is the saved one.
+  const storeOff = computed(() => modulesOff.value.has("store"));
+  // the ephemeral bit: the draft marker, a bound `eph-` id, or a fresh chat while the
+  // store is off - a reload re-mints the state, so the no-persist contract rides the binding
   const isEphemeral =
     props.tab.sessionRef === EPHEMERAL_DRAFT_REF ||
-    (props.tab.sessionRef?.startsWith("eph-") ?? false);
+    (props.tab.sessionRef?.startsWith("eph-") ?? false) ||
+    (storeOff.value && !props.tab.sessionRef);
 
   // ensure BEFORE the computeds read the map: setup runs pre-render
   host.ensureState(stateKey, sessionId.value, isEphemeral || undefined);
   const state = computed(() => host.states.get(stateKey));
+
+  // THE unsaved marker and its limits, one line above the composer: the user meets the
+  // limits here instead of discovering them (no retry/fork, no list row, gone at restart).
+  const notSavedNotice = computed(() => {
+    if (state.value?.ephemeral) {
+      return "not saved - this chat is not stored. Retry and fork are not available, the session list has no row for it, and it is gone when the app restarts.";
+    }
+    if (storeOff.value && sessionId.value) {
+      return "not saved while the store module is off - new messages are refused. The conversation on screen stays; turn the store on to continue it.";
+    }
+    return "";
+  });
 
   // The tab's VIEW record lives on the store record (ChatState.view), never in this
   // instance and never behind <KeepAlive>: DockPane renders ONE outlet for the ACTIVE tab,
@@ -838,7 +860,15 @@
   function onSelect(messageId: string, index: number) {
     void host.selectVariant(stateKey, messageId, index);
   }
+  // fork (and every gesture that replays or re-arms a persisted point) needs the store
+  // tree an unsaved chat never has: refuse it here with the reason, where the user clicks.
+  function refuseUnsaved(action: string): boolean {
+    if (!state.value?.ephemeral) return false;
+    state.value.statusLine = `${action} is not available on an unsaved chat`;
+    return true;
+  }
   function onFork(messageId: string) {
+    if (refuseUnsaved("fork")) return;
     // a USER target reruns that turn immediately (replay semantics, native /chat fork).
     const target = findMessageItem(transcript.value, messageId);
     if (!target) return;
@@ -890,11 +920,13 @@
 
   /** continue: a fork at an assistant response with nothing to send resumes it */
   function onContinue(messageId: string): void {
+    if (refuseUnsaved("continue")) return;
     void host.replayFork(stateKey, messageId, modelValue.value, thinkingLevelWire(props.thinking));
   }
 
   /** edit: the USER text loads into the draft and the fork arms at the row before it */
   function onEdit(messageId: string): void {
+    if (refuseUnsaved("editing a message")) return;
     const target = findMessageItem(transcript.value, messageId);
     if (!target || target.role !== "user") return;
     const prev = prevIds.value.get(messageId);
@@ -987,6 +1019,19 @@
     // pending selection focus for a tab minted after the request (new-chat open path)
     if (focusSignal && focusSignal.focusKey.value !== null) deliverFocus();
     if (sessionId.value) host.load(stateKey, sessionId.value);
+    // an ephemeral binding dies with the server that minted it: a 404 at mount means the
+    // record is gone, so the tab drops the dead id and the next send mints a fresh one.
+    const boundEph = isEphemeral ? sessionId.value : null;
+    if (boundEph) {
+      void fetch(`/sessions/${encodeURIComponent(boundEph)}/transcript`)
+        .then((r) => {
+          if (r.status !== 404) return;
+          const st = host.states.get(stateKey);
+          if (st && st.sessionId === boundEph) st.sessionId = null;
+        })
+        .catch(() => {
+        });
+    }
   });
 
   watch(sessionId, (id) => {
@@ -1013,5 +1058,13 @@
 <style scoped>
   .chat.pane {
     position: relative;
+  }
+  /* the unsaved marker: one dim-warm line where the user meets the limits. */
+  .not-saved {
+    margin: 0 12px 4px;
+    padding-left: 4px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--warn);
   }
 </style>

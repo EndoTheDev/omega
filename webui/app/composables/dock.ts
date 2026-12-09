@@ -2093,6 +2093,23 @@ export function firstDraftChatTab(tree: DockNode): ChatTabLocation | null {
   return null;
 }
 
+// an unsaved chat binding: a draft (no ref), chat.ts's EPHEMERAL_DRAFT_REF marker, or a
+// server-minted eph- id (agent.EphemeralIDPrefix). The store sees none of them.
+function isUnsavedChatRef(ref: string | undefined): boolean {
+  return !ref || ref === "ephemeral" || ref.startsWith("eph-");
+}
+
+/** the first chat tab that stores nothing - the store-off "new chat" focuses it instead
+ *  of minting a duplicate (the same one-draft law firstDraftChatTab serves). */
+export function firstUnsavedChatTab(tree: DockNode): ChatTabLocation | null {
+  for (const n of allNodes(tree)) {
+    if (!isPane(n)) continue;
+    const index = n.tabs.findIndex((t) => t.component === "chat" && isUnsavedChatRef(t.sessionRef));
+    if (index >= 0) return { paneId: n.id, index, tab: n.tabs[index]! };
+  }
+  return null;
+}
+
 export function isDraftChatKey(tree: DockNode, key: string | null): boolean {
   if (!key) return false;
   const loc = findChatTab(tree, key);
@@ -3308,6 +3325,9 @@ export interface DockApi {
   firstChatTab: (sessionRef?: string) => ChatTabLocation | null;
   /** the first DRAFT chat tab - the '+' new flow focuses it instead of minting a duplicate. */
   firstDraftChatTab: () => ChatTabLocation | null;
+  /** the first chat tab that stores nothing (a draft, the ephemeral marker, a bound eph- id) -
+   *  the store-off new-chat door focuses it instead of minting a duplicate. */
+  firstUnsavedChatTab: () => ChatTabLocation | null;
   activeChatTab: () => ChatTabLocation | null;
   split: (paneId: string, direction: "row" | "column", side: "before" | "after") => void;
   remove: (paneId: string) => void;
@@ -3884,6 +3904,7 @@ export function createDock(store: Storage): DockApi {
     findChatTab: (key: string) => findChatTab(tree.value, key),
     firstChatTab: (sessionRef?: string) => firstChatTab(tree.value, sessionRef),
     firstDraftChatTab: () => firstDraftChatTab(tree.value),
+    firstUnsavedChatTab: () => firstUnsavedChatTab(tree.value),
     activeChatTab: () => activeChatTab(tree.value),
     split, remove, toggleEdge, ensureMainPane, canRemovePane, isLastMainPane: lastMainPane, drag, toggleBottom,
     bottomFullscreen, toggleBottomFullscreen,

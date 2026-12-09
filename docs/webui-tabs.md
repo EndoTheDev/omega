@@ -29,6 +29,13 @@ chat`). The tab carries the `EPHEMERAL_DRAFT_REF` marker until the
   DELETEs the registry record, even mid-run (the run cancels first).
 - Retry/fork/variants never exist on an ephemeral tab - the store
   tree they replay is absent. The server 400s the flag combination.
+- **Store off means unsaved chat.** With the store module off the database is
+  closed, so saved sessions are not readable (they are untouched and return
+  when the store is on). The sessions panel swaps its rows for one line:
+  "Sessions are not saved - the store module is off." A new chat opens this
+  same ephemeral tab; the tab chip reads `not saved` and a line above the
+  composer names the limits. Switching the store on mid-chat never promotes
+  that tab (the ephemeral bit never flips) - the next new chat is saved.
 
 ## The composer's `/` palette and `@` mentions
 

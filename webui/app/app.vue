@@ -32,6 +32,7 @@
             v-if="!isMobile"
             class="pane"
             :sessions="sessions"
+            :store-off="storeOff"
             :active-id="focusedSessionId"
             :streaming-ids="busyAll"
             :open="drawerOpen"
@@ -226,6 +227,7 @@
         v-if="sidebarDrawerActiveId === 'sidebar'"
         class="pane"
         :sessions="sessions"
+        :store-off="storeOff"
         :active-id="focusedSessionId"
         :streaming-ids="busyAll"
         :open="drawerOpen"
@@ -736,6 +738,9 @@
   function currentModuleGate(): ModuleGate {
     return { owned: moduleOwnedIds, off: modulesOff.value };
   }
+  // the store module off is FULLY off: no row to list, no session to read, and a chat
+  // cannot persist. The one unsaved lane (the ephemeral chat) carries conversation.
+  const storeOff = computed(() => modulesOff.value.has("store"));
   hydrateModuleState(window.localStorage);
   const rawDock = createDock(window.localStorage);
   // the gate applies to the loaded tree BEFORE the first render, then again on change.
@@ -1223,9 +1228,9 @@
 
   provide(DOCK_TAB_TITLE_KEY, (tab) => {
     if (tab.component === "chat") {
-      // ephemeral tabs never match a session row (store-invisible): named by contract
+      // ephemeral tabs never match a session row (store-invisible): marked by contract
       if (tab.sessionRef === EPHEMERAL_DRAFT_REF || tab.sessionRef?.startsWith("eph-")) {
-        return "ephemeral";
+        return "not saved";
       }
       if (!tab.sessionRef) return "new chat";
       const s = sessions.value.find((x) => x.id === tab.sessionRef);
@@ -1481,6 +1486,12 @@
   function openChatTab(sessionId: string | null, paneId?: string | null) {
     // a chat tab taking the focus is chat's claim on the URL again.
     settingsRoute.value = false;
+    // with the store module off nothing can be saved: a NEW chat is the unsaved chat.
+    // A saved session still opens as itself - the server refuses its writes by name.
+    if (!sessionId && storeOff.value) {
+      openUnsavedChat();
+      return;
+    }
     if (sessionId) {
       const found = dock.firstChatTab(sessionId);
       if (found?.tab.key) {
@@ -1511,7 +1522,7 @@
     // open == read is owned by the ChatTab mount's load.
   }
 
-  // openEphemeralTab: the sidebar's "+ New Session" - always mints fresh, never reuses a
+  // openEphemeralTab: the sidebar's "Ephemeral" entry - always mints fresh, never reuses a
   // draft (a plain draft and an ephemeral one are different contracts).
   function openEphemeralTab() {
     // same URL claim as openChatTab.
@@ -1521,6 +1532,19 @@
     dock.openTab(pane, { component: "chat", sessionRef: EPHEMERAL_DRAFT_REF, key });
     focusedKey.value = key;
     if (isMobile.value) drawerOpen.value = false;
+  }
+
+  // openUnsavedChat: the store-off "new chat" door. ONE unsaved chat at a time (the draft
+  // law): an open one is focused, never duplicated; none open mints the ephemeral tab.
+  function openUnsavedChat() {
+    const found = dock.firstUnsavedChatTab();
+    if (found?.tab.key) {
+      dock.focus(found.paneId, found.index);
+      focusedKey.value = found.tab.key;
+      if (isMobile.value) drawerOpen.value = false;
+      return;
+    }
+    openEphemeralTab();
   }
 
   // popstate re-targets to the URL's session.
@@ -1621,6 +1645,13 @@
     } catch {
     }
   }
+
+  // The store switch: off empties the list to the sidebar's one notice; on re-reads the
+  // rows it hid. The module store already carries the new state - no restart, no poll.
+  watch(storeOff, (off) => {
+    if (off) sessions.value = [];
+    else void refreshSessions();
+  });
 
   // socket is the page's ONE push channel.
   let socket: SocketClient | null = null;

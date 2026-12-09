@@ -127,6 +127,22 @@ func TestChatEphemeralNeverTouchesTheStore(t *testing.T) {
 	}
 }
 
+// The store-off lane: with no store module the ephemeral registry is the run's only
+// home, so the assistant rows must land there too - the chat panel and the transcript
+// render from it.
+func TestChatEphemeralAccumulatesRowsWithoutTheStore(t *testing.T) {
+	s := newTestServer()
+	id, _ := ephemeralChat(t, s, "", "hello without a store", nil)
+
+	items := s.eph.snapshotItems(id)
+	if len(items) != 2 {
+		t.Fatalf("items = %+v, want 2 (user + message)", items)
+	}
+	if items[0].Kind != "user" || items[1].Kind != "message" {
+		t.Fatalf("kinds = %q/%q, want user/message", items[0].Kind, items[1].Kind)
+	}
+}
+
 func TestChatEphemeralAccumulatesContext(t *testing.T) {
 	s, _ := newTestServerWithStore(t)
 	id, _ := ephemeralChat(t, s, "", "first", nil)

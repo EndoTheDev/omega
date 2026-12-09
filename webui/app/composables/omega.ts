@@ -3246,7 +3246,18 @@ export async function streamChat(
     return;
   }
   if (resp.status === 409) throw new SessionBusyError();
-  if (!resp.ok || !resp.body) throw new Error(`chat: ${resp.status}`);
+  if (!resp.ok || !resp.body) {
+    // http.Error writes the refusal as plain text: it is the reason the user meets, so
+    // it rides the throw instead of a bare status code.
+    let msg = `chat: ${resp.status}`;
+    try {
+      const text = (await resp.text()).trim();
+      if (text) msg = text;
+    } catch {
+      // a bodyless failure keeps the status-code message
+    }
+    throw new Error(msg);
+  }
   await consumeSSE(resp, handlers);
 }
 
