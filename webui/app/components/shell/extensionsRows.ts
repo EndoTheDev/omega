@@ -16,8 +16,21 @@ export interface PanelRef {
   title: string;
 }
 
+// MODULE_LABELS is the display-name map, keyed by the module name. The wire keeps the
+// module id (server); only the settings row reads differently.
+const MODULE_LABELS: Record<string, string> = {
+  server: "API server",
+};
+
+/** moduleLabel is the one display-name resolver for a module row. */
+export function moduleLabel(name: string): string {
+  return MODULE_LABELS[name] ?? name;
+}
+
 interface ExtensionRow {
   name: string;
+  /** label is the row's DISPLAY name; name stays the wire id every toggle and route uses */
+  label: string;
   description: string;
   tools: number;
   commands: number;
@@ -55,6 +68,7 @@ export function extensionsRows(
     introspection.delete(e.name);
     return {
       name: e.name,
+      label: moduleLabel(e.name),
       description: e.description ?? "",
       tools: toolCounts.get(e.name) ?? 0,
       commands: e.commands,
@@ -73,6 +87,7 @@ export function extensionsRows(
   for (const m of introspection.values()) {
     rows.push({
       name: m.name,
+      label: moduleLabel(m.name),
       description: m.description ?? "",
       tools: 0,
       commands: 0,

@@ -20,7 +20,7 @@ import (
 func TestChatPanelRegistersThroughTheMountSeam(t *testing.T) {
 	s, st := newTestServerWithStore(t)
 	plugin := NewPlugin()
-	pctx := &core.Context{Configs: map[string]any{"http_channel": Config{Port: 1}}}
+	pctx := &core.Context{Configs: map[string]any{"server": Config{Port: 1}}}
 	if _, err := agent.MountAllAPI([]agent.Plugin{plugin}, pctx, nil, nil); err != nil {
 		t.Fatalf("mount: %v", err)
 	}

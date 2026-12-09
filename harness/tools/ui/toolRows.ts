@@ -65,7 +65,7 @@ export interface ToolGroup {
 export const MODULE_ONE_LINERS: Record<string, string> = {
   delegate: "spawn subagents to work a subtask in the background",
   files: "read, search and edit files in the workspace",
-  http_channel: "fetch and search the web",
+  web: "fetch and search the web",
   kanban: "the durable task board: list, create, update and comment on cards",
   mcp: "tools exposed by the configured MCP servers",
   memory: "facts saved and recalled across sessions",

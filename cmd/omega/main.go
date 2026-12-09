@@ -45,6 +45,7 @@ import (
 	"github.com/EndoTheDev/omega/harness/tools"
 	"github.com/EndoTheDev/omega/harness/trust"
 	"github.com/EndoTheDev/omega/harness/verdict"
+	"github.com/EndoTheDev/omega/harness/web"
 	"github.com/EndoTheDev/omega/llm"
 )
 
@@ -519,6 +520,8 @@ func buildPlugins(cfg Config) ([]agent.Plugin, error) {
 		files.NewPlugin(),
 		// The shell capsule: ONE registration for both faces of the shell domain.
 		terminal.NewPlugin(cwd(), cfg.Server.DefaultWorkspace),
+		// The web capsule: the web.search/web.fetch pair behind its own switch.
+		web.NewPlugin(),
 		verdict.NewPlugin(),
 		approval.NewPlugin(),
 		mcpPlugin,
@@ -770,7 +773,7 @@ func startRuntimeWithin(cfg Config, configPath string, appendPrompts []string, t
 	rt := &serveRuntime{ctx: ctx, stop: stop, pctx: pctx, reg: reg, logger: logger, store: store}
 	if len(pctx.Channels) == 0 {
 		rt.shutdown()
-		return nil, fmt.Errorf("no channels configured — mount a channel extension (e.g. http_channel)")
+		return nil, fmt.Errorf("no channels configured - mount a channel extension (e.g. server)")
 	}
 	configFile := resolveConfigPath(configPath)
 	if configFile == "" {

@@ -60,7 +60,7 @@ describe("composerFace: the morphing button's two faces", () => {
 });
 
 describe("retry rides the action pipe", () => {
-  // chat.ts's retry POSTs /ui/actions {module:"http_channel", action:"retry". A fetch
+  // chat.ts's retry POSTs /ui/actions {module:"server", action:"retry". A fetch
   // stub proves the wire shape without a canvas store: the module qualification is the
   // chat panel's contract.
   const saved = globalThis.fetch;
@@ -94,7 +94,7 @@ describe("retry rides the action pipe", () => {
     assert.equal(ok, true);
     assert.equal(calls.length, 1);
     assert.equal(calls[0]!.url, "/ui/actions");
-    assert.equal(calls[0]!.body.module, "http_channel");
+    assert.equal(calls[0]!.body.module, "server");
     assert.equal(calls[0]!.body.action, "retry");
     assert.deepEqual(calls[0]!.body.args, { session: "s1" });
   });

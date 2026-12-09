@@ -24,7 +24,7 @@ func TestPluginMount(t *testing.T) {
 	p := NewPlugin()
 	ctx := &core.Context{
 		Configs: map[string]any{
-			"http_channel": Config{Port: 9999},
+			"server": Config{Port: 9999},
 		},
 	}
 	if _, err := agent.MountAllAPI([]agent.Plugin{p}, ctx, nil, nil); err != nil {
@@ -64,7 +64,7 @@ func TestPluginMountDefaultConfig(t *testing.T) {
 func TestPluginMountMultiple(t *testing.T) {
 	ctx := &core.Context{
 		Configs: map[string]any{
-			"http_channel": Default(),
+			"server": Default(),
 		},
 	}
 
@@ -83,7 +83,7 @@ func TestPluginMountMultiple(t *testing.T) {
 // explicit bind list creates one channel per address.
 func TestPluginMountBindList(t *testing.T) {
 	ctx := &core.Context{Configs: map[string]any{
-		"http_channel": Config{Port: 9999, Bind: []string{"127.0.0.1", "100.101.126.30"}},
+		"server": Config{Port: 9999, Bind: []string{"127.0.0.1", "100.101.126.30"}},
 	}}
 	p := NewPlugin()
 	if _, err := agent.MountAllAPI([]agent.Plugin{p}, ctx, nil, nil); err != nil {
@@ -144,7 +144,7 @@ func TestTitleModelDefaultFollowsTheRunModel(t *testing.T) {
 	))
 	plugin := NewPlugin()
 	ctx := &core.Context{Configs: map[string]any{
-		"http_channel": Config{Port: 1, TitleModel: agent.DefaultModelSlot},
+		"server": Config{Port: 1, TitleModel: agent.DefaultModelSlot},
 	}}
 	if _, err := agent.MountAllAPI([]agent.Plugin{plugin}, ctx, nil, nil); err != nil {
 		t.Fatalf("mount: %v", err)
@@ -225,7 +225,7 @@ func TestMultiBindWebsocketSharesOneHub(t *testing.T) {
 
 	p := NewPlugin()
 	ctx := &core.Context{Configs: map[string]any{
-		"http_channel": Config{Port: port, Bind: []string{"127.0.0.1", "::1"}},
+		"server": Config{Port: port, Bind: []string{"127.0.0.1", "::1"}},
 	}}
 	ctx.ApplyOffer("provider", "test", prov)
 	ctx.ApplyOffer("loop", "test", testLoop{})

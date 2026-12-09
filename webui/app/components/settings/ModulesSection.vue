@@ -18,7 +18,7 @@
         <div class="extension-head reg-row-head">
           <BandButton
             class="extension-expand reg-row-lead"
-            :label="`${isExpanded(row.name) ? 'collapse' : 'expand'} ${row.name}`"
+            :label="`${isExpanded(row.name) ? 'collapse' : 'expand'} ${row.label}`"
             :title="isExpanded(row.name) ? 'Collapse' : 'Expand'"
             :aria-expanded="isExpanded(row.name)"
             @click="toggleExpand(row.name)">
@@ -33,13 +33,13 @@
             <BandButton
               v-if="row.hasUi"
               class="extension-name extension-open-name reg-row-name"
-              :label="row.name"
-              :title="`open ${row.name} panel`"
-              @click="$emit('open-module', row.name)">{{ row.name }}</BandButton>
+              :label="row.label"
+              :title="`open ${row.label} panel`"
+              @click="$emit('open-module', row.name)">{{ row.label }}</BandButton>
             <span
               v-else
               class="extension-name reg-row-name"
-              :title="row.description">{{ row.name }}</span>
+              :title="row.description">{{ row.label }}</span>
             <span class="reg-row-sub">
               <span
                 v-if="row.description"

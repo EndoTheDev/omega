@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
-	agentapi "github.com/EndoTheDev/omega/agent/api"
 	"github.com/EndoTheDev/omega/api"
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/approval"
@@ -32,6 +31,7 @@ import (
 	"github.com/EndoTheDev/omega/harness/terminal"
 	"github.com/EndoTheDev/omega/harness/trust"
 	"github.com/EndoTheDev/omega/harness/verdict"
+	"github.com/EndoTheDev/omega/harness/web"
 	"gopkg.in/yaml.v3"
 )
 
@@ -563,6 +563,22 @@ func DefaultConfig() Config {
 	}
 }
 
+// refuseRetiredSections stops a config that still carries a retired top-level section.
+// The loader is non-strict, so without this check a stale block would be dropped in
+// silence: the operator would keep editing a section nothing reads. One name, one
+// section - never a silent alias, never two names alive.
+func refuseRetiredSections(data []byte) error {
+	var top map[string]yaml.Node
+	if err := yaml.Unmarshal(data, &top); err != nil {
+		return nil // the caller's own unmarshal reports the parse failure once
+	}
+	if _, ok := top["http_channel"]; ok {
+		return fmt.Errorf("config: the \"http_channel:\" section is retired - rename it to \"server:\" (the HTTP channel is now the server module)")
+	}
+	return nil
+}
+
+// LoadConfig reads and validates config.yaml.
 func LoadConfig(path string) (Config, error) {
 	cfg := DefaultConfig()
 
@@ -570,6 +586,9 @@ func LoadConfig(path string) (Config, error) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return Config{}, configReadError(path, err)
+		}
+		if err := refuseRetiredSections(data); err != nil {
+			return Config{}, err
 		}
 		if err := yaml.Unmarshal(data, &cfg); err != nil {
 			return Config{}, fmt.Errorf("parse config: %w", err)
@@ -596,6 +615,9 @@ func LoadConfig(path string) (Config, error) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return Config{}, configReadError(path, err)
+		}
+		if err := refuseRetiredSections(data); err != nil {
+			return Config{}, err
 		}
 		if err := yaml.Unmarshal(data, &cfg); err != nil {
 			return Config{}, fmt.Errorf("parse config: %w", err)
@@ -1046,9 +1068,11 @@ func (c Config) ConfigSection(name string) (any, bool) {
 		return sessionsSection(c), true
 	case "provider":
 		return providerSection(c), true
-	case "http_channel":
+	case "server":
+		return api.Config{Port: c.Server.Port, Bind: c.Server.Bind, RunTimeout: c.Server.RunTimeout, DefaultWorkspace: c.Server.DefaultWorkspace, TitleModel: c.TitleModel, PublicHosts: c.Server.PublicHosts}, true
+	case "web":
 		serving, _ := c.servingInstance()
-		return api.Config{Port: c.Server.Port, Bind: c.Server.Bind, RunTimeout: c.Server.RunTimeout, DefaultWorkspace: c.Server.DefaultWorkspace, TitleModel: c.TitleModel, PublicHosts: c.Server.PublicHosts, WebTools: agentapi.WebToolsConfig{APIKey: serving.APIKey, BaseURL: webBaseURL(c.Web.BaseURL, serving.Host)}}, true
+		return web.Config{APIKey: serving.APIKey, BaseURL: webBaseURL(c.Web.BaseURL, serving.Host)}, true
 	case "skills":
 		return skillsSection(c), true
 	case "memory":

@@ -1,4 +1,4 @@
-package api
+package web
 
 import (
 	"context"
@@ -254,10 +254,10 @@ func TestHTTPErrorMessage(t *testing.T) {
 
 // TestNewDefaultBaseURL verifies the fallback to the default upstream mirror.
 func TestNewDefaultBaseURL(t *testing.T) {
-	if got := NewWebTools(WebToolsConfig{}).baseURL; got != defaultWebToolsURL {
+	if got := newWebTools(Config{}).baseURL; got != defaultWebToolsURL {
 		t.Errorf("empty BaseURL -> %q, want %q", got, defaultWebToolsURL)
 	}
-	if got := NewWebTools(WebToolsConfig{BaseURL: "http://localhost:11435/"}).baseURL; got != "http://localhost:11435" {
+	if got := newWebTools(Config{BaseURL: "http://localhost:11435/"}).baseURL; got != "http://localhost:11435" {
 		t.Errorf("trailing slash kept: %q", got)
 	}
 }
@@ -269,7 +269,7 @@ func TestWebToolsImplementsToolProvider(t *testing.T) {
 
 // TestToolsShape checks the namespaced tool pair registers with correct names.
 func TestToolsShape(t *testing.T) {
-	ext := NewWebTools(DefaultWebTools()) // no API key, tools still registered
+	ext := newWebTools(Default()) // no API key, tools still registered
 	tools := ext.Tools()
 	for _, name := range []string{"web.search", "web.fetch"} {
 		if _, ok := tools[name]; !ok {
@@ -289,7 +289,7 @@ func TestToolsShape(t *testing.T) {
 
 // TestRunWebRoutesBothActions is the fold gate.
 func TestRunWebRoutesBothActions(t *testing.T) {
-	ext := NewWebTools(DefaultWebTools())
+	ext := newWebTools(Default())
 	result, err := ext.runWeb(context.Background(), map[string]any{"action": "search"})
 	if err != nil || result != "error: query is required" {
 		t.Fatalf("search route: %q %v", result, err)
@@ -308,7 +308,7 @@ func TestRunWebRoutesBothActions(t *testing.T) {
 
 // TestSearchRequiresQuery verifies validation without making HTTP calls.
 func TestSearchRequiresQuery(t *testing.T) {
-	ext := NewWebTools(DefaultWebTools())
+	ext := newWebTools(Default())
 	result, err := ext.runSearch(context.Background(), map[string]any{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -320,7 +320,7 @@ func TestSearchRequiresQuery(t *testing.T) {
 
 // TestFetchRequiresURL verifies validation without making HTTP calls.
 func TestFetchRequiresURL(t *testing.T) {
-	ext := NewWebTools(DefaultWebTools())
+	ext := newWebTools(Default())
 	result, err := ext.runFetch(context.Background(), map[string]any{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -332,7 +332,7 @@ func TestFetchRequiresURL(t *testing.T) {
 
 // TestSearchNoAPIKey verifies the no-key guard fires before HTTP.
 func TestSearchNoAPIKey(t *testing.T) {
-	ext := NewWebTools(DefaultWebTools()) // no key
+	ext := newWebTools(Default()) // no key
 	result, err := ext.doSearch(context.Background(), "test", 5)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -344,7 +344,7 @@ func TestSearchNoAPIKey(t *testing.T) {
 
 // TestFetchNoAPIKey verifies the no-key guard fires before HTTP.
 func TestFetchNoAPIKey(t *testing.T) {
-	ext := NewWebTools(DefaultWebTools())
+	ext := newWebTools(Default())
 	result, err := ext.doFetch(context.Background(), "https://example.com")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -354,9 +354,9 @@ func TestFetchNoAPIKey(t *testing.T) {
 	}
 }
 
-// TestWebToolsConfigYAMLTags verifies the yaml tags round-trip, so a config.yaml.
-func TestWebToolsConfigYAMLTags(t *testing.T) {
-	var c WebToolsConfig
+// TestConfigYAMLTags verifies the yaml tags round-trip, so a config.yaml.
+func TestConfigYAMLTags(t *testing.T) {
+	var c Config
 	src := []byte("api_key: k\nbase_url: http://h:1\n")
 	if err := yaml.Unmarshal(src, &c); err != nil {
 		t.Fatalf("unmarshal: %v", err)

@@ -471,14 +471,14 @@ func TestResyncReinstallsSink(t *testing.T) {
 // TestResyncKeepsLateRegistrantsThroughChurn pins the toggle-storm shape. A module's
 // live disable and re-enable must never touch an unrelated late registrant's handlers,
 // sink or panel state (the old journal truncation undo chopped exactly this:
-// handlers["http_channel"] died in a toggle storm and every push logged "unknown
+// handlers["server"] died in a toggle storm and every push logged "unknown
 // module").
 func TestResyncKeepsLateRegistrantsThroughChurn(t *testing.T) {
 	kb := &panelProviderStub{name: "kanban", panels: []core.Panel{
 		panel("board", "kanban.board", act("refresh", "kanban")),
 	}}
-	chat := &sinkProviderStub{panelProviderStub: &panelProviderStub{name: "http_channel", panels: []core.Panel{
-		panel("chat", "chat", act("stop", "http_channel"), act("retry", "http_channel")),
+	chat := &sinkProviderStub{panelProviderStub: &panelProviderStub{name: "server", panels: []core.Panel{
+		panel("chat", "chat", act("stop", "server"), act("retry", "server")),
 	}}}
 	c, err := mountedCtx(t, []core.PanelProvider{kb, chat}, nil)
 	if err != nil {

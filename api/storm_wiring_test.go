@@ -136,10 +136,10 @@ func assertChatRoutes(t *testing.T, canvas *agent.Canvas, at string) {
 	if !ids["chat"] {
 		t.Fatalf("chat panel missing from the canvas %s: %+v (the unknown-module incident)", at, snap)
 	}
-	if _, derr := canvas.Dispatch(core.ActionCall{Module: "http_channel", Action: "stop"}); derr != nil && strings.Contains(derr.Error(), "unknown module") {
+	if _, derr := canvas.Dispatch(core.ActionCall{Module: "server", Action: "stop"}); derr != nil && strings.Contains(derr.Error(), "unknown module") {
 		t.Fatalf("chat action routed nowhere %s: %v", at, derr)
 	}
-	if err := canvas.Update("http_channel", core.Panel{
+	if err := canvas.Update("server", core.Panel{
 		ID:      "chat",
 		Title:   "Chat",
 		Kind:    core.PanelKindChat,

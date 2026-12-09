@@ -16,6 +16,7 @@ import (
 	"github.com/EndoTheDev/omega/harness/store"
 	"github.com/EndoTheDev/omega/harness/trust"
 	"github.com/EndoTheDev/omega/harness/verdict"
+	"github.com/EndoTheDev/omega/harness/web"
 )
 
 // TestRunChdirError verifies a non-subcommand argument that is not a directory.
@@ -308,7 +309,8 @@ func TestConfigSectionTable(t *testing.T) {
 		{"verdict", "verdicts"},
 		{"mcp", ""},
 		{"delegate", ""},
-		{"http_channel", "http_channel"},
+		{"server", "server"},
+		{"web", "web"},
 		{"trust", "trust"},
 		{"cron", ""},
 		{"kanban", "kanban"},
@@ -388,9 +390,9 @@ func TestBuildConfigs(t *testing.T) {
 	}
 	configs := agent.RouteConfigs(plugins, cfg)
 
-	// All 14 expected keys must be present.
+	// All 15 expected keys must be present.
 	wantKeys := []string{
-		"store", "provider", "http_channel", "skills",
+		"store", "provider", "server", "web", "skills",
 		"memory", "logging", "compactor", "trust",
 		"kanban", "continuous", "approvals", "process",
 		"files", "verdicts",
@@ -432,19 +434,23 @@ func TestBuildConfigs(t *testing.T) {
 		t.Errorf("provider.APIKey = %q, want %q", pc.APIKey, want.APIKey)
 	}
 
-	// http_channel: api.Config{Port}
-	hc, ok := configs["http_channel"].(api.Config)
+	// server: api.Config{Port}; web: web.Config{APIKey, BaseURL}
+	hc, ok := configs["server"].(api.Config)
 	if !ok {
-		t.Fatalf("http_channel config is %T, want api.Config", configs["http_channel"])
+		t.Fatalf("server config is %T, want api.Config", configs["server"])
 	}
 	if hc.Port != cfg.Server.Port {
 		t.Errorf("api.Port = %d, want %d", hc.Port, cfg.Server.Port)
 	}
-	if hc.WebTools.APIKey != want.APIKey {
-		t.Errorf("api.WebTools.APIKey = %q, want %q", hc.WebTools.APIKey, want.APIKey)
+	wc, ok := configs["web"].(web.Config)
+	if !ok {
+		t.Fatalf("web config is %T, want web.Config", configs["web"])
 	}
-	if hc.WebTools.BaseURL != want.Host {
-		t.Errorf("api.WebTools.BaseURL = %q, want %q", hc.WebTools.BaseURL, want.Host)
+	if wc.APIKey != want.APIKey {
+		t.Errorf("web.APIKey = %q, want %q", wc.APIKey, want.APIKey)
+	}
+	if wc.BaseURL != want.Host {
+		t.Errorf("web.BaseURL = %q, want %q", wc.BaseURL, want.Host)
 	}
 
 	// skills: skills.Config{Dir}
@@ -609,5 +615,45 @@ func TestPrintRepoHomeHint(t *testing.T) {
 	prod := t.TempDir()
 	if out := captureStderr(t, func() { printRepoHomeHint(prod, prod) }); out != "" {
 		t.Errorf("normal home printed %q, want nothing", out)
+	}
+}
+
+// TestLoadConfigRefusesRetiredHTTPSection pins the one name: a config that still carries
+// the old http_channel: section fails the start and the message names server:. Never a
+// silent alias, never two names alive.
+func TestLoadConfigRefusesRetiredHTTPSection(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	stale := "provider:\n  model_name: test-model\nhttp_channel:\n  port: 8099\n"
+	if err := os.WriteFile(path, []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadConfig(path)
+	if err == nil {
+		t.Fatal("a config with an http_channel: section started - the stale section was dropped in silence")
+	}
+	if !strings.Contains(err.Error(), "server:") {
+		t.Fatalf("the refusal must name server:, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "http_channel:") {
+		t.Fatalf("the refusal must name the stale section, got %v", err)
+	}
+}
+
+// TestLoadConfigAcceptsServerSection is the positive half: the renamed section loads and
+// reaches the server config.
+func TestLoadConfigAcceptsServerSection(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	fresh := "provider:\n  model_name: test-model\nserver:\n  port: 8097\n"
+	if err := os.WriteFile(path, []byte(fresh), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("a config with server: failed: %v", err)
+	}
+	if cfg.Server.Port != 8097 {
+		t.Fatalf("server.port = %d, want 8097", cfg.Server.Port)
 	}
 }

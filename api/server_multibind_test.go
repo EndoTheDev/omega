@@ -100,8 +100,8 @@ func TestMultiBindServesOneCanvas(t *testing.T) {
 
 	p := NewPlugin()
 	ctx := &core.Context{Configs: map[string]any{
-			"http_channel": Config{Port: port, Bind: []string{"127.0.0.1", "::1"}},
-		}}
+		"server": Config{Port: port, Bind: []string{"127.0.0.1", "::1"}},
+	}}
 	ctx.ApplyOffer("provider", "test", prov)
 	if _, err := agent.MountAllAPI([]agent.Plugin{p}, ctx, nil, nil); err != nil {
 		t.Fatalf("mount: %v", err)

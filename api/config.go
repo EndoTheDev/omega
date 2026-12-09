@@ -1,9 +1,5 @@
 package api
 
-import (
-	agentapi "github.com/EndoTheDev/omega/agent/api"
-)
-
 type Config struct {
 	Port int `yaml:"port"`
 	Bind []string `yaml:"bind"`
@@ -14,7 +10,6 @@ type Config struct {
 	// browser's Host, which is never the bind address, so the Host guard would refuse it).
 	PublicHosts []string `yaml:"public_hosts"`
 	DefaultWorkspace string `yaml:"default_workspace"`
-	WebTools agentapi.WebToolsConfig
 }
 
 const defaultRunTimeout = 1800

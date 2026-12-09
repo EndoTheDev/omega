@@ -11,17 +11,13 @@ import (
 // The module-toggle surface. A host without the seam (nil modules) answers
 // 501 so the pane can hide the list.
 
-// shellModules never appear in the list.
-var shellModules = map[string]bool{
-	"http_channel": true,
-}
-
-// alwaysOnModules is the always-on tier. Those three are what the process cannot serve
-// without, so the toggle endpoint refuses them AT THE SEAM - the refusal is the guard,
-// and the UI's non-toggleable always-on row only mirrors it. (The frontend reads the
-// trio off the introspection's toggleable flag; it never carries a second copy of this
-// list.)
+// alwaysOnModules is the always-on tier. Those modules are what the process cannot
+// serve without - the server that answers this very request, the loop, the provider
+// and the logger - so the toggle endpoint refuses them AT THE SEAM. The refusal is the
+// guard; the UI's non-toggleable row only mirrors it. (The frontend reads the tier off
+// the introspection's toggleable flag; it never carries a second copy of this list.)
 var alwaysOnModules = map[string]bool{
+	"server":        true,
 	"agent-loop":    true,
 	"provider":      true,
 	"observability": true,
@@ -37,14 +33,7 @@ func (s *Server) handleModules(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "module toggles not configured", http.StatusNotImplemented)
 		return
 	}
-	all := s.ModuleToggles().Modules()
-	mods := make([]core.ModuleStatus, 0, len(all))
-	for _, m := range all {
-		if shellModules[m.Name] {
-			continue // tier law: the shell never toggles
-		}
-		mods = append(mods, m)
-	}
+	mods := s.ModuleToggles().Modules()
 	payload := &modulesPayload{Modules: mods, Refusals: refusalsTail(s.ModuleToggles())}
 	writeSettingsJSON(w, payload)
 }
@@ -98,11 +87,7 @@ func (s *Server) handleModuleToggle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing module name", http.StatusBadRequest)
 		return
 	}
-	if shellModules[name] {
-		http.Error(w, "module "+name+" is shell - always on, never toggled", http.StatusBadRequest)
-		return
-	}
-	// the load-bearing pair is locked here, not in the UI.
+	// the load-bearing tier is locked here, not in the UI.
 	if alwaysOnModules[name] {
 		http.Error(w, "module "+name+" is always on", http.StatusBadRequest)
 		return
@@ -123,13 +108,5 @@ func (s *Server) handleModuleToggle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	all := s.ModuleToggles().Modules()
-	mods := make([]core.ModuleStatus, 0, len(all))
-	for _, m := range all {
-		if shellModules[m.Name] {
-			continue
-		}
-		mods = append(mods, m)
-	}
-	writeSettingsJSON(w, &modulesPayload{Modules: mods, Refusals: refusalsTail(s.ModuleToggles())})
+	writeSettingsJSON(w, &modulesPayload{Modules: s.ModuleToggles().Modules(), Refusals: refusalsTail(s.ModuleToggles())})
 }

@@ -179,7 +179,7 @@ describe("host.cancel: the stop face rides the action pipe", () => {
     await new Promise((r) => setTimeout(r, 0));
     assert.equal(calls.length, 1);
     assert.equal(String(calls[0]!.url), "/ui/actions");
-    assert.equal(calls[0]!.body.module, "http_channel");
+    assert.equal(calls[0]!.body.module, "server");
     assert.equal(calls[0]!.body.action, "stop");
     assert.deepEqual(calls[0]!.body.args, { session: "s1" });
   });

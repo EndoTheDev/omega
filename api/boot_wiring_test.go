@@ -4,7 +4,7 @@ package api
 // handlers map carries the shell panel namespace. The failure: a
 // toggle-storm chopped the Start-time chat registration off the Context
 // (a journal truncation undo) and every chat panel push thereafter logged
-//   canvas: unknown module: "http_channel"
+//   canvas: unknown module: "server"
 // until the next restart. The wire path - registerAt, then NewCanvas
 // must leave the chat namespace routed and pushing, and the served
 // snapshot must carry the panel. This walks the REAL MountAllAPI +
@@ -65,7 +65,7 @@ func TestBootWiringKeepsEngineRingInHandlers(t *testing.T) {
 	if len(snap) != 1 || snap[0].ID != "chat" || snap[0].Kind != core.PanelKindChat {
 		t.Fatalf("boot snapshot lost the chat panel: %+v", snap)
 	}
-	if _, derr := canvas.Dispatch(core.ActionCall{Module: "http_channel", Action: "stop"}); derr != nil && strings.Contains(derr.Error(), "unknown module") {
+	if _, derr := canvas.Dispatch(core.ActionCall{Module: "server", Action: "stop"}); derr != nil && strings.Contains(derr.Error(), "unknown module") {
 		t.Fatalf("boot dispatched into unknown module: %v (the incident)", derr)
 	}
 
@@ -75,7 +75,7 @@ func TestBootWiringKeepsEngineRingInHandlers(t *testing.T) {
 		Kind:    core.PanelKindChat,
 		Payload: core.ChatPayload{Session: "boot-pin", Running: true},
 	}
-	if err := canvas.Update("http_channel", panel); err != nil {
+	if err := canvas.Update("server", panel); err != nil {
 		t.Fatalf("chat push after boot rejected: %v", err)
 	}
 	snap = canvas.Snapshot()
@@ -98,7 +98,7 @@ func TestBootWiringKeepsEngineRingInHandlers(t *testing.T) {
 	// chat capsule rides Start-time registration, not the mount journal - the journal may
 	// never own it). The chat-runs offer is the mirror: journaled at wire, the dismount
 	// must release it (the census equality).
-	if err := reg.Dismount(ctx, "http_channel"); err != nil {
+	if err := reg.Dismount(ctx, "server"); err != nil {
 		t.Fatalf("dismount (teardown proof): %v", err)
 	}
 	if len(ctx.Channels) != 0 {

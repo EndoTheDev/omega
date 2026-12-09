@@ -58,7 +58,7 @@ import { stripDayStamp } from "./datestamp.ts";
 import { isLive, isStreaming } from "./toolStatus.ts";
 import { filesNoticeItem, runPaths, samePaths } from "./runfiles.ts";
 
-const CHAT_MODULE = "http_channel";
+const CHAT_MODULE = "server";
 
 /** ChatViewState is the tab's VIEW record: the values a dock-tab switch destroys.
     DockPane renders one outlet for the ACTIVE tab (no KeepAlive), so the record is keyed by the tab. */

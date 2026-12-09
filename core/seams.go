@@ -265,8 +265,8 @@ type ModuleStatus struct {
 // ModuleToggles is the module-toggle seam. Toggle goes through the same mount machinery as
 // boot and rejects loudly; a host that does not expose toggles is nil (endpoints answer 501).
 type ModuleToggles interface {
-	// Modules returns every module in the registry catalog with its live state (shell
-	// modules never appear).
+	// Modules returns every module in the registry catalog with its live state (the
+	// always-on tier rides here too; only its toggleable flag separates it).
 	Modules() []ModuleStatus
 	// Toggle enables or disables one module at runtime. A rejection (tier law, edge case,
 	// roll-back panic) returns an error naming the module and the failed check.

@@ -10,7 +10,7 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-// Plugin implements agent.Plugin for the HTTP channel.
+// Plugin implements agent.Plugin for the API server.
 type Plugin struct {
 	// hub is the process-wide run registry: one hub, shared by every bind's channel start.
 	// Multi-bind mirrors serve one logical frontend - a run started on any mirror must be
@@ -32,15 +32,15 @@ type Plugin struct {
 // Compile-time assertion that *Plugin implements agent.Plugin.
 var _ agent.Plugin = (*Plugin)(nil)
 
-func (p *Plugin) Name() string { return "http_channel" }
+func (p *Plugin) Name() string { return "server" }
 
 // Description implements agent.Describer.
 func (p *Plugin) Description() string {
-	return "HTTP channel: the web UI API server - chat streaming, sessions, inspector endpoints"
+	return "API server: the web UI API server - chat streaming, sessions, inspector endpoints"
 }
 
 // ConfigKey names the config section this plugin reads from ctx.Configs.
-func (p *Plugin) ConfigKey() string { return "http_channel" }
+func (p *Plugin) ConfigKey() string { return "server" }
 
 func (p *Plugin) Provides() []string { return []string{"channel"} }
 func (p *Plugin) Requires() []string { return nil }
@@ -48,7 +48,7 @@ func (p *Plugin) Requires() []string { return nil }
 // MountWithAPI creates an HTTPChannel from config and registers it on ctx.Channels.
 func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error {
 	cfg := Default()
-	if c, ok := ctx.Configs["http_channel"].(Config); ok {
+	if c, ok := ctx.Configs["server"].(Config); ok {
 		cfg = c
 	}
 	port := cfg.Port
@@ -93,16 +93,7 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 			return err
 		}
 	}
-	// Web tools: the former modules/web capsule dissolved into the channel. The pair is
-	// shell vocabulary: always mounted with the channel at its natural names (web.search,
-	// web.fetch - the builtin tier registers natural names, no namespace pairing), never
-	// in the disable list.
-	wt := agentapi.NewWebTools(cfg.WebTools)
-	for name, tool := range wt.Tools() {
-		if err := api.RegisterTool(name, tool); err != nil {
-			return err
-		}
-	}
+	// Web tools live in their own toggleable module (harness/web): the server carries none.
 	return nil
 }
 
