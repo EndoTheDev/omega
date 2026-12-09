@@ -4,8 +4,9 @@
 // the body sits directly under it, and ONE border wraps both. The stack's own
 // header strip and its stand-in spacing are deleted, never kept beside the new shape. The
 // header renders through the kit's StackHeader, whose empty seats keep their width so titles
-// align down the stack. The cards' own margins are the stack's spacing, and the sash
-// between two of them draws a grip line that is visible at rest.
+// align down the stack. The card takes the unstacked pane's geometry: no side margin, the
+// pane's own radius, the sash alone between two of them (it draws a grip line that is
+// visible at rest).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -54,7 +55,7 @@ describe("one card per member, the header inside the card", () => {
     assert.doesNotMatch(
       sheet,
       /\.dock-pane > \.dock-stack\s*\{[^}]*padding-top/,
-      "the stack's stand-in padding is gone: the cards carry their own inset",
+      "no stand-in padding: the first card tucks under the band like the pane's own card",
     );
   });
 
@@ -64,7 +65,16 @@ describe("one card per member, the header inside the card", () => {
       /\.dock-section\s*\{[^}]*border:\s*1px solid var\(--stroke\)/,
       "the card carries the standard 1px card border",
     );
-    assert.match(sheet, /\.dock-section\s*\{[^}]*border-radius:\s*var\(--r-card\)/, "and the card's corner");
+    assert.match(
+      sheet,
+      /\.dock-section\s*\{[^}]*border-radius:\s*var\(--r-pane\)/,
+      "the card's corner is the pane's corner: stacked and unstacked read as the same object",
+    );
+    assert.doesNotMatch(
+      sheet,
+      /\.dock-section\s*\{[^}]*border-radius:\s*var\(--r-card\)/,
+      "no second radius token survives on a stacked member",
+    );
     assert.doesNotMatch(sheet, /\.stack-header\s*\{[^}]*border-top/, "the old strip's telling top stroke is gone");
     // the view's own pane box is suppressed: a second border would break the one-card read
     assert.match(
@@ -85,18 +95,28 @@ describe("one card per member, the header inside the card", () => {
     assert.match(header, /:class="\{ closed: !expanded \}"/, "the header's chevron reads the collapse state");
   });
 
-  it("the cards carry the stack's rhythm: first card flush, the gap carried by the card and the sash", () => {
+  it("the card sits on the pane's own edges: no inset, the sash alone is the gap", () => {
     assert.match(
       sheet,
       /\.dock-pane > \.dock-stack\s*\{[^}]*padding:\s*0;/,
-      "the stack adds no inset of its own: the first card sits flush under the band",
+      "the stack pads nothing of its own",
     );
     assert.match(
       sheet,
-      /\.dock-section\s*\{[^}]*margin:\s*0 8px 8px/,
-      "each card carries its own 8px inset and bottom margin",
+      /\.dock-pane > \.dock-stack\s*\{[^}]*margin-top:\s*calc\(-1 \* var\(--r-pane\)\)/,
+      "the first card tucks the pane's own 8px under the band",
     );
-    assert.match(sheet, /\.dock-sash\s*\{[^}]*height:\s*10px/, "the sash takes the middle of the gap");
+    assert.match(
+      sheet,
+      /\.dock-section\s*\{[^}]*margin:\s*0;/,
+      "the card carries no inset: its left and right edges sit where the pane's edges sit",
+    );
+    assert.match(
+      sheet,
+      /\.stack-header\s*\{[^}]*padding:\s*0\s+8px/,
+      "the row's content lands on the pane's content x: 8px inside the card's 1px border",
+    );
+    assert.match(sheet, /\.dock-sash\s*\{[^}]*height:\s*10px/, "the sash alone is the gap between two cards");
   });
 });
 
