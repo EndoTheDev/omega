@@ -30,6 +30,10 @@ type LoopOptions struct {
 	// tool is not in Tools; a call naming it answers the gate ("the <module> module is off:
 	// <tool> is not offered") instead of the unknown-tool loop-back.
 	GatedTools map[string]string
+	// GateOff is the live "is this module off" read the loop consults on the FINISHED tool
+	// set, after ToolProviders merge: a provider-landed tool carries GatedBy on itself, and
+	// only here is the whole run set known. Nil = no gate predicate (the caller pre-cut).
+	GateOff func(module string) bool
 	// ToolDescriptions is the agent config's tool_descriptions map, applied to the merged set
 	// before the manifest is computed; unmapped names keep their registered description.
 	ToolDescriptions   map[string]string

@@ -766,6 +766,9 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 			}
 			runTools = cut
 		}
+		// Provider-landed tools are not on runTools yet: the loop re-reads the same live
+		// state on its finished set, so a tool a ToolProvider lands is cut there too.
+		gateOff := func(name string) bool { return moduleOff(moduleState, name) }
 		disabledList := disabledToolList(disabledTools)
 		for name := range gatedTools {
 			disabledList = append(disabledList, name)
@@ -799,6 +802,7 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 			ToolProviders:      toolProviders,
 			DisabledTools:      disabledList,
 			GatedTools:         gatedTools,
+			GateOff:            gateOff,
 			ToolDescriptions:   toolDescriptions,
 			CompactionProvider: a.compactor,
 			PromptBuilder:      a.promptBuilder,
