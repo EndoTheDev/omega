@@ -143,6 +143,7 @@ func TestUpdateAgentConfigLayerRefusals(t *testing.T) {
 		{"unknown unset", AgentConfigUpdates{Unset: []string{"provider.model"}}, "unknown unset key"},
 		{"set and unset", AgentConfigUpdates{SystemPrompt: strPtr("x"), Unset: []string{"system_prompt"}}, "both set and unset"},
 		{"toggling the always-on tier", AgentConfigUpdates{Toggles: &[]string{"provider"}}, "always-on tier"},
+		{"toggling the prompt builder", AgentConfigUpdates{Toggles: &[]string{"prompt"}}, "always-on tier"},
 		{"toggling a host-off capsule", AgentConfigUpdates{Toggles: &[]string{"cron"}}, "subset law"},
 		{"unknown skill", AgentConfigUpdates{SkillsAllow: &[]string{"ghost"}}, "visible registry"},
 	} {

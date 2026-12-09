@@ -623,8 +623,8 @@ Everything else animates through `transition`, not keyframes.
   - snapshot GET /ui/canvas, delta merge, the action pipe, the toast
     funnel), and the module lifecycle surface is CONFIGURATION, so it lives
     in the settings tab's MODULES section (rows with live
-    toggles, the expandable tools/commands/panels detail, the always-on tier
-    (agent-loop, provider, observability) as a chip - the toggle endpoint
+    toggles, the expandable tools/commands/panels detail, a module of the always-on tier
+    (server, agent-loop, provider, observability, prompt) as a chip - the toggle endpoint
     refuses it at the seam; `/modules`,
     `/extensions` and `/panels` open that section). The `tools` row carries
     the loop's four `toolcalls.*` built-ins in its expanded detail, marked

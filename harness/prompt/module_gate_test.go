@@ -81,6 +81,20 @@ func TestPromptSkillsModuleOffDropsTheSection(t *testing.T) {
 	}
 }
 
+// TestPromptDisabledEntryIgnored: a config that still lists prompt in disabled: starts,
+// mounts the builder, and renders the same prompt. The entry is stale config, never a
+// start failure.
+func TestPromptDisabledEntryIgnored(t *testing.T) {
+	skillDir := filepath.Join(t.TempDir(), "skills")
+	seedSkills(t, skillDir)
+
+	on := renderSwitch(t, switchContext(t, skillDir))
+	off := renderSwitch(t, switchContext(t, skillDir, "prompt"))
+	if on != off {
+		t.Fatal("the disabled-list entry for prompt changed the rendered prompt")
+	}
+}
+
 // TestPromptModuleOffSplitsTheGuideline: the line that names two modules keeps only the
 // half still on the wire.
 func TestPromptModuleOffSplitsTheGuideline(t *testing.T) {

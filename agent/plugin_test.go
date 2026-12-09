@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -26,7 +27,7 @@ func (s *stubProvider) SetThinkingLevel(level string) {}
 func (s *stubProvider) WithThinkingLevel(string) Provider {
 	return s
 }
-func (s *stubProvider) ListModels() ([]string, error)    { return nil, nil }
+func (s *stubProvider) ListModels() ([]string, error)     { return nil, nil }
 func (s *stubProvider) ModelInfo() (llm.ModelInfo, error) { return llm.ModelInfo{}, nil }
 
 // stubCompactor satisfies CompactionProvider for testing.
@@ -174,6 +175,69 @@ func TestMountAllDisabledDepRefuses(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("Q3 refusal lost %q: %v", want, err)
 		}
+	}
+}
+
+// alwaysOnPlugin is the shape the always-on tier's capsules have: a Plugin with no
+// Toggleable opt-in.
+type alwaysOnPlugin struct {
+	name     string
+	provides []string
+}
+
+func (p alwaysOnPlugin) Name() string                               { return p.name }
+func (p alwaysOnPlugin) Provides() []string                         { return p.provides }
+func (p alwaysOnPlugin) Requires() []string                         { return nil }
+func (p alwaysOnPlugin) MountWithAPI(*Context, *ExtensionAPI) error { return nil }
+
+// TestDisabledListIgnoresAlwaysOn: a config that still carries an always-on module in
+// the disabled: list starts, mounts that module, and logs exactly one line. A stale entry
+// is ignored config, never a start failure.
+func TestDisabledListIgnoresAlwaysOn(t *testing.T) {
+	var lines []string
+	old := warnIgnoredDisabled
+	warnIgnoredDisabled = func(format string, args ...any) {
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}
+	defer func() { warnIgnoredDisabled = old }()
+
+	ctx := &Context{}
+	plugins := []Plugin{
+		alwaysOnPlugin{name: "prompt", provides: []string{"prompt"}},
+		testPlugin{name: "kanban", mount: func(*Context) error { return nil }, toggleable: true},
+	}
+	reg, err := MountAllAPI(plugins, ctx, nil, []string{"prompt"})
+	if err != nil {
+		t.Fatalf("a stale always-on entry killed the start: %v", err)
+	}
+	state := ""
+	for _, m := range reg.Modules() {
+		if m.Name == "prompt" {
+			state = m.State
+		}
+	}
+	if state != "mounted" {
+		t.Fatalf("prompt state = %q, want mounted (the entry is ignored, not applied)", state)
+	}
+	if len(lines) != 1 {
+		t.Fatalf("want exactly one boot line, got %v", lines)
+	}
+	for _, want := range []string{`"prompt"`, "always-on tier", "stays on"} {
+		if !strings.Contains(lines[0], want) {
+			t.Fatalf("the boot line lost %q: %s", want, lines[0])
+		}
+	}
+}
+
+// TestDisabledListStillRefusesUnknownNonToggleable: only the tier's names are ignored.
+// Any other plugin without the Toggleable opt-in stays a loud boot error.
+func TestDisabledListStillRefusesUnknownNonToggleable(t *testing.T) {
+	_, err := MountAllAPI([]Plugin{alwaysOnPlugin{name: "store", provides: []string{"store"}}}, &Context{}, nil, []string{"store"})
+	if err == nil {
+		t.Fatal("a non-tier non-toggleable name was accepted into the disable list")
+	}
+	if !strings.Contains(err.Error(), "not toggleable") {
+		t.Fatalf("the refusal lost its reason: %v", err)
 	}
 }
 

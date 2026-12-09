@@ -183,7 +183,7 @@ func TestPluginMetadata(t *testing.T) {
 	// logging is one of the always-on modules, so the capsule must NOT opt into
 	// the toggleable tier.
 	if tg, ok := any(p).(agent.Toggleable); ok && tg.Toggleable() {
-		t.Error("observability claims Toggleable - the always-on tier is agent-loop, provider and logging")
+		t.Error("observability claims Toggleable - the module belongs to the always-on tier")
 	}
 	d, ok := any(p).(agent.Describer)
 	if !ok {

@@ -63,7 +63,7 @@ test("enable needs no confirm", () => {
 });
 
 test("not-toggleable states the always-on law instead", () => {
-  const law = "kanban is always on - the tier law: agent-loop, provider and logging";
+  const law = "kanban is always on - it is in the always-on tier and cannot be switched off";
   assert.equal(toggleNote(row({ toggleable: false }), false), law);
   assert.equal(toggleNote(row({ toggleable: false }), true), law);
 });

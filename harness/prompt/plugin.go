@@ -1,8 +1,8 @@
 package prompt
 
 import (
-	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
 )
 
 // Plugin is the agent.Plugin adapter for the prompt builder.
@@ -25,8 +25,6 @@ func (p *Plugin) ConfigKey() string { return "" }
 func (p *Plugin) Provides() []string { return []string{"prompt"} }
 
 func (p *Plugin) Requires() []string { return nil }
-
-func (p *Plugin) Toggleable() bool { return true }
 
 // MountWithAPI implements agent.APIPlugin: the prompt_builder seam, one registration.
 func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error {

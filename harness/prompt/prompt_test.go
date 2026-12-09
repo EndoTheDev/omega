@@ -16,8 +16,17 @@ import (
 
 var (
 	_ agent.PromptBuilder = (*PromptBuilder)(nil)
-	_ agent.Plugin       = (*Plugin)(nil)
+	_ agent.Plugin        = (*Plugin)(nil)
 )
+
+// TestPluginIsAlwaysOn pins the tier law for the builder: a run without it carries no
+// system message, and switching it off changed nothing the model received, so the module
+// has no switch at all.
+func TestPluginIsAlwaysOn(t *testing.T) {
+	if _, ok := any(NewPlugin()).(agent.Toggleable); ok {
+		t.Fatal("the prompt builder is toggleable - it belongs to the always-on tier")
+	}
+}
 
 // stubSectioner contributes canned sections.
 type stubSectioner struct {

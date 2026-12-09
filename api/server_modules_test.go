@@ -157,7 +157,7 @@ func TestModulesAlwaysOnTierRejectedAtTheSeam(t *testing.T) {
 	// The refusal lives HERE - the settings row is a
 	// mirror, never the gate - so both directions are refused before the seam is called
 	// and the body names the reason.
-	tier := []string{"server", "agent-loop", "provider", "observability"}
+	tier := []string{"server", "agent-loop", "provider", "observability", "prompt"}
 	for _, name := range tier {
 		for _, body := range []string{`{"enabled":false}`, `{"enabled":true}`} {
 			fm := &fakeModules{mods: []core.ModuleStatus{fakeModule(name, "mounted", false)}}
@@ -182,6 +182,7 @@ func TestModulesAlwaysOnTierRejectedAtTheSeam(t *testing.T) {
 		fakeModule("agent-loop", "mounted", false),
 		fakeModule("provider", "mounted", false),
 		fakeModule("observability", "mounted", false),
+		fakeModule("prompt", "mounted", false),
 	}}
 	s := NewServer(nil, nil, nil, nil, fm, nil)
 	rec := httptest.NewRecorder()
@@ -190,6 +191,36 @@ func TestModulesAlwaysOnTierRejectedAtTheSeam(t *testing.T) {
 		if !contains(rec.Body.String(), `"name":"`+name+`"`) {
 			t.Fatalf("the always-on tier must stay visible in the list: %s", rec.Body.String())
 		}
+	}
+}
+
+// TestAlwaysOnTierListsAgree pins VERIFY 4: the api seam's map and the agent tier list
+// name the same modules. A member present in one only is either a switch the UI offers
+// and the seam refuses, or a module the refusal text calls always on while a config can
+// shut it off.
+func TestAlwaysOnTierListsAgree(t *testing.T) {
+	fromAgent := map[string]bool{}
+	for _, name := range agent.AlwaysOnAgentModules {
+		if fromAgent[name] {
+			t.Fatalf("agent.AlwaysOnAgentModules holds %q twice", name)
+		}
+		fromAgent[name] = true
+	}
+	if len(fromAgent) != len(alwaysOnModules) {
+		t.Fatalf("tier sizes differ: agent %v, api %v", agent.AlwaysOnAgentModules, alwaysOnModules)
+	}
+	for name := range alwaysOnModules {
+		if !fromAgent[name] {
+			t.Fatalf("the /modules seam refuses %q but agent.AlwaysOnAgentModules does not name it: %v", name, agent.AlwaysOnAgentModules)
+		}
+	}
+	for name := range fromAgent {
+		if !alwaysOnModules[name] {
+			t.Fatalf("agent.AlwaysOnAgentModules names %q but the /modules seam does not refuse it", name)
+		}
+	}
+	if !alwaysOnModules["prompt"] {
+		t.Fatal("prompt is not in the always-on tier: the settings row would wear a dead switch")
 	}
 }
 

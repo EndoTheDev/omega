@@ -12,15 +12,18 @@ import (
 // 501 so the pane can hide the list.
 
 // alwaysOnModules is the always-on tier. Those modules are what the process cannot
-// serve without - the server that answers this very request, the loop, the provider
-// and the logger - so the toggle endpoint refuses them AT THE SEAM. The refusal is the
-// guard; the UI's non-toggleable row only mirrors it. (The frontend reads the tier off
-// the introspection's toggleable flag; it never carries a second copy of this list.)
+// serve without - the server that answers this very request, the loop, the provider, the
+// logger and the system prompt builder - so the toggle endpoint refuses them AT THE SEAM.
+// The refusal is the guard; the UI's non-toggleable row only mirrors it. (The frontend
+// reads the tier off the introspection's toggleable flag; it never carries a second copy
+// of this list.) agent.AlwaysOnAgentModules is the same tier under the agent's names; a
+// test pins the two sets equal.
 var alwaysOnModules = map[string]bool{
 	"server":        true,
 	"agent-loop":    true,
 	"provider":      true,
 	"observability": true,
+	"prompt":        true,
 }
 
 // handleModules serves GET.
