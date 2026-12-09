@@ -513,6 +513,75 @@ func TestPromptSkipsGuidelinesItAlreadyRendered(t *testing.T) {
 	}
 }
 
+// TestToolRunCannotMutateTheEventArguments pins the loop seam's argument copy: delegate and
+// web stamp "action" into their own args in place, and the tool-call event carrying that
+// same map is marshalled by the SSE encoder on its own goroutine. A tool must only ever see
+// a detached copy, so the event's map has to read back exactly as the provider minted it.
+func TestToolRunCannotMutateTheEventArguments(t *testing.T) {
+	provider := testutil.NewScripts[agent.Provider]("test",
+		[]core.ProviderStreamEvent{
+			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{
+				ID:        "c1",
+				Name:      "stamp",
+				Arguments: map[string]any{"msg": "hi", "nested": map[string]any{"keep": "yes"}},
+			}},
+			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "done"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+	)
+
+	var sawMutation bool
+	tools := map[string]core.Tool{
+		"stamp": {
+			Description: "stamps its args in place",
+			Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
+			Run: func(_ context.Context, args map[string]any) (string, error) {
+				args["action"] = "mutated"
+				args["msg"] = "clobbered"
+				if nested, ok := args["nested"].(map[string]any); ok {
+					nested["keep"] = "no"
+				}
+				sawMutation = true
+				return "ok", nil
+			},
+		},
+	}
+
+	events := make(chan core.Event, 64)
+	go func() {
+		defer close(events)
+		Loop{}.Run(context.Background(), agent.LoopOptions{
+			Provider: provider,
+			Messages: []core.Message{core.NewUser("go")},
+			Tools:    tools,
+			Events:   events,
+		})
+	}()
+
+	var streamed []core.ToolCallEvent
+	for e := range events {
+		if se, ok := e.(core.StreamEvent); ok {
+			if tc, ok := se.Event.(core.ToolCallEvent); ok {
+				streamed = append(streamed, tc)
+			}
+		}
+	}
+
+	if !sawMutation {
+		t.Fatal("the tool never ran - the copy is untested")
+	}
+	if len(streamed) != 1 {
+		t.Fatalf("streamed %d tool-call events, want 1", len(streamed))
+	}
+	want := map[string]any{"msg": "hi", "nested": map[string]any{"keep": "yes"}}
+	if got := streamed[0].ToolCall.Arguments; !reflect.DeepEqual(got, want) {
+		t.Errorf("streamed tool-call arguments = %#v, want %#v (the tool mutated the event's map)", got, want)
+	}
+}
+
 // TestPromptOmitsExtensionBlockWhenNothingIsExtra pins the other half: when every guideline
 // is already in the built prompt, the "## Extension Guidelines" header never renders.
 func TestPromptOmitsExtensionBlockWhenNothingIsExtra(t *testing.T) {

@@ -704,6 +704,36 @@ type inlineExec struct {
 	releaseCancel func()
 }
 
+// toolArgumentsCopy detaches a call's arguments from the map its tool-call event carries.
+// The event reaches consumers (the SSE encoder marshals it) on another goroutine, while
+// tools legitimately stamp their own args - delegate and web set "action" in place. Handing
+// the event's map to Run races that encoder, so the loop passes a copy instead.
+func toolArgumentsCopy(args map[string]any) map[string]any {
+	if args == nil {
+		return nil
+	}
+	out := make(map[string]any, len(args))
+	for k, v := range args {
+		out[k] = copyArgValue(v)
+	}
+	return out
+}
+
+func copyArgValue(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		return toolArgumentsCopy(val)
+	case []any:
+		cp := make([]any, len(val))
+		for i, item := range val {
+			cp[i] = copyArgValue(item)
+		}
+		return cp
+	default:
+		return v
+	}
+}
+
 // run executes the call: the smart-approval gate, then the tool under the per-call ctx.
 func (ex *inlineExec) run() {
 	if ex.releaseCancel != nil {
@@ -713,8 +743,9 @@ func (ex *inlineExec) run() {
 		defer ex.offStop()
 	}
 	var gateLine string
+	args := toolArgumentsCopy(ex.call.Arguments)
 	if ex.opts.Approvals != nil {
-		line, gerr := gateCall(ex.ctx, ex.opts.Approvals, ex.call.Name, ex.call.Arguments, ex.conversation)
+		line, gerr := gateCall(ex.ctx, ex.opts.Approvals, ex.call.Name, args, ex.conversation)
 		if gerr != nil {
 			res := core.NewToolResult(gerr.Error(), ex.call.ID, true)
 			res.Gate = line
@@ -730,7 +761,7 @@ func (ex *inlineExec) run() {
 		time.AfterFunc(ex.budget, ex.convert)
 	}
 	ex.start = time.Now()
-	result, err := ex.tool.Run(ex.ctx, ex.call.Arguments)
+	result, err := ex.tool.Run(ex.ctx, args)
 
 	content, isErr := result, false
 	if err != nil {
@@ -922,8 +953,9 @@ func dispatchYieldCall(runCtx context.Context, call core.ToolCall, tool core.Too
 	start := time.Now()
 
 	content, isErr, timedOut, gateLine := "", false, false, ""
+	args := toolArgumentsCopy(call.Arguments)
 	if opts.Approvals != nil {
-		line, gerr := gateCall(ctx, opts.Approvals, call.Name, call.Arguments, conversation)
+		line, gerr := gateCall(ctx, opts.Approvals, call.Name, args, conversation)
 		gateLine = line
 		if gerr != nil {
 			content, isErr = gerr.Error(), true
@@ -933,7 +965,7 @@ func dispatchYieldCall(runCtx context.Context, call core.ToolCall, tool core.Too
 		}
 	}
 	if !isErr {
-		result, err := tool.Run(ctx, call.Arguments)
+		result, err := tool.Run(ctx, args)
 		switch {
 		case err != nil && ctx.Err() == context.DeadlineExceeded:
 			timedOut, isErr = true, true
