@@ -72,7 +72,7 @@ die() {
 #   - docs/release-gate.md: scripts/release-gate.sh does not exist; the doc
 #     names scripts/journeys/, train-pass.sh, review-at-close.sh, fence-test.sh.
 #   - docs/api.md: added api/, where the shell ring actually serves routes.
-#   - docs/approvals.md: the card's agent/ alone misses harness/approval/,
+#   - docs/approvals.md: the card's agent/ alone misses harness/trust/approval/,
 #     which the doc names twice as the capsule that owns the feature.
 #   - bin/skills/learn-skill/SKILL.md: coupled to the validator script it
 #     documents, not to its own directory (a doc coupled to itself is
@@ -93,7 +93,7 @@ docs/bench.md|docker/|scripts/bench-run.sh
 docs/modules.md,docs/migrating-a-module.md,docs/removing-a-module.md|harness/
 docs/pipeline.md|scripts/|.github/workflows/
 docs/release-gate.md|scripts/journeys/|scripts/train-pass.sh|scripts/review-at-close.sh|scripts/fence-test.sh|.github/workflows/release.yml
-docs/approvals.md|harness/approval/|agent/
+docs/approvals.md|harness/trust/approval/|agent/
 bin/skills/learn-skill/SKILL.md|bin/skills/learn-skill/scripts/
 scripts/release-notes.overrides.md|scripts/release-notes.sh
 docs/architecture.md

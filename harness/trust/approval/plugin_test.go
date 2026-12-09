@@ -11,7 +11,7 @@ import (
 // fold switches the shell off - otherwise the prompt advertises a gate over a tool the
 // model cannot call.
 func TestPromptSectionObeysTheFold(t *testing.T) {
-	p := NewPlugin()
+	p := approvalSectioner{}
 
 	on := p.PromptSections(core.PromptBuildOptions{})
 	if len(on) != 1 || on[0].Title != "Approval Gate" {

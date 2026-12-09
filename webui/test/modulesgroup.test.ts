@@ -27,11 +27,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import {
+  KNOB_SUBGROUPS,
   MODULES_CATEGORY,
+  SURFACE_BACKEND,
   buildNav,
   categoryCount,
+  categorySurface,
   documentFor,
   modulesNavCategory,
+  withSubgroups,
 } from "../app/components/settings/settingsNav.ts";
 import { extensionsRows } from "../app/components/shell/extensionsRows.ts";
 import type { ModuleRow, OmegaExtension } from "../app/composables/omega.ts";
@@ -257,6 +261,46 @@ test("the /modules command opens settings and jumps to the MODULES section", () 
 });
 
 // 7.
+
+test("the trust module owns ONE settings page with three visible parts", () => {
+  // The merged module's schema group carries the level store, the approval guard and the
+  // cards, and the nav splits it into exactly those three headed parts in that order.
+  const trustGroup = {
+    key: "trust",
+    label: "trust",
+    knobs: [
+      { key: "trust.levels_file", label: "levels file", type: "text" as const, value: "" },
+      { key: "trust.approval.mode", label: "mode", type: "select" as const, value: "manual" },
+      { key: "trust.verdict.timeout_s", label: "timer", type: "number" as const, value: 300 },
+    ],
+  };
+  const nav = buildNav(withSubgroups([trustGroup]));
+  assert.equal(nav.length, 1, "one settings page for the merged module");
+  assert.equal(nav[0]!.id, "trust");
+  assert.deepEqual(
+    nav[0]!.subgroups.map((s) => s.id),
+    ["levels", "approval", "verdicts"],
+    "the three parts, in the module's own order",
+  );
+  assert.deepEqual(
+    nav[0]!.subgroups.map((s) => s.label),
+    ["trust levels", "the approval guard", "verdict cards"],
+    "each part is headed by its name, never its id",
+  );
+});
+
+test("the retired approval/verdict settings keys are gone", () => {
+  assert.equal(categorySurface("approvals"), SURFACE_BACKEND, "no approvals page is classified any more");
+  const keys = Object.keys(KNOB_SUBGROUPS);
+  assert.ok(
+    !keys.some((k) => k.startsWith("approvals.") || k.startsWith("verdicts.")),
+    "no knob still keys off the retired sections",
+  );
+  assert.ok(
+    keys.filter((k) => k.startsWith("trust.")).length >= 5,
+    "every merged-module knob is classified",
+  );
+});
 
 test("the secondary-pane modules tab is gone from the shell", () => {
   assert.ok(

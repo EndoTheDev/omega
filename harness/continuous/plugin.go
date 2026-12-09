@@ -6,13 +6,13 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/datadir"
 )
 
 type Plugin struct {
-	home    string   // the ROOT omega home; "" = datadir.Home() fallback
+	home    string // the ROOT omega home; "" = datadir.Home() fallback
 	cfg     Config
 	machine *Machine // nil until MountWithAPI
 	ctx     *core.Context
@@ -61,6 +61,11 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	machine.SetStoreResolver(func() agent.StoreProvider {
 		st, _ := ctx.Services().Resolve("store").(agent.StoreProvider)
 		return st
+	})
+	// The trust precondition, resolved per wake: off means no verdict cards, so no worker
+	// that must ask a human can be spawned.
+	machine.SetTrustResolver(func() bool {
+		return ctx.Services().Resolve("trust") != nil
 	})
 	p.machine = machine
 	p.ctx = ctx
@@ -227,4 +232,3 @@ func sleepHandler(m *Machine) http.HandlerFunc {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "asleep"})
 	}
 }
-

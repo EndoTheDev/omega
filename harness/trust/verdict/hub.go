@@ -38,12 +38,12 @@ const (
 )
 
 type Hub struct {
-	store  agent.StoreProvider
-	logger agent.LoggerProvider
+	store    agent.StoreProvider
+	logger   agent.LoggerProvider
 	deadline time.Duration
 
-	mu    sync.Mutex
-	cards []*cardState
+	mu        sync.Mutex
+	cards     []*cardState
 	listeners []func(core.QuestionPrompt)
 }
 

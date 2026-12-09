@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/datadir"
 )
 
@@ -28,7 +28,7 @@ type wakeTickPayload struct {
 	Agent  string `json:"agent"`
 	Job    string `json:"job"`
 	Prompt string `json:"prompt"`
-	Model string `json:"model,omitempty"`
+	Model  string `json:"model,omitempty"`
 }
 
 // tickObserver returns the spine subscription that turns cron's wake ticks into spawns.
@@ -71,6 +71,11 @@ func (m *Machine) logf(format string, args ...any) {
 // RUNNING, never when its loop finishes; the report lands in the agent's own canonical
 // session by the child's own persistence.
 func (m *Machine) Wake(name, message, model string) error {
+	// The trust precondition, named: off means no verdict card can be raised, so a spawned
+	// worker could never ask the human - the tick's spawn is refused here, not mid-run.
+	if m.trustFn != nil && !m.trustFn() {
+		return fmt.Errorf("continuous: the trust module is off: no verdict cards, no review flow - wake %s refused", name)
+	}
 	// The soft-disable law: a disabled agent's home is never touched.
 	if m.agentDisabled(name) {
 		return fmt.Errorf("continuous: agent %s is disabled (config.yaml disabled.agents) - wake refused", name)

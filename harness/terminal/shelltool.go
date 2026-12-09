@@ -24,7 +24,7 @@ import (
 // pass-through.
 type ShellProvider struct {
 	guard *datadir.Guard
-	reg *Registry
+	reg   *Registry
 }
 
 // errNoRegistry is the loud answer for an unmounted provider. It is a wiring bug, never
@@ -37,6 +37,12 @@ var errNoRegistry = errors.New("shell provider has no registry: the shell plugin
 func NewShellProvider(guard *datadir.Guard, reg *Registry) *ShellProvider {
 	return &ShellProvider{guard: guard, reg: reg}
 }
+
+// shellGateModule is the module whose switch owns the shell family: off means nothing is
+// trusted, so the agent may not act on the machine and the four shell tools leave the
+// wire. A build without the trust capsule carries no switch and never cuts (the
+// capsule-removal law).
+const shellGateModule = "trust"
 
 func (p *ShellProvider) Tools() map[string]core.Tool {
 	return map[string]core.Tool{
@@ -51,12 +57,14 @@ func (p *ShellProvider) Tools() map[string]core.Tool {
 				},
 				"required": []string{"command"},
 			},
-			Run: p.RunShell,
+			Run:     p.RunShell,
+			GatedBy: shellGateModule,
 		},
 		"shell.list": {
 			Description: "List running shells: id, command, age, log path.\nThe addressing surface - shell.read and shell.kill take one of these ids.",
 			Parameters:  emptyParams(),
 			Run:         p.List,
+			GatedBy:     shellGateModule,
 		},
 		"shell.read": {
 			Description: "Tail one shell's log by id - live while it runs, and still there after it exits (the log survives the shell; that post-mortem read is the point of keeping it).\nThe tail, never the whole log (context law).",
@@ -68,7 +76,8 @@ func (p *ShellProvider) Tools() map[string]core.Tool {
 				},
 				"required": []string{"id"},
 			},
-			Run: p.Read,
+			Run:     p.Read,
+			GatedBy: shellGateModule,
 		},
 		"shell.kill": {
 			Description: "Stop one running shell by id: SIGTERM first, escalating to SIGKILL after the grace period.\nIts log stays readable afterwards.",
@@ -79,7 +88,8 @@ func (p *ShellProvider) Tools() map[string]core.Tool {
 				},
 				"required": []string{"id"},
 			},
-			Run: p.Kill,
+			Run:     p.Kill,
+			GatedBy: shellGateModule,
 		},
 	}
 }

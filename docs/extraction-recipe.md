@@ -83,9 +83,9 @@ ordering) plus the plugins' `Provides()` declarations:
 That is 14 capsules. (Older notes say 13 and omit skills; the
 registration above is the list that compiles, skills included.)
 
-`harness/verdict` (verdict, tools, prompt_sections - ConfigKey none)
-is PENDING: the ruling leaves the verdict tool's home unresolved
-(§6). Today it sits in buildPlugins between tools and mcp.
+`harness/trust/verdict` is no longer a capsule of its
+own: the cards are the trust module's third part, registered by
+`harness/trust` (verdicts, tools, prompt_sections) inside its own Mount.
 
 ### Not a capsule, moves with the store capsule
 
@@ -367,7 +367,7 @@ PACKAGE - separate directories, no file-level sharing anywhere).
   a harness capsule on the TigerClaw side; undecided. The recipe
   carries it both ways: buildPlugins' 19th entry moves or stays per
   the ruling's answer, and NO other step in the list changes
-  (nothing imports `omega/harness/verdict` outside cmd/omega
+  (nothing imports `omega/harness/trust/verdict` outside cmd/omega
   wiring; tests only). core/seams.go's VerdictsProvider is a seam
   contract and stays in core regardless of where the implementation
   lands.

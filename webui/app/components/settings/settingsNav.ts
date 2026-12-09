@@ -49,7 +49,7 @@ export const SECTION_SURFACES: Readonly<Record<string, string>> = {
   skills: SURFACE_BACKEND,
   memory: SURFACE_BACKEND,
   logging: SURFACE_BACKEND,
-  approvals: SURFACE_BACKEND,
+  trust: SURFACE_BACKEND,
 };
 
 export function categorySurface(id: string): string {
@@ -136,8 +136,12 @@ export const KNOB_SUBGROUPS: Readonly<Record<string, string>> = {
   "memory.user_profile_enabled": "profile",
   "logging.enabled": "state",
   "logging.file": "files",
-  "approvals.mode": "policy",
-  "approvals.smart_policy": "smart-policy",
+  "trust.levels_file": "levels",
+  "trust.approval.mode": "approval",
+  "trust.approval.smart_policy": "approval",
+  "trust.approval.monitor": "approval",
+  "trust.approval.judge_fail_closed": "approval",
+  "trust.verdict.timeout_s": "verdicts",
   "chat.color_mode": "appearance",
   "chat.theme": "appearance",
   "chat.show_thinking": "reasoning",
@@ -172,6 +176,10 @@ export const SUBGROUP_LABELS: Readonly<Record<string, string>> = {
   files: "files",
   profile: "user profile",
   "smart-policy": "smart policy",
+  // the trust module's three parts
+  levels: "trust levels",
+  approval: "the approval guard",
+  verdicts: "verdict cards",
   appearance: "appearance",
   reasoning: "reasoning",
   "turn-display": "turn display",

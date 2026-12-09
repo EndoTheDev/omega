@@ -39,6 +39,9 @@ type Delegate struct {
 	// inside a subagent child (OMEGA_SUBAGENT set) - delegate.task
 	// never registers there, so depth stays at one level.
 	spawnable bool
+	// trusted reports whether the trust module is mounted, resolved per call. Nil = no live
+	// source (tests): the spawn is never gated.
+	trusted func() bool
 }
 
 type delegateTask struct {
@@ -209,6 +212,11 @@ func fenceShimDir(omegaBin string) string {
 func (d *Delegate) runDelegateTask(ctx context.Context, args map[string]any) (string, error) {
 	if !d.spawnable {
 		return "", fmt.Errorf("delegate: spawn refused - this process is itself a subagent (OMEGA_SUBAGENT), depth stays at one level")
+	}
+	// The trust precondition, named: with the module off no verdict card can be raised, so
+	// the spawned worker could not ask a human anything - refuse the spawn, not the turn.
+	if d.trusted != nil && !d.trusted() {
+		return "", fmt.Errorf("delegate: the trust module is off: no verdict cards, no review flow - spawn refused")
 	}
 	prompt, _ := args["prompt"].(string)
 	agentName, _ := args["agent"].(string)

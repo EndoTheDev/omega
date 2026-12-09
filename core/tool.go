@@ -32,6 +32,13 @@ type Tool struct {
 	// outside the mcp bridge never set it.
 	Origin string
 
+	// GatedBy names a module that must be mounted for this tool to be offered. A tool
+	// whose gate module is off leaves the executable registry and the model's tool block,
+	// and a call naming it answers the gate, never "unknown tool". Empty = the owning
+	// module alone decides. A module ABSENT from the build never cuts (the capsule-removal
+	// law: no switch means no cut).
+	GatedBy string
+
 	// Yield declares an IMMEDIATE-yield tool: a call on it ENDS the turn without any
 	// inline attempt - the loop dispatches the call on its own goroutine, the turn ends,
 	// and the result re-enters later as a synthetic core.YieldResult input message. The

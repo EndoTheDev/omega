@@ -134,32 +134,34 @@ memory:
   file: memory.md
   user_file: user.md
 
-# Approval gate: shell commands with write, network
-# or system effects pass an approval check before they run. The
-# reviewer in smart mode is a decision model (the dropdown lists
-# decision-capable models only); the audit log appends one JSONL
-# record per verdict to OMEGA_HOME (approval-decisions.jsonl).
-# Default: manual. All applies on restart.
-approvals:
-  # off | manual | smart. empty = manual.
-  mode: manual
-  # Decision model for smart mode (via the configured provider host).
-  # Empty in smart mode = every flagged command escalates (fail-closed).
-  # model: clef:27b
-  # Operator policy text the reviewer reads beside every command.
-  # smart_policy: |
-  #   Killing browser processes and deleting cache or temporary
-  #   directories are routine. Ordinary git and gh operations on
-  #   feature branches are routine. Production databases, shared
-  #   infrastructure, and force-pushes over published history still
-  #   require review.
+# Trust: what the agent may do without asking, what it must ask about,
+# and how it asks you. Shell commands with write, network or system
+# effects pass the approval guard before they run: smart mode consults
+# a decision model over the deterministic ladder, manual mode raises a
+# verdict card. The audit log appends one JSONL record per verdict to
+# OMEGA_HOME (approval-decisions.jsonl).
+# Default: manual. The mode, policy and decision model apply live; "off"
+# chosen at boot keeps the guard unmounted until a restart.
+trust:
+  # The approval guard. off | manual | smart. empty = manual.
+  approval:
+    mode: manual
+    # The decision model is the provider.approvals_model picker in the
+    # settings pane. Empty in smart mode = every flagged command escalates
+    # (fail-closed).
+    # Operator policy text the reviewer reads beside every command.
+    # smart_policy: |
+    #   Killing browser processes and deleting cache or temporary
+    #   directories are routine. Ordinary git and gh operations on
+    #   feature branches are routine. Production databases, shared
+    #   infrastructure, and force-pushes over published history still
+    #   require review.
 
 # Toggleable capsules to keep off (opinionated modules only - kanban,
-# cron, delegate, verdict, mcp, trust, notifications, memory,
-# continuous). The webui settings pane's MODULES section writes this
-# same key; a name that is not a module or not toggleable fails the
-# boot. A legacy omega.json sidecar folds into this key on first boot
-# and is deleted.
+# cron, delegate, mcp, trust, notifications, memory, continuous). The
+# webui settings pane's MODULES section writes this same key; a name that
+# is not a module or not toggleable fails the boot. A legacy omega.json
+# sidecar folds into this key on first boot and is deleted.
 # disabled:
 #   - kanban
 #   - cron

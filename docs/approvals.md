@@ -1,11 +1,12 @@
 # The Approval Gate
 
-The approval capsule (`harness/approval/`) gates shell commands with
+The approval guard is the trust module's second part (`harness/trust/approval/`):
+it gates shell commands with
 write, network or system effects: flagged commands pass a reviewer
 before they run. Benign traffic pays one detector pass and never a
 cloud call or a prompt.
 
-## Modes (`approvals.mode`)
+## Modes (`trust.approval.mode`)
 
 | mode     | behavior                                                                                                                      |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -80,7 +81,7 @@ finding marks the call SUSPICIOUS and only those escalate - judge
 first, then the human. Nothing is cached on this lane: the block path
 costs no model call, and a judge-augmented escalation is situational.
 
-**The rollout is log-only.** `approvals.monitor` defaults to
+**The rollout is log-only.** `trust.approval.monitor` defaults to
 `log-only`: every finding is recorded in the audit log as a
 WOULD-BLOCK and the call proceeds exactly as it would have. That is
 the soak every new detector ships through; `enforce` flips it once a
@@ -100,7 +101,7 @@ The ratchet is Go's: the judge answers one probability (`block`) and
 the threshold decides. A block ADDS a finding; no answer ever lifts a
 deterministic one. A dead judge fails OPEN by default - it adds
 nothing and the human still decides - and fails CLOSED when
-`approvals.judge_fail_closed` is on.
+`trust.approval.judge_fail_closed` is on.
 
 The judge is a configured reviewer, so the task text and the call
 cross the SAME `sanitize()` egress boundary the reviewer lane rides
@@ -146,7 +147,7 @@ The model advises, Go decides. The ladder (`ladder.go`), in order:
   command and is never cached (situational, not a standing verdict);
   the smart-mode stamp is `escalated -> answered` with the text
   attached. Expiry (the verdict timer, 20 minutes by default) is
-  fail-closed - nothing ran; with `verdicts.timeout_s: 0` the card
+  fail-closed - nothing ran; with `trust.verdict.timeout_s: 0` the card
   simply waits for a human.
 - Answerable from two surfaces: the chat transcript (full
   three-option card at the escalated tool call row) and the
@@ -192,17 +193,21 @@ reads `monitor`; an enforced block reads `detector`.
 ## Config keys
 
 ```yaml
-approvals:
-  mode: manual # off | manual | smart (default manual)
-  smart_policy: | # trusted operator policy the reviewer reads
-    ...
-  monitor:
-    log-only # log-only (default) | enforce - the request-only
-    # detector set's rollout: soak first, then enforce
-  judge_fail_closed:
-    false # the evidence-only judge unreachable:
-    # false = fail open, the human still decides
+trust:
+  approval:
+    mode: manual # off | manual | smart (default manual)
+    smart_policy: | # trusted operator policy the reviewer reads
+      ...
+    monitor: log-only # log-only (default) | enforce - the request-only
+      # detector set's rollout: soak first, then enforce
+    judge_fail_closed: false # the evidence-only judge unreachable:
+      # false = fail open, the human still decides
 ```
+
+The section is `trust.approval`: the approval guard is one part of the
+`trust` module, beside the gate and the verdict cards. A config that still
+carries a top-level `approvals:` section fails the load and names
+`trust.approval`.
 
 The decision model moved to provider settings: the
 `approvals_model` slot (`provider.approvals_model` in the settings
@@ -219,9 +224,9 @@ BOOT keeps the gate unmounted entirely - re-mounting is a restart.
 
 ## Removability
 
-Capsule law: removing `harness/approval/` removes the feature whole -
-detection, parser, reviewer, ladder, cache, audit file and settings
-group. Outside the capsule only the `core.ApprovalProvider` seam, the
-loop's consult hook and the host's config/settings wiring remain.
-Removal proof: `TestApprovalRemovalProof` (mounts the capsule, mode
-off, and the module removed).
+Capsule law: removing `harness/trust/` removes the guard with the rest of
+the module - detection, parser, reviewer, ladder, cache, audit file and
+settings group. Outside the capsule only the `core.ApprovalProvider` seam,
+the loop's consult hook and the host's config/settings wiring remain.
+Removal proof: `TestTrustGuardMountProof` (mounts the module, mode off,
+and the module removed).

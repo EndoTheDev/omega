@@ -14,11 +14,11 @@ import (
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
-	"github.com/EndoTheDev/omega/harness/approval"
 	"github.com/EndoTheDev/omega/harness/compactor"
 	"github.com/EndoTheDev/omega/harness/provider"
 	"github.com/EndoTheDev/omega/harness/store"
 	"github.com/EndoTheDev/omega/harness/terminal"
+	"github.com/EndoTheDev/omega/harness/trust/approval"
 	"github.com/EndoTheDev/omega/llm"
 	"gopkg.in/yaml.v3"
 )
@@ -421,43 +421,43 @@ func settingGroups(cfg *Config) []core.SettingsGroup {
 			},
 		},
 		{
-			Key:   "approvals",
-			Label: "approvals",
+			Key:   "trust",
+			Label: "trust",
 			Knobs: []core.SettingsKnob{
-				{Key: "approvals.mode", Label: "mode", Type: "select",
+				// The levels part: the per-folder gate store. Empty = the documented resolution (the
+				// home-root trust.yaml when it exists, else config/trust.yaml).
+				{Key: "trust.levels_file", Label: "levels file", Type: "text",
+					Value:   cfg.Trust.LevelsFile,
+					Default: def.Trust.LevelsFile,
+					Help:    "the per-folder trust levels (path + level: exact|parent); empty = the home's trust.yaml (root file first, then config/trust.yaml); applies on restart"},
+				{Key: "trust.approval.mode", Label: "mode", Type: "select",
 					Options: []string{"off", "manual", "smart"},
-					Value:   cfg.Approvals.Mode, Live: true,
-					Default: def.Approvals.Mode,
+					Value:   cfg.Trust.Approval.Mode, Live: true,
+					Default: def.Trust.Approval.Mode,
 					Help:    "off = no gate at all; manual = flagged commands ask you (default); smart = a decision model reviews them first; applies live for mounted gates (off at boot keeps the gate unmounted)"},
 				// The decision model moved to provider settings: provider.approvals_model.
-				{Key: "approvals.smart_policy", Label: "operator policy", Type: "textarea",
-					Value: cfg.Approvals.SmartPolicy, Live: true,
-					Default: def.Approvals.SmartPolicy,
+				{Key: "trust.approval.smart_policy", Label: "operator policy", Type: "textarea",
+					Value: cfg.Trust.Approval.SmartPolicy, Live: true,
+					Default: def.Trust.Approval.SmartPolicy,
 					Help:    "trusted text the reviewer reads beside every command: describe routine operations that should not interrupt you; applies live; a policy edit also re-keys the gate cache"},
 				// The safeagents detector set's rollout. New detectors ship in the log-only
 				// soak: findings land in the audit log as WOULD-BLOCK and no call is touched
 				// until a real-run soak shows no false-positive pile.
-				{Key: "approvals.monitor", Label: "new detectors", Type: "select",
+				{Key: "trust.approval.monitor", Label: "new detectors", Type: "select",
 					Options: []string{approval.MonitorLogOnly, approval.MonitorEnforce},
-					Value:   cfg.Approvals.Monitor, Live: true,
-					Default: def.Approvals.Monitor,
+					Value:   cfg.Trust.Approval.Monitor, Live: true,
+					Default: def.Trust.Approval.Monitor,
 					Help:    "log-only = host-provenance and reach detectors report would-block in the audit log without blocking (the soak); enforce = severity tiers decide: high blocks, milder tiers ask you"},
-				{Key: "approvals.judge_fail_closed", Label: "judge fails closed", Type: "toggle",
-					Value: cfg.Approvals.JudgeFailClosed, Live: true,
-					Default: def.Approvals.JudgeFailClosed,
+				{Key: "trust.approval.judge_fail_closed", Label: "judge fails closed", Type: "toggle",
+					Value: cfg.Trust.Approval.JudgeFailClosed, Live: true,
+					Default: def.Trust.Approval.JudgeFailClosed,
 					Help:    "the evidence-only judge unreachable: off = it adds nothing and your card still decides (fail open); on = the call is refused"},
-			},
-		},
-		{
-			Key:   "verdicts",
-			Label: "verdicts",
-			Knobs: []core.SettingsKnob{
 				// 0 is a first-class value here: no timer, the card waits for a human. The
 				// label and the help both say it, so the zero never reads as "unset".
-				{Key: "verdicts.timeout_s", Label: "auto-verdict timer (s; 0 = no timer)", Type: "number",
+				{Key: "trust.verdict.timeout_s", Label: "auto-verdict timer (s; 0 = no timer)", Type: "number",
 					Min: ptrF(0), Step: ptrF(1),
-					Value: cfg.Verdicts.TimeoutS, Live: true,
-					Default: def.Verdicts.TimeoutS,
+					Value: cfg.Trust.Verdict.TimeoutS, Live: true,
+					Default: def.Trust.Verdict.TimeoutS,
 					Help:    "how long a verdict card waits for an answer before it expires and the run gets the safe answer (deny / no pick), in seconds; 0 = NO TIMER: the card never auto-fires, it waits for a human; applies live - a card already pending keeps the deadline it was issued with"},
 			},
 		},
@@ -699,7 +699,7 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 		case "sessions.summarize_after_hours":
 			err = setInt(&cfg.Sessions.SummarizeAfterHours, key, raw, 0, math.MaxInt32) // 0 = the default
 		case "compaction.enabled", "memory.enabled", "memory.user_profile_enabled",
-			"logging.enabled", "approvals.judge_fail_closed",
+			"logging.enabled", "trust.approval.judge_fail_closed",
 			"updates.auto_check", "updates.auto_update",
 			"desktop.start_minimized", "desktop.minimize_to_tray", "desktop.close_to_tray":
 			err = setBool(cfg, key, raw)
@@ -721,7 +721,7 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 			err = setInt(&cfg.Memory.CharLimit, key, raw, 1, math.MaxInt32)
 		case "memory.user_char_limit":
 			err = setInt(&cfg.Memory.UserProfileCharLimit, key, raw, 1, math.MaxInt32)
-		case "approvals.mode":
+		case "trust.approval.mode":
 			var m string
 			if err = setString(&m, key, raw, trim); err != nil {
 				return err
@@ -729,12 +729,12 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 			if !approval.ValidMode(m) {
 				return fmt.Errorf("%s: must be off, manual, or smart, got %q", key, m)
 			}
-			cfg.Approvals.Mode = m
-		case "approvals.smart_policy":
+			cfg.Trust.Approval.Mode = m
+		case "trust.approval.smart_policy":
 			err = setStringField(cfg, key, raw)
-		case "verdicts.timeout_s":
-			err = setInt(&cfg.Verdicts.TimeoutS, key, raw, 0, math.MaxInt32) // 0 = no timer
-		case "approvals.monitor":
+		case "trust.verdict.timeout_s":
+			err = setInt(&cfg.Trust.Verdict.TimeoutS, key, raw, 0, math.MaxInt32) // 0 = no timer
+		case "trust.approval.monitor":
 			var m string
 			if err = setString(&m, key, raw, trim); err != nil {
 				return err
@@ -742,7 +742,11 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 			if !approval.ValidMonitor(m) {
 				return fmt.Errorf("%s: must be log-only or enforce, got %q", key, m)
 			}
-			cfg.Approvals.Monitor = m
+			cfg.Trust.Approval.Monitor = m
+		case "trust.levels_file":
+			// The level store's path: empty is the documented resolution, so the setter is
+			// the plain string field.
+			err = setStringField(cfg, key, raw)
 		case "updates.channel":
 			var c string
 			if err = setString(&c, key, raw, trim); err != nil {
@@ -814,8 +818,10 @@ func setStringField(cfg *Config, key string, raw any) error {
 		cfg.Memory.UserProfileFile = v
 	case "logging.file":
 		cfg.Logging.File = v
-	case "approvals.smart_policy":
-		cfg.Approvals.SmartPolicy = v
+	case "trust.approval.smart_policy":
+		cfg.Trust.Approval.SmartPolicy = v
+	case "trust.levels_file":
+		cfg.Trust.LevelsFile = v
 	default:
 		return fmt.Errorf("unknown setting: %s", key)
 	}
@@ -1025,8 +1031,8 @@ func setBool(cfg *Config, key string, raw any) error {
 		cfg.Memory.UserProfileEnabled = b
 	case "logging.enabled":
 		cfg.Logging.Enabled = b
-	case "approvals.judge_fail_closed":
-		cfg.Approvals.JudgeFailClosed = b
+	case "trust.approval.judge_fail_closed":
+		cfg.Trust.Approval.JudgeFailClosed = b
 	case "updates.auto_check":
 		cfg.Updates.AutoCheck = b
 	case "updates.auto_update":
@@ -1151,7 +1157,7 @@ func pushVerdictTimer(pctx *agent.Context, cfg Config) {
 		return
 	}
 	if v, ok := pctx.Services().Resolve("verdicts").(verdictTimerSetter); ok {
-		v.SetDeadline(time.Duration(cfg.Verdicts.TimeoutS) * time.Second)
+		v.SetDeadline(time.Duration(cfg.Trust.Verdict.TimeoutS) * time.Second)
 	}
 }
 
@@ -1367,8 +1373,7 @@ func (s *omegaSettings) Reset() (*core.SettingsSchema, error) {
 // their only door (provider.api_key, server.bind), and the instances
 // list carries rows and secrets a reset would delete outright. A reset
 // must never delete a value the same API cannot put back.
-var resetGated = map[string]bool{
-	"provider.api_key":   true,
+var resetGated = map[string]bool{"provider.api_key": true,
 	"server.bind":        true,
 	"provider.instances": true,
 }

@@ -24,15 +24,21 @@ type trustStore struct {
 // Provider implements core.TrustProvider.
 type Provider struct {
 	home string
+	// file overrides the resolved trust.yaml path. Empty = home-first resolution.
+	file string
 }
 
-// NewProvider creates a TrustProvider with the given home directory.
-func NewProvider(home string) *Provider {
-	return &Provider{home: home}
+// NewProviderAt creates a TrustProvider whose level store is the given file; an empty file
+// keeps the home-first resolution.
+func NewProviderAt(home, file string) *Provider {
+	return &Provider{home: home, file: file}
 }
 
 // trustPath returns the live trust.yaml path in omega home.
 func (p *Provider) trustPath() string {
+	if p.file != "" {
+		return p.file
+	}
 	root := filepath.Join(p.home, "trust.yaml")
 	if _, err := os.Stat(root); err == nil {
 		return root

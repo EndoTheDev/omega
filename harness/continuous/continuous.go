@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/store"
 	"github.com/robfig/cron/v3"
 	"gopkg.in/yaml.v3"
@@ -49,6 +49,9 @@ type Machine struct {
 	// storeFn resolves the mounted store seam. Nil = no store capsule mounted: main's
 	// canonical chat cannot be minted, and the roster row's click answers the error.
 	storeFn func() agent.StoreProvider
+	// trustFn reports whether the trust module is mounted. Nil = no live source (tests, a
+	// host without the capsule): the wake is never gated.
+	trustFn func() bool
 }
 
 func (m *Machine) SetDisabledAgents(names []string) {
@@ -77,6 +80,13 @@ func (m *Machine) setSpawnExe(fn func() (string, error)) {
 
 func (m *Machine) SetStoreResolver(fn func() agent.StoreProvider) {
 	m.storeFn = fn
+}
+
+// SetTrustResolver installs the live trust-mount read. A worker that cannot raise a
+// verdict card cannot ask a human anything, so the tick's spawn is refused while the
+// module is off - a named precondition, never an odd mid-run failure.
+func (m *Machine) SetTrustResolver(fn func() bool) {
+	m.trustFn = fn
 }
 
 func (m *Machine) mountStore() agent.StoreProvider {

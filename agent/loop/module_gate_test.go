@@ -51,7 +51,7 @@ func moduleStateSource(off ...string) func(name string) (mounted, known bool) {
 		offSet[name] = true
 	}
 	return func(name string) (bool, bool) {
-		for _, module := range []string{"skills", "files", "tools"} {
+		for _, module := range []string{"skills", "files", "tools", "terminal", "trust"} {
 			if name == module {
 				return !offSet[name], true
 			}
@@ -183,4 +183,54 @@ func schemaNames(schemas []core.ToolSchema) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// TestProviderLandedGatedToolIsCutOnTheFinishedSet: the gate cut rides the FINISHED tool
+// set. terminal's shell tools land through a ToolProvider, after the agent has cut its own
+// map, so the loop re-reads the gate state after the merge: with the gate module off the
+// tool is absent from the provider's schema block, a call naming it answers the module, and
+// its Run never fires.
+func TestProviderLandedGatedToolIsCutOnTheFinishedSet(t *testing.T) {
+	ran := false
+	provider := testutil.NewScripts[agent.Provider]("fake",
+		[]core.ProviderStreamEvent{
+			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "shell.run", Arguments: map[string]any{"command": "echo gated"}}},
+			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "done"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+	)
+	ag := agent.NewAgent(provider, nil, 0)
+	ag.SetLoopProvider(Loop{})
+	ag.SetToolProviders([]core.ToolProvider{
+		moduleTools{module: "terminal", tools: map[string]core.Tool{
+			"shell.run": {
+				Description: "run a command",
+				GatedBy:     "trust",
+				Run: func(context.Context, map[string]any) (string, error) {
+					ran = true
+					return "ran", nil
+				},
+			},
+			"shell.list": {Description: "list commands", GatedBy: "trust"},
+			"shell.echo": {Description: "ungated sibling"},
+		}},
+	})
+	ag.SetModuleStateSource(moduleStateSource("trust"))
+
+	out := drainRun(t, ag, "run echo gated")
+	if got := schemaNames(provider.LastTools); !reflect.DeepEqual(got, []string{"shell.echo"}) {
+		t.Fatalf("provider schemas = %v, want only the ungated sibling", got)
+	}
+	if !strings.Contains(out.toolResult, "the trust module is off: shell.run is not offered") {
+		t.Fatalf("tool result = %q, want the trust module named", out.toolResult)
+	}
+	if out.finish != "stop" {
+		t.Fatalf("finish = %q, want stop (the refusal is a tool result, not a run error)", out.finish)
+	}
+	if ran {
+		t.Fatal("the gated tool executed with its gate module off")
+	}
 }

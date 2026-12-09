@@ -1,7 +1,7 @@
 package approval
 
 type Config struct {
-	Mode string `yaml:"mode"`
+	Mode  string `yaml:"mode"`
 	Model string `yaml:"model"`
 	// SmartPolicy is operator policy text for the reviewer - trusted config, never command
 	// text.
@@ -16,8 +16,8 @@ type Config struct {
 	JudgeFailClosed bool `yaml:"judge_fail_closed"`
 
 	HTTPHost string `yaml:"-"`
-	APIKey string `yaml:"-"`
-	Home string `yaml:"-"`
+	APIKey   string `yaml:"-"`
+	Home     string `yaml:"-"`
 }
 
 const (

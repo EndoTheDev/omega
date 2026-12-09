@@ -141,7 +141,7 @@ func TestAPICensusTombstones(t *testing.T) {
 		"server_insights.go":    "t_490fed88 - GET /insights rides the store capsule",
 		"server_agents.go":      "t_490fed88 - the roster rides harness/continuous",
 		"server_workspaces.go":  "t_b75df168 - the workspaces picker rides harness/files",
-		"server_verdicts.go":    "t_b75df168 - the verdict answer surface rides harness/verdict",
+		"server_verdicts.go":    "t_b75df168 - the verdict answer surface rides harness/trust/verdict",
 		"server_notify.go":      "t_b75df168 - the finished-things face rides harness/notifications",
 		"server_notify_test.go": "t_b75df168 - rides its capsule",
 		"server_skills.go":      "t_b75df168 - the skills content view rides harness/skills",

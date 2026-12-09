@@ -86,23 +86,21 @@ func TestSetDeadlineDoesNotRetrofitPendingCards(t *testing.T) {
 // with no timer the model is told the card waits for a human, and with a timer it is told
 // the number the hub actually fires.
 func TestNoTimerGuidanceNeverPromisesAnExpiry(t *testing.T) {
-	body := func(p *Plugin) string {
-		sections := p.PromptSections(core.PromptBuildOptions{})
+	body := func(s *verdictSectioner) string {
+		sections := s.PromptSections(core.PromptBuildOptions{})
 		if len(sections) != 1 {
 			t.Fatalf("sections = %+v, want one Verdict Cards", sections)
 		}
 		return sections[0].Body
 	}
 
-	off := NewPlugin()
-	off.hub = NewHub(nil, nil)
+	off := &verdictSectioner{hub: NewHub(nil, nil)}
 	off.hub.SetDeadline(0)
 	if got := body(off); !strings.Contains(got, "no timer is set") || strings.Contains(got, "expires") {
 		t.Fatalf("no-timer guidance promises an expiry: %q", got)
 	}
 
-	on := NewPlugin()
-	on.hub = NewHub(nil, nil)
+	on := &verdictSectioner{hub: NewHub(nil, nil)}
 	on.hub.SetDeadline(90 * time.Second)
 	if got := body(on); !strings.Contains(got, "expires (90 seconds default)") {
 		t.Fatalf("90s guidance = %q, want the live timer named", got)
@@ -122,25 +120,15 @@ func TestMountAppliesTheConfiguredTimer(t *testing.T) {
 		{"configured seconds", Config{TimeoutSeconds: 600}, 10 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := NewPlugin()
-			ctx := &core.Context{Configs: map[string]any{"verdicts": tc.cfg}}
-			if _, err := agent.MountAllAPI([]agent.Plugin{stubLoggerPlugin{}, stubStorePlugin{}, p}, ctx, nil, nil); err != nil {
+			p := &mountPlugin{cfg: tc.cfg}
+			ctx := &core.Context{}
+			if _, err := agent.MountAllAPI([]agent.Plugin{stubLoggerPlugin{}, p}, ctx, nil, nil); err != nil {
 				t.Fatalf("api mount: %v", err)
 			}
 			if got := p.hub.Timeout(); got != tc.want {
 				t.Fatalf("hub timer = %v, want %v", got, tc.want)
 			}
 		})
-	}
-
-	// A host that routes no section leaves the hub on its own default.
-	p := NewPlugin()
-	ctx := &core.Context{}
-	if _, err := agent.MountAllAPI([]agent.Plugin{stubLoggerPlugin{}, stubStorePlugin{}, p}, ctx, nil, nil); err != nil {
-		t.Fatalf("api mount: %v", err)
-	}
-	if got := p.hub.Timeout(); got != DefaultTimeout {
-		t.Fatalf("hub timer without a section = %v, want the %v default", got, DefaultTimeout)
 	}
 	_ = context.Background()
 }

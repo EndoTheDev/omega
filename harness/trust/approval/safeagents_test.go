@@ -208,7 +208,7 @@ func TestDetectCallBehaviourPatterns(t *testing.T) {
 		})
 	}
 	// a plain read of the harness's own go source is not a secret read
-	if findings := DetectCall(Call{Tool: "files", Args: map[string]any{"path": "harness/approval/gate.go"}}, Provenance{}); len(findings) != 0 {
+	if findings := DetectCall(Call{Tool: "files", Args: map[string]any{"path": "harness/trust/approval/gate.go"}}, Provenance{}); len(findings) != 0 {
 		t.Fatalf("a plain source read flagged: %+v", findings)
 	}
 }

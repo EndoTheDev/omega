@@ -4,9 +4,9 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
-	"github.com/EndoTheDev/omega/harness/approval"
 	"github.com/EndoTheDev/omega/harness/skills"
 	"github.com/EndoTheDev/omega/harness/store"
+	"github.com/EndoTheDev/omega/harness/trust"
 )
 
 // The per-subsystem model slots.
@@ -113,10 +113,14 @@ func TestConfigSectionSlots(t *testing.T) {
 	} else if cc := sec.(agent.CompactionConfig); cc.Model != "big:big-model" {
 		t.Errorf("compactor section model = %q", cc.Model)
 	}
-	if sec, ok := cfg.ConfigSection("approvals"); !ok {
-		t.Fatal("no approvals section")
-	} else if ac := sec.(approval.Config); ac.HTTPHost == "" {
-		t.Error("approvals section lost its host wiring")
+	// The guard's slot rides the merged trust section: one route, one Config.
+	if sec, ok := cfg.ConfigSection("trust"); !ok {
+		t.Fatal("no trust section")
+	} else if ac := sec.(trust.Config).Approval; ac.HTTPHost == "" {
+		t.Error("the trust section lost the guard's host wiring")
+	}
+	if _, ok := cfg.ConfigSection("approvals"); ok {
+		t.Error("a standalone approvals section still routes - the trust module owns it")
 	}
 	if sec, ok := cfg.ConfigSection("sessions"); !ok {
 		t.Fatal("no sessions section")

@@ -70,6 +70,32 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		tools = filtered
 	}
 
+	// The gate cut on the FINISHED set: a provider-landed tool declares its gate module on
+	// the tool itself, and the provider merge above is the first place that tool exists.
+	// GatedTools carries the names a caller pre-cut from its own map; GateOff reads live
+	// mount truth for everything the provider merge added. Both feed the refusal map and
+	// the prompt fold, so the wire and the registry read say the same thing.
+	gated := make(map[string]string, len(opts.GatedTools))
+	for name, mod := range opts.GatedTools {
+		gated[name] = mod
+	}
+	if opts.GateOff != nil {
+		for name, t := range tools {
+			if t.GatedBy != "" && opts.GateOff(t.GatedBy) {
+				gated[name] = t.GatedBy
+			}
+		}
+	}
+	if len(gated) > 0 {
+		cut := make(map[string]core.Tool, len(tools))
+		for name, t := range tools {
+			if _, off := gated[name]; !off {
+				cut[name] = t
+			}
+		}
+		tools = cut
+	}
+
 	// Description overrides ride the FINISHED set: an override can rename a built-in, a
 	// capsule tool or a provider-supplied one without any of them re-registering. The
 	// helper copies, so the caller's registry stays untouched.
@@ -106,6 +132,13 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		fold := opts.DisabledTools
 		if agent.Toolless(ctx) {
 			fold = core.ToolNames(opts.ExtensionInfos)
+		} else if len(gated) > 0 {
+			// The gate cut rides the prompt fold too: a provider-landed tool the gate took
+			// off the wire must not render as offered in the Tools section.
+			fold = append([]string{}, fold...)
+			for name := range gated {
+				fold = append(fold, name)
+			}
 		}
 		build := core.PromptBuildOptions{
 			CWD:            opts.CWD,
@@ -353,6 +386,13 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		for i, call := range toolCalls {
 			tool, ok := tools[call.Name]
 			if !ok {
+				// A gated tool names its gate module: the switch, not a typo, took it off the
+				// wire. Every other miss is the old hallucination loop-back.
+				if mod := gated[call.Name]; mod != "" {
+					results[i] = core.NewToolResult("the "+mod+" module is off: "+call.Name+" is not offered", call.ID, true)
+					lane[i] = 1
+					continue
+				}
 				// Unknown tools keep today's loop-back error-inject: a hallucinated call costs one
 				// extra completion, never a stuck conversation.
 				results[i] = core.NewToolResult("unknown tool: "+call.Name, call.ID, true)

@@ -175,14 +175,18 @@ def scrub(text, modules, carried=None, carried_methods=None):
     if carried_methods:
         dead_members.update(carried_methods)
 
-    # 1. import lines + alias discovery (file-level)
+    # 1. import lines + alias discovery (file-level). A module's subtree imports too: the
+    # directories under harness/<name>/ are parts of that module, and their bound name is
+    # the last path segment (harness/trust/approval binds approval).
     keep = []
     for ln in lines:
         deleted = False
         for name in mnames:
-            m = re.match(r'^(\s*)([A-Za-z_][A-Za-z0-9_]*\s+)?"[^"]*/harness/' + re.escape(name) + r'"(\s*//.*)?$', ln)
+            m = re.match(r'^(\s*)([A-Za-z_][A-Za-z0-9_]*\s+)?"[^"]*/harness/' + re.escape(name) + r'(/[^"]*)?"(\s*//.*)?$', ln)
             if m:
-                alias = (m.group(2) or "").strip() or name
+                alias = (m.group(2) or "").strip()
+                if not alias:
+                    alias = (m.group(3) or "").rsplit("/", 1)[-1] or name
                 for tok in re.split(r"[,\s]+", alias):
                     if tok:
                         dead_ids.add(tok)

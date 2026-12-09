@@ -262,7 +262,7 @@ test("the notification surface answers approve/deny and keeps the jump", () => {
 
 test("the chat gate card is the notification card's sibling, same endpoint same verdict", () => {
   // both surfaces answer the SAME pending question id through the SAME endpoint.
-  const wire = read("../harness/verdict/routes.go");
+  const wire = read("../harness/trust/verdict/routes.go");
   assert.match(wire, /SessionID\s+string\s+`json:"session_id"`/, "the pending listing payload carries the session id");
   assert.match(wire, /Message\s+string\s+`json:"message,omitempty"`/, "the verdict endpoint accepts the follow-up message");
 });

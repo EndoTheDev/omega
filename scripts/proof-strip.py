@@ -36,11 +36,10 @@ Run INSIDE the staged tree (cwd = the tree root):
 import re
 import sys
 
-MODULES = ["approval", "browser", "compactor", "continuous", "cron",
+MODULES = ["browser", "compactor", "continuous", "cron",
            "delegate", "files", "kanban", "mcp", "memory",
            "notifications", "observability", "process", "prompt",
-           "provider", "skills", "store", "terminal", "tools", "trust",
-           "verdict"]
+           "provider", "skills", "store", "terminal", "tools", "trust"]
 KEEP = ["datadir"]
 
 # The loud unknown-wire gate's two patterns: any dot-qual on a capsule
@@ -67,8 +66,10 @@ KNOWN_LOCAL_QUALS = {
     "cmd/omega/loop.go": {"store.Close"},
 }
 
+# A capsule's package may carry sub-packages (the merged trust module keeps the guard and
+# the cards inside its own dir): the import strip takes the whole tree under the module dir.
 IMPORT_RE = re.compile(
-    r'^\t(?:[A-Za-z_][A-Za-z0-9_]*\s+)?"github\.com/EndoTheDev/omega/harness/(\w+)"\s*(?://.*)?$')
+    r'^\t(?:[A-Za-z_][A-Za-z0-9_]*\s+)?"github\.com/EndoTheDev/omega/harness/(\w+)(?:/[\w./]*)?"\s*(?://.*)?$')
 
 
 class Stale(Exception):
@@ -388,11 +389,11 @@ def strip_host():
         "\treturn nil, false",
         "}",
     ], "config: ConfigSection (+ modeValid, monitorValid)")
-    f.replace_line("if !approval.ValidMode(c.Approvals.Mode) {",
-                   "if !modeValid(c.Approvals.Mode) {", "config: approvals.mode validation")
-    f.replace_line("if !approval.ValidMonitor(c.Approvals.Monitor) {",
-                   "if !monitorValid(c.Approvals.Monitor) {",
-                   "config: approvals.monitor validation")
+    f.replace_line("if !approval.ValidMode(c.Trust.Approval.Mode) {",
+                   "if !modeValid(c.Trust.Approval.Mode) {", "config: trust.approval.mode validation")
+    f.replace_line("if !approval.ValidMonitor(c.Trust.Approval.Monitor) {",
+                   "if !monitorValid(c.Trust.Approval.Monitor) {",
+                   "config: trust.approval.monitor validation")
     # the registry arc (ruling B, card t_7dcd4280): ConfigSection's
     # capsule sections moved into per-capsule helper funcs. The shell
     # helpers stay (compactionSection, webBaseURL, approvalSlot are

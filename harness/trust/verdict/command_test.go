@@ -11,7 +11,7 @@ import (
 )
 
 func TestVerdictCommandAnswersOnlyItsOwnName(t *testing.T) {
-	h := verdictHandler(NewPlugin())
+	h := verdictHandler(nil)
 
 	for _, foreign := range []string{"/models", "/cron", "/logs", "/board"} {
 		res, err := h(context.Background(), foreign, "")

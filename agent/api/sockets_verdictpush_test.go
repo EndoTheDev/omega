@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/EndoTheDev/omega/core"
-	"github.com/EndoTheDev/omega/harness/verdict"
+	"github.com/EndoTheDev/omega/harness/trust/verdict"
 )
 
 // waitPendingCard polls the hub until the card is answerable.

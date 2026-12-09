@@ -47,6 +47,9 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	// dispatched runs report to the finished-things store; the hook receives the seam at
 	// mount end, nil when the module is absent (the emitter is nil-safe).
 	d := p.delegate
+	// The trust precondition, resolved per call: off means no verdict cards, so a worker
+	// that must ask a human is not spawned.
+	d.trusted = func() bool { return ctx.Services().Resolve("trust") != nil }
 	if err := api.RegisterEmitter(func(svc any) {
 		d.notifier, _ = svc.(finishedThings)
 	}); err != nil {
