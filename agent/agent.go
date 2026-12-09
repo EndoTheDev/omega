@@ -171,7 +171,7 @@ func (a *Agent) RefreshToolProviders(ctx *Context) {
 // the caller decides (Tools filters, ToolsWithDisabled ships the fold alongside).
 func (a *Agent) toolUnion() map[string]core.Tool {
 	a.tpMu.RLock()
-	providers := a.toolProviders
+	providers := liveProviders(a.moduleState, a.toolProviders)
 	overrides := a.toolDescriptions
 	a.tpMu.RUnlock()
 	size := len(a.tools)
@@ -212,7 +212,8 @@ func (a *Agent) Tools() map[string]core.Tool {
 
 // ToolsWithDisabled is the fold-aware management read. Tools stays the executable
 // registry the loop and the bare GET /tools serve: the model must not see disabled
-// tools.
+// tools. A module switched off owns no rows in either read; the tools master cut above
+// empties the executable read alone.
 func (a *Agent) ToolsWithDisabled() (tools map[string]core.Tool, disabled map[string]bool) {
 	a.tpMu.RLock()
 	fold := a.disabledTools
@@ -251,23 +252,80 @@ func (a *Agent) SetModuleStateSource(src func(name string) (mounted, known bool)
 	a.moduleState = src
 }
 
+// ModuleToolProvider is a tool provider bound to the capsule that landed it. The mount
+// surface wraps every capsule registration this way (static and runtime alike), so the
+// offering side can name the module a tool set belongs to. A provider that carries no
+// module is the host's own and never answers to a module switch.
+type ModuleToolProvider interface {
+	core.ToolProvider
+	Module() string
+}
+
+// moduleOff reads one module's live state off the source captured under tpMu. A nil source
+// (no toggle seam), the empty name and a module the catalog does not carry never cut:
+// removing a capsule from the build leaves its capability intact.
+func moduleOff(src func(name string) (mounted, known bool), name string) bool {
+	if src == nil || name == "" {
+		return false
+	}
+	mounted, known := src(name)
+	return known && !mounted
+}
+
+// providerOff reports whether the module that landed one provider is switched off.
+func providerOff(src func(name string) (mounted, known bool), tp core.ToolProvider) bool {
+	mp, ok := tp.(ModuleToolProvider)
+	return ok && moduleOff(src, mp.Module())
+}
+
+// liveProviders drops the providers whose owning module is off, in registration order. The
+// cut reads mount truth at the OFFERING boundary, never the snapshot: a switch flipped since
+// the agent's last re-read cannot keep serving a tool the module no longer makes possible.
+func liveProviders(src func(name string) (mounted, known bool), providers []core.ToolProvider) []core.ToolProvider {
+	if src == nil {
+		return providers // no toggle seam: every module reads as mounted
+	}
+	out := make([]core.ToolProvider, 0, len(providers))
+	for _, tp := range providers {
+		if tp == nil || providerOff(src, tp) {
+			continue
+		}
+		out = append(out, tp)
+	}
+	return out
+}
+
+// liveInfos drops the inventory rows of switched-off modules: the prompt's offered verdict
+// (ToolEnabled, HasTools) reads those rows, so a cut module cannot leave its tools looking
+// offered to the model.
+func liveInfos(src func(name string) (mounted, known bool), infos []core.ExtensionInfo) []core.ExtensionInfo {
+	if src == nil || len(infos) == 0 {
+		return infos // no toggle seam, or nothing to walk
+	}
+	out := make([]core.ExtensionInfo, 0, len(infos))
+	for _, info := range infos {
+		if moduleOff(src, info.Name) {
+			continue
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
 // moduleMounted answers one module's live mount state: false only when the catalog carries
 // the module and it is not mounted.
 func (a *Agent) moduleMounted(name string) bool {
 	a.tpMu.RLock()
 	src := a.moduleState
 	a.tpMu.RUnlock()
-	if src == nil {
-		return true
-	}
-	mounted, known := src(name)
-	return !known || mounted
+	return !moduleOff(src, name)
 }
 
 // ToolsOffered reports whether the tools module is mounted. It is the master cut over tool
 // OFFERING: while that module is off no tool from any module reaches the model, the
 // executable registry serves nothing, and the loop's built-ins go dark with the rest. The
-// per-tool fold (disabled.tools) stays the finer switch inside a module that is on.
+// per-module cut below rides the same read one rung down, and the per-tool fold
+// (disabled.tools) stays the finer switch inside a module that is on.
 func (a *Agent) ToolsOffered() bool { return a.moduleMounted("tools") }
 
 // SetToolDescriptions installs the agent config's tool_descriptions map: name -> description
@@ -344,11 +402,15 @@ func (a *Agent) SetPromptBuilder(pb PromptBuilder) {
 	a.promptBuilder = pb
 }
 
-// ExtensionInfos returns the metadata about loaded extensions.
+// ExtensionInfos returns the metadata about loaded extensions, with the rows of modules the
+// live switch has turned off dropped: a reader that lists or gates on this inventory never
+// sees a capability the process no longer serves.
 func (a *Agent) ExtensionInfos() []core.ExtensionInfo {
 	a.tpMu.RLock()
-	defer a.tpMu.RUnlock()
-	return a.extensionInfos
+	infos := a.extensionInfos
+	src := a.moduleState
+	a.tpMu.RUnlock()
+	return liveInfos(src, infos)
 }
 
 // SetExtensionInfos sets the metadata about loaded extensions, used for prompt.
@@ -383,8 +445,8 @@ func (a *Agent) RefreshExtensionInfos(ctx *Context) {
 func restampRuntimeInfos(infos []core.ExtensionInfo, providers []core.ToolProvider) []core.ExtensionInfo {
 	live := make(map[string][]core.ToolProvider, len(providers))
 	for _, tp := range providers {
-		if mv, ok := tp.(moduleProvider); ok {
-			live[mv.module] = append(live[mv.module], mv)
+		if mv, ok := tp.(ModuleToolProvider); ok {
+			live[mv.Module()] = append(live[mv.Module()], mv)
 		}
 	}
 	if len(live) == 0 {
@@ -657,7 +719,13 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 		// The inventory snapshot rides the same read: a live re-read (a reload, a toggle)
 		// swaps it whole under the write side of this lock.
 		extensionInfos := a.extensionInfos
+		moduleState := a.moduleState
 		a.tpMu.RUnlock()
+		// The per-module cut at the request boundary: a module switched off offers neither its
+		// tools nor its inventory row, whatever the agent's last re-read saw. The tools
+		// master cut above empties the whole block; this one empties one module's share.
+		toolProviders = liveProviders(moduleState, toolProviders)
+		extensionInfos = liveInfos(moduleState, extensionInfos)
 		// The navigation surface: the loop's own built-ins over the ledger it runs. Their
 		// schemas ride the tools[] block like any capsule's, so the model can call them
 		// without a prompt of their own; the Tools section gains one row naming the domain.

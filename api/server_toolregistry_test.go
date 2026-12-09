@@ -411,3 +411,87 @@ func TestBuiltinToolsTableIsTheSchemaSource(t *testing.T) {
 		}
 	}
 }
+
+// moduleBoundProvider is one capsule's registered tool set: the shape the mount surface
+// lands, carrying the module that owns it.
+type moduleBoundProvider struct {
+	module string
+	tools  map[string]core.Tool
+}
+
+func (p moduleBoundProvider) Tools() map[string]core.Tool { return p.tools }
+func (p moduleBoundProvider) Module() string              { return p.module }
+
+// TestToolRegistryModuleCut: a module's own switch removes its tools from the payload -
+// rows and offering alike - while the other modules keep theirs, and re-enabling restores
+// the exact prior list. The tools master cut above it is a different switch (covered by
+// TestToolRegistryToolsModuleCut).
+func TestToolRegistryModuleCut(t *testing.T) {
+	infos := []core.ExtensionInfo{
+		{Name: "files", Description: "files", Tools: 2, ToolList: []core.ToolInfo{
+			{Name: "files.read", Description: "read a file"},
+			{Name: "files.write", Description: "write a file"},
+		}},
+		{Name: "skills", Description: "skills", Tools: 2, ToolList: []core.ToolInfo{
+			{Name: "skills.read", Description: "load a skill"},
+			{Name: "skills.write", Description: "save a skill"},
+		}},
+	}
+	providers := []core.ToolProvider{
+		moduleBoundProvider{module: "files", tools: map[string]core.Tool{
+			"files.read":  {Description: "read a file"},
+			"files.write": {Description: "write a file"},
+		}},
+		moduleBoundProvider{module: "skills", tools: map[string]core.Tool{
+			"skills.read":  {Description: "load a skill"},
+			"skills.write": {Description: "save a skill"},
+		}},
+	}
+	a := agent.NewAgent(newMockProvider("mock"), nil, 0)
+	a.SetLoopProvider(testLoop{})
+	a.SetExtensionInfos(infos)
+	a.SetToolProviders(providers)
+	skillsOn := true
+	a.SetModuleStateSource(func(name string) (bool, bool) {
+		if name == "skills" {
+			return skillsOn, true
+		}
+		return true, false
+	})
+	modules := &fakeModules{mods: []core.ModuleStatus{
+		fakeModule("files", "mounted", true),
+		fakeModule("skills", "disabled", true),
+	}}
+	s := NewServer(a, nil, nil, nil, modules, nil)
+
+	live := fetchToolRegistry(t, s, "")
+	var before []string
+	for _, tool := range groupOf(t, live, "skills").Tools {
+		before = append(before, tool.Name)
+		if !tool.Offered {
+			t.Fatalf("%s offered = false with the skills module on", tool.Name)
+		}
+	}
+	if want := []string{"skills.read", "skills.write"}; !reflect.DeepEqual(before, want) {
+		t.Fatalf("skills tools = %v, want %v", before, want)
+	}
+
+	skillsOn = false
+	off := fetchToolRegistry(t, s, "")
+	if got := groupOf(t, off, "skills").Tools; len(got) != 0 {
+		t.Fatalf("skills tools with the module off = %+v, want none", got)
+	}
+	if files := groupOf(t, off, "files").Tools; len(files) != 2 {
+		t.Fatalf("files tools with skills off = %d, want the module's 2 intact", len(files))
+	}
+
+	skillsOn = true
+	restored := fetchToolRegistry(t, s, "")
+	var after []string
+	for _, tool := range groupOf(t, restored, "skills").Tools {
+		after = append(after, tool.Name)
+	}
+	if !reflect.DeepEqual(after, before) {
+		t.Fatalf("skills tools after restore = %v, want %v", after, before)
+	}
+}
