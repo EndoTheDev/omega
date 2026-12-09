@@ -14,9 +14,10 @@
 #      SURVIVES a reload (the record's closed-edge set, card t_aa9dbada),
 #      the reopen restores the remembered height
 #   5  mobile (<768px): the bottom cell zero-collapses (state survives),
-#      the desktop toggle STAYS VISIBLE at every breakpoint (the parity
-#      contract, 16ac10a - the toggle drives dock.toggleEdge directly
-#      below 768px too), and the logs view stays reachable on mobile
+#      the bottom toggle stays REACHABLE at every breakpoint (the parity
+#      contract, 16ac10a - below the band's 470px layout fold, t_051e0b66,
+#      it is the Layout menu's "Bottom panel" row), and the logs view
+#      stays reachable on mobile
 #      the bottom-only way (logs is bottom-hosted, 3dbb9c5) - through the
 #      drawer's own Logs chip, since the drawer opens on the strip's first
 #      tab (the terminal since t_01c53e78)
@@ -180,16 +181,22 @@ ab set viewport 420 840 >/dev/null 2>&1
 wait_js 'Math.round(document.querySelector(".dock-pane.edge-bottom")?.getBoundingClientRect().height ?? -1)===0' 10
 height=$(jsq 'Math.round(document.querySelector(".dock-pane.edge-bottom")?.getBoundingClientRect().height ?? -1)')
 assert_eq "$height" "0" "mobile: the bottom cell zero-collapses (state survives in the tree)"
-# 16ac10a parity contract: the bottom toggle stays visible at every
+# 16ac10a parity contract: the bottom toggle stays reachable at every
 # breakpoint - card t_4bf1d5b7: below 768px it drives the mobile BOTTOM
 # DRAWER (the zero-collapse cell can never render the tree pane, so the
-# desktop reveal would be a dead click: Endo's report 2026-10-29)
-toggle=$(jsq '(() => {
-  const b = Array.from(document.querySelectorAll("button.icon-btn.edge-toggle"))
-    .find((b) => b.getAttribute("aria-label") === "Toggle bottom panel");
-  return b && getComputedStyle(b).display !== "none" ? true : false;
-})()')
-assert_eq "$toggle" "true" "mobile: the bottom-panel toggle is visible under 768px (parity contract, 16ac10a)"
+# desktop reveal would be a dead click: Endo's report 2026-10-29).
+# t_051e0b66: at 420px the band is under its 470px layout fold, so the
+# named toggle folds into the ONE Layout button - reachable as its
+# "Bottom panel" row.
+named=$(jsq 'document.querySelectorAll("button.edge-toggle[aria-label=\"Toggle bottom panel\"]").length')
+assert_eq "$named" "0" "mobile: the named bottom toggle folds below the band's 470px layout fold (t_051e0b66)"
+js 'document.querySelector("button.edge-toggle.band-layout-btn")?.click()' >/dev/null 2>&1
+wait_js '!!document.querySelector(".context-menu.measured")' 10
+rows=$(jsq '[...document.querySelectorAll(".context-menu-item .context-menu-label")].map(e=>e.textContent.trim()).join(",")')
+rows=${rows#\"}; rows=${rows%\"}
+assert_eq "$rows" "Left sidebar,Bottom panel,Right sidebar,Settings" "mobile: the Layout menu keeps every folded toggle reachable (parity contract, 16ac10a)"
+ab press Escape >/dev/null 2>&1 || true
+wait_js '!document.querySelector(".context-menu")' 10
 ab set viewport 1280 800 >/dev/null 2>&1
 wait_js 'Math.round(document.querySelector(".dock-pane.edge-bottom")?.getBoundingClientRect().height ?? -1)>0' 10
 height=$(jsq 'Math.round(document.querySelector(".dock-pane.edge-bottom")?.getBoundingClientRect().height ?? -1)')
@@ -198,11 +205,15 @@ assert_eq "$height" "300" "desktop again: the panel is back at its resized heigh
 # logs stays reachable on mobile the bottom-only way (Endo's ruling,
 # 3dbb9c5: logs is bottom-hosted only) - card t_4bf1d5b7: the path is
 # the menubar BOTTOM toggle -> the bottom drawer (side="bottom"), the
-# same fixed-drawer + scrim rule the inspector drawer rides. The drawer
-# seats the logs view and streams the tail; the tree is never touched.
+# same fixed-drawer + scrim rule the inspector drawer rides. At 420px
+# the toggle is the Layout menu's "Bottom panel" row (t_051e0b66). The
+# drawer seats the logs view and streams the tail; the tree is never
+# touched.
 ab set viewport 420 840 >/dev/null 2>&1
 wait_layout
-js 'Array.from(document.querySelectorAll("button.icon-btn.edge-toggle")).find(b => b.getAttribute("aria-label") === "Toggle bottom panel")?.click()' >/dev/null 2>&1
+js 'document.querySelector("button.edge-toggle.band-layout-btn")?.click()' >/dev/null 2>&1
+wait_js '!!document.querySelector(".context-menu.measured")' 10
+js '(()=>{const l=[...document.querySelectorAll(".context-menu-item .context-menu-label")].find(e=>e.textContent.trim()==="Bottom panel");l?.closest(".context-menu-item")?.click()})()' >/dev/null 2>&1
 wait_js '!!document.querySelector(".mobile-drawer.bottom.open")' 10
 bopen=$(jsq 'document.querySelector(".mobile-drawer.bottom.open")?1:0')
 bscrim=$(jsq 'document.querySelector(".scrim")?1:0')
@@ -228,8 +239,11 @@ poll_js 'document.querySelectorAll(".mobile-drawer.bottom.open .obs-tail-line").
   || die "mobile: the bottom drawer seats no logs tail (the /observability/logs read painted nothing)"
 step "ok: mobile bottom drawer seats the live logs tail"
 # the right drawer never seats logs (3dbb9c5 stands) - chip names now
-# ride aria-label (icon-only chips, card t_4bf1d5b7)
-js 'Array.from(document.querySelectorAll("button.icon-btn.edge-toggle")).find(b => b.getAttribute("aria-label") === "Toggle right sidebar")?.click()' >/dev/null 2>&1
+# ride aria-label (icon-only chips, card t_4bf1d5b7); at 420px the drawer
+# opens via the Layout menu's "Right sidebar" row (t_051e0b66)
+js 'document.querySelector("button.edge-toggle.band-layout-btn")?.click()' >/dev/null 2>&1
+wait_js '!!document.querySelector(".context-menu.measured")' 10
+js '(()=>{const l=[...document.querySelectorAll(".context-menu-item .context-menu-label")].find(e=>e.textContent.trim()==="Right sidebar");l?.closest(".context-menu-item")?.click()})()' >/dev/null 2>&1
 wait_js '!!document.querySelector(".mobile-drawer.right.open")' 10
 drawerlogs=$(jsq 'Array.from(document.querySelectorAll(".mobile-drawer.right.open .mobile-drawer-tab")).filter(t => (t.getAttribute("aria-label")||"").trim() === "Logs").length')
 assert_eq "$drawerlogs" "0" "mobile: the right drawer holds no Logs tab (logs is bottom-only, 3dbb9c5)"
