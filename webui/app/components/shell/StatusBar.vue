@@ -510,7 +510,9 @@
   // the meter's ONE number: the fill width and the printed percentage both read it, so
   // they can never disagree; a window the provider never reported has no zone (null).
   // The numerator is the active branch's LATEST RUN - never the session lifetime sum,
-  // which a retry sibling would swell.
+  // which a retry sibling would swell. While a run streams the meter HOLDS the previous
+  // run's number until the run-end refresh (chat.ts) lands the new one - a mid-run
+  // freeze is the accepted shape, not a bug.
   const meterPercent = computed(() =>
     contextPercent(meterTokens(props.runTokens ?? 0, props.contextTokens ?? 0), props.contextSize),
   );

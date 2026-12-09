@@ -1541,6 +1541,15 @@ func (s *Server) persistAssistant(ctx context.Context, prov agent.Provider, req 
 				last.ChunksPerSecond = sess.LastRun.ChunksPerSecond
 			}
 		}
+		// The block's usage is the same read the meter answers - the active path's
+		// newest stamp - so the row can never disagree with run_tokens. stats() hands
+		// the run's SUMMED usage, which a tool round would bill once per provider
+		// call; it stands only for paths with no stamp to read (runs that predate it).
+		if view, err := s.store.GetActiveView(ctx, req.SessionID); err == nil {
+			if prompt, completion := stampedUsage(pathMessages(view.Path)); prompt > 0 || completion > 0 {
+				last.PromptTokens, last.CompletionTokens = prompt, completion
+			}
+		}
 		if err := s.store.SetSessionLastRun(ctx, req.SessionID, last); err != nil {
 			return fmt.Errorf("persist last run: %w", err)
 		}

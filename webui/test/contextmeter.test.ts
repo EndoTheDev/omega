@@ -65,8 +65,10 @@ describe("the bar's percent", () => {
     );
   });
 
-  it("follows a variant switch to that branch's own run", () => {
-    // the endpoints answer: newest sibling 2200, the selected first sibling 1100
+  it("maps each run's report to its own percent of the window", () => {
+    // the endpoint feeds the meter one branch's report at a time: the newest
+    // sibling 2200, the selected first sibling 1100 - two different runs, two
+    // different fills. (The switch itself is pinned by the Go test.)
     assert.equal(contextPercent(meterTokens(2200, 0), WINDOW), 7);
     assert.equal(contextPercent(meterTokens(1100, 0), WINDOW), 3);
     assert.notEqual(contextPercent(meterTokens(2200, 0), WINDOW), contextPercent(meterTokens(1100, 0), WINDOW));

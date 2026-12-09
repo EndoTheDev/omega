@@ -24,36 +24,27 @@ type sessionContextInfo struct {
 	Model         string `json:"model,omitempty"`
 }
 
-// stampedUsage is one assistant record's provider-reported usage; 0 where it carries none.
-func stampedUsage(a core.Assistant) int {
-	return a.PromptTokens + a.CompletionTokens
-}
-
-// activeRunTokens walks an active-path wire from its tail and answers the newest stamped
-// assistant's usage. The walk is what follows a variant switch: the ACTIVE sibling's own
-// record answers, never the retry that lost the selection.
-func activeRunTokens(wire []core.Message) int {
-	for i := len(wire) - 1; i >= 0; i-- {
-		if a, ok := wire[i].(core.Assistant); ok {
-			if usage := stampedUsage(a); usage > 0 {
-				return usage
-			}
-		}
-	}
-	return 0
-}
-
-// stampedUsageOnPath answers the newest stamped assistant's provider-reported split on
-// the path. Zero and zero means no record on this path carries usage.
-func stampedUsageOnPath(path []core.StoredMessage) (prompt, completion int) {
-	for i := len(path) - 1; i >= 0; i-- {
-		if a, ok := path[i].Message.(core.Assistant); ok {
-			if stampedUsage(a) > 0 {
-				return a.PromptTokens, a.CompletionTokens
-			}
+// stampedUsage walks a path from its tail and answers the newest stamped assistant's
+// provider-reported usage - the closing call's report of the latest run. The walk is
+// what follows a variant switch: the ACTIVE sibling's own record answers, never the
+// retry that lost the selection. Zero and zero means no record on the path carries a
+// report (runs that predate the stamp).
+func stampedUsage(msgs []core.Message) (prompt, completion int) {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if a, ok := msgs[i].(core.Assistant); ok && (a.PromptTokens > 0 || a.CompletionTokens > 0) {
+			return a.PromptTokens, a.CompletionTokens
 		}
 	}
 	return 0, 0
+}
+
+// pathMessages maps a stored path onto its message payloads for stampedUsage.
+func pathMessages(path []core.StoredMessage) []core.Message {
+	msgs := make([]core.Message, len(path))
+	for i, row := range path {
+		msgs[i] = row.Message
+	}
+	return msgs
 }
 
 // contextWindowFor resolves one model slot to its provider's context window, probing once
@@ -141,9 +132,10 @@ func (s *Server) handleSessionContext(w http.ResponseWriter, r *http.Request) {
 	if window <= 0 {
 		window = agent.DefaultContextWindow
 	}
+	runPrompt, runCompletion := stampedUsage(wire)
 	writeJSON(w, http.StatusOK, sessionContextInfo{
 		Tokens:        agent.EstimateTokens(wire),
-		RunTokens:     activeRunTokens(wire),
+		RunTokens:     runPrompt + runCompletion,
 		ContextWindow: window,
 		Model:         slot,
 	})

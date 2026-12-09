@@ -158,6 +158,73 @@ func TestSessionContextRunTokensIsOneRun(t *testing.T) {
 	}
 }
 
+// TestSessionContextRunTokensToolRound: a tool-using run makes one provider call per
+// tool round, and every call re-sends the same wire - so the run's CONTEXT is the
+// closing call's report, never the sum over calls (that is the cost ledger's figure,
+// which the row keeps adding). One run, one echo round, calls reporting 7000+20 then
+// 7040+100.
+func TestSessionContextRunTokensToolRound(t *testing.T) {
+	prov := testutil.NewScripts[agent.Provider]("fake",
+		[]core.ProviderStreamEvent{
+			core.ToolCallEvent{Type: "tool_call",
+				ToolCall: core.ToolCall{ID: "c1", Name: "echo", Arguments: map[string]any{"msg": "hi"}}},
+			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call",
+				PromptEvalCount: ptrInt(7000), EvalCount: ptrInt(20)},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "done"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop",
+				PromptEvalCount: ptrInt(7040), EvalCount: ptrInt(100)},
+		},
+	)
+	tools := map[string]core.Tool{
+		"echo": {
+			Description: "Echo back",
+			Parameters:  map[string]any{"type": "object", "properties": map[string]any{"msg": map[string]any{"type": "string"}}},
+			Run: func(_ context.Context, args map[string]any) (string, error) {
+				msg, _ := args["msg"].(string)
+				return msg, nil
+			},
+		},
+	}
+	a := agent.NewAgent(prov, tools, 0)
+	a.SetLoopProvider(loop.Loop{})
+	s := NewServer(a, nil, nil, nil, nil, nil)
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	s.store = st
+	ctx := context.Background()
+	if err := st.CreateSession(ctx, "rk3", "", "labeled"); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	if code := postChat(s, "rk3"); code != http.StatusOK {
+		t.Fatalf("run status = %d, want 200", code)
+	}
+
+	_, info := sessionContextOf(t, s, "/sessions/rk3/context")
+	if info.RunTokens != 7140 {
+		t.Fatalf("run_tokens = %d, want 7140 (the closing call's own report, never the two-call sum)",
+			info.RunTokens)
+	}
+
+	sess, err := st.GetSession(ctx, "rk3")
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if sess.PromptTokens != 14040 || sess.CompletionTokens != 120 {
+		t.Fatalf("ledger = %d/%d, want 14040/120 - the lifetime sum keeps summing every call",
+			sess.PromptTokens, sess.CompletionTokens)
+	}
+	if sess.LastRun == nil || sess.LastRun.PromptTokens != 7040 || sess.LastRun.CompletionTokens != 100 {
+		t.Fatalf("last_run = %+v, want the row's own figure 7040/100 - the row agrees with run_tokens",
+			sess.LastRun)
+	}
+}
+
 // TestSessionContextRunTokensFollowsVariant: a retry sibling set answers with ONE run's
 // usage, and a variant switch moves it to the selected branch's own latest run - the
 // session row's last_run follows the same read.

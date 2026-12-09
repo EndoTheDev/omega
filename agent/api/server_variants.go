@@ -84,7 +84,7 @@ func (s *Server) handleSessionVariants(w http.ResponseWriter, r *http.Request) {
 // A failed write never unmakes the selection: GET /sessions/{id}/context reads the path
 // itself, so the meter stays truthful and the row catches up on the next run.
 func (s *Server) persistActiveRunUsage(ctx context.Context, id string, view core.ActiveView) {
-	prompt, completion := stampedUsageOnPath(view.Path)
+	prompt, completion := stampedUsage(pathMessages(view.Path))
 	block := &core.LastRunStats{PromptTokens: prompt, CompletionTokens: completion}
 	if sess, err := s.store.GetSession(ctx, id); err == nil && sess.LastRun != nil {
 		block.TokensPerSecond = sess.LastRun.TokensPerSecond
