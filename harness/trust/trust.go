@@ -28,11 +28,6 @@ type Provider struct {
 	file string
 }
 
-// NewProvider creates a TrustProvider with the given home directory.
-func NewProvider(home string) *Provider {
-	return &Provider{home: home}
-}
-
 // NewProviderAt creates a TrustProvider whose level store is the given file; an empty file
 // keeps the home-first resolution.
 func NewProviderAt(home, file string) *Provider {

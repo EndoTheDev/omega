@@ -1160,21 +1160,6 @@ func pickOrEmpty(resolved bool, name string) string {
 	return name
 }
 
-// trustLevelsFile is the trust store the settings pane points at: a configured
-// trust.levels_file wins; otherwise the home-root file when it exists (the
-// trusted-on-upgrade law), else the config/ copy.
-func trustLevelsFile(c Config) string {
-	if c.Trust.LevelsFile != "" {
-		return c.Trust.LevelsFile
-	}
-	home := omegaHome()
-	root := filepath.Join(home, "trust.yaml")
-	if _, err := os.Stat(root); err == nil {
-		return root
-	}
-	return filepath.Join(home, "config", "trust.yaml")
-}
-
 func approvalSection(c Config) approval.Config {
 	host, key, model := approvalSlot(c)
 	return approval.Config{

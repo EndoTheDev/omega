@@ -8,7 +8,7 @@ import (
 )
 
 func TestTrustStoreRoundTrip(t *testing.T) {
-	p := NewProvider(t.TempDir())
+	p := NewProviderAt(t.TempDir(), "")
 	entries := []TrustEntry{
 		{Path: "/a/b", Level: "parent"},
 		{Path: "/a/b/c", Level: "exact"},
@@ -30,7 +30,7 @@ func TestTrustStoreRoundTrip(t *testing.T) {
 
 func TestTrustPathConfigLayout(t *testing.T) {
 	home := t.TempDir()
-	p := NewProvider(home)
+	p := NewProviderAt(home, "")
 	want := filepath.Join(home, "config", "trust.yaml")
 	if got := p.trustPath(); got != want {
 		t.Fatalf("trustPath = %q, want %q", got, want)
@@ -58,7 +58,7 @@ func TestTrustPathRootWins(t *testing.T) {
 	if err := os.WriteFile(rootPath, []byte("trusted: [{path: /legacy, level: exact}]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p := NewProvider(home)
+	p := NewProviderAt(home, "")
 	if got := p.trustPath(); got != rootPath {
 		t.Fatalf("trustPath = %q, want root %q (legacy wins)", got, rootPath)
 	}
@@ -94,7 +94,7 @@ func TestBootstrapMigratesRootStore(t *testing.T) {
 	if err != nil || string(before) != string(content) {
 		t.Fatalf("root trust.yaml touched by migration: %q, %v", before, err)
 	}
-	p := NewProvider(home)
+	p := NewProviderAt(home, "")
 	if got, want := p.trustPath(), filepath.Join(home, "trust.yaml"); got != want {
 		t.Fatalf("trustPath after migration = %q, want root %q", got, want)
 	}
@@ -128,7 +128,7 @@ func TestBootstrapBothPresentRootWins(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(home, "config", "trust.yaml")); err != nil || string(data) != string(cfgContent) {
 		t.Fatalf("config/trust.yaml changed: %q, %v", data, err)
 	}
-	p := NewProvider(home)
+	p := NewProviderAt(home, "")
 	if got := p.loadTrusted(); len(got) != 1 || got[0].Path != "/root" {
 		t.Fatalf("loadTrusted = %+v, want the /root entry (root wins)", got)
 	}
@@ -175,7 +175,7 @@ func TestResolveContextRootStore(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config", "trust.yaml"), []byte("trusted: [{path: /elsewhere, level: exact}]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p := NewProvider(home)
+	p := NewProviderAt(home, "")
 	// A legacy root store exists: it must resolve ahead of config/.
 	if err := os.WriteFile(filepath.Join(home, "trust.yaml"), []byte("trusted: [{path: /ancient, level: exact}]\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -200,7 +200,7 @@ func TestResolveContextRootStore(t *testing.T) {
 }
 
 func TestLoadTrustedMissingReturnsEmpty(t *testing.T) {
-	p := NewProvider(t.TempDir())
+	p := NewProviderAt(t.TempDir(), "")
 	if got := p.loadTrusted(); got != nil {
 		t.Fatalf("loadTrusted on missing store = %v, want nil", got)
 	}
@@ -232,14 +232,14 @@ func TestIsTrusted(t *testing.T) {
 }
 
 func TestResolveProjectContextNoAGENTS(t *testing.T) {
-	p := NewProvider(t.TempDir())
+	p := NewProviderAt(t.TempDir(), "")
 	if got := p.ResolveContext(t.TempDir(), false, false, false); got != "" {
 		t.Fatalf("ResolveContext on empty dir = %q, want \"\"", got)
 	}
 }
 
 func TestResolveProjectContextApprove(t *testing.T) {
-	p := NewProvider(t.TempDir())
+	p := NewProviderAt(t.TempDir(), "")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("# rules"), 0o600); err != nil {
 		t.Fatalf("write AGENTS.md: %v", err)
@@ -255,7 +255,7 @@ func TestResolveProjectContextApprove(t *testing.T) {
 }
 
 func TestResolveProjectContextNoApprove(t *testing.T) {
-	p := NewProvider(t.TempDir())
+	p := NewProviderAt(t.TempDir(), "")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("# rules"), 0o600); err != nil {
 		t.Fatalf("write AGENTS.md: %v", err)
@@ -266,7 +266,7 @@ func TestResolveProjectContextNoApprove(t *testing.T) {
 }
 
 func TestResolveProjectContextUntrustedNonInteractive(t *testing.T) {
-	p := NewProvider(t.TempDir())
+	p := NewProviderAt(t.TempDir(), "")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("# rules"), 0o600); err != nil {
 		t.Fatalf("write AGENTS.md: %v", err)
@@ -277,7 +277,7 @@ func TestResolveProjectContextUntrustedNonInteractive(t *testing.T) {
 }
 
 func TestResolveProjectContextTrustedParent(t *testing.T) {
-	p := NewProvider(t.TempDir())
+	p := NewProviderAt(t.TempDir(), "")
 	root := t.TempDir()
 	child := filepath.Join(root, "sub")
 	if err := os.Mkdir(child, 0o755); err != nil {
@@ -295,7 +295,7 @@ func TestResolveProjectContextTrustedParent(t *testing.T) {
 }
 
 func TestTrustState(t *testing.T) {
-	p := NewProvider(t.TempDir())
+	p := NewProviderAt(t.TempDir(), "")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("# rules"), 0o600); err != nil {
 		t.Fatalf("write AGENTS.md: %v", err)
