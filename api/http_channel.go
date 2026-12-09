@@ -113,6 +113,9 @@ func (c *HTTPChannel) wire(deps core.ChannelDeps) error {
 		store = st
 	}
 	ag := agent.NewFromContext(deps.Ctx, agent.AgentOptions{})
+	// The module master cuts (the tools switch first) read the live mount truth off the
+	// host's toggle seam: a module switched off offers nothing on the next run.
+	ag.SetModuleStateSource(agent.ModuleMountSource(deps.Modules))
 	c.srv = NewServer(ag, nil, store, deps.Settings, deps.Modules, deps.Registries)
 	// Chat panel: the registration is idempotent, and the capsule follows the
 	// last-started server - one frontend is live per process.

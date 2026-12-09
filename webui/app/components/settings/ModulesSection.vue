@@ -94,6 +94,16 @@
               v-else
               class="detail-none">{{ row.state === "disabled" ? "none (disabled)" : "none" }}</span>
           </p>
+          <!-- the loop's built-ins are the tools module's charge: they ride its row,
+               marked always on, with no individual toggle. The row's own tool count
+               stays the module's own tools (the built-ins never inflate it). -->
+          <p
+            v-if="builtinNamesFor(row.name).length"
+            class="detail-group builtin-detail">
+            <span class="detail-label">built-ins</span>
+            <span class="detail-items">{{ builtinNamesFor(row.name).join(", ") }}</span>
+            <span class="detail-none detail-marker">always on while the module is on</span>
+          </p>
           <p class="detail-group">
             <span class="detail-label">commands</span>
             <span
@@ -186,6 +196,9 @@
   // the per-module tool count is GET /tool-registry's row count - the SAME number the
   // Tools panel renders. The settings page has no session, so it reads the global shape.
   const toolCounts = ref<ReadonlyMap<string, number>>(new Map<string, number>());
+  // the loop's built-ins, with the module that owns them: the tools row lists them under
+  // its own detail, always on while that module is on.
+  const builtins = ref<{ name: string; module: string }[]>([]);
   const loading = ref(false);
   const error = ref("");
   const toggleError = ref<string | null>(null);
@@ -209,6 +222,12 @@
     ),
   );
   const summary = computed(() => extensionsSummary(rows.value));
+
+  // builtinNamesFor is the row's detail line: the loop's built-ins that ride that module.
+  // Empty for every module but the tools switch (and while it is off, the payload names
+  // none).
+  const builtinNamesFor = (module: string): string[] =>
+    builtins.value.filter((b) => b.module === module).map((b) => b.name);
   watch(
     rows,
     (list) => emit("count", list.length),
@@ -299,6 +318,10 @@
       toolCounts.value = new Map(
         registry.modules.map((m) => [m.name, m.tools?.length ?? 0] as const),
       );
+      builtins.value = (registry.builtins ?? []).map((b) => ({
+        name: b.name,
+        module: b.module ?? "tools",
+      }));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (!error.value) error.value = `tool counts unavailable: ${msg}`;

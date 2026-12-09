@@ -173,6 +173,9 @@ type PromptBuildOptions struct {
 	// set too - a prompt that describes a capability the run cannot execute is a lie
 	// the model acts on (agent/agent.go:206).
 	DisabledTools []string
+	// ToolsOff is the tools module's master cut: while it is set no tool is offered,
+	// whatever the inventory and the fold say. Every offered verdict rides here.
+	ToolsOff bool
 }
 
 // ToolEnabled reports whether the run offers name to the model - the tool is on the wire.
@@ -180,6 +183,9 @@ type PromptBuildOptions struct {
 // An inventory the caller did not supply is unknown, never empty, so a name is then judged
 // by the fold alone (the caller-less builders keep the prompt they had).
 func (o PromptBuildOptions) ToolEnabled(name string) bool {
+	if o.ToolsOff {
+		return false
+	}
 	if name == "" {
 		return true
 	}
@@ -216,6 +222,9 @@ func (o PromptBuildOptions) ToolsEnabled(names ...string) bool {
 // inventory the caller did not supply (no Extensions) answers true: a missing inventory
 // is not evidence of missing tools, and the opening posture is a claim about the run.
 func (o PromptBuildOptions) HasTools() bool {
+	if o.ToolsOff {
+		return false
+	}
 	if len(o.Extensions) == 0 {
 		return true
 	}

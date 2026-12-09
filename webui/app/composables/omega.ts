@@ -2107,7 +2107,7 @@ export interface OmegaToolRegistryModule {
 // per-module tool COUNT from it - the same number the Tools panel renders.
 export interface OmegaToolRegistry {
   modules: OmegaToolRegistryModule[];
-  builtins: { name: string; description?: string }[];
+  builtins: { name: string; description?: string; module?: string }[];
 }
 
 // fetchToolRegistry loads GET /tool-registry with no session: the settings page describes

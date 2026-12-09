@@ -112,17 +112,18 @@
           </li>
         </ul>
         <!--
-          the loop's built-ins: always on, no toggle, no module. They ride the same payload
-          so the panel names every tool the model can call.
+          the loop's built-ins: the tools module's charge. Always on while that module is
+          on, no pill, no per-tool toggle. They ride the same payload so the panel names
+          every tool the model can call.
         -->
         <section
           v-if="builtins.length"
           class="builtin-group">
           <header class="builtin-head">
-            <span class="reg-row-name">agent runtime</span>
+            <span class="reg-row-name">{{ builtinModule }}</span>
             <span class="tool-group-count">{{ builtins.length }}</span>
           </header>
-          <p class="builtin-note">built into the loop, always on</p>
+          <p class="builtin-note">always on while the module is on</p>
           <ul class="tool-rows builtin-rows">
             <li
               v-for="b in builtins"
@@ -175,6 +176,9 @@
 
   const groups = computed(() => toolGroups(payload.value));
   const builtins = computed(() => builtinRows(payload.value));
+  // the built-ins ride the module that owns them (the tools switch): the payload names it,
+  // so the group header is the module, never a hand-kept label.
+  const builtinModule = computed(() => builtins.value[0]?.module || "tools");
 
   // the in-band search - CLIENT-SIDE on the loaded registry (no new backend route).
   const query = ref("");

@@ -628,6 +628,9 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 		PromptContext: trustGate(ctx, cwd(), trust, false),
 		CWD:           cwd(),
 	})
+	// The module master cuts (the tools switch first) read the live mount truth: a module
+	// toggled off in the running process offers nothing on the next run.
+	ag.SetModuleStateSource(reg.MountState)
 
 	// setAgentConfig is the runtime-knob hot hook: ONE closure covers BOTH agents a
 	// settings save of system_prompt / max_turns must reach - the host-owned agent here

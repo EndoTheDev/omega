@@ -51,8 +51,8 @@ const payload = (): RegistryWire => ({
     { name: "browser", description: "browser: the web pane", enabled: true, toggleable: true, tools: [] },
   ],
   builtins: [
-    { name: "toolcalls.wait", description: "wait for background calls" },
-    { name: "toolcalls.get", description: "read one tool call" },
+    { name: "toolcalls.wait", description: "wait for background calls", module: "tools" },
+    { name: "toolcalls.get", description: "read one tool call", module: "tools" },
   ],
 });
 
@@ -135,8 +135,10 @@ test("the built-ins ride the payload as a name-sorted, toggle-free tail group", 
   const builtins = builtinRows(payload());
   assert.deepEqual(builtins.map((b) => b.name), ["toolcalls.get", "toolcalls.wait"]);
   assert.equal(builtins.length, 2);
-  // built-ins are not a module: no group, no toggle targets
+  assert.deepEqual(builtins.map((b) => b.module), ["tools", "tools"], "the switch that owns them rides the row");
+  // built-ins are not a module group: no toggle targets
   assert.equal(toolGroups(payload()).some((g) => g.name === "agent runtime"), false);
+  assert.equal(toolGroups(payload()).some((g) => g.name === "tools"), false, "the built-ins are the tail group, never a module group");
 });
 
 test("the module toggle fans out to every exact tool name the group owns", () => {
@@ -194,7 +196,8 @@ test("the built-ins group is read-only: no pill and no expander in its section",
   const section = toolsSrc.slice(start, toolsSrc.indexOf("</section>", start));
   assert.equal(section.includes("<TogglePill"), false, "built-ins are always on - nothing to toggle");
   assert.equal(section.includes("tool-group-expander"), false, "built-ins are listed, not collapsed");
-  assert.ok(section.includes("agent runtime"), "the group's name is the loop, not a module");
+  assert.ok(section.includes("builtinModule"), "the group header is the module the payload names");
+  assert.ok(section.includes("always on while the module is on"), "the marker states the condition");
   assert.ok(section.includes("tool-row-name"), "each built-in is a row");
 });
 

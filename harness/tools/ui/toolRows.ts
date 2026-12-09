@@ -22,10 +22,12 @@ export interface ModuleWire {
   tools?: ToolWire[];
 }
 
-/** One loop built-in: always offered, so the payload carries no offered key. */
+/** One loop built-in: always offered while the tools module is on, so no offered key. */
 export interface BuiltinWire {
   name: string;
   description: string;
+  /** the module switch that owns it: off, the built-ins go dark with that module */
+  module?: string;
 }
 
 /** The GET /tool-registry body. */

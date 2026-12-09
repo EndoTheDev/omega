@@ -19,6 +19,23 @@ func isToggleable(p Plugin) bool {
 	return ok && t.Toggleable()
 }
 
+// ModuleMountSource derives the live mount-state read from a toggle seam: an agent reads it
+// at each run and each registry read. A nil seam answers nil - a host without a toggle
+// surface keeps every module reading as mounted.
+func ModuleMountSource(toggles core.ModuleToggles) func(name string) (mounted, known bool) {
+	if toggles == nil {
+		return nil
+	}
+	return func(name string) (bool, bool) {
+		for _, m := range toggles.Modules() {
+			if m.Name == name {
+				return m.State == "mounted", true
+			}
+		}
+		return false, false
+	}
+}
+
 // catalogProvides maps every seam to its providers across the whole catalog. A seam
 // with more than one provider never strands dependents when one provider goes down.
 func catalogProvides(catalog []Plugin) map[string][]string {

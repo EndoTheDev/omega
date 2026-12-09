@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sort"
 	"testing"
 
@@ -261,6 +262,121 @@ func TestToolRegistrySessionOffering(t *testing.T) {
 				t.Fatalf("global payload: %s offered = false, want every mounted tool offered", tool.Name)
 			}
 		}
+	}
+}
+
+func TestToolRegistryToolsModuleCut(t *testing.T) {
+	modules := &fakeModules{mods: []core.ModuleStatus{
+		fakeModule("files", "mounted", true),
+		fakeModule("memory", "mounted", true),
+		fakeModule("tools", "mounted", true),
+	}}
+	a := toolRegistryAgent(hostInfos(), hostTools(), nil, nil)
+	toolsOn := true
+	a.SetModuleStateSource(func(name string) (bool, bool) {
+		if name == "tools" {
+			return toolsOn, true
+		}
+		return true, false
+	})
+	s := NewServer(a, nil, nil, nil, modules, nil)
+
+	// On: every tool is offered and the four built-ins ride the payload under the tools
+	// module - the switch that owns them.
+	live := fetchToolRegistry(t, s, "")
+	specs := agent.BuiltinTools()
+	if len(live.Builtins) != len(specs) {
+		t.Fatalf("builtins = %+v, want %d rows", live.Builtins, len(specs))
+	}
+	for _, builtin := range live.Builtins {
+		if builtin.Module != "tools" {
+			t.Fatalf("builtin %s names module %q, want tools", builtin.Name, builtin.Module)
+		}
+	}
+	for _, module := range live.Modules {
+		for _, tool := range module.Tools {
+			if !tool.Offered {
+				t.Fatalf("%s offered = false with the tools module on", tool.Name)
+			}
+		}
+	}
+
+	// Off: nothing is offered and no built-in is named. The module rows keep their tools -
+	// ownership is not offering.
+	toolsOn = false
+	off := fetchToolRegistry(t, s, "")
+	if len(off.Builtins) != 0 {
+		t.Fatalf("builtins with the tools module off = %+v, want none", off.Builtins)
+	}
+	for _, module := range off.Modules {
+		for _, tool := range module.Tools {
+			if tool.Offered {
+				t.Fatalf("%s offered = true with the tools module off", tool.Name)
+			}
+		}
+	}
+	if files := groupOf(t, off, "files"); len(files.Tools) != 4 {
+		t.Fatalf("files rows with the tools module off = %d, want the module's 4", len(files.Tools))
+	}
+
+	// On again: the exact prior offer returns.
+	toolsOn = true
+	restored := fetchToolRegistry(t, s, "")
+	if len(restored.Builtins) != len(live.Builtins) {
+		t.Fatalf("builtins after restore = %d, want %d", len(restored.Builtins), len(live.Builtins))
+	}
+	for _, module := range restored.Modules {
+		for _, tool := range module.Tools {
+			if !tool.Offered {
+				t.Fatalf("%s offered = false after restore", tool.Name)
+			}
+		}
+	}
+}
+
+func TestToolsEndpointToolsModuleCut(t *testing.T) {
+	a := toolRegistryAgent(hostInfos(), hostTools(), nil, nil)
+	toolsOn := true
+	a.SetModuleStateSource(func(name string) (bool, bool) {
+		if name == "tools" {
+			return toolsOn, true
+		}
+		return true, false
+	})
+	s := NewServer(a, nil, nil, nil, nil, nil)
+
+	list := func() []string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tools", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /tools: %d %s", rec.Code, rec.Body)
+		}
+		var rows []struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+			t.Fatalf("decode /tools: %v", err)
+		}
+		names := make([]string, 0, len(rows))
+		for _, row := range rows {
+			names = append(names, row.Name)
+		}
+		sort.Strings(names)
+		return names
+	}
+
+	before := list()
+	if len(before) != len(hostTools()) {
+		t.Fatalf("executable registry = %v, want the %d mounted tools", before, len(hostTools()))
+	}
+	toolsOn = false
+	if got := list(); len(got) != 0 {
+		t.Fatalf("executable registry with the tools module off = %v, want empty", got)
+	}
+	toolsOn = true
+	if got := list(); !reflect.DeepEqual(got, before) {
+		t.Fatalf("executable registry after restore = %v, want %v", got, before)
 	}
 }
 
