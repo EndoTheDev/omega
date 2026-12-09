@@ -33,6 +33,8 @@ import {
   documentFor,
   modulesNavCategory,
 } from "../app/components/settings/settingsNav.ts";
+import { extensionsRows } from "../app/components/shell/extensionsRows.ts";
+import type { ModuleRow, OmegaExtension } from "../app/composables/omega.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (rel: string) => readFileSync(`${root}/${rel}`, "utf8");
@@ -201,8 +203,23 @@ test("the always-on rows carry a chip, never a disabled switch", () => {
   );
 });
 
-// 5.
+// 4b.
+test("prompt is an always-on row: no switch, read off the introspection", () => {
+  // The prompt builder joined the tier. The frontend carries no second list: the row is
+  // non-toggleable because GET /modules says so, and the section renders the chip for it.
+  const ext = { name: "prompt", description: "system prompt builder", commands: 0, seams: ["prompt"], tool_names: [], command_names: [] } as OmegaExtension;
+  const mod = { name: "prompt", state: "mounted", toggleable: false, dependents: [] } as ModuleRow;
+  const row = extensionsRows([ext], [], [mod]).find((r) => r.name === "prompt");
+  assert.ok(row, "the prompt row is missing");
+  assert.equal(row!.label, "prompt", "the wire id is the row label");
+  assert.equal(row!.toggleable, false, "prompt must render no switch");
+  assert.equal(row!.state, "mounted", "an always-on row is mounted, never disabled");
+  // the switch seat is gated on row.toggleable, so this row renders the chip branch
+  assert.match(section, /v-if="seamAvailable && row\.toggleable"/);
+  assert.match(section, /class="module-alwayson/);
+});
 
+// 5.
 test("module rows carry no settings-native row semantics", () => {
   // NO modified dot, NO per-row reset, NO scaffold-set override flags.
   assert.doesNotMatch(section, /class="setting-row/, "the settings knob row class is not used");

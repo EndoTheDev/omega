@@ -2,6 +2,8 @@ package agent
 
 import (
 	"fmt"
+	"os"
+	"slices"
 	"sort"
 
 	"github.com/EndoTheDev/omega/core"
@@ -36,15 +38,23 @@ type Describer interface {
 // Dismounter is an optional Plugin capability.
 
 // Toggleable is an optional Plugin capability (the tier law). The
-// always-on tier - agent-loop, provider and logging - and the shell's channel (served
-// by api/) never implement it, and disabling them fails the boot loud.
+// always-on tier - see AlwaysOnAgentModules, configedit.go - and the shell's channel
+// (served by api/) never implement it, and disabling them fails the boot loud.
 type Toggleable interface {
 	Toggleable() bool
 }
 
+// warnIgnoredDisabled is the one boot line a stale always-on entry in the config.yaml
+// disabled: list gets. It is a var so a test can capture the line.
+var warnIgnoredDisabled = func(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "omega: "+format+"\n", args...)
+}
+
 // filterDisabled applies the config.yaml `disabled:` list to the plugin set
 // before anything mounts: a disabled name must exist and name a toggleable capsule (the
-// tier law), and a remaining plugin whose required seam is mounted only by a disabled
+// tier law). A name in the always-on tier is IGNORED with one boot line - a stale entry
+// from an older config never fails the start, because the module cannot be off in the
+// first place - and a remaining plugin whose required seam is mounted only by a disabled
 // module fails the boot naming the edge, never a silent degradation.
 func filterDisabled(plugins []Plugin, disabled []string) ([]Plugin, error) {
 	if len(disabled) == 0 {
@@ -64,7 +74,11 @@ func filterDisabled(plugins []Plugin, disabled []string) ([]Plugin, error) {
 			return nil, fmt.Errorf("disabled %q: no such module", name)
 		}
 		if t, ok := p.(Toggleable); !ok || !t.Toggleable() {
-			return nil, fmt.Errorf("module %q is not toggleable - the disable list only names the opinionated capsules, %q is in the always-on tier (agent-loop, provider, logging)", name, name)
+			if slices.Contains(AlwaysOnAgentModules, name) {
+				warnIgnoredDisabled("disabled list: ignoring %q - the module is in the always-on tier (%s) and stays on", name, AlwaysOnTierText())
+				continue
+			}
+			return nil, fmt.Errorf("module %q is not toggleable - the disable list only names the opinionated capsules, %q is in the always-on tier (%s)", name, name, AlwaysOnTierText())
 		}
 		off[name] = true
 	}
@@ -128,7 +142,7 @@ func AlwaysOffDisabled(plugins []Plugin, enabled []string) ([]string, error) {
 			return nil, fmt.Errorf("agent toggle %q: no such module", name)
 		}
 		if t, ok := p.(Toggleable); !ok || !t.Toggleable() {
-			return nil, fmt.Errorf("agent toggle %q: the module is not toggleable - the always-on tier (agent-loop + provider + logging) is always on and cannot be toggled", name)
+			return nil, fmt.Errorf("agent toggle %q: the module is not toggleable - the always-on tier (%s) is always on and cannot be toggled", name, AlwaysOnTierText())
 		}
 		if !on[name] {
 			on[name] = true

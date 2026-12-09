@@ -85,11 +85,17 @@ const MaskedSecretPlaceholder = "****"
 // Config.Validate), so one word cannot mean two endpoints.
 const DefaultProviderInstance = "default"
 
-// AlwaysOnAgentModules is the always-on tier, under the names the mount machinery. None
-// is in the toggleable tier (agent/plugin.go), so none can be switched off by an agent
-// or by the host - the law is structural - and naming one in toggles is refused so a
-// file never claims a choice it does not have.
-var AlwaysOnAgentModules = []string{"agent-loop", "provider", "observability"}
+// AlwaysOnAgentModules is the always-on tier, under the names the mount machinery uses.
+// None is in the toggleable tier (agent/plugin.go), so none can be switched off by an
+// agent or by the host - the law is structural - and naming one in toggles is refused so
+// a file never claims a choice it does not have. The prompt builder rides here because a
+// run without it carries no system message at all, and its switch changes nothing the
+// model receives.
+var AlwaysOnAgentModules = []string{"server", "agent-loop", "provider", "observability", "prompt"}
+
+// AlwaysOnTierText renders the tier for the refusal messages. Every message formats from
+// this one list, so no message can name a subset of the real members.
+func AlwaysOnTierText() string { return strings.Join(AlwaysOnAgentModules, ", ") }
 
 // AgentInherit is the inherit-as-disabled block.
 type AgentInherit struct {
@@ -325,8 +331,8 @@ type AgentConfigLayer struct {
 	MaxTurns         *int
 	// Toggles is the ENABLED capsule set. Empty (or absent) is the
 	// always-off default, never "inherit main's set".
-	Toggles    []string
-	TogglesSet bool
+	Toggles        []string
+	TogglesSet     bool
 	SkillsAllow    []string
 	SkillsAllowSet bool
 	Inherit        AgentInherit
@@ -505,7 +511,7 @@ func validateAgentUpdates(u AgentConfigUpdates, host HostDefinition, visible []s
 				return &AgentConfigScaffoldError{Message: "toggles holds an empty name"}
 			}
 			if slices.Contains(AlwaysOnAgentModules, name) {
-				return &AgentConfigScaffoldError{Message: fmt.Sprintf("%q is in the always-on tier (agent-loop + provider + logging) - it is always on and cannot be toggled", name)}
+				return &AgentConfigScaffoldError{Message: fmt.Sprintf("%q is in the always-on tier (%s) - it is always on and cannot be toggled", name, AlwaysOnTierText())}
 			}
 			if err := ValidAgentName(name); err != nil {
 				return &AgentConfigScaffoldError{Message: fmt.Sprintf("toggle %q is not a capsule name: %v", name, err)}

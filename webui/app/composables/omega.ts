@@ -2499,9 +2499,10 @@ export async function toggleModule(name: string, enabled: boolean): Promise<Modu
   return normalizeModulesPayload(await r.json());
 }
 
-// toggleNote builds the consequence half of a toggle hint.
+// toggleNote builds the consequence half of a toggle hint. The tier's members live in
+// the Go seam; this text names none of them, so it cannot drift from that list.
 export function toggleNote(m: ModuleRow, enable: boolean): string {
-  if (!m.toggleable) return `${m.name} is always on - the tier law: agent-loop, provider and logging`;
+  if (!m.toggleable) return `${m.name} is always on - it is in the always-on tier and cannot be switched off`;
   if (enable) return "";
   if (m.dependents && m.dependents.length > 0)
     return `this also disables: ${m.dependents.join(", ")}`;

@@ -53,10 +53,10 @@
           </div>
           <!--
             the right control seat: the shared TogglePill for toggleable rows.
-            ONE click applies. The load-bearing pair (agent-loop + provider) renders a
-            VISIBLE always-on CHIP, never a disabled control - the seam refuses that
-            toggle (api/server_modules.go: "module <name> is always on"), so this row
-            is only the mirror.
+            ONE click applies. A module in the always-on tier renders a VISIBLE always-on
+            CHIP, never a disabled control - the seam refuses that toggle
+            (api/server_modules.go: "module <name> is always on"), so this row is only the
+            mirror.
           -->
           <TogglePill
             v-if="seamAvailable && row.toggleable"
