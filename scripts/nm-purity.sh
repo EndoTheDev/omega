@@ -354,6 +354,22 @@ def scrub(text, modules, carried=None, carried_methods=None):
                 return ident
         return None
 
+    # orphan_arm_head: chunk[i] is a case/default head that NAMES the
+    # module and heads nothing. The name must be there (`case "memory":`
+    # - the string is the wire mark_word reads): an arm that merely sits
+    # next to another arm or the closing brace was always empty
+    # (`case <charset>:` falling through to `default:`), and adjacency
+    # alone is not a wire - the chunk may have been entered by orphaned
+    # prose above it. Both the wire loop and the post-cleanup prune read
+    # it, so a body emptied by either path dies with its head.
+    def orphan_arm_head(chunk, i):
+        m = re.match(r"^(\s*)(case\b|default:)", chunk[i])
+        if not m or not mark_word(chunk[i]):
+            return False
+        nxt = chunk[i + 1].strip() if i + 1 < len(chunk) else "}"
+        return (nxt.startswith("case ") or nxt.startswith("default:")
+                or nxt.startswith("}"))
+
     def scrub_chunk(chunk):
         # Anchored short-decl names are FUNCTION-scoped, not file
         # vocabulary (card t_f77dd67d). collect_anchors files every :=
@@ -600,16 +616,10 @@ def scrub(text, modules, carried=None, carried_methods=None):
                         kill.add(i)
                         i += 1
                         continue
-                # orphaned switch case: its body is gone. The head must
-                # still NAME the module (`case "memory":` - the string is
-                # the wire mark_word reads): an arm that merely sits next
-                # to another arm or the closing brace was always empty
-                # (`case <charset>:` falling through to `default:`), and
-                # adjacency alone is not a wire - the chunk may have been
-                # entered by orphaned prose above it.
-                m = re.match(r"^(\s*)(case\b|default:)", ln)
-                nxt = chunk[i + 1].strip() if i + 1 < len(chunk) else "}"
-                if m and mark_word(ln) and (nxt.startswith("case ") or nxt.startswith("default:") or nxt.startswith("}")):
+                # orphaned switch case: its body is gone (see
+                # orphan_arm_head for why the head must still name the
+                # module)
+                if orphan_arm_head(chunk, i):
                     kill.add(i)
                     i += 1
                     continue
@@ -684,15 +694,23 @@ def scrub(text, modules, carried=None, carried_methods=None):
                 names = [n.strip() for n in m.group(1).split(",") if n.strip()]
                 if not all(re.match(r"^[A-Za-z_]\w*$", n) for n in names):
                     continue
+                # `_` declares nothing: a blank already in the SOURCE (a
+                # discarded two-value half) must not count toward the
+                # all-unread test below. Counting it kept a declaration
+                # alive as `_, _ := c.servingInstance()`, and a short
+                # declaration whose every left-hand name is blank
+                # declares no new variable - the line compiles red instead
+                # of dying with the arm its only reader wired.
+                declared = [n for n in names if n != "_"]
                 others = "\n".join(code_text(x) for x in chunk[:idx] + chunk[idx + 1:])
-                unused = [n for n in names
-                          if n != "_" and not re.search(r"\b" + re.escape(n) + r"\b", others)]
-                written_only = [n for n in names
-                                if n != "_" and n not in unused and not reads_name(n, others)]
+                unused = [n for n in declared
+                          if not re.search(r"\b" + re.escape(n) + r"\b", others)]
+                written_only = [n for n in declared
+                                if n not in unused and not reads_name(n, others)]
                 if not unused and not written_only:
                     continue
                 head = bool(re.match(r"^\s*(if|for|switch)\b", ln))
-                if not head and len(unused) + len(written_only) == len(names):
+                if not head and len(unused) + len(written_only) == len(declared):
                     # every name unread: the whole declaration dies. A
                     # multi-line RHS (a map/slice literal head ending in
                     # "{") dies WITH its balanced block - killing the
@@ -716,19 +734,33 @@ def scrub(text, modules, carried=None, carried_methods=None):
                     continue
                 lhs = ", ".join("_" if n in unused else n for n in names)
                 newline = ln[:m.start(1)] + lhs + ln[m.end(1):]
-                keep = [n for n in names if n not in unused]
-                if (not head and keep
-                        and all(predeclared(idx, n) for n in keep)):
+                live = [n for n in declared if n not in unused]
+                if (not head and live
+                        and all(predeclared(idx, n) for n in live)):
                     newline = newline.replace(":=", "=", 1)
-                if head and not keep and ln.strip().startswith("for"):
-                    # `for _, _ := range` refuses the short form; the
-                    # assignment form accepts every blank
+                if head and not live:
+                    # every declared name went unread: a `:=` with nothing
+                    # but blanks on its left declares no new variable, and
+                    # a for/if init clause takes the assignment form
                     newline = newline.replace(":=", "=", 1)
                 chunk[idx] = newline
                 changed = True
                 break
             if not changed:
                 break
+        # the cleanup outlives the wire loop it follows: an arm whose LAST
+        # statement was the all-blank declaration that just died has an
+        # empty body the wire loop never saw, so its head - naming the
+        # module in a string - would survive as a stacked label routing the
+        # next arm's body. Same class as a dying case guard, met from the
+        # other end: the arm dies whole. Bounded, one head per round.
+        if len(chunk) < start_len:
+            for _ in range(8):
+                arm_kill = {i2 for i2 in range(len(chunk))
+                            if orphan_arm_head(chunk, i2)}
+                if not arm_kill:
+                    break
+                chunk = [ln2 for i2, ln2 in enumerate(chunk) if i2 not in arm_kill]
         # a write-only name's declaration is gone but its WRITES remain
         # (`overridden = true` in three branches): the name is dead
         # vocabulary now, so each assignment site is a wire and the
