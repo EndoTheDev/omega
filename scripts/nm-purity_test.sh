@@ -1226,6 +1226,78 @@ for f in "$TESTDIR/config.go" "$TESTDIR/serving.go"; do
 done
 rm -rf "$TESTDIR" "$SCRUBPY"
 
+# 22. the body-death arm strand (the `web` purity red at the dev tip): an
+# arm whose ONLY module wire is its return. The scrub deletes the return
+# correctly, but the arm survives holding the local declaration that fed
+# it - and the source had already blanked the other half (`serving, _ :=`),
+# so the unread-name cleanup rewrote the line to `_, _ := ...`. A short
+# declaration whose every left-hand name is blank declares no new
+# variable: the scrubbed arm did not compile. A blank in the SOURCE is not
+# a name, so the declaration dies whole with its reader, the emptied arm
+# dies with its head (the dying-guard rule's twin, reached from the body's
+# end), and the live sibling arm keeps the switch.
+TESTDIR="$(mktemp -d)"
+cat > "$TESTDIR/config.go" <<'EOF'
+package main
+
+type WebConfig struct {
+	APIKey  string
+	BaseURL string
+}
+
+type Serving struct {
+	Host string
+}
+
+type Config struct {
+	Web    WebConfig `yaml:"web"`
+	Server string    `yaml:"server"`
+}
+EOF
+cat > "$TESTDIR/sections.go" <<'EOF'
+package main
+
+func section(c Config) (any, bool) {
+	switch "web" {
+	case "web":
+		serving, _ := c.servingInstance()
+		return web.Config{APIKey: "key", BaseURL: c.Web.BaseURL + serving.Host}, true
+	case "skills":
+		return skillsSection(c), true
+	}
+	return nil, false
+}
+
+func skillsSection(c Config) any {
+	return c.Server
+}
+
+func (c Config) servingInstance() (Serving, bool) {
+	return Serving{Host: "host"}, true
+}
+EOF
+SCRUBPY="$(mktemp)"
+awk '/^cat > "\$TMP\/scrub.py"/{f=1;next} /^PYEOF$/{f=0} f' "$PURITY" > "$SCRUBPY"
+scrub "config.go,sections.go" web >/dev/null || bad "scrub pass exited nonzero (body-death arm fixture) - see stderr above"
+if [ -s "$TESTDIR/sections.go" ] \
+  && ! grep -q '_, _ :=' "$TESTDIR/sections.go" \
+  && ! grep -q 'case "web"' "$TESTDIR/sections.go" \
+  && ! grep -q 'serving, _ :=' "$TESTDIR/sections.go" \
+  && grep -q 'case "skills"' "$TESTDIR/sections.go" \
+  && grep -q 'func (c Config) servingInstance' "$TESTDIR/sections.go"; then
+  ok
+else
+  bad "an arm that died by its body left an all-blank := or a bare module-named case head: $(cat "$TESTDIR/sections.go" 2>/dev/null)"
+fi
+for f in "$TESTDIR/config.go" "$TESTDIR/sections.go"; do
+  if ! gofmt -e "$f" > /dev/null 2>"$TESTDIR/gofmt.err"; then
+    bad "scrubbed fixture does not parse: $(cat "$TESTDIR/gofmt.err")"
+  else
+    ok
+  fi
+done
+rm -rf "$TESTDIR" "$SCRUBPY"
+
 if [ "$fail" -gt 0 ]; then
   echo "nm-purity_test: $pass ok, $fail FAIL" >&2
   exit 1
