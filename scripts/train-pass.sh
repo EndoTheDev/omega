@@ -72,10 +72,11 @@ _pin_hits="$(grep -vE '^[[:space:]]*#' "$_PIN_SELF" | grep -nE "$_PIN_SHAPE" || 
 #         running exactly the battery the pass runs, so a red can never be
 #         attributed by a proxy that gates something else. No board, no
 #         queue, no merge, no push. The probe gate keeps the CODE legs and
-#         SKIPS the leg a probe checkout cannot measure: the webui node
-#         suite (node_modules lives in the main checkout) and the embed lane
-#         (the SPA build needs that same install). Journeys are CI-owned and
-#         never run locally, probe or not.
+#         SKIPS the legs a probe checkout cannot measure: the webui node
+#         suite (node_modules lives in the main checkout), the embed lane
+#         (the SPA build needs that same install) and the journeys leg (a
+#         probe tree has no served build, and a browser red cannot be
+#         attributed by a probe) - see docs/pipeline.md.
 #
 # Environment:
 #
@@ -109,29 +110,43 @@ _pin_hits="$(grep -vE '^[[:space:]]*#' "$_PIN_SELF" | grep -nE "$_PIN_SHAPE" || 
 #                              toolchain verdict the -race leg skips on
 #                              (0 = toolchain present). Unset in real passes:
 #                              they probe by compiling a trivial cgo file.
-#   TRAIN_JOURNEYS_CMD         the one-command debugging unit. UNSET by
-#                              default: the journeys are CI-owned (every
-#                              push to dev runs the regression set in the
-#                              runner) and the battery carries no browser
-#                              leg at all - a local chrome run on the host
-#                              that also serves the lane, the workers and
-#                              the gateway manufactures the 118-class
-#                              wait_js starvation reds it then blames on
-#                              the tree. Set it to a single recipe wrapper
-#                              when a red must be reproduced by hand; the
-#                              journeys law allows ONE recipe locally,
-#                              never the suite. Flags allowed - the gate
-#                              runs it through bash -c. Setting it re-arms
-#                              the lane preconditions below.
+#   TRAIN_JOURNEYS_LEG=1       arms the default journeys leg - the regression
+#                              set on a PRIVATE lane built from the tree under
+#                              test (the journeys leg below). OFF by default
+#                              on every host: armed here, the 19-recipe set
+#                              reds from environment classes while CI is green
+#                              on the same tree, so landings would be refused
+#                              by the host, not the work (ruling 2026-12-09,
+#                              option 2). Turn it on only after a full-set run
+#                              has been green on this host twice in a row under
+#                              normal load. Off, the gate log prints one line
+#                              naming the skip and this switch.
+#   TRAIN_JOURNEYS_CMD         the hand-run debugging unit. UNSET by
+#                              default and independent of
+#                              TRAIN_JOURNEYS_LEG: setting it runs ONE
+#                              command in place of the default leg. Set it to
+#                              a single recipe wrapper when a red must be
+#                              reproduced by hand; it replaces the default leg
+#                              WHOLE. Flags allowed - the gate runs it through
+#                              bash -c. Setting it re-arms the lane
+#                              preconditions below.
 #   OMEGA_HOME / OMEGA_BIN     the SERVING lane home the journey recipes seed
 #                              into (used only when TRAIN_JOURNEYS_CMD is
 #                              set). Unset, the train derives <checkout>/bin
 #                              and refuses BEFORE the merge when it cannot - a
 #                              gate that cannot run green is a precondition,
-#                              never a post-merge demote
-#   JOURNEY_BASE_URL           the served lane the journeys gate drives
-#                              (default: run.sh's own http://127.0.0.1:8098);
-#                              checked healthy as a precondition
+#                              never a post-merge demote. The default leg
+#                              builds its own binary and scratch home.
+#   JOURNEY_BASE_URL           the served lane the TRAIN_JOURNEYS_CMD
+#                              debugging unit drives (default: run.sh's own
+#                              http://127.0.0.1:8098); checked healthy as a
+#                              precondition. The default leg picks a free
+#                              loopback port instead - never the standing
+#                              lane.
+#   TRAIN_JOURNEY_BUILD_CMD    fixture seam: replaces the default leg's
+#                              `go build -o <scratch>/omega ./cmd/omega`.
+#   TRAIN_JOURNEY_SERVE_CMD    fixture seam: replaces the default leg's
+#                              `<scratch>/omega serve` (run through bash -c).
 #   TRAIN_RECONCILER_ASSIGNEE  profile that takes third-strike cards
 #                              (default: default)
 #   TRAIN_NO_PUSH=1            same as --no-push
@@ -156,26 +171,40 @@ _pin_hits="$(grep -vE '^[[:space:]]*#' "$_PIN_SELF" | grep -nE "$_PIN_SHAPE" || 
 # strike (the card stays queued), 4 demoted to ready (rebase strikes, replay
 # anomalies, no-op merges, red gates), 5 third strike -> reconciler card,
 # 6 red battery (a card or the whole batch un-landed), 7 the pinned card has
-# nothing to land (already merged, or no branch). A BATCH pass that landed
-# some cards and dropped others exits with the FIRST failure code - the
-# landed cards are durable (markers + pushed), the log names what landed.
+# nothing to land (already merged, or no branch), 8 journeys precondition
+# refusal after the merge (the private lane never measured the tree - the
+# batch is un-landed, every card keeps its status and branch, nothing is
+# commented: this is an environment refusal, not a tree red). A BATCH pass
+# that landed some cards and dropped others exits with the FIRST failure
+# code - the landed cards are durable (markers + pushed), the log names what
+# landed.
 
 BASE="dev"
 PUSH=1
 [ "${TRAIN_NO_PUSH:-}" = "1" ] && PUSH=0
 HERMES_BIN="${HERMES:-hermes}"
-# The local battery carries NO browser leg (card t_a78c6f3a, Endo ruling
-# 2026-11-22): the validation journeys belong to CI, which runs the regression
-# set on every push to dev (.github/workflows/ci.yml). The one host that can
-# serve the lane also runs the workers and the gateway, so a local chrome
-# battery starves itself and reports the starvation as a tree red (journey
-# 118: wait_js 30s/39s timeouts two nights running with 47 recipes green
-# around it). The local critical path is the fast battery: gate-deps, go
-# test, go test -race, the static gate, the lane rebuild. No local chrome at
-# all, not even a subset - the lane-smoke covers boot liveness, and any local
-# chrome recreates the starvation class at smaller scale. TRAIN_JOURNEYS_CMD
-# stays as the debugging seam: ONE command, one recipe, never the suite.
+# The battery's browser leg runs BEFORE the push (card t_0f125e6a, Endo
+# ruling 2026-12-08, superseding the 2026-11-22 CI-only ruling): the
+# regression set against a PRIVATE lane built from the tree under test. The
+# 11-22 ruling moved the legs into CI because the one host that serves a
+# lane also runs the workers and the gateway, so a local chrome battery
+# starved itself and reported the starvation as a tree red (journey 118:
+# wait_js 30s/39s two nights running with 47 recipes green around it). The
+# trade it accepted - a browser red arriving 20-40 min after the push - let
+# the dev tip stay red for nine hours and froze every spawn, so isolation
+# replaced the omission: the leg owns its lane, its scratch home and its
+# port, and it is the ONLY gate-scale work in the window (the tick runs
+# nothing beside it). CI keeps its `Journeys regression` job as the
+# runner-side certification. TRAIN_JOURNEYS_CMD stays the debugging seam: one
+# command replacing the default leg (docs/pipeline.md).
+#
+# The leg is armed only by TRAIN_JOURNEYS_LEG=1 and is OFF by default
+# (ruling 2026-12-09, option 2): measured on this host, the 19-recipe set
+# reds from environment classes while CI is green on the same tree. The
+# switch turns it on only after a full-set run has been green on this host
+# twice in a row under normal load.
 JOURNEYS_CMD="${TRAIN_JOURNEYS_CMD:-}"
+JOURNEYS_LEG="${TRAIN_JOURNEYS_LEG:-0}"
 SANDBOX_TESTS="${TRAIN_SANDBOX_TESTS:-0}"
 RECONCILER_ASSIGNEE="${TRAIN_RECONCILER_ASSIGNEE:-default}"
 PIN="${TRAIN_CARD:-}"
@@ -191,13 +220,17 @@ note() { echo "==> train: $*"; }
 # stderr both carry. The ratchet prints its symbol list in ascending order
 # LAST in the log, so a byte tail keeps the verdict and drops the FIRST
 # lines - where the landing's own orphan sits. The code-health block carries
-# its own bound (judge caps each budget at 60 lines), so take it whole;
-# every other red keeps the line tail.
+# its own bound (judge caps each budget at 60 lines), so take it whole; the
+# journeys leg's block (header, receipt, one line per red recipe, verdict)
+# fits the same way, and its receipt must survive for the card's evidence.
+# Every other red keeps the line tail.
 red_evidence() {
   local log="$1" block
   block=""
   if grep -q '^CODE-HEALTH RED' "$log" 2>/dev/null; then
     block="$(awk '/^==> code-health/ { seen = 1 } seen { print } seen && /^CODE-HEALTH RED/ { exit }' "$log")"
+  elif grep -q '^journeys leg:' "$log" 2>/dev/null; then
+    block="$(awk '/^==> validation journeys/ { seen = 1 } seen { print }' "$log")"
   fi
   if [ -n "$block" ]; then
     printf '%s\n' "$block"
@@ -285,6 +318,252 @@ sandbox_gates() {
   powershell.exe -NoProfile -ExecutionPolicy Bypass \
     -File scripts/sandbox-tests.ps1 -Worktree "$worktree" -Gates "$gates" \
     -TimeoutMinutes "${TRAIN_SANDBOX_TIMEOUT_MIN:-45}"
+}
+
+# ---- the journeys leg (the battery's browser battery) -------------------
+# Ruling 2026-12-08 (card t_0f125e6a) supersedes the 2026-11-22 CI-only
+# ruling: the battery runs the regression set against a PRIVATE lane serving
+# THE TREE UNDER TEST, before the push. The standing dev lane (:8098)
+# belongs to the workers and the gateway - a gate that drove it would measure
+# somebody else's bytes, the red the bisect cannot attribute. The leg builds
+# the binary from this tree (the SPA bundle is this tree's own api/static,
+# made true by the embed-lane leg directly above), serves it on a free-picked
+# loopback port with a provider-less scratch home, and runs
+# scripts/journeys/run.sh --regression. It IS the gate window: the tick runs
+# nothing gate-scale beside it. The leg is armed by TRAIN_JOURNEYS_LEG=1 only
+# (JOURNEYS_LEG above); off, gates_pass prints the skip line and the landing
+# goes out unmeasured by this host, certified by CI as before.
+#
+# Returns 0 green, 1 TREE RED (a recipe failed), 75 PRECONDITION (the lane
+# never measured the tree: no toolchain, lane never came up, browser
+# unpinned). The caller keeps that split - 75 is never a tree red.
+#
+# The body runs in journeys_leg_body; journeys_leg wraps it so the lane is
+# stopped and the scratch dir removed on EVERY path, red or precondition.
+
+# pick_free_port: one free loopback port. Never 8098 - the standing dev lane
+# owns it. python's ephemeral bind is the probe; without python a /dev/tcp
+# connect test over a window, and the lane start's own death check covers a
+# lost race (the leg retries).
+pick_free_port() {
+  local py p
+  py="$(command -v python || command -v python3 || true)"
+  if [ -n "$py" ]; then
+    p="$("$py" -c 'import socket
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+print(s.getsockname()[1])
+s.close()' 2>/dev/null || true)"
+    if [ -n "$p" ]; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+  fi
+  for p in $(seq 18100 18300); do
+    if ! (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# wait_health <url> <pid>: bounded poll on the lane's /health. Non-zero when
+# the process died (a lost port race - the caller retries on a fresh port) or
+# the budget ran out.
+wait_health() {
+  local url="$1" pid="$2" i=0
+  while [ "$i" -lt 60 ]; do
+    kill -0 "$pid" 2>/dev/null || return 1
+    if curl -sf -m 2 "$url/health" >/dev/null 2>&1; then return 0; fi
+    sleep 1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+# journeys_lane_pid holds the leg's one background process. lane_stop is the
+# ONE teardown: the EXIT/INT/TERM trap and every leg exit path call it, so a
+# red leg never leaves a listener behind.
+journeys_lane_pid=""
+lane_stop() {
+  local i=0
+  [ -n "$journeys_lane_pid" ] || return 0
+  kill "$journeys_lane_pid" 2>/dev/null || true
+  while [ "$i" -lt 20 ] && kill -0 "$journeys_lane_pid" 2>/dev/null; do
+    sleep 0.2
+    i=$((i + 1))
+  done
+  if kill -0 "$journeys_lane_pid" 2>/dev/null; then
+    kill -9 "$journeys_lane_pid" 2>/dev/null || true
+  fi
+  wait "$journeys_lane_pid" 2>/dev/null || true
+  journeys_lane_pid=""
+}
+
+# journeys_scratch remembers the scratch dir (MSYS spelling, so rm can take
+# it) for the wrapper's cleanup.
+journeys_scratch=""
+
+# journeys_leg: the cleanup wrapper. The lane is stopped and the scratch dir
+# (binary, lane.db, home: ~40 MB) removed on every path - green, tree red or
+# precondition - so no landing leaves a listener or a temp tree behind.
+journeys_leg() {
+  local jrc=0
+  journeys_leg_body || jrc=$?
+  lane_stop
+  trap - EXIT INT TERM HUP
+  if [ -n "$journeys_scratch" ]; then rm -rf "$journeys_scratch"; fi
+  journeys_scratch=""
+  return "$jrc"
+}
+
+journeys_leg_body() {
+  local scratch jhome jbin jlog lane_log repo_native url port attempt
+  local started secs rc nrec reds line name
+  if ! command -v go >/dev/null 2>&1; then
+    echo "journeys leg: PRECONDITION REFUSAL - no go toolchain on this host to build ./cmd/omega"
+    return 75
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "journeys leg: PRECONDITION REFUSAL - no curl on this host to poll /health"
+    return 75
+  fi
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/train-journeys.XXXXXX")" || {
+    echo "journeys leg: PRECONDITION REFUSAL - cannot create a scratch dir under ${TMPDIR:-/tmp}"
+    return 75
+  }
+  journeys_scratch="$scratch"
+  # Native tools (go.exe, the built omega.exe) cannot open an MSYS /tmp path;
+  # the scratch dir is handed to them in native spelling when cygpath can.
+  if command -v cygpath >/dev/null 2>&1; then scratch="$(cygpath -m "$scratch")"; fi
+  jhome="$scratch/home"
+  jbin="$scratch/omega"
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) jbin="$jbin.exe" ;; esac
+  jlog="$scratch/suite.log"
+  lane_log="$scratch/lane.log"
+  mkdir -p "$jhome/config" || {
+    echo "journeys leg: PRECONDITION REFUSAL - cannot create the scratch lane home $jhome"
+    return 75
+  }
+
+  # The CI lane shape (.github/workflows/ci.yml, "Boot the validation lane"):
+  # a provider-less home, so no recipe reaches a model - /models answers
+  # empty and the model-driven recipes SKIP loudly. default_workspace pins
+  # the served surface at the repo: a scratch home without it reds recipe
+  # 120 on Windows with "path escapes the working directory".
+  repo_native="$(pwd -W 2>/dev/null || pwd)"
+  if ! cat >"$jhome/config/config.yaml" <<LANE_CONFIG
+provider:
+  type: ollama
+  model_name: dummy
+  host: http://127.0.0.1:9
+server:
+  default_workspace: "$repo_native"
+LANE_CONFIG
+  then
+    echo "journeys leg: PRECONDITION REFUSAL - cannot write the lane config"
+    return 75
+  fi
+
+  echo "==> validation journeys (regression set on a private lane from this tree)"
+  echo "    lane home: $jhome"
+  rc=0
+  if [ -n "${TRAIN_JOURNEY_BUILD_CMD:-}" ]; then
+    bash -c "$TRAIN_JOURNEY_BUILD_CMD" >"$scratch/build.log" 2>&1 || rc=$?
+  else
+    go build -o "$jbin" ./cmd/omega >"$scratch/build.log" 2>&1 || rc=$?
+  fi
+  if [ "$rc" != 0 ]; then
+    echo "journeys leg: BUILD RED - ./cmd/omega does not build from this tree (a tree red, not a lane red)"
+    tail -n 20 "$scratch/build.log" 2>/dev/null || true
+    return 1
+  fi
+
+  # Serve the tree under test. A lost port race kills the process at once;
+  # the poll reads that death and retries on a fresh port instead of burning
+  # the health budget. The shutdown trap is installed BEFORE the boot loop:
+  # a signal during the /health poll must not leave a serve running. The
+  # signal handlers exit after the teardown - a gate that was told to stop
+  # does not go on to measure anything.
+  trap 'lane_stop' EXIT
+  trap 'lane_stop; exit 143' TERM
+  trap 'lane_stop; exit 130' INT
+  trap 'lane_stop; exit 129' HUP
+  for attempt in 1 2 3; do
+    port="$(pick_free_port)" || {
+      echo "journeys leg: PRECONDITION REFUSAL - cannot pick a free loopback port"
+      return 75
+    }
+    : >"$lane_log"
+    if [ -n "${TRAIN_JOURNEY_SERVE_CMD:-}" ]; then
+      env OMEGA_HOME="$jhome" OMEGA_BIN="$jbin" OMEGA_MODEL=dummy \
+        OMEGA_HOST=http://127.0.0.1:9 OMEGA_PORT="$port" \
+        OMEGA_DB_PATH="$jhome/lane.db" \
+        bash -c "$TRAIN_JOURNEY_SERVE_CMD" >"$lane_log" 2>&1 &
+    else
+      env OMEGA_HOME="$jhome" OMEGA_BIN="$jbin" OMEGA_MODEL=dummy \
+        OMEGA_HOST=http://127.0.0.1:9 OMEGA_PORT="$port" \
+        OMEGA_DB_PATH="$jhome/lane.db" \
+        "$jbin" serve >"$lane_log" 2>&1 &
+    fi
+    journeys_lane_pid=$!
+    url="http://127.0.0.1:$port"
+    if wait_health "$url" "$journeys_lane_pid"; then break; fi
+    lane_stop
+    echo "journeys leg: lane boot attempt $attempt on :$port failed"
+  done
+  if [ -z "$journeys_lane_pid" ]; then
+    echo "journeys leg: PRECONDITION REFUSAL - the private lane never came up; this says nothing about the tree"
+    tail -n 20 "$lane_log" 2>/dev/null || true
+    return 75
+  fi
+  echo "    lane: $url (pid $journeys_lane_pid)"
+
+  started="$(date +%s)"
+  rc=0
+  ( JOURNEY_BASE_URL="$url" JOURNEY_AB_REQUIRE_VERSION=1 \
+    OMEGA_HOME="$jhome" OMEGA_BIN="$jbin" \
+    bash scripts/journeys/run.sh --regression ) >"$jlog" 2>&1 || rc=$?
+  secs=$(( $(date +%s) - started ))
+  lane_stop
+
+  # One receipt line, green or red. n counts the recipes run.sh actually
+  # started (a model-less lane's SKIPped recipes are not "run").
+  nrec="$(grep -cE '^journeys: .*[[:space:]]running$' "$jlog" 2>/dev/null || true)"
+  [ -n "$nrec" ] || nrec=0
+  echo "journeys leg: $nrec recipes, ${secs}s"
+  # The verdict lines go LAST, so red_evidence's byte tail keeps every name.
+  # run.sh prints one "journeys: <name> ... RED (...)" line per failing
+  # recipe, followed by its own evidence lines ("  | ...").
+  reds=0
+  while IFS= read -r line; do
+    case "$line" in
+      "journeys: "*" RED ("*)
+        name="$(sed -E 's/^journeys:[[:space:]]*([^[:space:]]+)[[:space:]]+RED.*/\1/' <<<"$line")"
+        printf 'journey RED %s: %s\n' "$name" "$line"
+        reds=$((reds + 1))
+        ;;
+      "  | "*)
+        printf '    %s\n' "$line"
+        ;;
+    esac
+  done <"$jlog"
+  if [ "$reds" -eq 0 ] && grep -q '^journeys: RED' "$jlog"; then
+    printf 'journey RED (unnamed): %s\n' "$(grep -m1 '^journeys: RED' "$jlog")"
+    reds=1
+  fi
+  if [ "$rc" = 0 ]; then
+    echo "journeys leg: green"
+    return 0
+  fi
+  if [ "$reds" -gt 0 ]; then
+    echo "journeys leg: RED - the landing is refused (docs/pipeline.md)"
+    return 1
+  fi
+  echo "journeys leg: PRECONDITION REFUSAL - the suite died before measuring the tree (rc $rc, no recipe red)"
+  tail -n 20 "$jlog" 2>/dev/null || true
+  return 75
 }
 
 gates_pass() {
@@ -394,17 +673,21 @@ gates_pass() {
   else
     echo "embed lane absent in this checkout - skipping (static/ change gate lives in the lane)"
   fi
-  # The journeys are CI-owned: the battery carries no browser leg at all (see
-  # JOURNEYS_CMD). A TRAIN_JOURNEYS_CMD is the hand-run debugging unit, and it
-  # is the only way a local chrome ever starts.
-  if [ -z "$JOURNEYS_CMD" ]; then
-    echo "==> validation journeys: CI-owned (push-triggered)"
-  elif [ "${GATE_PROBE:-0}" = "1" ]; then
+  # The browser battery: the regression set against a private lane from THIS
+  # tree, before the push (ruling 2026-12-08; see the legs block above). A
+  # probe skips it - a probe tree has no served build, and a browser red
+  # cannot be attributed by a probe. TRAIN_JOURNEYS_CMD still replaces the
+  # default leg with one hand-run debugging command. The default leg itself
+  # is armed only by TRAIN_JOURNEYS_LEG=1 (JOURNEYS_LEG above, off by
+  # default per the 2026-12-09 ruling); off, the skip line names the switch
+  # so no landing is silently unmeasured here.
+  if [ "${GATE_PROBE:-0}" = "1" ]; then
     echo "==> validation journeys: SKIPPED (probe gate: the served lane measures the LANE, not this tree)"
-  elif [ ! -f "$journeys_path" ]; then
-    echo "journeys command is set but missing: $journeys_path (from '$JOURNEYS_CMD')" >&2
-    exit 1
-  else
+  elif [ -n "$JOURNEYS_CMD" ]; then
+    if [ ! -f "$journeys_path" ]; then
+      echo "journeys command is set but missing: $journeys_path (from '$JOURNEYS_CMD')" >&2
+      exit 1
+    fi
     echo "==> validation journeys (TRAIN_JOURNEYS_CMD debugging unit)"
     echo "    lane env: OMEGA_HOME=${OMEGA_HOME:-<unset>} OMEGA_BIN=${OMEGA_BIN:-<unset>} base ${JOURNEY_BASE_URL:-<run.sh default>}"
     # An override whose WHOLE value is a path (spaces allowed) runs as one
@@ -414,6 +697,28 @@ gates_pass() {
     else
       bash -c "$JOURNEYS_CMD" || exit 1
     fi
+  elif [ -d cmd/omega ]; then
+    # An omega tree owes the suite: a checkout that carries cmd/omega but no
+    # regression set is a broken tree, not a tree without a gate. Refuse as a
+    # precondition (75) - never a silent skip and never a tree red. This
+    # check runs before the switch: the tree's shape is not a host decision.
+    if [ ! -f scripts/journeys/run.sh ] || [ ! -f scripts/journeys/regression.list ]; then
+      echo "journeys leg: PRECONDITION REFUSAL - ./cmd/omega exists but scripts/journeys/{run.sh,regression.list} is missing from this tree"
+      exit 75
+    fi
+    if [ "$JOURNEYS_LEG" != "1" ]; then
+      echo "==> validation journeys: SKIPPED (journeys leg OFF on this host - set TRAIN_JOURNEYS_LEG=1 to run the regression set before the push; turn it on only after the full set has been green here twice in a row under normal load - docs/pipeline.md)"
+    else
+      jrc=0
+      journeys_leg || jrc=$?
+      case "$jrc" in
+        0) ;;
+        75) exit 75 ;;
+        *) exit 1 ;;
+      esac
+    fi
+  else
+    echo "==> validation journeys: SKIPPED (no ./cmd/omega in this tree - not an omega checkout)"
   fi
   echo "FIN"
 }
@@ -785,8 +1090,8 @@ fi
 # card was demoted on it. A gate that cannot run green is a PRECONDITION:
 # it refuses HERE, before anything is rebased or merged, and the card keeps
 # its status, its branch and its verdict. It applies exactly when a
-# TRAIN_JOURNEYS_CMD names a local chrome run - the CI-owned default has no
-# lane to check.
+# TRAIN_JOURNEYS_CMD names a local chrome run - the default journeys leg
+# boots its own lane and needs no caller env.
 journeys_will_run() { [ -z "${TRAIN_GATES_CMD:-}" ] && [ -n "$JOURNEYS_CMD" ]; }
 
 lane_home_usable() {  # <dir>: a serving lane home - its config + serve binary
@@ -1248,17 +1553,52 @@ Bisect log: ${bisect_log:-<none>}"
   done
 }
 
+# unland_precondition: the journeys lane never measured the tree. The merges
+# are local only, so dev goes back to the batch base and no card is touched -
+# no demote, no strike, no comment. A red the tree did not cause never costs
+# the card its status (the same law as the pre-merge refusal).
+unland_precondition() {
+  git checkout -q "$BASE" 2>/dev/null || true
+  git reset -q --hard "$batch_base"
+  git clean -qfd api/static >/dev/null 2>&1 || true
+  note "un-landed the whole batch (precondition, not a tree red): $BASE back to ${batch_base:0:12}"
+}
+
 run_battery "$batch_base"
 bisect_used="no"
 
 if [ "$gates_rc" != "0" ]; then
   red_evidence "$gates_log" >&2 || true
+  if [ "$gates_rc" = "75" ]; then
+    # The private lane never came up (or the browser is unpinned): an
+    # environment refusal, never a tree red. Nothing is pushed, no card is
+    # demoted, and the log above carries the lane tail.
+    note "journeys precondition refusal (not a tree red): the private lane never measured the tree - nothing lands, the cards keep their status and branches"
+    unland_precondition
+    note "batch: cards=$batch_ids battery=${battery_total}s runs=$battery_runs bisect=no (journeys precondition) landed=0"
+    exit 8
+  fi
+  journeys_red=0
+  if grep -q '^journey RED ' "$gates_log"; then journeys_red=1; fi
   CULPRIT=""
+  if [ "$journeys_red" = "1" ] && [ "${#B_LAND[@]}" -gt 1 ]; then
+    # A probe battery skips the browser leg, so the walk cannot attribute a
+    # journeys red - it would report every candidate green and name nothing.
+    bisect_used="no (journeys red, unattributed)"
+    note "red journeys over ${#B_LAND[@]} merged card(s): a probe battery skips the browser leg, so the walk cannot attribute it - un-landing the WHOLE batch"
+    rollback_batch "$gates_log"
+    note "batch: cards=$batch_ids battery=${battery_total}s runs=$battery_runs bisect=$bisect_used landed=0"
+    exit 6
+  fi
   if [ "${#B_LAND[@]}" = "1" ]; then
     # One merged card is its own attribution - a walk over one candidate
     # would cost two probe batteries to say what the batch already says.
     CULPRIT="${B_LAND[0]%%|*}"
-    bisect_used="no (single card $CULPRIT)"
+    if [ "$journeys_red" = "1" ]; then
+      bisect_used="no (journeys red, single card $CULPRIT)"
+    else
+      bisect_used="no (single card $CULPRIT)"
+    fi
     note "red gate: battery rc $gates_rc on the one merged card $CULPRIT - no walk needed"
   else
     note "red gate: battery rc $gates_rc over ${#B_LAND[@]} merged card(s) - walking the batch"
@@ -1305,9 +1645,11 @@ note "batch: cards=$batch_ids battery=${battery_total}s runs=$battery_runs bisec
 # (a green pass prints no gate detail, and a permanent ruling nobody can see
 # is how a "temporary" workaround becomes invisible debt - t_7cc44bf1).
 grep -m1 'race leg skipped' "$gates_log" 2>/dev/null || true
-# The CI-owned journeys line rides the same law: the browser gate is not in
-# this pass, so the pass log says where it went.
-grep -m1 'validation journeys: CI-owned' "$gates_log" 2>/dev/null || true
+# The journeys line rides the same law: the leg's own header (private lane or
+# the skip naming where it went) and its recipe-count receipt, so a green pass
+# states whether the browser gate measured this landing and what it cost.
+grep -m1 '^==> validation journeys' "$gates_log" 2>/dev/null || true
+grep -m1 '^journeys leg:' "$gates_log" 2>/dev/null || true
 
 # ---- land --------------------------------------------------------------
 

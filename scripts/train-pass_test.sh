@@ -989,7 +989,7 @@ grep -q "is not healthy" "$HARNESS/run.out" || badf "S10c: refusal must name the
 [ "$(status_of t_deadlane)" = "done" ] || badf "S10c: a lane red at precondition time never demotes, got $(status_of t_deadlane)"
 grep -q "DONE t_deadlane" "$HARNESS/run.out" && badf "S10c: nothing may land on a dead lane"
 
-echo "== S10d: the default battery owns NO journeys leg - CI does (t_a78c6f3a)"
+echo "== S10d: a tree with no ./cmd/omega skips the journeys leg loudly (ruling 2026-12-08)"
 ok
 
 mk_harness
@@ -998,20 +998,20 @@ new_board
 fixture_journeys
 fixture_lane_home
 git -C "$REPO" add -A
-git -C "$REPO" commit -qm "test(fixture): journeys suite + lane home, no override"
-card_branch t_cijur 655
+git -C "$REPO" commit -qm "test(fixture): journeys suite + lane home, no cmd/omega"
+card_branch t_noomega 655
 lane_stub
 export JOURNEY_WITNESS="$HARNESS/journey.env"
 run_with_lane ok
 unset JOURNEY_WITNESS
 if [ "$rc" != 0 ]; then badf "S10d: expected rc 0, got $rc: $(cat "$HARNESS/run.out")"; fi
 [ -f "$HARNESS/journey.env" ] &&
-  badf "S10d: the suite ran LOCALLY without an override - the battery must carry no browser leg"
-[ "$(grep -c 'validation journeys: CI-owned (push-triggered)' "$HARNESS/run.out")" = 1 ] ||
-  badf "S10d: the pass log must carry exactly one CI-owned journeys line: $(cat "$HARNESS/run.out")"
+  badf "S10d: the suite ran in a tree that has no ./cmd/omega to serve - the default leg must skip"
+grep -q 'validation journeys: SKIPPED (no ./cmd/omega in this tree' "$HARNESS/run.out" ||
+  badf "S10d: the pass log must name the skip: $(cat "$HARNESS/run.out")"
 grep -q "journeys lane home" "$HARNESS/run.out" &&
-  badf "S10d: no override means no lane precondition and no derived lane home: $(cat "$HARNESS/run.out")"
-grep -q "DONE t_cijur" "$HARNESS/run.out" || badf "S10d: no landing: $(cat "$HARNESS/run.out")"
+  badf "S10d: no override means no pre-merge lane precondition: $(cat "$HARNESS/run.out")"
+grep -q "DONE t_noomega" "$HARNESS/run.out" || badf "S10d: no landing: $(cat "$HARNESS/run.out")"
 
 echo "== S11: TRAIN_JOURNEYS_CMD replaces the whole command (no flag injected, spaces allowed)"
 ok
@@ -1348,6 +1348,83 @@ run_go_push() {
       "$TRAIN" >"$HARNESS/run.out" 2>&1 ) || rc=$?
 }
 
+# ---- the journeys leg fixtures ------------------------------------------
+# A tree shaped like a real omega checkout: ./cmd/omega (the leg's build
+# target) plus the regression set. The suite stub witnesses the env the leg
+# handed it and answers STUB_JOURNEY_VERDICT: green (default) lands, red is a
+# recipe failure (exit 1), infra is a suite death before any recipe (exit 2,
+# the unpinned-browser shape).
+journey_tree() {
+  mkdir -p "$REPO/cmd/omega" "$REPO/scripts/journeys"
+  printf 'package main\n\nfunc main() {}\n' >"$REPO/cmd/omega/main.go"
+  printf '60-fixture t_test - a stub regression entry\n' >"$REPO/scripts/journeys/regression.list"
+  cat >"$REPO/scripts/journeys/run.sh" <<'JR'
+#!/usr/bin/env bash
+{
+  printf 'BASE=%s\n' "${JOURNEY_BASE_URL:-unset}"
+  printf 'PIN=%s\n' "${JOURNEY_AB_REQUIRE_VERSION:-unset}"
+  printf 'OMEGA_HOME=%s\n' "${OMEGA_HOME:-unset}"
+  printf 'OMEGA_BIN=%s\n' "${OMEGA_BIN:-unset}"
+} >"${JOURNEY_WITNESS:-/dev/null}"
+printf 'journeys: 60-fixture                    running\n'
+case "${STUB_JOURNEY_VERDICT:-green}" in
+  red)
+    printf 'journeys: 60-fixture                    RED (2s of 120s)\n'
+    printf '  | [journey RED] the stub assertion failed\n'
+    printf 'journeys: suite done - 3s, green=0 skipped=0 red=1\n'
+    printf 'journeys: RED - failing: 60-fixture\n'
+    exit 1
+    ;;
+  infra)
+    printf 'journeys: JOURNEY_AB_REQUIRE_VERSION=1 - refusing to run the gate on an unpinned browser\n' >&2
+    exit 2
+    ;;
+esac
+printf 'journeys: 60-fixture                    green (2s of 120s)\n'
+printf 'journeys: suite done - 3s, green=1 skipped=0 red=0\n'
+exit 0
+JR
+  chmod +x "$REPO/scripts/journeys/run.sh"
+  git -C "$REPO" add -A
+  git -C "$REPO" commit -qm "test(fixture): journeys suite + cmd/omega"
+}
+
+# a lane stub: records its pid and the env the leg handed it, then stays up
+# until the leg's teardown kills it. The leg's curl stub (lane_stub) answers
+# /health, so no port is ever bound.
+journey_lane_stub() {
+  JBIN="$(posix_path "$HARNESS")/jbin"
+  mkdir -p "$JBIN"
+  cat >"$JBIN/serve.sh" <<'SV'
+#!/usr/bin/env bash
+printf '%s\n' "$$" >"${STUB_SERVE_PID:-/dev/null}"
+{
+  printf 'PORT=%s\n' "${OMEGA_PORT:-unset}"
+  printf 'HOME=%s\n' "${OMEGA_HOME:-unset}"
+  printf 'BIN=%s\n' "${OMEGA_BIN:-unset}"
+} >"${STUB_SERVE_ENV:-/dev/null}"
+trap 'exit 0' TERM
+while :; do sleep 1; done
+SV
+  chmod +x "$JBIN/serve.sh"
+  export TRAIN_JOURNEY_BUILD_CMD="exit 0"
+  export TRAIN_JOURNEY_SERVE_CMD="exec bash '$JBIN/serve.sh'"
+}
+
+journey_stubs_unset() {
+  unset TRAIN_JOURNEY_BUILD_CMD TRAIN_JOURNEY_SERVE_CMD STUB_JOURNEY_VERDICT
+  unset JOURNEY_WITNESS STUB_SERVE_PID STUB_SERVE_ENV
+}
+
+# the real gate path with the journeys leg armed (push allowed; fixture_origin
+# is the remote "nothing was pushed" is read off). TRAIN_JOURNEYS_LEG=1 is the
+# switch the switchless S18f proves is off by default.
+run_journey_gate() {
+  rc=0
+  ( cd "$REPO" && PATH="$STUBBIN:$GOBIN_STUB:$PATH" GO_RACE_RC=0 STUB_LANE_HEALTH=ok \
+      TRAIN_JOURNEYS_LEG=1 "$TRAIN" >"$HARNESS/run.out" 2>&1 ) || rc=$?
+}
+
 echo "== S17a: a deadcode breach on the merged tree refuses BEFORE the push"
 ok
 
@@ -1440,6 +1517,244 @@ run_go_push
 unset CH_WITNESS TRAIN_GATES_CMD
 if [ "$rc" != 0 ]; then badf "S17c: the override must still land a tree it calls green (rc 0), got $rc: $(cat "$HARNESS/run.out")"; fi
 [ -f "$HARNESS/code-health.witness" ] && badf "S17c: the override must replace the whole list - the ratchet never runs"
+
+echo ""
+echo "== S18a: the default battery runs the regression set on a private lane and lands"
+ok
+
+mk_harness
+new_board
+new_repo
+fixture_go_module
+go_stub
+journey_tree
+fixture_origin
+card_branch t_jgreen 1000
+lane_stub
+journey_lane_stub
+export JOURNEY_WITNESS="$HARNESS/journey.env"
+export STUB_SERVE_PID="$HARNESS/serve.pid"
+export STUB_SERVE_ENV="$HARNESS/serve.env"
+run_journey_gate
+spid="$(cat "$HARNESS/serve.pid" 2>/dev/null || true)"
+journey_stubs_unset
+if [ "$rc" != 0 ]; then badf "S18a: expected rc 0, got $rc: $(cat "$HARNESS/run.out")"; fi
+[ -f "$HARNESS/journey.env" ] || badf "S18a: the regression suite never ran"
+grep -qE '^BASE=http://127\.0\.0\.1:[0-9]+$' "$HARNESS/journey.env" ||
+  badf "S18a: the suite must be handed JOURNEY_BASE_URL: $(cat "$HARNESS/journey.env")"
+grep -q 'BASE=http://127.0.0.1:8098' "$HARNESS/journey.env" &&
+  badf "S18a: the leg must never drive the standing :8098 lane"
+grep -q '^PIN=1$' "$HARNESS/journey.env" ||
+  badf "S18a: JOURNEY_AB_REQUIRE_VERSION must be 1: $(cat "$HARNESS/journey.env")"
+grep -q '^OMEGA_HOME=.*train-journeys' "$HARNESS/journey.env" ||
+  badf "S18a: the recipes must seed the scratch lane home: $(cat "$HARNESS/journey.env")"
+grep -qE '^OMEGA_BIN=.*omega(\.exe)?$' "$HARNESS/journey.env" ||
+  badf "S18a: the recipes must run the built binary: $(cat "$HARNESS/journey.env")"
+sport="$(sed -n 's/^PORT=//p' "$HARNESS/serve.env" 2>/dev/null)"
+bport="$(sed -n 's|^BASE=http://127.0.0.1:||p' "$HARNESS/journey.env" 2>/dev/null)"
+[ -n "$sport" ] || badf "S18a: the lane never saw a port"
+[ "$sport" = "8098" ] && badf "S18a: the lane must not take the standing port"
+[ "$sport" = "$bport" ] || badf "S18a: the suite must drive the port the leg served ($bport vs $sport)"
+grep -q '^HOME=.*train-journeys' "$HARNESS/serve.env" ||
+  badf "S18a: the served lane must use the leg's scratch home: $(cat "$HARNESS/serve.env")"
+grep -qE '^journeys leg: 1 recipes, [0-9]+s$' "$HARNESS/run.out" ||
+  badf "S18a: the pass log must carry the receipt: $(cat "$HARNESS/run.out")"
+grep -q "DONE t_jgreen" "$HARNESS/run.out" || badf "S18a: no landing: $(cat "$HARNESS/run.out")"
+[ -f "$REPO/t_jgreen.txt" ] || badf "S18a: the card's work must land on dev"
+if [ -z "$spid" ]; then badf "S18a: the lane stub never recorded its pid"; fi
+if kill -0 "$spid" 2>/dev/null; then badf "S18a: the lane must be killed before the pass exits (pid $spid alive)"; fi
+
+echo "== S18b: a red journey refuses the landing with the journey named; nothing is pushed"
+ok
+
+mk_harness
+new_board
+new_repo
+fixture_go_module
+go_stub
+journey_tree
+fixture_origin
+card_branch t_jred 1010
+lane_stub
+journey_lane_stub
+export STUB_JOURNEY_VERDICT=red
+export JOURNEY_WITNESS="$HARNESS/journey.env"
+export STUB_SERVE_PID="$HARNESS/serve.pid"
+pre="$(git -C "$REPO" rev-parse dev)"
+run_journey_gate
+spid="$(cat "$HARNESS/serve.pid" 2>/dev/null || true)"
+journey_stubs_unset
+if [ "$rc" != 6 ]; then badf "S18b: a red journey must un-land the batch (rc 6), got $rc: $(cat "$HARNESS/run.out")"; fi
+grep -qE '^journey RED 60-fixture: journeys: 60-fixture +RED \(' "$HARNESS/run.out" ||
+  badf "S18b: the pass must name the journey and its red line: $(cat "$HARNESS/run.out")"
+grep -q '\[journey RED\] the stub assertion failed' "$HARNESS/run.out" ||
+  badf "S18b: the recipe's own failing line must ride the evidence: $(cat "$HARNESS/run.out")"
+grep -qE '^journeys leg: 1 recipes, [0-9]+s$' "$HARNESS/run.out" ||
+  badf "S18b: the receipt must print on a red leg too: $(cat "$HARNESS/run.out")"
+[ "$(git -C "$REPO" rev-parse dev)" = "$pre" ] || badf "S18b: dev must be un-landed"
+[ "$(git -C "$ORIGIN" rev-parse --verify -q dev)" = "$pre" ] || badf "S18b: NOTHING may be pushed on a journeys red"
+[ "$(status_of t_jred)" = "ready" ] || badf "S18b: the red-gate shape sends the card back to ready, got $(status_of t_jred)"
+git -C "$REPO" show-ref --verify --quiet refs/heads/wt/t_jred || badf "S18b: the rebased branch must be kept"
+ev="$(sqlite3 "$KANBAN_DB" "SELECT body FROM task_comments WHERE task_id='t_jred';")"
+grep -q 'journey RED 60-fixture' <<<"$ev" || badf "S18b: the card evidence must carry the journey line: $ev"
+grep -qE 'journeys leg: 1 recipes, [0-9]+s' <<<"$ev" ||
+  badf "S18b: the card evidence must carry the leg's receipt: $ev"
+if [ -z "$spid" ]; then badf "S18b: the lane stub never recorded its pid"; fi
+if kill -0 "$spid" 2>/dev/null; then badf "S18b: a red leg must not leave a listener behind (pid $spid alive)"; fi
+
+echo "== S18c: GATE_PROBE=1 (--gate-only) still skips the browser leg"
+ok
+
+mk_harness
+new_board
+new_repo
+fixture_go_module
+go_stub
+journey_tree
+lane_stub
+journey_lane_stub
+export JOURNEY_WITNESS="$HARNESS/journey.env"
+export STUB_SERVE_PID="$HARNESS/serve.pid"
+mkdir -p "$HARNESS/gatetmp"
+rc=0
+( cd "$REPO" && TMPDIR="$HARNESS/gatetmp" PATH="$STUBBIN:$GOBIN_STUB:$PATH" GO_RACE_RC=0 \
+    "$TRAIN" --gate-only >"$HARNESS/run.out" 2>&1 ) || rc=$?
+journey_stubs_unset
+if [ "$rc" != 0 ]; then badf "S18c: a probe gate must stay green, got $rc: $(cat "$HARNESS/run.out")"; fi
+[ -f "$HARNESS/journey.env" ] && badf "S18c: the probe gate must not run the browser leg"
+[ -f "$HARNESS/serve.pid" ] && badf "S18c: the probe gate must not boot a lane"
+glog="$(ls -t "$HARNESS/gatetmp"/train-gates.*.log 2>/dev/null | head -1)"
+if [ -z "$glog" ]; then badf "S18c: the probe battery left no gate log under its TMPDIR"; fi
+grep -q 'validation journeys: SKIPPED (probe gate' "$glog" ||
+  badf "S18c: the probe gate log must name the skip: $(cat "$glog" 2>/dev/null)"
+
+echo "== S18d: a lane that never comes up is a precondition refusal - the card keeps its status"
+ok
+
+mk_harness
+new_board
+new_repo
+fixture_go_module
+go_stub
+journey_tree
+fixture_origin
+card_branch t_jlane 1020
+export TRAIN_JOURNEY_BUILD_CMD="exit 0"
+export TRAIN_JOURNEY_SERVE_CMD="exit 1"
+pre="$(git -C "$REPO" rev-parse dev)"
+# the health answer must come from a DEAD lane: the suite's curl stub is a
+# leftover from S18a/S18b, so it has to fail too (the real curl would).
+rc=0
+( cd "$REPO" && PATH="$STUBBIN:$GOBIN_STUB:$PATH" GO_RACE_RC=0 STUB_LANE_HEALTH=dead \
+    TRAIN_JOURNEYS_LEG=1 "$TRAIN" >"$HARNESS/run.out" 2>&1 ) || rc=$?
+unset TRAIN_JOURNEY_BUILD_CMD TRAIN_JOURNEY_SERVE_CMD
+if [ "$rc" != 8 ]; then badf "S18d: a dead lane must exit 8 (precondition), got $rc: $(cat "$HARNESS/run.out")"; fi
+grep -q 'PRECONDITION REFUSAL - the private lane never came up' "$HARNESS/run.out" ||
+  badf "S18d: the refusal must name the dead lane: $(cat "$HARNESS/run.out")"
+[ "$(git -C "$REPO" rev-parse dev)" = "$pre" ] || badf "S18d: the batch must be un-landed"
+[ "$(git -C "$ORIGIN" rev-parse --verify -q dev)" = "$pre" ] || badf "S18d: nothing may be pushed"
+[ "$(status_of t_jlane)" = "done" ] || badf "S18d: a precondition refusal never demotes, got $(status_of t_jlane)"
+git -C "$REPO" show-ref --verify --quiet refs/heads/wt/t_jlane || badf "S18d: the branch must survive"
+[ "$(sqlite3 "$KANBAN_DB" "SELECT count(*) FROM task_comments WHERE task_id='t_jlane';")" = "0" ] ||
+  badf "S18d: a precondition refusal posts nothing (no strike, no red-gate evidence)"
+
+echo "== S18e: a suite that dies before a recipe reds the tree is a precondition, not a tree red"
+ok
+
+mk_harness
+new_board
+new_repo
+fixture_go_module
+go_stub
+journey_tree
+fixture_origin
+card_branch t_jinfra 1030
+lane_stub
+journey_lane_stub
+export STUB_JOURNEY_VERDICT=infra
+export JOURNEY_WITNESS="$HARNESS/journey.env"
+export STUB_SERVE_PID="$HARNESS/serve.pid"
+pre="$(git -C "$REPO" rev-parse dev)"
+run_journey_gate
+spid="$(cat "$HARNESS/serve.pid" 2>/dev/null || true)"
+journey_stubs_unset
+if [ "$rc" != 8 ]; then badf "S18e: an infra death must exit 8, got $rc: $(cat "$HARNESS/run.out")"; fi
+grep -q 'PRECONDITION REFUSAL - the suite died before measuring the tree' "$HARNESS/run.out" ||
+  badf "S18e: the refusal must name the infra death: $(cat "$HARNESS/run.out")"
+grep -q 'journey RED ' "$HARNESS/run.out" && badf "S18e: an infra death is never a journey red"
+[ "$(git -C "$REPO" rev-parse dev)" = "$pre" ] || badf "S18e: the batch must be un-landed"
+[ "$(status_of t_jinfra)" = "done" ] || badf "S18e: the card keeps its status, got $(status_of t_jinfra)"
+if [ -n "$spid" ] && kill -0 "$spid" 2>/dev/null; then badf "S18e: the lane must be killed on a precondition death too"; fi
+
+echo "== S18f: with the switch unset the leg is OFF - the gate log names the skip and the switch, the landing proceeds"
+ok
+
+mk_harness
+new_board
+new_repo
+fixture_go_module
+go_stub
+journey_tree
+fixture_origin
+card_branch t_joff 1040
+lane_stub
+journey_lane_stub
+export JOURNEY_WITNESS="$HARNESS/journey.env"
+export STUB_SERVE_PID="$HARNESS/serve.pid"
+mkdir -p "$HARNESS/gateoff"
+rc=0
+( cd "$REPO" && TMPDIR="$HARNESS/gateoff" PATH="$STUBBIN:$GOBIN_STUB:$PATH" GO_RACE_RC=0 STUB_LANE_HEALTH=ok \
+    "$TRAIN" >"$HARNESS/run.out" 2>&1 ) || rc=$?
+journey_stubs_unset
+if [ "$rc" != 0 ]; then badf "S18f: the switch-off battery must land (rc 0), got $rc: $(cat "$HARNESS/run.out")"; fi
+[ -f "$HARNESS/journey.env" ] && badf "S18f: the switch-off gate must not run the regression set"
+[ -f "$HARNESS/serve.pid" ] && badf "S18f: the switch-off gate must not boot a lane"
+glog="$(ls -t "$HARNESS/gateoff"/train-gates.*.log 2>/dev/null | head -1)"
+if [ -z "$glog" ]; then badf "S18f: the battery left no gate log under its TMPDIR"; fi
+grep -q 'validation journeys: SKIPPED (journeys leg OFF on this host' "$glog" ||
+  badf "S18f: the gate log must name the skip: $(cat "$glog" 2>/dev/null)"
+grep -q 'TRAIN_JOURNEYS_LEG=1' "$glog" ||
+  badf "S18f: the skip line must name the switch: $(cat "$glog" 2>/dev/null)"
+grep -q "DONE t_joff" "$HARNESS/run.out" || badf "S18f: the landing must proceed with the leg off: $(cat "$HARNESS/run.out")"
+[ -f "$REPO/t_joff.txt" ] || badf "S18f: the card's work must land on dev"
+
+echo "== S18g: TRAIN_JOURNEYS_LEG=1 arms the leg - no skip line, the lane runs, the receipt prints, the scratch dir is removed"
+ok
+
+mk_harness
+new_board
+new_repo
+fixture_go_module
+go_stub
+journey_tree
+fixture_origin
+card_branch t_json 1050
+lane_stub
+journey_lane_stub
+export JOURNEY_WITNESS="$HARNESS/journey.env"
+export STUB_SERVE_PID="$HARNESS/serve.pid"
+export STUB_SERVE_ENV="$HARNESS/serve.env"
+mkdir -p "$HARNESS/gateon"
+rc=0
+( cd "$REPO" && TMPDIR="$HARNESS/gateon" PATH="$STUBBIN:$GOBIN_STUB:$PATH" GO_RACE_RC=0 STUB_LANE_HEALTH=ok \
+    TRAIN_JOURNEYS_LEG=1 "$TRAIN" >"$HARNESS/run.out" 2>&1 ) || rc=$?
+spid="$(cat "$HARNESS/serve.pid" 2>/dev/null || true)"
+journey_stubs_unset
+if [ "$rc" != 0 ]; then badf "S18g: the armed leg must land (rc 0), got $rc: $(cat "$HARNESS/run.out")"; fi
+[ -f "$HARNESS/journey.env" ] || badf "S18g: the switch must run the regression set"
+glog="$(ls -t "$HARNESS/gateon"/train-gates.*.log 2>/dev/null | head -1)"
+if [ -z "$glog" ]; then badf "S18g: the battery left no gate log under its TMPDIR"; fi
+grep -q 'validation journeys (regression set on a private lane from this tree)' "$glog" ||
+  badf "S18g: the armed gate must boot the private lane: $(cat "$glog" 2>/dev/null)"
+grep -q 'journeys leg OFF on this host' "$glog" &&
+  badf "S18g: the armed gate must not print the OFF skip line: $(cat "$glog" 2>/dev/null)"
+grep -qE '^journeys leg: 1 recipes, [0-9]+s$' "$glog" ||
+  badf "S18g: the armed gate must print the receipt: $(cat "$glog" 2>/dev/null)"
+grep -q "DONE t_json" "$HARNESS/run.out" || badf "S18g: no landing: $(cat "$HARNESS/run.out")"
+if [ -n "$spid" ] && kill -0 "$spid" 2>/dev/null; then badf "S18g: the lane must be killed before the pass exits"; fi
+if ls -d "$HARNESS"/gateon/train-journeys.* >/dev/null 2>&1; then
+  badf "S18g: the leg's scratch dir must be removed after the run: $(ls -d "$HARNESS"/gateon/train-journeys.*)"
+fi
 
 echo ""
 echo "train-pass_test: $pass ok, $fail failed"

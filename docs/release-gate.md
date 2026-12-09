@@ -112,15 +112,20 @@ Every red that burned a lane once enters the named regression set and
 runs forever: `scripts/journeys/regression.list` names the recipes and
 the pins that each past red must never trip again.
 
-- **Gate time** (every push to dev, in CI): `scripts/journeys/run.sh
---regression` in the `Journeys regression` job of
-  `.github/workflows/ci.yml` - the named set IS the merge gate's browser
-  leg, and it never runs on the landing host (a local chrome battery
-  starves itself beside the lane, the workers and the gateway; see
-  `docs/pipeline.md`, "The journeys gate is CI-owned"). The train pass
-  runs the fast battery only, and `scripts/factory-dispatch.sh` holds new
-  work while the dev tip's verdict is red or in flight. The full suite is
-  the nightly's (it builds the lane from the tree it tests).
+- **Gate time** (before every push, in the train pass, when the host's
+  `TRAIN_JOURNEYS_LEG=1` switch is armed; again on every push to dev, in CI):
+  `scripts/journeys/run.sh --regression`. The train battery
+  runs it on a private lane built from the merged tree - the named set IS
+  the merge gate's browser leg, and it never drives the standing lane (a
+  local chrome battery there starves itself beside the lane, the workers and
+  the gateway; see `docs/pipeline.md`, "The journeys gate runs before the
+  push"). The switch is off by default until a full-set run is green on the
+  landing host twice in a row. The `Journeys regression` job of
+  `.github/workflows/ci.yml` runs
+  the same set on a clean runner as the certification, and
+  `scripts/factory-dispatch.sh` holds new work while the dev tip's verdict
+  is red or in flight. The full suite is the nightly's (it builds the lane
+  from the tree it tests).
 - **Nightly**: the full suite includes the set.
 - **Tag time, the store-migration eval**: `.github/workflows/fixtures.yml`
   boots the release binary over a sanitized real-shape legacy store

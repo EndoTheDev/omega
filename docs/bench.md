@@ -114,7 +114,11 @@ forces them, and a changed `go.sum` refreshes the module cache. One run at a tim
 
 Gates are named, not free text: `go-vet` (`go vet ./...`), `go-test` (`go test ./...`)
 and `webui` (`node --test "test/*.test.ts"` in `webui\`). Journeys are not on the list:
-they are CI-owned and run nowhere locally, sandbox or not.
+the sandbox door runs the code and webui legs only. The journeys regression set runs
+in the train battery, against a private lane the pass builds from the merged tree
+(`docs/pipeline.md`, "The journeys gate runs before the push") when the host's
+`TRAIN_JOURNEYS_LEG=1` switch is armed - never inside the sandbox, and never against
+the standing lane.
 
 The receipt is `sandbox-tests\out\<run>\receipt.json`: the run id, the tree's HEAD and
 dirty-file count, and one record per gate with its command, exit code, duration, log
