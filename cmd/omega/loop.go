@@ -9,13 +9,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
-	"slices"
-	"maps"
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
@@ -50,20 +50,21 @@ func loopPersona() string {
 
 // cliLoop is the interactive loop state.
 type cliLoop struct {
-	ag    *agent.Agent
-	pctx  *agent.Context
-	store agent.StoreProvider
-	out   *bufio.Writer
-	in    *bufio.Reader
-	cfg   Config
-	trust trustFlags
-	cwd   string
-	ansi  bool
+	ag       *agent.Agent
+	pctx     *agent.Context
+	store    agent.StoreProvider
+	out      *bufio.Writer
+	in       *bufio.Reader
+	cfg      Config
+	trust    trustFlags
+	cwd      string
+	ansi     bool
+	storeOff bool
 
 	sessionID string
 	history   []core.Message
-	queued []string
-	sig    <-chan os.Signal
+	queued    []string
+	sig       <-chan os.Signal
 }
 
 // cmdLoop is the loop entry (bare `omega` and the legacy `chat` alias). A home without
@@ -104,6 +105,16 @@ func cmdLoop(configPath string, appendPrompts []string, trust trustFlags) error 
 	if err != nil {
 		return err
 	}
+	// The store module off leaves the seam nil; the loop keeps its own transcript, so
+	// it runs on a memory store instead - the same unsaved chat the serving floor gives
+	// an ephemeral session, never a write into a module the user switched off.
+	storeOff := store == nil
+	if storeOff {
+		store, err = memorySupply()
+		if err != nil {
+			return err
+		}
+	}
 	defer store.Close()
 	if logger != nil {
 		defer logger.Close()
@@ -113,16 +124,17 @@ func cmdLoop(configPath string, appendPrompts []string, trust trustFlags) error 
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 
 	lo := &cliLoop{
-		ag:    ag,
-		pctx:  pctx,
-		store: store,
-		out:   bufio.NewWriter(os.Stdout),
-		in:    bufio.NewReader(os.Stdin),
-		cfg:   cfg,
-		trust: trust,
-		cwd:   cwd(),
-		ansi:  loopColor(),
-		sig:   sig,
+		ag:       ag,
+		pctx:     pctx,
+		store:    store,
+		storeOff: storeOff,
+		out:      bufio.NewWriter(os.Stdout),
+		in:       bufio.NewReader(os.Stdin),
+		cfg:      cfg,
+		trust:    trust,
+		cwd:      cwd(),
+		ansi:     loopColor(),
+		sig:      sig,
 	}
 	// One-shot mode blocks waiting for late subagent results; the loop is interactive and
 	// never blocks, so carry the flag.
@@ -144,6 +156,9 @@ func loopColor() bool {
 }
 
 func (lo *cliLoop) banner() {
+	if lo.storeOff {
+		lo.printf("%sstore module is off - this chat is not saved%s\n\n", lo.s(ansiDim), lo.s(ansiReset))
+	}
 	lo.printf("%somega%s  %smodel %s%s\n\n",
 		lo.s(ansiBold), lo.s(ansiReset), lo.s(ansiDim), lo.ag.ModelName(), lo.s(ansiReset))
 	lo.printf("%sthe full app lives at %s - /help for command%s\n\n",

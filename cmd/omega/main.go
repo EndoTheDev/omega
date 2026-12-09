@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -615,7 +616,13 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 		}
 		st2 = st
 	}
-	if st2 == nil {
+	// The supply stands in for an ABSENT capsule only, and only while the user's switch is
+	// on: a capsule switched off in config.yaml must leave the seam nil, or the chat floor
+	// reads a live store while /modules reports the module off. The gate is the config
+	// list, never disabledModules - an agent layer folds every capsule its definition does
+	// not name into ALWAYS OFF (`store` among them, a scaffold names no toggles), and the
+	// supply is the only thing that opens a wake child's own agents/<name>/data/omega.db.
+	if st2 == nil && !slices.Contains(cfg.Disabled.Modules, "store") {
 		st2, err = openDefaultSupply(ctx, logger)
 		if err != nil {
 			return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, err
@@ -681,6 +688,17 @@ func wireCaptioner(cfg Config, pctx *agent.Context) {
 
 func signalContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+}
+
+// memorySupply is the CLI loop's store when the store module is switched off: the
+// conversation still runs and nothing reaches disk, the same unsaved-chat shape the
+// serving floor gives an ephemeral session.
+func memorySupply() (agent.StoreProvider, error) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		return nil, fmt.Errorf("open memory store: %w", err)
+	}
+	return s, nil
 }
 
 // openDefaultSupply opens the substrate-class default SUPPLY when no store capsule. The
@@ -1075,7 +1093,8 @@ func cmdRun(configPath string, args []string, trust trustFlags) error {
 		return fmt.Errorf("run requires a prompt argument")
 	}
 
-	cfg, err := LoadConfig(resolveConfigPath(configPath))
+	cfgPath := resolveConfigPath(configPath)
+	cfg, err := LoadConfig(cfgPath)
 	if err != nil {
 		return err
 	}
@@ -1099,7 +1118,9 @@ func cmdRun(configPath string, args []string, trust trustFlags) error {
 	if err != nil {
 		return err
 	}
-	defer store.Close()
+	if store != nil {
+		defer store.Close()
+	}
 	if logger != nil {
 		defer logger.Close()
 	}
@@ -1126,6 +1147,9 @@ func cmdRun(configPath string, args []string, trust trustFlags) error {
 	// session <id>: persist the run into the existing session (the wake contract). The
 	// session must exist - a typo'd id must fail loud, not fork a new one.
 	if sessionID != "" {
+		if store == nil {
+			return fmt.Errorf("run: --session %s: the store module is off in %s - enable it to persist a run", sessionID, cfgPath)
+		}
 		if _, err := store.GetSession(context.Background(), sessionID); err != nil {
 			return fmt.Errorf("run: --session %s: %w", sessionID, err)
 		}
