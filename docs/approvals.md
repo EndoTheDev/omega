@@ -193,17 +193,21 @@ reads `monitor`; an enforced block reads `detector`.
 ## Config keys
 
 ```yaml
-approvals:
-  mode: manual # off | manual | smart (default manual)
-  smart_policy: | # trusted operator policy the reviewer reads
-    ...
-  monitor:
-    log-only # log-only (default) | enforce - the request-only
-    # detector set's rollout: soak first, then enforce
-  judge_fail_closed:
-    false # the evidence-only judge unreachable:
-    # false = fail open, the human still decides
+trust:
+  approval:
+    mode: manual # off | manual | smart (default manual)
+    smart_policy: | # trusted operator policy the reviewer reads
+      ...
+    monitor: log-only # log-only (default) | enforce - the request-only
+      # detector set's rollout: soak first, then enforce
+    judge_fail_closed: false # the evidence-only judge unreachable:
+      # false = fail open, the human still decides
 ```
+
+The section is `trust.approval`: the approval guard is one part of the
+`trust` module, beside the gate and the verdict cards. A config that still
+carries a top-level `approvals:` section fails the load and names
+`trust.approval`.
 
 The decision model moved to provider settings: the
 `approvals_model` slot (`provider.approvals_model` in the settings

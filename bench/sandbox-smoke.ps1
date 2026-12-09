@@ -309,8 +309,9 @@ provider:
       api_key: ""
 server:
   port: 8099
-approvals:
-  mode: off
+trust:
+  approval:
+    mode: off
 '@
     Set-Content -Path (Join-Path $cfgDir 'config.yaml') -Value $yaml -Encoding ascii
 

@@ -15,8 +15,9 @@ server:
     - localhost:18099
     - 0.0.0.0:8099
     - localhost:8099
-approvals:
-  mode: off
+trust:
+  approval:
+    mode: off
 logging:
   enabled: true
   file: /home/omega/.omega/bench.log

@@ -704,3 +704,26 @@ func TestLoadConfigAcceptsServerSection(t *testing.T) {
 		t.Fatalf("server.port = %d, want 8097", cfg.Server.Port)
 	}
 }
+
+// TestShippedConfigsLoad is the repo's own config fixture: every tracked config the
+// loader or a harness reads must pass LoadConfig. A retired section left in one of
+// them fails here instead of at a user's first boot.
+func TestShippedConfigsLoad(t *testing.T) {
+	// Keep the legacy omega.json fold out of the real home.
+	t.Setenv("OMEGA_HOME", t.TempDir())
+
+	t.Run("shipped example", func(t *testing.T) {
+		// The example ships provider.model_name blank - the operator fills it - so the
+		// loader's own override stands in for the required field.
+		t.Setenv("OMEGA_MODEL", "fixture-model")
+		if _, err := LoadConfig(filepath.Join("examples", "config.yaml.example")); err != nil {
+			t.Fatalf("the shipped example config does not load: %v", err)
+		}
+	})
+
+	t.Run("bench image config", func(t *testing.T) {
+		if _, err := LoadConfig(filepath.Join("..", "..", "docker", "bench-config.yaml")); err != nil {
+			t.Fatalf("the bench image config does not load: %v", err)
+		}
+	})
+}
