@@ -16,8 +16,8 @@ func TestBuildPlugins(t *testing.T) {
 		t.Fatalf("buildPlugins returned error: %v", err)
 	}
 
-	// TUI retired: 19 in the web-module era.
-	const want = 22
+	// TUI retired: 23 in the server-web-module era.
+	const want = 23
 	if len(plugins) != want {
 		t.Fatalf("buildPlugins returned %d plugins, want %d", len(plugins), want)
 	}

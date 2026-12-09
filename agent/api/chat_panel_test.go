@@ -3,10 +3,10 @@ package api
 // The chat panel's tests: the view- model vocabulary's mapping, the mount.
 
 import (
-	"github.com/EndoTheDev/omega/agent"
 	"bufio"
 	"context"
 	"encoding/json"
+	"github.com/EndoTheDev/omega/agent"
 	"io"
 	"net/http"
 	httptest2 "net/http/httptest"
@@ -683,7 +683,7 @@ func TestChatActionStopThroughThePipe(t *testing.T) {
 	if !s.runs.active(sessionID) {
 		t.Fatal("run not live")
 	}
-	stopBody := `{"module":"http_channel","action":"stop","args":{"session":"` + sessionID + `"}}`
+	stopBody := `{"module":"server","action":"stop","args":{"session":"` + sessionID + `"}}`
 	var out map[string]any
 	status := 0
 	deadline := time.Now().Add(testWaitTimeout)
@@ -761,12 +761,12 @@ type gateHoldProvider struct {
 	release chan struct{}
 }
 
-func (p *gateHoldProvider) ModelName() string                     { return "gate" }
-func (p *gateHoldProvider) SetThinkingLevel(string)               {}
+func (p *gateHoldProvider) ModelName() string                       { return "gate" }
+func (p *gateHoldProvider) SetThinkingLevel(string)                 {}
 func (p *gateHoldProvider) WithModel(string) agent.Provider         { return p }
 func (p *gateHoldProvider) WithThinkingLevel(string) agent.Provider { return p }
-func (p *gateHoldProvider) ListModels() ([]string, error)         { return []string{"gate"}, nil }
-func (p *gateHoldProvider) ModelInfo() (llm.ModelInfo, error)     { return llm.ModelInfo{}, nil }
+func (p *gateHoldProvider) ListModels() ([]string, error)           { return []string{"gate"}, nil }
+func (p *gateHoldProvider) ModelInfo() (llm.ModelInfo, error)       { return llm.ModelInfo{}, nil }
 
 func (p *gateHoldProvider) Stream(context.Context, []core.Message, []llm.ToolSchema) <-chan core.ProviderStreamEvent {
 	events := make(chan core.ProviderStreamEvent)
@@ -816,7 +816,7 @@ func TestRetryRendersInPlaceMidRun(t *testing.T) {
 		t.Fatalf("idle assistant = %q", idle.Rows[1].Blocks[0].Content)
 	}
 
-	retryBody := `{"module":"http_channel","action":"retry","args":{"session":"s-ip"}}`
+	retryBody := `{"module":"server","action":"retry","args":{"session":"s-ip"}}`
 	res, err := http.Post(ts.URL+"/ui/actions", "application/json", strings.NewReader(retryBody))
 	if err != nil {
 		t.Fatalf("post action: %v", err)
@@ -923,7 +923,7 @@ func TestChatActionRetryThroughThePipe(t *testing.T) {
 		t.Fatalf("pre-retry path = %d messages", len(view.Path))
 	}
 
-	retryBody := `{"module":"http_channel","action":"retry","args":{"session":"` + sessionID + `"}}`
+	retryBody := `{"module":"server","action":"retry","args":{"session":"` + sessionID + `"}}`
 	res, err := http.Post(ts.URL+"/ui/actions", "application/json", strings.NewReader(retryBody))
 	if err != nil {
 		t.Fatalf("post action: %v", err)
@@ -1314,7 +1314,7 @@ func TestUIActionRetryOnLiveRunIsA409(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	sessionID := postChatGetSessionID(t, ts)
-	body := `{"module":"http_channel","action":"retry","args":{"session":"` + sessionID + `"}}`
+	body := `{"module":"server","action":"retry","args":{"session":"` + sessionID + `"}}`
 	res, err := http.Post(ts.URL+"/ui/actions", "application/json", strings.NewReader(body))
 	if err != nil {
 		t.Fatalf("post action: %v", err)

@@ -29,7 +29,6 @@ var censusPin = map[string]string{
 	"server_variants.go":    "chat - message variants on the live run (regenerate/branch selection)",
 	"steer.go":              "chat - the steer queue: the live turn's mid-turn input (session-held rows, the boundary drain, the 202 queue surfaces and the delete-before-delivery route)",
 	"wakes.go":              "chat - the yield harness's wake path (async agent loop t_f3f953d0): settled re-entry launches through the home input path, the per-home FIFO drain, the runaway guard and boot recovery",
-	"web_tools.go":          "chat - the web.search/web.fetch tool pair: built-in shell vocabulary since v0.13 (shell law 1), always mounted",
 }
 
 // the cross-cutting test files. Anything else must ride a pinned production file's name

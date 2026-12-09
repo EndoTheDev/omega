@@ -23,7 +23,7 @@ const (
 	ChatPanelID         = "chat"
 	ChatActionStop      = "stop"
 	ChatActionRetry     = "retry"
-	ChatModuleNamespace = "http_channel"
+	ChatModuleNamespace = "server"
 	chatPanelRows       = 40 // newest rows in the payload; the store keeps the rest
 	chatDefaultBatch    = 250 * time.Millisecond
 )

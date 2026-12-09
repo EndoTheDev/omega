@@ -1,4 +1,4 @@
-// Package http_channel provides the HTTP/SSE delivery transport as a Channel extension.
+// Package api provides the HTTP/SSE delivery transport as a Channel extension.
 package api
 
 import (
@@ -96,19 +96,19 @@ func (c *HTTPChannel) SetAgentPromptConfig(prompt string, maxTurns int) {
 // wire builds the channel's server and binds it to the process-wide state.
 func (c *HTTPChannel) wire(deps core.ChannelDeps) error {
 	if deps.Ctx == nil || deps.Ctx.Services().Resolve("provider") == nil {
-		return fmt.Errorf("http_channel: no provider configured")
+		return fmt.Errorf("server: no provider configured")
 	}
 	svc := deps.Ctx.Services().Resolve("provider")
 	prov, ok := svc.(agent.Provider)
 	if !ok {
-		return fmt.Errorf("http_channel: offered service (%T) does not satisfy the provider need (wrong shape)", svc)
+		return fmt.Errorf("server: offered service (%T) does not satisfy the provider need (wrong shape)", svc)
 	}
 	_ = prov
 	var store agent.StoreProvider
 	if deps.Store != nil {
 		st, ok := deps.Store.(agent.StoreProvider)
 		if !ok {
-			return fmt.Errorf("http_channel: offered service (%T) does not satisfy the store need (wrong shape)", deps.Store)
+			return fmt.Errorf("server: offered service (%T) does not satisfy the store need (wrong shape)", deps.Store)
 		}
 		store = st
 	}
@@ -136,7 +136,7 @@ func (c *HTTPChannel) wire(deps core.ChannelDeps) error {
 	// consumer-owned ChatRunsReader face (harness/store), never a shared type.
 	if c.ext != nil {
 		if err := c.ext.Offer("chat-runs", c.srv); err != nil {
-			return fmt.Errorf("http_channel: chat-runs offer: %w", err)
+			return fmt.Errorf("server: chat-runs offer: %w", err)
 		}
 	}
 	if c.canvas == nil {
@@ -144,7 +144,7 @@ func (c *HTTPChannel) wire(deps core.ChannelDeps) error {
 	}
 	canvas, err := c.canvas.build(deps.Ctx, c.srv.CanvasEmit)
 	if err != nil {
-		return fmt.Errorf("http_channel: canvas: %w", err)
+		return fmt.Errorf("server: canvas: %w", err)
 	}
 	c.srv.BindCanvas(canvas)
 	// Optional-module seams ride the shared rewire.

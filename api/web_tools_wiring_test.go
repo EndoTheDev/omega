@@ -1,41 +1,32 @@
 package api
 
-// TestChannelMountCarriesWebTools, the shell half of the carve.
+// TestServerMountCarriesNoTools, the shell half of the ownership move.
 
 import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
-	agentapi "github.com/EndoTheDev/omega/agent/api"
 	"github.com/EndoTheDev/omega/core"
 )
 
-// TestChannelMountCarriesWebTools verifies the channel mount registers the web tool.
-// Natural names, shell tier: the channel plugin is not Toggleable, so the pair is never
-// disable-list material.
-func TestChannelMountCarriesWebTools(t *testing.T) {
+// TestServerMountCarriesNoTools verifies the API server mounts zero tools. The
+// web.search/web.fetch pair moved to its own toggleable module (harness/web), which is
+// the tool's tenant; the server is always on and owns no model-facing surface.
+func TestServerMountCarriesNoTools(t *testing.T) {
 	p := NewPlugin()
-	ctx := &core.Context{
-		Configs: map[string]any{
-			"http_channel": Config{WebTools: agentapi.WebToolsConfig{APIKey: "k", BaseURL: "http://host:1"}},
-		},
-	}
+	ctx := &core.Context{Configs: map[string]any{"server": Config{Port: 1}}}
 	if _, err := agent.MountAllAPI([]agent.Plugin{p}, ctx, nil, nil); err != nil {
 		t.Fatalf("api mount failed: %v", err)
 	}
-	if len(ctx.ToolProviders) != 1 {
-		t.Fatalf("expected 1 tool provider, got %d", len(ctx.ToolProviders))
+	if len(ctx.ToolProviders) != 0 {
+		t.Fatalf("expected 0 tool providers, got %d", len(ctx.ToolProviders))
 	}
-	tools := ctx.ToolProviders[0].Tools()
-	for _, name := range []string{"web.search", "web.fetch"} {
-		if _, ok := tools[name]; !ok {
-			t.Errorf("mounted provider missing %s", name)
+	for _, info := range ctx.Inventory() {
+		if info.Name == "server" && info.Tools != 0 {
+			t.Fatalf("server row carries %d tools, want 0", info.Tools)
 		}
 	}
-	if _, ok := tools["web"]; ok {
-		t.Error("the unprefixed consolidated web tool must be retired")
-	}
 	if _, toggleable := agent.Plugin(p).(agent.Toggleable); toggleable {
-		t.Error("the channel must stay shell vocabulary (not Toggleable)")
+		t.Error("the server must stay always on (not Toggleable)")
 	}
 }

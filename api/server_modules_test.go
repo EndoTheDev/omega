@@ -1,11 +1,12 @@
 package api
 
 // The /modules handler tests bind at the wire shape the settings pane consumes:
-// the shell never appears (tier law), the pane's toggle applies through the seam,
-// and a rejection comes back 400 carrying the ledger text.
+// the always-on server appears with no switch, the pane's toggle applies through the
+// seam, and a rejection comes back 400 carrying the ledger text.
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/EndoTheDev/omega/agent"
 	"io"
@@ -51,13 +52,13 @@ func contains(body, substr string) bool { return strings.Contains(body, substr) 
 // stringBody wraps a JSON literal in an io.Reader for httptest.
 func stringBody(s string) io.Reader { return strings.NewReader(s) }
 
-func TestModulesListHidesEngineRing(t *testing.T) {
-	// http_channel is shell: never in the list. A dead module
-	// name the host still filters is verified by the never-list scan.
+func TestModulesListCarriesServerAlwaysOn(t *testing.T) {
+	// The API server is always on and now appears in the list: the settings row mirrors
+	// the seam's refusal (toggleable false), never a switch.
 	fm := &fakeModules{mods: []core.ModuleStatus{
 		fakeModule("kanban", "mounted", true),
-		fakeModule("http_channel", "mounted", false),
-		fakeModule("store", "mounted", false),
+		fakeModule("server", "mounted", false),
+		fakeModule("store", "mounted", true),
 	}}
 	s := NewServer(nil, nil, nil, nil, fm, nil)
 	req := httptest.NewRequest(http.MethodGet, "/modules", nil)
@@ -66,14 +67,24 @@ func TestModulesListHidesEngineRing(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /modules answered %d", rec.Code)
 	}
-	body := rec.Body.String()
-	if want := `"name":"kanban"`; !contains(body, want) {
-		t.Fatalf("the module list lost kanban: %s", body)
+	var payload modulesPayload
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode /modules: %v", err)
 	}
-	for _, never := range []string{"http_channel"} {
-		if contains(body, `"name":"`+never+`"`) {
-			t.Fatalf("shell module %q leaked into the list", never)
+	var found *core.ModuleStatus
+	for i := range payload.Modules {
+		if payload.Modules[i].Name == "server" {
+			found = &payload.Modules[i]
 		}
+	}
+	if found == nil {
+		t.Fatalf("the module list lost server: %s", rec.Body.String())
+	}
+	if found.Toggleable {
+		t.Fatal("server reports toggleable - the row would wear a dead switch")
+	}
+	if found.State != "mounted" {
+		t.Fatalf("server state = %q, want mounted", found.State)
 	}
 }
 
@@ -125,19 +136,19 @@ func TestModuleToggleRejectionCarriesLedgerText(t *testing.T) {
 	}
 }
 
-func TestModulesEngineToggleRejected(t *testing.T) {
-	fm := &fakeModules{mods: []core.ModuleStatus{fakeModule("http_channel", "mounted", false)}}
+func TestModulesServerToggleRejected(t *testing.T) {
+	fm := &fakeModules{mods: []core.ModuleStatus{fakeModule("server", "mounted", false)}}
 	s := NewServer(nil, nil, nil, nil, fm, nil)
-	req := httptest.NewRequest(http.MethodPut, "/modules/http_channel", stringBody(`{"enabled":false}`))
+	req := httptest.NewRequest(http.MethodPut, "/modules/server", stringBody(`{"enabled":false}`))
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("toggling the shell must reject, got %d", rec.Code)
+		t.Fatalf("toggling the server must reject, got %d", rec.Code)
 	}
 	if len(fm.toggled) != 0 {
-		t.Fatal("the shell rejection must not reach the seam")
+		t.Fatal("the always-on rejection must not reach the seam")
 	}
-	if !contains(rec.Body.String(), "is shell") {
+	if !contains(rec.Body.String(), "module server is always on") {
 		t.Fatalf("the tier-law rejection must name itself: %s", rec.Body.String())
 	}
 }
@@ -146,7 +157,7 @@ func TestModulesAlwaysOnTierRejectedAtTheSeam(t *testing.T) {
 	// The refusal lives HERE - the settings row is a
 	// mirror, never the gate - so both directions are refused before the seam is called
 	// and the body names the reason.
-	tier := []string{"agent-loop", "provider", "observability"}
+	tier := []string{"server", "agent-loop", "provider", "observability"}
 	for _, name := range tier {
 		for _, body := range []string{`{"enabled":false}`, `{"enabled":true}`} {
 			fm := &fakeModules{mods: []core.ModuleStatus{fakeModule(name, "mounted", false)}}
@@ -167,6 +178,7 @@ func TestModulesAlwaysOnTierRejectedAtTheSeam(t *testing.T) {
 	}
 	// the tier is NOT the shell ring.
 	fm := &fakeModules{mods: []core.ModuleStatus{
+		fakeModule("server", "mounted", false),
 		fakeModule("agent-loop", "mounted", false),
 		fakeModule("provider", "mounted", false),
 		fakeModule("observability", "mounted", false),

@@ -1,4 +1,4 @@
-package api
+package web
 
 import (
 	"bytes"
@@ -13,23 +13,23 @@ import (
 	"github.com/EndoTheDev/omega/llm"
 )
 
-// WebTools is the web search/fetch tool pair the channel mounts. The pair is built-in
-// vocabulary now: always mounted with the channel at natural names (web.search,
-// web.fetch - the builtin tier carries them, no namespace pairing), never in the
-// disable list.
+// The web search/fetch tool pair. The module is the tool tenant: the pair carries the
+// natural names web.search and web.fetch, and the module switch owns both - off, the
+// model is offered neither.
 
 // defaultWebToolsURL is the upstream mirror used when no BaseURL is configured.
 const defaultWebToolsURL = "https://ollama.com"
 
-// WebToolsConfig configures the web search/fetch tools.
-type WebToolsConfig struct {
-	APIKey string `yaml:"api_key"`
+// Config configures the web search/fetch tools. The host builds it from the config.yaml
+// web: section and the serving provider instance.
+type Config struct {
+	APIKey  string `yaml:"api_key"`
 	BaseURL string `yaml:"base_url"`
 }
 
-// DefaultWebTools returns the default web tools configuration.
-func DefaultWebTools() WebToolsConfig {
-	return WebToolsConfig{}
+// Default returns the default web tools configuration.
+func Default() Config {
+	return Config{}
 }
 
 // webTools provides web search and fetch tools via the configured provider.
@@ -38,8 +38,8 @@ type webTools struct {
 	baseURL string
 }
 
-// NewWebTools creates a webTools pair from config.
-func NewWebTools(cfg WebToolsConfig) *webTools {
+// newWebTools creates a webTools pair from config.
+func newWebTools(cfg Config) *webTools {
 	base := strings.TrimRight(cfg.BaseURL, "/")
 	if base == "" {
 		base = defaultWebToolsURL
