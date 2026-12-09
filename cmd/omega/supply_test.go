@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -361,5 +362,86 @@ disabled:
 			dump = append(dump, fmt.Sprintf("%T:%v", m, m))
 		}
 		t.Fatalf("the re-enabled chat's user turn never landed: %d turns %q", len(msgs), dump)
+	}
+}
+
+// TestAgentLayerWithoutStoreToggleKeepsTheSupply pins the fold boundary. An agent layer
+// folds every capsule its definition does not name into ALWAYS OFF - `store` among them,
+// since a scaffold names no toggles - and that fold is not the user's switch. The
+// continuous wake child (OMEGA_AGENT=<name>, `run --session <name>-canonical`) opens its
+// own agents/<name>/data/omega.db through the default supply and nothing else: a nil
+// store here refuses the row the carrier just seeded.
+func TestAgentLayerWithoutStoreToggleKeepsTheSupply(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	t.Setenv("OMEGA_AGENT", "coder")
+	if err := agent.ScaffoldAgent(home, "coder", "wake duty"); err != nil {
+		t.Fatalf("scaffold coder: %v", err)
+	}
+
+	agentDB := filepath.Join(home, "agents", "coder", "data", "omega.db")
+	if got := store.DefaultSupplyPath(); canonPath(got) != canonPath(agentDB) {
+		t.Fatalf("supply path under OMEGA_AGENT = %q, want the agent's own %q", got, agentDB)
+	}
+	seed, err := store.Open(agentDB)
+	if err != nil {
+		t.Fatalf("seed store: %v", err)
+	}
+	if err := seed.CreateSession(context.Background(), "coder-canonical", "", "the wake chat"); err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatalf("close seed store: %v", err)
+	}
+
+	cfgPath := writeTempConfig(t, "provider:\n  model_name: mock-model\n  type: mock\n")
+	cfg, _, err := desktopConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("desktopConfig: %v", err)
+	}
+	if err := ApplyAgentLayer(&cfg, home, "coder"); err != nil {
+		t.Fatalf("apply agent layer: %v", err)
+	}
+	if slices.Contains(cfg.Disabled.Modules, "store") {
+		t.Fatalf("premise broken: the config switch names store (%v)", cfg.Disabled.Modules)
+	}
+
+	_, st, logger, _, _, _, _, _, _, _, err := newAgent(cfg, cfgPath, nil, trustFlags{})
+	if err != nil {
+		t.Fatalf("newAgent: %v", err)
+	}
+	if logger != nil {
+		t.Cleanup(func() { logger.Close() })
+	}
+	if st == nil {
+		t.Fatal("the agent layer left the store seam nil - the wake child cannot reach its own canonical session")
+	}
+	if _, err := st.GetSession(context.Background(), "coder-canonical"); err != nil {
+		st.Close()
+		t.Fatalf("the seeded canonical session is unreadable through the supply: %v", err)
+	}
+	if err := st.AppendMessage(context.Background(), "coder-canonical", core.NewUser("wake turn")); err != nil {
+		st.Close()
+		t.Fatalf("append through the supply: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close the supply: %v", err)
+	}
+
+	// The turn landed in the agent's own store, and nothing wrote the home root's.
+	if _, err := os.Stat(filepath.Join(home, "data", "omega.db")); !os.IsNotExist(err) {
+		t.Fatalf("the supply opened the home root's store (stat: %v) - an agent child must stay isolated", err)
+	}
+	check, err := store.Open(agentDB)
+	if err != nil {
+		t.Fatalf("reopen the agent store: %v", err)
+	}
+	defer check.Close()
+	msgs, err := check.GetActiveMessages(context.Background(), "coder-canonical")
+	if err != nil {
+		t.Fatalf("read the wake turn: %v", err)
+	}
+	if len(msgs) != 1 {
+		t.Fatalf("agent store holds %d turns, want 1 (the wake turn through the supply)", len(msgs))
 	}
 }

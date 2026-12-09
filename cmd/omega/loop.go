@@ -9,13 +9,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
-	"slices"
-	"maps"
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
@@ -50,17 +50,15 @@ func loopPersona() string {
 
 // cliLoop is the interactive loop state.
 type cliLoop struct {
-	ag    *agent.Agent
-	pctx  *agent.Context
-	store agent.StoreProvider
-	out   *bufio.Writer
-	in    *bufio.Reader
-	cfg   Config
-	trust trustFlags
-	cwd   string
-	ansi  bool
-	// storeOff marks the module-off boot: the transcript runs on the memory store and
-	// the banner says it is not saved.
+	ag       *agent.Agent
+	pctx     *agent.Context
+	store    agent.StoreProvider
+	out      *bufio.Writer
+	in       *bufio.Reader
+	cfg      Config
+	trust    trustFlags
+	cwd      string
+	ansi     bool
 	storeOff bool
 
 	sessionID string

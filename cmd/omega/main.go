@@ -616,10 +616,13 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 		}
 		st2 = st
 	}
-	// The supply stands in for an ABSENT capsule only. A capsule switched off is not
-	// absent: its file still lives on disk, and opening it here would hand the chat
-	// floor a live store while /modules reports the module off.
-	if st2 == nil && !slices.Contains(disabledModules, "store") {
+	// The supply stands in for an ABSENT capsule only, and only while the user's switch is
+	// on: a capsule switched off in config.yaml must leave the seam nil, or the chat floor
+	// reads a live store while /modules reports the module off. The gate is the config
+	// list, never disabledModules - an agent layer folds every capsule its definition does
+	// not name into ALWAYS OFF (`store` among them, a scaffold names no toggles), and the
+	// supply is the only thing that opens a wake child's own agents/<name>/data/omega.db.
+	if st2 == nil && !slices.Contains(cfg.Disabled.Modules, "store") {
 		st2, err = openDefaultSupply(ctx, logger)
 		if err != nil {
 			return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, err
