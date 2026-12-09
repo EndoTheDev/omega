@@ -152,6 +152,14 @@ surface names, because that cure may touch runtime bytes; the admission is
 printed per card and the build seat opens one cure at a time. Every other
 candidate stays held.
 
+A STALL ALARM names what the board shows but no line used to say: a review
+row with no live review run whose heartbeat is older than 30 minutes
+(`ESCALATION STALL: <id> unclaimed <n>m on a red tip`, or `... in review` on
+a tip that is not red), and a done card older than 30 minutes whose branch
+is not an ancestor of origin/dev (`... done-unmerged <n>m`). It is a
+REPORT: it prints on a dry-run too and moves nothing; a live pass posts one
+`ESCALATION STALL:` comment per card per episode, for main to route.
+
 Hermes home + board follow the hermes CLI's own resolution:
 HERMES_KANBAN_DB (pins the DB file) > HERMES_KANBAN_BOARD /
 HERMES_KANBAN_HOME > HERMES_HOME (a profiles/<name> home names its
@@ -1093,6 +1101,87 @@ else
   echo "review lane: live=0 cap=1 - spawn: none$REV_LANE_NOTE"
 fi
 [ -n "$REVHOLD" ] && echo "review lane hold: $REVHOLD ($REV_HOLD_WHY)"
+
+# ---- stall alarm: a row nobody is moving is ESCALATED, never re-reported ----
+# Two stalls the board shows every pass and no line used to name: a review row
+# whose worker finished and nobody claimed (it sits in review behind a red tip
+# with every pass reporting "no action"), and a done card whose branch never
+# reached dev (it sits behind a worktree that may already be gone). This is a
+# REPORT, not an action: it prints on a dry-run and a live pass alike and writes
+# no status, no claim, no dispatch decision. A live pass posts ONE comment per
+# card per episode, idempotent inside the threshold, so a long stall does not
+# spam the board.
+STALL_SECONDS=1800   # 30 minutes: the one threshold this file reads
+stall_comment() {  # id, reason, route - called on a live pass only
+  local id="$1" reason="$2" route="$3" prev rc out
+  # A FAILED read is not "no comment": posting blind would double every pass.
+  prev=$(dbq "SELECT count(*) FROM task_comments WHERE task_id='$id'
+                AND body LIKE 'ESCALATION STALL:%'
+                AND created_at > CAST(strftime('%s','now') AS INTEGER) - $STALL_SECONDS;" 2>/dev/null) \
+    || { echo "ESCALATION STALL: $id comment read FAILED - not posting (blind would spam)"; return 0; }
+  [ "${prev:-0}" -gt 0 ] 2>/dev/null && return 0
+  rc=0
+  out=$(hermes kanban comment "$id" "ESCALATION STALL: $id $reason - main: $route" 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "escalation comment: $id posted"
+  else
+    echo "escalation comment: $id FAILED (rc=$rc) - main was not notified: $out"
+  fi
+}
+stall_scan() {
+  local r rv age mins id br cmins cols unmerged done_raw
+  for r in "${REV[@]:-}"; do
+    [ -n "$r" ] || continue
+    for rv in "${RUNREV[@]:-}"; do      # a live review run is the lane working
+      [ "$rv" = "$r" ] && continue 2
+    done
+    age=$(dbq "SELECT coalesce(CAST(strftime('%s','now') AS INTEGER) - last_heartbeat_at, -1) FROM tasks WHERE id='$r';") \
+      || { echo "ESCALATION STALL: $r heartbeat read FAILED - the row's age is unknown this pass"; continue; }
+    case "$age" in ''|*[!0-9]*) continue ;; esac
+    [ "$age" -gt "$STALL_SECONDS" ] || continue
+    mins=$(( age / 60 ))
+    if [ "$TIP_VERDICT" = red ]; then
+      echo "ESCALATION STALL: $r unclaimed ${mins}m on a red tip"
+      [ "$DRY" = 1 ] || stall_comment "$r" "unclaimed ${mins}m on a red tip" \
+        "the red tip blocks its merge - route the cure or a green tip"
+    else
+      echo "ESCALATION STALL: $r unclaimed ${mins}m in review"
+      [ "$DRY" = 1 ] || stall_comment "$r" "unclaimed ${mins}m in review" \
+        "the review lane is free and the row is older than the lane - route the claim or the reassignment"
+    fi
+  done
+  # A legacy or fixture board without both columns carries no done-unmerged
+  # card: an empty scan by construction, never a failed read (which stays LOUD).
+  cols=$(dbq "SELECT count(*) FROM pragma_table_info('tasks') WHERE name IN ('completed_at','branch_name');") \
+    || { echo "ESCALATION STALL: the board schema read FAILED - the done-unmerged alarm is blind"; return 0; }
+  [ "${cols:-0}" = 2 ] || return 0
+  # The branch is the evidence, and only a branch that still RESOLVES can prove
+  # it never reached dev: a ref deleted after a normal merge is indistinguishable
+  # from a ghost, so it earns no line (positive evidence only, the pid_state
+  # rule). `git branch --no-merged` answers every branch in one call - several
+  # hundred done cards must not cost several hundred git processes per pass.
+  unmerged=""
+  if git rev-parse -q --verify origin/dev >/dev/null 2>&1; then
+    unmerged=$(git branch --no-merged origin/dev --format='%(refname:short)' 2>/dev/null) \
+      || echo "ESCALATION STALL: the done-unmerged scan FAILED (git branch --no-merged origin/dev) - the alarm is blind this pass, not clear"
+  else
+    echo "ESCALATION STALL: scan off - no origin/dev here, a done card's branch cannot be compared to the merge train"
+  fi
+  done_raw=$(dbq "SELECT id, branch_name, ((CAST(strftime('%s','now') AS INTEGER) - completed_at) / 60)
+                  FROM tasks WHERE status='done' AND branch_name IS NOT NULL AND branch_name <> ''
+                    AND completed_at IS NOT NULL
+                    AND CAST(strftime('%s','now') AS INTEGER) - completed_at > $STALL_SECONDS;") \
+    || { echo "ESCALATION STALL: the done-unmerged board read FAILED - the alarm is blind this pass, not clear"; return 0; }
+  while IFS='|' read -r id br cmins; do
+    [ -n "$id" ] || continue
+    [ -n "$unmerged" ] || continue
+    grep -qxF -- "$br" <<<"$unmerged" || continue
+    echo "ESCALATION STALL: $id done-unmerged ${cmins}m"
+    [ "$DRY" = 1 ] || stall_comment "$id" "done-unmerged ${cmins}m" \
+      "the merge train is the one route: it lands the branch or reports why it cannot"
+  done <<<"$done_raw"
+}
+
 # The cap PROVENANCE line (card t_0303d69d): every pass names the file the cap
 # came from, so the next "cap 3 here, cap 1 there" ticket is diagnosable from
 # the log alone. Under --max the seats line names the CALLER as the source - the
@@ -1587,6 +1676,11 @@ fi
 if [ "$TIP_WARN" = 1 ]; then
   echo "tip CI: WARN - the tip's CI verdict could NOT be read: this pass proceeds WITHOUT the CI gate, which is not the same as a green tip - verify dev by hand"
 fi
+
+# The stall alarm annotates the review rows and the done cards the pass already
+# read. It prints here because its red-tip wording needs the verdict, and it
+# writes nothing, so it can never change a decision made below.
+stall_scan
 
 # ---- fix-forward door: the hold exempts fix-forward-only bytes ---------------
 # The hold used to close on the one card class that fixes a red recipe: nothing
