@@ -103,6 +103,58 @@ func TestSPAFallback(t *testing.T) {
 	}
 }
 
+// TestMissingAPIRouteJSON: the catch-all answers a missed API read with a 404 JSON body
+// naming the path, and still serves the app to a navigation. The split keeps a panel
+// from parsing the shell's own page as data when its module is off.
+func TestMissingAPIRouteJSON(t *testing.T) {
+	s := newTestServer()
+	h := s.Handler()
+
+	req := httptest.NewRequest(http.MethodGet, "/agents", nil)
+	req.Header.Set("Accept", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("/agents (json) status = %d, want 404", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("/agents (json) content-type = %q, want application/json", ct)
+	}
+	var body struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode /agents (json): %v", err)
+	}
+	if body.Error != "no route: /agents" {
+		t.Fatalf("/agents (json) error = %q, want %q", body.Error, "no route: /agents")
+	}
+
+	// the same path as a browser navigation: the app still opens
+	req = httptest.NewRequest(http.MethodGet, "/agents", nil)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/agents (navigation) status = %d, want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("/agents (navigation) content-type = %q, want text/html", ct)
+	}
+	if !strings.Contains(rec.Body.String(), "<!DOCTYPE html") {
+		t.Fatalf("/agents (navigation) body is not the SPA shell")
+	}
+
+	// fetch()'s own default accept is a page, not an API read
+	req = httptest.NewRequest(http.MethodGet, "/agents", nil)
+	req.Header.Set("Accept", "*/*")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), "<!DOCTYPE html") {
+		t.Fatalf("/agents (*/*) body is not the SPA shell")
+	}
+}
+
 // TestSettingsPathTwoDoorContract pins the split the settings deep link rides: the BARE
 // noun is the knob API (agent/api registers it exactly), and the TRAILING-SLASH path
 // belongs to the SPA - it misses every API pattern and the catch-all hands it to

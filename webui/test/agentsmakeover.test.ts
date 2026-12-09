@@ -281,7 +281,7 @@ test("the create form is the cron editor pattern - a title and a captioned grid"
 
 test("the panel DELETEs the home and names the count before the trigger", () => {
   assert.match(panelSrc, /method: "DELETE"/, "the delete rides DELETE");
-  assert.match(panelSrc, /fetch\(`\/agents\/\$\{encodeURIComponent\(name\)\}`, \{\s*method: "DELETE"/, "the home, not a flag");
+  assert.match(panelSrc, /const path = `\/agents\/\$\{encodeURIComponent\(name\)\}`;[\s\S]{0,80}?method: "DELETE"/, "the home, not a flag");
   assert.match(panelSrc, /agentDeleteConfirm\(row\.name, sessionCountOf\(row\.name\)\)/, "the confirm names the count");
   assert.match(panelSrc, /session_count/, "the count is the roster row's own fact");
   assert.match(panelSrc, /sessions\?: number/, "the receipt answers the same count");
@@ -290,7 +290,7 @@ test("the panel DELETEs the home and names the count before the trigger", () => 
 test("the provider renders as a referenced instance picker from settings", () => {
   assert.match(panelSrc, /aria-label="provider instance"/);
   assert.match(panelSrc, /v-for="inst in providerInstances"/, "the options come from settings");
-  assert.match(panelSrc, /fetch\("\/settings"\)/, "read from the settings payload");
+  assert.match(panelSrc, /fetch\("\/settings", \{ headers: PANEL_JSON_HEADERS \}\)/, "read from the settings payload");
   assert.match(panelSrc, /k\.key === "provider\.instances"/, "the named instances knob");
   assert.match(panelSrc, /providerInstances\.value = rows/);
   assert.ok(!panelSrc.includes('aria-label="api key"'), "no api key input in the panel");

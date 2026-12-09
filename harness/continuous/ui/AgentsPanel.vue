@@ -504,6 +504,11 @@ import type { RegistryRow } from "~/composables/omega";
 import type { ContextMenuEntry } from "~/composables/contextMenu";
 import Icon from "~/components/ui/Icon.vue";
 import { agentMenuItems } from "./agentMenu";
+import {
+  PANEL_JSON_HEADERS,
+  panelCheck,
+  readPanelJSON,
+} from "./panelJson.ts";
 
 const profiles = ref<OmegaAgent[]>([]);
 const fold = ref<string[]>([]);
@@ -556,10 +561,10 @@ async function submitCreate(): Promise<void> {
   try {
     const res = await fetch(req.path, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { ...PANEL_JSON_HEADERS, "content-type": "application/json" },
       body: JSON.stringify(req.body),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await panelCheck(req.path, res, modules.value);
     Object.assign(create, emptyCreateDraft());
     showCreate.value = false;
     await load(true);
@@ -668,11 +673,12 @@ async function deleteHome(name: string): Promise<void> {
   removing.value = name;
   deleteError[name] = "";
   try {
-    const res = await fetch(`/agents/${encodeURIComponent(name)}`, {
+    const path = `/agents/${encodeURIComponent(name)}`;
+    const res = await fetch(path, {
       method: "DELETE",
+      headers: PANEL_JSON_HEADERS,
     });
-    if (!res.ok) throw new Error(await res.text());
-    const receipt = (await res.json()) as { sessions?: number };
+    const receipt = await readPanelJSON<{ sessions?: number }>(path, res, modules.value);
     deleting.value = null;
     delete editDraft[name];
     delete editMsg[name];
@@ -747,11 +753,12 @@ async function openAgentChat(row: RegistryRow): Promise<void> {
   const name = row.name;
   opening.value = name;
   try {
-    const res = await fetch(`/agents/${encodeURIComponent(name)}/canonical`, {
+    const path = `/agents/${encodeURIComponent(name)}/canonical`;
+    const res = await fetch(path, {
       method: "POST",
+      headers: PANEL_JSON_HEADERS,
     });
-    if (!res.ok) throw new Error(await res.text());
-    const sess = (await res.json()) as { id?: string };
+    const sess = await readPanelJSON<{ id?: string }>(path, res, modules.value);
     const id = sess.id ?? "";
     if (!id) throw new Error("the canonical chat came back without an id");
     openedCanonical.value = { ...openedCanonical.value, [name]: id };
@@ -779,14 +786,14 @@ function rowStatusOf(name: string): string {
 }
 
 async function fetchDisabledAgents(): Promise<string[] | null> {
-  const res = await fetch("/disabled");
+  const res = await fetch("/disabled", { headers: PANEL_JSON_HEADERS });
   if (res.status === 501) {
     toggleable.value = false; // no seam: read-only
     return null;
   }
   if (!res.ok) return null;
   toggleable.value = true;
-  const body = (await res.json())?.agents;
+  const body = (await readPanelJSON<{ agents?: unknown }>("/disabled", res))?.agents;
   return Array.isArray(body)
     ? body.filter((n): n is string => typeof n === "string")
     : [];
@@ -795,12 +802,11 @@ async function fetchDisabledAgents(): Promise<string[] | null> {
 /** both host definitions the edit form references. */
 async function loadSettings(): Promise<void> {
   try {
-    const res = await fetch("/settings");
-    if (!res.ok) return;
-    const body = (await res.json()) as {
+    const res = await fetch("/settings", { headers: PANEL_JSON_HEADERS });
+    const body = await readPanelJSON<{
       groups?: Array<{ key?: string; knobs?: Array<{ key?: string; value?: unknown }> }>;
       scopes?: SettingsScope[];
-    };
+    }>("/settings", res, modules.value);
     scopes.value = body.scopes ?? [];
     const providerGroup = (body.groups ?? []).find((g) => g.key === "provider");
     const instancesKnob = (providerGroup?.knobs ?? []).find(
@@ -818,14 +824,10 @@ async function loadSettings(): Promise<void> {
 /** the capsule names a toggle may turn on. */
 async function loadModules(): Promise<void> {
   try {
-    const res = await fetch("/modules");
-    if (!res.ok) {
-      modules.value = [];
-      return;
-    }
-    const body = (await res.json()) as {
+    const res = await fetch("/modules", { headers: PANEL_JSON_HEADERS });
+    const body = await readPanelJSON<{
       modules?: Array<{ name?: string; state?: string; toggleable?: boolean }>;
-    };
+    }>("/modules", res);
     modules.value = (body.modules ?? []).filter(
       (m): m is { name: string; state?: string; toggleable?: boolean } =>
         typeof m.name === "string",
@@ -841,14 +843,14 @@ async function load(quiet = false): Promise<void> {
   if (!quiet) loading.value = true;
   loadError.value = "";
   try {
-    const res = await fetch("/agents");
-    if (!res.ok) throw new Error(`GET /agents: ${res.status}`);
-    profiles.value = ((await res.json()) ?? []) as OmegaAgent[];
+    // the module rows run FIRST: a dead /agents read is voiced by them (module off).
+    await loadModules();
+    const res = await fetch("/agents", { headers: PANEL_JSON_HEADERS });
+    profiles.value = (await readPanelJSON<OmegaAgent[]>("/agents", res, modules.value)) ?? [];
     const agents = await fetchDisabledAgents();
     if (agents !== null) fold.value = agents;
     await loadRoster();
     await loadSettings();
-    await loadModules();
   } catch (e) {
     loadError.value = e instanceof Error ? e.message : String(e);
   } finally {
@@ -859,13 +861,13 @@ async function load(quiet = false): Promise<void> {
 
 async function loadRoster(): Promise<void> {
   try {
-    const res = await fetch("/continuous/roster");
-    if (!res.ok) {
-      continuousAvailable.value = false;
-      roster.value = [];
-      return;
-    }
-    roster.value = ((await res.json()) ?? []) as OmegaContinuousRow[];
+    const res = await fetch("/continuous/roster", { headers: PANEL_JSON_HEADERS });
+    roster.value =
+      (await readPanelJSON<OmegaContinuousRow[]>(
+        "/continuous/roster",
+        res,
+        modules.value,
+      )) ?? [];
     continuousAvailable.value = true;
   } catch {
     continuousAvailable.value = false;
@@ -889,9 +891,9 @@ async function loadAgentSessions(name: string): Promise<void> {
     return;
   }
   try {
-    const res = await fetch(`/agents/${encodeURIComponent(name)}/sessions`);
-    if (!res.ok) throw new Error(await res.text());
-    const rows = (await res.json()) as OmegaAgentSession[];
+    const path = `/agents/${encodeURIComponent(name)}/sessions`;
+    const res = await fetch(path, { headers: PANEL_JSON_HEADERS });
+    const rows = await readPanelJSON<OmegaAgentSession[]>(path, res, modules.value);
     sessionsByAgent[name] = Array.isArray(rows) ? rows : [];
   } catch {
     sessionsByAgent[name] = [];
@@ -932,19 +934,19 @@ function seedEdit(name: string): void {
 async function loadContinuousDetail(name: string): Promise<void> {
   const enc = encodeURIComponent(name);
   try {
-    const res = await fetch(`/continuous/${enc}/chat`);
-    if (res.ok) {
-      chatByAgent[name] =
-        ((await res.json()) as { messages?: OmegaChatMessage[] })?.messages ?? [];
-    }
+    const path = `/continuous/${enc}/chat`;
+    const res = await fetch(path, { headers: PANEL_JSON_HEADERS });
+    chatByAgent[name] =
+      (await readPanelJSON<{ messages?: OmegaChatMessage[] }>(path, res, modules.value))
+        ?.messages ?? [];
   } catch {
     chatByAgent[name] = []; // the detail stays; the chat is a read
   }
   try {
-    const res = await fetch(`/continuous/${enc}/evidence`);
-    if (res.ok) {
-      evidenceByAgent[name] = ((await res.json()) as OmegaEvidenceRow[]) ?? [];
-    }
+    const path = `/continuous/${enc}/evidence`;
+    const res = await fetch(path, { headers: PANEL_JSON_HEADERS });
+    evidenceByAgent[name] =
+      (await readPanelJSON<OmegaEvidenceRow[]>(path, res, modules.value)) ?? [];
   } catch {
     evidenceByAgent[name] = [];
   }
@@ -959,12 +961,13 @@ async function wake(name: string, message: string): Promise<void> {
   waking.value = name;
   wakeMsg[name] = "";
   try {
-    const res = await fetch(`/continuous/${encodeURIComponent(name)}/chat`, {
+    const path = `/continuous/${encodeURIComponent(name)}/chat`;
+    const res = await fetch(path, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { ...PANEL_JSON_HEADERS, "content-type": "application/json" },
       body: JSON.stringify({ message }),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await panelCheck(path, res, modules.value);
     wakeMsg[name] = "wake sent - the report lands in the canonical chat";
     wakeInput[name] = "";
     await loadRoster();
@@ -977,7 +980,9 @@ async function wake(name: string, message: string): Promise<void> {
 
 async function sleep(name: string): Promise<void> {
   try {
-    await fetch(`/continuous/${encodeURIComponent(name)}/sleep`, { method: "POST" });
+    const path = `/continuous/${encodeURIComponent(name)}/sleep`;
+    const res = await fetch(path, { method: "POST", headers: PANEL_JSON_HEADERS });
+    await panelCheck(path, res, modules.value);
   } catch {
   }
   wakeMsg[name] = "sleep sent";
@@ -992,13 +997,13 @@ async function onToggle(name: string, enabled: boolean): Promise<void> {
   busy.value = name;
   toggleError.value = null;
   try {
-    const res = await fetch("/disabled/agents", {
+    const path = "/disabled/agents";
+    const res = await fetch(path, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: { ...PANEL_JSON_HEADERS, "Content-Type": "application/json" },
       body: JSON.stringify({ name, enabled }),
     });
-    if (!res.ok) throw new Error(await res.text());
-    const body = (await res.json())?.agents;
+    const body = (await readPanelJSON<{ agents?: unknown }>(path, res, modules.value))?.agents;
     if (Array.isArray(body)) {
       fold.value = body.filter((n): n is string => typeof n === "string");
     } else {
@@ -1029,12 +1034,13 @@ async function saveAgentEdit(name: string): Promise<void> {
   saving.value = name;
   editMsg[name] = "";
   try {
-    const res = await fetch(`/agents/${encodeURIComponent(name)}`, {
+    const path = `/agents/${encodeURIComponent(name)}`;
+    const res = await fetch(path, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: { ...PANEL_JSON_HEADERS, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await panelCheck(path, res, modules.value);
     await load(true);
     seedEdit(name);
     editMsg[name] = "saved";
@@ -1049,12 +1055,13 @@ async function saveAgentEdit(name: string): Promise<void> {
 async function resetField(name: string, key: string): Promise<void> {
   editMsg[name] = "";
   try {
-    const res = await fetch(`/agents/${encodeURIComponent(name)}`, {
+    const path = `/agents/${encodeURIComponent(name)}`;
+    const res = await fetch(path, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: { ...PANEL_JSON_HEADERS, "Content-Type": "application/json" },
       body: JSON.stringify({ unset: [key] }),
     });
-    if (!res.ok) throw new Error(await res.text());
+    await panelCheck(path, res, modules.value);
     await load(true);
     seedEdit(name);
     editMsg[name] = `${key} inherits from main again`;

@@ -728,7 +728,11 @@ until the gateway arc owns auth.
 Exact API patterns win over `/`. The catch-all serves real files, falls
 back to `index.html` for client routes (`/chat/<id>`), and still 404s
 asset-like misses (anything under `/_nuxt/` or a dotted path) - a bad
-asset URL is a bug a deep link must not mask.
+asset URL is a bug a deep link must not mask. A non-asset miss that asks
+for JSON (`Accept: application/json`, no `text/html`) answers `404` with
+`{"error":"no route: <path>"}`; a navigation still gets the app. A panel
+read that receives the page instead of data is a parse error, not an
+empty list.
 
 ## Yielded turns (async agent loop)
 

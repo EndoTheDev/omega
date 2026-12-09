@@ -95,7 +95,7 @@ describe("the merge: one Agents tab (card t_c7222095, deletability law)", () => 
   });
 
   it("the merged AgentsPanel rides the continuous REST surface exactly (ruling 5 + 11)", () => {
-    assert.match(agentsPanel, /fetch\("\/continuous\/roster"\)/, "GET roster");
+    assert.match(agentsPanel, /fetch\("\/continuous\/roster", \{ headers: PANEL_JSON_HEADERS \}\)/, "GET roster");
     assert.match(agentsPanel, /method: "POST"/, "the POSTs exist");
     assert.match(agentsPanel, /\/continuous\/\$\{encodeURIComponent\(/, "per-agent paths encode the name");
     assert.match(agentsPanel, /\/evidence`/, "the evidence read rides the wake strip");
@@ -116,7 +116,7 @@ describe("the merge: one Agents tab (card t_c7222095, deletability law)", () => 
     assert.match(agentsPanel, /wake sent - the report lands in the canonical chat/, "ruling 8 wake voice");
     assert.match(agentsPanel, /sleep sent/, "sleep feedback");
     assert.match(src("../harness/continuous/ui/agentsRows.ts"), /label !== "sleeping"/, "the on/dim split is the vocabulary");
-    assert.match(agentsPanel, /\/chat`\)/, "the expand fetches the canonical chat (mark-read parity)");
+    assert.match(agentsPanel, /const path = `\/continuous\/\$\{enc\}\/chat`;/, "the expand fetches the canonical chat (mark-read parity)");
   });
 
   it("a host without the module keeps the tab honest: no badge, no continuous kind", () => {

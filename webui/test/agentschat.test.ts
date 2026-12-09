@@ -156,7 +156,7 @@ test("a roster row click opens the agent's canonical chat, minting when the home
   // the mint is the write: POST /agents/{name}/canonical
   assert.match(
     panelSrc,
-    /fetch\(`\/agents\/\$\{encodeURIComponent\(name\)\}\/canonical`, \{\s*method: "POST",/,
+    /`\/agents\/\$\{encodeURIComponent\(name\)\}\/canonical`;\s*const res = await fetch\(path, \{\s*method: "POST",/,
     "the click asks the capsule for the canonical chat",
   );
   // .and the dispatch carries the id the answer named, never a guess
@@ -283,7 +283,7 @@ test("an agent's work sessions are inspected from its expanded row, not the sess
   );
   assert.match(
     panelSrc,
-    /fetch\(`\/agents\/\$\{encodeURIComponent\(name\)\}\/sessions`\)/,
+    /`\/agents\/\$\{encodeURIComponent\(name\)\}\/sessions`;\s*const res = await fetch\(path, \{ headers: PANEL_JSON_HEADERS \}\);/,
     "the per-agent sessions route is the read",
   );
   assert.match(panelSrc, /void loadAgentSessions\(name\);/, "the expand fires the read");

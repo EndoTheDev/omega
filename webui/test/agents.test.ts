@@ -107,12 +107,14 @@ test("the default agent is read-only in the expansion (its config is the home co
 
 test("AgentsPanel coerces a 200/null body, never crashes the render", () => {
   const vue = read("webui", "..", "harness", "continuous", "ui", "AgentsPanel.vue");
-  // Trust boundary: the backend used to answer a zero-session agent with the literal.
+  // Trust boundary: the shell may answer a route with the app's page or a null body,
+  // so every list read goes through the one guard before it parses anything.
+  assert.doesNotMatch(vue, /res\.json\(\)/, "no body is parsed straight off a response");
   for (const guard of [
-    /\(\(await res\.json\(\)\) \?\? \[\]\) as OmegaAgent\[\]/,
-    /\(\(await res\.json\(\)\) \?\? \[\]\) as OmegaContinuousRow\[\]/,
+    /readPanelJSON<OmegaAgent\[\]>\("\/agents", res/,
+    /readPanelJSON<OmegaContinuousRow\[\]>\(\s*"\/continuous\/roster",/,
     /messages \?\? \[\]/,
-    /as OmegaEvidenceRow\[\]\) \?\? \[\]/,
+    /readPanelJSON<OmegaEvidenceRow\[\]>\(path, res/,
     /evidenceByAgent\[name\] \?\? \[\]/,
   ]) {
     assert.match(vue, guard, `every list read is guarded: ${guard}`);
@@ -123,7 +125,7 @@ test("AgentsPanel coerces a 200/null body, never crashes the render", () => {
 
 test("AgentsPanel merges the continuous roster into the rows (status word + the canonical preview)", () => {
   const vue = read("webui", "..", "harness", "continuous", "ui", "AgentsPanel.vue");
-  assert.match(vue, /fetch\("\/continuous\/roster"\)/, "the roster loads with the agents");
+  assert.match(vue, /fetch\("\/continuous\/roster",/, "the roster loads with the agents");
   assert.match(vue, /continuousIndex\(roster\.value\)/, "the roster joins by name");
   assert.match(vue, /mergedRowDetail\(a, c\)/, "the detail carries the wake line");
   // the status vocabulary - the dot+word rides the row law's SUBTITLE line through

@@ -118,7 +118,7 @@ test("AgentsPanel gives the default agent no toggle (no disabled render, no writ
 // never the human's `/sessions` list.
 test("AgentsPanel expansion: config edit wire, plus the agent's OWN sessions", () => {
   const panel = readFileSync(join(root, "harness", "continuous", "ui", "AgentsPanel.vue"), "utf8");
-  assert.ok(panel.includes(`fetch(\`/agents/\${`), "the edit writes through the agents API");
+  assert.ok(panel.includes("`/agents/${encodeURIComponent(name)}`"), "the edit writes through the agents API");
   assert.ok(panel.includes('"PUT"'), "the edit is a PUT");
   assert.ok(panel.includes("saveAgentEdit"), "the save affordance exists");
   // the definition layer's field set (0.17.3).
