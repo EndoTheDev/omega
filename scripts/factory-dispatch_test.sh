@@ -2800,6 +2800,145 @@ grep -qF -- '- review row(s) held: t_grrev' <<<"$out" \
 grep -qF 'gate-red review admitted' <<<"$out" \
 	&& bad "T37d: the door announced a review with no seat to run it (out: $out)" || ok
 
+# T38: the 30-MINUTE STALL ALARM. A review row nobody claimed
+# and a done card whose branch never reached dev are both visible in the board
+# every pass and neither used to produce a line: a review row can sit an hour on
+# a red tip while every pass reports "no action", and a done card can sit
+# unmerged for hours behind a ghost worktree. The alarm is a REPORT (it prints
+# on a dry-run too and moves nothing) and a live pass posts ONE comment per card
+# per episode, throttled inside the threshold so a long stall does not spam.
+#
+# The cases run against the TIP staged root: that repo is where the guard cds,
+# so origin/dev and the branches below are the ancestry evidence. The stub
+# `hermes` never moves a card (which is also the proof the scan writes nothing)
+# and records `kanban comment` calls IN the board, so the guard's own
+# idempotency read sees what a previous pass posted.
+STALLBASE=$(mktemp -d)
+STALL_G="$GUARD"
+STALL_STAMP=$(git -C "$TIPROOT_N" rev-parse dev)
+git -C "$TIPROOT_N" update-ref refs/remotes/origin/dev "$STALL_STAMP"
+git -C "$TIPROOT_N" branch -f wt/t_stall_merged "$STALL_STAMP"
+git -C "$TIPROOT_N" branch -f wt/t_stall_unmerged "$STALL_STAMP"
+git -C "$TIPROOT_N" checkout -q wt/t_stall_unmerged
+git -C "$TIPROOT_N" commit -q --allow-empty -m stall-unmerged
+git -C "$TIPROOT_N" checkout -q dev
+stall_db() { mixpath "$STALLBASE/$1/kanban/boards/project-omega/kanban.db"; }
+stall_board() {  # tag, seed -> board with the full tasks shape + a recording stub
+  local tag="$1" seed="$2" home db
+  home="$STALLBASE/$tag"
+  rm -rf "$home"; mkdir -p "$home/kanban/boards/project-omega" "$home/bin"
+  printf 'project-omega\n' >"$home/kanban/current"
+  db="$(mixpath "$home")/kanban/boards/project-omega/kanban.db"
+  sqlex "$db" "CREATE TABLE tasks(id TEXT, status TEXT, title TEXT DEFAULT '', body TEXT DEFAULT '',
+  claim_lock TEXT, claim_expires INTEGER, priority INTEGER DEFAULT 0, created_at TEXT,
+  worker_pid INTEGER, last_heartbeat_at INTEGER, completed_at INTEGER, branch_name TEXT, current_run_id INTEGER);
+CREATE TABLE task_comments(id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL,
+  author TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
+$seed"
+  cat >"$home/bin/hermes" <<'STUB_EOF'
+#!/usr/bin/env bash
+if [ "${1:-} ${2:-}" = "kanban comment" ]; then
+  py=$(command -v python3 || command -v python)
+  exec "$py" - "$HERMES_STUB_DB" "${3:-}" "${4:-}" <<'PYEOF'
+import sqlite3, sys, time
+con = sqlite3.connect(sys.argv[1], timeout=10)
+con.execute("INSERT INTO task_comments(task_id,author,body,created_at) VALUES(?,?,?,?)",
+            (sys.argv[2], "guard", sys.argv[3], int(time.time())))
+con.commit()
+print("commented")
+PYEOF
+fi
+echo "Spawned: 0"
+STUB_EOF
+  chmod +x "$home/bin/hermes"
+}
+stall_pass() {  # tag, rest = guard args
+  local tag="$1"; shift
+  local home="$STALLBASE/$tag"
+  HOME="$home" HERMES_HOME= HERMES_KANBAN_HOME="$(mixpath "$home")" HERMES_KANBAN_DB= HERMES_KANBAN_BOARD= \
+    PATH="$(posixpath "$home/bin"):$PATH" HERMES_STUB_DB="$(stall_db "$tag")" \
+    bash "$STALL_G" "$@" 2>&1
+}
+stall_run() {  # tag, seed, rest = guard args
+  local tag="$1" seed="$2"; shift 2
+  stall_board "$tag" "$seed"
+  stall_pass "$tag" "$@"
+}
+stall_escalations() { sql "$(stall_db "$1")" "SELECT count(*) FROM task_comments WHERE body LIKE 'ESCALATION STALL:%';"; }
+STALL_COLS="id,status,title,body,claim_lock,claim_expires,priority,created_at,worker_pid,last_heartbeat_at,completed_at,branch_name,current_run_id"
+STALL_REVIEW="INSERT INTO tasks($STALL_COLS)
+VALUES('t_stallrev','review','a stalled review','the handoff nobody claimed',NULL,NULL,5,'2026-12-09T20:00',NULL,CAST(strftime('%s','now') AS INTEGER)-2700,NULL,NULL,NULL);"
+STALL_FRESH="INSERT INTO tasks($STALL_COLS)
+VALUES('t_freshrev','review','a fresh review','claimed two minutes ago',NULL,NULL,5,'2026-12-09T20:00',NULL,CAST(strftime('%s','now') AS INTEGER)-120,NULL,NULL,NULL);"
+STALL_DONE="INSERT INTO tasks($STALL_COLS)
+VALUES('t_stalldone','done','unlanded','the branch never reached dev',NULL,NULL,5,'2026-12-09T18:00',NULL,CAST(strftime('%s','now') AS INTEGER)-600,CAST(strftime('%s','now') AS INTEGER)-2700,'wt/t_stall_unmerged',NULL);
+INSERT INTO tasks($STALL_COLS)
+VALUES('t_stallmerged','done','landed','the branch is in origin/dev',NULL,NULL,5,'2026-12-09T18:01',NULL,CAST(strftime('%s','now') AS INTEGER)-600,CAST(strftime('%s','now') AS INTEGER)-2700,'wt/t_stall_merged',NULL);
+INSERT INTO tasks($STALL_COLS)
+VALUES('t_stallghost','done','ghost','the branch ref is gone',NULL,NULL,5,'2026-12-09T18:02',NULL,CAST(strftime('%s','now') AS INTEGER)-600,CAST(strftime('%s','now') AS INTEGER)-2700,'wt/t_stall_gone',NULL);"
+
+# T38a: red tip + a review row whose heartbeat is 45 minutes old. The line
+# names the id, the age and the red tip, the live pass posts exactly one
+# comment naming the route, and the row is not moved (the alarm is a report).
+GH_STUB_LIST=12345; GH_STUB_JOBS="$JOB_RED"; export GH_STUB_LIST GH_STUB_JOBS
+out=$(stall_run stall-review-red "$STALL_REVIEW")
+grep -qF 'tip CI: red' <<<"$out" \
+	&& ok || bad "T38a: the fixture no longer reads a red tip - the leg tests nothing (out: $out)"
+grep -qF 'ESCALATION STALL: t_stallrev unclaimed 45m on a red tip' <<<"$out" \
+	&& ok || bad "T38a: a 45m-old review row on a red tip must be escalated, naming the id, 45m and the red tip (out: $out)"
+[ "$(stall_escalations stall-review-red)" = "1" ] \
+	&& ok || bad "T38a: expected 1 escalation comment, got $(stall_escalations stall-review-red)"
+body=$(sql "$(stall_db stall-review-red)" "SELECT body FROM task_comments WHERE body LIKE 'ESCALATION STALL:%';")
+case "$body" in
+"ESCALATION STALL: t_stallrev unclaimed 45m on a red tip - main: "*) ok ;;
+*) bad "T38a: the comment must name the card, the reason and the route (got: $body)" ;;
+esac
+[ "$(sql "$(stall_db stall-review-red)" "SELECT status||'|'||coalesce(claim_lock,'NULL') FROM tasks WHERE id='t_stallrev';")" = "review|NULL" ] \
+	&& ok || bad "T38a: the alarm moved the review row - a report never writes a status or a claim"
+
+# T38b: CONTROL - a review row two minutes old is the lane working, not a stall.
+GH_STUB_JOBS="$JOB_DONE"; export GH_STUB_JOBS
+out=$(stall_run stall-review-fresh "$STALL_FRESH")
+grep -q 'ESCALATION STALL' <<<"$out" \
+	&& bad "T38b: a 2-minute-old review row was escalated (out: $out)" || ok
+[ "$(stall_escalations stall-review-fresh)" = "0" ] \
+	&& ok || bad "T38b: a fresh review row took an escalation comment"
+
+# T38c: done-unmerged. The branch not in origin/dev is escalated; the branch
+# that IS an ancestor is silent; a branch ref that no longer resolves is silent
+# too (positive evidence only - a ref deleted after a normal merge looks like a
+# ghost, so it earns no line).
+out=$(stall_run stall-done "$STALL_DONE")
+grep -qF 'ESCALATION STALL: t_stalldone done-unmerged 45m' <<<"$out" \
+	&& ok || bad "T38c: a done card whose branch is not in origin/dev must be escalated (out: $out)"
+grep -q 'ESCALATION STALL: t_stallmerged' <<<"$out" \
+	&& bad "T38c: a done card whose branch IS an ancestor of origin/dev was escalated (out: $out)" || ok
+grep -q 'ESCALATION STALL: t_stallghost' <<<"$out" \
+	&& bad "T38c: a done card whose branch ref is gone was escalated on a guess (out: $out)" || ok
+[ "$(stall_escalations stall-done)" = "1" ] \
+	&& ok || bad "T38c: expected 1 escalation comment, got $(stall_escalations stall-done)"
+[ "$(sql "$(stall_db stall-done)" "SELECT count(*) FROM tasks WHERE status='done';")" = "3" ] \
+	&& ok || bad "T38c: the alarm changed a card status - a report never writes one"
+
+# T38d: --dry-run prints the line (the non-red wording here) and writes no
+# comment.
+out=$(stall_run stall-review-dry "$STALL_REVIEW" --dry-run)
+grep -qF 'ESCALATION STALL: t_stallrev unclaimed 45m in review' <<<"$out" \
+	&& ok || bad "T38d: a dry-run must print the stall line, with the non-red wording (out: $out)"
+[ "$(stall_escalations stall-review-dry)" = "0" ] \
+	&& ok || bad "T38d: a dry-run wrote an escalation comment"
+
+# T38e: idempotence - a second pass one minute later re-reports the line but
+# does not double the comment.
+stall_board stall-review-idem "$STALL_REVIEW"
+out=$(stall_pass stall-review-idem)
+out2=$(stall_pass stall-review-idem)
+grep -qF 'ESCALATION STALL: t_stallrev unclaimed 45m in review' <<<"$out2" \
+	&& ok || bad "T38e: a still-stalled row must be re-reported every pass (out: $out2)"
+[ "$(stall_escalations stall-review-idem)" = "1" ] \
+	&& ok || bad "T38e: the second pass doubled the comment ($(stall_escalations stall-review-idem) rows)"
+rm -rf "$STALLBASE"
+
 GUARD="$GUARD_SAVED"
 export FD_GH="$FD_GH_PIN"
 unset GH_STUB_LIST GH_STUB_JOBS GH_STUB_LOG GH_STUB_FAIL
