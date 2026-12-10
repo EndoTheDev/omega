@@ -2584,19 +2584,34 @@ function tolerantTab(raw: unknown, repairs: string[], depth: number): DockTab | 
 }
 
 /** THE ONE STACKING METHOD's record read: a shell's saved LOCAL SPLIT TREE (the removed
- *  two-card stack) folds into the one container its views now share - the saved active view
- *  hosts, every other saved view becomes a member row, and the leaf panes are gone. */
+ *  two-card stack) folds into the one container its views now share - one saved view hosts,
+ *  every other saved view becomes a member row, and the leaf panes are gone.
+ *
+ *  The HOST is the zone's locked view when a leaf held it. The retired top-half drop saved the
+ *  fresh leaf FIRST (`zoneSplitOf("top")` = before), so the stored leaf order alone would hand
+ *  the container to a visiting view and leave sessions as a member - the shape moveViewInto and
+ *  unstackView both refuse. The pane's own active tab stays the fallback, then the first leaf's.
+ *  An arriving view's own members flatten into the host's list, as a joining container does. */
 function foldGrownViews(
   tabs: DockTab[],
   active: number,
   grown: DockSplit,
+  edge: DockPane["edge"],
 ): { tabs: DockTab[]; active: number } {
   const leaves = [...allNodes(grown)].filter(isPane);
   const rows = leaves.flatMap((leaf) => leaf.tabs);
+  const locked = edge === "left" ? rows.find((t) => t.component === "sidebar") : undefined;
   const host =
-    tabs[active] ?? leaves.map((leaf) => leaf.tabs[leaf.active]).find(Boolean) ?? rows[0];
+    locked ?? tabs[active] ?? leaves.map((leaf) => leaf.tabs[leaf.active]).find(Boolean) ?? rows[0];
   if (!host) return { tabs, active };
-  const rest = [...tabs.filter((t) => t !== host), ...rows.filter((t) => t !== host)];
+  const rest: DockTab[] = [...(host.members ?? [])];
+  for (const t of [...tabs, ...rows]) {
+    if (t === host) continue;
+    const plain: DockTab = { ...t };
+    delete plain.members;
+    delete plain.collapsed;
+    rest.push(plain, ...(t.members ?? []));
+  }
   return { tabs: [rest.length ? { ...host, members: rest } : host], active: 0 };
 }
 
@@ -2639,7 +2654,7 @@ function validateNode(raw: unknown): DockNode | null {
   if (n.grown !== undefined) {
     const g = validateNode(n.grown);
     if (!g || g.kind !== "split") return null;
-    folded = foldGrownViews(tabs, active, g);
+    folded = foldGrownViews(tabs, active, g, edge);
   }
   return {
     kind: "pane", id: n.id, tabs: folded?.tabs ?? tabs, active: folded?.active ?? active, fixed,
@@ -2806,7 +2821,7 @@ function tolerantNode(
   if (n.grown !== undefined) {
     const g = tolerantNode(n.grown, repairs, seen, { depth: env.depth + 1, v: env.v });
     if (g && isSplit(g)) {
-      seated = foldGrownViews(tabs, active, g);
+      seated = foldGrownViews(tabs, active, g, edge);
       repairs.push("a shell's two-card stack folded into one container of collapsible rows");
     } else {
       repairs.push("a shell's local split tree was unreadable: the shell booted on its own tabs");
