@@ -757,8 +757,8 @@ grep -qF 'pair: sanctioned (t_d1, single would-spawn candidate)' <<<"$out" \
 	&& ok || bad "T16d: held card leaked into the pair verdict (out: $out)"
 
 # T16d2: a bench-only surface under scripts/bench/. Before the root cleanup the
-# bench image lived in docker/, which sat outside the rooted scan, so a card
-# whose writes all live there produced ZERO tokens on both sides - the empty
+# bench image lived in a root docker folder, which sat outside the rooted scan,
+# so a card whose writes all live there produced ZERO tokens on both sides - the empty
 # token set can never overlap, which is the same false-legal class the engine/
 # miss recorded above. The running card is webui-class on purpose: a go-class
 # sibling would hold on the class leg alone (unprovable go pair) and hide
