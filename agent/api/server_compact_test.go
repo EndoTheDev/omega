@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
@@ -42,9 +43,40 @@ func (f *compactCompactor) CompactNow(_ context.Context, req agent.CompactReques
 // server's own seams (after offerServices, which rewires them from a fresh Context).
 func mountCompactor(t *testing.T, s *Server, c any) {
 	t.Helper()
+	mountCompactorWithLog(t, s, c, nil)
+}
+
+// captureLogger records what the compact writes to omega.log.
+type captureLogger struct {
+	mu  sync.Mutex
+	out []string
+}
+
+func (l *captureLogger) Printf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.out = append(l.out, fmt.Sprintf(format, args...))
+}
+func (l *captureLogger) Warnf(format string, args ...any)  { l.Printf(format, args...) }
+func (l *captureLogger) Errorf(format string, args ...any) { l.Printf(format, args...) }
+func (l *captureLogger) Close() error                      { return nil }
+func (l *captureLogger) lines() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.out, "\n")
+}
+func (l *captureLogger) contains(s string) bool { return strings.Contains(l.lines(), s) }
+
+// mountCompactorWithLog offers the compactor (and optionally an observability logger) and
+// installs the /compact command row the dispatch looks for.
+func mountCompactorWithLog(t *testing.T, s *Server, c any, logger agent.LoggerProvider) {
+	t.Helper()
 	offers := map[string]any{}
 	if c != nil {
 		offers["compactor"] = c
+	}
+	if logger != nil {
+		offers["logger"] = logger
 	}
 	offerServices(t, s, offers)
 	s.seams.mu.Lock()
@@ -120,9 +152,12 @@ func TestCompactMovesTheSession(t *testing.T) {
 	if b.Tier != 1 || b.From != 2 || b.To != 3 || b.Keep != 3 || b.Call == 0 || b.Carrier == 0 {
 		t.Fatalf("block = %+v, want tier 1 spanning rows 2-3 with a kept tail at 3", b)
 	}
-	want := fmt.Sprintf("compacted 1 messages into a summary carried by compress-%d - the last 1 stays verbatim", b.Call)
+	want := fmt.Sprintf("Done: from %d to %d tokens, 1 messages folded", b.Before, b.After)
 	if got.Text != want {
 		t.Fatalf("answer = %q, want %q", got.Text, want)
+	}
+	if b.Before <= 0 || b.After <= 0 {
+		t.Fatalf("block = %+v, want the compact's two token numbers stored with it", b)
 	}
 	if len(got.Actions) != 0 {
 		t.Fatalf("actions = %+v, want the intent consumed by the host", got.Actions)
@@ -281,7 +316,7 @@ func TestCompactRefusesACompactWithNothingToSay(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", code, body)
 	}
-	if want := "nothing compacted: the compactor had nothing to summarize"; !strings.HasPrefix(got.Text, want) {
+	if want := "Skipped: too little to compact"; got.Text != want {
 		t.Fatalf("answer = %q, want it to open %q", got.Text, want)
 	}
 	blocks, err := st.ContextBlocks(ctx, "s-2")
@@ -300,8 +335,8 @@ func TestCompactNeedsASession(t *testing.T) {
 		sessionID string
 		want      string
 	}{
-		{"no session bound", "", "nothing compacted: no session is bound to this chat yet"},
-		{"ephemeral keeps no history", "eph-live", "nothing compacted: ephemeral sessions keep no history"},
+		{"no session bound", "", "Skipped: no session is bound to this chat yet"},
+		{"an unknown unsaved chat keeps its refusal", "eph-live", "Skipped: this chat isn't saved yet"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -334,7 +369,7 @@ func TestCompactWithoutACompactor(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", code, body)
 	}
-	if want := "nothing compacted: the compaction module is not mounted"; got.Text != want {
+	if want := "Skipped: the compaction module is not mounted"; got.Text != want {
 		t.Fatalf("answer = %q, want %q", got.Text, want)
 	}
 	blocks, err := st.ContextBlocks(ctx, "s-3")
@@ -346,20 +381,31 @@ func TestCompactWithoutACompactor(t *testing.T) {
 	}
 }
 
-// TestCompactSurfacesTheCompactorError pins the failure lane: a dead upstream is a named
-// failure on the wire, and no block is written.
+// TestCompactSurfacesTheCompactorError pins the failure lane: a dead upstream is the FAILED
+// line in the chat (the chat is unchanged), and the log keeps the reason. It is not a 500:
+// the human's surface must show the sentence the ruling names.
 func TestCompactSurfacesTheCompactorError(t *testing.T) {
 	s, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	seedSession(t, s, st, "s-4", "one", "two", "three")
-	mountCompactor(t, s, &compactCompactor{err: errors.New("compactor: upstream is down")})
+	logs := &captureLogger{}
+	mountCompactorWithLog(t, s, &compactCompactor{err: errors.New("compactor: upstream is down")}, logs)
 
-	code, _, body := compactCall(t, s, "s-4")
-	if code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want 500 (%s)", code, body)
+	code, got, body := compactCall(t, s, "s-4")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", code, body)
 	}
-	if !strings.Contains(body, "command failed: compactor: upstream is down") {
-		t.Fatalf("body = %q, want the upstream's own failure", body)
+	if want := "Compacting failed, your chat is unchanged"; got.Text != want {
+		t.Fatalf("answer = %q, want %q", got.Text, want)
+	}
+	if got.Compact == nil || got.Compact.State != agent.CompactStateFailed {
+		t.Fatalf("compact report = %+v, want the failed state", got.Compact)
+	}
+	if !logs.contains("compact: failed, compactor: upstream is down") {
+		t.Fatalf("log = %q, want the failure's own reason", logs.lines())
+	}
+	if !logs.contains("compact: start,") {
+		t.Fatalf("log = %q, want the start line with the token count before", logs.lines())
 	}
 	blocks, err := st.ContextBlocks(ctx, "s-4")
 	if err != nil {

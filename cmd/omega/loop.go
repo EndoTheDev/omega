@@ -65,6 +65,9 @@ type cliLoop struct {
 	history   []core.Message
 	queued    []string
 	sig       <-chan os.Signal
+	// logger is the observability seam the interactive loop writes its compact lines to:
+	// the same file the serving host writes, so both surfaces log the same four lines.
+	logger agent.LoggerProvider
 }
 
 // cmdLoop is the loop entry (bare `omega` and the legacy `chat` alias). A home without
@@ -135,6 +138,7 @@ func cmdLoop(configPath string, appendPrompts []string, trust trustFlags) error 
 		cwd:      cwd(),
 		ansi:     loopColor(),
 		sig:      sig,
+		logger:   logger,
 	}
 	// One-shot mode blocks waiting for late subagent results; the loop is interactive and
 	// never blocks, so carry the flag.
@@ -423,11 +427,17 @@ func (lo *cliLoop) commandExtension(name, args string) error {
 func (lo *cliLoop) hostAction(ctx context.Context, a core.CmdAction) error {
 	switch a.Type {
 	case core.CmdRunCompact:
-		out, err := agent.CompactSession(ctx, lo.store, lo.compactor(), lo.sessionID)
+		lo.printCompact(agent.CompactStartWords(lo.compactBefore(ctx)))
+		// The compact's own words go through the same notifier the automatic arm uses, so
+		// the terminal prints exactly what the log records.
+		runCtx := agent.WithCompactNotice(ctx, lo.printCompact)
+		out, err := agent.CompactSession(runCtx, lo.store, lo.compactor(), lo.sessionID)
 		if err != nil {
-			return err
+			words := agent.CompactFailedWords(err)
+			lo.printCompact(words)
+			return nil
 		}
-		lo.printf("%s\n", agent.CompactLine(out))
+		lo.printCompact(agent.CompactSay(out))
 		if out.Compacted {
 			// The loop sends its own history, so the boundary it just wrote only reaches
 			// the next run when the in-memory context is rebuilt from the store.
@@ -440,6 +450,27 @@ func (lo *cliLoop) hostAction(ctx context.Context, a core.CmdAction) error {
 	lo.printf("%s(%s: this surface has no executor - nothing ran)%s\n",
 		lo.s(ansiDim), a.Type, lo.s(ansiReset))
 	return nil
+}
+
+// printCompact is the terminal's one compact sink: the chat line on stdout and the log line
+// in omega.log, both from the words the shared helper decided.
+func (lo *cliLoop) printCompact(words agent.CompactWords) {
+	lo.printf("%s\n", words.Text)
+	if lo.logger != nil {
+		lo.logger.Printf("%s", words.Log)
+	}
+	lo.out.Flush()
+}
+
+// compactBefore is the count a compact starts with: the newest provider-reported run on
+// the loop's own context, else the text estimate.
+func (lo *cliLoop) compactBefore(ctx context.Context) int {
+	for i := len(lo.history) - 1; i >= 0; i-- {
+		if a, ok := lo.history[i].(core.Assistant); ok && (a.PromptTokens > 0 || a.CompletionTokens > 0) {
+			return a.PromptTokens + a.CompletionTokens
+		}
+	}
+	return agent.EstimateTokens(lo.history)
 }
 
 // compactor is the mounted compact face. The capsule owns the summarizer, the loop owns
@@ -497,6 +528,9 @@ func (lo *cliLoop) send(text string, lines <-chan string) error {
 	runCtx = core.WithRunOrigin(runCtx, "interactive")
 	runCtx = agent.WithTurnSink(runCtx, agent.NewStoreTurnSink(lo.store, lo.sessionID, ""))
 	runCtx = agent.WithPersistInput(runCtx, []core.Message{userMsg})
+	// The automatic compact speaks on this surface too: the terminal prints the same line
+	// the log records.
+	runCtx = agent.WithCompactNotice(runCtx, lo.printCompact)
 
 	render := &loopRenderer{lo: lo}
 	events := lo.ag.Run(runCtx, lo.history, nil)

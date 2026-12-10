@@ -933,6 +933,17 @@ default, so a title inside it drifts to the middle.
   interrupted draft past the newest; a recalled message is a normal
   draft, and a multi-line draft at a non-zero caret keeps its own
   arrow movement - pinned by `webui/test/composerrecall.test.ts`.
+  The slash palette owns Enter only when it HAS a row: a palette with no
+  match (the registry still loading, or the name unregistered) hands the
+  key back to the send, so a typed `/compact` can never be swallowed -
+  pinned by `webui/test/composer.test.ts`.
+  The compact's own lines (`Compacting...`, `Skipped: ...`,
+  `Done: from X to Y tokens, N messages folded`, `Compacting failed, your
+  chat is unchanged`) render IN the transcript as `.compact-line` rows,
+  never as the status line the activity text hides; the wording is the
+  server's (`agent.CompactSay`) and a waiting send behind a compact says
+  so - pinned by `webui/test/compactnotice.test.ts` and
+  `webui/test/commanddispatch.test.ts`.
   ONE morphing action button -
   send/stop, dimmed at idle with no draft, `+` opens the file picker,
   attach-strip (image thumbnails + non-image reference chips: type

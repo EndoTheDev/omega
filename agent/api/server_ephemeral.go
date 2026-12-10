@@ -23,11 +23,17 @@ type ephemeralSession struct {
 	id        string
 	createdAt time.Time
 	updatedAt time.Time
-	history   []core.Message
-	items     []transcriptItem
-	usage     streamUsage
-	last      *core.LastRunStats
+	// rows is the conversation in append order with ids this record mints itself (the
+	// store's derivation, minus a disk). blocks are the compacts: an unsaved chat
+	// compacts in memory and its summary dies with the chat.
+	rows   []core.StoredMessage
+	blocks []core.ContextBlock
+	nextID int64
+	items  []transcriptItem
+	usage  streamUsage
+	last   *core.LastRunStats
 }
+
 
 // ephRegistry is the server-lifetime map. Concurrency: /chat sends and
 // SSE readers race; the mutex guards the map and each record.
@@ -123,7 +129,8 @@ func (r *ephRegistry) appendHistory(id string, msg core.Message, now time.Time) 
 	if !ok {
 		return
 	}
-	s.history = append(s.history, msg)
+	s.nextID++
+	s.rows = append(s.rows, core.StoredMessage{ID: s.nextID, Message: msg})
 	s.updatedAt = now.UTC()
 }
 
@@ -179,8 +186,10 @@ func (s *ephemeralSession) session() core.Session {
 }
 
 // history returns a copy of the record's provider-facing history (the
-// context the next /chat run replays) - a fresh slice per read, so the
-// run's slice can never alias a concurrent commit's append.
+// context the next /chat run replays) - the same block derivation the store serves, over
+// this record's in-memory rows, so a compacted unsaved chat replays its summary exactly
+// like a saved one. A fresh slice per read: the run's slice can never alias a concurrent
+// append.
 func (r *ephRegistry) history(id string) []core.Message {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -188,10 +197,80 @@ func (r *ephRegistry) history(id string) []core.Message {
 	if !ok {
 		return nil
 	}
-	out := make([]core.Message, len(s.history))
-	copy(out, s.history)
-	return out
+	rows := append([]core.StoredMessage(nil), s.rows...)
+	blocks := append([]core.ContextBlock(nil), s.blocks...)
+	return agent.DeriveWire(rows, blocks, core.Session{})
 }
+
+// EphPlan implements agent.EphBlockStore: the derivation a compact needs (wire, store rows,
+// block structure, where the head ends).
+func (r *ephRegistry) EphPlan(ctx context.Context, id string) (agent.ContextPlan, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.records[id]
+	if !ok {
+		return agent.ContextPlan{}, false
+	}
+	rows := append([]core.StoredMessage(nil), s.rows...)
+	blocks := append([]core.ContextBlock(nil), s.blocks...)
+	return agent.PlanRows(rows, blocks, core.Session{}), true
+}
+
+// AppendEphCompact implements agent.EphBlockStore: the carrier pair and the block that ties
+// it to the span it replaced, appended in memory. Nothing durable is written - the record
+// dies with the chat, exactly like the messages it summarizes.
+func (r *ephRegistry) AppendEphCompact(ctx context.Context, id string, req core.CompactWrite) (core.ContextBlock, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.records[id]
+	if !ok {
+		return core.ContextBlock{}, fmt.Errorf("ephemeral session %q is gone", id)
+	}
+	tier := req.Tier
+	if tier <= 0 {
+		tier = 1
+	}
+	call, result := agent.CarrierMessages(req.Summary, req.From, req.To)
+	s.nextID++
+	callID := s.nextID
+	s.nextID++
+	carrierID := s.nextID
+	call.ToolCalls[0].ID = fmt.Sprintf("%s-%d", core.CompressToolName, callID)
+	result.ToolCallID = call.ToolCalls[0].ID
+	block := core.ContextBlock{
+		ID:      fmt.Sprintf("blk-%d", callID),
+		Tier:    tier,
+		From:    req.From,
+		To:      req.To,
+		Keep:    req.Keep,
+		Call:    callID,
+		Carrier: carrierID,
+		Before:  req.Before,
+		After:   req.After,
+		Sources: req.Sources,
+		At:      core.NowISO(),
+	}
+	s.rows = append(s.rows,
+		core.StoredMessage{ID: callID, Message: call},
+		core.StoredMessage{ID: carrierID, Message: result},
+	)
+	s.blocks = append(s.blocks, block)
+	s.updatedAt = time.Now().UTC()
+	return block, nil
+}
+
+// compactionCarry is what a later save brings along: the record's rows in order and the
+// compacts that named spans of them.
+func (r *ephRegistry) compactionCarry(id string) ([]core.StoredMessage, []core.ContextBlock, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.records[id]
+	if !ok {
+		return nil, nil, false
+	}
+	return append([]core.StoredMessage(nil), s.rows...), append([]core.ContextBlock(nil), s.blocks...), true
+}
+
 
 // snapshot copies the record's items.
 func (r *ephRegistry) snapshotItems(id string) []transcriptItem {

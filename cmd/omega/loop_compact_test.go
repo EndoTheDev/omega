@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ import (
 // loopCompactor is the capsule's compact face, answering a fixed summary.
 type loopCompactor struct {
 	answer agent.CompactAnswer
+	err    error
 }
 
 func (f *loopCompactor) PlanCompact(context.Context, agent.CompactRequest) agent.CompactPlan {
@@ -28,7 +30,7 @@ func (f *loopCompactor) PlanCompact(context.Context, agent.CompactRequest) agent
 }
 
 func (f *loopCompactor) CompactNow(context.Context, agent.CompactRequest) (agent.CompactAnswer, error) {
-	return f.answer, nil
+	return f.answer, f.err
 }
 
 // newLoopForCommands builds a loop with a real store and the given command surface.
@@ -102,7 +104,10 @@ func TestLoopCompactRunsTheCompaction(t *testing.T) {
 	if len(blocks) != 1 {
 		t.Fatalf("blocks = %d, want the one compact", len(blocks))
 	}
-	want := fmt.Sprintf("compacted 3 messages into a summary carried by compress-%d - the last 1 stays verbatim", blocks[0].Call)
+	if !strings.Contains(out.String(), "Compacting...") {
+		t.Fatalf("output = %q, want the start line before the work", out.String())
+	}
+	want := fmt.Sprintf("Done: from %d to %d tokens, 3 messages folded", blocks[0].Before, blocks[0].After)
 	if !strings.Contains(out.String(), want) {
 		t.Fatalf("output = %q, want %q", out.String(), want)
 	}
@@ -131,8 +136,45 @@ func TestLoopCompactWithoutASessionIsHonest(t *testing.T) {
 	if err := lo.commandExtension("/compact", ""); err != nil {
 		t.Fatalf("commandExtension: %v", err)
 	}
-	if want := "nothing compacted: no session is bound to this chat yet"; !strings.Contains(out.String(), want) {
+	if want := "Compacting..."; !strings.Contains(out.String(), want) {
+		t.Fatalf("output = %q, want the start line", out.String())
+	}
+	if want := "Skipped: no session is bound to this chat yet"; !strings.Contains(out.String(), want) {
 		t.Fatalf("output = %q, want %q", out.String(), want)
+	}
+}
+
+// TestLoopCompactSpeaksTheFailedLine pins the terminal's fourth moment: a compact whose
+// summarizer died says so and leaves the chat alone, exactly like the HTTP surface.
+func TestLoopCompactSpeaksTheFailedLine(t *testing.T) {
+	lo, out := newLoopForCommands(t, []string{"/compact"}, func(context.Context, string, string) (core.CommandResult, error) {
+		return core.CommandResult{Actions: []core.CmdAction{{Type: core.CmdRunCompact}}}, nil
+	})
+	ctx := context.Background()
+	if err := lo.store.CreateSession(ctx, "s-1", "", ""); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	for _, row := range []string{"one", "two", "three"} {
+		if err := lo.store.AppendMessage(ctx, "s-1", core.NewUser(row)); err != nil {
+			t.Fatalf("append: %v", err)
+		}
+	}
+	lo.sessionID = "s-1"
+	lo.pctx.ApplyOffer("compactor", "compactor", &loopCompactor{err: errors.New("summarize: upstream is down")})
+
+	if err := lo.commandExtension("/compact", ""); err != nil {
+		t.Fatalf("commandExtension: %v", err)
+	}
+	text := out.String()
+	if !strings.Contains(text, "Compacting...") || !strings.Contains(text, "Compacting failed, your chat is unchanged") {
+		t.Fatalf("output = %q, want the start and failed lines", text)
+	}
+	blocks, err := lo.store.(agent.SessionBlockStore).ContextBlocks(ctx, "s-1")
+	if err != nil {
+		t.Fatalf("blocks: %v", err)
+	}
+	if len(blocks) != 0 {
+		t.Fatalf("a failed compact wrote %d blocks", len(blocks))
 	}
 }
 

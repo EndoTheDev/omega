@@ -262,9 +262,10 @@ type fakeRecorder struct {
 	err     error
 }
 
-func (f *fakeRecorder) RecordCompact(_ context.Context, summary string, keep int) (core.ContextBlock, error) {
+func (f *fakeRecorder) RecordCompact(_ context.Context, summary string, keep int, nums agent.CompactNums) (core.ContextBlock, error) {
 	f.calls++
 	f.summary, f.keep = summary, keep
+	f.block.Before, f.block.After = nums.Before, nums.After
 	return f.block, f.err
 }
 
@@ -419,3 +420,90 @@ func (s stubProvides) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) e
 // Mount satisfies the interface and registers nothing: the stub is never dispatched
 // (the API mount wins).
 func (s stubProvides) Mount(ctx *core.Context) error { return nil }
+
+// numberedSummarizer is the summarizer with the model's own usage report: what it read and
+// what it wrote, exactly as a real provider reports them.
+func numberedSummarizer(summary string, read, written int) *testutil.Fake[agent.Provider] {
+	return testutil.New[agent.Provider]("test",
+		core.ResponseChunk{Type: "response_chunk", Content: summary},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop", PromptEvalCount: &read, EvalCount: &written},
+	)
+}
+
+// TestCompactNowAnswersTheModelsOwnNumbers pins ruling 2 at the source: the compact reports
+// the prompt the model READ and the completion it WROTE, never the text estimate.
+func TestCompactNowAnswersTheModelsOwnNumbers(t *testing.T) {
+	c := &Compactor{
+		provider: numberedSummarizer("a summary", 4321, 77),
+		config:   agent.CompactionConfig{Enabled: true, KeepLast: 2},
+	}
+	answer, err := c.CompactNow(sessionCtx("s"), agent.CompactRequest{Wire: longWire(10, 200), LiveStart: 1, Keep: -1})
+	if err != nil {
+		t.Fatalf("CompactNow: %v", err)
+	}
+	if answer.ReadTokens <= 0 || answer.ReadTokens >= 4321 {
+		t.Fatalf("answer = %+v, want the provider's 4321 read count minus the instruction it also read", answer)
+	}
+	if answer.SummaryTokens != 77 {
+		t.Fatalf("answer.SummaryTokens = %d, want the provider's reported 77", answer.SummaryTokens)
+	}
+}
+
+// TestAutomaticCompactSpeaksTheSameLine pins the automatic arm's one wording: a compact the
+// program ran on its own emits the SAME done words the human's /compact prints - chat text
+// and log line from CompactSay.
+func TestAutomaticCompactSpeaksTheSameLine(t *testing.T) {
+	c := &Compactor{
+		provider: numberedSummarizer("a summary", 61000, 120),
+		config:   agent.CompactionConfig{Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 2},
+	}
+	var got []agent.CompactWords
+	ctx := agent.WithCompactNotice(sessionCtx("s"), func(w agent.CompactWords) {
+		got = append(got, w)
+	})
+	if _, err := c.Compact(ctx, longWire(10, 6000)); err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("notices = %d, want one for the compact that ran", len(got))
+	}
+	w := got[0]
+	if w.State != agent.CompactStateDone {
+		t.Fatalf("state = %q, want done", w.State)
+	}
+	if want := "Done: from 63795 to"; !strings.HasPrefix(w.Text, want) {
+		t.Fatalf("chat line = %q, want it to open %q", w.Text, want)
+	}
+	if !strings.HasPrefix(w.Log, "compact: done, from 63795 to") {
+		t.Fatalf("log line = %q, want the same numbers the chat got", w.Log)
+	}
+	if w.Before != 63795 || w.Folded == 0 {
+		t.Fatalf("numbers = %+v, want the model's read count plus the retained tail and the folded rows", w)
+	}
+}
+
+// TestAutomaticCompactFailureSpeaks pins the automatic arm's failure: the model's own error
+// is the failed line, and the run still returns its wire unchanged.
+func TestAutomaticCompactFailureSpeaks(t *testing.T) {
+	prov := testutil.New[agent.Provider]("test",
+		core.StreamEnd{Type: "stream_end", FinishReason: "error", Error: "upstream is down"},
+	)
+	c := &Compactor{
+		provider: prov,
+		config:   agent.CompactionConfig{Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 2},
+	}
+	var got []agent.CompactWords
+	ctx := agent.WithCompactNotice(sessionCtx("s"), func(w agent.CompactWords) {
+		got = append(got, w)
+	})
+	if _, err := c.Compact(ctx, longWire(10, 6000)); err == nil {
+		t.Fatal("a dead summarizer must surface as an error to the loop")
+	}
+	if len(got) != 1 || got[0].State != agent.CompactStateFailed {
+		t.Fatalf("notices = %+v, want one failed line", got)
+	}
+	if !strings.Contains(got[0].Log, "upstream is down") {
+		t.Fatalf("log line = %q, want the model's own reason", got[0].Log)
+	}
+}
+

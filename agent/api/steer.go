@@ -248,7 +248,9 @@ func (s *Server) steerSend(w http.ResponseWriter, r *http.Request, req *chatRequ
 	item := s.steers.push(req.SessionID, queuedSteer, messages)
 	// The run may have ended between the active read and the push. The row is session-held
 	// either way, so the kick is only what makes it a turn now instead of at the next send.
-	if !s.runs.active(req.SessionID) {
+	// A running COMPACT holds the session: the kick waits for the compact's own drain, or
+	// the message would reach the model against the un-compacted history.
+	if !s.runs.active(req.SessionID) && !s.compacts.busy(req.SessionID) {
 		s.drainWakes(req.SessionID)
 	}
 	writeQueuedRows(w, http.StatusAccepted, []queuedInput{item})

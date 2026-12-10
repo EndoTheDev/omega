@@ -363,6 +363,9 @@ func (s *Server) launchRun(runCtx context.Context, run *activeRun, prov agent.Pr
 		ctx = core.WithRunOutputTap(ctx, s.chipTap(req.SessionID))
 		sink := s.turnSinkFor(req)
 		ctx = agent.WithTurnSink(ctx, sink)
+		// The automatic compact speaks in the run: the same words the human's /compact
+		// uses, written to the log and pushed to the chat as a frame.
+		ctx = agent.WithCompactNotice(ctx, s.compactNotice(run))
 		ctx = agent.WithPersistInput(ctx, req.persistInput)
 		// The live-turn input seam: the loop drains this at each batch boundary, so a steer
 		// (or a result settling mid-turn) lands at the boundary instead of a second run.

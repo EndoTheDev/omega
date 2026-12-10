@@ -195,13 +195,13 @@ describe("palette dispatch: the tab's session rides the wire", () => {
   });
 
   it("an answer with no text reads as no answer, never as a fabricated done", async () => {
-    // /compact was the specimen: the wire answered no text at all and the status line
-    // said "/compact: done", so a command that ran nothing looked like a success.
+    // A command that answers with no text must say so: the client never invents a
+    // completion. (/compact has its own line now - this pins the general command path.)
     const wire = stubFetch(() => json({ kind: "command" }));
     try {
       const host = createChatHost(deps());
       host.ensureState("c1", "s-1");
-      await host.command("c1", "/compact");
+      await host.command("c1", "/tree");
       const line = host.states.get("c1")!.statusLine;
       assert.doesNotMatch(line, /done/, "the client never invents a completion");
       assert.match(line, /no answer/, "an empty answer says that it was empty");
@@ -214,7 +214,8 @@ describe("palette dispatch: the tab's session rides the wire", () => {
     const wire = stubFetch(() =>
       json({
         kind: "command",
-        text: "compacted 24 messages into a summary - the context now starts at message 137, and the last 10 stay verbatim",
+        text: "Done: from 12000 to 900 tokens, 24 messages folded",
+        compact: { state: "done", before: 12000, after: 900, folded: 24 },
       }),
     );
     try {
@@ -226,7 +227,28 @@ describe("palette dispatch: the tab's session rides the wire", () => {
         args: "",
         session_id: "s-1",
       });
-      assert.match(host.states.get("c1")!.statusLine, /compacted 24 messages .* message 137/);
+      const st = host.states.get("c1")!;
+      const lines = st.notices.map((n) => n.text);
+      assert.deepEqual(
+        lines,
+        ["Compacting...", "Done: from 12000 to 900 tokens, 24 messages folded"],
+        "the chat keeps the start line and the server's own answer, in that order",
+      );
+      assert.equal(st.notices[1]!.state, "done");
+      assert.equal(st.compacting, false, "the compact released the tab");
+    } finally {
+      wire.restore();
+    }
+  });
+
+  it("a compact that fails mid-dispatch keeps the failed line in the chat", async () => {
+    const wire = stubFetch(() => json({ error: "boom" }, 500));
+    try {
+      const host = createChatHost(deps());
+      host.ensureState("c1", "s-1");
+      await host.command("c1", "/compact");
+      const lines = host.states.get("c1")!.notices.map((n) => n.text);
+      assert.deepEqual(lines, ["Compacting...", "Compacting failed, your chat is unchanged"]);
     } finally {
       wire.restore();
     }

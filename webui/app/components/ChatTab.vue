@@ -113,6 +113,11 @@
           :session-id="sessionId ?? undefined" />
       </div>
       <div
+        v-for="notice in notices"
+        :key="notice.id"
+        class="compact-line"
+        :class="'compact-' + notice.state">{{ notice.text }}</div>
+      <div
         v-if="activityText"
         class="activity-line">{{ activityText }}</div>
       <div
@@ -245,7 +250,8 @@
     type ModelSwitchPlan,
     type ModelSwitchChoice,
   } from "../composables/modelSwitch";
-  import { dispatchCommand } from "../composables/commands";
+  import { dispatchCommand, COMPACT_STATE_DONE } from "../composables/commands";
+  import { pushCompactNotice } from "../composables/chat";
   import {
     codeMenuItems,
     emptyChatMenuItems,
@@ -457,6 +463,7 @@
       report: (line) => {
         if (state.value) {
           state.value.statusLine = line || "compacted this conversation";
+          pushCompactNotice(state.value, COMPACT_STATE_DONE, line || "compacted this conversation");
         }
       },
       // a compact that folded nothing still answers - read the context again
@@ -542,6 +549,9 @@
   // is an idle session still holding unsettled calls (a yielded turn): a send wakes it now
   // rather than waiting for the wake turn.
   const queued = computed(() => state.value?.queued ?? []);
+  // the compact lines: they live IN the transcript and stay there (never the transient
+  // status line, which the activity text hides).
+  const notices = computed(() => state.value?.notices ?? []);
   const sleeping = computed(() => !busy.value && transcriptHasPending(transcript.value));
   const hintText = computed(() =>
     sendHint({ busy: busy.value, sleeping: sleeping.value, hasDraft: draft.value.trim() !== "" }),

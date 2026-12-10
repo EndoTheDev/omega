@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
@@ -44,23 +45,180 @@ type commandDispatchResponse struct {
 	Name    string           `json:"name,omitempty"`
 	Content string           `json:"content,omitempty"`
 	Actions []core.CmdAction `json:"actions,omitempty"`
+	// Compact is the compact's own outcome, when the command was /compact: the client
+	// renders the state and the numbers it was told, never a guess.
+	Compact *compactReport `json:"compact,omitempty"`
 }
+
+// compactReport is one compact's answer on the wire.
+type compactReport struct {
+	State  string `json:"state"`
+	Before int    `json:"before,omitempty"`
+	After  int    `json:"after,omitempty"`
+	Folded int    `json:"folded,omitempty"`
+}
+
 
 // compactAction is the /compact intent, declared once in core so both hosts read the same
 // name. The capsule declares it (it owns the summarizer, no store); the host holding the
 // session runs it through agent.CompactSession.
 const compactAction = core.CmdRunCompact
 
-// runCompact compacts the session a dispatch names and answers with what the compact
-// actually did. The compact and its wording live in agent.CompactSession/agent.CompactLine -
-// the CLI loop runs the SAME helper, so the two surfaces cannot answer differently.
-func (s *Server) runCompact(ctx context.Context, sessionID string) (string, error) {
-	out, err := agent.CompactSession(ctx, s.Store(), s.manualCompactor(), sessionID)
-	if err != nil {
-		return "", err
-	}
-	return agent.CompactLine(out), nil
+// compactRunTimeout bounds one /compact end to end. It is deliberately not the command
+// route's one-minute dispatch cap: a compact summarizes a whole context through the same
+// model, and a long conversation legitimately outruns a minute. The work runs on a
+// context detached from the request, so a client that gives up does not kill the compact.
+const compactRunTimeout = 10 * time.Minute
+
+// compactGate serializes compacts per session and tells the send path when to park. One
+// compact at a time, never in parallel with the answering run (rule 4).
+type compactGate struct {
+	mu     sync.Mutex
+	active map[string]bool
+	done   map[string]chan struct{}
 }
+
+// enter waits for the session's previous compact to finish, then marks this one running.
+// The returned release always clears the mark.
+func (g *compactGate) enter(ctx context.Context, sessionID string) (release func()) {
+	g.mu.Lock()
+	if g.active == nil {
+		g.active = map[string]bool{}
+		g.done = map[string]chan struct{}{}
+	}
+	if g.active[sessionID] {
+		wait := g.done[sessionID]
+		g.mu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return func() {}
+		}
+		g.mu.Lock()
+	}
+	g.active[sessionID] = true
+	g.done[sessionID] = make(chan struct{})
+	g.mu.Unlock()
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if ch, ok := g.done[sessionID]; ok {
+			close(ch)
+			delete(g.done, sessionID)
+		}
+		delete(g.active, sessionID)
+	}
+}
+
+// busy reports whether a compact holds the session right now (a send parks).
+func (g *compactGate) busy(sessionID string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.active[sessionID]
+}
+
+// runCompact compacts the session a dispatch names and answers with what the compact
+// actually did. One decision words both lines (agent.CompactSay): the log line and the
+// chat line the caller renders cannot disagree.
+func (s *Server) runCompact(ctx context.Context, sessionID string) (agent.CompactWords, error) {
+	s.logCompact(agent.CompactStartWords(s.compactBefore(ctx, sessionID)))
+	// A compact waits for the answering run: the shortened history must be the one the
+	// next turn reads, never one racing an answer already in flight.
+	s.waitForIdleRun(ctx, sessionID)
+	release := s.compacts.enter(ctx, sessionID)
+	defer func() {
+		release()
+		// A message typed while the compact ran goes out now, against the shortened chat.
+		s.drainQueue(sessionID)
+	}()
+	out, err := agent.CompactSessionWithEph(ctx, s.Store(), &s.eph, s.manualCompactor(), sessionID)
+	if err != nil {
+		if errors.Is(err, errNoCompactFace) {
+			return agent.CompactWords{}, err
+		}
+		// The chat is unchanged and the human is told so; a compact that failed the
+		// model's own request is not a 500 the surface renders as "command failed".
+		words := agent.CompactFailedWords(err)
+		s.logCompact(words)
+		return words, nil
+	}
+	words := agent.CompactSay(out)
+	s.logCompact(words)
+	return words, nil
+}
+
+// logCompact writes one compact line to omega.log.
+func (s *Server) logCompact(words agent.CompactWords) {
+	if l := s.Logger(); l != nil {
+		l.Printf("%s", words.Log)
+	}
+}
+
+// compactNotice is the automatic arm's sink: the log line plus a chat frame, from the same
+// words the human's /compact uses.
+func (s *Server) compactNotice(run *activeRun) agent.CompactNoticeFunc {
+	return func(words agent.CompactWords) {
+		s.logCompact(words)
+		if run == nil {
+			return
+		}
+		data, err := json.Marshal(map[string]any{
+			"type":  "compact_notice",
+			"state": words.State,
+			"text":  words.Text,
+		})
+		if err != nil {
+			return
+		}
+		s.emitRunFrame(run, runFrame{event: "compact_notice", data: data})
+	}
+}
+
+// waitForIdleRun holds a compact until the session's live run finishes.
+func (s *Server) waitForIdleRun(ctx context.Context, sessionID string) {
+	if sessionID == "" || !s.runs.active(sessionID) {
+		return
+	}
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for s.runs.active(sessionID) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// compactBefore is the context's token count at the moment a compact starts: the newest
+// provider-reported run on the path when one exists, else the text estimate.
+func (s *Server) compactBefore(ctx context.Context, sessionID string) int {
+	var wire []core.Message
+	if isEphemeralID(sessionID) {
+		wire = s.eph.history(sessionID)
+	} else if store := s.Store(); store != nil && sessionID != "" {
+		if plan, err := agent.PlanContext(ctx, store, sessionID); err == nil {
+			wire = plan.Wire
+		}
+	}
+	if prompt, completion := stampedUsage(wire); prompt+completion > 0 {
+		return prompt + completion
+	}
+	return agent.EstimateTokens(wire)
+}
+
+// drainQueue starts the turn that delivers rows parked while a compact ran.
+func (s *Server) drainQueue(sessionID string) {
+	batch := s.steers.take(sessionID)
+	if len(batch) == 0 {
+		return
+	}
+	if !s.launchQueued(sessionID, batch) {
+		// A launch that could not prepare hands the rows back; nothing is eaten.
+		s.steers.returnInflight(sessionID)
+	}
+}
+
 
 func (s *Server) handleCommands(w http.ResponseWriter, r *http.Request) {
 	if !getOnly(w, r) {
@@ -123,6 +281,7 @@ func (s *Server) handleCommandDispatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		text := result.Text
+		var report *compactReport
 		// The host interprets the directive: a capsule owns the summarizer and no store,
 		// so /compact declares the compact and this surface - which owns session shape - runs
 		// it. The action is consumed here; nothing downstream has an executor for it.
@@ -136,7 +295,12 @@ func (s *Server) handleCommandDispatch(w http.ResponseWriter, r *http.Request) {
 			actions = append(actions, a)
 		}
 		if runCompaction {
-			line, fErr := s.runCompact(ctx, req.SessionID)
+			// A compact summarizes the whole context through the model, so it gets its own
+			// clock and survives the client walking away: the dispatch cap is one minute,
+			// the compact's work is not.
+			cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), compactRunTimeout)
+			words, fErr := s.runCompact(cctx, req.SessionID)
+			ccancel()
 			if fErr != nil {
 				// A store with no boundary surface is a missing capability, the same 501 the
 				// sibling handlers answer; every other compact failure is a 500.
@@ -147,9 +311,10 @@ func (s *Server) handleCommandDispatch(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "command failed: "+fErr.Error(), status)
 				return
 			}
-			text = line
+			text = words.Text
+			report = &compactReport{State: words.State, Before: words.Before, After: words.After, Folded: words.Folded}
 		}
-		writeJSON(w, http.StatusOK, commandDispatchResponse{Kind: "command", Text: text, Actions: actions})
+		writeJSON(w, http.StatusOK, commandDispatchResponse{Kind: "command", Text: text, Actions: actions, Compact: report})
 		return
 	}
 
