@@ -25,7 +25,11 @@ set -uo pipefail
 #      window holds no real header, nothing for a logged fire, a non-completed
 #      fire, another job's fire or a fire older than the log itself, a second run
 #      appends nothing, the registry is opened read-only, and a stub's fresh
-#      header keeps --max-age green.
+#      header keeps --max-age green. The header-shape cases pin the reading of
+#      what the log actually holds: a `Z` label carrying local wall time, a `Z`
+#      label carrying true UTC, a `(local HH:MM:SS)` annotation with no offset, a
+#      minute-precision label, and a real block whose prose mentions
+#      RECONSTRUCTED - each of those witnesses its own fire, never a stub.
 #
 # Fault injection is a PATH shim for `cat` (the SUT's only external write verb):
 # it truncates or swaps the target the way a bad chain would, then execs the
@@ -537,6 +541,130 @@ PYLATE
   [ "$RC" -eq 0 ] && ok || bad "T6j: an unknown job id exited $RC, not 0"
   grep -q 'RECONCILE NOTE no completed fire for job no-such-job' <<<"$OUT" && ok \
     || bad "T6j: an empty scan did not name the job it found nothing for (output: $OUT)"
+
+  # --- header shapes: an ambiguous label must never stub a pass that logged ---
+  # The live log carries `Z` labels holding local wall time and `Z` labels
+  # holding true UTC, plus `(local HH:MM:SS)` annotations with no offset. A stub
+  # for a pass that DID log is a fabricated record; a missed stub is only today's
+  # silence. So each shape witnesses its fire, and a real block that merely says
+  # RECONSTRUCTED stays a witness for its own fire.
+  ZREG="$TMP/t6z-registry.db"
+  ZLOG="$TMP/t6z.log"
+  ZINFO=$("$PY_BIN" - "$(native_path "$ZREG")" "$(native_path "$ZLOG")" "$JOB" <<'PYSHAPES'
+import datetime as dt
+import sqlite3
+import sys
+
+reg_path, log_path, job = sys.argv[1], sys.argv[2], sys.argv[3]
+host = dt.datetime.now().astimezone().utcoffset() or dt.timedelta(0)
+utc = dt.timezone.utc
+wall = dt.timezone(host)
+today = dt.datetime.now(wall).date()
+
+
+def at(hour, minute, second=0):
+    return dt.datetime(
+        today.year, today.month, today.day, hour, minute, second, tzinfo=wall
+    )
+
+
+def iso(moment):
+    return moment.astimezone(utc).isoformat()
+
+
+def z_in(moment, zone):
+    return moment.astimezone(zone).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+headers = [
+    # zzzz0001: a `Z` label holding LOCAL wall time, unannotated. Only the wall
+    # reading lands in the fire's window.
+    z_in(at(10, 0, 30), wall) + " tick",
+    # zzzz0002: a `Z` label holding TRUE UTC. Only the literal reading lands.
+    z_in(at(10, 10, 30), utc) + " tick",
+    # zzzz0003: a `(local HH:MM:SS)` annotation with no offset, label 2h off -
+    # only the annotation's wall time lands in the fire's window.
+    z_in(at(10, 21) - dt.timedelta(hours=2), wall)
+    + " tick (local "
+    + at(10, 21).strftime("%H:%M:%S")
+    + ")",
+    # zzzz0004: a clean explicit-offset header whose body reports on the stubs
+    # a pass appended (the word RECONSTRUCTED is in the prose, not the marker).
+    at(10, 31).isoformat() + " tick",
+    # zzzz0006: a minute-precision label (`...T17:33+0700`), the shape six live
+    # blocks carry. A stricter parse would drop the witness and fabricate a stub.
+    at(10, 51).strftime("%Y-%m-%dT%H:%M%z") + " tick",
+]
+bodies = [
+    "BOARD: 1 ready, 0 running.\n",
+    "BOARD: 2 ready, 0 running.\n",
+    "BOARD: 3 ready, 0 running.\n",
+    "ACTION: appended 7 RECONSTRUCTED stubs from the registry.\nBOARD: 4 ready.\n",
+    "BOARD: 6 ready, 0 running.\n",
+]
+with open(log_path, "w", encoding="utf-8", newline="\n") as handle:
+    for header, body in zip(headers, bodies):
+        handle.write("==== %s\n%s==== end\n" % (header, body))
+
+con = sqlite3.connect(reg_path)
+con.execute(
+    "CREATE TABLE executions (id TEXT PRIMARY KEY, job_id TEXT NOT NULL,"
+    " status TEXT NOT NULL, started_at TEXT, finished_at TEXT)"
+)
+fires = [
+    ("zzzz0001aaaa0001aaaa0001aaaa0001", job, "completed", at(10, 0), at(10, 2)),
+    ("zzzz0002aaaa0002aaaa0002aaaa0002", job, "completed", at(10, 10), at(10, 12)),
+    ("zzzz0003aaaa0003aaaa0003aaaa0003", job, "completed", at(10, 20), at(10, 22)),
+    ("zzzz0004aaaa0004aaaa0004aaaa0004", job, "completed", at(10, 30), at(10, 32)),
+    ("zzzz0006aaaa0006aaaa0006aaaa0006", job, "completed", at(10, 50), at(10, 52)),
+    # the control: no header anywhere near it, so silence here would make the
+    # whole group vacuous
+    ("zzzz5555aaaa5555aaaa5555aaaa5555", job, "completed", at(10, 40), at(10, 42)),
+]
+con.executemany(
+    "INSERT INTO executions VALUES (?,?,?,?,?)",
+    [(fid, jid, status, iso(start), iso(end)) for fid, jid, status, start, end in fires],
+)
+con.commit()
+con.close()
+print("ambig %d" % (0 if host == dt.timedelta(0) else 1))
+PYSHAPES
+)
+  ZINFO=$(printf '%s' "$ZINFO" | tr -d '\r')
+  Z_AMBIG=${ZINFO#ambig }
+
+  pre=$(bytes "$ZLOG")
+  run "$ZLOG" --reconcile --job "$JOB" --db "$ZREG"
+  post=$(bytes "$ZLOG")
+  [ "$RC" -eq 0 ] && ok || bad "T6k: the shape reconcile exited $RC (stderr: $(cat "$ERR"))"
+  [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "RECONCILE 1 stub(s) appended, 6 completed fire(s) inspected" ] && ok \
+    || bad "T6k: receipt was '$OUT'"
+  grep -q '^fire: zzzz5555aaaa5555aaaa5555aaaa5555$' "$ZLOG" && ok \
+    || bad 'T6k: the control fire (no header near it) got no stub, so nothing was asserted'
+  [ "$(grep -c 'RECONSTRUCTED - no block was written by this pass' "$ZLOG")" -eq 1 ] && ok \
+    || bad 'T6k: the run appended an unexpected number of stubs'
+  [ "$post" -gt "$pre" ] && ok || bad 'T6k: the reconcile grew the log by nothing'
+  for shape in zzzz0003 zzzz0004 zzzz0006; do
+    if grep -q "^fire: $shape" "$ZLOG"; then
+      bad "T6k: $shape was stubbed but the log holds its block"
+    else ok; fi
+  done
+  if [ "$Z_AMBIG" = 1 ]; then
+    for shape in zzzz0001 zzzz0002; do
+      if grep -q "^fire: $shape" "$ZLOG"; then
+        bad "T6k: $shape was stubbed but its Z-labelled header witnesses the window"
+      else ok; fi
+    done
+  else
+    skipped 'T6k: this host runs at UTC, where a Z label cannot be ambiguous'
+  fi
+  # the stub just appended is recognised by its own marker on the next run
+  pre=$post
+  run "$ZLOG" --reconcile --job "$JOB" --db "$ZREG"
+  post=$(bytes "$ZLOG")
+  [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "RECONCILE 0 stub(s) appended, 6 completed fire(s) inspected" ] && ok \
+    || bad "T6l: a second shape reconcile reported '$OUT'"
+  [ "$post" -eq "$pre" ] && ok || bad "T6l: a second shape reconcile grew the log $pre -> $post"
 
   unset FACTORY_TICK_PYTHON
 fi

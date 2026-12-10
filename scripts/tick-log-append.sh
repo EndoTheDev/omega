@@ -33,10 +33,15 @@ set -euo pipefail
 # registry row and no block at all - the log silently loses the whole pass. This
 # mode reads the cron executions registry (read-only) and appends one stub block
 # per COMPLETED fire whose window [started_at - 60s, finished_at + 420s] holds
-# no real header. It is an outside seat: it does not depend on the discipline of
-# the pass that failed, so a nightly watchdog or the tick's own audit step runs
-# it. A stub names the fire, both its timestamps and RECONSTRUCTED, and claims
-# nothing about what the pass decided.
+# no real header. A header that does not state its zone - a `Z` label, or no
+# label at all - is read both as literal UTC and as this host's wall time,
+# because the fleet has written both shapes; an ambiguous header can therefore
+# only prevent a stub, never cause one. A header carrying an explicit offset, or
+# a `(local HH:MM:SS [+HH:MM])` annotation, is read as it states. It is an
+# outside seat: it does not depend on the discipline of the pass that failed, so
+# a nightly watchdog or the tick's own audit step runs it. A stub names the
+# fire, both its timestamps and RECONSTRUCTED, and claims nothing about what the
+# pass decided.
 #
 #     --job <id>   the tick job's id (env FACTORY_TICK_JOB). Required: the
 #                  registry holds EVERY job's fires, and stubbing another job's
@@ -342,10 +347,14 @@ import sys
 
 LOG, REGISTRY, JOB = sys.argv[1], sys.argv[2], sys.argv[3]
 BEFORE_S, AFTER_S = 60, 420
-MARK = "RECONSTRUCTED"
+MARK = "RECONSTRUCTED - no block was written by this pass"
 HDR = re.compile(r"^==== (\S+) tick\b")
-ANN = re.compile(r"\(local\s+(\d{2}:\d{2}:\d{2})\s+([+-]\d{2}:?\d{2})\)")
+TOKEN = re.compile(
+    r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}(?::\d{2})?(?:[.]\d+)?)(Z|[+-]\d{2}(?::?\d{2})?)?$"
+)
+ANN = re.compile(r"\(local\s+(\d{2}:\d{2}:\d{2})\s*([+-]\d{2}:?\d{2})?\)")
 FIRE = re.compile(r"^fire: (\S+)$")
+HOST_OFFSET = dt.datetime.now().astimezone().utcoffset() or dt.timedelta(0)
 
 sys.stdout.reconfigure(newline="\n")
 
@@ -362,19 +371,52 @@ def stamp(text):
         return None
 
 
-def header_epoch(token, line):
-    # The fleet writes local wall time under a Z label and puts the real offset
-    # in the annotation; check_log reads the annotation as the age truth and so
-    # does the window test, or every fleet block lands hours in the future.
+def offset_text(off):
+    if len(off) == 3:
+        return off + ":00"
+    if ":" not in off:
+        return off[:3] + ":" + off[3:]
+    return off
+
+
+def utc_epoch(day, clock):
+    moment = dt.datetime.fromisoformat(day + "T" + clock)
+    return moment.replace(tzinfo=dt.timezone.utc).timestamp()
+
+
+def wall_epoch(day, clock):
+    # No stated zone: the clock is wall time, shifted explicitly by this host's
+    # offset instead of letting the interpreter's zone decide silently.
+    return utc_epoch(day, clock) - HOST_OFFSET.total_seconds()
+
+
+def header_epochs(token, line):
+    """Every epoch the header can honestly mean.
+
+    A header states its own zone when it carries an offset, and the annotation
+    states it when the annotation carries one. Otherwise the label is ambiguous:
+    the fleet has written local wall time under a `Z` label and true UTC under
+    the same label, annotated and not. Such a header witnesses a window under
+    BOTH readings, because a false "logged" only leaves a fire unstubbed while a
+    false stub is a permanent fabricated record.
+    """
+    match = TOKEN.match(token)
+    if not match:
+        # A header shape this parser does not know is still a header: read it
+        # the one way fromisoformat can rather than dropping the witness.
+        single = stamp(token)
+        return [single] if single is not None else []
+    day, clock, zone = match.group(1), match.group(2), match.group(3)
     ann = ANN.search(line)
-    if ann:
-        off = ann.group(2)
-        if len(off) == 3:
-            off += ":00"
-        elif ":" not in off:
-            off = off[:3] + ":" + off[3:]
-        return stamp(token.split("T")[0] + "T" + ann.group(1) + off)
-    return stamp(token)
+    if ann and ann.group(2):
+        epochs = [stamp(day + "T" + ann.group(1) + offset_text(ann.group(2)))]
+    elif ann:
+        epochs = [wall_epoch(day, ann.group(1))]
+    elif zone and zone != "Z":
+        epochs = [stamp(day + "T" + clock + offset_text(zone))]
+    else:
+        epochs = [utc_epoch(day, clock), wall_epoch(day, clock)]
+    return [epoch for epoch in epochs if epoch is not None]
 
 
 blocks = []
@@ -384,16 +426,26 @@ with open(LOG, encoding="utf-8", errors="replace") as handle:
         line = raw.rstrip("\r\n")
         match = HDR.match(line)
         if match:
-            current = {"epoch": header_epoch(match.group(1), line), "stub": False, "lines": []}
+            current = {
+                "epochs": header_epochs(match.group(1), line),
+                "stub": False,
+                "opened": False,
+                "lines": [],
+            }
             blocks.append(current)
             continue
         if current is None:
             continue
-        if MARK in line:
-            current["stub"] = True
+        stripped = line.strip()
+        if stripped and not current["opened"]:
+            # A stub is its exact marker line opening the body - never the word,
+            # because a real pass reporting on the stubs it appended is still a
+            # witness for its own fire.
+            current["opened"] = True
+            current["stub"] = stripped == MARK
         current["lines"].append(line)
 
-real = [b["epoch"] for b in blocks if not b["stub"] and b["epoch"] is not None]
+real = [epoch for block in blocks if not block["stub"] for epoch in block["epochs"]]
 if not real:
     sys.stderr.write("tick-log-append: %s carries no tick header to anchor coverage\n" % LOG)
     sys.exit(2)
