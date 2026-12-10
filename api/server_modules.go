@@ -14,7 +14,9 @@ import (
 
 // alwaysOnModules is the always-on tier. Those modules are what the process cannot
 // serve without - the server that answers this very request, the loop, the provider, the
-// logger and the system prompt builder - so the toggle endpoint refuses them AT THE SEAM.
+// logger, the system prompt builder and the finished-things store (the dock's
+// Notifications chip, the approval gate and cron all read it, and cron cannot mount
+// without it) - so the toggle endpoint refuses them AT THE SEAM.
 // The refusal is the guard; the UI's non-toggleable row only mirrors it. (The frontend
 // reads the tier off the introspection's toggleable flag; it never carries a second copy
 // of this list.) agent.AlwaysOnAgentModules is the same tier under the agent's names; a
@@ -24,6 +26,7 @@ var alwaysOnModules = map[string]bool{
 	"agent-loop":    true,
 	"provider":      true,
 	"observability": true,
+	"notifications": true,
 	"prompt":        true,
 }
 

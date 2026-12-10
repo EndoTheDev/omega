@@ -157,7 +157,7 @@ func TestModulesAlwaysOnTierRejectedAtTheSeam(t *testing.T) {
 	// The refusal lives HERE - the settings row is a
 	// mirror, never the gate - so both directions are refused before the seam is called
 	// and the body names the reason.
-	tier := []string{"server", "agent-loop", "provider", "observability", "prompt"}
+	tier := []string{"server", "agent-loop", "provider", "observability", "notifications", "prompt"}
 	for _, name := range tier {
 		for _, body := range []string{`{"enabled":false}`, `{"enabled":true}`} {
 			fm := &fakeModules{mods: []core.ModuleStatus{fakeModule(name, "mounted", false)}}
@@ -182,6 +182,7 @@ func TestModulesAlwaysOnTierRejectedAtTheSeam(t *testing.T) {
 		fakeModule("agent-loop", "mounted", false),
 		fakeModule("provider", "mounted", false),
 		fakeModule("observability", "mounted", false),
+		fakeModule("notifications", "mounted", false),
 		fakeModule("prompt", "mounted", false),
 	}}
 	s := NewServer(nil, nil, nil, nil, fm, nil)
@@ -265,6 +266,57 @@ func TestAlwaysOnTierListsAgree(t *testing.T) {
 	}
 	if !alwaysOnModules["prompt"] {
 		t.Fatal("prompt is not in the always-on tier: the settings row would wear a dead switch")
+	}
+}
+
+// TestNotificationsAlwaysOn pins the tier's newest member: the finished-things store is
+// plumbing - the dock's Notifications chip, the approval gate and cron read it, and cron
+// cannot mount without its seam - so introspection reports it non-toggleable and the
+// toggle is refused at the seam in both directions.
+func TestNotificationsAlwaysOn(t *testing.T) {
+	fm := &fakeModules{mods: []core.ModuleStatus{
+		fakeModule("notifications", "mounted", false),
+		fakeModule("cron", "mounted", false),
+	}}
+	s := NewServer(nil, nil, nil, nil, fm, nil)
+
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modules", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /modules = %d: %s", rec.Code, rec.Body.String())
+	}
+	var payload modulesPayload
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	var got *core.ModuleStatus
+	for i := range payload.Modules {
+		if payload.Modules[i].Name == "notifications" {
+			got = &payload.Modules[i]
+		}
+	}
+	if got == nil {
+		t.Fatalf("the notifications row is missing from the payload: %s", rec.Body.String())
+	}
+	if got.Toggleable {
+		t.Fatal("notifications is reported toggleable: the settings row would offer a switch the seam refuses")
+	}
+	if got.State != "mounted" {
+		t.Fatalf("notifications state = %q, want mounted (the module is always on)", got.State)
+	}
+
+	for _, body := range []string{`{"enabled":false}`, `{"enabled":true}`} {
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/modules/notifications", stringBody(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("PUT /modules/notifications %s = %d, want 400", body, rec.Code)
+		}
+		if !contains(rec.Body.String(), "module notifications is always on") {
+			t.Fatalf("the refusal must name the tier: %s", rec.Body.String())
+		}
+	}
+	if len(fm.toggled) != 0 {
+		t.Fatalf("an always-on toggle reached the seam: %v", fm.toggled)
 	}
 }
 

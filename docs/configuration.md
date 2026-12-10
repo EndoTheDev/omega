@@ -87,11 +87,13 @@ disabled:
 ```
 
 A `disabled:` entry skips that capsule at boot (its routes answer 404).
-The always-on tier (server, agent-loop, provider and observability, plus
-the prompt builder) has no switch: an entry naming one of those is
-ignored at boot with one line, so a stale list never fails the start. The
-v0.12 `omega.json` sidecar is folded into this key at boot and deleted;
-an unknown entry fails the boot naming it.
+The always-on tier (server, agent-loop, provider, observability,
+notifications and the prompt builder) has no switch: an entry naming one
+of those is ignored at boot with one line, so a stale list never fails the
+start. The notifications module is plumbing: the settings dock's
+Notifications chip, the approval gate and cron read it, and cron cannot
+mount without it. The v0.12 `omega.json` sidecar is folded into this key at
+boot and deleted; an unknown entry fails the boot naming it.
 
 ## The desktop window
 

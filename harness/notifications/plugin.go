@@ -139,4 +139,7 @@ func (p *Plugin) Dismount(ctx *core.Context) error {
 	return err
 }
 
-func (p *Plugin) Toggleable() bool { return true }
+// Toggleable is false: the finished-things store is plumbing, not an opinion. The dock's
+// Notifications chip, the approval gate and cron read it, and cron cannot mount without
+// its seam - so the module sits in the always-on tier and no switch can take it down.
+func (p *Plugin) Toggleable() bool { return false }

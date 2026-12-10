@@ -90,8 +90,10 @@ const DefaultProviderInstance = "default"
 // agent or by the host - the law is structural - and naming one in toggles is refused so
 // a file never claims a choice it does not have. The prompt builder rides here because a
 // run without it carries no system message at all, and its switch changes nothing the
-// model receives.
-var AlwaysOnAgentModules = []string{"server", "agent-loop", "provider", "observability", "prompt"}
+// model receives. The finished-things store rides here because it is plumbing: the dock's
+// Notifications chip, the approval gate and cron read it, and cron cannot mount without
+// it.
+var AlwaysOnAgentModules = []string{"server", "agent-loop", "provider", "observability", "notifications", "prompt"}
 
 // AlwaysOnTierText renders the tier for the refusal messages. Every message formats from
 // this one list, so no message can name a subset of the real members.
