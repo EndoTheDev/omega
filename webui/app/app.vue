@@ -542,7 +542,7 @@
     PRIMARY_TAB_COMPONENTS,
     COMPONENT_TITLES,
     DOCKABLES,
-    compositionModuleIds,
+    moduleOwnership,
     defaultHostTabs,
     isClosableTab,
     moduleGated,
@@ -555,6 +555,8 @@
     loadModules,
     modulesOff,
   } from "./composables/moduleState";
+  // the ONE data-read guard: every read names JSON, so a gone route answers 404, never the page
+  import { installApiAccept } from "./composables/apiFetch";
   import {
     drawerTabs,
     DRAWER_RENDERABLE,
@@ -734,13 +736,16 @@
   });
   const contextSize = ref(0);
 
-  const moduleOwnedIds = compositionModuleIds(modulePanels, moduleTabs);
+  // the ownership join: which module ships each pane the dock can host. Derived from the
+  // two composition manifests; the off set is the same store the settings rows write.
+  const moduleOwners = moduleOwnership(modulePanels, moduleTabs);
   function currentModuleGate(): ModuleGate {
-    return { owned: moduleOwnedIds, off: modulesOff.value };
+    return { owner: moduleOwners, off: modulesOff.value };
   }
   // the store module off is FULLY off: no row to list, no session to read, and a chat
   // cannot persist. The one unsaved lane (the ephemeral chat) carries conversation.
   const storeOff = computed(() => modulesOff.value.has("store"));
+  installApiAccept();
   hydrateModuleState(window.localStorage);
   const rawDock = createDock(window.localStorage);
   // the gate applies to the loaded tree BEFORE the first render, then again on change.

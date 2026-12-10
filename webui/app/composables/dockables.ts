@@ -15,8 +15,8 @@ export const TAB_MODULES = [
 
 // Module-shipped views the SHELL mounts itself: app.vue imports the component from the
 // capsule's ui/ dir and owns the pane. Such a module never enters the panel manifest, so
-// its pane id stays in the shell's own set - never gated, never clamped by a drawer: with
-// the module off the panel voices the module-off line instead of vanishing.
+// its pane id stays in the shell's own set - never clamped by a drawer. The gate still
+// reads the id as the module's own name (moduleOwnership), so off hides the chip.
 export const SHELL_MOUNTED_VIEWS = ["agents"] as const;
 export const DOCK_COMPONENTS = [
   "sidebar",
@@ -632,18 +632,27 @@ export function dockablesFromPanels(
 }
 
 // THE MODULE GATE: a dockable is MODULE-OWNED when its pane body ships from a module's
-// ui/ dir; the owned set is DERIVED from the composition manifests, never a second list
-// that could drift. Ids that are not module ids (chat, viewer, sidebar, agents, insights,
-// settings) can never be gated: those panes are the shell's own.
+// ui/ dir. The ownership map is DERIVED from the composition manifests - a module owns
+// the pane its own name names, plus the views its ui/ ships under another id
+// (MODULE_PANE_ALIASES), plus the shell-mounted views it ships (SHELL_MOUNTED_VIEWS).
+// Ids no module ships (chat, viewer, settings) have no owner and are never gated.
+
+/** pane ids whose name is not their module's: module name -> the ids its ui/ views are
+ *  mounted under. dockmodulegate.test.ts pins each id to a rendered dockable. */
+export const MODULE_PANE_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  files: ["git"],
+  store: ["sidebar", "insights"],
+};
 
 export interface ModuleGate {
-  owned: ReadonlySet<string>;
+  /** dockable id -> the module whose ui/ ships it; absent = the shell's own pane */
+  owner: ReadonlyMap<string, string>;
   off: ReadonlySet<string>;
 }
 
 /** no manifests, no state: nothing is ever hidden */
 export const EMPTY_MODULE_GATE: ModuleGate = {
-  owned: new Set<string>(),
+  owner: new Map<string, string>(),
   off: new Set<string>(),
 };
 
@@ -659,9 +668,24 @@ export function compositionModuleIds(
   return ids;
 }
 
+/** THE OWNERSHIP JOIN: one map from every module-shipped pane id to its module. */
+export function moduleOwnership(
+  ...manifests: readonly (readonly { module: string }[])[]
+): Map<string, string> {
+  const owner = new Map<string, string>();
+  for (const id of compositionModuleIds(...manifests)) {
+    // the tab-capsule identity law: a module's own tab carries its name
+    owner.set(id, id);
+    for (const alias of MODULE_PANE_ALIASES[id] ?? []) owner.set(alias, id);
+  }
+  for (const id of SHELL_MOUNTED_VIEWS) if (!owner.has(id)) owner.set(id, id);
+  return owner;
+}
+
 /**
- * THE ONE GATE PREDICATE: hidden iff a module OWNS it and its module is off.
+ * THE ONE GATE PREDICATE: hidden iff a module ships the pane and that module is off.
  */
 export function moduleGated(dockableId: string, gate: ModuleGate): boolean {
-  return gate.owned.has(dockableId) && gate.off.has(dockableId);
+  const owner = gate.owner.get(dockableId);
+  return owner !== undefined && gate.off.has(owner);
 }

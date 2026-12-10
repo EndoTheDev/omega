@@ -214,13 +214,24 @@
   const diffLoading = ref(false);
   const diffError = ref("");
 
+  // a failed read never becomes a parse error: the status decides first, and a body that
+  // is not the module's JSON (a page served for a gone route) falls back to the status
+  async function readFailure(res: Response, fallback: string): Promise<Error> {
+    try {
+      const body = await res.json();
+      return new Error(body?.error || fallback);
+    } catch {
+      return new Error(`${fallback} (${res.status})`);
+    }
+  }
+
   async function refresh() {
     loadingStatus.value = true;
     statusError.value = "";
     try {
       const res = await fetch("/files/git/status" + sessionQuery.value);
+      if (!res.ok) throw await readFailure(res, "git status failed");
       const body = await res.json();
-      if (!res.ok) throw new Error(body?.error || "git status failed");
       files.value = (body.entries ?? []) as GitStatusEntry[];
       repo.value = body.repo ?? "";
       // a path that left the working tree (or the whole tree changed under the tab)
@@ -253,9 +264,9 @@
       const query = "?path=" + encodeURIComponent(path) +
         (sessionQuery.value ? "&" + sessionQuery.value.slice(1) : "");
       const res = await fetch("/files/git/diff" + query);
-      const body = await res.json();
       if (selected.value !== path) return; // a newer row click owns the pane
-      if (!res.ok) throw new Error(body?.error || "git diff failed");
+      if (!res.ok) throw await readFailure(res, "git diff failed");
+      const body = await res.json();
       diffBinary.value = body.binary === true;
       diffTruncated.value = body.truncated === true;
       hunks.value = body.binary ? [] : hunksOf(parseUnifiedDiff(body.diff ?? ""));
