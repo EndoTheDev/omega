@@ -33,6 +33,40 @@ describe("one header row per member", () => {
     assert.equal(titles.length, 1, "the view's title is drawn once, by the row");
   });
 
+  it("the first member's row reserves the band's tuck: room at the top, still flush under it", () => {
+    // the band covers the top of the first card (the stack's negative margin), so the first
+    // row's own top strip is what the user loses. The row turns the tuck into its top
+    // padding, and grows by the same amount, so its VISIBLE part is one full row - the
+    // content clears the band with a few px of air and the row's edge still sits under it.
+    const tuck = Number(sheet.match(/--r-pane:\s*(\d+)px/)![1]);
+    const rule =
+      sheet.match(
+        /\.dock-stack > \.dock-section:first-child > \.stack-header\s*\{([^}]*)\}/,
+      )?.[1] ?? "";
+    assert.ok(rule.length > 0, "the first member's row carries the band-tuck rule");
+    assert.match(
+      rule,
+      /padding-top:\s*var\(--r-pane\)/,
+      "the row takes the band's tuck as top room, so the covered strip holds padding, not content",
+    );
+    const grown = rule.match(/height:\s*calc\(\s*(\d+)px \+ var\(--r-pane\)\s*\)/);
+    assert.ok(grown, "the row grows by the same tuck");
+    assert.equal(Number(grown[1]), SECTION_HEAD_PX, "the visible part is exactly one row high");
+    assert.ok(tuck > 0, "the tuck is a positive length, so the top room is positive");
+    assert.doesNotMatch(rule, /\bmargin/, "no margin on the first row: nothing separates it from the band");
+    assert.match(
+      sheet,
+      /\.dock-pane > \.dock-stack\s*\{[^}]*margin-top:\s*calc\(-1 \* var\(--r-pane\)\)/,
+      "the stack keeps its tuck: the first card's top edge stays under the band, never floating",
+    );
+    // a later member keeps the plain row: nothing above it covers it, so it has no such rule
+    assert.match(
+      sheet,
+      /\.stack-header\s*\{[^}]*padding:\s*0 8px/,
+      "every member keeps the plain row as its base shape",
+    );
+  });
+
   it("the chevron toggles the section FROM that row", () => {
     const toggle = header.match(/<button[\s\S]*?class="stack-header-toggle"[\s\S]*?<\/button>/)?.[0] ?? "";
     assert.ok(toggle.length > 0, "the toggle renders");

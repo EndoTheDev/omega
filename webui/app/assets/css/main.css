@@ -1033,6 +1033,15 @@ button.door-dimmed[aria-disabled="true"] {
   color: var(--text);
   background: var(--z2);
 }
+/* THE FIRST MEMBER SITS UNDER THE BAND: the stack's tuck hides the first card's top strip,
+   and with it the top of its row - the chevron and title read flush and the search field
+   clips. The row takes that tuck as top padding and grows by the same amount, so the strip
+   holds padding instead of content: the visible part is one full row, no margin separates
+   it from the band, and deeper members keep the plain 28px row. */
+.dock-stack > .dock-section:first-child > .stack-header {
+  padding-top: var(--r-pane);
+  height: calc(28px + var(--r-pane));
+}
 /* the row drags by its title area; its seats keep their own pointer work */
 .stack-header.draggable {
   cursor: grab;
