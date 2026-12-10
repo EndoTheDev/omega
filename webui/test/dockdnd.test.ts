@@ -180,24 +180,23 @@ describe("dockDropToZone (the docking mutation)", () => {
     assert.notEqual(dockDropToZone(root, a.id, 0, a.id, "left"), root, "a same-pane half drop splits (VS Code edge read)");
   });
 
-  it("edge shells GROW (v0.14.4 ruling 1): sidebar rows refuse, column grows, center groups", () => {
-    // A(files - a sidebar view visiting the main pane) | B(kanban, pinned right shell).
+  it("edge shells STACK (one method): the body halves join the shell's container, no pane is minted", () => {
+    // A(files - a sidebar view visiting the shell) | B(kanban, pinned right shell).
     // canvas C1: the dragged view must be one the class law seats in a sidebar - a chat
     // tab would be refused by the seat gate before the shape law spoke.
     const a = makePane("files");
     const b = makePane("kanban", 240, "right");
     const root = makeSplit("row", [a, b]);
-    assert.equal(dockDropToZone(root, a.id, 0, b.id, "left"), root, "a sidebar stacks rows only");
+    assert.equal(dockDropToZone(root, a.id, 0, b.id, "left"), root, "a shell never splits");
     assert.equal(dockDropToZone(root, a.id, 0, b.id, "right"), root);
-    const grown = dockDropToZone(root, a.id, 0, b.id, "bottom");
-    const B = paneOf(grown, b.id)!;
-    assert.ok(B.grown, "the right root grew a local split");
-    assert.equal(B.grown!.direction, "column");
-    assert.equal(B.tabs.length, 0, "the root's classic bar emptied");
-    const shellLeaf = B.grown!.children[0] as DockPane;
-    assert.deepEqual(shellLeaf.tabs.map((t) => t.component), ["kanban"], "the shell's content moved to the first leaf");
-    const fresh = B.grown!.children[1] as DockPane;
-    assert.deepEqual(fresh.tabs.map((t) => t.component), ["files"], "the dragged tab seats in the fresh leaf");
+    const stacked = dockDropToZone(root, a.id, 0, b.id, "bottom");
+    assert.equal(paneCount(stacked), paneCount(root), "no pane minted: the shell keeps ONE card");
+    const B = paneOf(stacked, b.id)!;
+    assert.deepEqual(B.tabs.map((t) => t.component), ["kanban"], "the shell's active view hosts");
+    assert.deepEqual(B.tabs[0]!.members?.map((m) => m.component), ["files"], "the dragged view is the row under it");
+    const topStacked = dockDropToZone(root, a.id, 0, b.id, "top");
+    assert.deepEqual(paneOf(topStacked, b.id)!.tabs[0]!.members?.map((m) => m.component), ["files"],
+      "the top half stacks too (the first member seat)");
     const center = dockDropToZone(root, a.id, 0, b.id, "center");
     const BC = paneOf(center, b.id);
     assert.deepEqual(BC.tabs.map((t) => t.component), ["kanban", "files"], "center still groups");
@@ -241,7 +240,6 @@ describe("predictDockDrop (v0.14.4 milestone 1: the one formula)", () => {
         ? {
             kind: "p", id: nid(n.id), fixed: n.fixed, edge: n.edge ?? null,
             active: n.active, tabs: n.tabs,
-            grown: n.grown && isSplit(n.grown) ? walk(n.grown) : null,
           }
         : { kind: "s", id: nid(n.id), dir: n.direction, sizes: n.sizes, children: n.children.map(walk) };
     return walk(t);
@@ -249,7 +247,7 @@ describe("predictDockDrop (v0.14.4 milestone 1: the one formula)", () => {
   const sameShape = (x: DockNode, y: DockNode) => assert.deepEqual(canon(x), canon(y));
 
   /** narrowing guards (assert.ok cannot narrow the `in` union). */
-  function expectDrop(p: DockDropPrediction, msg?: string): { tree: DockNode; freshPaneId: string | null } {
+  function expectDrop(p: DockDropPrediction, msg?: string): { tree: DockNode; freshPaneId: string | null; joined?: boolean } {
     if ("refused" in p) throw new Error(`predicted a drop, got a refusal: ${p.reason}${msg ? ` (${msg})` : ""}`);
     return p;
   }
@@ -345,19 +343,20 @@ describe("predictDockDrop (v0.14.4 milestone 1: the one formula)", () => {
     }
   });
 
-  it("shells: sidebar row zones refuse with a reason, column zones grow, center predicts the group", () => {
+  it("shells: side zones refuse with a reason, the body halves stack a row, center groups", () => {
     // canvas C1: a SIDEBAR-class view is the one the seat gate lets land.
     const a = makePane("files");
     const b = makePane("kanban", 240, "right");
     const root = makeSplit("row", [a, b]);
     for (const zone of ["left", "right"] as const) {
-      assert.equal(expectRefusal(predictDockDrop(root, a.id, 0, b.id, zone)), "a sidebar stacks - it never splits into columns");
+      assert.equal(expectRefusal(predictDockDrop(root, a.id, 0, b.id, zone)), "a shell stacks its views - it never splits");
       assert.equal(dockDropToZone(root, a.id, 0, b.id, zone), root);
     }
     for (const zone of ["top", "bottom"] as const) {
       const p = expectDrop(predictDockDrop(root, a.id, 0, b.id, zone), zone);
       sameShape(p.tree, dockDropToZone(structuredClone(root), a.id, 0, b.id, zone));
-      assert.ok(paneOf(p.tree, b.id)!.grown, `${zone}: the root grew`);
+      assert.equal(paneOf(p.tree, b.id)!.tabs[0]!.members?.length, 1, `${zone}: the view stacked as a row`);
+      assert.equal(p.joined, true, `${zone}: the prediction names the stack`);
     }
     const center = expectDrop(predictDockDrop(root, a.id, 0, b.id, "center"), "shell center still groups");
     sameShape(center.tree, dockDropToZone(root, a.id, 0, b.id, "center"));

@@ -1,8 +1,8 @@
-// omega webui: Defect 2 - same-pane split drops. A pane's own half-zone drop now SPLITS
-// that pane (the dragged tab seats in the fresh half, the remaining tabs stay - VS
-// Code's editor-group edge drop); the center zone stays the self-refused fold, the
-// shells keep their identity (grow, never split, row-zon refusal for sidebars), the
-// depth caps hold.
+// omega webui: Defect 2 - same-pane split drops. A MAIN pane's own half-zone drop SPLITS
+// that pane (the dragged tab seats in the fresh half, the remaining tabs stay - VS Code's
+// editor-group edge drop); the center zone stays the self-refused fold. A PINNED SHELL is
+// the other half of the law: it never splits, and its body halves stack the view as a row
+// of the shell's one container (the one stacking method).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -15,8 +15,6 @@ import {
   makeSplit,
   paneCount,
   predictDockDrop,
-  growRoot,
-  splitDepthInRoot,
   type DockDropPrediction,
   type DockNode,
   type DockPane,
@@ -101,44 +99,22 @@ describe("same-pane split drops (card t_ae9ac5cf Defect 2)", () => {
 
   // the laws this card must NOT break ---------------------------------
 
-  it("EDGE SHELLS: a same-pane row zone refuses (a sidebar stacks - it never splits into columns); bottom GROWS and seats from shellLeaf", () => {
+  it("EDGE SHELLS: a shell never splits - its body halves stack the view into ONE container", () => {
     const a = makePane("chat");
     const b = makePane("files", 240, "right");
     b.tabs = [{ component: "files" }, { component: "agents" }];
     const root = makeSplit("row", [a, b]);
+    const panesBefore = paneCount(root);
     assert.strictEqual(dockDropToZone(root, b.id, 0, b.id, "left"), root);
-    assert.equal(expectRefusal(predictDockDrop(root, b.id, 0, b.id, "left")), "a sidebar stacks - it never splits into columns");
-    const grown = dockDropToZone(root, b.id, 0, b.id, "bottom");
-    assert.notEqual(grown, root);
-    const B = paneOf(grown, b.id);
-    assert.ok(B.grown, "the right root grew a local split");
-    assert.deepEqual(B.tabs, [], "the root's classic bar emptied");
-    const shellLeaf = B.grown!.children[0] as DockPane;
-    const freshLeaf = B.grown!.children[1] as DockPane;
-    assert.deepEqual(shellLeaf.tabs.map((t) => t.component), ["agents"], "the REMAINING tab stays in shellLeaf");
-    assert.deepEqual(freshLeaf.tabs.map((t) => t.component), ["files"], "the dragged tab seats in the fresh leaf (not lost in the wholesale move)");
-    assert.notEqual(freshLeaf.id, b.id, "the seat is the fresh leaf, identity intact");
-  });
-
-  it("a depth-capped leaf refuses the same-pane split cleanly (cap extends over the self path)", () => {
-    const left = makePane("sidebar", 240, "left");
-    const main = makePane("chat");
-    const root = makeSplit("row", [left, main]);
-    const g1 = growRoot(root, left.id, "column", "before")!;
-    assert.ok(g1, "the left root grew (column on a sidebar is legal)");
-    const L = findPane(g1.tree, left.id)! as DockPane;
-    // hand-build the depth-2 shape (deepLeaf sits two levels down)
-    const deepLeaf = makePane("agents");
-    L.grown = makeSplit("column", [
-      makePane("agents"),
-      makeSplit("column", [deepLeaf, makePane("files")]),
-    ]);
-    // the DRAGGED TAB for the same-pane attempt must come from the depth-2 leaf itself.
-    assert.equal(splitDepthInRoot(L.grown, deepLeaf.id), 2);
-    assert.equal(expectRefusal(predictDockDrop(g1.tree, deepLeaf.id, 0, deepLeaf.id, "bottom")), "this root caps at two split levels");
-    assert.strictEqual(dockDropToZone(g1.tree, deepLeaf.id, 0, deepLeaf.id, "bottom"), g1.tree, "a refused split commits nothing");
-    assert.equal(splitDepthInRoot(L.grown, (L.grown!.children[0] as DockPane).id), 1);
-    assert.notEqual(dockDropToZone(g1.tree, (L.grown!.children[0] as DockPane).id, 0, (L.grown!.children[0] as DockPane).id, "bottom"), g1.tree, "depth 1 splits");
+    assert.equal(expectRefusal(predictDockDrop(root, b.id, 0, b.id, "left")), "a shell stacks its views - it never splits");
+    assert.strictEqual(dockDropToZone(root, b.id, 0, b.id, "bottom"), root, "the host's own view never self-docks");
+    const stacked = dockDropToZone(root, b.id, 1, b.id, "bottom");
+    assert.notEqual(stacked, root);
+    assert.equal(paneCount(stacked), panesBefore, "no pane was minted: the shell keeps ONE card");
+    const B = paneOf(stacked, b.id);
+    assert.equal(isSplit(B as unknown as DockNode), false, "the shell is still a pane, never a split tree");
+    assert.deepEqual(B.tabs.map((t) => t.component), ["files"], "the active view hosts the container");
+    assert.deepEqual(B.tabs[0]!.members?.map((m) => m.component), ["agents"], "the dragged view is the row under it");
   });
 
   it("zones self-drop law summary: every split zone seats somewhere, only center folds", () => {

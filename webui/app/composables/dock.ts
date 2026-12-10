@@ -189,9 +189,6 @@ export interface DockPane {
   edge?: "left" | "right" | "bottom";
   /** sizing constraints; absent = the pre-contract constants of contractFloorOf. */
   contract?: PaneContract;
-  /** the PINNED ROOT's local split tree: the root keeps its fixed px, contract, edge
-   *  marker and hide/fullscreen modes. */
-  grown?: DockSplit;
 }
 /** the pinned shells' markers (the toggle/find API's domain names) */
 export type DockEdgeComponent = "sidebar" | "inspector" | "bottom";
@@ -328,11 +325,11 @@ function newChatTab(): DockTab {
 export function repairPaneSeats(tree: DockNode): DockNode {
   const needs = (n: DockNode): boolean =>
     isPane(n)
-      ? (!n.grown && (n.tabs.length === 0 || n.tabs.some((t) => isLegacySeat(t.component))))
+      ? (n.tabs.length === 0 || n.tabs.some((t) => isLegacySeat(t.component)))
       : n.children.some(needs);
   if (!needs(tree)) return tree;
   return cloneTreeWith(tree, (n) => {
-    if (!isPane(n) || n.grown) return;
+    if (!isPane(n)) return;
     const active = n.tabs[n.active];
     const real = n.tabs.filter((t) => !isLegacySeat(t.component));
     if (real.length === 0) {
@@ -398,7 +395,6 @@ export function pruneGatedTabs(tree: DockNode, gate: ModuleGate): GateResult {
 export function* allNodes(tree: DockNode): IterableIterator<DockNode> {
   yield tree;
   if (isSplit(tree)) for (const c of tree.children) yield* allNodes(c);
-  else if (tree.grown) yield* allNodes(tree.grown);
 }
 
 export function findPane(tree: DockNode, id: string): DockPane | null {
@@ -479,43 +475,19 @@ export function isLastMainPane(tree: DockNode, pane: DockPane): boolean {
   return !isPinnedPane(pane) && mainPaneCount(tree) <= 1;
 }
 
-// The pinned roots grow LOCAL split trees from the same split/pane machinery inside the
-// root, so root geometry (fixed px, contract, resize band, hide/fullscreen) never moves.
-// THE SHAPE LAW: a sidebar only STACKS (column splits - its two side-by-side columns ARE
-// the two sidebars). Roots never die: a degenerate local tree un-grows to the classic cell.
-
-function firstPaneOf(split: DockSplit): DockPane | null {
-  for (const c of split.children) {
-    if (isPane(c)) return c;
-    if (isSplit(c)) {
-      const f = firstPaneOf(c);
-      if (f) return f;
-    }
-  }
-  return null;
-}
+// THE SHAPE LAW: the main area splits into panes; a PINNED SHELL never does. A shell
+// stacks its views as ONE container's collapsible rows, so its fixed px, contract, edge
+// marker and hide/fullscreen modes hold whatever its users stack.
 
 export function rootPaneOf(tree: DockNode, paneId: string): DockPane | null {
   for (const n of allNodes(tree)) {
-    if (isPane(n) && n.grown && findPane(n.grown, paneId)) return n;
+    if (isPane(n) && findPane(n, paneId)) return n;
   }
   return null;
 }
 
-export function splitDepthInRoot(split: DockSplit, paneId: string): number {
-  for (let i = 0; i < split.children.length; i++) {
-    const c = split.children[i]!;
-    if (c.id === paneId) return 1;
-    if (isSplit(c) && findPane(c, paneId)) {
-      return 1 + splitDepthInRoot(c, paneId);
-    }
-  }
-  return 0;
-}
-
-/** THE SHAPE LAW: may `direction` split `paneId` here? A sidebar - the shell or a leaf of
- *  its grown stack - only stacks, never into side-by-side columns; the tight roots cap
- *  at two split levels. */
+/** THE SHAPE LAW: may `direction` split `paneId` here? A shell stacks; it never splits, and
+ *  a sidebar zone offers no split at all. The main area splits both ways. */
 export function splitLawRefusal(
   tree: DockNode,
   paneId: string,
@@ -523,13 +495,9 @@ export function splitLawRefusal(
 ): string | null {
   const pane = findPane(tree, paneId);
   if (!pane) return "a pane of the gesture vanished";
-  const root = rootPaneOf(tree, paneId);
-  // the shape law names the pane's zone: an inner leaf inherits its grown root's zone
-  if (!splitFitsZone(zoneOfEdge((root ?? pane).edge), direction)) {
+  if (isPinnedPane(pane)) return "a shell stacks its views - it never splits";
+  if (!splitFitsZone(zoneOfEdge(pane.edge), direction)) {
     return "a sidebar stacks - it never splits into columns";
-  }
-  if (root?.grown && splitDepthInRoot(root.grown, paneId) >= 2) {
-    return "this root caps at two split levels";
   }
   return null;
 }
@@ -662,27 +630,14 @@ export function deriveEdgeMarkers(
 export function forceSessionsLeft(tree: DockNode): DockNode {
   const left = findEdgePane(tree, "sidebar");
   if (!left) return tree; // repair mints it above - no shell, nothing to force
-  // a GROWN left root's bar is the leaf that hosts sessions.
-  let host = left;
-  if (left.grown) {
-    for (const n of allNodes(left.grown)) {
-      if (isPane(n) && n.tabs.some((t) => t.component === "sidebar")) {
-        return tree; // met: it lives inside the root
-      }
-    }
-    host = firstPaneOf(left.grown) ?? left;
-  } else if (left.tabs.some((t) => t.component === "sidebar")) {
-    return tree;
-  }
-  if (!host) return tree;
+  if (left.tabs.some((t) => t.component === "sidebar")) return tree;
   const stray = findComponentTab(tree, "sidebar");
-  const rootHost = left.grown ? left.id : null;
   return cloneTreeWith(tree, (n) => {
     if (!isPane(n)) return;
-    if (n.id === host!.id) {
+    if (n.id === left.id) {
       n.tabs = [{ component: "sidebar" }, ...n.tabs];
       n.active = clamp(n.active + 1, 0, n.tabs.length - 1);
-    } else if (stray && n.id === stray.paneId && rootHost !== stray.paneId) {
+    } else if (stray && n.id === stray.paneId) {
       const idx = n.tabs.findIndex((t) => t.component === "sidebar");
       if (idx >= 0) {
         n.tabs = n.tabs.filter((_, i) => i !== idx);
@@ -707,44 +662,11 @@ export function restoreSeatSet(
     (c) => !findComponentTab(tree, c) && !stowed.includes(c),
   );
   if (missing.length === 0) return tree;
-  // a grown root seats the restored set in the leaf that already hosts.
-  let hostId = shell.id;
-  if (shell.grown) {
-    let host: DockPane | null = null;
-    for (const n of allNodes(shell.grown)) {
-      if (
-        isPane(n) &&
-        n.tabs.some((t) => (members as readonly string[]).includes(t.component))
-      ) { host = n; break; }
-    }
-    host = host ?? firstPaneOf(shell.grown);
-    if (host) hostId = host.id;
-  }
   return cloneTreeWith(tree, (n) => {
-    if (isPane(n) && n.id === hostId) {
+    if (isPane(n) && n.id === shell.id) {
       n.tabs = [...n.tabs, ...missing.map((c) => ({ component: c }))];
       n.active = clamp(n.active, 0, n.tabs.length - 1);
     }
-  });
-}
-
-/** THE SHAPE LAW's one-time migration: a sidebar carrying a local split tree records the
- *  deleted model and resets. Center and bottom layouts are legal shapes and come back
- *  exactly as persisted. */
-export function resetSidebarShape(tree: DockNode): DockNode {
-  let dirty = false;
-  for (const n of allNodes(tree)) {
-    if (isPane(n) && (n.edge === "left" || n.edge === "right") && n.grown !== undefined) {
-      dirty = true;
-      break;
-    }
-  }
-  if (!dirty) return tree;
-  return cloneTreeWith(tree, (n) => {
-    if (!isPane(n) || (n.edge !== "left" && n.edge !== "right") || n.grown === undefined) return;
-    n.tabs = [];
-    n.active = 0;
-    delete n.grown;
   });
 }
 
@@ -923,8 +845,6 @@ export function insertPane(
 export function removePane(tree: DockNode, paneId: string): DockNode {
   const pane = findPane(tree, paneId);
   if (!pane || isPinnedPane(pane)) return tree;
-  // a grown root's leaf prunes WITHIN the root: prunePane cannot see grown children
-  if (rootPaneOf(tree, paneId)) return pruneInnerLeaf(tree, paneId);
   if (isLastMainPane(tree, pane)) return tree;
   return prunePane(tree, pane.id);
 }
@@ -1099,7 +1019,7 @@ export function revealEdgePane(
   component: "sidebar" | "inspector",
   side: "before" | "after",
   fixedPx?: number | null,
-/** the closed shell's stowed pane: reopen restores THE pane (tabs, active, fixed, grown as the
+/** the closed shell's stowed pane: reopen restores THE pane (tabs, active, fixed as the
  *  hide captured them), its own px winning over `fixedPx`. Nothing stowed mints the default. */
   hidden?: DockPane | null,
   /** the measured content px: a reveal the window cannot seat clamps down to it when it
@@ -1130,8 +1050,7 @@ export function revealEdgePane(
     minDockPx(candidate) > contentPx
   ) {
     // what the watcher's give-way could actually free - the overflow that matters lives
-    // INSIDE a grown root split, where hideEdgePane frees nothing and the insert would be
-    // reaped on sight.
+    // in the edge panes the give-way can hide, never in the pane being placed.
     let probe = candidate;
     for (const comp of ["inspector", "sidebar"] as const) {
       if (comp !== component && findEdgePane(probe, comp)) {
@@ -1178,7 +1097,6 @@ function revivePane(hidden: DockPane, fallbackFixed: number, floor: number): Doc
     n.id = nextNodeId();
     if (isSplit(n)) for (const c of n.children) reId(c);
   };
-  if (pane.grown) reId(pane.grown);
   pane.fixed =
     pane.fixed !== null && Number.isFinite(pane.fixed)
       ? Math.max(floor, pane.fixed)
@@ -1250,20 +1168,8 @@ export function syncBottomHostTabs(tree: DockNode): DockNode {
   const home = defaultHostTabs("bottom");
   const missing = home.filter((c) => !findComponentTab(tree, c));
   if (missing.length === 0) return tree;
-  let hostId = shell.id;
-  if (shell.grown) {
-    for (const n of allNodes(shell.grown)) {
-      if (isPane(n) && n.tabs.some((t) => home.includes(t.component))) {
-        hostId = n.id;
-        break;
-      }
-    }
-    if (hostId === shell.id) {
-      hostId = firstPaneOf(shell.grown)?.id ?? shell.id;
-    }
-  }
   return cloneTreeWith(tree, (n) => {
-    if (isPane(n) && n.id === hostId) {
+    if (isPane(n) && n.id === shell.id) {
       const wasEmpty = n.tabs.length === 0;
       n.tabs = [...n.tabs, ...missing.map((c) => ({ component: c }))];
       n.active = wasEmpty ? 0 : n.active;
@@ -1364,8 +1270,7 @@ export function openTab(tree: DockNode, paneId: string, tab: DockTab): DockNode 
 }
 
 /** close a tab. A pane's LAST tab never closes and an UNCLOSEABLE tab (the pinned shells')
- *  refuses too - no close empties a pane, so nothing is ever seated in its place. A grown
- *  root's inner leaf leaves through its own remove X, never by closing its last tab. */
+ *  refuses too - no close empties a pane, so nothing is ever seated in its place. */
 export function closeTab(tree: DockNode, paneId: string, index: number): DockNode {
   const pane = findPane(tree, paneId);
   const tab = pane?.tabs[index];
@@ -1429,8 +1334,6 @@ export function moveTab(
   if (result === tree) return tree;
   const src = findPane(result, fromPaneId);
   if (src && !isPinnedPane(src) && src.tabs.length === 0) {
-    // an inner leaf that emptied MERGES AWAY (the grown root unwinds)
-    if (rootPaneOf(result, fromPaneId)) return pruneInnerLeaf(result, fromPaneId);
     if (!isLastMainPane(result, src)) return prunePane(result, fromPaneId);
   }
   return result;
@@ -1496,7 +1399,6 @@ export function moveViewInto(
 
   // an emptied source pane merges away exactly like a plain move's
   if (dstPane.id !== srcPane.id && srcPane.tabs.length === 0 && !isPinnedPane(srcPane)) {
-    if (rootPaneOf(next, fromPaneId)) return pruneInnerLeaf(next, fromPaneId);
     if (!isLastMainPane(next, srcPane)) return prunePane(next, fromPaneId);
   }
   return next;
@@ -1652,80 +1554,18 @@ export function splitPane(
   return insertPane(tree, paneId, direction, side, makePane(null));
 }
 
-/** grow the pinned root `shellId` a LOCAL split in `direction`: the shell's classic content
- *  (tabs + active) moves into the first leaf, and the shell keeps marker, fixed px and
- *  contract while its bar empties. Null when already grown or the target vanished. */
-export function growRoot(
-  tree: DockNode,
-  shellId: string,
-  direction: "row" | "column",
-  side: "before" | "after",
-): { tree: DockNode; shellLeafId: string; freshPaneId: string } | null {
-  const shell = findPane(tree, shellId);
-  if (!shell || !isPinnedPane(shell) || shell.grown) return null;
-  const shellLeaf: DockPane = {
-    kind: "pane", id: nextNodeId(), tabs: shell.tabs, active: shell.active, fixed: null,
-  };
-  const fresh = makePane(null);
-  const pair = side === "after" ? [shellLeaf, fresh] : [fresh, shellLeaf];
-  const grown = makeSplit(direction, pair);
-  const next = cloneTreeWith(tree, (n) => {
-    if (isPane(n) && n.id === shellId) {
-      n.tabs = [];
-      n.active = 0;
-      n.grown = grown;
-    }
-  });
-  return { tree: next, shellLeafId: shellLeaf.id, freshPaneId: fresh.id };
-}
-
-export function pruneInnerLeaf(tree: DockNode, leafId: string): DockNode {
-  const root = rootPaneOf(tree, leafId);
-  if (!root || !root.grown) return tree;
-  const cut = (n: DockSplit): DockNode => {
-    const children: DockNode[] = [];
-    for (const c of n.children) {
-      if (isPane(c) && c.id === leafId) continue;
-      children.push(isSplit(c) ? cut(c) : c);
-    }
-    // degenerate: the root un-grows empty rather than crashing (roots never die)
-    if (children.length === 0) {
-      return { kind: "pane", id: nextNodeId(), tabs: [], active: 0, fixed: null };
-    }
-    if (children.length === 1) return children[0]!;
-    return {
-      ...n, children,
-      sizes: normalizeSizes(children.length, n.sizes),
-    };
-  };
-  const next = cut(clone(root.grown));
-  return cloneTreeWith(tree, (n) => {
-    if (isPane(n) && n.id === root.id) {
-      if (isPane(next)) {
-        // the root's LAST leaf went: fall back to the classic single cell
-        n.grown = undefined;
-        n.tabs = next.tabs;
-        n.active = next.active;
-      } else {
-        n.grown = next;
-      }
-    }
-  });
-}
-
 /** the drop predictor: the tree a drop would produce, or the refusal's reason. Refusals
- *  cover a vanished pane mid-gesture, the split law (sidebar row zones, depth caps, a grown
- *  re-growth) and the LOCKED tab, which never leaves the left shell nor lands fresh. */
+ *  cover a vanished pane mid-gesture, the split law and the LOCKED tab, which never leaves
+ *  the left shell nor lands fresh. */
 export type DockDropPrediction =
-  | { tree: DockNode; freshPaneId: string | null }
+  | { tree: DockNode; freshPaneId: string | null; joined?: boolean }
   | { refused: true; reason: string };
 
 /** THE PANE'S ZONE: which seat of the shell `paneId` is; null = not in this tree. */
 export function paneZone(tree: DockNode, paneId: string): PaneZone | null {
   const pane = findPane(tree, paneId);
   if (!pane) return null;
-  if (pane.edge) return zoneOfEdge(pane.edge);
-  return zoneOfEdge(rootPaneOf(tree, paneId)?.edge ?? null);
+  return zoneOfEdge(pane.edge);
 }
 
 /** THE ZONE LAW's refusal - the class law, never a per-view conditional; four callers read it. */
@@ -1764,27 +1604,31 @@ export function predictDockDrop(
   }
   // a SPLIT lands in the target's zone, so the same gate refuses before the tree is reshaped
   if (seat) return { refused: true, reason: seat };
-  // the direction/depth law gates BOTH the shell's growth and an inner split
+  if (isPinnedPane(to)) {
+    // THE ONE STACKING METHOD: a shell's body halves land the view as a SECTION of the
+    // container its active tab renders - no pane is minted, the shell's shape never moves.
+    // The side halves would mean a split beside, which a shell never does.
+    if (split.direction !== "column") {
+      return { refused: true, reason: "a shell stacks its views - it never splits" };
+    }
+    // The top half takes the first member seat, the bottom half appends.
+    if (fromPaneId === toPaneId && fromIndex === to.active) {
+      return { refused: true, reason: "zones never self-dock" };
+    }
+    const joined = moveViewInto(
+      tree,
+      fromPaneId,
+      fromIndex,
+      toPaneId,
+      to.active,
+      split.side === "before" ? 0 : undefined,
+    );
+    if (joined === tree) return { refused: true, reason: "the shells keep their shape" };
+    return { tree: joined, freshPaneId: null, joined: true };
+  }
+  // the direction law gates an inner split
   const law = splitLawRefusal(tree, toPaneId, split.direction);
   if (law) return { refused: true, reason: law };
-  if (isPinnedPane(to)) {
-    // the SHELL's own body drop GROWS the root.
-    const g = growRoot(tree, toPaneId, split.direction, split.side);
-    if (!g) return { refused: true, reason: "the shells keep their shape" };
-    if (fromPaneId === toPaneId) {
-  // a SAME-pane grow already moved the shell's tabs: seat from the emptied root, not the old index
-      const leaf = findPane(g.tree, g.shellLeafId);
-      const i = leaf && fromIndex < leaf.tabs.length ? fromIndex : 0;
-      return {
-        tree: moveTab(g.tree, g.shellLeafId, i, g.freshPaneId, 0),
-        freshPaneId: g.freshPaneId,
-      };
-    }
-    return {
-      tree: moveTab(g.tree, fromPaneId, fromIndex, g.freshPaneId, 0),
-      freshPaneId: g.freshPaneId,
-    };
-  }
   const before = new Set<string>();
   for (const n of allNodes(tree)) if (isPane(n)) before.add(n.id);
   const after = insertPane(tree, toPaneId, split.direction, split.side, makePane(null));
@@ -1859,19 +1703,16 @@ export function openViewerTab(
   return { tree: next, paneId, index, action: "created" };
 }
 
-/** the split that holds `id` as a direct child - a grown root's local tree included. */
+/** the split that holds `id` as a direct child. */
 function parentSplitOf(tree: DockNode, id: string): DockSplit | null {
-  if (isSplit(tree)) {
-    if (tree.children.some((c) => c.id === id)) return tree;
-    for (const c of tree.children) {
-      const inner = isSplit(c) ? c : c.grown;
-      if (!inner) continue;
-      const found = parentSplitOf(inner, id);
-      if (found) return found;
-    }
-    return null;
+  if (!isSplit(tree)) return null;
+  if (tree.children.some((c) => c.id === id)) return tree;
+  for (const c of tree.children) {
+    if (!isSplit(c)) continue;
+    const found = parentSplitOf(c, id);
+    if (found) return found;
   }
-  return tree.grown ? parentSplitOf(tree.grown, id) : null;
+  return null;
 }
 
 /** the viewer pane BESIDE `chatPaneId`: its sibling pane that already hosts a viewer tab -
@@ -1924,7 +1765,7 @@ export function openViewerBeside(
       return { tree: opened, paneId: fresh.id, index: 0, action: "created" };
     }
   }
-  // a depth-capped caller (a grown leaf) still gets a main pane, never the chat's own tabs
+  // a depth-capped caller still gets a main pane, never the chat's own tabs
   const fallback = insertMainPane(tree);
   const opened = openTab(fallback.tree, fallback.paneId, tab);
   return { tree: opened, paneId: fallback.paneId, index: 0, action: "created" };
@@ -2404,12 +2245,13 @@ export function clamp(v: number, lo: number, hi: number): number {
 
 // snapCandidate lives in panes.ts (imported at the top); dock.ts must not re-derive.
 
-// v4: records below it were written by the deleted sidebar-split model and get ONE reset
-// (resetSidebarShape at load); the bump is what makes the reset happen exactly once.
-const LAYOUT_VERSION = 4;
+// v5: the two-card shell stack is gone. A record below it may carry a shell's `grown` local
+// split tree; the loaders fold that tree into the pane's one container (foldGrownViews), and
+// the re-persist writes v5, so the fold can never run twice.
+const LAYOUT_VERSION = 5;
 
 // closing an edge pane HIDES it, it does not delete it: the hide stows the pane's full
-// record (tabs, active, fixed, grown) and the reopen restores THE pane, so a tab dragged
+// record (tabs, active, fixed) and the reopen restores THE pane, so a tab dragged
 // into a sidebar survives the closed window and one dragged out never duplicates back. On
 // the record the stow rides the optional `hiddenEdges` field; records predating it load
 // unchanged and the reveal falls back to minting the default.
@@ -2487,7 +2329,7 @@ export function splitPxShares(
 /** deep copy carrying the v:3 record shape. */
 type RecordNode =
   | { kind: "split"; id: string; direction: "row" | "column"; children: RecordNode[]; px: number[] }
-  | { kind: "pane"; id: string; tabs: DockTab[]; active: number; fixed: number | null; edge?: "left" | "right" | "bottom"; grown?: RecordNode };
+  | { kind: "pane"; id: string; tabs: DockTab[]; active: number; fixed: number | null; edge?: "left" | "right" | "bottom" };
 
 function recordTree(tree: DockNode, containerPx: number): RecordNode {
   const walk = (n: DockNode): RecordNode => {
@@ -2501,8 +2343,6 @@ function recordTree(tree: DockNode, containerPx: number): RecordNode {
       return {
         kind: "pane", id: n.id, tabs, active, fixed: n.fixed,
         ...(n.edge ? { edge: n.edge } : {}),
-        // the local split tree rides its own record with the same px-share
-        ...(n.grown ? { grown: walk(n.grown) } : {}),
       };
     }
     return {
@@ -2543,7 +2383,7 @@ export function serialize(
 
 export interface LoadedLayout {
   tree: DockNode;
-  version: 1 | 2 | 3 | 4;
+  version: 1 | 2 | 3 | 4 | 5;
   closedEdges?: DockEdgeComponent[];
   hiddenEdges?: HiddenEdgeState;
   /** the persisted visibility sets: hidden secondary-sidebar tabs, hidden statusbar stats */
@@ -2569,14 +2409,14 @@ export function deserializeLayout(raw: string | null): LoadedLayout | null {
     hiddenTabs?: unknown;
     hiddenStats?: unknown;
   };
-  if (rec.v !== 1 && rec.v !== 2 && rec.v !== 3 && rec.v !== 4) return null;
+  if (rec.v !== 1 && rec.v !== 2 && rec.v !== 3 && rec.v !== 4 && rec.v !== 5) return null;
   const tree = validateNode(rec.tree);
   if (!tree) return null;
   const closedEdges = validateClosedEdges(rec.closedEdges);
   const hiddenEdges = validateHiddenEdges(rec.hiddenEdges);
   return {
     tree,
-    version: rec.v as 1 | 2 | 3,
+    version: rec.v as 1 | 2 | 3 | 4 | 5,
     ...(closedEdges ? { closedEdges } : {}),
     ...(hiddenEdges ? { hiddenEdges } : {}),
     ...(stringList(rec.hiddenTabs).length ? { hiddenTabs: stringList(rec.hiddenTabs) } : {}),
@@ -2743,6 +2583,38 @@ function tolerantTab(raw: unknown, repairs: string[], depth: number): DockTab | 
   return tab;
 }
 
+/** THE ONE STACKING METHOD's record read: a shell's saved LOCAL SPLIT TREE (the removed
+ *  two-card stack) folds into the one container its views now share - one saved view hosts,
+ *  every other saved view becomes a member row, and the leaf panes are gone.
+ *
+ *  The HOST is the zone's locked view when a leaf held it. The retired top-half drop saved the
+ *  fresh leaf FIRST (`zoneSplitOf("top")` = before), so the stored leaf order alone would hand
+ *  the container to a visiting view and leave sessions as a member - the shape moveViewInto and
+ *  unstackView both refuse. The pane's own active tab stays the fallback, then the first leaf's.
+ *  An arriving view's own members flatten into the host's list, as a joining container does. */
+function foldGrownViews(
+  tabs: DockTab[],
+  active: number,
+  grown: DockSplit,
+  edge: DockPane["edge"],
+): { tabs: DockTab[]; active: number } {
+  const leaves = [...allNodes(grown)].filter(isPane);
+  const rows = leaves.flatMap((leaf) => leaf.tabs);
+  const locked = edge === "left" ? rows.find((t) => t.component === "sidebar") : undefined;
+  const host =
+    locked ?? tabs[active] ?? leaves.map((leaf) => leaf.tabs[leaf.active]).find(Boolean) ?? rows[0];
+  if (!host) return { tabs, active };
+  const rest: DockTab[] = [...(host.members ?? [])];
+  for (const t of [...tabs, ...rows]) {
+    if (t === host) continue;
+    const plain: DockTab = { ...t };
+    delete plain.members;
+    delete plain.collapsed;
+    rest.push(plain, ...(t.members ?? []));
+  }
+  return { tabs: [rest.length ? { ...host, members: rest } : host], active: 0 };
+}
+
 function validateNode(raw: unknown): DockNode | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const n = raw as Record<string, unknown>;
@@ -2777,17 +2649,16 @@ function validateNode(raw: unknown): DockNode | null {
   const active = typeof n.active === "number" && Number.isFinite(n.active)
     ? clamp(Math.trunc(n.active), 0, Math.max(0, tabs.length - 1))
     : 0;
-  // the local split tree validates like any node
-  let grown: DockSplit | undefined;
+  // a saved local split tree folds into the pane's one container
+  let folded: { tabs: DockTab[]; active: number } | null = null;
   if (n.grown !== undefined) {
     const g = validateNode(n.grown);
     if (!g || g.kind !== "split") return null;
-    grown = g;
+    folded = foldGrownViews(tabs, active, g, edge);
   }
   return {
-    kind: "pane", id: n.id, tabs, active, fixed,
+    kind: "pane", id: n.id, tabs: folded?.tabs ?? tabs, active: folded?.active ?? active, fixed,
     ...(edge ? { edge } : {}),
-    ...(grown ? { grown } : {}),
   };
 }
 
@@ -2806,7 +2677,7 @@ const MAX_LAYOUT_DEPTH = 32;
 
 export interface ParsedLayout {
   tree: DockNode;
-  version: 1 | 2 | 3 | 4;
+  version: 1 | 2 | 3 | 4 | 5;
   closedEdges?: DockEdgeComponent[];
   hiddenEdges?: HiddenEdgeState;
   /** the persisted visibility sets: hidden secondary-sidebar tabs, hidden statusbar stats */
@@ -2838,7 +2709,8 @@ export function parseAnyLayout(raw: string | null, fallback: () => DockNode): Pa
     hiddenTabs?: unknown;
     hiddenStats?: unknown;
   };
-  const v = rec.v === 1 || rec.v === 2 || rec.v === 3 || rec.v === 4 ? rec.v : 2;
+  const v =
+    rec.v === 1 || rec.v === 2 || rec.v === 3 || rec.v === 4 || rec.v === 5 ? rec.v : 2;
   const repairs: string[] =
     typeof rec.v === "number" && rec.v !== v
       ? [`unknown layout version: read as v${v}-era`]
@@ -2866,7 +2738,7 @@ export function parseAnyLayout(raw: string | null, fallback: () => DockNode): Pa
 
 interface TolerantEnv {
   depth: number;
-  v: 1 | 2 | 3 | 4;
+  v: 1 | 2 | 3 | 4 | 5;
 }
 
 function tolerantNode(
@@ -2944,16 +2816,20 @@ function tolerantNode(
     }
   }
   const edge = n.edge === "left" || n.edge === "right" || n.edge === "bottom" ? n.edge : undefined;
-  let grown: DockSplit | undefined;
+  // THE ONE STACKING METHOD: a saved local split tree folds into the pane's one container
+  let seated: { tabs: DockTab[]; active: number } | null = null;
   if (n.grown !== undefined) {
     const g = tolerantNode(n.grown, repairs, seen, { depth: env.depth + 1, v: env.v });
-    if (g && isSplit(g)) grown = g;
-    else repairs.push("a shell's local split tree was unreadable: the shell un-grew");
+    if (g && isSplit(g)) {
+      seated = foldGrownViews(tabs, active, g, edge);
+      repairs.push("a shell's two-card stack folded into one container of collapsible rows");
+    } else {
+      repairs.push("a shell's local split tree was unreadable: the shell booted on its own tabs");
+    }
   }
   return {
-    kind: "pane", id, tabs, active, fixed,
+    kind: "pane", id, tabs: seated?.tabs ?? tabs, active: seated?.active ?? active, fixed,
     ...(edge ? { edge } : {}),
-    ...(grown ? { grown } : {}),
   };
 }
 
@@ -2961,7 +2837,7 @@ function tolerantSplitSizes(
   n: Record<string, unknown>,
   childCount: number,
   repairs: string[],
-  v: 1 | 2 | 3 | 4,
+  v: 1 | 2 | 3 | 4 | 5,
 ): number[] {
   if (Array.isArray(n.px) && (n.px as unknown[]).length === childCount) {
     const px: number[] = [];
@@ -3070,18 +2946,8 @@ import { shallowRef, watch, ref, type InjectionKey, type Ref } from "vue";
 export function graftSplit(root: DockNode, replacement: DockSplit): DockNode {
   if (isSplit(root) && root.id === replacement.id) return replacement;
   const copy = clone(root);
-  // a grown shell's local split is a SLOT on its pane: its children never carry its id, so
-  // the pane's own local root must be matched before descending (the bottom band's
-  // Logs | Terminal drag hangs off exactly this).
   const graft = (n: DockNode): boolean => {
-    if (isPane(n)) {
-      if (!n.grown) return false;
-      if (n.grown.id === replacement.id) {
-        n.grown = clone(replacement);
-        return true;
-      }
-      return graft(n.grown);
-    }
+    if (isPane(n)) return false;
     for (let i = 0; i < n.children.length; i++) {
       const c = n.children[i]!;
       if (c.id === replacement.id) {
@@ -3125,10 +2991,7 @@ export function treeShapesMatch(a: DockNode, b: DockNode): boolean {
       a.active === b.active &&
       (a.fixed ?? null) === (b.fixed ?? null) &&
       (a.edge ?? undefined) === (b.edge ?? undefined) &&
-      tabListEq &&
-      // local split trees compare through the same walk
-      (!!a.grown === !!b.grown) &&
-      (!a.grown || !b.grown || treeShapesMatch(a.grown, b.grown))
+      tabListEq
     );
   }
   if (isPane(b)) return false;
@@ -3304,9 +3167,6 @@ export function createDock(store: Storage): DockApi {
   if (loaded?.hiddenEdges) {
     for (const comp of Object.keys(loaded.hiddenEdges) as DockEdgeComponent[]) {
       const pane = loaded.hiddenEdges[comp];
-      // (ONE-TIME) a sidebar stow carrying a LOCAL SPLIT TREE records the deleted split-sidebar
-      // model - it never comes back
-      if (loaded.version < 4 && (comp === "sidebar" || comp === "inspector") && pane?.grown) continue;
       if (pane) {
         pane.tabs = pane.tabs.filter((t) => t.component !== "settings");
         hiddenState[comp] = pane;
@@ -3325,20 +3185,9 @@ export function createDock(store: Storage): DockApi {
   syncIdSeed(initial);
   initial = rehomeInsightsTab(initial);
   initial = retireInspectorSettings(initial);
-  // THE SHAPE LAW (ONE-TIME): derive the markers first (idempotent - a v1 record has none, and
-  // the reset must see the shells the repair is about to heal), then reset both sidebars BEFORE
-  // the seat repair so restoreSeatSet re-seats the class members in the reset shells on this
-  // same boot; the v4 re-persist below keeps the reset from running again.
-  if (loaded.version < 4) {
-    const marked = deriveEdgeMarkers(initial, closedEdges);
-    const reset = resetSidebarShape(marked);
-    if (reset !== marked) {
-      loaded.repairs.push(
-        "the sidebar shape law arrived: a split sidebar was reset to the clean default (center and bottom layouts kept)",
-      );
-    }
-    initial = reset;
-  }
+  // THE EDGE MARKERS derive BEFORE the seat repair: a v1 record has none, and the repair
+  // must see the shells it heals (idempotent on a record that already carries them).
+  initial = deriveEdgeMarkers(initial, closedEdges);
   // the CLOSED shells' stows count as the tree's composition while they sit hidden
   const stowedComponents = Object.keys(hiddenState) as DockEdgeComponent[];
   initial = ensurePinnedEdges(
@@ -3614,8 +3463,6 @@ export function createDock(store: Storage): DockApi {
   const canRemovePane = (paneId: string): boolean => {
     const pane = findPane(tree.value, paneId);
     if (!pane) return false;
-    // a leaf inside a grown root merges away (the root unwinds, never dies)
-    if (rootPaneOf(tree.value, paneId)) return true;
     return !isPinnedPane(pane) && mainPaneCount(tree.value) > 1;
   };
   const seatOk = (component: DockComponentName, paneId: string): boolean =>

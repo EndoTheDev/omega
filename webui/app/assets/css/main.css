@@ -982,7 +982,9 @@ button.door-dimmed[aria-disabled="true"] {
 /* ONE CARD PER MEMBER: the header is the card's own top row, the body sits directly under
    it, and ONE border wraps both - the pane's own border, corner and fill, so a stacked
    member and an unstacked view read as the same object. No margin: the sash between two
-   cards is the only gap. */
+   cards is the only gap. The fill is the SURFACE token, the one the active tab wears and
+   the unstacked .pane paints: the member body is transparent and shows it, so the tab and
+   the card below it read as one surface (the strip's raised token stays the strip's). */
 .dock-section {
   display: flex;
   flex-direction: column;
@@ -991,7 +993,7 @@ button.door-dimmed[aria-disabled="true"] {
   min-height: 64px;
   position: relative;
   margin: 0;
-  background: var(--z1-raised);
+  background: var(--z1);
   border: 1px solid var(--stroke);
   border-radius: var(--r-pane);
   /* the card's own corners clip its rows: the body's square top cannot paint over them */

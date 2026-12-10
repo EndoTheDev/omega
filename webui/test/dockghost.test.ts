@@ -67,6 +67,17 @@ describe("ghostPreview (the exact before-drop read)", () => {
     assert.equal(g.halves, null);
   });
 
+  it("a shell's body half previews the STACK: no direction, no halves, no split claim", () => {
+    const a = makePane("files");
+    const shell = makePane("kanban", 240, "right");
+    const root = makeSplit("row", [a, shell]);
+    const g = ghostPreview(root, a.id, 0, shell.id, "bottom", 600);
+    assert.equal(g.refused, null);
+    assert.equal(g.stacked, true, "the release stacks a row");
+    assert.equal(g.direction, null, "the ghost never claims a split the commit will not make");
+    assert.equal(g.halves, null);
+  });
+
   it("an unmeasured pane omits the halves instead of guessing", () => {
     const { root, a, b } = rowRoot();
     const g = ghostPreview(root, a.id, 0, b.id, "right", null);

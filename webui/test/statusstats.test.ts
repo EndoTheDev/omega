@@ -161,7 +161,7 @@ describe("the hidden set persists in the layout record", () => {
 
   it("a junk entry drops without rejecting the record", () => {
     const record = JSON.stringify({
-      v: 4,
+      v: 5,
       tree: { kind: "pane", id: "n1", tabs: [{ component: "chat" }], active: 0, fixed: null },
       hiddenStats: ["tokens", 5, ""],
       hiddenTabs: "nope",

@@ -12,6 +12,8 @@ export interface GhostPreview {
   targetPaneId: string;
   zone: DragZone;
   direction: "row" | "column" | null;
+  /** true when the release STACKS the view as a row of the target's container, never a split */
+  stacked: boolean;
   refused: string | null;
   halves: GhostHalf[] | null;
 }
@@ -28,10 +30,14 @@ export function ghostPreview(
   const p: DockDropPrediction = predictDockDrop(tree, fromPaneId, fromIndex, toPaneId, zone);
   const direction = zoneSplitOf(zone)?.direction ?? null;
   if ("refused" in p) {
-    return { targetPaneId: toPaneId, zone, direction, refused: p.reason, halves: null };
+    return { targetPaneId: toPaneId, zone, direction, stacked: false, refused: p.reason, halves: null };
+  }
+  if (p.joined) {
+    // a shell's body half stacks a row: no split to draw, the half-rect is the landing
+    return { targetPaneId: toPaneId, zone, direction: null, stacked: true, refused: null, halves: null };
   }
   if (!direction) {
-    return { targetPaneId: toPaneId, zone, direction: null, refused: null, halves: null };
+    return { targetPaneId: toPaneId, zone, direction: null, stacked: false, refused: null, halves: null };
   }
   const halves =
     axisPx && axisPx > 0 && Number.isFinite(axisPx)
@@ -43,7 +49,7 @@ export function ghostPreview(
           ];
         })()
       : null;
-  return { targetPaneId: toPaneId, zone, direction, refused: null, halves };
+  return { targetPaneId: toPaneId, zone, direction, stacked: false, refused: null, halves };
 }
 
 // one page-lifetime record per gesture.

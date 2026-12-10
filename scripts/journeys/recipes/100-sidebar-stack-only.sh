@@ -1,19 +1,15 @@
 #!/bin/bash
-# 100-sidebar-stack-only - canvas C2, THE SIDEBAR SHAPE LAW (t_78e6ca62):
-# a sidebar is TABS + a STACK. It stacks panes (a column split) and NEVER
-# puts two columns of content side by side - the shell's two columns ARE the
-# two sidebars, so the split-sidebar gesture is DELETED, not refused: the
-# sidebar body has no left/right half at all.
+# 100-sidebar-stack-only - canvas C2, THE SIDEBAR SHAPE LAW: a sidebar is TABS + ONE
+# container stack. It never splits - no column split,
+# no row split, no local split tree - and every stacking gesture lands a collapsible row
+# of the shell's active view. The shell keeps its identity through all of it.
 # Beats (the left sessions sidebar is both source and target):
-#   1. hover its TOP quarter -> a `top` zone lights and NO left/right zone
-#      exists anywhere in that sidebar (the deleted gesture's entry point);
-#   2. release on its LEFT quarter -> the column drop is a FOLD, not a split
-#      (no pane minted, no row split added, no local split tree);
-#   3. release on its TOP quarter -> the sidebar STACKS: one column split
-#      inside the sidebar, the dragged tab in the fresh leaf;
-#   4. the fresh leaf's strip is the SIDEBAR strip (icon-only chips, no
-#      split-actions menu) - the zone identity, so a text strip can never be
-#      crushed into a narrow column again.
+#   1. hover its TOP quarter -> the stack zone lights and NO left/right zone exists
+#      anywhere in that sidebar (the deleted gesture's entry point);
+#   2. release on its LEFT quarter -> nothing splits and nothing is minted;
+#   3. release on its TOP quarter -> the dragged view becomes a ROW of the shell's one
+#      container (a section, never a second card, never a fresh pane);
+#   4. the shell keeps the SIDEBAR strip: icon-only chips, no split-actions menu, no '+'.
 . "${JROOT:?run must export JROOT}/lib.sh"
 
 open_app
@@ -92,10 +88,11 @@ panesAfter2=$(jsq 'document.querySelectorAll("[data-pane-id]").length' 2>&1)
 assert_eq "$panesAfter2" "$panesBefore" "the left-quarter drop minted no pane"
 rowsAfter2=$(jsq 'document.querySelectorAll(".dock-split.row").length' 2>&1)
 assert_eq "$rowsAfter2" "$rowsBefore" "no row split appeared beside the sidebar"
-grownAfter2=$(jsq 'document.querySelector(".dock-pane.pinned:not(.edge-bottom) > .dock-split") ? 1 : 0' 2>&1)
-assert_eq "$grownAfter2" "0" "the sidebar grew nothing"
+noSplitAfter2=$(jsq 'document.querySelector(".dock-pane.pinned:not(.edge-bottom) > .dock-split") ? 1 : 0' 2>&1)
+assert_eq "$noSplitAfter2" "0" "the sidebar grew nothing (no split tree)"
 
-# BEAT 3 - release on the TOP quarter: the sidebar STACKS (its kept shape)
+# BEAT 3 - release on the TOP quarter: the sidebar STACKS - the dragged view becomes a
+# ROW of the shell's one container (no pane minted, no local split tree, no second card)
 out3=$(js '(()=>{
   const dt=new DataTransfer();
   const chips=[...document.querySelectorAll(".dock-pane.pinned:not(.edge-bottom) .dock-tab")];
@@ -112,21 +109,19 @@ out3=$(js '(()=>{
   return "ok";
 })()' 2>&1)
 step "stack release: $out3"
-wait_js '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");return !!(s && s.querySelector(":scope > .dock-split"))})()' 10
+wait_js '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");return !!(s && s.querySelectorAll(":scope > .dock-stack > .dock-section").length >= 2)})()' 10
 panesAfter3=$(jsq 'document.querySelectorAll("[data-pane-id]").length' 2>&1)
-assert_ne "$panesAfter3" "$panesBefore" "the sidebar stacked (panes minted)"
-stackCol=$(jsq '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");return s && s.querySelector(":scope > .dock-split.column") ? 1 : 0})()' 2>&1)
-assert_eq "$stackCol" "1" "the sidebar's local tree is a COLUMN (a stack, never two columns)"
-sideRows=$(jsq '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");return s ? s.querySelectorAll(".dock-split.row").length : -1})()' 2>&1)
-assert_eq "$sideRows" "0" "no row split lives inside the sidebar"
-leafCount=$(jsq '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");return s ? s.querySelectorAll("[data-pane-id]").length : -1})()' 2>&1)
-assert_eq "$leafCount" "2" "the stack is two leaves"
+assert_eq "$panesAfter3" "$panesBefore" "the sidebar stacked a ROW (no pane minted)"
+builtSplit=$(jsq '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");return s ? s.querySelectorAll(":scope > .dock-split").length : -1})()' 2>&1)
+assert_eq "$builtSplit" "0" "no local split tree: a shell never splits"
+stackRows=$(jsq '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");return s ? s.querySelectorAll(":scope > .dock-stack > .dock-section").length : -1})()' 2>&1)
+assert_eq "$stackRows" "2" "the shell's stack is two collapsible rows"
 
-# BEAT 4 - the stack leaves carry the SIDEBAR strip: icon-only chips, and no
-# split-actions menu and no '+' (the shape law's entry points are gone with
-# the gesture) - a text strip in a narrow pane was the bleed class
-leafIcon=$(jsq '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");if(!s)return 0;const tabs=[...s.querySelectorAll(".dock-tab")];return tabs.length>0 && tabs.every(t=>t.classList.contains("ic-only")) ? 1 : 0})()' 2>&1)
-assert_eq "$leafIcon" "1" "the sidebar's stack leaves render icon-only chips"
+# BEAT 4 - the shell keeps the SIDEBAR strip: icon-only chips, and no split-actions
+# menu and no '+' (the shape law's entry points are gone with the gesture) - a text
+# strip in a narrow pane was the bleed class
+leafIcon=$(jsq '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");if(!s)return 0;const tabs=[...s.querySelectorAll(":scope > .dock-tabbar .dock-tab")];return tabs.length>0 && tabs.every(t=>t.classList.contains("ic-only")) ? 1 : 0})()' 2>&1)
+assert_eq "$leafIcon" "1" "the sidebar renders icon-only chips"
 leafMenu=$(jsq '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");if(!s)return -1;return s.querySelectorAll(".dock-tab-btn.actions").length})()' 2>&1)
 assert_eq "$leafMenu" "0" "no split-actions menu inside a sidebar"
 leafNew=$(jsq '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");if(!s)return -1;return s.querySelectorAll(".dock-tab-new").length})()' 2>&1)
