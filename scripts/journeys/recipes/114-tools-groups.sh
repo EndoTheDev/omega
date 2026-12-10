@@ -317,10 +317,10 @@ step "ok: (d) re-enable cleared the fold and the markers"
 # --- (e) search: hide the empty groups, show the matches, count them -------
 # a NAME query: exactly one tool carries the token, in exactly one module
 ab type 'input[placeholder="Search tools"]' "verdict.request" >/dev/null
-poll_js '(()=>{const g=document.querySelectorAll(".tools-list .tool-group");return g.length===1&&((g[0].querySelector(".reg-row-name")||{}).textContent||"").trim()==="verdict"})()' 10 \
-  || die "the search never narrowed the list to the verdict group (groups: $(group_names))"
-assert_eq "$(group_tool_names verdict)" "verdict.request" "the surviving group shows only the matching row"
-assert_eq "$(group_expanded verdict)" "true" "a search opens its survivors (the match is visible)"
+poll_js '(()=>{const g=document.querySelectorAll(".tools-list .tool-group");return g.length===1&&((g[0].querySelector(".reg-row-name")||{}).textContent||"").trim()==="trust"})()' 10 \
+  || die "the search never narrowed the list to the trust group (groups: $(group_names))"
+assert_eq "$(group_tool_names trust)" "verdict.request" "the surviving group shows only the matching row"
+assert_eq "$(group_expanded trust)" "true" "a search opens its survivors (the match is visible)"
 MATCH_TEXT="$(jsq '(()=>((document.querySelector(".tools-list .tools-match")||{}).textContent||"").trim())()' 2>&1 | tail -1 | tr -d '"')"
 case "$MATCH_TEXT" in
   1*matching*tool*) ;;

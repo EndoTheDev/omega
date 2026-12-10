@@ -30,7 +30,7 @@ api-shape harness/notifications/routes.go
 api-shape harness/observability/routes.go
 api-shape harness/skills/routes.go
 api-shape harness/store/routes.go
-api-shape harness/verdict/routes.go
+api-shape harness/trust/verdict/routes.go
 api-shape harness/kanban/rest.go
 api-shape harness/continuous/agentsrest.go
 
