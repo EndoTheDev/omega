@@ -21,9 +21,9 @@ ab wait --load networkidle >/dev/null 2>&1 || true
 ab console --clear >/dev/null 2>&1 || true
 ab wait --load networkidle >/dev/null 2>&1 || true
 
-# the stage: the primary sidebar (sessions list) and a chip that may travel
-# into a fresh pane - the LOCKED sessions tab never lands in one, so the
-# recipe drags the agents chip (falling back to the last chip)
+# the stage: the primary sidebar (sessions list) and a chip that may travel -
+# the LOCKED sessions tab never joins a container, so the recipe drags the
+# agents chip (falling back to the last chip)
 left_exists=$(jsq 'document.querySelector(".dock-pane.pinned:not(.edge-bottom)") ? 1 : 0' 2>&1)
 assert_eq "$left_exists" "1" "the primary sidebar renders"
 chip_exists=$(jsq '[...document.querySelectorAll(".dock-pane.pinned:not(.edge-bottom) .dock-tab")].length > 0 ? 1 : 0' 2>&1)
@@ -92,22 +92,34 @@ noSplitAfter2=$(jsq 'document.querySelector(".dock-pane.pinned:not(.edge-bottom)
 assert_eq "$noSplitAfter2" "0" "the sidebar grew nothing (no split tree)"
 
 # BEAT 3 - release on the TOP quarter: the sidebar STACKS - the dragged view becomes a
-# ROW of the shell's one container (no pane minted, no local split tree, no second card)
-out3=$(js '(()=>{
+# ROW of the shell's one container (no pane minted, no local split tree, no second card).
+# BEAT 2's center release FOCUSED the chip it carried, so that chip IS the shell's active
+# tab now, and a chip never stacks into its own container (the self-dock refusal). The
+# source is therefore a chip that is NOT the active one - read from the DOM, never
+# guessed - and never the locked sessions chip, which never joins a container.
+active3=$(jsq '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");const a=s?s.querySelector(".dock-tab.active"):null;return a?Number.parseInt(a.dataset.index,10):-1})()' 2>&1 | tr -d '"')
+src3=$(jsq '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");if(!s)return "";const a=Number.parseInt((s.querySelector(".dock-tab.active")||{dataset:{}}).dataset.index,10);const chips=[...s.querySelectorAll(".dock-tab")].filter(t=>{const n=(t.getAttribute("aria-label")||t.title||"").trim();return Number.parseInt(t.dataset.index,10)!==a && n!=="Sessions"});const pick=chips.find(t=>((t.getAttribute("aria-label")||t.title||"").trim())==="Cron")||chips[0];return pick?((pick.getAttribute("aria-label")||pick.title||"").trim()):""})()' 2>&1 | tr -d '"')
+assert_ne "$src3" "" "the sidebar carries a second chip"
+step "ok: stack source is $src3 (the shell's active chip is index $active3)"
+
+out3=$(js "(()=>{
   const dt=new DataTransfer();
-  const chips=[...document.querySelectorAll(".dock-pane.pinned:not(.edge-bottom) .dock-tab")];
-  const src=chips.find(t => ((t.getAttribute("aria-label")||t.title||"").trim()) === "Agents") || chips[chips.length-1];
-  const dst=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");
-  if (!src||!dst) return "no gesture";
-  src.dispatchEvent(new DragEvent("dragstart",{dataTransfer:dt,bubbles:true}));
+  const dst=document.querySelector('.dock-pane.pinned:not(.edge-bottom)');
+  if(!dst) return 'no gesture';
+  const active=Number.parseInt((dst.querySelector('.dock-tab.active')||{dataset:{}}).dataset.index,10);
+  const chips=[...dst.querySelectorAll('.dock-tab')].filter(t=>{const n=(t.getAttribute('aria-label')||t.title||'').trim();return Number.parseInt(t.dataset.index,10)!==active && n!=='Sessions'});
+  const src=chips.find(t=>((t.getAttribute('aria-label')||t.title||'').trim())==='$src3')||chips[0];
+  if(!src) return 'no source chip';
+  src.dispatchEvent(new DragEvent('dragstart',{dataTransfer:dt,bubbles:true}));
   const r=dst.getBoundingClientRect();
-  const bar=dst.querySelector(".dock-tabbar");
+  const bar=dst.querySelector('.dock-tabbar');
   const top=bar?bar.getBoundingClientRect().bottom:r.top;
-  dst.dispatchEvent(new DragEvent("dragover",{dataTransfer:dt,bubbles:true,clientX:r.left+r.width*0.5,clientY:top+(r.bottom-top)*0.2}));
-  dst.dispatchEvent(new DragEvent("drop",{dataTransfer:dt,bubbles:true,clientX:r.left+r.width*0.5,clientY:top+(r.bottom-top)*0.2}));
-  src.dispatchEvent(new DragEvent("dragend",{dataTransfer:dt,bubbles:true}));
-  return "ok";
-})()' 2>&1)
+  const x=r.left+r.width*0.5, y=top+(r.bottom-top)*0.2;
+  dst.dispatchEvent(new DragEvent('dragover',{dataTransfer:dt,bubbles:true,clientX:x,clientY:y}));
+  dst.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,clientX:x,clientY:y}));
+  src.dispatchEvent(new DragEvent('dragend',{dataTransfer:dt,bubbles:true}));
+  return 'ok: '+((src.getAttribute('aria-label')||src.title||'').trim());
+})()" 2>&1)
 step "stack release: $out3"
 wait_js '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");return !!(s && s.querySelectorAll(":scope > .dock-stack > .dock-section").length >= 2)})()' 10
 panesAfter3=$(jsq 'document.querySelectorAll("[data-pane-id]").length' 2>&1)
