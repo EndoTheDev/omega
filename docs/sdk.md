@@ -308,7 +308,7 @@ The contract's teeth are mechanical, not editorial:
   and asserts none of its nouns survive. It runs the `kanban` canary on every push and
   the full rotation (`--all`, driven by `scripts/nm-purity.modules`) on the nightly.
 - Per-capsule removal tests (`cmd/omega/removal_test.go`: `TestKanbanRemovalProof`,
-  `TestMemoryRemovalProof`, `TestVerdictRemovalProof` and the rest of the set) prove
+  `TestMemoryRemovalProof`, `TestTrustRemovalProof` and the rest of the set) prove
   source deletion, binary deletion and the survivor set in one run.
 - `agent/seams_test.go` and `core/importability_test.go` hold the static half: no
   capsule noun in `core/`, need faces declared only in `agent/seams.go`, consumer
@@ -341,4 +341,4 @@ wrong, not the proof. [removing-a-module.md](removing-a-module.md) and
 - [../harness/README.md](../harness/README.md) - the capsule authoring guide and module table
 - [removing-a-module.md](removing-a-module.md) - the removal recipe and its proofs
 - [migrating-a-module.md](migrating-a-module.md) - moving a module onto the universal mount
-- [examples/hellocapsule/](examples/hellocapsule/) - the worked capsule and its test
+- [examples/hellocapsule/hellocapsule.go](examples/hellocapsule/hellocapsule.go) - the worked capsule and its test

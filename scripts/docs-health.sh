@@ -97,10 +97,12 @@ docs/approvals.md|harness/trust/approval/|agent/
 bin/skills/learn-skill/SKILL.md|bin/skills/learn-skill/scripts/
 scripts/release-notes.overrides.md|scripts/release-notes.sh
 docs/architecture.md
-docs/troubleshooting.md,docs/extraction-recipe.md,docs/project-trust.md
+docs/sdk.md
+docs/troubleshooting.md,docs/project-trust.md
 AGENTS.md,.agents/COMMIT.md,.agents/DESIGN.md,.agents/REVIEW.md
 SECURITY.md,docs/glossary.md
-docs/adr/0001-capsule-model.md,docs/adr/0002-zero-js-preview-artifacts.md,docs/adr/0003-wails-not-tauri.md,docs/adr/0004-async-turn-loop.md,docs/adr/0005-omega-ships-zero-modules.md,docs/adr/0006-embedded-spa.md,docs/adr/0007-dependency-law.md,docs/adr/0008-importability-over-extraction.md,docs/adr/0009-landing-pipeline-gates.md
+docs/adr/0001-capsule-model.md,docs/adr/0002-zero-js-preview-artifacts.md,docs/adr/0003-wails-not-tauri.md,docs/adr/0004-async-turn-loop.md,docs/adr/0005-omega-ships-zero-modules.md,docs/adr/0006-embedded-spa.md,docs/adr/0007-dependency-law.md,docs/adr/0008-importability-over-extraction.md,docs/adr/0009-landing-pipeline-gates.md,docs/adr/0010-embedded-core-desktop-shell.md
+docs/adr/README.md
 README.md,CONTRIBUTING.md,.agents/ISSUES.md,harness/README.md,scripts/journeys/README.md,.github/PULL_REQUEST_TEMPLATE.md
 MAP
 }
