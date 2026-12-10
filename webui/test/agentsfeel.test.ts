@@ -33,7 +33,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (...parts: string[]) => readFileSync(join(root, ...parts), "utf8");
 
 const listSrc = read("webui", "app", "components", "RegistryList.vue");
-const panelSrc = read("harness", "continuous", "ui", "AgentsPanel.vue");
+const panelSrc = read("harness", "agents", "ui", "AgentsPanel.vue");
 const appSrc = read("webui", "app", "app.vue");
 const chatSrc = read("webui", "app", "composables", "chat.ts");
 const iconsSrc = read("webui", "app", "composables", "icons.ts");

@@ -1,4 +1,4 @@
-package continuous
+package agents
 
 import (
 	"encoding/json"
@@ -26,13 +26,13 @@ var _ agent.Plugin = (*Plugin)(nil)
 // resolution).
 func NewPluginWithHome(home string) *Plugin { return &Plugin{home: home} }
 
-func (p *Plugin) Name() string { return "continuous" }
+func (p *Plugin) Name() string { return "agents" }
 
 func (p *Plugin) Description() string {
-	return "continuous: agent homes, wake subprocesses, canonical chats, the evidence ledger"
+	return "agents: agent homes, wake subprocesses, canonical chats, the evidence ledger"
 }
 
-func (p *Plugin) ConfigKey() string { return "continuous" }
+func (p *Plugin) ConfigKey() string { return "agents" }
 
 func (p *Plugin) Provides() []string { return nil }
 
@@ -40,7 +40,7 @@ func (p *Plugin) Requires() []string { return []string{"store"} }
 
 func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error {
 	cfg := Default()
-	if c, ok := ctx.Configs["continuous"].(Config); ok {
+	if c, ok := ctx.Configs["agents"].(Config); ok {
 		cfg = c
 	}
 	p.cfg = cfg
@@ -51,7 +51,7 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 		home = datadir.Home()
 	}
 	if home == "" {
-		return fmt.Errorf("continuous: no home resolvable (set OMEGA_HOME)")
+		return fmt.Errorf("agents: no home resolvable (set OMEGA_HOME)")
 	}
 	// Pin the RESOLVED home: the route builders run later and read it, and an agent.
 	p.home = home
@@ -82,11 +82,11 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	// The evidence ledger: runtime-owned, spine-fed, and NEVER tool-writable.
 	ledgerData, err := datadir.AgentHome()
 	if err != nil {
-		return fmt.Errorf("continuous: ledger home: %w", err)
+		return fmt.Errorf("agents: ledger home: %w", err)
 	}
 	ledger, err := OpenLedger(datadir.Dir(ledgerData))
 	if err != nil {
-		return fmt.Errorf("continuous: ledger: %w", err)
+		return fmt.Errorf("agents: ledger: %w", err)
 	}
 	if p.ledger != nil {
 		_ = p.ledger.Close()
@@ -135,12 +135,12 @@ type routeRow struct {
 func (p *Plugin) routes() []routeRow {
 	m := p.machine
 	rows := []routeRow{
-		{"GET /continuous/roster", rosterHandler(m)},
-		{"POST /continuous", createHandler(m)},
-		{"GET /continuous/{name}/chat", chatHandler(m)},
-		{"POST /continuous/{name}/chat", wakeHandler(m)},
-		{"GET /continuous/{name}/evidence", evidenceHandler(m)},
-		{"POST /continuous/{name}/sleep", sleepHandler(m)},
+		{"GET /agents/roster", rosterHandler(m)},
+		{"POST /agents/wake", createHandler(m)},
+		{"GET /agents/{name}/chat", chatHandler(m)},
+		{"POST /agents/{name}/chat", wakeHandler(m)},
+		{"GET /agents/{name}/evidence", evidenceHandler(m)},
+		{"POST /agents/{name}/sleep", sleepHandler(m)},
 	}
 	for _, r := range (&agentRoutes{home: p.home, ctx: p.ctx, machine: m}).registrationRows() {
 		rows = append(rows, routeRow{pattern: r.pattern, handler: r.handler})

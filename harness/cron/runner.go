@@ -318,7 +318,7 @@ func (r *Runner) quietThreshold() time.Duration {
 // fire runs one SCHEDULED job occurrence at time `when` (the scheduled time for catch-up
 // fires). A fire arriving while the same job is still running is skipped - logged, never
 // queued. Agent jobs never turn in-process: they are WAKES, one tick through the event
-// spine (payload law: raw JSON); the continuous capsule owns what the tick means.
+// spine (payload law: raw JSON); the agents capsule owns what the tick means.
 func (r *Runner) fire(ctx context.Context, job Job, when time.Time) {
 	if !job.IsEnabled() {
 		return
@@ -379,9 +379,9 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 		f.end(wakeErr)
 		return
 	}
-	if job.DeliverTarget() == deliverContinuous {
+	if job.DeliverTarget() == deliverContinuousAgent {
 		// A main-home job naming deliver. The wake validation is FIRE-TIME by law: agent
-		// homes are dynamic, so a bad or non-continuous name is a clear logged error - the
+		// homes are dynamic, so a bad or non-agent name is a clear logged error - the
 		// scheduler keeps standing and the schedule survives (the acceptance law: bad agent
 		// name never crashes the runner).
 		name := job.ResolveAgent()
@@ -394,12 +394,12 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 			f.end(fmt.Errorf("agent %q unknown: %v", name, err))
 			return
 		}
-		if !prof.Continuous {
-			r.errorf("job %s: agent %q has no continuous session (main never wakes); deliver continuous-agent needs an agent home", key, name)
+		if !prof.Wake {
+			r.errorf("job %s: agent %q has no canonical chat (main never wakes); deliver continuous-agent needs an agent home", key, name)
 			if !manual {
 				r.recordFire(job, when)
 			}
-			f.end(fmt.Errorf("agent %q has no continuous session", name))
+			f.end(fmt.Errorf("agent %q has no canonical chat", name))
 			return
 		}
 		wakeErr := r.fireAgentWake(job, name, key)
@@ -549,13 +549,13 @@ type wakeTickPayload struct {
 }
 
 // fireAgentWake is the agent-wake fire body. The error return feeds the fire's
-// last-status record: nil tickEmit = the continuous capsule is toggled off - the tick
+// last-status record: nil tickEmit = the agents capsule is toggled off - the tick
 // lands on an empty spine, the wake goes inert (the log names it), the schedule keeps
 // its own cadence.
 func (r *Runner) fireAgentWake(job Job, target string, key string) error {
 	if r.tickEmit == nil {
-		r.logf("wake %s: continuous not mounted, wake inert", key)
-		return fmt.Errorf("continuous not mounted, wake inert")
+		r.logf("wake %s: agents not mounted, wake inert", key)
+		return fmt.Errorf("agents not mounted, wake inert")
 	}
 	r.tickEmit(wakeTickPayload{Agent: target, Job: job.Name, Prompt: job.Prompt, Model: job.Model})
 	r.logf("wake %s: tick emitted", key)
@@ -1044,7 +1044,7 @@ func (r *Runner) cronFiles() map[string]string {
 		paths[p] = "main"
 	}
 	for _, prof := range agent.LoadProfiles(r.home) {
-		if !prof.Continuous {
+		if !prof.Wake {
 			continue
 		}
 		paths[filepath.Join(prof.Dir, "config", stateFileName)] = prof.Name

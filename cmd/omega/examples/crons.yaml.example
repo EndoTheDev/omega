@@ -19,8 +19,8 @@
 #
 # deliver targets (where the fire lands, one field for the whole shape):
 #   new-session       - fresh session, the default (runs in-process)
-#   continuous-agent  - a WAKE into an existing continuous agent
-#                       session (set agent: <name> to an agent home;
+#   continuous-agent  - a WAKE into an agent's existing canonical chat
+#                       (set agent: <name> to an agent home;
 #                       the fire goes through the event spine)
 #   append-to-file    - the run's final message appends to `file`
 #                       (home-relative); empty file = journal

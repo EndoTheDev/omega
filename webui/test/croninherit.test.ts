@@ -29,7 +29,7 @@ const ROSTER: FieldOption[] = [
     hint: "the main agent - in-process, never wakes",
     group: "agents",
     model: "",
-    continuous: false,
+    wake: false,
   },
   {
     value: "scout",
@@ -37,7 +37,7 @@ const ROSTER: FieldOption[] = [
     hint: "patrols",
     group: "agents",
     model: "glm-5.3",
-    continuous: true,
+    wake: true,
   },
   {
     value: "scribe",
@@ -45,7 +45,7 @@ const ROSTER: FieldOption[] = [
     hint: "writes it down",
     group: "agents",
     model: "",
-    continuous: true,
+    wake: true,
   },
 ];
 

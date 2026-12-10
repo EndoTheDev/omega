@@ -32,7 +32,7 @@ api-shape harness/skills/routes.go
 api-shape harness/store/routes.go
 api-shape harness/trust/verdict/routes.go
 api-shape harness/kanban/rest.go
-api-shape harness/continuous/agentsrest.go
+api-shape harness/agents/agentsrest.go
 
 security api/hostguard.go
 security cmd/omega/update*.go

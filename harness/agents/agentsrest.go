@@ -1,10 +1,10 @@
-package continuous
+package agents
 
 // agentsrest.go: the roster-management REST face.
 //
 // No handler here serves the chat floor - the chat page never fetches agent profiles
 // (the only /agents consumer in the webui is the roster panel), and the canonical-chat
-// cross-home reads (GET /continuous/{name}/chat) were born on this capsule's own route
+// cross-home reads (GET /agents/{name}/chat) were born on this capsule's own route
 // list. The store resolves per request (the store seam's live re-wire law): the session
 // counts and the agent-session reads die with a disabled store, the profile reads never
 // needed one.
@@ -450,7 +450,7 @@ func (ar *agentRoutes) handleAgentCanonical(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if ar.machine == nil {
-		httpError(w, http.StatusNotImplemented, "canonical chats need the continuous machinery")
+		httpError(w, http.StatusNotImplemented, "canonical chats need the agents machinery")
 		return
 	}
 	sess, err := ar.machine.EnsureCanonical(name)

@@ -1,6 +1,6 @@
 package agent
 
-// agent/profiles.go: the continuous-agent home shape. An
+// agent/profiles.go: the agent home shape. An
 // agent IS a home directory:
 //
 //	main (the default agent) = the home root itself
@@ -72,10 +72,11 @@ type Profile struct {
 	// Filled by store-holding callers (never LoadProfiles):
 	SessionCount int    `json:"session_count"`
 	LastActivity string `json:"last_activity,omitempty"`
-	// Continuous marks the main-vs-agent distinction for the roster:
-	// the main agent lives at the home root and never wakes as a
-	// subprocess - it is the daemon serving the HTTP channel.
-	Continuous bool `json:"continuous"`
+	// Wake marks the main-vs-agent distinction for the roster: a wake home
+	// (agents/<name>) is a subprocess an event can wake, with its own
+	// canonical chat; the main agent lives at the home root and never
+	// wakes - it is the daemon serving the HTTP channel.
+	Wake bool `json:"wake"`
 }
 
 // agentConfig is the subset of an agent's config/config.yaml this package parses.
@@ -276,7 +277,7 @@ func ScaffoldAgent(home, name, description string) error {
 
 // defaultAgentConfigTemplate is the scaffold config layer. Every knob it mentions is
 // commented out: an unscaffolded edit cannot break boot.
-const defaultAgentConfigTemplate = `# omega continuous agent: %s
+const defaultAgentConfigTemplate = `# omega agent: %s
 # This file is the whole definition of this agent. It layers over the
 # home config.yaml only where it names a key. memory.md, user.md,
 # soul.md, skills/ and data/ are scoped to this agent home; this
@@ -725,7 +726,7 @@ func mainProfile(home string) Profile {
 
 // loadProfile parses one existing agent home.
 func loadProfile(home, name string) Profile {
-	p := Profile{Name: name, Dir: AgentDir(home, name), Continuous: true}
+	p := Profile{Name: name, Dir: AgentDir(home, name), Wake: true}
 	var inherit AgentInherit
 	if data, err := os.ReadFile(AgentConfigPath(home, name)); err == nil {
 		var cfg agentConfig

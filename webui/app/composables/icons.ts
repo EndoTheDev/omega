@@ -79,7 +79,7 @@ export const ICONS = {
   logs: ScrollText, // the log strip glyph (the Logs tab carries "activity")
   skills: Book, // the skills library
   tools: Wrench, // the tools inventory - also the tool-call block glyph
-  agents: Users, // the agent roster (merged config + continuous surface)
+  agents: Users, // the agent roster (merged config + the wake surface)
   settings: SlidersHorizontal, // config knobs
   kanban: Kanban, // the board
   insights: ChartColumn, // usage bars

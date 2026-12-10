@@ -19,7 +19,7 @@ import {
   agentSessionTitle,
   agentSkillsText,
   agentsListIsEmpty,
-} from "../../harness/continuous/ui/agentsRows.ts";
+} from "../../harness/agents/ui/agentsRows.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const modules = join(here, "..", "..");
@@ -65,7 +65,7 @@ test("agents list is never empty by construction: default exists", () => {
 // AgentsPanel.vue: the wire contract
 
 test("AgentsPanel fetches the real endpoints (the wiring pass folded omega.ts in)", () => {
-  const vue = read("webui", "..", "harness", "continuous", "ui", "AgentsPanel.vue");
+  const vue = read("webui", "..", "harness", "agents", "ui", "AgentsPanel.vue");
   assert.match(vue, /["'`]\/agents["'`]/, "GET inventory");
   assert.match(vue, /\/agents\/\$\{[^}]+\}["'`]/, "the agent-scoped PUT route");
   assert.match(vue, /method: ["'`]PUT["'`]/, "the edit is a PUT");
@@ -78,7 +78,7 @@ test("AgentsPanel fetches the real endpoints (the wiring pass folded omega.ts in
 // --, the expansion is details + edit --
 
 test("AgentsPanel expansion carries the edit affordance, not sessions", () => {
-  const vue = read("webui", "..", "harness", "continuous", "ui", "AgentsPanel.vue");
+  const vue = read("webui", "..", "harness", "agents", "ui", "AgentsPanel.vue");
   assert.match(vue, /class="agents-edit"/, "the edit form renders");
   assert.match(vue, /saveAgentEdit/, "the save affordance exists");
   // 0.17.3 make-over: the field set is the definition.
@@ -98,7 +98,7 @@ test("AgentsPanel expansion carries the edit affordance, not sessions", () => {
 });
 
 test("the default agent is read-only in the expansion (its config is the home config)", () => {
-  const vue = read("webui", "..", "harness", "continuous", "ui", "AgentsPanel.vue");
+  const vue = read("webui", "..", "harness", "agents", "ui", "AgentsPanel.vue");
   assert.match(vue, /row\.name === DefaultAgentName/, "the default agent branches off");
   assert.match(vue, /agents-readonly-note/, "the read-only note explains why");
 });
@@ -106,13 +106,13 @@ test("the default agent is read-only in the expansion (its config is the home co
 // -- the list contract --
 
 test("AgentsPanel coerces a 200/null body, never crashes the render", () => {
-  const vue = read("webui", "..", "harness", "continuous", "ui", "AgentsPanel.vue");
+  const vue = read("webui", "..", "harness", "agents", "ui", "AgentsPanel.vue");
   // Trust boundary: the shell may answer a route with the app's page or a null body,
   // so every list read goes through the one guard before it parses anything.
   assert.doesNotMatch(vue, /res\.json\(\)/, "no body is parsed straight off a response");
   for (const guard of [
     /readPanelJSON<OmegaAgent\[\]>\("\/agents", res/,
-    /readPanelJSON<OmegaContinuousRow\[\]>\(\s*"\/continuous\/roster",/,
+    /readPanelJSON<OmegaWakeRow\[\]>\(\s*"\/agents\/roster",/,
     /messages \?\? \[\]/,
     /readPanelJSON<OmegaEvidenceRow\[\]>\(path, res/,
     /evidenceByAgent\[name\] \?\? \[\]/,
@@ -121,12 +121,12 @@ test("AgentsPanel coerces a 200/null body, never crashes the render", () => {
   }
 });
 
-// --: the Agents/Continuous merge (one tab) --
+// --: the Agents merge (one tab) --
 
-test("AgentsPanel merges the continuous roster into the rows (status word + the canonical preview)", () => {
-  const vue = read("webui", "..", "harness", "continuous", "ui", "AgentsPanel.vue");
-  assert.match(vue, /fetch\("\/continuous\/roster",/, "the roster loads with the agents");
-  assert.match(vue, /continuousIndex\(roster\.value\)/, "the roster joins by name");
+test("AgentsPanel merges the wake roster into the rows (status word + the canonical preview)", () => {
+  const vue = read("webui", "..", "harness", "agents", "ui", "AgentsPanel.vue");
+  assert.match(vue, /fetch\("\/agents\/roster",/, "the roster loads with the agents");
+  assert.match(vue, /wakeIndex\(roster\.value\)/, "the roster joins by name");
   assert.match(vue, /mergedRowDetail\(a, c\)/, "the detail carries the wake line");
   // the status vocabulary - the dot+word rides the row law's SUBTITLE line through
   // RegistryRow.status.

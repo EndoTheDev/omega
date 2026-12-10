@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { scanModuleUIs } from "./app/composables/compose";
 // the tab capsules' composition lives in the shell's dockable registry.
-import { TAB_MODULES } from "./app/composables/dockables";
+import { SHELL_MOUNTED_VIEWS, TAB_MODULES } from "./app/composables/dockables";
 
 // module-owned UI composition (build time only) --- A module ships UI by. The scan
 // (pure, in app/composables/compose.ts) discovers those dirs; this config (1) registers
@@ -24,7 +24,14 @@ const moduleUIs = scanModuleUIs(modulesRoot, shellRoot);
 // (the component app.vue's outlet binds); the scan found more or fewer than one -> the
 // build dies loud.
 const tabModuleSet = new Set<string>(TAB_MODULES);
-const panelUIs = moduleUIs.filter((ui) => !tabModuleSet.has(ui.module));
+// The shell mounts a few module-shipped views ITSELF (SHELL_MOUNTED_VIEWS): app.vue
+// imports the component and owns the pane. Such a view must not enter the panel
+// manifest - an entry there would hand its pane id to the module gate and the drawer
+// clamp, and both of those decisions belong to the shell for its own panes.
+const shellMountedViews = new Set<string>(SHELL_MOUNTED_VIEWS);
+const panelUIs = moduleUIs.filter(
+  (ui) => !tabModuleSet.has(ui.module) && !shellMountedViews.has(ui.module),
+);
 const tabUIs = moduleUIs.filter((ui) => tabModuleSet.has(ui.module));
 
 // One panel per module component file, imports relative to this dir.
@@ -208,11 +215,10 @@ export default defineNuxtConfig({
         "/insights",
         // the MCP tab's panel fetches GET /mcp/servers.
         "/mcp",
-        // the MERGED Agents tab fetches the agent inventory + the continuous
-        // roster/wake surface in dev (the same-origin reads in production) - without
-        // these routes the rows load SSR HTML and the tab never boots
+        // the MERGED Agents tab fetches the agent inventory + the wake roster in dev
+        // (the same-origin reads in production) - without this route the rows load SSR
+        // HTML and the tab never boots
         "/agents",
-        "/continuous",
         // the update channel: the settings pane's live section, the status chip and the
         // tray's affordance all read /updates (status + the four POST actions).
         "/updates",

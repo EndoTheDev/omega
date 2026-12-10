@@ -144,7 +144,7 @@ func (r *Runner) saveJob(job Job, expectNew bool) ([]JobInfo, error) {
 // a WAKE may not lean on that absence. deliver: continuous-agent
 //     into the main agent is a chain the fire can never satisfy - the
 //     main agent is the daemon and never wakes as a subprocess
-//     (runner.go logs "main never wakes", continuous/wake.go refuses the
+//     (runner.go logs "main never wakes", harness/agents/wake.go refuses the
 //     child) - so the job would persist and silently never run. The
 //     loader's own voice for that class of hole (an authored `agent:` in
 //     an agent home, `skills:` on a wake) is a loud rejection where the
@@ -153,7 +153,7 @@ func chainJob(job Job) (Job, error) {
 	if job.Agent == agent.DefaultAgentName {
 		job.Agent = ""
 	}
-	if job.DeliverTarget() == deliverContinuous && job.Agent == "" {
+	if job.DeliverTarget() == deliverContinuousAgent && job.Agent == "" {
 		return Job{}, fmt.Errorf("job %q: deliver continuous-agent needs its own agent - an empty agent inherits the main agent %q, which never wakes", job.Name, agent.DefaultAgentName)
 	}
 	return job, nil

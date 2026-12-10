@@ -1,6 +1,6 @@
 package main
 
-// cmd/omega/agents.go: continuous-agent home wiring. The resolved agent then gets its
+// cmd/omega/agents.go: agent home wiring. The resolved agent then gets its
 // own skills, memory files, log file, and data dir - a wake's writes never land in
 // another agent's files (full data isolation).
 
@@ -70,7 +70,7 @@ func applyDBPathEnvOverride(cfg *Config) {
 }
 
 // ApplyAgentLayer overlays agents/<name>/config/config.yaml onto cfg and resolves. A
-// continuous agent gets its own skills, memory/user files, log file, and data directory
+// wake agent gets its own skills, memory/user files, log file, and data directory
 // so one wake never writes into another agent's home. A missing layer is the caller's
 // problem (profiles are validated before they spawn children) - a malformed layer is a
 // hard error: run half of one agent's config is worse than a loud stop.

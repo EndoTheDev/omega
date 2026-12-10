@@ -1,4 +1,4 @@
-package continuous
+package agents
 
 import (
 	"context"
@@ -107,7 +107,7 @@ func TestRosterSkipsMainAndShowsWakes(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("roster = %d rows for one agent home (main and default excluded), want 1", len(rows))
 	}
-	if rows[0].Name != "scout" || !rows[0].Continuous {
+	if rows[0].Name != "scout" || !rows[0].Wake {
 		t.Errorf("row = %+v", rows[0])
 	}
 	m2 := NewMachine(home, Default())

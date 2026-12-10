@@ -14,10 +14,7 @@ export interface PanelModule {
 export const PANEL_JSON_HEADERS = { accept: "application/json" };
 
 /** the capsule that owns each route root this panel reads. */
-const ROUTE_OWNER: Array<[prefix: string, module: string]> = [
-  ["/agents", "continuous"],
-  ["/continuous", "continuous"],
-];
+const ROUTE_OWNER: Array<[prefix: string, module: string]> = [["/agents", "agents"]];
 
 /** a failed read, already voiced as the one line the panel renders. */
 export class PanelReadError extends Error {}

@@ -133,7 +133,7 @@ export function parseSkills(s: string): string[] {
 //
 // Three GETs, all pre-existing, no new registry:
 //
-// GET /agents the roster inventory, harness/continuous/agentsrest.go
+// GET /agents the roster inventory, harness/agents/agentsrest.go
 //                 (LoadProfiles: the main profile first, then every
 //                 agents/<name> home, named `default` for the home root)
 // GET /models the provider catalog the settings model knobs read,
@@ -149,7 +149,7 @@ export interface FieldOption {
   hint: string;
   group: string;
   model?: string;
-  continuous?: boolean;
+  wake?: boolean;
 }
 
 // agentRowWire is the subset of GET /agents this editor reads (the
@@ -158,16 +158,16 @@ export interface FieldOption {
 interface AgentRowWire {
   name?: string;
   description?: string;
-  continuous?: boolean;
+  wake?: boolean;
   model_name?: string;
 }
 
 // fetchAgentOptions reads the agents registry. Typing a name that is NOT on this list
 // stays legal: a job may reference an agent home that no longer exists, and the editor
-// must never strand that job's edit. The wire's `continuous` flag marks a SECONDARY
+// must never strand that job's edit. The wire's `wake` flag marks a SECONDARY
 // agent home (the one that wakes as a subprocess, agent/profiles.go loadProfile); the
 // home root - the main agent, named `default` - answers false and never wakes as a
-// subprocess (harness/continuous/wake.go refuses it), so its row says so where the
+// subprocess (harness/agents/wake.go refuses it), so its row says so where the
 // operator picks it.
 export async function fetchAgentOptions(): Promise<FieldOption[]> {
   const res = await fetch("/agents");
@@ -182,12 +182,12 @@ export async function fetchAgentOptions(): Promise<FieldOption[]> {
       label: name,
       hint:
         r.description ||
-        (r.continuous
+        (r.wake
           ? "agent home"
           : "the main agent - in-process, never wakes"),
       group: "agents",
       model: (r.model_name ?? "").trim(),
-      continuous: r.continuous === true,
+      wake: r.wake === true,
     });
   }
   return out;
@@ -207,7 +207,7 @@ export interface ModelCatalog {
 // fetchModelOptions reads the model catalog the settings knobs use. The offered VALUE
 // is a BARE model name, and that is the load-bearing choice: a cron job's `model:` is
 // consumed as a bare model on the provider - harness/cron/runner.go hands it straight
-// to p.WithModel(model) for a session fire, and harness/continuous/wake.go rides it as
+// to p.WithModel(model) for a session fire, and harness/agents/wake.go rides it as
 // OMEGA_MODEL for a wake fire - while the `instance:model` slot grammar is resolved
 // only in the chat/slot lanes (agent/api/server.go through agent.ParseModelSlot).
 // Offering an instance-qualified value here would write a string every fire fails on,
@@ -310,7 +310,7 @@ export interface ChainDraft {
 export const MAIN_AGENT_FALLBACK = "default";
 
 export function mainAgentOf(roster: FieldOption[]): string {
-  const main = roster.find((o) => o.continuous === false);
+  const main = roster.find((o) => o.wake === false);
   return main?.value ?? MAIN_AGENT_FALLBACK;
 }
 
@@ -332,7 +332,7 @@ export function agentChain(d: ChainDraft, roster: FieldOption[]): ChainValue {
   const main = mainAgentOf(roster);
   if (isWake(d)) {
     // the chain resolves, but the fire cannot: the main agent is the
-    // daemon itself and never wakes as a subprocess (continuous/wake.go
+    // daemon itself and never wakes as a subprocess (harness/agents/wake.go
     // refuses it, runner.go logs "main never wakes")
     return {
       inherited: true,

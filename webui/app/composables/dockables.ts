@@ -12,6 +12,12 @@ export const TAB_MODULES = [
   "notifications",
   "observability",
 ] as const;
+
+// Module-shipped views the SHELL mounts itself: app.vue imports the component from the
+// capsule's ui/ dir and owns the pane. Such a module never enters the panel manifest, so
+// its pane id stays in the shell's own set - never gated, never clamped by a drawer: with
+// the module off the panel voices the module-off line instead of vanishing.
+export const SHELL_MOUNTED_VIEWS = ["agents"] as const;
 export const DOCK_COMPONENTS = [
   "sidebar",
   "chat",

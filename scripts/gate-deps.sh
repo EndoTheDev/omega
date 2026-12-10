@@ -7,7 +7,7 @@ set -euo pipefail
 # composition root: the one place allowed to name a capsule.
 #
 # harness -> harness imports are LEGAL: opinions read other opinions
-# (browser -> datadir; continuous -> store + datadir; files -> store +
+# (browser -> datadir; agents -> store + datadir; files -> store +
 # datadir; kanban -> datadir). That rule lives in harness/README.md, and the
 # PKG guard below skips an opinion package for exactly that reason - do not
 # "harden" this gate into a ban on capsule edges.

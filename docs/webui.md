@@ -616,8 +616,8 @@ Everything else animates through `transition`, not keyframes.
   under a legacy id (persisted seats are retired on boot). `inspector` is
   legacy
   only: deserialization still accepts the persisted id and modernizes
-  it, nothing opens one. `continuous`, the `canvas` host tab and the
-  modules cockpit tab left the registry - the continuous roster folded
+  it, nothing opens one. `agents` (the retired wake tab), the `canvas` host tab and the
+  modules cockpit tab left the registry - the wake roster folded
   into the Agents tab, the canvas renderer into the settings MODULES
   section (`composables/canvas.ts` stays as the shared view-model store
   - snapshot GET /ui/canvas, delta merge, the action pipe, the toast

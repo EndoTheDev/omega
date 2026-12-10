@@ -23,7 +23,7 @@
 122	repo	repo-grep	.gitignore	.env	secret file tracked sweep
 123	repo	file-exists	harness/*/*.go	-	extensions under harness dir
 126	repo	file-exists	!*/AGENTS.md !*/*/AGENTS.md !*/*/*/AGENTS.md	-	stray AGENTS.md sweep
-133	repo	repo-grep	core --include=*.go	!harness/(kanban|compactor|continuous|delegate)	core module-noun grep sweep
+133	repo	repo-grep	core --include=*.go	!harness/(kanban|compactor|agents|delegate)	core module-noun grep sweep
 134	repo	repo-grep	harness --include=*.go	api\.RegisterRoute	routes via api.RegisterRoute only
 136	repo	file-exists	docs/webui.md	-	docs/webui.md exists
 137	repo	repo-grep	. --include=*.go	!charmbracelet|bubbletea|tea\.Model|tview\.|tcell	retired TUI code sweep

@@ -1,4 +1,4 @@
-package continuous
+package agents
 
 // wake.go: the wake subprocess. Crash isolation is the subprocess boundary: a wedged
 // wake is orphaned by the timeout fence and never touches whichever parent spawned it.
@@ -21,7 +21,7 @@ import (
 // ErrAwake is the one-live-wake guard's answer: a second wake for an
 // already-awake agent is refused, never queued (the skip law of the
 // cron fire guard, ported to spawns).
-var ErrAwake = errors.New("continuous: agent already awake")
+var ErrAwake = errors.New("agents: agent already awake")
 
 // wakeTickPayload is the raw-JSON shape cron fires for wake ticks.
 type wakeTickPayload struct {
@@ -60,7 +60,7 @@ func (m *Machine) childExe() (string, error) {
 }
 
 func (m *Machine) logf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "continuous: "+format+"\n", args...)
+	fmt.Fprintf(os.Stderr, "agents: "+format+"\n", args...)
 }
 
 // Wake spawns one wake for the named agent: a human wake or a cron tick dispatch. model
@@ -74,18 +74,18 @@ func (m *Machine) Wake(name, message, model string) error {
 	// The trust precondition, named: off means no verdict card can be raised, so a spawned
 	// worker could never ask the human - the tick's spawn is refused here, not mid-run.
 	if m.trustFn != nil && !m.trustFn() {
-		return fmt.Errorf("continuous: the trust module is off: no verdict cards, no review flow - wake %s refused", name)
+		return fmt.Errorf("agents: the trust module is off: no verdict cards, no review flow - wake %s refused", name)
 	}
 	// The soft-disable law: a disabled agent's home is never touched.
 	if m.agentDisabled(name) {
-		return fmt.Errorf("continuous: agent %s is disabled (config.yaml disabled.agents) - wake refused", name)
+		return fmt.Errorf("agents: agent %s is disabled (config.yaml disabled.agents) - wake refused", name)
 	}
 	p, err := agent.LoadProfile(m.home, name)
 	if err != nil {
-		return fmt.Errorf("continuous: wake: %w", err)
+		return fmt.Errorf("agents: wake: %w", err)
 	}
-	if !p.Continuous {
-		return fmt.Errorf("continuous: wake %s: main never wakes as a subprocess", name)
+	if !p.Wake {
+		return fmt.Errorf("agents: wake %s: main never wakes as a subprocess", name)
 	}
 	m.mu.Lock()
 	if _, awake := m.live[name]; awake {
@@ -200,7 +200,7 @@ func (m *Machine) Evidence(name string) ([]EvidenceRow, error) {
 	agentDataDir := datadir.Dir(p.Dir)
 	lg, err := OpenLedger(agentDataDir)
 	if err != nil {
-		return nil, fmt.Errorf("continuous: %s ledger: %w", name, err)
+		return nil, fmt.Errorf("agents: %s ledger: %w", name, err)
 	}
 	defer lg.Close()
 	return lg.All(context.Background())

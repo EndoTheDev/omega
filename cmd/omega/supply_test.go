@@ -232,7 +232,7 @@ func TestBootWithStoreDisabledKeepsTheStoreOff(t *testing.T) {
 server:
   port: %d
 disabled:
-  modules: [continuous, store, trust]
+  modules: [agents, store, trust]
 `, port))
 	cfg, _, err := desktopConfig(cfgPath)
 	if err != nil {
@@ -368,7 +368,7 @@ disabled:
 // TestAgentLayerWithoutStoreToggleKeepsTheSupply pins the fold boundary. An agent layer
 // folds every capsule its definition does not name into ALWAYS OFF - `store` among them,
 // since a scaffold names no toggles - and that fold is not the user's switch. The
-// continuous wake child (OMEGA_AGENT=<name>, `run --session <name>-canonical`) opens its
+// wake child (OMEGA_AGENT=<name>, `run --session <name>-canonical`) opens its
 // own agents/<name>/data/omega.db through the default supply and nothing else: a nil
 // store here refuses the row the carrier just seeded.
 func TestAgentLayerWithoutStoreToggleKeepsTheSupply(t *testing.T) {

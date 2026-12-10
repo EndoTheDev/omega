@@ -453,7 +453,7 @@
   import GitPane from "../../harness/files/ui/GitPane.vue";
   import AppSidebar from "../../harness/store/ui/AppSidebar.vue";
   import InsightsTab from "../../harness/store/ui/InsightsTab.vue";
-  import AgentsPanel from "../../harness/continuous/ui/AgentsPanel.vue";
+  import AgentsPanel from "../../harness/agents/ui/AgentsPanel.vue";
   import {
     archiveSession,
     branchSession,

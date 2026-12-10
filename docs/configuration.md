@@ -75,7 +75,7 @@ pick are live, no restart.
 ## Module toggles
 
 The opinionated capsules (kanban, cron, delegate, mcp, trust,
-notifications, memory, continuous, and since the 0.17.3 tier
+notifications, memory, agents, and since the 0.17.3 tier
 re-law store, skills, compactor, prompt, tools and terminal) are
 toggleable: the webui settings pane's MODULES section flips them, or
 you can name them in config.yaml directly:
@@ -168,8 +168,8 @@ desktop launched from that home reads at its next launch.
 | `approvals_model`                 | -                                                 | -                                                       | Decision model the smart approval gate consults (settings key `provider.approvals_model`; full story in [approvals.md](approvals.md)). Empty = fail-closed (every gated command escalates). Applies live. NO `default` entry: an approval decision is a deliberate choice, not an inherited one                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `disabled`                        | -                                                 | (empty)                                                 | Toggleable capsules to keep off (e.g. `- kanban`). The webui MODULES pane writes the same key; an unknown name fails the boot. Legacy `omega.json` sidecars fold into this key on first boot and are deleted                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `tool_descriptions`               | -                                                 | (empty)                                                 | Per-tool description overrides for this agent's manifest: tool name -> replacement text. Unmapped tools keep the text their capsule registered, and a name the run never carries is dropped. Rides the agent definition layer like every sibling field, so a secondary agent's `config/config.yaml` shapes that agent only; `PUT /agents/{name}` writes the same key. See [Tool description overrides](#tool-description-overrides)                                                                                                                                                                                                                                                                    |
-| `continuous.wake_turn_budget`     | -                                                 | `0`                                                     | Per-wake turn budget a continuous agent's spawned loop gets (mapped onto `OMEGA_MAX_TURNS` in the child). 0 = the config's own `max_turns` (ruling 17: the ONLY budget - no daily cap, no wallet)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `continuous.wake_timeout_seconds` | -                                                 | `1800`                                                  | Wall-clock fence per wake subprocess: a wedged wake is killed, never queued (crash isolation ruling 9)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `agents.wake_turn_budget`         | -                                                 | `0`                                                     | Per-wake turn budget a wake agent's spawned loop gets (mapped onto `OMEGA_MAX_TURNS` in the child). 0 = the config's own `max_turns` (ruling 17: the ONLY budget - no daily cap, no wallet)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `agents.wake_timeout_seconds`     | -                                                 | `1800`                                                  | Wall-clock fence per wake subprocess: a wedged wake is killed, never queued (crash isolation ruling 9)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `sessions.retention_days`         | -                                                 | `90`                                                    | The hygiene job deletes sessions inactive longer than this many days (pinned sessions are exempt). 0 = never prune. Applies live - the section rides the same hot-apply push as `summarizer_model`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `sessions.summarize_after_hours`  | -                                                 | `24`                                                    | Settled sessions without a summary get an LLM-written one (one short paragraph, searchable) once idle at least this many hours. 0 = the default. Applies on restart                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
@@ -229,9 +229,9 @@ content) and the session list payload. The pass's counts and the
 resulting db + WAL file sizes surface in insights. The compactor is a
 different organ - in-context compaction is untouched.
 
-## Continuous agents
+## Wake agents
 
-Module capsules own their config sections; the continuous capsule's
+Module capsules own their config sections; the agents capsule's
 knobs sit in the reference table above. The rest of the shape is
 file-based, not config: agent homes live at `<home>/agents/<name>/`
 (folder presence is registration - there is no registry file), each
@@ -256,11 +256,11 @@ unset store at the agent's
 own `data/omega.db`; an env-set `OMEGA_DB_PATH` is caller intent and is
 never re-pointed (the delegate child's store pin, see `docs/cli.md`
 `omega run --session`). Schedules ride the cron module's WHEN; the wake
-subprocess and the report shape live in the continuous module. The
+subprocess and the report shape live in the agents module. The
 webui roster pane + detail strip (ruling 18) ride the module's REST
-face: `GET /continuous/roster`, `GET|POST /continuous/{name}/chat`,
-`GET /continuous/{name}/evidence`, `POST /continuous/{name}/sleep`,
-`POST /continuous` (create).
+face: `GET /agents/roster`, `GET|POST /agents/{name}/chat`,
+`GET /agents/{name}/evidence`, `POST /agents/{name}/sleep`,
+`POST /agents/wake` (create a wake home).
 
 ## Cron jobs (crons.yaml)
 
@@ -303,8 +303,8 @@ daemon and never wakes as a subprocess, so that job would persist and
 never fire.
 
 Deliver targets: `new-session` is a fresh session (the default);
-`continuous-agent` is a wake through the event spine into an existing
-continuous agent session (set `agent: <name>`); `append-to-file`
+`continuous-agent` is a wake through the event spine into an agent's
+existing canonical chat (set `agent: <name>`); `append-to-file`
 appends the run's final message to `file`. Legacy values
 (`none`, `journal`, `memory`) still parse but are deprecated.
 

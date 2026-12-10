@@ -60,7 +60,7 @@ SURFACES = [
     },
     {
         "surface": "agent row (locked default, asleep, not deletable)",
-        "builder": "harness/continuous/ui/agentMenu.ts",
+        "builder": "harness/agents/ui/agentMenu.ts",
         "function": "agentMenuItems",
         "shape": {"agent": {"name": "main", "deletable": False, "awake": False}},
         "witnesses": [

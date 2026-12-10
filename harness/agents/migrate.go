@@ -1,4 +1,4 @@
-package continuous
+package agents
 
 // migrate.go: the canonical-id migration. Boot-time and idempotent: a home already
 // carrying the qualified id has nothing to rename, so every mount may run it.

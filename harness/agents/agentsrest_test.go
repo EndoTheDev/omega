@@ -1,4 +1,4 @@
-package continuous
+package agents
 
 import (
 	"bytes"
@@ -565,7 +565,7 @@ func TestAgentUpdateEndpointUnset(t *testing.T) {
 // TestAgentsRosterCanonicalChat pins the field the Agents tab binds a chat to: every
 // roster row carries the agent's CANONICAL chat - one stable conversation, never the
 // most recent session - and the DEFAULT (main) agent rides the same roster with
-// Continuous set. A home with no live canonical omits the field: the click mints one,
+// Wake clear. A home with no live canonical omits the field: the click mints one,
 // so the absence never makes a row unclickable.
 func TestAgentsRosterCanonicalChat(t *testing.T) {
 	srv, st, home := newAgentsFixture(t)
@@ -584,7 +584,7 @@ func TestAgentsRosterCanonicalChat(t *testing.T) {
 		Canonical    string `json:"canonical_session_id"`
 		LastReport   string `json:"last_report"`
 		LastReportAt string `json:"last_report_at"`
-		Continuous   bool   `json:"continuous"`
+		Wake         bool   `json:"wake"`
 	}
 	roster := func() map[string]row {
 		t.Helper()
@@ -620,11 +620,11 @@ func TestAgentsRosterCanonicalChat(t *testing.T) {
 	if !ok {
 		t.Fatalf("default agent missing from the roster: %+v", first)
 	}
-	if main.Continuous {
-		t.Errorf("default continuous = true, want false - Continuous marks a WAKE home; the main marker is the name (the webui's DefaultAgentName)")
+	if main.Wake {
+		t.Errorf("default wake = true, want false - Wake marks a WAKE home; the main marker is the name (the webui's DefaultAgentName)")
 	}
-	if scout := first["scout"]; !scout.Continuous {
-		t.Errorf("scout continuous = false, want true (an agents/<name> wake home)")
+	if scout := first["scout"]; !scout.Wake {
+		t.Errorf("scout wake = false, want true (an agents/<name> wake home)")
 	}
 	if main.Canonical != "" {
 		t.Errorf("default canonical = %q before any mint, want empty", main.Canonical)
@@ -742,12 +742,12 @@ func TestCreateHomeSeedsTheRosterCanonical(t *testing.T) {
 	machine := NewMachine(home, Default())
 	machine.SetStoreResolver(func() agent.StoreProvider { return st })
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /continuous", createHandler(machine))
+	mux.HandleFunc("POST /agents/wake", createHandler(machine))
 	mux.HandleFunc("/agents", (&agentRoutes{home: home, ctx: ctx, machine: machine}).handleAgents)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	res, err := http.Post(srv.URL+"/continuous", "application/json",
+	res, err := http.Post(srv.URL+"/agents/wake", "application/json",
 		strings.NewReader(`{"name":"runner","directive":"watch the door","schedule":"*/5 * * * *"}`))
 	if err != nil {
 		t.Fatalf("create: %v", err)

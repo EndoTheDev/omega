@@ -36,7 +36,7 @@ Run INSIDE the staged tree (cwd = the tree root):
 import re
 import sys
 
-MODULES = ["browser", "compactor", "continuous", "cron",
+MODULES = ["agents", "browser", "compactor", "cron",
            "delegate", "files", "kanban", "mcp", "memory",
            "notifications", "observability", "process", "prompt",
            "provider", "skills", "store", "terminal", "tools", "trust"]
@@ -320,11 +320,11 @@ def strip_host():
         "\t// capsule out - the vision knob answers no captioner",
         "}",
     ], "main: wireCaptioner (the captioner is the provider capsule's type)")
-    f.drop_line("ctx = agent.WithTurnSink(ctx, continuous.WrapWakeSink(agent.RunTurnSink(ctx)))",
+    f.drop_line("ctx = agent.WithTurnSink(ctx, agents.WrapWakeSink(agent.RunTurnSink(ctx)))",
                 "main: the wake wrap")
     f.add_after("agent.NewStoreTurnSink(store, sessionID,", [
         "\t\t// the every-capsule-removed host: the wake-report shape rode",
-        "\t\t// the continuous capsule out (the shrink wave 2)",
+        "\t\t// the agents capsule out (the shrink wave 2)",
     ], "main: the wake wrap comment")
     # the provider seam's host stub: no provider capsule - the config's
     # model_name still answers the face and the stream carries the
@@ -347,9 +347,9 @@ def strip_host():
     # ---- config.go ---------------------------------------------------
     f = Host("cmd/omega/config.go")
     f.drop_imports("config imports")
-    f.replace_line("continuous.Config",
-                   "\t// the every-capsule-removed host: the continuous section rode its capsule out (shrink wave 2)",
-                   "config: the Continuous field")
+    f.replace_line("agents.Config",
+                   "\t// the every-capsule-removed host: the agents section rode its capsule out (shrink wave 2)",
+                   "config: the Agents field")
     f.replace_line("\t\t\tRetentionDays:       store.DefaultHygiene().RetentionDays,",
                    "\t\t\tRetentionDays:       90, // the store capsule's DefaultRetentionDays",
                    "config: the retention default")

@@ -46,7 +46,7 @@ var censusCrossTests = map[string]string{
 
 // the capsule nouns (the webui noun check's list, verdict-era).
 var censusNouns = []string{
-	"browser", "terminal", "notifications", "continuous", "kanban",
+	"browser", "terminal", "notifications", "kanban",
 	"cron", "skills", "mcp", "files", "memory", "trust", "verdicts",
 	"store", "sessions", "agents", "insights", "provider", "compactor",
 	"prompt", "delegate", "process", "datadir",
@@ -139,7 +139,7 @@ func TestAPICensusTombstones(t *testing.T) {
 		"server_files.go":       "t_48eeb015 - the file domain rides harness/files",
 		"server_sessions.go":    "t_490fed88 - the session MANAGEMENT surface rides harness/store",
 		"server_insights.go":    "t_490fed88 - GET /insights rides the store capsule",
-		"server_agents.go":      "t_490fed88 - the roster rides harness/continuous",
+		"server_agents.go":      "t_490fed88 - the roster rides harness/agents",
 		"server_workspaces.go":  "t_b75df168 - the workspaces picker rides harness/files",
 		"server_verdicts.go":    "t_b75df168 - the verdict answer surface rides harness/trust/verdict",
 		"server_notify.go":      "t_b75df168 - the finished-things face rides harness/notifications",

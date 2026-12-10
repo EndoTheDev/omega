@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sessionMenuItems } from "../../harness/store/ui/sessionMenu.ts";
-import { agentMenuItems } from "../../harness/continuous/ui/agentMenu.ts";
+import { agentMenuItems } from "../../harness/agents/ui/agentMenu.ts";
 import { cronMenuItems } from "../../harness/cron/ui/cronMenu.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -207,7 +207,7 @@ describe("cron rows: Run now or Stop run, Edit as yaml, Pause or Resume, Delete"
 
 describe("the wiring: each row surface registers into the ONE shared menu", () => {
   const sidebar = read("harness", "store", "ui", "AppSidebar.vue");
-  const agents = read("harness", "continuous", "ui", "AgentsPanel.vue");
+  const agents = read("harness", "agents", "ui", "AgentsPanel.vue");
   const cron = read("harness", "cron", "ui", "CronJobs.vue");
   const list = read("webui", "app", "components", "RegistryList.vue");
 

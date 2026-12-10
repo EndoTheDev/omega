@@ -14,8 +14,8 @@ import {
   agentDetailLines,
   agentStatusFor,
   type OmegaAgent,
-} from "../../harness/continuous/ui/agentsRows.ts";
-import type { OmegaContinuousRow } from "../../harness/continuous/ui/continuousRows.ts";
+} from "../../harness/agents/ui/agentsRows.ts";
+import type { OmegaWakeRow } from "../../harness/agents/ui/wakeRows.ts";
 
 // the AgentsPanel source is three levels up from test/ (the repo root)
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -77,7 +77,7 @@ test("the agents fold merges by name; the disable note names roster+wake", () =>
 });
 
 test("AgentsPanel renders the shared pattern and the SOFT toggle wire", () => {
-  const src = readFileSync(join(root, "harness", "continuous", "ui", "AgentsPanel.vue"), "utf8");
+  const src = readFileSync(join(root, "harness", "agents", "ui", "AgentsPanel.vue"), "utf8");
   assert.ok(src.includes("<RegistryList"), "the shared component, not a bespoke list");
   assert.ok(src.includes('kind="agents"'), "the agents namespace rides to the note law");
   assert.ok(src.includes("/disabled/agents"), "the soft toggle PUTs the agents namespace");
@@ -87,9 +87,9 @@ test("AgentsPanel renders the shared pattern and the SOFT toggle wire", () => {
 
 // the status vocabulary: on = green (any pulse), sleeping = dim.
 test("agentStatusFor: pulse is on, sleeping is dim, config-only is undefined", () => {
-  const pulse: OmegaContinuousRow = { name: "coder", next_wake: "2026-11-01T17:00:00Z", unread: false } as unknown as OmegaContinuousRow;
-  const sleeping: OmegaContinuousRow = { name: "hello", unread: false } as unknown as OmegaContinuousRow;
-  const unread: OmegaContinuousRow = { name: "coder", unread: true } as unknown as OmegaContinuousRow;
+  const pulse: OmegaWakeRow = { name: "coder", next_wake: "2026-11-01T17:00:00Z", unread: false } as unknown as OmegaWakeRow;
+  const sleeping: OmegaWakeRow = { name: "hello", unread: false } as unknown as OmegaWakeRow;
+  const unread: OmegaWakeRow = { name: "coder", unread: true } as unknown as OmegaWakeRow;
   const pulseStatus = agentStatusFor(pulse);
   assert.ok(pulseStatus?.on, "a scheduled wake is on");
   assert.match(pulseStatus!.label, /^next wake/);
@@ -102,7 +102,7 @@ test("agentStatusFor: pulse is on, sleeping is dim, config-only is undefined", (
 
 // the no-toggle law: the default row never renders a disable affordance.
 test("AgentsPanel gives the default agent no toggle (no disabled render, no write path)", () => {
-  const panel = readFileSync(join(root, "harness", "continuous", "ui", "AgentsPanel.vue"), "utf8");
+  const panel = readFileSync(join(root, "harness", "agents", "ui", "AgentsPanel.vue"), "utf8");
   const list = readFileSync(join(root, "webui", "app", "components", "RegistryList.vue"), "utf8");
   assert.ok(panel.includes("noToggle: a.name === DefaultAgentName"), "the default row is the no-toggle row");
   assert.ok(panel.includes('a.name === DefaultAgentName ? false : set.has(a.name)'), "the default row never renders disabled");
@@ -117,7 +117,7 @@ test("AgentsPanel gives the default agent no toggle (no disabled render, no writ
 // sidebar), so the tab reads `/agents/<name>/sessions` - the agent's own store - and
 // never the human's `/sessions` list.
 test("AgentsPanel expansion: config edit wire, plus the agent's OWN sessions", () => {
-  const panel = readFileSync(join(root, "harness", "continuous", "ui", "AgentsPanel.vue"), "utf8");
+  const panel = readFileSync(join(root, "harness", "agents", "ui", "AgentsPanel.vue"), "utf8");
   assert.ok(panel.includes("`/agents/${encodeURIComponent(name)}`"), "the edit writes through the agents API");
   assert.ok(panel.includes('"PUT"'), "the edit is a PUT");
   assert.ok(panel.includes("saveAgentEdit"), "the save affordance exists");
@@ -137,6 +137,6 @@ test("AgentsPanel expansion: config edit wire, plus the agent's OWN sessions", (
     !panel.includes('fetch("/sessions'),
     "the human's own session list is never fetched from this tab",
   );
-  const rows = readFileSync(join(root, "harness", "continuous", "ui", "agentsRows.ts"), "utf8");
+  const rows = readFileSync(join(root, "harness", "agents", "ui", "agentsRows.ts"), "utf8");
   assert.ok(!rows.includes("`sessions: ${"), "the sessions count line died from the detail");
 });

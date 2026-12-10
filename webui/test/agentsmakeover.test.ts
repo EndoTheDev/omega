@@ -37,7 +37,7 @@ import {
   emptyCreateDraft,
   fieldChips,
   INHERITABLE_FIELDS,
-  kindNeedsContinuous,
+  kindNeedsWake,
   LOCKED_AGENT_MODULES,
   scopeIndex,
   skillOptions,
@@ -46,15 +46,15 @@ import {
   type AgentCreateDraft,
   type OmegaAgent,
   type SettingsScope,
-} from "../../harness/continuous/ui/agentsRows.ts";
+} from "../../harness/agents/ui/agentsRows.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const panelSrc = readFileSync(
-  join(root, "harness", "continuous", "ui", "AgentsPanel.vue"),
+  join(root, "harness", "agents", "ui", "AgentsPanel.vue"),
   "utf8",
 );
 const rowsSrc = readFileSync(
-  join(root, "harness", "continuous", "ui", "agentsRows.ts"),
+  join(root, "harness", "agents", "ui", "agentsRows.ts"),
   "utf8",
 );
 
@@ -63,18 +63,18 @@ function draft(over: Partial<AgentCreateDraft> = {}): AgentCreateDraft {
 }
 
 const roster: OmegaAgent[] = [
-  { name: "default", dir: "/home/x/.omega", skill_count: 0, memory_size: 0, session_count: 2, continuous: false },
-  { name: "scout", dir: "/home/x/.omega/agents/scout", skill_count: 1, memory_size: 0, session_count: 0, continuous: true },
+  { name: "default", dir: "/home/x/.omega", skill_count: 0, memory_size: 0, session_count: 2, wake: false },
+  { name: "scout", dir: "/home/x/.omega/agents/scout", skill_count: 1, memory_size: 0, session_count: 0, wake: true },
 ];
 
 // one door, the kind inside ---------------------------
 
 test("the kinds are the three the ONE door offers, and only one needs the capsule", () => {
-  assert.deepEqual([...AGENT_KINDS], ["scaffold", "continuous", "clone"]);
-  assert.deepEqual([...KINDS], ["scaffold", "continuous", "clone"], "one vocabulary, one spelling");
-  assert.equal(kindNeedsContinuous("continuous"), true);
-  assert.equal(kindNeedsContinuous("scaffold"), false);
-  assert.equal(kindNeedsContinuous("clone"), false);
+  assert.deepEqual([...AGENT_KINDS], ["scaffold", "wake", "clone"]);
+  assert.deepEqual([...KINDS], ["scaffold", "wake", "clone"], "one vocabulary, one spelling");
+  assert.equal(kindNeedsWake("wake"), true);
+  assert.equal(kindNeedsWake("scaffold"), false);
+  assert.equal(kindNeedsWake("clone"), false);
   for (const kind of AGENT_KINDS) {
     assert.ok(agentKindLabel(kind).length > 0, `${kind} has a voice`);
   }
@@ -89,7 +89,7 @@ test("the kind picker's option line is the label's lead, never the clipped paren
     assert.ok(agentKindLabel(kind).startsWith(option), `${kind}: the full voice still leads with it`);
   }
   assert.match(agentKindOption("clone"), /inherit from an agent/);
-  assert.match(agentKindOption("continuous"), /continuous agent/);
+  assert.match(agentKindOption("wake"), /wake agent/);
 });
 
 test("a scaffold create posts to /agents with its name and description", () => {
@@ -101,12 +101,12 @@ test("a scaffold create posts to /agents with its name and description", () => {
   assert.equal(req!.body.directive, undefined, "no wake fields on a scaffold");
 });
 
-test("a continuous create posts to /continuous with directive and schedule", () => {
+test("a wake create posts to /agents/wake with directive and schedule", () => {
   const req = createRequest(
-    draft({ kind: "continuous", directive: "patrol the logs", schedule: " 17 * * * * " }),
+    draft({ kind: "wake", directive: "patrol the logs", schedule: " 17 * * * * " }),
   );
   assert.ok(req);
-  assert.equal(req!.path, "/continuous");
+  assert.equal(req!.path, "/agents/wake");
   assert.deepEqual(req!.body, {
     name: "scout",
     directive: "patrol the logs",

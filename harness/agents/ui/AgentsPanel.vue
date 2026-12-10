@@ -44,7 +44,7 @@
               v-for="k in AGENT_KINDS"
               :key="k"
               :value="k"
-              :disabled="kindNeedsContinuous(k) && !continuousAvailable">{{ agentKindOption(k) }}</option>
+              :disabled="kindNeedsWake(k) && !wakeAvailable">{{ agentKindOption(k) }}</option>
           </select>
         </label>
         <label class="agents-editor-field agents-editor-wide">
@@ -54,7 +54,7 @@
             placeholder="one line about what this agent is for (optional)"
             aria-label="agent description" />
         </label>
-        <template v-if="create.kind === 'continuous'">
+        <template v-if="create.kind === 'wake'">
           <label class="agents-editor-field agents-editor-wide">
             <span>directive</span>
             <input
@@ -474,13 +474,13 @@ import {
   agentTogglesNote,
   chipOf,
   cloneSources,
-  continuousIndex,
+  wakeIndex,
   createRequest,
   DefaultAgentName,
   editRequest,
   emptyCreateDraft,
   fieldChips,
-  kindNeedsContinuous,
+  kindNeedsWake,
   mergedRowDetail,
   skillOptions,
   toggleChoices,
@@ -497,9 +497,9 @@ import {
   evidenceSummary,
   rowStatus,
   type OmegaChatMessage,
-  type OmegaContinuousRow,
+  type OmegaWakeRow,
   type OmegaEvidenceRow,
-} from "./continuousRows.ts";
+} from "./wakeRows.ts";
 import type { RegistryRow } from "~/composables/omega";
 import type { ContextMenuEntry } from "~/composables/contextMenu";
 import Icon from "~/components/ui/Icon.vue";
@@ -512,9 +512,9 @@ import {
 
 const profiles = ref<OmegaAgent[]>([]);
 const fold = ref<string[]>([]);
-// the continuous roster, joined into the agent rows by name.
-const roster = ref<OmegaContinuousRow[]>([]);
-const continuousAvailable = ref(false);
+// the wake roster, joined into the agent rows by name.
+const roster = ref<OmegaWakeRow[]>([]);
+const wakeAvailable = ref(false);
 // loadError covers the LIST fetch; toggleError covers a refused toggle
 const loading = ref(false);
 const loadError = ref("");
@@ -546,7 +546,7 @@ const cloneCandidates = computed<OmegaAgent[]>(() =>
   cloneSources(profiles.value, create.name),
 );
 
-/** routes the ONE form by its KIND (createRequest): scaffold and clone POST /agents, continuous POST /continuous. */
+/** routes the ONE form by its KIND (createRequest): scaffold and clone POST /agents, wake POST /agents/wake. */
 async function submitCreate(): Promise<void> {
   const req = createRequest(create);
   if (!req) {
@@ -698,7 +698,7 @@ const toggleable = ref(false);
 // name; the DEFAULT agent is LOCKED - `disabled` never renders true for it.
 const rows = computed<RegistryRow[]>(() => {
   const set = new Set(fold.value);
-  const idx = continuousIndex(roster.value);
+  const idx = wakeIndex(roster.value);
   return profiles.value.map((a) => {
     const c = idx[a.name] ?? null;
     const pv = agentPreview(a);
@@ -771,8 +771,8 @@ async function openAgentChat(row: RegistryRow): Promise<void> {
   }
 }
 
-function rosterOf(name: string): OmegaContinuousRow | null {
-  const idx = continuousIndex(roster.value);
+function rosterOf(name: string): OmegaWakeRow | null {
+  const idx = wakeIndex(roster.value);
   return idx[name] ?? null;
 }
 
@@ -861,16 +861,16 @@ async function load(quiet = false): Promise<void> {
 
 async function loadRoster(): Promise<void> {
   try {
-    const res = await fetch("/continuous/roster", { headers: PANEL_JSON_HEADERS });
+    const res = await fetch("/agents/roster", { headers: PANEL_JSON_HEADERS });
     roster.value =
-      (await readPanelJSON<OmegaContinuousRow[]>(
-        "/continuous/roster",
+      (await readPanelJSON<OmegaWakeRow[]>(
+        "/agents/roster",
         res,
         modules.value,
       )) ?? [];
-    continuousAvailable.value = true;
+    wakeAvailable.value = true;
   } catch {
-    continuousAvailable.value = false;
+    wakeAvailable.value = false;
     roster.value = [];
   }
 }
@@ -881,7 +881,7 @@ function onExpand(row: RegistryRow): void {
   const name = row.name;
   void loadAgentSessions(name);
   if (!rosterOf(name)) return;
-  void loadContinuousDetail(name);
+  void loadWakeDetail(name);
 }
 
 /** a dead read renders the empty beat, never a stale list. */
@@ -930,11 +930,11 @@ function seedEdit(name: string): void {
   deleteError[name] = "";
 }
 
-// the expanded row's two continuous reads.
-async function loadContinuousDetail(name: string): Promise<void> {
+// the expanded row's two wake reads.
+async function loadWakeDetail(name: string): Promise<void> {
   const enc = encodeURIComponent(name);
   try {
-    const path = `/continuous/${enc}/chat`;
+    const path = `/agents/${enc}/chat`;
     const res = await fetch(path, { headers: PANEL_JSON_HEADERS });
     chatByAgent[name] =
       (await readPanelJSON<{ messages?: OmegaChatMessage[] }>(path, res, modules.value))
@@ -943,7 +943,7 @@ async function loadContinuousDetail(name: string): Promise<void> {
     chatByAgent[name] = []; // the detail stays; the chat is a read
   }
   try {
-    const path = `/continuous/${enc}/evidence`;
+    const path = `/agents/${enc}/evidence`;
     const res = await fetch(path, { headers: PANEL_JSON_HEADERS });
     evidenceByAgent[name] =
       (await readPanelJSON<OmegaEvidenceRow[]>(path, res, modules.value)) ?? [];
@@ -961,7 +961,7 @@ async function wake(name: string, message: string): Promise<void> {
   waking.value = name;
   wakeMsg[name] = "";
   try {
-    const path = `/continuous/${encodeURIComponent(name)}/chat`;
+    const path = `/agents/${encodeURIComponent(name)}/chat`;
     const res = await fetch(path, {
       method: "POST",
       headers: { ...PANEL_JSON_HEADERS, "content-type": "application/json" },
@@ -980,7 +980,7 @@ async function wake(name: string, message: string): Promise<void> {
 
 async function sleep(name: string): Promise<void> {
   try {
-    const path = `/continuous/${encodeURIComponent(name)}/sleep`;
+    const path = `/agents/${encodeURIComponent(name)}/sleep`;
     const res = await fetch(path, { method: "POST", headers: PANEL_JSON_HEADERS });
     await panelCheck(path, res, modules.value);
   } catch {
@@ -1356,7 +1356,7 @@ defineExpose({ load, profiles, fold, rows, roster, rowStatusOf, rowStatusVoice }
   font-size: 10px;
   padding: 3px 10px;
 }
-/* the continuous strip in the expanded detail. */
+/* the wake strip in the expanded detail. */
 .agents-cont-sub {
   color: var(--text-dim);
   font-size: 11px;

@@ -26,7 +26,7 @@ var namePattern = regexp.MustCompile(`^[a-z0-9-]+$`)
 // hygiene and delegation job definitions author through this list):
 //
 // new-session fresh in-process session, the fire runs cron:<name>
-//	continuous-agent a WAKE into the agent's existing continuous session
+//	continuous-agent a WAKE into the agent's existing canonical chat
 // append-to-file the run's final message appends to job.File
 //
 // Legacy values (deprecated, still accepted - existing installs keep
@@ -36,12 +36,14 @@ var namePattern = regexp.MustCompile(`^[a-z0-9-]+$`)
 //	journal -> append-to-file, journal/YYYY-MM-DD.md naming when File empty
 // memory -> the memory extension, unchanged
 const (
-	deliverNewSession   = "new-session"
-	deliverContinuous   = "continuous-agent"
-	deliverAppendToFile = "append-to-file"
-	deliverNone         = "none"    // legacy alias of new-session
-	deliverJournal      = "journal" // legacy alias of append-to-file
-	deliverMemory       = "memory"
+	deliverNewSession = "new-session"
+	// The spelling stays: this target is stored in users' crons.yaml files, and renaming a
+	// stored value would break saved jobs.
+	deliverContinuousAgent = "continuous-agent"
+	deliverAppendToFile    = "append-to-file"
+	deliverNone            = "none"    // legacy alias of new-session
+	deliverJournal         = "journal" // legacy alias of append-to-file
+	deliverMemory          = "memory"
 )
 
 const (
@@ -200,7 +202,7 @@ func loadAllConfigs(home string, strictEmpty bool) (*Config, error) {
 		return nil, fmt.Errorf("main crons: %w", err)
 	}
 	for _, p := range agent.LoadProfiles(home) {
-		if !p.Continuous {
+		if !p.Wake {
 			continue // main is the root file, already read
 		}
 		path := filepath.Join(p.Dir, "config", stateFileName)
@@ -379,7 +381,7 @@ func validateJob(job Job, line int) error {
 		seenSkills[s] = true
 	}
 	switch job.DeliverTarget() {
-	case deliverNewSession, deliverContinuous, deliverAppendToFile, deliverMemory:
+	case deliverNewSession, deliverContinuousAgent, deliverAppendToFile, deliverMemory:
 	default:
 		return fmt.Errorf("job %q (line %d): deliver must be new-session, continuous-agent, or append-to-file (legacy: none, journal, memory) (got %q)", job.Name, line, job.Deliver)
 	}

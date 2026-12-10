@@ -82,8 +82,8 @@ import re, sys
 # module's config struct is module-shaped vocabulary wherever it sits,
 # and the aggregate Config field naming it is read in many files. The
 # class is narrow on purpose: a `type <Noun>Config` host struct and the
-# aggregate field typed by it (or by the module alias: `Continuous
-# continuous.Config`). The noun in the type NAME is the marker -
+# aggregate field typed by it (or by the module alias: `Agents
+# agents.Config`). The noun in the type NAME is the marker -
 # trustFlags-style hosts that merely mention the word are not config
 # structs and are left alone.
 SharedTypes = {}
@@ -1045,7 +1045,7 @@ for MOD in "${MODULES[@]}"; do
   # paths under the omega module, main-package symbols, and type
   # descriptors naming a main-scope type ([^/]main\. - never a /main/
   # third-party path component) carry the noun; github.com/robfig/cron
-  # (harness/continuous's scheduler), modernc.org/memory (the sqlite
+  # (harness/agents' scheduler), modernc.org/memory (the sqlite
   # driver) and the crypto/internal stdlib are somebody else's names
   # and stay in the binary no matter how cleanly a module leaves.
   # (string constants live in rodata, not in symbol names - this is a

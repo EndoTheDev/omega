@@ -1,9 +1,9 @@
 #!/bin/bash
-# 87-continuous-roster - the continuous wake surface, MERGED into the
+# 87-agents-roster - the agents wake surface, MERGED into the
 # Agents tab (t_ba3fc50e, ruling 18; card t_c7222095's one-tab merge).
 # One pass across the customer surface:
 #
-#   seed     - POST /continuous creates a throwaway agent (name,
+#   seed     - POST /agents/wake creates a throwaway agent (name,
 #              directive, wake schedule) through the product's own
 #              create flow; the roster REST row answers with the name
 #              and the NEXT WAKE state.
@@ -91,10 +91,10 @@ sys.exit(0 if str(row.get("created") or "") == sys.argv[1] else 1)' "$2" 2>/dev/
 }
 
 # --- seed: the product's create flow ---
-resp=$(curl -s -X POST "${JOURNEY_BASE_URL}/continuous" \
+resp=$(curl -s -X POST "${JOURNEY_BASE_URL}/agents/wake" \
        -H 'Content-Type: application/json' \
        -d "{\"name\": \"${CONT_NAME}\", \"directive\": \"(journey) roster seed agent\", \"schedule\": \"17 8 * * *\"}")
-created_ok "$resp" "$CONT_NAME" || die "POST /continuous failed: $resp"
+created_ok "$resp" "$CONT_NAME" || die "POST /agents/wake failed: $resp"
 step "ok: created $CONT_NAME"
 
 # card t_5df01d0f: a SECOND agent home. Two agent chats are two chats
@@ -104,14 +104,14 @@ step "ok: created $CONT_NAME"
 # its first 8 characters (the chat tab title's id prefix) so the two
 # chips are told apart by the same text an operator reads.
 CONT_NAME2="jrn-b-${runtag}"
-resp2=$(curl -s -X POST "${JOURNEY_BASE_URL}/continuous" \
+resp2=$(curl -s -X POST "${JOURNEY_BASE_URL}/agents/wake" \
         -H 'Content-Type: application/json' \
         -d "{\"name\": \"${CONT_NAME2}\", \"directive\": \"(journey) second roster agent\", \"schedule\": \"23 9 * * *\"}")
-created_ok "$resp2" "$CONT_NAME2" || die "POST /continuous (second agent) failed: $resp2"
+created_ok "$resp2" "$CONT_NAME2" || die "POST /agents/wake (second agent) failed: $resp2"
 step "ok: created $CONT_NAME2"
 
 # --- the roster REST row answers with name + wake state ---
-roster=$(curl -s "${JOURNEY_BASE_URL}/continuous/roster")
+roster=$(curl -s "${JOURNEY_BASE_URL}/agents/roster")
 row=$(printf '%s' "$roster" | python3 -c "
 import json,sys
 rows=json.load(sys.stdin)
@@ -322,4 +322,4 @@ both=$(jsq '(() => {
 assert_eq "$both" "1" "both agent chats stay open, one dock chip each ($prefix_a + $prefix_b)"
 
 assert_no_console_errors
-step "GREEN: continuous roster (merged Agents tab) journey"
+step "GREEN: agents roster (merged Agents tab) journey"
