@@ -79,3 +79,5 @@ bin/*.example
 # so a committed copy only goes stale and dirties the checkout on every local
 # run (card t_ab24b59d untracked the v0.17.3 residues)
 /dist/
+# a stray root node_modules (a leftover npm cache; the app's real one is webui/node_modules)
+/node_modules/
