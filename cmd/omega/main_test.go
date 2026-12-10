@@ -742,7 +742,7 @@ func TestShippedConfigsLoad(t *testing.T) {
 	})
 
 	t.Run("bench image config", func(t *testing.T) {
-		if _, err := LoadConfig(filepath.Join("..", "..", "docker", "bench-config.yaml")); err != nil {
+		if _, err := LoadConfig(filepath.Join("..", "..", "scripts", "bench", "bench-config.yaml")); err != nil {
 			t.Fatalf("the bench image config does not load: %v", err)
 		}
 	})

@@ -98,7 +98,8 @@ _pin_hits="$(grep -vE '^[[:space:]]*#' "$_PIN_SELF" | grep -nE "$_PIN_SHAPE" || 
 #                              the Windows Sandbox door (scripts/sandbox-tests.ps1,
 #                              docs/bench.md "The test door"): the runner stages the
 #                              tree and its toolchains into the folder
-#                              bench/windows-sandbox.wsb maps, runs the gates there,
+#                              scripts/bench/windows-sandbox.wsb maps, runs the
+#                              gates there,
 #                              and writes the receipt into that folder - its path
 #                              rides the gate log. Default OFF until a real card
 #                              proves the door green. The other legs stay native,

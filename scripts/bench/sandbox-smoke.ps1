@@ -1,6 +1,6 @@
 # omega desktop sandbox smoke.
 #
-# bench\windows-sandbox.wsb maps the host's bench folder to C:\bench and runs this
+# scripts\bench\windows-sandbox.wsb maps the host's bench folder to C:\bench and runs this
 # script at logon. It installs the packaged portable zip the way a user does, proves
 # the instance headless, records the WebView2 registration, then launches the Start
 # Menu shortcut and proves the user SAW something: the omega window, or the native

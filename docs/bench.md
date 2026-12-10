@@ -14,7 +14,8 @@ deterministic mock, so no receipt ever depends on a live model.
 
 - Docker with the Linux engine: Docker Desktop on Windows or macOS, or Docker Engine on a Linux host.
 - Host port 18099 free. It is pinned because the image bakes `server.public_hosts`.
-- Run from the repository root: the compose build context is the checkout.
+- Run from anywhere inside the checkout: the script resolves the compose file from
+  its own folder, and the build context is the checkout root.
 
 ## Run it
 
@@ -82,7 +83,7 @@ the linux desktop lane stays retired, so this is the bench a shell change runs b
 ## The test door (Windows Sandbox)
 
 The factory's test battery can run inside Windows Sandbox: the host stays clean, the
-tree and its toolchains are staged into the folder `bench/windows-sandbox.wsb` maps,
+tree and its toolchains are staged into the folder `scripts/bench/windows-sandbox.wsb` maps,
 and the receipt comes back there. The Wails shell stays the one thing proven on the
 native machine - the sandbox has no WebView2 runtime, which is what the smoke's
 fallback box records.

@@ -69,7 +69,7 @@ gate + soak automation.
    The battery's Go and webui legs can run inside Windows Sandbox instead of
    on the host (`TRAIN_SANDBOX_TESTS=1`, default off until a real card proves
    it green). The runner stages this tree and its toolchains into the folder
-   `bench/windows-sandbox.wsb` maps, drives the sandbox through the `wsb` CLI
+   `scripts/bench/windows-sandbox.wsb` maps, drives the sandbox through the `wsb` CLI
    (`start`, `share`, `exec` as SYSTEM, `stop`), runs `go vet`, `go test` and
    the webui node suite there, and writes a receipt into that folder; its path
    rides the gate log. The other legs stay native, and so does the Wails window
