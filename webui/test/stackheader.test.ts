@@ -182,14 +182,14 @@ describe("the sash between two cards", () => {
     assert.equal(w[keyOf(tree, host.id, 2)], 100, "the far member never moved");
   });
 
-  it("a collapsed card is the floor: the sash beside it is inert", () => {
+  it("a collapsed card is a fixed bar: the sash beside it moves the two open cards", () => {
     const { tree, pane: host } = stack();
     const collapsed = setSectionCollapsed(tree, host.id, 0, keyOf(tree, host.id, 1), true);
-    assert.equal(
-      dragSectionSash(collapsed, host.id, 0, 0, [200, 28, 100], 60),
-      collapsed,
-      "the pair cannot trade through a collapsed card",
-    );
+    const out = dragSectionSash(collapsed, host.id, 0, 0, [200, 28, 100], 30);
+    const w = weights(out, host.id)!;
+    assert.equal(w[keyOf(tree, host.id, 0)], 230, "the open card above the bar took the drag");
+    assert.equal(w[keyOf(tree, host.id, 2)], 70, "the open card below it paid");
+    assert.equal(keyOf(tree, host.id, 1) in w, false, "the collapsed card writes no size");
     assert.ok(SECTION_MIN_PX > 0, "the expanded floor the sash clamps to");
   });
 
