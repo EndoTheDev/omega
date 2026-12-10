@@ -348,56 +348,20 @@ export function repairPaneSeats(tree: DockNode): DockNode {
   });
 }
 
-// THE MODULE GATE: a module-off dockable's tab leaves the strip but is PARKED, not deleted, and
-// re-seats exactly where it sat when the module returns. Parked tabs ride their own key, never
-// the layout record: the record stays what is LIVE (no ghost pane), the stash what is unhosted.
-
-export const MODULE_STASH_KEY = "omega.dock-module-stash";
-
-export interface ParkedTab {
-  component: string;
-  pane: string;
-  index: number;
-}
+// THE MODULE GATE: a module-off dockable's tab LEAVES the strip - the chip goes with its
+// module, and nothing is remembered. The module returns as an openable view; the tab never
+// reopens by itself (no memory of closed tabs).
 
 export interface GateResult {
   tree: DockNode;
-  parked: ParkedTab[];
   changed: boolean;
 }
 
-/** lenient stash reader, like every persisted reader: junk entries drop, never throw. */
-export function parseParkedTabs(raw: string | null): ParkedTab[] {
-  if (!raw) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return []; // a corrupt stash is no stash: the layout is the truth
-  }
-  if (!Array.isArray(parsed)) return [];
-  const out: ParkedTab[] = [];
-  for (const entry of parsed) {
-    if (!entry || typeof entry !== "object") continue;
-    const r = entry as Record<string, unknown>;
-    if (typeof r.component !== "string" || r.component === "") continue;
-    const index =
-      typeof r.index === "number" && Number.isInteger(r.index) && r.index >= 0
-        ? r.index
-        : 0;
-    out.push({
-      component: r.component,
-      pane: typeof r.pane === "string" ? r.pane : "",
-      index,
-    });
-  }
-  return out;
-}
-
-/** park every gated tab, recording its seat. Idempotent: an ungated tree comes back as-is.
- *  A stacked member parks out of its container the same way; it returns to the strip. */
-export function parkGatedTabs(tree: DockNode, gate: ModuleGate): GateResult {
-  const parked: ParkedTab[] = [];
+/**
+ * Drop every gated tab, stacked members included. Idempotent: an ungated tree comes back
+ * as the SAME object. A gate-emptied pane is left to repairPaneSeats.
+ */
+export function pruneGatedTabs(tree: DockNode, gate: ModuleGate): GateResult {
   let changed = false;
   const next = cloneTreeWith(tree, (n) => {
     if (!isPane(n)) return;
@@ -407,18 +371,13 @@ export function parkGatedTabs(tree: DockNode, gate: ModuleGate): GateResult {
     n.tabs.forEach((tab, i) => {
       if (moduleGated(tab.component, gate)) {
         hid++;
-        parked.push({ component: tab.component, pane: n.id, index: kept.length });
         return;
       }
       if (i === n.active) active = kept.length;
       if (tab.members?.length) {
-        const members = tab.members.filter((m) => {
-          if (!moduleGated(m.component, gate)) return true;
-          hid++;
-          parked.push({ component: m.component, pane: n.id, index: kept.length });
-          return false;
-        });
+        const members = tab.members.filter((m) => !moduleGated(m.component, gate));
         if (members.length !== tab.members.length) {
+          hid++;
           if (members.length) tab.members = members;
           else delete tab.members;
           // the departed member's fold key goes with it: the loader prunes on read, so a
@@ -431,81 +390,9 @@ export function parkGatedTabs(tree: DockNode, gate: ModuleGate): GateResult {
     if (hid === 0) return;
     changed = true;
     n.tabs = kept;
-    // focus follows whatever held it; a gate-emptied pane is left to the seat repair
     n.active = Math.max(0, Math.min(active, kept.length - 1));
   });
-  return { tree: changed ? next : tree, parked, changed };
-}
-
-/** insert a tab at `index` WITHOUT stealing the focus. */
-function insertTabAt(
-  tree: DockNode,
-  paneId: string,
-  index: number,
-  tab: DockTab,
-): DockNode {
-  if (!findPane(tree, paneId)) return tree;
-  return cloneTreeWith(tree, (n) => {
-    if (!isPane(n) || n.id !== paneId) return;
-    n.tabs.splice(Math.max(0, Math.min(index, n.tabs.length)), 0, tab);
-  });
-}
-
-/** where a parked tab goes back; a main-area tab with no main pane stays parked. */
-function reseatTarget(
-  tree: DockNode,
-  parked: ParkedTab,
-  id: DockComponentName,
-): { paneId: string; index: number } | null {
-  const own = findPane(tree, parked.pane);
-  if (own) return { paneId: own.id, index: parked.index };
-  const area = DOCKABLES.find((d) => d.id === id)?.area;
-  const shell = area ? edgeOfArea(area) : null;
-  if (shell) {
-    const edge = findEdgePane(tree, shell);
-    return edge ? { paneId: edge.id, index: parked.index } : null;
-  }
-  const main = firstMainPaneId(tree);
-  return main ? { paneId: main, index: parked.index } : null;
-}
-
-export function reseatParkedTabs(
-  tree: DockNode,
-  parked: readonly ParkedTab[],
-  gate: ModuleGate,
-): { tree: DockNode; parked: ParkedTab[] } {
-  let t = tree;
-  const still: ParkedTab[] = [];
-  for (const p of parked) {
-    if (moduleGated(p.component, gate)) {
-      still.push(p);
-      continue;
-    }
-    if (!(DOCK_COMPONENTS as readonly string[]).includes(p.component)) continue;
-    const id = p.component as DockComponentName;
-    // a singleton already hosted absorbs the parked seat - one instance, no duplicate
-    if (findComponentTab(t, id)) continue;
-    const seat = reseatTarget(t, p, id);
-    if (!seat) {
-      still.push(p);
-      continue;
-    }
-    t = insertTabAt(t, seat.paneId, seat.index, { component: id });
-  }
-  return { tree: t, parked: still };
-}
-
-/** one parked seat per component: module-owned dockables are singletons. */
-function mergeParked(
-  existing: readonly ParkedTab[],
-  incoming: readonly ParkedTab[],
-): ParkedTab[] {
-  const out = [...existing];
-  for (const p of incoming) {
-    if (out.some((x) => x.component === p.component)) continue;
-    out.push(p);
-  }
-  return out;
+  return { tree: changed ? next : tree, changed };
 }
 
 export function* allNodes(tree: DockNode): IterableIterator<DockNode> {
@@ -3398,8 +3285,6 @@ export function createDock(store: Storage): DockApi {
   store.removeItem(BOTTOM_CLOSED_KEY);
   // stow chat-tab keys must seed the tab counter: nextTabKey never mints a key a stow holds
   const hiddenState: HiddenEdgeState = {};
-  // the gate's parked seats ride MODULE_STASH_KEY, so the layout record never carries a ghost
-  let parkedTabs: ParkedTab[] = parseParkedTabs(store.getItem(MODULE_STASH_KEY));
   let liveGate: ModuleGate = EMPTY_MODULE_GATE;
   // the reveal's own squeeze: `component` orders the give-way, `hold` marks a STOWED
   // reopen. The first squeeze it lands on re-clamps the pane to the real room, then holds
@@ -3534,28 +3419,22 @@ export function createDock(store: Storage): DockApi {
     { deep: true },
   );
 
-  /** apply the runtime module gate: park gated tabs out of the tree AND out of the closed
-   *  shells' stows (a hidden inspector must not reveal a dead tab later), then re-seat what
-   *  the live modules host. A park that empties a pane is left to repairPaneSeats. */
+  /** Apply the runtime module gate: drop gated tabs out of the tree AND out of the closed
+   *  shells' stows (a hidden inspector must not reveal a dead tab later). A prune that
+   *  empties a pane is left to repairPaneSeats. Nothing is remembered: a module that comes
+   *  back is an openable view, never a tab that reopens itself. */
   const syncModuleGate = (gate: ModuleGate) => {
     liveGate = gate;
     let t = tree.value;
-    const parked = parkGatedTabs(t, gate);
-    t = parked.tree;
-    if (parked.parked.length) parkedTabs = mergeParked(parkedTabs, parked.parked);
+    const live = pruneGatedTabs(t, gate);
+    t = live.tree;
     for (const comp of Object.keys(hiddenState) as DockEdgeComponent[]) {
       const stowed = hiddenState[comp];
       if (!stowed) continue;
-      const gated = parkGatedTabs(stowed, gate);
-      if (gated.parked.length === 0) continue;
-      parkedTabs = mergeParked(parkedTabs, gated.parked);
-      hiddenState[comp] = gated.tree as DockPane;
+      const gated = pruneGatedTabs(stowed, gate);
+      if (gated.changed) hiddenState[comp] = gated.tree as DockPane;
     }
-    const reseat = reseatParkedTabs(t, parkedTabs, gate);
-    t = reseat.tree;
-    parkedTabs = reseat.parked;
     if (t !== tree.value) tree.value = repairPaneSeats(t);
-    store.setItem(MODULE_STASH_KEY, JSON.stringify(parkedTabs));
   };
 
   const setClosed = (comp: DockEdgeComponent, closed: boolean) => {
@@ -3601,7 +3480,7 @@ export function createDock(store: Storage): DockApi {
       Object.assign(hiddenState, rec.hiddenEdges);
     }
     tree.value = restored;
-    // a snapshot predates the gate; re-apply it so undo never resurrects a parked chip
+    // a snapshot predates the gate; re-apply it so undo never resurrects an off module's chip
     syncModuleGate(liveGate);
     endGesture(); // undo mid-gesture: the record's indices are pre-restore
     return true;
@@ -3828,7 +3707,7 @@ export function createDock(store: Storage): DockApi {
       const stowed = hiddenState.bottom ?? null;
       delete hiddenState.bottom;
       applyLayout(tree.value, revealBottomPanel(tree.value, store, stowed));
-      // the restacked strip re-runs the gate, or a seat parked while closed never returns
+      // the restacked strip re-runs the gate, or the stowed strip could reveal an off chip
       syncModuleGate(liveGate);
     }
   };

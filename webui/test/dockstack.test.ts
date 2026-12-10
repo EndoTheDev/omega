@@ -22,7 +22,7 @@ import {
   makeSplit,
   moveTab,
   moveViewInto,
-  parkGatedTabs,
+  pruneGatedTabs,
   reorderMembers,
   seatHomePane,
   sectionKeyOf,
@@ -509,20 +509,20 @@ describe("collapse: a section's closed state lives on the host tab, beside the m
     assert.deepEqual(findPane(back.tree, right.id)!.tabs[0]!.collapsed, [key], "the record carries the collapsed section");
   });
 
-  it("a parked member takes its fold key with it, so the persist guard stays open", () => {
+  it("a gated member takes its fold key with it, so the persist guard stays open", () => {
     const { tree, pane } = container();
     const closed = setSectionCollapsed(tree, pane.id, 0, memberKey, true);
-    const parked = parkGatedTabs(closed, {
-      owned: new Set(["tools"]),
+    const gated = pruneGatedTabs(closed, {
+      owner: new Map([["tools", "tools"]]),
       off: new Set(["tools"]),
     });
-    assert.equal(parked.changed, true);
-    const host = findPane(parked.tree, pane.id)!.tabs[0]!;
+    assert.equal(gated.changed, true);
+    const host = findPane(gated.tree, pane.id)!.tabs[0]!;
     assert.deepEqual(containerViews(host).map((v) => v.component), ["files"], "the gated member left");
     assert.equal(host.collapsed, undefined, "its key left with it - a live tree carries no key the loader would prune");
-    const reload = deserializeLayout(serialize(parked.tree))!;
+    const reload = deserializeLayout(serialize(gated.tree))!;
     assert.equal(
-      treeShapesMatch(reload.tree, parked.tree),
+      treeShapesMatch(reload.tree, gated.tree),
       true,
       "the parser reloads exactly the live tree, so the round-trip guard keeps accepting writes",
     );

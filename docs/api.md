@@ -732,7 +732,10 @@ asset URL is a bug a deep link must not mask. A non-asset miss that asks
 for JSON (`Accept: application/json`, no `text/html`) answers `404` with
 `{"error":"no route: <path>"}`; a navigation still gets the app. A panel
 read that receives the page instead of data is a parse error, not an
-empty list.
+empty list - so the page declares JSON once for every read it makes
+(`webui/app/composables/apiFetch.ts`: the install wraps `fetch` in
+`app.vue`, a caller's own `Accept` always wins, and writes are left
+alone).
 
 ## Yielded turns (async agent loop)
 

@@ -1,51 +1,86 @@
-// omega webui: THE RUNTIME MODULE GATE - the dock half. A module toggled off in
-// settings dismounts on the server live; its dockable's chip must leave the strip with
-// it and return on remount. These tests pin the pure mechanics: the gate predicate
-// (owned AND off), the parking (tab out of the tree, seat recorded, shell tabs
-// untouched), the re-seat (same pane/seat on remount, no duplicate singleton), the
-// stash reader, and the createDock wiring (a boot with a module off carries no ghost
-// chip, and the parked seat survives the reload).
+// omega webui: THE RUNTIME MODULE GATE - the dock half. A module toggled off in settings
+// dismounts on the server live; its tabs must leave every surface with it. These tests pin
+// the ownership join (which module ships which pane), the predicate (owned AND off), the
+// prune (the chip leaves the tree, nothing is remembered), the boot wiring, the all-off
+// sweep Endo ran by hand, and the one data-read guard that keeps a gone route answering
+// 404 JSON instead of the page.
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   DOCKABLES,
+  DOCK_COMPONENTS,
   EMPTY_MODULE_GATE,
+  MODULE_PANE_ALIASES,
+  SHELL_MOUNTED_VIEWS,
   compositionModuleIds,
   moduleGated,
+  moduleOwnership,
   type ModuleGate,
 } from "../app/composables/dockables.ts";
 import {
   DOCK_LAYOUT_KEY,
-  MODULE_STASH_KEY,
   createDock,
   deserializeLayout,
   findComponentTab,
   findEdgePane,
   findPane,
   makeSplit,
-  parseParkedTabs,
-  parkGatedTabs,
-  reseatParkedTabs,
+  pruneGatedTabs,
   sectionKeyOf,
   serialize,
   setSectionCollapsed,
   type DockComponentName,
   type DockNode,
   type DockPane,
-  type ParkedTab,
 } from "../app/composables/dock.ts";
+import {
+  apiFetch,
+  installApiAccept,
+  jsonAcceptInit,
+  withJsonAccept,
+} from "../app/composables/apiFetch.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..", "..");
 const read = (...p: string[]) => readFileSync(join(repoRoot, ...p), "utf8");
 
-/** the gate under test: these ids are module-owned, these modules are off */
-function gateOf(owned: string[], off: string[]): ModuleGate {
-  return { owned: new Set(owned), off: new Set(off) };
+/** the modules the two generated manifests name (read as text: they import .vue files) */
+function manifestModules(): string[] {
+  const modulesOf = (src: string) =>
+    [...src.matchAll(/\{ module: "([^"]+)"/g)].map((m) => m[1]!);
+  return [
+    ...modulesOf(read("webui", "app", "composables", "module-panels.generated.ts")),
+    ...modulesOf(read("webui", "app", "composables", "module-tabs.generated.ts")),
+  ];
+}
+
+/** THE OWNERSHIP UNDER TEST: the real join, straight from the manifests on disk */
+function ownership(): Map<string, string> {
+  return moduleOwnership(manifestModules().map((module) => ({ module })));
+}
+
+/** the off set of ENDO'S EXPERIMENT: every capsule that opts into the toggleable tier */
+function switchableModules(): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(join(repoRoot, "harness"))) {
+    let src: string;
+    try {
+      src = read("harness", name, "plugin.go");
+    } catch {
+      continue; // a dir without a plugin file ships no module
+    }
+    if (/func \(p \*Plugin\) Toggleable\(\) bool \{ return true \}/.test(src)) out.push(name);
+  }
+  return out;
+}
+
+/** a gate literal: these ids have these owners, these modules are off */
+function gateOf(owner: [string, string][], off: string[]): ModuleGate {
+  return { owner: new Map(owner), off: new Set(off) };
 }
 
 /** a pane literal with the given seats (tests name their own pane ids) */
@@ -80,186 +115,22 @@ function tabIds(tree: DockNode, paneId: string): string[] {
   return pane ? pane.tabs.map((t) => t.component) : [];
 }
 
-// 1.
-
-describe("the gate predicate: module-owned AND off", () => {
-  it("hides a module-owned dockable whose module is off", () => {
-    assert.equal(moduleGated("cron", gateOf(["cron"], ["cron"])), true);
-  });
-
-  it("keeps a module-owned dockable whose module runs", () => {
-    assert.equal(moduleGated("cron", gateOf(["cron"], [])), false);
-  });
-
-  it("keeps a shell-owned pane even when its NAME sits in the off set", () => {
-    // the runtime never owned "chat"/"agents"/"insights".
-    const gate = gateOf(["cron"], ["chat", "agents", "insights"]);
-    for (const id of ["chat", "agents", "insights"]) {
-      assert.equal(moduleGated(id, gate), false, `${id} is shell-owned`);
+/** every tab the tree hosts, stacked members included */
+function allTabIds(tree: DockNode): string[] {
+  const out: string[] = [];
+  const walk = (n: DockNode) => {
+    if (n.kind === "pane") {
+      for (const t of n.tabs) {
+        out.push(t.component);
+        for (const m of t.members ?? []) out.push(m.component);
+      }
+      return;
     }
-  });
-
-  it("hides nothing under the empty gate", () => {
-    for (const d of DOCKABLES) {
-      assert.equal(moduleGated(d.id, EMPTY_MODULE_GATE), false, d.id);
-    }
-  });
-});
-
-// 2.
-
-describe("the owned set is DERIVED from the composition manifests", () => {
-  it("unions modulePanels + moduleTabs and invents no id", () => {
-    const panels = [{ module: "cron" }, { module: "files" }, { module: "store" }];
-    const tabs = [{ module: "terminal" }, { module: "browser" }];
-    const owned = compositionModuleIds(panels, tabs);
-    assert.deepEqual([...owned].sort(), ["browser", "cron", "files", "store", "terminal"]);
-  });
-
-  it("the real manifests own the capsule panes and NOT the shell's", () => {
-    // the generated files on disk (nuxt prepare wrote them) - the gate must read.
-    const panelsSrc = read("webui", "app", "composables", "module-panels.generated.ts");
-    const tabsSrc = read("webui", "app", "composables", "module-tabs.generated.ts");
-    const modulesOf = (src: string) =>
-      [...src.matchAll(/\{ module: "([^"]+)"/g)].map((m) => m[1]!);
-    const owned = compositionModuleIds(
-      modulesOf(panelsSrc).map((module) => ({ module })),
-      modulesOf(tabsSrc).map((module) => ({ module })),
-    );
-    for (const capsule of ["cron", "skills", "tools", "kanban", "mcp", "terminal", "observability"]) {
-      assert.equal(owned.has(capsule), true, `${capsule} ships its pane from a module`);
-    }
-    for (const shellOwned of ["chat", "viewer", "sidebar", "agents", "insights", "settings"]) {
-      assert.equal(owned.has(shellOwned), false, `${shellOwned} is the shell's own pane`);
-    }
-  });
-
-  it("tolerates a junk manifest entry instead of throwing", () => {
-    const owned = compositionModuleIds([
-      { module: "" },
-      { module: "cron" },
-    ] as { module: string }[]);
-    assert.deepEqual([...owned], ["cron"]);
-  });
-});
-
-// 3.
-
-describe("parkGatedTabs: the chip leaves, the seat is remembered", () => {
-  it("removes the gated tab and keeps the rest in order", () => {
-    const res = parkGatedTabs(shell(), gateOf(["cron"], ["cron"]));
-    assert.equal(res.changed, true);
-    assert.deepEqual(tabIds(res.tree, "p-right"), ["files", "skills"]);
-    assert.deepEqual(res.parked, [{ component: "cron", pane: "p-right", index: 1 }]);
-  });
-
-  it("moves the focus off a gated ACTIVE tab, never past the strip", () => {
-    const res = parkGatedTabs(shell(), gateOf(["cron"], ["cron"]));
-    const pane = findPane(res.tree, "p-right") as DockPane;
-    assert.notEqual(pane.tabs[pane.active]?.component, "cron");
-    assert.ok(pane.active >= 0 && pane.active < pane.tabs.length);
-  });
-
-  it("keeps a kept active tab active", () => {
-    const pane = inspectorPane({ active: 2 }); // skills
-    const res = parkGatedTabs(shell(pane), gateOf(["cron"], ["cron"]));
-    const after = findPane(res.tree, "p-right") as DockPane;
-    assert.equal(after.tabs[after.active]?.component, "skills");
-  });
-
-  it("is the SAME tree object when nothing is gated (no churn)", () => {
-    const tree = shell();
-    const res = parkGatedTabs(tree, gateOf(["cron"], []));
-    assert.equal(res.changed, false);
-    assert.equal(res.tree, tree);
-    assert.deepEqual(res.parked, []);
-  });
-
-  it("parks across every pane, main ones included", () => {
-    const tree = makeSplit("row", [paneOf("p-main", ["browser", "chat"]), inspectorPane()]);
-    const res = parkGatedTabs(tree, gateOf(["cron", "browser"], ["cron", "browser"]));
-    assert.deepEqual(tabIds(res.tree, "p-main"), ["chat"]);
-    assert.deepEqual(
-      res.parked.map((p) => p.component).sort(),
-      ["browser", "cron"],
-    );
-  });
-});
-
-// 4.
-
-describe("reseatParkedTabs: the chip comes back where it sat", () => {
-  it("re-seats into the recorded pane and index on remount", () => {
-    const parked: ParkedTab[] = [{ component: "cron", pane: "p-right", index: 1 }];
-    const gated = parkGatedTabs(shell(), gateOf(["cron"], ["cron"]));
-    const back = reseatParkedTabs(gated.tree, parked, gateOf(["cron"], []));
-    assert.deepEqual(tabIds(back.tree, "p-right"), ["files", "cron", "skills"]);
-    assert.deepEqual(back.parked, [], "the seat is consumed");
-  });
-
-  it("keeps a tab parked while its module is still off", () => {
-    const parked: ParkedTab[] = [{ component: "cron", pane: "p-right", index: 1 }];
-    const res = reseatParkedTabs(shell(inspectorPane({ tabs: [{ component: "files" }], active: 0 })), parked, gateOf(["cron"], ["cron"]));
-    assert.deepEqual(tabIds(res.tree, "p-right"), ["files"]);
-    assert.deepEqual(res.parked, parked);
-  });
-
-  it("falls back to the registry area when the old pane is gone", () => {
-    // canvas C1: the fallback reads the registry HOME, which is the class's zone.
-    const parked: ParkedTab[] = [{ component: "skills", pane: "p-gone", index: 0 }];
-    const tree = shell(inspectorPane({ tabs: [{ component: "files" }], active: 0 }));
-    const res = reseatParkedTabs(tree, parked, gateOf(["skills"], []));
-    assert.deepEqual(tabIds(res.tree, "p-right"), ["skills", "files"]);
-    // no home pane in the tree: the seat stays parked, never minted into a pane.
-    const noLeft = reseatParkedTabs(
-      shell(inspectorPane({ tabs: [{ component: "files" }], active: 0 })),
-      [{ component: "cron", pane: "p-gone", index: 0 }],
-      gateOf(["cron"], []),
-    );
-    assert.deepEqual(noLeft.parked.map((p) => p.component), ["cron"]);
-  });
-
-  it("never duplicates a singleton that is already hosted", () => {
-    const parked: ParkedTab[] = [{ component: "cron", pane: "p-right", index: 2 }];
-    const tree = shell(); // cron is already there (re-opened from a menu)
-    const res = reseatParkedTabs(tree, parked, gateOf(["cron"], []));
-    assert.deepEqual(tabIds(res.tree, "p-right"), ["files", "cron", "skills"]);
-    assert.deepEqual(res.parked, []);
-  });
-
-  it("drops a seat whose component the registry no longer hosts", () => {
-    const parked: ParkedTab[] = [{ component: "gone-module", pane: "p-right", index: 0 }];
-    const res = reseatParkedTabs(shell(), parked, gateOf([], []));
-    assert.deepEqual(res.parked, []);
-    assert.deepEqual(tabIds(res.tree, "p-right"), ["files", "cron", "skills"]);
-  });
-});
-
-// 5.
-
-describe("parseParkedTabs: a lenient reader", () => {
-  it("reads the seats it wrote", () => {
-    const raw = JSON.stringify([{ component: "cron", pane: "p1", index: 2 }]);
-    assert.deepEqual(parseParkedTabs(raw), [{ component: "cron", pane: "p1", index: 2 }]);
-  });
-
-  it("returns nothing for a corrupt or empty record", () => {
-    assert.deepEqual(parseParkedTabs(null), []);
-    assert.deepEqual(parseParkedTabs("{ not json"), []);
-    assert.deepEqual(parseParkedTabs('{"component":"cron"}'), []);
-  });
-
-  it("drops junk entries and repairs a bad index", () => {
-    const raw = JSON.stringify([
-      null,
-      { component: "" },
-      { component: "cron", pane: 7, index: -3 },
-    ]);
-    assert.deepEqual(parseParkedTabs(raw), [{ component: "cron", pane: "", index: 0 }]);
-  });
-});
-
-// 6.
+    n.children.forEach(walk);
+  };
+  walk(tree);
+  return out;
+}
 
 class MemoryStorage {
   private m = new Map<string, string>();
@@ -274,14 +145,162 @@ class MemoryStorage {
   }
 }
 
+// 1. the predicate ----------------------------------------------------------
+
+describe("the gate predicate: a module ships the pane AND that module is off", () => {
+  it("hides a module-owned dockable whose module is off", () => {
+    assert.equal(moduleGated("cron", gateOf([["cron", "cron"]], ["cron"])), true);
+  });
+
+  it("keeps a module-owned dockable whose module runs", () => {
+    assert.equal(moduleGated("cron", gateOf([["cron", "cron"]], [])), false);
+  });
+
+  it("reads the OWNER, not the name: an aliased pane follows its module", () => {
+    const gate = gateOf([["files", "files"], ["git", "files"]], ["files"]);
+    assert.equal(moduleGated("git", gate), true, "GitPane ships from the files module");
+    assert.equal(moduleGated("files", gate), true);
+    assert.equal(moduleGated("git", gateOf([["git", "files"]], ["cron"])), false);
+  });
+
+  it("keeps a shell pane whose NAME sits in the off set", () => {
+    const gate = gateOf([["cron", "cron"]], ["chat", "settings", "viewer"]);
+    for (const id of ["chat", "settings", "viewer"]) {
+      assert.equal(moduleGated(id, gate), false, `${id} has no owner`);
+    }
+  });
+
+  it("hides nothing under the empty gate", () => {
+    for (const d of DOCKABLES) {
+      assert.equal(moduleGated(d.id, EMPTY_MODULE_GATE), false, d.id);
+    }
+  });
+});
+
+// 2. the ownership join -----------------------------------------------------
+
+describe("the ownership join is DERIVED from the composition manifests", () => {
+  it("names each module's own tab plus the views it ships under another id", () => {
+    const owner = moduleOwnership([
+      { module: "cron" },
+      { module: "files" },
+      { module: "store" },
+    ]);
+    assert.equal(owner.get("cron"), "cron", "the tab-capsule identity law");
+    assert.equal(owner.get("files"), "files");
+    assert.equal(owner.get("git"), "files", "GitPane is the files module's view");
+    assert.equal(owner.get("sidebar"), "store", "AppSidebar is the store's view");
+    assert.equal(owner.get("insights"), "store", "InsightsTab is the store's view");
+    assert.equal(owner.get("chat"), undefined, "the chat pane is the shell's own");
+  });
+
+  it("covers the shell-mounted views the modules ship", () => {
+    const owner = moduleOwnership([]);
+    for (const id of SHELL_MOUNTED_VIEWS) {
+      assert.equal(owner.get(id), id, `${id} ships from the module of its own name`);
+    }
+  });
+
+  it("the real manifests own every capsule pane and no shell pane", () => {
+    const owner = ownership();
+    for (const capsule of [
+      "sidebar",
+      "agents",
+      "insights",
+      "git",
+      "files",
+      "cron",
+      "skills",
+      "tools",
+      "kanban",
+      "mcp",
+      "terminal",
+      "browser",
+      "notifications",
+      "observability",
+    ]) {
+      assert.equal(owner.has(capsule), true, `${capsule} ships from a module`);
+    }
+    for (const shellOwned of ["chat", "viewer", "settings"]) {
+      assert.equal(owner.has(shellOwned), false, `${shellOwned} is the shell's own pane`);
+    }
+  });
+
+  it("every alias id is a dockable the shell can render", () => {
+    // a rename in DOCK_COMPONENTS (or in the alias table) must not leave the gate
+    // watching an id no pane can carry
+    for (const [module, ids] of Object.entries(MODULE_PANE_ALIASES)) {
+      assert.notEqual(module, "", "an alias names its module");
+      for (const id of ids) {
+        assert.ok(
+          (DOCK_COMPONENTS as readonly string[]).includes(id),
+          `${id} is not a dockable component`,
+        );
+        assert.notEqual(id, module, `${id} needs no alias: its name IS the module's`);
+      }
+    }
+  });
+
+  it("tolerates a junk manifest entry instead of throwing", () => {
+    const owner = moduleOwnership([{ module: "" }, { module: "cron" }] as {
+      module: string;
+    }[]);
+    assert.equal(owner.get("cron"), "cron");
+    assert.equal(owner.has(""), false, "an empty module name invents no pane");
+    assert.deepEqual([...compositionModuleIds([])], []);
+  });
+});
+
+// 3. the prune --------------------------------------------------------------
+
+describe("pruneGatedTabs: the chip leaves and nothing is remembered", () => {
+  it("removes the gated tab and keeps the rest in order", () => {
+    const res = pruneGatedTabs(shell(), gateOf([["cron", "cron"]], ["cron"]));
+    assert.equal(res.changed, true);
+    assert.deepEqual(tabIds(res.tree, "p-right"), ["files", "skills"]);
+  });
+
+  it("moves the focus off a gated ACTIVE tab, never past the strip", () => {
+    const res = pruneGatedTabs(shell(), gateOf([["cron", "cron"]], ["cron"]));
+    const pane = findPane(res.tree, "p-right") as DockPane;
+    assert.notEqual(pane.tabs[pane.active]?.component, "cron");
+    assert.ok(pane.active >= 0 && pane.active < pane.tabs.length);
+  });
+
+  it("keeps a kept active tab active", () => {
+    const pane = inspectorPane({ active: 2 }); // skills
+    const res = pruneGatedTabs(shell(pane), gateOf([["cron", "cron"]], ["cron"]));
+    const after = findPane(res.tree, "p-right") as DockPane;
+    assert.equal(after.tabs[after.active]?.component, "skills");
+  });
+
+  it("is the SAME tree object when nothing is gated (no churn)", () => {
+    const tree = shell();
+    const res = pruneGatedTabs(tree, gateOf([["cron", "cron"]], []));
+    assert.equal(res.changed, false);
+    assert.equal(res.tree, tree);
+  });
+
+  it("prunes across every pane, main ones included", () => {
+    const tree = makeSplit("row", [paneOf("p-main", ["browser", "chat"]), inspectorPane()]);
+    const res = pruneGatedTabs(
+      tree,
+      gateOf([["cron", "cron"], ["browser", "browser"]], ["cron", "browser"]),
+    );
+    assert.deepEqual(tabIds(res.tree, "p-main"), ["chat"]);
+    assert.ok(!allTabIds(res.tree).includes("cron"));
+  });
+});
+
+// 4. the store --------------------------------------------------------------
+
 describe("createDock: the gate is part of the store", () => {
-  it("a boot with a module off carries no chip and parks the seat", async () => {
+  it("a boot with a module off carries no chip and keeps no seat", async () => {
     const store = new MemoryStorage();
     store.setItem(DOCK_LAYOUT_KEY, serialize(shell(), []));
     const dock = createDock(store as unknown as Storage);
-    dock.setModuleGate(gateOf(["cron"], ["cron"]));
+    dock.setModuleGate(gateOf([["cron", "cron"]], ["cron"]));
     assert.equal(findComponentTab(dock.tree.value, "cron"), null, "no ghost chip");
-    assert.equal(JSON.parse(store.getItem(MODULE_STASH_KEY) ?? "[]").length, 1, "the seat is stashed");
     // the tree watch is the ONE writer - it lands on the next tick
     await new Promise((r) => setTimeout(r, 0));
     assert.equal(
@@ -289,37 +308,48 @@ describe("createDock: the gate is part of the store", () => {
       false,
       "the layout record carries no ghost pane",
     );
+    assert.equal(
+      store.getItem("omega.dock-module-stash"),
+      null,
+      "no seat is stashed: a closed tab is forgotten",
+    );
   });
 
-  it("a remount re-seats the stashed tab in the same session", () => {
+  it("a module returning makes its tab AVAILABLE, never reopened", () => {
     const store = new MemoryStorage();
     const dock = createDock(store as unknown as Storage);
-    dock.setModuleGate(gateOf(["cron"], ["cron"]));
+    dock.setModuleGate(gateOf([["cron", "cron"]], ["cron"]));
     assert.equal(findComponentTab(dock.tree.value, "cron"), null);
-    dock.setModuleGate(gateOf(["cron"], []));
-    assert.notEqual(findComponentTab(dock.tree.value, "cron"), null, "the chip is back");
-    assert.equal(JSON.parse(store.getItem(MODULE_STASH_KEY) ?? "[]").length, 0);
+    dock.setModuleGate(gateOf([["cron", "cron"]], []));
+    assert.equal(
+      findComponentTab(dock.tree.value, "cron"),
+      null,
+      "no memory of closed tabs: the tab does not reopen by itself",
+    );
+    const left = findEdgePane(dock.tree.value, "sidebar");
+    assert.ok(left, "the primary sidebar hosts the primary-class views");
+    assert.equal(dock.openSingleton(left!.id, "cron"), "created", "an explicit open works");
   });
 
-  it("a reload while off re-seats from the stash when the module returns", () => {
+  it("a reload while off stays closed after the module returns", () => {
     const store = new MemoryStorage();
     const first = createDock(store as unknown as Storage);
-    first.setModuleGate(gateOf(["cron"], ["cron"]));
+    first.setModuleGate(gateOf([["cron", "cron"]], ["cron"]));
     assert.equal(findComponentTab(first.tree.value, "cron"), null);
 
     // same browser, same localStorage: boot again with the module still off
     const second = createDock(store as unknown as Storage);
-    second.setModuleGate(gateOf(["cron"], ["cron"]));
+    second.setModuleGate(gateOf([["cron", "cron"]], ["cron"]));
     assert.equal(findComponentTab(second.tree.value, "cron"), null);
-    second.setModuleGate(gateOf(["cron"], []));
-    assert.notEqual(findComponentTab(second.tree.value, "cron"), null);
+    second.setModuleGate(gateOf([["cron", "cron"]], []));
+    assert.equal(findComponentTab(second.tree.value, "cron"), null);
   });
 
   it("ignores an empty gate (nothing hidden, nothing stashed)", () => {
     const store = new MemoryStorage();
     const dock = createDock(store as unknown as Storage);
     dock.setModuleGate(EMPTY_MODULE_GATE);
-    assert.equal(JSON.parse(store.getItem(MODULE_STASH_KEY) ?? "[]").length, 0);
+    assert.equal(store.getItem("omega.dock-module-stash"), null);
   });
 
   it("a collapsed member gated away leaves no stale fold, so later writes still land", async () => {
@@ -334,12 +364,13 @@ describe("createDock: the gate is part of the store", () => {
     await new Promise((r) => setTimeout(r, 0));
     assert.match(store.getItem(DOCK_LAYOUT_KEY) ?? "", /"collapsed"/, "the fold reached the record");
 
-    dock.setModuleGate(gateOf(["cron"], ["cron"]));
+    dock.setModuleGate(gateOf([["cron", "cron"]], ["cron"]));
     await new Promise((r) => setTimeout(r, 0));
+    assert.ok(!allTabIds(dock.tree.value).includes("cron"), "the member is gone");
     assert.equal(
       (store.getItem(DOCK_LAYOUT_KEY) ?? "").includes("collapsed"),
       false,
-      "the parked member's key went with it, so the loader's prune cannot mismatch the live tree",
+      "the pruned member's key went with it, so the loader's prune cannot mismatch the live tree",
     );
 
     dock.focus(right.id, 1);
@@ -349,71 +380,201 @@ describe("createDock: the gate is part of the store", () => {
   });
 });
 
-// 6b.
+// 5. the transient: a tab open at the moment its module is switched off ------
 
-describe("a reveal reintroduces a strip: the gate re-runs there too", () => {
-  it("a seat parked behind a CLOSED edge reseats on reveal", () => {
+describe("a tab open at the moment its module is switched off", () => {
+  it("closes on the spot and leaves the pane usable", () => {
     const store = new MemoryStorage();
     store.setItem(DOCK_LAYOUT_KEY, serialize(shell(), []));
     const dock = createDock(store as unknown as Storage);
-    const strip = findEdgePane(dock.tree.value, "inspector")!;
-    assert.ok(strip, "boot seats the inspector shell");
-    const before = tabIds(dock.tree.value, strip.id);
+    const right = findEdgePane(dock.tree.value, "inspector")!;
+    assert.ok(tabIds(dock.tree.value, right.id).includes("insights"), "the tab is open");
 
-    dock.setModuleGate(gateOf(["skills"], ["skills"]));
-    assert.equal(findComponentTab(dock.tree.value, "skills"), null);
-    dock.toggleEdge("inspector", "after");
-    assert.equal(findEdgePane(dock.tree.value, "inspector"), null, "the edge is closed");
-    // 3. skills comes back while the strip is hidden: no live pane hosts it,
-    //    so the seat STAYS parked rather than being dropped
-    dock.setModuleGate(gateOf(["skills"], []));
-    assert.equal(findComponentTab(dock.tree.value, "skills"), null, "still parked behind the closed edge");
-    assert.deepEqual(
-      parseParkedTabs(store.getItem(MODULE_STASH_KEY)).map((p) => p.component),
-      ["skills"],
-      "the seat survived the while-hidden remount",
-    );
-    // 4. the inspector reopens: the reveal re-runs the live gate, so the
-    //    live module's chip is back in the strip in the same tick
-    dock.toggleEdge("inspector", "after");
-    const back = findEdgePane(dock.tree.value, "inspector")!;
-    assert.ok(back, "the panel is back");
-    assert.deepEqual(tabIds(dock.tree.value, back.id), before, "the chip is back in its old seat");
-    assert.deepEqual(parseParkedTabs(store.getItem(MODULE_STASH_KEY)), [], "the seat is consumed");
+    dock.setModuleGate({ owner: ownership(), off: new Set(["store"]) });
+    assert.equal(findComponentTab(dock.tree.value, "insights"), null, "closed, not hidden");
+    assert.equal(findComponentTab(dock.tree.value, "sidebar"), null, "its sibling view too");
+    assert.ok(tabIds(dock.tree.value, right.id).length > 0, "the pane still hosts tabs");
+    assert.ok(findPane(dock.tree.value, right.id), "the pane itself is still there");
   });
 
-  it("a seat parked while the BOTTOM panel was closed reseats on reopen", () => {
+  it("never leaves an off module's chip in a closed strip's stow", () => {
     const store = new MemoryStorage();
     const dock = createDock(store as unknown as Storage);
-    const strip = findEdgePane(dock.tree.value, "bottom")!;
-    assert.ok(strip, "boot grafts the bottom shell");
-    const before = tabIds(dock.tree.value, strip.id);
-    assert.ok(before.includes("terminal"), "the bottom home hosts the terminal chip");
+    dock.toggleEdge("inspector", "after"); // close the strip: its pane is STOWED
+    assert.equal(findEdgePane(dock.tree.value, "inspector"), null);
 
-    dock.setModuleGate(gateOf(["terminal"], ["terminal"]));
-    assert.equal(findComponentTab(dock.tree.value, "terminal"), null);
-    dock.toggleBottom();
-    assert.equal(findEdgePane(dock.tree.value, "bottom"), null, "the panel is closed");
-
-    dock.setModuleGate(gateOf(["terminal"], []));
-    assert.equal(findComponentTab(dock.tree.value, "terminal"), null, "parked while hidden");
-
-    dock.toggleBottom();
-    const back = findEdgePane(dock.tree.value, "bottom")!;
-    assert.ok(back, "the panel is back");
-    assert.deepEqual(tabIds(dock.tree.value, back.id), before, "the chip is back in its seat");
-    assert.deepEqual(parseParkedTabs(store.getItem(MODULE_STASH_KEY)), []);
+    dock.setModuleGate({ owner: ownership(), off: new Set(["files", "store", "skills"]) });
+    dock.toggleEdge("inspector", "after"); // reveal
+    const back = findEdgePane(dock.tree.value, "inspector")!;
+    assert.ok(back, "the strip is back");
+    for (const id of ["files", "git", "insights", "sidebar", "skills"]) {
+      assert.equal(
+        findComponentTab(dock.tree.value, id as DockComponentName),
+        null,
+        `${id} stays out`,
+      );
+    }
   });
 });
 
-// 7. the surfaces that must NOT be gated ------------------------------
+// 6. Endo's experiment, automatic: every switchable module off ---------------
 
-describe("the shell's own panes stay outside the gate", () => {
-  it("app.vue derives the owned set from the manifests and passes the live off set", () => {
+describe("the all-off sweep: every switchable module off", () => {
+  it("leaves exactly the tabs whose modules still run, and nothing else", async () => {
+    const off = switchableModules();
+    assert.ok(off.length >= 10, `the sweep found the toggleable tier (${off.length})`);
+    const owner = ownership();
+    const store = new MemoryStorage();
+    const dock = createDock(store as unknown as Storage);
+    const before = allTabIds(dock.tree.value);
+
+    dock.setModuleGate({ owner, off: new Set(off) });
+    await new Promise((r) => setTimeout(r, 0));
+    const after = allTabIds(dock.tree.value);
+
+    // the acceptance list, named: every switchable module's pane is gone
+    for (const gone of [
+      "sidebar",
+      "agents",
+      "insights",
+      "git",
+      "files",
+      "kanban",
+      "cron",
+      "skills",
+      "tools",
+      "mcp",
+      "terminal",
+      "browser",
+    ]) {
+      assert.equal(after.includes(gone), false, `${gone} is absent with its module off`);
+    }
+    // the floor: chat (new conversation) and Logs stay whatever is off
+    for (const kept of ["chat", "observability"]) {
+      assert.ok(after.includes(kept), `${kept} stays whatever is off`);
+    }
+    // nothing else: the remaining tabs are exactly the tabs whose modules run. A pane the
+    // gate empties is repaired to host a new chat (the seat law), so chat may repeat.
+    const expected = before.filter((id) => {
+      const module = owner.get(id);
+      return module === undefined || !off.includes(module);
+    });
+    assert.deepEqual(
+      [...new Set(after)].sort(),
+      [...new Set(expected)].sort(),
+      "the tab list is exactly the tabs whose modules run",
+    );
+    for (const id of after) {
+      assert.ok(
+        id === "chat" || expected.includes(id),
+        `${id} is not an off module's tab`,
+      );
+    }
+  });
+
+  it("hides nothing twice: a second apply is the same tree", () => {
+    const gate: ModuleGate = { owner: ownership(), off: new Set(switchableModules()) };
+    const store = new MemoryStorage();
+    const dock = createDock(store as unknown as Storage);
+    dock.setModuleGate(gate);
+    const first = dock.tree.value;
+    dock.setModuleGate(gate);
+    assert.equal(dock.tree.value, first, "idempotent: no re-prune churn");
+  });
+});
+
+// 7. the data-read guard ----------------------------------------------------
+
+describe("the data-read guard: a gone route answers 404 JSON, never the page", () => {
+  it("names JSON on a bare read", () => {
+    const init = jsonAcceptInit();
+    assert.equal(new Headers(init.headers).get("accept"), "application/json");
+  });
+
+  it("keeps the caller's own headers and adds only Accept", () => {
+    const init = jsonAcceptInit({ headers: { "Content-Type": "application/json" } });
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get("accept"), "application/json");
+    assert.equal(headers.get("content-type"), "application/json");
+  });
+
+  it("never overrides a caller that names its own type", () => {
+    const init = { headers: { Accept: "text/event-stream" } };
+    assert.equal(jsonAcceptInit(init), init);
+  });
+
+  it("leaves a write alone: only reads declare JSON", () => {
+    const post = { method: "POST" };
+    assert.equal(jsonAcceptInit(post), post);
+    const head = jsonAcceptInit({ method: "HEAD" });
+    assert.equal(new Headers(head.headers).get("accept"), "application/json");
+  });
+
+  it("installs ONCE for the whole page", () => {
+    const seen: { input: unknown; init?: RequestInit }[] = [];
+    const scope = {
+      fetch: ((input: unknown, init?: RequestInit) => {
+        seen.push({ input, init });
+        return Promise.resolve(new Response("{}"));
+      }) as unknown as typeof fetch,
+    };
+    installApiAccept(scope);
+    const once = scope.fetch;
+    installApiAccept(scope);
+    assert.equal(scope.fetch, once, "a second install is a no-op");
+    void scope.fetch("/insights");
+    assert.equal(new Headers(seen[0]!.init!.headers).get("accept"), "application/json");
+    assert.equal(withJsonAccept(once), once, "the wrapper carries its own mark");
+  });
+
+  it("apiFetch is the helper form of the same rule", async () => {
+    const real = globalThis.fetch;
+    let sent: RequestInit | undefined;
+    globalThis.fetch = ((_input: unknown, init?: RequestInit) => {
+      sent = init;
+      return Promise.resolve(new Response("{}"));
+    }) as typeof fetch;
+    try {
+      await apiFetch("/files/git/status");
+    } finally {
+      globalThis.fetch = real;
+    }
+    assert.equal(new Headers(sent!.headers).get("accept"), "application/json");
+  });
+
+  it("the shell installs it once, from app.vue", () => {
     const src = read("webui", "app", "app.vue");
-    assert.match(src, /compositionModuleIds\(modulePanels, moduleTabs\)/, "derived, never a hand list");
-    assert.match(src, /rawDock\.setModuleGate\(currentModuleGate\(\)\)/, "applied before the first paint");
-    assert.match(src, /hydrateModuleState\(window\.localStorage\)/, "the cache hydrates synchronously");
+    assert.equal(
+      [...src.matchAll(/installApiAccept\(/g)].length,
+      1,
+      "one install, at the root",
+    );
+  });
+
+  it("the git pane decides on the status before it parses a body", () => {
+    const git = read("harness", "files", "ui", "GitPane.vue");
+    assert.match(
+      git,
+      /if \(!res\.ok\) throw await readFailure\(res, "git status failed"\);\s*\n\s*const body = await res\.json\(\);/,
+      "the status decides before the body is parsed",
+    );
+    assert.match(
+      git,
+      /if \(!res\.ok\) throw await readFailure\(res, "git diff failed"\);\s*\n\s*const body = await res\.json\(\);/,
+      "and the diff read too",
+    );
+    assert.doesNotMatch(git, /const body = await res\.json\(\);\s*\n\s*if \(!res\.ok\)/);
+  });
+});
+
+// 8. the surfaces that must NOT be gated ------------------------------------
+
+describe("the always-available surfaces stay outside the gate", () => {
+  it("app.vue derives the ownership from the manifests and passes the live off set", () => {
+    const src = read("webui", "app", "app.vue");
+    assert.match(src, /moduleOwnership\(modulePanels, moduleTabs\)/, "derived, never a hand list");
+    assert.match(src, /rawDock\.setModuleGate\(currentModuleGate\(\)\)/, "applied before paint");
+    assert.match(src, /hydrateModuleState\(window\.localStorage\)/, "the cache hydrates first");
   });
 
   it("the settings modules section and the dock drink from ONE store", () => {

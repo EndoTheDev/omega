@@ -637,26 +637,30 @@ Everything else animates through `transition`, not keyframes.
     persisted inspector seat (`retireInspectorSettings`). The `+` menu
     still carries no settings entry - the gear is the entry point.
 - **The runtime module gate**: a dockable whose pane body
-  ships from a capsule's `ui/` dir is MODULE-OWNED, and the set is DERIVED
-  from the composition manifests (`modulePanels` + `moduleTabs`, the
-  generated capsule scans) - never a second hardcoded list. When
-  `GET /modules` reports that module disabled, the chip leaves the strip,
-  the `+`/palette inventory and the mobile drawer in the same tick the
-  settings row flips: the dock PARKS the tab (`parkGatedTabs`) - out of the
-  layout record, its seat saved under `omega.dock-module-stash` - and
-  `setModuleGate` re-seats it where it sat when the module mounts again.
-  One module-state store (`composables/moduleState.ts`) serves both the
-  settings MODULES section and the gate, so the two can never disagree: one
-  boot read plus the toggle responses, no polling timer. The `off` set is
-  cached (`omega.modules-off`) and hydrated synchronously before the first
-  render, so a reload with a module disabled never paints its chip. Every
-  path that REINTRODUCES a strip re-runs the gate afterwards - the undo
-  restore and both reveal paths (`toggleEdge`, `toggleBottom`): a seat
-  parked while its strip sat closed has no live pane to reseat into, so
-  the reveal is the tick that brings the chip back. Shell
-  panes (sessions, chat, viewer, agents, insights, settings) are not module
-  ids and are never gated; `shell` (the capsule behind the Terminal tab) has
-  no manifest id match yet, so its chip is not gated either.
+  ships from a capsule's `ui/` dir is MODULE-OWNED, and the ownership map is
+  DERIVED from the composition manifests (`modulePanels` + `moduleTabs`, the
+  generated capsule scans) - never a second hardcoded list. A module owns the
+  pane its own name names (the tab-capsule identity law), the views its `ui/`
+  ships under another id (`MODULE_PANE_ALIASES`: `git` is the files module's,
+  `sidebar` and `insights` are the store's), and the views the shell mounts
+  itself (`SHELL_MOUNTED_VIEWS`: `agents`). When `GET /modules` reports an
+  owner module disabled, the tab leaves the strip, the palette inventory and
+  the mobile drawer in the same tick the settings row flips
+  (`pruneGatedTabs`). The close is a plain close: no seat is remembered, so a
+  module that comes back makes its tab AVAILABLE again and never reopens it by
+  itself. A pruned pane that comes back out of a closed strip's stow is pruned
+  again at the reveal, so a hidden strip cannot restore an off chip. One
+  module-state store (`composables/moduleState.ts`) serves both the settings
+  MODULES section and the gate, so the two can never disagree: one boot read
+  plus the toggle responses, no polling timer. The `off` set is cached
+  (`omega.modules-off`) and hydrated synchronously before the first render, so
+  a reload with a module disabled never paints its chip. Panes no capsule
+  ships (chat, viewer, settings) have no owner and are never gated; the
+  always-on tier keeps its chip because it can never be off (Logs, and
+  Notifications, which is not switchable). A terminal pane closed this way
+  takes no live command with it as a pane bug: the module's own stop kills
+  every shell (`Store.Stop` -> `Session.remove`), and the pane unmounts in the
+  same tick.
 - **Closing an edge pane HIDES state, never deletes it**:
   a sidebar/bottom pane's collapse removes the host from the tree but
   keeps the domain's state (search text, selected tab, scroll) so the
