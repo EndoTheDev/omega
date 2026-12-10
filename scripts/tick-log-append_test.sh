@@ -25,11 +25,15 @@ set -uo pipefail
 #      window holds no real header, nothing for a logged fire, a non-completed
 #      fire, another job's fire or a fire older than the log itself, a second run
 #      appends nothing, the registry is opened read-only, and a stub's fresh
-#      header keeps --max-age green. The header-shape cases pin the reading of
+#      header keeps --max-age green. Nothing is appended for a fire whose window
+#      has not closed yet (finished_at + 420s in the future) - a pass's own block
+#      lands after its registry row. The header-shape cases pin the reading of
 #      what the log actually holds: a `Z` label carrying local wall time, a `Z`
 #      label carrying true UTC, a `(local HH:MM:SS)` annotation with no offset, a
-#      minute-precision label, and a real block whose prose mentions
-#      RECONSTRUCTED - each of those witnesses its own fire, never a stub.
+#      minute-precision label, a real block whose prose mentions RECONSTRUCTED,
+#      and three headers whose `tick` runs straight into the body
+#      (`tickPASS START ...`, `tickPASS SHAPE: ...`, `tick-addendum`) - each of
+#      those witnesses its own fire, never a stub.
 #
 # Fault injection is a PATH shim for `cat` (the SUT's only external write verb):
 # it truncates or swaps the target the way a bad chain would, then execs the
@@ -484,30 +488,50 @@ PYREGS
     || bad "T6g: a second run reported '$OUT'"
   [ "$post" -eq "$pre" ] && ok || bad "T6g: a second run grew the log $pre -> $post"
 
-  # A fire that completes AFTER a reconcile ran: its window holds the earlier
-  # stubs' headers, and a stub must never count as "this pass logged". Without
-  # that exclusion this fire would read as logged and stay missing forever.
-  "$PY_BIN" - "$(native_path "$REG")" "$JOB" <<'PYLATE'
+  # A fire whose closed window holds an earlier RECONSTRUCTED block's header: a
+  # stub must never count as "this pass logged", or that fire stays missing
+  # forever. And a fire whose window has not closed yet is left undecided - the
+  # registry stamps finished_at before the pass appends its block, so its own
+  # block can still land.
+  "$PY_BIN" - "$(native_path "$REG")" "$(native_path "$LOGGED")" "$JOB" <<'PYLATE'
 import datetime as dt
 import sqlite3
 import sys
 import time
 
-path, job = sys.argv[1], sys.argv[2]
+reg_path, log_path, job = sys.argv[1], sys.argv[2], sys.argv[3]
 now = int(time.time())
-con = sqlite3.connect(path)
-con.execute(
+con = sqlite3.connect(reg_path)
+con.executemany(
     "insert into executions values (?,?,?,?,?)",
-    (
-        "9999eeee9999eeee9999eeee9999eeee",
-        job,
-        "completed",
-        dt.datetime.fromtimestamp(now - 60, dt.timezone.utc).isoformat(),
-        dt.datetime.fromtimestamp(now - 30, dt.timezone.utc).isoformat(),
-    ),
+    [
+        (
+            "9999eeee9999eeee9999eeee9999eeee",
+            job,
+            "completed",
+            dt.datetime.fromtimestamp(now - 900, dt.timezone.utc).isoformat(),
+            dt.datetime.fromtimestamp(now - 600, dt.timezone.utc).isoformat(),
+        ),
+        (
+            "8888ffff8888ffff8888ffff8888ffff",
+            job,
+            "completed",
+            dt.datetime.fromtimestamp(now - 60, dt.timezone.utc).isoformat(),
+            dt.datetime.fromtimestamp(now - 30, dt.timezone.utc).isoformat(),
+        ),
+    ],
 )
 con.commit()
 con.close()
+with open(log_path, "a", encoding="utf-8", newline="\n") as handle:
+    handle.write(
+        "==== %s tick\n"
+        "RECONSTRUCTED - no block was written by this pass\n"
+        "fire: 7777mask7777mask7777mask7777mask\n"
+        "fire window: started x finished y\n"
+        "==== end\n"
+        % dt.datetime.fromtimestamp(now - 700, dt.timezone.utc).isoformat()
+    )
 PYLATE
   pre=$(bytes "$LOGGED")
   run "$LOGGED" --reconcile --job "$JOB" --db "$REG"
@@ -516,7 +540,12 @@ PYLATE
   [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "RECONCILE 1 stub(s) appended, 4 completed fire(s) inspected" ] && ok \
     || bad "T6i: receipt was '$OUT'"
   grep -q '^fire: 9999eeee9999eeee9999eeee9999eeee$' "$LOGGED" && ok \
-    || bad 'T6i: a stub in the fire window masked the late fire'
+    || bad 'T6i: a stub inside the fire window masked the fire'
+  if grep -q '^fire: 8888ffff8888ffff8888ffff8888ffff$' "$LOGGED"; then
+    bad 'T6i2: a fire whose window is still open was stubbed'
+  else ok; fi
+  grep -q 'left undecided, window still open' "$ERR" && ok \
+    || bad "T6i2: the open window was not reported (stderr: $(cat "$ERR"))"
   [ "$post" -gt "$pre" ] && ok || bad 'T6i: the late fire grew the log by nothing'
 
   # refusals: no job id (the registry holds every job's fires), no registry, a
@@ -559,7 +588,8 @@ reg_path, log_path, job = sys.argv[1], sys.argv[2], sys.argv[3]
 host = dt.datetime.now().astimezone().utcoffset() or dt.timedelta(0)
 utc = dt.timezone.utc
 wall = dt.timezone(host)
-today = dt.datetime.now(wall).date()
+# Yesterday: a fire whose window is still open is left undecided by design.
+today = (dt.datetime.now(wall) - dt.timedelta(days=1)).date()
 
 
 def at(hour, minute, second=0):
@@ -665,6 +695,84 @@ PYSHAPES
   [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "RECONCILE 0 stub(s) appended, 6 completed fire(s) inspected" ] && ok \
     || bad "T6l: a second shape reconcile reported '$OUT'"
   [ "$post" -eq "$pre" ] && ok || bad "T6l: a second shape reconcile grew the log $pre -> $post"
+
+  # --- fused headers: `tick` running straight into the body ------------------
+  # Three live shapes carry the word `tick` fused to the body with no separator
+  # (`... tickPASS START ...`, `... tickPASS SHAPE: ...`, `... tick-addendum`).
+  # A scan requiring `tick\b` cannot see them, so it stubs a pass that did log.
+  PREG="$TMP/t6p-registry.db"
+  PLOG="$TMP/t6p.log"
+  "$PY_BIN" - "$(native_path "$PREG")" "$(native_path "$PLOG")" "$JOB" <<'PYFUSED'
+import datetime as dt
+import sqlite3
+import sys
+
+reg_path, log_path, job = sys.argv[1], sys.argv[2], sys.argv[3]
+host = dt.datetime.now().astimezone().utcoffset() or dt.timedelta(0)
+utc = dt.timezone.utc
+wall = dt.timezone(host)
+day = (dt.datetime.now(wall) - dt.timedelta(days=1)).date()
+
+
+def at(hour, minute, second=0):
+    return dt.datetime(day.year, day.month, day.day, hour, minute, second, tzinfo=wall)
+
+
+def iso(moment):
+    return moment.astimezone(utc).isoformat()
+
+
+headers = [
+    # a clean baseline header, so the coverage floor is early and every fused
+    # header below must witness on its own
+    at(9, 0, 0).isoformat() + " tick",
+    at(10, 0, 10).isoformat() + " tickPASS START 09:57 local, fire id 0001",
+    at(10, 10, 10).isoformat() + " tickPASS SHAPE: read-only hold",
+    at(10, 20, 10).strftime("%Y-%m-%dT%H:%M%z") + " tick-addendum",
+]
+bodies = [
+    "BOARD: baseline block.\n",
+    "PASS: 09:57 start -> 10:02 end\n",
+    "SHAPE: 14th consecutive pass, no lane write.\n",
+    "ADDENDUM: board read only.\n",
+]
+with open(log_path, "w", encoding="utf-8", newline="\n") as handle:
+    for header, body in zip(headers, bodies):
+        handle.write("==== %s\n%s==== end\n" % (header, body))
+
+con = sqlite3.connect(reg_path)
+con.execute(
+    "CREATE TABLE executions (id TEXT PRIMARY KEY, job_id TEXT NOT NULL,"
+    " status TEXT NOT NULL, started_at TEXT, finished_at TEXT)"
+)
+fires = [
+    ("aaaa0001aaaa0001aaaa0001aaaa0001", job, "completed", at(9, 58), at(10, 4)),
+    ("aaaa0002aaaa0002aaaa0002aaaa0002", job, "completed", at(10, 8), at(10, 12)),
+    ("aaaa0003aaaa0003aaaa0003aaaa0003", job, "completed", at(10, 18), at(10, 22)),
+    # the control: no header anywhere near it
+    ("aaaa4444aaaa4444aaaa4444aaaa4444", job, "completed", at(10, 30), at(10, 32)),
+]
+con.executemany(
+    "INSERT INTO executions VALUES (?,?,?,?,?)",
+    [(fid, jid, status, iso(start), iso(end)) for fid, jid, status, start, end in fires],
+)
+con.commit()
+con.close()
+PYFUSED
+  pre=$(bytes "$PLOG")
+  run "$PLOG" --reconcile --job "$JOB" --db "$PREG"
+  post=$(bytes "$PLOG")
+  [ "$RC" -eq 0 ] && ok || bad "T6m: the fused-header reconcile exited $RC (stderr: $(cat "$ERR"))"
+  [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "RECONCILE 1 stub(s) appended, 4 completed fire(s) inspected" ] && ok \
+    || bad "T6m: receipt was '$OUT'"
+  grep -q '^fire: aaaa4444aaaa4444aaaa4444aaaa4444$' "$PLOG" && ok \
+    || bad 'T6m: the control fire got no stub, so nothing was asserted'
+  [ "$post" -gt "$pre" ] && ok || bad 'T6m: the reconcile grew the log by nothing'
+  for fused in aaaa0001 aaaa0002 aaaa0003; do
+    if grep -q "^fire: $fused" "$PLOG"; then
+      bad "T6m: $fused was stubbed but its fused header is a witness"
+    else ok; fi
+  done
 
   unset FACTORY_TICK_PYTHON
 fi

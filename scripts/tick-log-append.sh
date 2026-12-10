@@ -33,7 +33,13 @@ set -euo pipefail
 # registry row and no block at all - the log silently loses the whole pass. This
 # mode reads the cron executions registry (read-only) and appends one stub block
 # per COMPLETED fire whose window [started_at - 60s, finished_at + 420s] holds
-# no real header. A header that does not state its zone - a `Z` label, or no
+# no real header. A fire whose window is still open (finished_at + 420s in the
+# future) is left undecided: the registry stamps finished_at before the pass
+# appends its block, so its own block can still land. A header is any `==== `
+# line carrying a timestamp, wherever the timestamp sits on the line - the live
+# log holds headers whose `tick` runs straight into the body (`... tickPASS
+# START ...`), and a header the scan cannot see stubs a pass that did log. A
+# header that does not state its zone - a `Z` label, or no
 # label at all - is read both as literal UTC and as this host's wall time,
 # because the fleet has written both shapes; an ambiguous header can therefore
 # only prevent a stub, never cause one. A header carrying an explicit offset, or
@@ -344,11 +350,12 @@ import pathlib
 import re
 import sqlite3
 import sys
+import time
 
 LOG, REGISTRY, JOB = sys.argv[1], sys.argv[2], sys.argv[3]
 BEFORE_S, AFTER_S = 60, 420
 MARK = "RECONSTRUCTED - no block was written by this pass"
-HDR = re.compile(r"^==== (\S+) tick\b")
+TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
 TOKEN = re.compile(
     r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}(?::\d{2})?(?:[.]\d+)?)(Z|[+-]\d{2}(?::?\d{2})?)?$"
 )
@@ -390,8 +397,13 @@ def wall_epoch(day, clock):
     return utc_epoch(day, clock) - HOST_OFFSET.total_seconds()
 
 
-def header_epochs(token, line):
-    """Every epoch the header can honestly mean.
+def header_epochs(line):
+    """Every epoch this header can honestly mean.
+
+    A header is any `==== ` line carrying a timestamp, wherever the timestamp
+    sits: the live log holds headers whose `tick` runs straight into the body
+    (`2026-12-07T03:03:56+0700 tickPASS START ...`), and a shape this scan cannot
+    see stubs a pass that did log.
 
     A header states its own zone when it carries an offset, and the annotation
     states it when the annotation carries one. Otherwise the label is ambiguous:
@@ -400,6 +412,16 @@ def header_epochs(token, line):
     BOTH readings, because a false "logged" only leaves a fire unstubbed while a
     false stub is a permanent fabricated record.
     """
+    ann = ANN.search(line)
+    epochs = []
+    for token in line.split():
+        token = token.strip("(),;")
+        if TS.match(token):
+            epochs.extend(token_epochs(token, ann))
+    return epochs
+
+
+def token_epochs(token, ann):
     match = TOKEN.match(token)
     if not match:
         # A header shape this parser does not know is still a header: read it
@@ -407,7 +429,6 @@ def header_epochs(token, line):
         single = stamp(token)
         return [single] if single is not None else []
     day, clock, zone = match.group(1), match.group(2), match.group(3)
-    ann = ANN.search(line)
     if ann and ann.group(2):
         epochs = [stamp(day + "T" + ann.group(1) + offset_text(ann.group(2)))]
     elif ann:
@@ -424,10 +445,9 @@ current = None
 with open(LOG, encoding="utf-8", errors="replace") as handle:
     for raw in handle:
         line = raw.rstrip("\r\n")
-        match = HDR.match(line)
-        if match:
+        if line.startswith("==== ") and TS.search(line):
             current = {
-                "epochs": header_epochs(match.group(1), line),
+                "epochs": header_epochs(line),
                 "stub": False,
                 "opened": False,
                 "lines": [],
@@ -474,6 +494,8 @@ except sqlite3.Error as err:
     sys.exit(2)
 
 inspected = 0
+pending = 0
+now = time.time()
 for fire_id, started, finished in rows:
     start, end = stamp(started), stamp(finished)
     if start is None or end is None:
@@ -481,6 +503,11 @@ for fire_id, started, finished in rows:
     if end + AFTER_S < floor:
         # The log does not reach back this far, so an empty window here proves
         # nothing about the fire and a stub would invent a gap.
+        continue
+    if end + AFTER_S > now:
+        # finished_at is stamped before the pass appends its block, so its own
+        # block can still land inside this window: decide it on a later run.
+        pending += 1
         continue
     inspected += 1
     if fire_id in stubbed:
@@ -490,6 +517,11 @@ for fire_id, started, finished in rows:
     sys.stdout.write("STUB\t%s\t%s\t%s\n" % (fire_id, started, finished))
 
 sys.stdout.write("INSPECTED\t%d\n" % inspected)
+if pending:
+    sys.stderr.write(
+        "tick-log-append: %d completed fire(s) left undecided, window still open\n"
+        % pending
+    )
 PY
 }
 
