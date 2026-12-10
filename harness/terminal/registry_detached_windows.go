@@ -112,9 +112,9 @@ func signalKill(pid int) error {
 	return killProcess(pid)
 }
 
-// groupRefused: TerminateProcess answers no group-refusal of its own - a denied handle is
-// an open error, never a signal the kernel could not deliver - so nothing to settle.
-func groupRefused(error) bool { return false }
+// signalRefused: TerminateProcess answers no group-refusal of its own - a denied handle
+// is an open error, never a signal the kernel could not deliver - so nothing to settle.
+func signalRefused(error) bool { return false }
 
 // killProcess hard-stops one pid. An already-dead pid answers nil - the caller's
 // liveness re-check settles it.
