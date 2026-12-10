@@ -571,7 +571,6 @@
   padding: 0 0 0 4px;
   min-height: 0;
   cursor: default;
-  font-family: var(--mono);
   font-size: 11.5px;
   color: var(--text-dim);
 }

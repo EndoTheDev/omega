@@ -1075,7 +1075,6 @@
   .not-saved {
     margin: 0 12px 4px;
     padding-left: 4px;
-    font-family: var(--mono);
     font-size: 11.5px;
     color: var(--warn);
   }
