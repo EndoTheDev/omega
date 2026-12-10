@@ -220,27 +220,31 @@ zone focuses/reorders within the target's bar. A pane's OWN edge
 half-zones split that pane - center body drops stay focus-only.
 A STACKED MEMBER'S HEADER ROW IS NOT A BODY ZONE: a release there takes
 the stack path instead (the section seat, below), never a split.
-Refusals render the hatched-red ghost with the reason (depth caps, a
-grown re-growth, the locked sessions tab - it never leaves the left
-shell).
+Refusals render the hatched-red ghost with the reason: a pane of the
+gesture vanished, a shell or sidebar asked to split ("a shell stacks
+its views - it never splits"), the locked sessions tab as the dragged
+view (it never leaves the left shell), a multi-instance tab asked to
+join or host (its own session state is the instance).
 
-**The sidebar shape law (canvas C2)**: a sidebar is TABS + a STACK.
-It stacks panes (a column split, drop on the body's top/bottom half)
-and NEVER puts two columns of content side by side - the shell's two
-columns ARE the two sidebars, so the split-sidebar gesture is DELETED,
-not refused: a sidebar body has no left/right half at all
-(`zoneForPointer`, composables/dockdnd.ts, reads a sidebar's vertical
-lane only), and its panes' actions menu carries no "split right"
-(`splitFitsZone`, composables/panes.ts). One predicate answers the
-pointer, the menu and the store's split law, so no entry point can
-offer what the shape forbids; the hatched-red "a sidebar stacks - it
-never splits into columns" line survives only as the pure law's guard.
-The strip identity follows the ZONE, not the marker: a pane inside a
-sidebar's stack is a sidebar pane (28px icon chips, no `+`, no split
-actions), so the icons-bleeding-at-the-sidebar-bottom class - a text
-strip crushed into a narrow column - cannot come back through a stack
-leaf. The column split that grew the bleed is deleted; no overflow fix
-is owed to the deleted element.
+**The sidebar shape law (canvas C2)**: a pinned shell (left, right,
+bottom) is TABS + ONE container. It stacks its views as collapsible
+rows of that one container - a chip released on a chip, on a member's
+header row, or on the shell's body half (the top half takes the first
+seat, the bottom half appends) - and it NEVER splits: no column split,
+no row split, no local split tree. The shell's two columns ARE the two
+sidebars, so the split-sidebar gesture is DELETED, not refused: a
+sidebar body has no left/right half at all (`zoneForPointer`,
+composables/dockdnd.ts, reads a sidebar's vertical lane only), its
+actions menu carries no "split right" (`splitFitsZone`,
+composables/panes.ts), and the store's split law refuses a shell's
+split from every entry point (`splitLawRefusal`, dock.ts). The
+hatched-red "a shell stacks its views - it never splits" line survives
+as the pure law's guard, so no gesture reaches a shape the law forbids.
+The sidebar's strip identity is its own: 28px icon chips with no `+` and
+no split actions, so the icons-bleeding-at-the-sidebar-bottom class - a
+text strip crushed into a narrow column - cannot come back. The column
+split that grew the bleed is deleted; no overflow fix is owed to the
+deleted element.
 
 The universal panel band (`components/ui/TabBand.vue`) is a geometry
 contract too: every tab panel (module tabs: files, cron, logs, skills,
@@ -508,16 +512,16 @@ Everything else animates through `transition`, not keyframes.
   is the one predicate, fed by the pane's own measured width; an
   icon-only chip keeps its `aria-label` and `title`, a text chip reads
   its own label.
-- **THE SIDEBAR SHAPE** (canvas C2): a sidebar is one column of
-  content - a tab bar plus a vertical STACK of panes. It never holds
-  two columns side by side; the shell's two columns ARE the two
-  sidebars. `resetSidebarShape` (dock.ts) is the ONE-TIME migration
-  behind the record bump (v3 -> v4): a sidebar that carried a local
-  split tree - the deleted model's work - resets to the clean default
-  on the first load of an older record, while center and bottom
-  layouts load untouched. The boot counts a repair receipt for it
+- **THE SIDEBAR SHAPE** (canvas C2): a pinned shell (left, right,
+  bottom) is one column of content - a tab bar plus ONE container whose
+  views stack as collapsible rows. It never holds two columns side by
+  side; the shell's two columns ARE the two sidebars. Record v5 writes
+  that shape: a record below it that carries a shell's saved local
+  split tree - the deleted two-card model's work - folds into one
+  container on load (`foldGrownViews`, dock.ts), while a main-area
+  layout has no such tree and loads untouched. The boot counts a repair
   (`bootRepairs`, the raw record backs up first), and the boot's own
-  re-persist writes v4 so the reset never runs twice.
+  re-persist writes v5 so the fold never runs twice.
 - **THE STACK PERSISTS** (a `members` list on the record's tab): a view dragged onto a tab
   becomes that container's member and the grouping rides the layout record as per-user
   state - the tree stays the single truth, no manifest declares a group, and a record
