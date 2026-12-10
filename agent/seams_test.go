@@ -231,7 +231,7 @@ func TestCapsuleOwnerFacesLeaveTheTree(t *testing.T) {
 		}
 		if d.IsDir() {
 			switch d.Name() {
-			case ".git", "bin", "webui", "node_modules", "dist", ".nuxt", ".worktrees", "harness", "deploy", "diag", "scripts":
+			case ".git", "bin", "webui", "node_modules", "dist", ".nuxt", ".worktrees", "harness", "diag", "scripts":
 				return filepath.SkipDir
 			}
 			return nil

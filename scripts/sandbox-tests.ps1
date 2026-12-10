@@ -4,14 +4,15 @@
 #
 #   host   powershell -File scripts\sandbox-tests.ps1 -Worktree <path> [-Gates go-vet,go-test,webui]
 #          stages the tree and the toolchains it needs into the folder that
-#          bench\windows-sandbox.wsb maps (C:\bench), starts a sandbox through the wsb
+#          scripts\bench\windows-sandbox.wsb maps (C:\bench), starts a sandbox through the wsb
 #          CLI, shares that folder into it, runs the gates there as SYSTEM and stops
 #          the sandbox. Exit 0 only when every gate exited 0.
 #
 #   guest  -Guest
 #          runs inside the sandbox: a pending spec means run the gates and write the
-#          receipt into the shared folder; no spec means hand over to sandbox-smoke.ps1,
-#          so opening the sandbox by hand still proves the desktop boot.
+#          receipt into the shared folder; no spec means hand over to the smoke
+#          (scripts\bench\sandbox-smoke.ps1), so opening the sandbox by hand still
+#          proves the desktop boot.
 #
 # The host drives the wsb CLI because it is the one sandbox surface that reports a
 # guest exit code; a .wsb logon command only fires for an interactive sign-in, which an
@@ -282,7 +283,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $Worktree 'go.mod'))) {
     Stop-Fatal "$Worktree is not an omega checkout (no go.mod)"
 }
 if (-not $Wsb) {
-    $Wsb = Join-Path (Split-Path -Parent $PSScriptRoot) 'bench\windows-sandbox.wsb'
+    $Wsb = Join-Path $PSScriptRoot 'bench\windows-sandbox.wsb'
 }
 if (-not (Test-Path -LiteralPath $Wsb)) { Stop-Fatal "no sandbox config at $Wsb" }
 $config = [xml](Get-Content -LiteralPath $Wsb -Raw)
@@ -425,7 +426,7 @@ try {
     # The guest runs the script from the mapped folder, so the copy there is the one
     # the .wsb's logon command finds.
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'sandbox-tests.ps1') -Destination (Join-Path $BenchRoot 'sandbox-tests.ps1') -Force
-    $smokeSource = Join-Path (Split-Path -Parent $PSScriptRoot) 'bench\sandbox-smoke.ps1'
+    $smokeSource = Join-Path $PSScriptRoot 'bench\sandbox-smoke.ps1'
     if (Test-Path -LiteralPath $smokeSource) {
         Copy-Item -LiteralPath $smokeSource -Destination (Join-Path $BenchRoot 'sandbox-smoke.ps1') -Force
     }

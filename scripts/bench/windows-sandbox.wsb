@@ -15,8 +15,8 @@
   </MappedFolders>
   <LogonCommand>
     <!-- A pending test spec runs the battery (scripts/sandbox-tests.ps1 -Guest); with
-         none, the guest hands over to sandbox-smoke.ps1, so opening the sandbox by
-         hand still proves the desktop boot. -->
+         none, the guest hands over to the copy of scripts/bench/sandbox-smoke.ps1, so
+         opening the sandbox by hand still proves the desktop boot. -->
     <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "if (Test-Path 'C:\bench\sandbox-tests.ps1') { &amp; 'C:\bench\sandbox-tests.ps1' -Guest } else { &amp; 'C:\bench\sandbox-smoke.ps1' }"</Command>
   </LogonCommand>
 </Configuration>

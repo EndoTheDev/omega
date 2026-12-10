@@ -9,16 +9,18 @@ set -euo pipefail
 # container. Every step leaves a receipt under $BENCH_OUT/<run-id>/ and RESULT.txt says
 # whether the whole run passed.
 #
-# Requires: Docker with the Linux engine, curl, host port 18099 free, run from the
-# repository root.
+# Requires: Docker with the Linux engine, curl, host port 18099 free. Run it from
+# anywhere inside the checkout: the compose file is resolved from this script's own
+# folder, and the build context is the checkout root.
 
 PORT=18099
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE="http://127.0.0.1:${PORT}"
 
 RUN_ID="$(date -u +%Y%m%dt%H%M%Sz)-$$"
 OUT="${BENCH_OUT:-D:/dev/bench}/${RUN_ID}"
 PROJECT="omega-bench-${RUN_ID}"
-COMPOSE=(docker compose -p "$PROJECT" -f docker/bench-compose.yml)
+COMPOSE=(docker compose -p "$PROJECT" -f "$SCRIPT_DIR/bench/bench-compose.yml")
 
 START_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 VERSION="$(git describe --tags --exact-match 2>/dev/null || echo dev)-$(git rev-parse --short HEAD)"

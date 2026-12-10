@@ -27,7 +27,7 @@ RUN go build -trimpath -ldflags "-X main.omegaVersion=${BENCH_VERSION}" -o /usr/
 #   - approvals off keeps a flagged tool from waiting on a human mid-receipt.
 RUN useradd --create-home --uid 1000 --shell /bin/bash omega \
  && mkdir -p /home/omega/.omega/config
-COPY docker/bench-config.yaml /home/omega/.omega/config/config.yaml
+COPY scripts/bench/bench-config.yaml /home/omega/.omega/config/config.yaml
 RUN chown -R omega:omega /home/omega
 
 USER omega

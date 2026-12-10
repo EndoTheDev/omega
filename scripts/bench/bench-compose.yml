@@ -4,8 +4,8 @@
 services:
   omega:
     build:
-      context: ..
-      dockerfile: docker/Dockerfile.test
+      context: ../..
+      dockerfile: scripts/bench/Dockerfile.test
       args:
         BENCH_VERSION: ${BENCH_VERSION:-bench}
     image: omega-bench:local
