@@ -37,7 +37,7 @@ import {
   modulesNavCategory,
   withSubgroups,
 } from "../app/components/settings/settingsNav.ts";
-import { extensionsRows } from "../app/components/shell/extensionsRows.ts";
+import { extensionsRows, sortModuleRows } from "../app/components/shell/extensionsRows.ts";
 import type { ModuleRow, OmegaExtension } from "../app/composables/omega.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -218,6 +218,27 @@ test("prompt is an always-on row: no switch, read off the introspection", () => 
   assert.equal(row!.label, "prompt", "the wire id is the row label");
   assert.equal(row!.toggleable, false, "prompt must render no switch");
   assert.equal(row!.state, "mounted", "an always-on row is mounted, never disabled");
+  // the switch seat is gated on row.toggleable, so this row renders the chip branch
+  assert.match(section, /v-if="seamAvailable && row\.toggleable"/);
+  assert.match(section, /class="module-alwayson/);
+});
+
+// 4c.
+test("notifications is an always-on row: the leading group, no switch", () => {
+  // The finished-things store is plumbing: the dock's Notifications chip, the approval
+  // gate and cron read it. The frontend carries no second list - the row is
+  // non-toggleable because GET /modules says so, and the section renders the chip.
+  const ext = { name: "notifications", description: "the finished-things store behind the dock chip", commands: 1, seams: ["notifications"], tool_names: [], command_names: [] } as OmegaExtension;
+  const mod = { name: "notifications", state: "mounted", toggleable: false, dependents: ["cron", "delegate"] } as ModuleRow;
+  const cron = { name: "cron", state: "mounted", toggleable: true, dependents: [] } as ModuleRow;
+  const rows = sortModuleRows(extensionsRows([ext], [], [mod, cron]));
+  const row = rows.find((r) => r.name === "notifications");
+  assert.ok(row, "the notifications row is missing");
+  assert.equal(row!.label, "notifications", "the wire id is the row label");
+  assert.equal(row!.toggleable, false, "notifications must render no switch");
+  assert.equal(row!.state, "mounted", "an always-on row is mounted, never disabled");
+  assert.equal(rows[0]!.name, "notifications", "an always-on row leads the list, above the switchable rows");
+  assert.deepEqual(row!.dependents, ["cron", "delegate"], "the dependents annotation names the modules that need the seam");
   // the switch seat is gated on row.toggleable, so this row renders the chip branch
   assert.match(section, /v-if="seamAvailable && row\.toggleable"/);
   assert.match(section, /class="module-alwayson/);

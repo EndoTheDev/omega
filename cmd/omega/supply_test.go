@@ -406,10 +406,13 @@ func TestAgentLayerWithoutStoreToggleKeepsTheSupply(t *testing.T) {
 		t.Fatalf("premise broken: the config switch names store (%v)", cfg.Disabled.Modules)
 	}
 
-	_, st, logger, _, _, _, _, _, _, _, err := newAgent(cfg, cfgPath, nil, trustFlags{})
+	_, st, logger, pctx, reg, _, _, _, _, _, err := newAgent(cfg, cfgPath, nil, trustFlags{})
 	if err != nil {
 		t.Fatalf("newAgent: %v", err)
 	}
+	// The mounted capsules close what they opened (the finished-things store keeps a
+	// sqlite handle). Without the teardown TempDir cleanup meets the live file on Windows.
+	t.Cleanup(func() { _ = agent.DismountAll(reg, pctx) })
 	if logger != nil {
 		t.Cleanup(func() { logger.Close() })
 	}

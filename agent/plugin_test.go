@@ -229,6 +229,46 @@ func TestDisabledListIgnoresAlwaysOn(t *testing.T) {
 	}
 }
 
+// TestDisabledListIgnoresNotifications: the finished-things store is in the always-on
+// tier, so a stale `disabled:` entry naming it is ignored with one boot line and the
+// module still mounts - the dock chip, the approval gate and cron keep their seam. Cron
+// mounts with it, because the seam its Requires edge names never went away.
+func TestDisabledListIgnoresNotifications(t *testing.T) {
+	var lines []string
+	old := warnIgnoredDisabled
+	warnIgnoredDisabled = func(format string, args ...any) {
+		lines = append(lines, fmt.Sprintf(format, args...))
+	}
+	defer func() { warnIgnoredDisabled = old }()
+
+	plugins := []Plugin{
+		alwaysOnPlugin{name: "notifications", provides: []string{"notifications"}},
+		testPlugin{name: "cron", requires: []string{"notifications"}, mount: func(*Context) error { return nil }, toggleable: true},
+	}
+	reg, err := MountAllAPI(plugins, &Context{}, nil, []string{"notifications"})
+	if err != nil {
+		t.Fatalf("a stale always-on entry killed the start: %v", err)
+	}
+	states := map[string]string{}
+	for _, m := range reg.Modules() {
+		states[m.Name] = m.State
+	}
+	if states["notifications"] != "mounted" {
+		t.Fatalf("notifications state = %q, want mounted (the entry is ignored, not applied)", states["notifications"])
+	}
+	if states["cron"] != "mounted" {
+		t.Fatalf("cron state = %q, want mounted (its required seam is still on)", states["cron"])
+	}
+	if len(lines) != 1 {
+		t.Fatalf("want exactly one boot line, got %v", lines)
+	}
+	for _, want := range []string{`"notifications"`, "always-on tier", "stays on"} {
+		if !strings.Contains(lines[0], want) {
+			t.Fatalf("the boot line lost %q: %s", want, lines[0])
+		}
+	}
+}
+
 // TestDisabledListStillRefusesUnknownNonToggleable: only the tier's names are ignored.
 // Any other plugin without the Toggleable opt-in stays a loud boot error.
 func TestDisabledListStillRefusesUnknownNonToggleable(t *testing.T) {
