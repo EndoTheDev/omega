@@ -53,9 +53,12 @@ func signalKill(pid int) error {
 // whose kernel answers a dead group with ESRCH.
 var groupSignal = syscall.Kill
 
-// groupRefused reports a signal both the group and the pid answered with EPERM: the one
-// answer a killpg gives where a process may not be signalled at all.
-func groupRefused(err error) bool { return errors.Is(err, syscall.EPERM) }
+// signalRefused reports a group signal the kernel could not deliver because the group
+// takes no signal: darwin answers EPERM where nobody can receive it, and both darwin and
+// linux answer ESRCH where no member is left - gone or going, never running on.
+func signalRefused(err error) bool {
+	return errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.ESRCH)
+}
 
 // signalGroup signals the group led by pid. XNU's killpg answers EPERM where Linux
 // answers ESRCH: a group whose only member is a zombie, or a group with nobody left,

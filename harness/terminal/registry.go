@@ -515,11 +515,14 @@ func (r *Registry) Kill(id string) (string, error) {
 		termErr = watcher.tree.term(pid)
 	}
 	r.mu.Unlock()
-	if termErr != nil && owned && groupRefused(termErr) {
-		// a group signal the kernel refused is not proof the shell still runs: darwin
+	if termErr != nil && owned && signalRefused(termErr) {
+		// A group signal the kernel refused is not proof the shell still runs: darwin
 		// answers EPERM when nobody in the group can take it (a zombie leader, an empty
-		// group) where linux answers ESRCH. The reaper is this registry's authority on
-		// its own child, so a refusal waits for that verdict before it becomes a failure.
+		// group), and a group already fully gone answers ESRCH - the exact window where
+		// the reaper is about to record the real exit. The reaper is this registry's
+		// authority on its own child, so a refusal waits for that verdict before it can
+		// become a failure. An unowned entry has no such authority: there the raw signal
+		// error is the honest answer.
 		select {
 		case <-watcher.done:
 			termErr = nil

@@ -161,6 +161,83 @@ func TestFindLeavesReaperOwnedExit(t *testing.T) {
 	}
 }
 
+// TestKillWaitsForReaperOnGoneGroup is the deterministic pin for the second signal-refusal
+// shape: the group is fully gone (ESRCH), not merely refusing (EPERM), and a Kill landing
+// in that window must wait for its own reaper's verdict instead of answering the raw
+// kernel error. The seeded pid is a group no kernel hands out, so the term really answers
+// "no such process" without a process to arrange; the reaper stays live until the test
+// records the verdict, so an unfixed Kill (which never waits) answers at once.
+func TestKillWaitsForReaperOnGoneGroup(t *testing.T) {
+	skipOnWindows(t) // the refusal shapes are the POSIX group-signal contract
+	r := NewRegistry(RegistryConfig{Home: t.TempDir(), KillGraceSeconds: 1, LogMaxBytes: DefaultLogMaxBytes})
+	const gonePID = 1 << 30
+	e := &Entry{
+		ID: "gone", Command: "sleep 30 & wait", PID: gonePID, StartedAt: time.Now().Unix(),
+		LogPath: filepath.Join(r.logsDir(), "gone.log"), done: make(chan struct{}),
+	}
+	r.mu.Lock()
+	r.entries[e.ID] = e
+	r.reapers[e.PID] = &reaper{done: e.done}
+	r.mu.Unlock()
+
+	replied := make(chan struct{})
+	var reply string
+	var killErr error
+	go func() {
+		reply, killErr = r.Kill("gone")
+		close(replied)
+	}()
+
+	// The reaper owns this pid and has not recorded yet, so Kill has no honest answer
+	// to give and must wait. A Kill that surfaces the kernel error does it here, at once.
+	select {
+	case <-replied:
+		t.Fatalf("Kill answered while its own reaper was live: %q err=%v", reply, killErr)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// The verdict the reaper would record.
+	code := 0
+	r.mu.Lock()
+	e.Exited, e.ExitCode, e.FinishedAt = true, &code, time.Now().Unix()
+	close(e.done)
+	delete(r.reapers, e.PID)
+	r.mu.Unlock()
+
+	<-replied
+	if killErr != nil {
+		t.Fatalf("Kill surfaced the kernel error instead of the reaper's verdict: %v", killErr)
+	}
+	if !strings.Contains(reply, "stopped") && !strings.Contains(reply, "already exited") {
+		t.Fatalf("Kill reply: %q", reply)
+	}
+}
+
+// TestKillRefusalAnswersUnchangedForUnowned is the other side of the rule: an entry no
+// reaper owns keeps the raw signal answer - there is no verdict coming to wait for. pid 1
+// is alive on every host and refused before any signal is sent (not one child's group),
+// so the error is the honest one with nothing to arrange.
+func TestKillRefusalAnswersUnchangedForUnowned(t *testing.T) {
+	skipOnWindows(t)
+	r := NewRegistry(RegistryConfig{Home: t.TempDir(), KillGraceSeconds: 1, LogMaxBytes: DefaultLogMaxBytes})
+	e := &Entry{
+		ID: "orphan", Command: "init", PID: 1, StartedAt: time.Now().Unix(),
+		LogPath: filepath.Join(r.logsDir(), "orphan.log"), done: make(chan struct{}),
+	}
+	r.mu.Lock()
+	r.entries[e.ID] = e
+	r.mu.Unlock()
+
+	start := time.Now()
+	reply, err := r.Kill("orphan")
+	if err == nil || !strings.Contains(err.Error(), "TERM pid 1") {
+		t.Fatalf("an unowned entry must answer the raw signal error, got %q err=%v", reply, err)
+	}
+	if elapsed := time.Since(start); elapsed >= termSettle {
+		t.Fatalf("an unowned entry waited for a verdict nobody owns: %v", elapsed)
+	}
+}
+
 // TestKillEscalation proves the TERM-then-KILL contract.
 func TestKillEscalation(t *testing.T) {
 	skipOnWindows(t)
