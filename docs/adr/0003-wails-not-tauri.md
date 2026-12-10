@@ -1,6 +1,6 @@
 # ADR 0003: the desktop shell is Wails, not Tauri
 
-Status: accepted (the shell itself is planned; the choice is settled)
+Status: accepted (the shell is built; see [ADR 0010](0010-embedded-core-desktop-shell.md))
 
 ## Context
 

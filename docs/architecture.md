@@ -456,10 +456,9 @@ A session's surface exists in exactly one of three layers:
    boots and persists, only the management face is gone. In the
    every-capsule-removed proof build the sqlite driver rides the
    capsule package out entirely, so the fallback is the host's
-   in-memory proof supply (`cmd/omega/proofstore.go`, written by
-   scripts/proof-strip.py): the chat face answers, persistence is the
-   store capsule's opinion and rides out with it - that is the proof
-   script's PASS line.
+   in-memory proof supply (`cmd/omega/proofstore.go`): the chat face
+   answers, persistence is the store capsule's opinion and rides out
+   with it.
 
 ## The session store: JSONL files, derived index
 

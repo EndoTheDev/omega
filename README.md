@@ -126,9 +126,12 @@ All modules are in-process Go packages under `harness/`. See
 | Web UI           | [docs/webui.md](docs/webui.md)                     |
 | Approval gate    | [docs/approvals.md](docs/approvals.md)             |
 | Extensions       | [docs/modules.md](docs/modules.md)                 |
+| Extension SDK    | [docs/sdk.md](docs/sdk.md)                         |
 | Project Trust    | [docs/project-trust.md](docs/project-trust.md)     |
 | Architecture     | [docs/architecture.md](docs/architecture.md)       |
+| Design decisions | [docs/adr/README.md](docs/adr/README.md)           |
 | Landing pipeline | [docs/pipeline.md](docs/pipeline.md)               |
+| Review gate      | [docs/release-gate.md](docs/release-gate.md)       |
 | Troubleshooting  | [docs/troubleshooting.md](docs/troubleshooting.md) |
 
 ## License
