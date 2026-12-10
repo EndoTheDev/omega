@@ -1478,12 +1478,41 @@ export function reorderMembers(
   });
 }
 
-/** THE SASH between two adjacent members: the pair trades height and every other member
- *  keeps the px the gesture measured. `sashIndex` is the view ABOVE the sash in
- *  containerViews order, `startPx` the measured heights in that same order. A collapsed
- *  member is a floor (its row height is all it holds), so a sash beside one is inert; the
- *  weights written are px-shaped and the render shares by ratio, so a pane resize keeps the
- *  proportions and nothing lands past the pane's bottom. */
+/** THE SASH'S PAIR: the nearest open member above the sash and the nearest open member
+ *  below it, in containerViews order. A collapsed member is a fixed bar at its header
+ *  height, so it never takes part in a trade - the open members around it trade instead.
+ *  null when a side holds no open member: that drag has nothing to move. */
+export function resolveSashPair(
+  views: readonly DockTab[],
+  collapsed: readonly string[],
+  sashIndex: number,
+): { above: number; below: number } | null {
+  if (sashIndex < 0 || sashIndex + 1 >= views.length) return null;
+  const closed = new Set(collapsed);
+  let above = -1;
+  for (let i = sashIndex; i >= 0; i--) {
+    if (!closed.has(sectionKeyOf(views[i]!))) {
+      above = i;
+      break;
+    }
+  }
+  let below = -1;
+  for (let i = sashIndex + 1; i < views.length; i++) {
+    if (!closed.has(sectionKeyOf(views[i]!))) {
+      below = i;
+      break;
+    }
+  }
+  if (above < 0 || below < 0) return null;
+  return { above, below };
+}
+
+/** THE SASH at `sashIndex`: the nearest open member above it and the nearest open member
+ *  below it trade height; a collapsed member between them keeps its row and the px it
+ *  holds. `startPx` is the measured heights in containerViews order. The weights written
+ *  are px-shaped and the render shares by ratio, so a pane resize keeps the proportions
+ *  and nothing lands past the pane's bottom. One open member (or none) on either side
+ *  leaves the drag inert, and the collapsed set is never written. */
 export function dragSectionSash(
   tree: DockNode,
   paneId: string,
@@ -1495,21 +1524,23 @@ export function dragSectionSash(
   const host = findPane(tree, paneId)?.tabs[hostIndex];
   if (!host) return tree;
   const views = containerViews(host);
-  const a = sashIndex;
-  const b = sashIndex + 1;
-  if (a < 0 || b >= views.length) return tree;
-  const closed = new Set(host.collapsed ?? []);
-  if (closed.has(sectionKeyOf(views[a]!)) || closed.has(sectionKeyOf(views[b]!))) return tree;
+  const pair = resolveSashPair(views, host.collapsed ?? [], sashIndex);
+  if (!pair) return tree;
+  const a = pair.above;
+  const b = pair.below;
   const pa = startPx[a] ?? 0;
   const pb = startPx[b] ?? 0;
-  const pair = pa + pb;
+  const span = pa + pb;
   // a pair with no room to trade (unmeasured, or below both floors) keeps its rows
-  if (!(pa > 0) || !(pb > 0) || pair < SECTION_MIN_PX * 2) return tree;
-  const nextA = clamp(pa + deltaPx, SECTION_MIN_PX, pair - SECTION_MIN_PX);
+  if (!(pa > 0) || !(pb > 0) || span < SECTION_MIN_PX * 2) return tree;
+  const nextA = clamp(pa + deltaPx, SECTION_MIN_PX, span - SECTION_MIN_PX);
   if (Math.abs(nextA - pa) < 1) return tree;
-  const sizes: Record<string, number> = {};
+  // a collapsed bar writes nothing: it keeps the px its record already carries
+  const closed = new Set(host.collapsed ?? []);
+  const sizes: Record<string, number> = { ...(host.sizes ?? {}) };
   views.forEach((view, i) => {
-    const px = i === a ? nextA : i === b ? pair - nextA : (startPx[i] ?? 0);
+    if (closed.has(sectionKeyOf(view))) return;
+    const px = i === a ? nextA : i === b ? span - nextA : (startPx[i] ?? 0);
     if (px > 0) sizes[sectionKeyOf(view)] = Math.round(px);
   });
   return cloneTreeWith(tree, (n) => {

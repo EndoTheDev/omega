@@ -216,6 +216,7 @@
     DOCK_DRAFT_FOCUS_KEY,
     containerViews,
     lastTabLocked as lastTabLockedIn,
+    resolveSashPair,
     sectionKeyOf,
     type DockPane as DockPaneNode,
     type DockTab,
@@ -489,8 +490,9 @@
     return sectionCollapsed(view) ? {} : { flexGrow: String(sectionWeight(view)) };
   }
 
-  // THE SASH: only the pair around it trades height (the adjacent-only rule the pane
-  // dividers run); a collapsed member is a floor, so the sash beside one is inert.
+  // THE SASH: the nearest open member above it and the nearest open member below it trade
+  // height (resolveSashPair, the same resolver dragSectionSash reads). A collapsed member is
+  // a fixed bar, so the sash beside one moves the open members around it.
   const stackEl = ref<HTMLElement | null>(null);
 
   /** the sash holds its pointer past the pane's edge; the window listeners already carry
@@ -510,9 +512,10 @@
     if (!tab || !stack) return;
     const views = containerViews(tab);
     const a = views.indexOf(above);
-    const b = a + 1;
-    if (a < 0 || b >= views.length) return;
-    if (sectionCollapsed(views[a]!) || sectionCollapsed(views[b]!)) return;
+    if (a < 0 || a + 1 >= views.length) return;
+    // the pair the drag moves is the nearest OPEN member on each side: a collapsed member
+    // between them never makes the sash inert
+    if (!resolveSashPair(views, tab.collapsed ?? [], a)) return;
     // the gesture's frozen heights, in containerViews order: the drag always pays out from
     // the start vector, so a return stroke lands back where it began
     const startPx: number[] = views.map(() => 0);
