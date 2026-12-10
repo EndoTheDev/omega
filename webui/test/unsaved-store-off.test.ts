@@ -19,6 +19,7 @@ import {
   setTabSessionRef,
   type DockNode,
 } from "../app/composables/dock.ts";
+import { createChatHost, type ChatHost } from "../app/composables/chat.ts";
 
 const webui = fileURLToPath(new URL("..", import.meta.url));
 const repo = fileURLToPath(new URL("../..", import.meta.url));
@@ -133,6 +134,86 @@ describe("app.vue: the store-off new-chat wiring", () => {
       appSrc,
       /watch\(storeOff, \(off\) => \{\s*if \(off\) sessions\.value = \[\];\s*else void refreshSessions\(\);/,
       "off empties to the notice, on re-reads the rows",
+    );
+  });
+});
+
+describe("a draft mounted across the off switch", () => {
+  // the exact shape createChatHost is handed by app.vue, minus the surfaces a claim never touches
+  function host(defaultWorkspace = ""): ChatHost {
+    return createChatHost({
+      setTabSessionRef: () => {},
+      refreshSessions: () => {},
+      sessionRow: () => undefined,
+      markRead: () => {},
+      isFocused: () => false,
+      defaultWorkspace: () => defaultWorkspace,
+    });
+  }
+
+  it("starts as a saved draft: not ephemeral, the default workspace pinned", () => {
+    const h = host("D:/work");
+    const draft = h.ensureState("tab-1", null);
+    assert.equal(draft.ephemeral, false, "store on: a plain draft saves");
+    assert.equal(draft.workspaceIntent, "D:/work", "the default workspace rides the create");
+  });
+
+  it("the store going off claims it: ephemeral, still unbound, no workspace intent sent", () => {
+    const h = host("D:/work");
+    const draft = h.ensureState("tab-1", null);
+    // ChatTab's claim: the watcher fires on the switch, not on a remount
+    h.ensureState("tab-1", null, true);
+    assert.equal(draft.ephemeral, true, "the marker and the ephemeral send follow the switch");
+    assert.equal(draft.sessionId, null, "still unbound until the first send mints the eph- id");
+    // submit's workspace gate: an ephemeral state never rides the create (the 400 shape)
+    const ws = !draft.sessionId && !draft.ephemeral ? draft.workspaceIntent : "";
+    assert.equal(ws, "", "the default workspace does not ride an ephemeral send");
+  });
+
+  it("the bit never flips back: a remount with the store on keeps it unsaved", () => {
+    const h = host();
+    const draft = h.ensureState("tab-1", null);
+    h.ensureState("tab-1", null, true);
+    // a remount passes `isEphemeral || undefined`, and a fresh draft is not ephemeral
+    h.ensureState("tab-1", null, undefined);
+    assert.equal(draft.ephemeral, true, "nothing typed into an unsaved chat is written silently");
+  });
+
+  it("a saved session is not claimed: its own id keeps it on the refusal lane", () => {
+    const h = host();
+    const saved = h.ensureState("tab-2", "s-42");
+    assert.equal(saved.ephemeral, false);
+    // the claim only fires for an unbound chat, so a saved tab never reaches this call
+    assert.equal(saved.sessionId, "s-42", "the store-off saved tab is refused by name instead");
+  });
+
+  it("ChatTab carries the claim watcher on the switch, not only on mount", () => {
+    assert.match(
+      chatTabSrc,
+      /watch\(\s*\(\) => storeOff\.value && !sessionId\.value,[\s\S]{0,160}?host\.ensureState\(stateKey, null, true\);/,
+      "a mounted draft joins the unsaved lane when the store goes off",
+    );
+    assert.match(
+      chatTabSrc,
+      /storeOff\.value && !props\.tab\.sessionRef\)/,
+      "the at-mount draft rides the same lane",
+    );
+  });
+
+  it("the chip reads the claimed bit, so an unnamed draft never shows new chat as unsaved", () => {
+    assert.match(
+      appSrc,
+      /if \(!tab\.sessionRef\) \{[\s\S]{0,240}?const st = tab\.key \? host\.states\.get\(tab\.key\) : undefined;\s*return st\?\.ephemeral \? "not saved" : "new chat";/,
+      "the chip and the marker agree before the first send binds the eph- id",
+    );
+  });
+
+  it("submit's workspace gate is the ephemeral bit, not the binding", () => {
+    const chatSrc = src("/app/composables/chat.ts");
+    assert.match(
+      chatSrc,
+      /const ws = !st\.sessionId && !st\.ephemeral \? st\.workspaceIntent : "";/,
+      "no workspace intent rides an ephemeral send",
     );
   });
 });

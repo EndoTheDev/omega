@@ -292,8 +292,8 @@
     props.tab.sessionRef === EPHEMERAL_DRAFT_REF ? null : props.tab.sessionRef ?? null,
   );
   // The store module off is fully off, so a fresh chat is the unsaved chat. The bit is
-  // captured ONCE at setup and never flips back: a store that returns mid-chat never
-  // writes this conversation silently - the next new chat is the saved one.
+  // one-way (chat.ts ensureState): a store that returns mid-chat never writes this
+  // conversation silently - the next new chat is the saved one.
   const storeOff = computed(() => modulesOff.value.has("store"));
   // the ephemeral bit: the draft marker, a bound `eph-` id, or a fresh chat while the
   // store is off - a reload re-mints the state, so the no-persist contract rides the binding
@@ -305,6 +305,17 @@
   // ensure BEFORE the computeds read the map: setup runs pre-render
   host.ensureState(stateKey, sessionId.value, isEphemeral || undefined);
   const state = computed(() => host.states.get(stateKey));
+
+  // The store going off CLAIMS a mounted draft: an unbound chat that never sent becomes
+  // the unsaved chat in place, exactly the state a tab minted after the switch gets - the
+  // marker shows, the send is the ephemeral request, and no workspace intent rides it.
+  // A tab bound to a saved session is NOT claimed; its sends are refused by name instead.
+  watch(
+    () => storeOff.value && !sessionId.value,
+    (claim) => {
+      if (claim) host.ensureState(stateKey, null, true);
+    },
+  );
 
   // THE unsaved marker and its limits, one line above the composer: the user meets the
   // limits here instead of discovering them (no retry/fork, no list row, gone at restart).
@@ -1030,6 +1041,7 @@
           if (st && st.sessionId === boundEph) st.sessionId = null;
         })
         .catch(() => {
+          // the probe is advisory: a fault leaves the binding as it was, the send decides
         });
     }
   });

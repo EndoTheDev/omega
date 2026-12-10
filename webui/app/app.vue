@@ -1232,7 +1232,12 @@
       if (tab.sessionRef === EPHEMERAL_DRAFT_REF || tab.sessionRef?.startsWith("eph-")) {
         return "not saved";
       }
-      if (!tab.sessionRef) return "new chat";
+      if (!tab.sessionRef) {
+        // a draft CLAIMED by the store going off carries the unsaved bit before its first
+        // send mints the eph- id: the chip reads the same marker, never "new chat"
+        const st = tab.key ? host.states.get(tab.key) : undefined;
+        return st?.ephemeral ? "not saved" : "new chat";
+      }
       const s = sessions.value.find((x) => x.id === tab.sessionRef);
       // a session the SIDEBAR list does not carry (an agent home's - the Agents roster is
       // its only door) has no label: the id prefix names the tab, so two agent chats never
