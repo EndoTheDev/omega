@@ -427,11 +427,14 @@ func (lo *cliLoop) commandExtension(name, args string) error {
 func (lo *cliLoop) hostAction(ctx context.Context, a core.CmdAction) error {
 	switch a.Type {
 	case core.CmdRunCompact:
-		lo.printCompact(agent.CompactStartWords(lo.compactBefore(ctx)))
+		// The count is measured once, here, and handed to the compact: the start line and
+		// the done line quote the same conversation.
+		base := lo.compactBefore()
+		lo.printCompact(agent.CompactStartWords(base))
 		// The compact's own words go through the same notifier the automatic arm uses, so
 		// the terminal prints exactly what the log records.
 		runCtx := agent.WithCompactNotice(ctx, lo.printCompact)
-		out, err := agent.CompactSession(runCtx, lo.store, lo.compactor(), lo.sessionID)
+		out, err := agent.CompactSessionAt(runCtx, lo.store, nil, lo.compactor(), lo.sessionID, base)
 		if err != nil {
 			words := agent.CompactFailedWords(err)
 			lo.printCompact(words)
@@ -463,14 +466,9 @@ func (lo *cliLoop) printCompact(words agent.CompactWords) {
 }
 
 // compactBefore is the count a compact starts with: the newest provider-reported run on
-// the loop's own context, else the text estimate.
-func (lo *cliLoop) compactBefore(ctx context.Context) int {
-	for i := len(lo.history) - 1; i >= 0; i-- {
-		if a, ok := lo.history[i].(core.Assistant); ok && (a.PromptTokens > 0 || a.CompletionTokens > 0) {
-			return a.PromptTokens + a.CompletionTokens
-		}
-	}
-	return agent.EstimateTokens(lo.history)
+// the loop's own context, else the text estimate (agent's one measure).
+func (lo *cliLoop) compactBefore() int {
+	return agent.ContextTokens(lo.history)
 }
 
 // compactor is the mounted compact face. The capsule owns the summarizer, the loop owns

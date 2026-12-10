@@ -34,7 +34,6 @@ type ephemeralSession struct {
 	last   *core.LastRunStats
 }
 
-
 // ephRegistry is the server-lifetime map. Concurrency: /chat sends and
 // SSE readers race; the mutex guards the map and each record.
 type ephRegistry struct {
@@ -149,6 +148,32 @@ func (s ephTurnSink) AppendTurnMessage(ctx context.Context, msg core.Message) er
 	}
 	s.r.appendHistory(s.id, msg, time.Now())
 	return nil
+}
+
+// RecordCompact makes an unsaved chat's runs their own compact recorder: the block lands in
+// the record's memory, so the NEXT run derives the shortened wire. Without it the automatic
+// arm would say Done while every later run replayed the uncompacted history.
+func (s *ephTurnSink) RecordCompact(ctx context.Context, summary string, keep int, nums agent.CompactNums) (core.ContextBlock, error) {
+	if summary == "" {
+		return core.ContextBlock{}, fmt.Errorf("compact recorder: no summary to record")
+	}
+	plan, ok := s.r.EphPlan(ctx, s.id)
+	if !ok {
+		return core.ContextBlock{}, fmt.Errorf("ephemeral session %q is gone", s.id)
+	}
+	from, to, keepID, _, ok := agent.CompactSpan(plan, keep)
+	if !ok {
+		return core.ContextBlock{}, fmt.Errorf("compact recorder: no compactable span at keep=%d", keep)
+	}
+	return s.r.AppendEphCompact(ctx, s.id, core.CompactWrite{
+		Summary: summary,
+		From:    from,
+		To:      to,
+		Keep:    keepID,
+		Tier:    1,
+		Before:  nums.Before,
+		After:   nums.After,
+	})
 }
 
 // commit is the run-end epilogue.
@@ -270,7 +295,6 @@ func (r *ephRegistry) compactionCarry(id string) ([]core.StoredMessage, []core.C
 	}
 	return append([]core.StoredMessage(nil), s.rows...), append([]core.ContextBlock(nil), s.blocks...), true
 }
-
 
 // snapshot copies the record's items.
 func (r *ephRegistry) snapshotItems(id string) []transcriptItem {

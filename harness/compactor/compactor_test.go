@@ -2,6 +2,8 @@ package compactor
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -36,7 +38,6 @@ func summarizer(summary string) *testutil.Fake[agent.Provider] {
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)
 }
-
 
 // summarizerPrompt returns the single user prompt the compactor handed its provider.
 func summarizerPrompt(t *testing.T, provider *testutil.Fake[agent.Provider]) string {
@@ -227,7 +228,7 @@ func TestCompactNowFloor(t *testing.T) {
 		config:   agent.CompactionConfig{Enabled: true, KeepLast: 2},
 	}
 	answer, err := c.CompactNow(context.Background(), agent.CompactRequest{
-		Wire: []core.Message{core.NewUser("one"), core.NewAssistant("two"), core.NewUser("three")},
+		Wire:      []core.Message{core.NewUser("one"), core.NewAssistant("two"), core.NewUser("three")},
 		LiveStart: 1, Keep: -1,
 	})
 	if err != nil {
@@ -242,7 +243,7 @@ func TestCompactNowFloor(t *testing.T) {
 func TestCompactNowDisabled(t *testing.T) {
 	c := &Compactor{provider: summarizer("a summary"), config: agent.CompactionConfig{Enabled: false, KeepLast: 1}}
 	answer, err := c.CompactNow(context.Background(), agent.CompactRequest{
-		Wire: []core.Message{core.NewUser("one"), core.NewAssistant("two"), core.NewUser("three")},
+		Wire:      []core.Message{core.NewUser("one"), core.NewAssistant("two"), core.NewUser("three")},
 		LiveStart: 1, Keep: -1,
 	})
 	if err != nil {
@@ -450,40 +451,49 @@ func TestCompactNowAnswersTheModelsOwnNumbers(t *testing.T) {
 }
 
 // TestAutomaticCompactSpeaksTheSameLine pins the automatic arm's one wording: a compact the
-// program ran on its own emits the SAME done words the human's /compact prints - chat text
-// and log line from CompactSay.
+// program ran on its own emits the SAME start and done words the human's /compact prints -
+// chat text and log line from CompactStartWords/CompactSay, on the one baseline.
 func TestAutomaticCompactSpeaksTheSameLine(t *testing.T) {
 	c := &Compactor{
-		provider: numberedSummarizer("a summary", 61000, 120),
+		provider: numberedSummarizer("a summary", 14000, 120),
 		config:   agent.CompactionConfig{Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 2},
 	}
+	rec := &fakeRecorder{block: core.ContextBlock{ID: "blk-1", From: 2, To: 10}}
 	var got []agent.CompactWords
-	ctx := agent.WithCompactNotice(sessionCtx("s"), func(w agent.CompactWords) {
+	ctx := agent.WithCompactNotice(agent.WithCompactRecorder(sessionCtx("s"), rec), func(w agent.CompactWords) {
 		got = append(got, w)
 	})
-	if _, err := c.Compact(ctx, longWire(10, 6000)); err != nil {
+	wire := longWire(10, 6000)
+	base := agent.ContextTokens(wire)
+	if _, err := c.Compact(ctx, wire); err != nil {
 		t.Fatalf("Compact: %v", err)
 	}
-	if len(got) != 1 {
-		t.Fatalf("notices = %d, want one for the compact that ran", len(got))
+	if len(got) != 2 {
+		t.Fatalf("notices = %+v, want a start line and a done line", got)
 	}
-	w := got[0]
+	if got[0].State != agent.CompactStateStart {
+		t.Fatalf("first notice = %+v, want the start line", got[0])
+	}
+	if want := "compact: start, " + fmt.Sprint(base) + " tokens before"; got[0].Log != want {
+		t.Fatalf("start log = %q, want %q", got[0].Log, want)
+	}
+	w := got[1]
 	if w.State != agent.CompactStateDone {
 		t.Fatalf("state = %q, want done", w.State)
 	}
-	if want := "Done: from 63795 to"; !strings.HasPrefix(w.Text, want) {
+	if want := "Done: from " + fmt.Sprint(base) + " to "; !strings.HasPrefix(w.Text, want) {
 		t.Fatalf("chat line = %q, want it to open %q", w.Text, want)
 	}
-	if !strings.HasPrefix(w.Log, "compact: done, from 63795 to") {
-		t.Fatalf("log line = %q, want the same numbers the chat got", w.Log)
+	if w.Before != base || w.After <= 0 || w.After >= base || w.Folded == 0 {
+		t.Fatalf("numbers = %+v, want the start count and a smaller after", w)
 	}
-	if w.Before != 63795 || w.Folded == 0 {
-		t.Fatalf("numbers = %+v, want the model's read count plus the retained tail and the folded rows", w)
+	if want := fmt.Sprintf("compact: done, from %d to %d", base, w.After); !strings.HasPrefix(w.Log, want) {
+		t.Fatalf("log line = %q, want the same numbers the chat got", w.Log)
 	}
 }
 
 // TestAutomaticCompactFailureSpeaks pins the automatic arm's failure: the model's own error
-// is the failed line, and the run still returns its wire unchanged.
+// is the failed line (after the start line), and the run still returns its wire unchanged.
 func TestAutomaticCompactFailureSpeaks(t *testing.T) {
 	prov := testutil.New[agent.Provider]("test",
 		core.StreamEnd{Type: "stream_end", FinishReason: "error", Error: "upstream is down"},
@@ -499,11 +509,51 @@ func TestAutomaticCompactFailureSpeaks(t *testing.T) {
 	if _, err := c.Compact(ctx, longWire(10, 6000)); err == nil {
 		t.Fatal("a dead summarizer must surface as an error to the loop")
 	}
-	if len(got) != 1 || got[0].State != agent.CompactStateFailed {
-		t.Fatalf("notices = %+v, want one failed line", got)
+	if len(got) != 2 || got[1].State != agent.CompactStateFailed {
+		t.Fatalf("notices = %+v, want a start line then one failed line", got)
 	}
-	if !strings.Contains(got[0].Log, "upstream is down") {
-		t.Fatalf("log line = %q, want the model's own reason", got[0].Log)
+	if !strings.Contains(got[1].Log, "upstream is down") {
+		t.Fatalf("log line = %q, want the model's own reason", got[1].Log)
 	}
 }
 
+// TestAnUnrecordableAutomaticCompactSaysFailed pins the review's finding: a compact whose
+// block cannot land must never say Done, or the chat reads shortened while the next run
+// replays the whole history. No recorder and a failing recorder are the same verdict.
+func TestAnUnrecordableAutomaticCompactSaysFailed(t *testing.T) {
+	cfg := agent.CompactionConfig{Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 2}
+	cases := []struct {
+		name string
+		ctx  context.Context
+		want string
+	}{
+		{name: "no recorder", ctx: sessionCtx("no-rec"), want: "no compact recorder"},
+		{
+			name: "recorder refuses",
+			ctx:  agent.WithCompactRecorder(sessionCtx("rec-fails"), &fakeRecorder{err: errors.New("store is down")}),
+			want: "record compact: store is down",
+		},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &Compactor{provider: numberedSummarizer("a summary", 14000, 120), config: cfg}
+			var got []agent.CompactWords
+			ctx := agent.WithCompactNotice(tt.ctx, func(w agent.CompactWords) {
+				got = append(got, w)
+			})
+			if _, err := c.Compact(ctx, longWire(10, 6000)); err != nil {
+				t.Fatalf("Compact: %v", err)
+			}
+			if len(got) != 2 {
+				t.Fatalf("notices = %+v, want a start line and one outcome", got)
+			}
+			last := got[len(got)-1]
+			if last.State != agent.CompactStateFailed {
+				t.Fatalf("state = %q, want failed - nothing durable landed", last.State)
+			}
+			if !strings.Contains(last.Log, tt.want) {
+				t.Fatalf("log line = %q, want it to carry %q", last.Log, tt.want)
+			}
+		})
+	}
+}

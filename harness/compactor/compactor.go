@@ -182,6 +182,10 @@ func (c *Compactor) Compact(ctx context.Context, messages []core.Message) ([]cor
 	if !plan.Fire {
 		return messages, nil
 	}
+	// The same start line the human's /compact logs: the count is measured here, on the
+	// wire this compact is about to fold.
+	base := agent.ContextTokens(messages)
+	agent.EmitCompactNotice(ctx, agent.CompactStartWords(base))
 	answer, err := c.CompactNow(ctx, agent.CompactRequest{Wire: messages, LiveStart: req.LiveStart, Keep: plan.Keep})
 	if err != nil {
 		// The automatic arm speaks the same four lines the human's /compact does: a compact
@@ -190,21 +194,29 @@ func (c *Compactor) Compact(ctx context.Context, messages []core.Message) ([]cor
 		return messages, err
 	}
 	if answer.Summary == "" {
+		agent.EmitCompactNotice(ctx, agent.CompactSay(agent.CompactOutcome{
+			Why: "the compactor had nothing to summarize (a short conversation, or compaction is off)",
+		}))
 		return messages, nil
 	}
 	end := len(messages) - answer.Keep
 	if end < req.LiveStart {
 		end = req.LiveStart
 	}
-	before, after := agent.CompactNumbers(answer, messages[:req.LiveStart], messages[req.LiveStart:end], messages[end:])
+	before, after := agent.CompactNumbers(base, answer, messages[req.LiveStart:end])
 	nums := agent.CompactNums{Before: before, After: after}
-	// The store half: a block the run cannot write leaves the in-memory compact as the
-	// emergency shape it is - no error into the model, the next run re-derives the truth.
-	var from, to int64
-	if rec := agent.CompactRecorderFromContext(ctx); rec != nil {
-		if block, rerr := rec.RecordCompact(ctx, answer.Summary, answer.Keep, nums); rerr == nil {
-			from, to = block.From, block.To
-		}
+	// A compact nobody can record is a compact the NEXT run pays for again. The in-memory
+	// wire still goes back to the caller (the emergency shape), but the human hears the
+	// failed words instead of a Done the durable history does not back.
+	rec := agent.CompactRecorderFromContext(ctx)
+	if rec == nil {
+		agent.EmitCompactNotice(ctx, agent.CompactFailedWords(fmt.Errorf("no compact recorder: the summary would not survive this run")))
+		return agent.CarrierWire(messages, req.LiveStart, end, answer.Summary, 0, 0), nil
+	}
+	block, rerr := rec.RecordCompact(ctx, answer.Summary, answer.Keep, nums)
+	if rerr != nil {
+		agent.EmitCompactNotice(ctx, agent.CompactFailedWords(fmt.Errorf("record compact: %w", rerr)))
+		return agent.CarrierWire(messages, req.LiveStart, end, answer.Summary, 0, 0), nil
 	}
 	agent.EmitCompactNotice(ctx, agent.CompactSay(agent.CompactOutcome{
 		Compacted: true,
@@ -212,10 +224,10 @@ func (c *Compactor) Compact(ctx context.Context, messages []core.Message) ([]cor
 		Kept:      answer.Keep,
 		Before:    before,
 		After:     after,
+		Block:     block.ID,
 	}))
-	return agent.CarrierWire(messages, req.LiveStart, end, answer.Summary, from, to), nil
+	return agent.CarrierWire(messages, req.LiveStart, end, answer.Summary, block.From, block.To), nil
 }
-
 
 // note records the session's first sight and answers whether it was seen before.
 func (c *Compactor) note(ctx context.Context, tokens int) (seen bool, baseline int) {

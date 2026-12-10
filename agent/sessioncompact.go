@@ -119,8 +119,8 @@ func CompactSay(out CompactOutcome) CompactWords {
 		}
 	}
 	return CompactWords{
-		State:  CompactStateDone,
-		Text:   fmt.Sprintf("Done: from %d to %d tokens, %d messages folded", out.Before, out.After, out.Rows),
+		State: CompactStateDone,
+		Text:  fmt.Sprintf("Done: from %d to %d tokens, %d messages folded", out.Before, out.After, out.Rows),
 		Log: fmt.Sprintf("compact: done, from %d to %d tokens, %d messages folded, %d kept verbatim, block %s",
 			out.Before, out.After, out.Rows, out.Kept, out.Block),
 		Before: out.Before,
@@ -189,26 +189,30 @@ func EmitCompactNotice(ctx context.Context, words CompactWords) {
 	}
 }
 
-// CompactNumbers is the pair a finished compact reports, computed in ONE place so the
-// manual arm, the automatic arm and the CLI print the same arithmetic.
-//
-// Both sides are the WHOLE context around the compact: the opening head and the retained
-// tail ride on each side unchanged (so the delta is exactly what the compact moved), and
-// the folded material is the model's own reported prompt count when it gave one. After is
-// the summary it wrote plus those same retained messages. The head and tail are billed with
-// the same 4-chars/token measure the growth gate uses - a provider reports counts only for
-// the prompt it read, and only the compact call reads the folded span.
-func CompactNumbers(answer CompactAnswer, head, material, tail []core.Message) (before, after int) {
-	retained := EstimateTokens(head) + EstimateTokens(tail)
+// CompactNumbers is the pair a finished compact reports, on ONE scale: the conversation's
+// token count at the moment the compact started - the number the start line logged and the
+// context counter shows. The delta is the model's own report: the summarizer read the folded
+// span (ReadTokens, or its text estimate when the provider reported no usage) and wrote the
+// summary (SummaryTokens, or the estimate). The retained messages, the opening head and the
+// summarizer's instruction therefore cancel out of the delta, so "from X to Y" always
+// measures the same conversation the start line named.
+func CompactNumbers(base int, answer CompactAnswer, material []core.Message) (before, after int) {
+	if base < 0 {
+		base = 0
+	}
 	read := answer.ReadTokens
 	if read <= 0 {
 		read = EstimateTokens(material)
 	}
-	summary := answer.SummaryTokens
-	if summary <= 0 {
-		summary = SummaryTokens(answer.Summary)
+	written := answer.SummaryTokens
+	if written <= 0 {
+		written = SummaryTokens(answer.Summary)
 	}
-	return retained + read, retained + summary
+	after = base - read + written
+	if after < 0 {
+		after = 0
+	}
+	return base, after
 }
 
 // EphBlockStore is the unsaved chat's context surface: the same block structure the store
@@ -578,22 +582,29 @@ func CompactSpan(plan ContextPlan, keep int) (from, to, keepID int64, rows int, 
 // written when there is no summary to write: a boundary that drops the middle and keeps
 // nothing in its place is worse than no compact at all.
 func CompactSession(ctx context.Context, store StoreProvider, compactor ContextCompactor, sessionID string) (CompactOutcome, error) {
-	return compactSessionKeep(ctx, store, nil, compactor, sessionID, -1)
+	return compactSessionKeep(ctx, store, nil, compactor, sessionID, -1, 0)
 }
 
 // CompactSessionWithEph is CompactSession for a host that also holds an unsaved chat
 // registry: an `eph-` id compacts IN MEMORY there instead of being refused.
 func CompactSessionWithEph(ctx context.Context, store StoreProvider, eph EphBlockStore, compactor ContextCompactor, sessionID string) (CompactOutcome, error) {
-	return compactSessionKeep(ctx, store, eph, compactor, sessionID, -1)
+	return compactSessionKeep(ctx, store, eph, compactor, sessionID, -1, 0)
+}
+
+// CompactSessionAt is CompactSessionWithEph with the host's own "before" count: the number
+// its start line already logged (the same one the context counter shows), so the done line's
+// X and the start line cannot disagree. baseline <= 0 measures the wire here.
+func CompactSessionAt(ctx context.Context, store StoreProvider, eph EphBlockStore, compactor ContextCompactor, sessionID string, baseline int) (CompactOutcome, error) {
+	return compactSessionKeep(ctx, store, eph, compactor, sessionID, -1, baseline)
 }
 
 // CompactSessionKeep is CompactSession with the retained tail forced (keep >= 0): /new on
 // a machinery-owned conversation keeps one row as a foothold, never zero.
 func CompactSessionKeep(ctx context.Context, store StoreProvider, compactor ContextCompactor, sessionID string, keep int) (CompactOutcome, error) {
-	return compactSessionKeep(ctx, store, nil, compactor, sessionID, keep)
+	return compactSessionKeep(ctx, store, nil, compactor, sessionID, keep, 0)
 }
 
-func compactSessionKeep(ctx context.Context, store StoreProvider, eph EphBlockStore, compactor ContextCompactor, sessionID string, keep int) (CompactOutcome, error) {
+func compactSessionKeep(ctx context.Context, store StoreProvider, eph EphBlockStore, compactor ContextCompactor, sessionID string, keep, baseline int) (CompactOutcome, error) {
 	if sessionID == "" {
 		return CompactOutcome{Why: "no session is bound to this chat yet"}, nil
 	}
@@ -655,7 +666,13 @@ func compactSessionKeep(ctx context.Context, store StoreProvider, eph EphBlockSt
 	if tailStart < 0 {
 		tailStart = 0
 	}
-	before, after := CompactNumbers(answer, plan.Wire[:plan.LiveStart], plan.Wire[plan.LiveStart:tailStart], plan.Wire[tailStart:])
+	// The "before" count is measured on the wire this compact is about to fold, at the
+	// moment of compacting. A host that already logged that count hands it over so both
+	// lines quote one number; without one the same measure runs here.
+	if baseline <= 0 {
+		baseline = ContextTokens(plan.Wire)
+	}
+	before, after := CompactNumbers(baseline, answer, plan.Wire[plan.LiveStart:tailStart])
 	block, err := appendCompact(core.CompactWrite{
 		Summary: answer.Summary,
 		From:    from,

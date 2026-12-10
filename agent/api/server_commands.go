@@ -58,7 +58,6 @@ type compactReport struct {
 	Folded int    `json:"folded,omitempty"`
 }
 
-
 // compactAction is the /compact intent, declared once in core so both hosts read the same
 // name. The capsule declares it (it owns the summarizer, no store); the host holding the
 // session runs it through agent.CompactSession.
@@ -78,36 +77,40 @@ type compactGate struct {
 	done   map[string]chan struct{}
 }
 
-// enter waits for the session's previous compact to finish, then marks this one running.
-// The returned release always clears the mark.
-func (g *compactGate) enter(ctx context.Context, sessionID string) (release func()) {
+// enter waits for the session's compacts ahead of it to finish, then marks this one running.
+// The admission is a loop, not a single wait: several compacts can queue behind one, and the
+// first to finish closes only ITS channel - a waiter that returned on a stale channel would
+// otherwise run beside the compact that took the mark. admitted=false means the context died
+// while waiting and the caller must not run.
+func (g *compactGate) enter(ctx context.Context, sessionID string) (release func(), admitted bool) {
 	g.mu.Lock()
 	if g.active == nil {
 		g.active = map[string]bool{}
 		g.done = map[string]chan struct{}{}
 	}
-	if g.active[sessionID] {
+	for g.active[sessionID] {
 		wait := g.done[sessionID]
 		g.mu.Unlock()
 		select {
 		case <-wait:
 		case <-ctx.Done():
-			return func() {}
+			return func() {}, false
 		}
 		g.mu.Lock()
 	}
+	ch := make(chan struct{})
 	g.active[sessionID] = true
-	g.done[sessionID] = make(chan struct{})
+	g.done[sessionID] = ch
 	g.mu.Unlock()
 	return func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		if ch, ok := g.done[sessionID]; ok {
+		if current, ok := g.done[sessionID]; ok && current == ch {
 			close(ch)
 			delete(g.done, sessionID)
+			delete(g.active, sessionID)
 		}
-		delete(g.active, sessionID)
-	}
+	}, true
 }
 
 // busy reports whether a compact holds the session right now (a send parks).
@@ -121,17 +124,26 @@ func (g *compactGate) busy(sessionID string) bool {
 // actually did. One decision words both lines (agent.CompactSay): the log line and the
 // chat line the caller renders cannot disagree.
 func (s *Server) runCompact(ctx context.Context, sessionID string) (agent.CompactWords, error) {
-	s.logCompact(agent.CompactStartWords(s.compactBefore(ctx, sessionID)))
-	// A compact waits for the answering run: the shortened history must be the one the
-	// next turn reads, never one racing an answer already in flight.
+	// A compact waits for the answering run, then for the compacts ahead of it: the
+	// shortened history must be the one the next turn reads, never one racing an answer
+	// already in flight or a second summary of the same span.
 	s.waitForIdleRun(ctx, sessionID)
-	release := s.compacts.enter(ctx, sessionID)
+	release, admitted := s.compacts.enter(ctx, sessionID)
+	if !admitted {
+		words := agent.CompactFailedWords(ctx.Err())
+		s.logCompact(words)
+		return words, nil
+	}
 	defer func() {
 		release()
 		// A message typed while the compact ran goes out now, against the shortened chat.
 		s.drainQueue(sessionID)
 	}()
-	out, err := agent.CompactSessionWithEph(ctx, s.Store(), &s.eph, s.manualCompactor(), sessionID)
+	// The "before" count is measured HERE, when the compact really starts: the same number
+	// the done line quotes, so a compact queued behind a long answer never logs a stale one.
+	base := s.compactBefore(ctx, sessionID)
+	s.logCompact(agent.CompactStartWords(base))
+	out, err := agent.CompactSessionAt(ctx, s.Store(), &s.eph, s.manualCompactor(), sessionID, base)
 	if err != nil {
 		if errors.Is(err, errNoCompactFace) {
 			return agent.CompactWords{}, err
@@ -191,7 +203,8 @@ func (s *Server) waitForIdleRun(ctx context.Context, sessionID string) {
 }
 
 // compactBefore is the context's token count at the moment a compact starts: the newest
-// provider-reported run on the path when one exists, else the text estimate.
+// provider-reported run on the path when one exists, else the text estimate. agent's
+// ContextTokens is the one measure, so this equals the context counter's number.
 func (s *Server) compactBefore(ctx context.Context, sessionID string) int {
 	var wire []core.Message
 	if isEphemeralID(sessionID) {
@@ -201,10 +214,7 @@ func (s *Server) compactBefore(ctx context.Context, sessionID string) int {
 			wire = plan.Wire
 		}
 	}
-	if prompt, completion := stampedUsage(wire); prompt+completion > 0 {
-		return prompt + completion
-	}
-	return agent.EstimateTokens(wire)
+	return agent.ContextTokens(wire)
 }
 
 // drainQueue starts the turn that delivers rows parked while a compact ran.
@@ -218,7 +228,6 @@ func (s *Server) drainQueue(sessionID string) {
 		s.steers.returnInflight(sessionID)
 	}
 }
-
 
 func (s *Server) handleCommands(w http.ResponseWriter, r *http.Request) {
 	if !getOnly(w, r) {

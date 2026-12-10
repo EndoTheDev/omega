@@ -465,31 +465,34 @@ func TestCompactSayIsTheOneWording(t *testing.T) {
 	}
 }
 
-// TestCompactNumbersPreferTheModelsReport pins ruling 2: what the model READ is the before
-// number (on top of the head+tail both sides carry), what it WROTE is the summary's real
-// size, and only the retained text is billed by the character estimate.
-func TestCompactNumbersPreferTheModelsReport(t *testing.T) {
+// TestCompactNumbersKeepOneBaseline pins the one-scale arithmetic: X is the count the start
+// line logged for this conversation, and Y is that same count with the folded span swapped
+// for the summary - the delta is the model's own report, so "from X to Y" never mixes two
+// scales the way a whole-request count next to a summarizer-only count did.
+func TestCompactNumbersKeepOneBaseline(t *testing.T) {
 	answer := CompactAnswer{Summary: strings.Repeat("s", 800), ReadTokens: 9000, SummaryTokens: 200}
-	head := []core.Message{core.NewUser(strings.Repeat("h", 400))}     // 100 estimated tokens
 	material := []core.Message{core.NewUser(strings.Repeat("m", 1200))} // 300 estimated tokens
-	tail := []core.Message{core.NewUser(strings.Repeat("t", 200))}      // 50 estimated tokens
-	before, after := CompactNumbers(answer, head, material, tail)
-	if want := 150 + 9000; before != want {
-		t.Fatalf("before = %d, want %d (head+tail plus the model's own read count)", before, want)
+	before, after := CompactNumbers(12000, answer, material)
+	if before != 12000 {
+		t.Fatalf("before = %d, want the baseline the start line logged", before)
 	}
-	if want := 150 + 200; after != want {
-		t.Fatalf("after = %d, want %d (head+tail plus the summary the model wrote)", after, want)
+	if want := 12000 - 9000 + 200; after != want {
+		t.Fatalf("after = %d, want %d (baseline minus what the model read plus what it wrote)", after, want)
 	}
 
 	// A provider that reports no usage falls back to the text estimate of the material -
 	// and never claims zero.
 	silent := CompactAnswer{Summary: strings.Repeat("s", 800)}
-	before, after = CompactNumbers(silent, head, material, tail)
-	if want := 150 + 300; before != want {
-		t.Fatalf("silent provider: before = %d, want the material estimate %d", before, want)
+	before, after = CompactNumbers(12000, silent, material)
+	if before != 12000 {
+		t.Fatalf("silent provider: before = %d, want the baseline", before)
 	}
-	if want := 150 + 200; after != want {
-		t.Fatalf("silent provider: after = %d, want %d", after, want)
+	if want := 12000 - 300 + 200; after != want {
+		t.Fatalf("silent provider: after = %d, want %d (the material estimate swapped for the summary)", after, want)
+	}
+
+	// A summary longer than the span it replaced cannot drive the total below zero.
+	if _, after := CompactNumbers(10, CompactAnswer{Summary: "x", ReadTokens: 900, SummaryTokens: 5}, material); after != 0 {
+		t.Fatalf("after = %d, want the floor at 0", after)
 	}
 }
-

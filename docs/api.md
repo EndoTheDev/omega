@@ -481,14 +481,18 @@ same registration seams:
   numbers (the model's reported read and summary counts plus the retained
   head/tail measure). The four states are `start`, `skipped`, `done`,
   `failed`; a summarizer failure is the `failed` line in the chat with
-  200 - only a store without the block surface is 501. The dispatch runs
+  200 - only a store without the block surface is 501. The `before` count
+  is measured once, when the compact starts (the same number the start
+  line logs and the context counter shows), and `after` is that count minus
+  what the summarizer read plus what it wrote. The dispatch runs
   a compact on a context detached from the request (`compactRunTimeout`,
   ten minutes), so a long compact survives the one-minute command cap and
   a client that walks away. A send arriving while a compact runs is parked
   on the session queue (202) and goes out when the compact's own drain
   starts its turn; a compact requested during a live run waits for that
-  run to finish. An `eph-` session compacts in server memory, and its
-  blocks travel with it when a later save writes the chat;
+  run to finish. An `eph-` session compacts in server memory (hand-run and
+  automatic), and its blocks travel with its rows for whichever save door
+  writes the chat;
   if no command matches and the name resolves to a skill, it answers
   `{"kind":"skill","name":...,"content":...}` - the content the client
   arms as a System preamble on its next send. Unknown names are 404,

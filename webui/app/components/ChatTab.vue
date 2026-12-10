@@ -250,7 +250,7 @@
     type ModelSwitchPlan,
     type ModelSwitchChoice,
   } from "../composables/modelSwitch";
-  import { dispatchCommand, COMPACT_STATE_DONE } from "../composables/commands";
+  import { dispatchCommand, COMPACT_START_LINE, COMPACT_STATE_DONE, COMPACT_STATE_START } from "../composables/commands";
   import { pushCompactNotice } from "../composables/chat";
   import {
     codeMenuItems,
@@ -456,14 +456,18 @@
       compact: async () => {
         const id = sessionId.value;
         if (!id) throw new Error("no session to compact");
+        if (state.value) pushCompactNotice(state.value, COMPACT_STATE_START, COMPACT_START_LINE);
         const res = await dispatchCommand("/compact", "", id);
+        // The server's report IS the line: a skip, a done or a failure, never assumed done.
+        if (state.value) {
+          pushCompactNotice(state.value, res.compact?.state ?? COMPACT_STATE_DONE, res.text ?? "");
+        }
         return res.text ?? "";
       },
       // the compact's answer lands in the pane's status line BEFORE the switch emits
       report: (line) => {
         if (state.value) {
           state.value.statusLine = line || "compacted this conversation";
-          pushCompactNotice(state.value, COMPACT_STATE_DONE, line || "compacted this conversation");
         }
       },
       // a compact that folded nothing still answers - read the context again

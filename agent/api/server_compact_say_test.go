@@ -7,6 +7,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,29 +19,35 @@ import (
 )
 
 // TestCompactSpeaksDoneAndSkipInChatAndLog pins two of the four moments end to end: the
-// dispatch answer (the chat line) and omega.log (the log line) quote the same numbers.
+// dispatch answer (the chat line) and omega.log (the log line) quote the same numbers, and
+// the X they quote is the count the start line logged - one baseline, never two scales.
 func TestCompactSpeaksDoneAndSkipInChatAndLog(t *testing.T) {
 	s, st := newTestServerWithStore(t)
 	logs := &captureLogger{}
 	mountCompactorWithLog(t, s, &compactCompactor{answer: agent.CompactAnswer{
-		Summary: "the middle of it", Keep: 1, ReadTokens: 4000, SummaryTokens: 60,
+		Summary: "the middle of it", Keep: 1, ReadTokens: 200, SummaryTokens: 60,
 	}}, logs)
-	seedSession(t, s, st, "s-1", "one", "two", "three")
+	row := strings.Repeat("one two three ", 27) // 28 * 3 rows of 364 chars ~ 273 tokens
+	seedSession(t, s, st, "s-1", row, row, row)
+	base := s.compactBefore(context.Background(), "s-1")
+	if base <= 0 {
+		t.Fatalf("baseline = %d, want a real count to pin against", base)
+	}
 
 	code, got, body := compactCall(t, s, "s-1")
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", code, body)
 	}
-	if !strings.HasPrefix(got.Text, "Done: from 4001 to ") {
-		t.Fatalf("chat line = %q, want the model's own 4000 read plus the retained 1", got.Text)
+	if want := fmt.Sprintf("Done: from %d to ", base); !strings.HasPrefix(got.Text, want) {
+		t.Fatalf("chat line = %q, want it to open %q (the number the start line logged)", got.Text, want)
 	}
-	if got.Compact == nil || got.Compact.State != agent.CompactStateDone || got.Compact.Before != 4001 {
-		t.Fatalf("report = %+v, want done with the before number", got.Compact)
+	if got.Compact == nil || got.Compact.State != agent.CompactStateDone || got.Compact.Before != base {
+		t.Fatalf("report = %+v, want done with the start line's count", got.Compact)
 	}
-	if !logs.contains("compact: start,") {
-		t.Fatalf("log = %q, want the start line", logs.lines())
+	if !logs.contains(fmt.Sprintf("compact: start, %d tokens before", base)) {
+		t.Fatalf("log = %q, want the start line with the same %d", logs.lines(), base)
 	}
-	if !logs.contains("compact: done, from 4001 to") {
+	if !logs.contains(fmt.Sprintf("compact: done, from %d to %d", base, got.Compact.After)) {
 		t.Fatalf("log = %q, want the done line with the same numbers the chat got", logs.lines())
 	}
 
@@ -61,6 +68,103 @@ func TestCompactSpeaksDoneAndSkipInChatAndLog(t *testing.T) {
 	}
 }
 
+// TestCompactGateAdmitsOneWaiterAtATime pins the review's first finding: after a waiter
+// wakes it re-reads the mark, so two compacts can never run beside each other on one
+// session, and busy() stays true until the LAST release.
+func TestCompactGateAdmitsOneWaiterAtATime(t *testing.T) {
+	var g compactGate
+	first, ok := g.enter(context.Background(), "s-1")
+	if !ok {
+		t.Fatal("the first compact was refused")
+	}
+	inside := make(chan struct{}, 3)
+	releases := make(chan func(), 3)
+	for i := 0; i < 2; i++ {
+		go func() {
+			release, admitted := g.enter(context.Background(), "s-1")
+			if !admitted {
+				return
+			}
+			inside <- struct{}{}
+			releases <- release
+		}()
+	}
+	// Neither waiter gets in while the first holds the mark.
+	select {
+	case <-inside:
+		t.Fatal("a compact entered while another one held the session")
+	case <-time.After(150 * time.Millisecond):
+	}
+	if !g.busy("s-1") {
+		t.Fatal("busy = false while a compact held the session")
+	}
+
+	first()
+	// Exactly one waiter takes the freed mark.
+	select {
+	case <-inside:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("no waiter entered after the first released")
+	}
+	second := <-releases
+	// The other waiter is still outside, and the session still reads busy.
+	select {
+	case <-inside:
+		t.Fatal("two compacts ran at once on one session")
+	case <-time.After(150 * time.Millisecond):
+	}
+	if !g.busy("s-1") {
+		t.Fatal("busy went false while a compact still ran")
+	}
+
+	second()
+	select {
+	case <-inside:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("the last waiter never entered")
+	}
+	third := <-releases
+	if !g.busy("s-1") {
+		t.Fatal("busy went false before the last release")
+	}
+	third()
+	if g.busy("s-1") {
+		t.Fatal("busy stayed true after the last release")
+	}
+}
+
+// TestAnUnsavedChatsRunCarriesItsCompactRecorder pins the review's second finding: an eph
+// run's turn sink is its own compact recorder, so the automatic arm's block lands in the
+// record and the NEXT run derives the shortened wire.
+func TestAnUnsavedChatsRunCarriesItsCompactRecorder(t *testing.T) {
+	s, _ := newTestServerWithStore(t)
+	const id = "eph-run"
+	s.eph.create(id)
+	row := strings.Repeat("one two three ", 27)
+	for i := 0; i < 3; i++ {
+		s.eph.appendHistory(id, core.NewUser(row), time.Now())
+	}
+	ctx := agent.WithTurnSink(context.Background(), s.turnSinkFor(chatRequest{Ephemeral: true, SessionID: id}))
+	rec := agent.CompactRecorderFromContext(ctx)
+	if rec == nil {
+		t.Fatal("an unsaved chat's run has no compact recorder: the automatic arm's block cannot land")
+	}
+	block, err := rec.RecordCompact(ctx, "the middle of it", 1, agent.CompactNums{Before: 273, After: 60})
+	if err != nil {
+		t.Fatalf("RecordCompact: %v", err)
+	}
+	if block.ID == "" || block.From == 0 || block.To == 0 || block.Before != 273 {
+		t.Fatalf("block = %+v, want a real span carrying the numbers", block)
+	}
+	wire := s.eph.history(id)
+	if len(wire) != 4 {
+		t.Fatalf("derived wire = %d messages, want 4 (head + carrier pair + kept tail)", len(wire))
+	}
+	if !agent.IsCarrierResult(wire[2]) || agent.MessageText(wire[2]) != "the middle of it" {
+		t.Fatalf("wire[2] = %#v, want the summary carrier the next run reads", wire[2])
+	}
+}
+
 // TestASendDuringACompactWaitsThenGoesOut pins ruling 4's first half: while the compact
 // holds the session the send parks (202 + a visible row), and it goes out against the
 // shortened chat once the compact is done.
@@ -68,7 +172,10 @@ func TestASendDuringACompactWaitsThenGoesOut(t *testing.T) {
 	s, st := newTestServerWithStore(t)
 	seedSession(t, s, st, "s-1", "one", "two", "three")
 
-	release := s.compacts.enter(context.Background(), "s-1")
+	release, ok := s.compacts.enter(context.Background(), "s-1")
+	if !ok {
+		t.Fatal("the compact gate refused a free session")
+	}
 	body := `{"session_id":"s-1","messages":[{"role":"user","content":"typed while compacting"}]}`
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/chat", strings.NewReader(body)))
@@ -154,20 +261,25 @@ func TestAnUnsavedChatCompactsInMemory(t *testing.T) {
 	s, _ := newTestServerWithStore(t)
 	const id = "eph-inmemory"
 	s.eph.create(id)
-	for _, row := range []string{"one", "two", "three"} {
+	row := strings.Repeat("one two three ", 27)
+	for i := 0; i < 3; i++ {
 		s.eph.appendHistory(id, core.NewUser(row), time.Now())
 		s.eph.appendUser(id, []core.Message{core.NewUser(row)}, time.Now())
 	}
 	mountCompactor(t, s, &compactCompactor{answer: agent.CompactAnswer{
-		Summary: "the middle of it", Keep: 1, ReadTokens: 300, SummaryTokens: 20,
+		Summary: "the middle of it", Keep: 1, ReadTokens: 200, SummaryTokens: 20,
 	}})
+	base := s.compactBefore(context.Background(), id)
+	if base <= 0 {
+		t.Fatalf("baseline = %d, want a real count", base)
+	}
 
 	code, got, body := compactCall(t, s, id)
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", code, body)
 	}
-	if !strings.HasPrefix(got.Text, "Done: from 301 to ") {
-		t.Fatalf("chat line = %q, want the unsaved chat to compact for real", got.Text)
+	if want := fmt.Sprintf("Done: from %d to ", base); !strings.HasPrefix(got.Text, want) {
+		t.Fatalf("chat line = %q, want the unsaved chat to compact for real (%q)", got.Text, want)
 	}
 	wire := s.eph.history(id)
 	if len(wire) != 4 {
@@ -179,8 +291,8 @@ func TestAnUnsavedChatCompactsInMemory(t *testing.T) {
 	if items := s.eph.snapshotItems(id); len(items) != 3 {
 		t.Fatalf("visible messages = %d, want the original 3 (a compact moves the context, never the chat)", len(items))
 	}
-	if _, blocks, ok := s.eph.compactionCarry(id); !ok || len(blocks) != 1 || blocks[0].Before != 301 {
-		t.Fatalf("carry = %+v, want the record to hold its compaction with its numbers", blocks)
+	if _, blocks, ok := s.eph.compactionCarry(id); !ok || len(blocks) != 1 || blocks[0].Before != base {
+		t.Fatalf("carry = %+v, want the record to hold its compaction with the baseline %d", blocks, base)
 	}
 }
 
@@ -191,12 +303,14 @@ func TestAnUnsavedChatsCompactionTravelsWhenSaved(t *testing.T) {
 	s, st := newTestServerWithStore(t)
 	const id = "eph-carry"
 	s.eph.create(id)
-	for _, row := range []string{"one", "two", "three", "four"} {
+	row := strings.Repeat("one two three ", 27)
+	for i := 0; i < 4; i++ {
 		s.eph.appendHistory(id, core.NewUser(row), time.Now())
 	}
 	mountCompactor(t, s, &compactCompactor{answer: agent.CompactAnswer{
-		Summary: "carried summary", Keep: 1, ReadTokens: 700, SummaryTokens: 30,
+		Summary: "carried summary", Keep: 1, ReadTokens: 250, SummaryTokens: 30,
 	}})
+	base := s.compactBefore(context.Background(), id)
 	if code, _, body := compactCall(t, s, id); code != http.StatusOK {
 		t.Fatalf("compact: %d (%s)", code, body)
 	}
@@ -241,8 +355,8 @@ func TestAnUnsavedChatsCompactionTravelsWhenSaved(t *testing.T) {
 	if err != nil {
 		t.Fatalf("blocks: %v", err)
 	}
-	if len(carried) != 1 || carried[0].Before != 701 {
-		t.Fatalf("saved blocks = %+v, want the carried compact with its numbers", carried)
+	if len(carried) != 1 || carried[0].Before != base {
+		t.Fatalf("saved blocks = %+v, want the carried compact with the baseline %d", carried, base)
 	}
 	wire, err := agent.SessionContext(ctx, st, "saved")
 	if err != nil {
@@ -330,4 +444,3 @@ func TestACompactOutlivesTheRequestThatAskedForIt(t *testing.T) {
 		t.Fatalf("blocks = %d, want the compact the dead request asked for", len(blocks))
 	}
 }
-
