@@ -64,7 +64,15 @@
         </button>
       </div>
     </div>
+    <!-- the store module off: the list is one line, never rows and never an error. -->
     <ul class="session-list">
+      <li
+        v-if="storeOff"
+        class="sessions-off"
+        role="status">
+        Sessions are not saved - the store module is off.
+      </li>
+      <template v-else>
       <!--
         sections: PINNED first (the keep-at-top group), then the Today / Yesterday /.
       -->
@@ -214,6 +222,7 @@
         class="bucket-empty">
         no matching sessions
       </li>
+      </template>
     </ul>
   </aside>
 </template>
@@ -249,6 +258,8 @@
     streamingIds: ReadonlySet<string>;
     open: boolean;
     draftFocused?: boolean;
+    /** the store module is off: the list shows the not-saved notice, never rows. */
+    storeOff?: boolean;
   }>();
 
   const BAND_STACK_PX = 190;
@@ -553,6 +564,18 @@
 }
 .sessions.stacked .band-search {
   width: 100%;
+}
+/* the store-off notice takes the list's place: one dim line, no row affordance. */
+.sessions-off {
+  margin: 8px 12px;
+  padding: 0 0 0 4px;
+  min-height: 0;
+  cursor: default;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.sessions-off:hover {
+  background: transparent;
 }
 /*
  * the split wrapper keeps the shared.new-btn chip.

@@ -1475,7 +1475,12 @@ func (s *Server) streamAgentEvents(ctx context.Context, w http.ResponseWriter, f
 
 // accumulateAssistant appends streamed response-chunk content to the segment.
 func (s *Server) accumulateAssistant(recs *[]assistantRecord, rec *assistantRecord, event core.Event, req chatRequest) {
-	if s.Store() == nil || req.SessionID == "" {
+	// rows land where the run can put them: the store, or the ephemeral registry (the
+	// store-off lane's only home). A legacy no-store non-ephemeral run has neither.
+	if s.Store() == nil && !req.Ephemeral {
+		return
+	}
+	if req.SessionID == "" {
 		return
 	}
 	now := time.Now()
