@@ -213,10 +213,13 @@ func TestBuildPromptFoldedGuidelines(t *testing.T) {
 			t.Errorf("fully folded prompt still claims %q:\n%s", banned, prompt)
 		}
 	}
-	for _, want := range []string{"No tools are enabled for this session", "- Prefer the simplest solution that works.", "## Environment"} {
+	for _, want := range []string{"You are omega, an AI assistant and coding agent.", "- Prefer the simplest solution that works."} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("fully folded prompt missing %q:\n%s", want, prompt)
 		}
+	}
+	if strings.Contains(prompt, "## Environment") {
+		t.Errorf("fully folded prompt still carries the Environment section:\n%s", prompt)
 	}
 
 	// A partial fold drops only the lines that name the folded family: the whole files

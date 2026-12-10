@@ -41,13 +41,17 @@ func (b *PromptBuilder) BuildPrompt(_ context.Context, opts core.PromptBuildOpti
 
 	b.writeSections(&sb, opts)
 
-	sb.WriteString("\n## Environment\n")
-	fmt.Fprintf(&sb, "CWD: %s\n", opts.CWD)
-	fmt.Fprintf(&sb, "OS: %s\n", runtime.GOOS)
-	if runtime.GOOS == "windows" {
-		sb.WriteString("Shell: cmd.exe\n")
-	} else {
-		sb.WriteString("Shell: bash\n")
+	// The environment lines describe a world only a shell or a file reader can reach.
+	// With neither on the wire they tell the model about a machine it cannot touch.
+	if opts.ToolsEnabled("shell.run", "files.read", "files.grep", "files.glob") {
+		sb.WriteString("\n## Environment\n")
+		fmt.Fprintf(&sb, "CWD: %s\n", opts.CWD)
+		fmt.Fprintf(&sb, "OS: %s\n", runtime.GOOS)
+		if runtime.GOOS == "windows" {
+			sb.WriteString("Shell: cmd.exe\n")
+		} else {
+			sb.WriteString("Shell: bash\n")
+		}
 	}
 
 	if opts.Custom != "" {
@@ -94,13 +98,13 @@ func (b *PromptBuilder) writeSections(sb *strings.Builder, opts core.PromptBuild
 }
 
 // posture is the prompt's opening line. It never claims a capability the run cannot
-// execute: when the fold leaves no callable tool, the session says so instead of opening
-// with "access to tools" the model then acts on.
+// execute: a fold that leaves no callable tool drops the "access to tools" claim and
+// states only who the agent is.
 func posture(opts core.PromptBuildOptions) string {
 	if opts.HasTools() {
 		return "You are an AI coding agent with access to tools.\n"
 	}
-	return "You are an AI coding agent. No tools are enabled for this session - you cannot read files, run commands, search the web, or query the store. Answer from your own knowledge, and say plainly when a request needs a capability you do not have.\n"
+	return "You are omega, an AI assistant and coding agent.\n"
 }
 
 // Guidelines returns the default guideline lines rendered under "## Guidelines", gated by
