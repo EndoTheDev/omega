@@ -228,13 +228,13 @@ func TestPromptToolsFoldDropsSections(t *testing.T) {
 	if !ok {
 		t.Fatal("BuildPrompt returned ok=false")
 	}
-	for _, banned := range []string{"## Available Skills", "skills.read", "## Approval Gate", "## Tools", "- files.read", "access to tools", "Use tools to read files", "store tools"} {
+	for _, banned := range []string{"## Available Skills", "skills.read", "## Approval Gate", "## Tools", "- files.read", "access to tools", "Use tools to read files", "store tools", "## Environment"} {
 		if strings.Contains(off, banned) {
 			t.Errorf("fully folded prompt still carries %q\n--- prompt ---\n%s", banned, off)
 		}
 	}
-	if !strings.Contains(off, "No tools are enabled for this session") {
-		t.Errorf("fully folded prompt does not say the session has no tools:\n%s", off)
+	if !strings.Contains(off, "You are omega, an AI assistant and coding agent.") {
+		t.Errorf("fully folded prompt does not open with the no-tools posture:\n%s", off)
 	}
 }
 
@@ -266,4 +266,63 @@ func TestPromptGoldenEmptyStores(t *testing.T) {
 		t.Error("prompt carries a Tools section although no wired tool declares Actions")
 	}
 	compareGolden(t, "golden_prompt_empty_stores", prompt)
+}
+
+// noToolsOpts is the all-off shape: no capsule mounted and the tools module's master
+// cut set, so the run carries no tool at all.
+func noToolsOpts() core.PromptBuildOptions {
+	return core.PromptBuildOptions{CWD: "/test/cwd", ToolsOff: true}
+}
+
+// TestPromptGoldenNoTools pins the whole prompt a run with no tools sees: the identity
+// line, the default guidelines, and no Environment section.
+func TestPromptGoldenNoTools(t *testing.T) {
+	b := NewPromptBuilder(&core.Context{})
+	prompt, ok := b.BuildPrompt(context.Background(), noToolsOpts())
+	if !ok {
+		t.Fatal("BuildPrompt returned ok=false")
+	}
+	compareGolden(t, "golden_prompt_no_tools", prompt)
+}
+
+// optsWithTools names the tools an extension offers, and nothing else.
+func optsWithTools(names ...string) core.PromptBuildOptions {
+	tools := make([]core.ToolInfo, 0, len(names))
+	for _, n := range names {
+		tools = append(tools, core.ToolInfo{Name: n})
+	}
+	return core.PromptBuildOptions{
+		CWD:        "/test/cwd",
+		Extensions: []core.ExtensionInfo{{Name: "tools", ToolList: tools}},
+	}
+}
+
+// TestPromptEnvironmentGate pins the gate on the Environment section: it renders while a
+// tool can act on the environment (the shell, or a file reader) and is absent when none
+// is on the wire.
+func TestPromptEnvironmentGate(t *testing.T) {
+	b := NewPromptBuilder(&core.Context{})
+	cases := []struct {
+		name string
+		opts core.PromptBuildOptions
+		want bool
+	}{
+		{"shell on", optsWithTools("shell.run"), true},
+		{"files only", optsWithTools("files.read", "files.grep", "files.glob"), true},
+		{"neither", optsWithTools("web.search"), false},
+	}
+	for _, tc := range cases {
+		prompt, ok := b.BuildPrompt(context.Background(), tc.opts)
+		if !ok {
+			t.Fatalf("%s: BuildPrompt returned ok=false", tc.name)
+		}
+		if got := strings.Contains(prompt, "## Environment"); got != tc.want {
+			t.Errorf("%s: Environment heading present = %v, want %v\n--- prompt ---\n%s", tc.name, got, tc.want, prompt)
+		}
+		for _, want := range []string{"CWD: /test/cwd", "OS: ", "Shell: "} {
+			if got := strings.Contains(prompt, want); got != tc.want {
+				t.Errorf("%s: %q present = %v, want %v\n--- prompt ---\n%s", tc.name, want, got, tc.want, prompt)
+			}
+		}
+	}
 }
