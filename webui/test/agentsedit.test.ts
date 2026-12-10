@@ -9,7 +9,7 @@ import {
   type AgentEditDraft,
   type OmegaAgent,
   type SettingsScope,
-} from "../../harness/continuous/ui/agentsRows.ts";
+} from "../../harness/agents/ui/agentsRows.ts";
 
 const scope: SettingsScope = {
   name: "scout",

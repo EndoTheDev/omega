@@ -1,4 +1,4 @@
-package continuous
+package agents
 
 // ledger.go: the evidence ledger. Runtime-owned: rows arrive through the run event
 // spine's observer seam (core Context.AddEventObserver), never through any tool. A wake

@@ -2,7 +2,7 @@ package cron
 
 // multihome_test.go: the multi-home WHEN self-checks. One module reads main's
 // crons.yaml AND each agent home's config/crons.yaml; agent jobs are wakes - one tick
-// through the event spine, never an in-process turn; continuous off = inert.
+// through the event spine, never an in-process turn; the agents module off = inert.
 
 import (
 	"context"
@@ -100,10 +100,10 @@ func TestAgentJobFiresWakeTickNotTurn(t *testing.T) {
 	}
 }
 
-func TestAgentJobInertWithoutContinuous(t *testing.T) {
+func TestAgentJobInertWithoutAgentsModule(t *testing.T) {
 	r := newTestRunner(t, t.TempDir(),
 		Job{Name: "wake", Schedule: "17 * * * *", Prompt: "patrol", Agent: "scout", AgentOwned: true})
-	r.tickEmit = nil // the continuous capsule is toggled off
+	r.tickEmit = nil // the agents capsule is toggled off
 	// Off = wakes go inert, schedules stay: the fire is a no-op that still records its
 	// occurrence - no panic, no spawn.
 	r.fire(context.Background(), r.jobsSnapshot()[0], r.now())

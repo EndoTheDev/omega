@@ -109,7 +109,7 @@ surface) is its sibling: `docs/migrating-a-module.md`.
    type-equality descriptor is exactly how the noun used to survive a
    clean removal. The scrubber models the class: a `type <Noun>Config`
    host struct and the aggregate Config field naming it (or the
-   module-alias type, `Continuous continuous.Config`) die
+   module-alias type, `Agents agents.Config`) die
    mechanically, and access sites via the field (`cfg.Memory.File`,
    `case "memory":`) cascade with them. A planted fixture proved it:
    `main.CronConfig` + a `Cron CronConfig` field scrubbed byte-clean
@@ -126,7 +126,7 @@ surface) is its sibling: `docs/migrating-a-module.md`.
      instance) makes the scrub kill the whole function and strands
      every caller of a positional multi-value return. Capability
      threads as a host shape: a `func([]string)` hook, never
-     `*continuous.Plugin`. The registry stores the hook, callers
+     `*agents.Plugin`. The registry stores the hook, callers
      check a nil, and the removal leaves a dead nil-hook field no
      noun survives in.
    - A module-namespace operand in a boolean expression early-returns

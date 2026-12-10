@@ -392,7 +392,7 @@ func TestBuildConfigs(t *testing.T) {
 	wantKeys := []string{
 		"store", "provider", "server", "web", "skills",
 		"memory", "logging", "compactor", "trust",
-		"kanban", "continuous", "process", "files",
+		"kanban", "agents", "process", "files",
 	}
 	for _, k := range wantKeys {
 		if _, ok := configs[k]; !ok {
@@ -650,6 +650,8 @@ func TestLoadConfigRefusesRetiredTrustSections(t *testing.T) {
 	}{
 		{"approvals:\n  mode: manual\n", "trust.approval"},
 		{"verdicts:\n  timeout_s: 60\n", "trust.verdict"},
+		// the module rename: the old section names the new key, never a silent alias.
+		{"continuous:\n  wake_timeout_seconds: 60\n", "\"agents:\""},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			dir := t.TempDir()
@@ -684,6 +686,24 @@ func TestLoadConfigAcceptsTheMergedTrustSection(t *testing.T) {
 	}
 	if cfg.Trust.Approval.Mode != "smart" || cfg.Trust.Verdict.TimeoutS != 45 {
 		t.Fatalf("trust section = %+v, want smart / 45s", cfg.Trust)
+	}
+}
+
+// TestLoadConfigAcceptsAgentsSection is the positive half of the module rename: the
+// agents: section loads and reaches the capsule's config.
+func TestLoadConfigAcceptsAgentsSection(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	fresh := "provider:\n  model_name: test-model\nagents:\n  wake_timeout_seconds: 120\n"
+	if err := os.WriteFile(path, []byte(fresh), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("a config with agents: failed: %v", err)
+	}
+	if cfg.AgentsModule.WakeTimeoutSeconds != 120 {
+		t.Fatalf("agents.wake_timeout_seconds = %d, want 120", cfg.AgentsModule.WakeTimeoutSeconds)
 	}
 }
 

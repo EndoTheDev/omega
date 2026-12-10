@@ -1084,7 +1084,7 @@ func hotApply(cfg Config, prevWorkspace string, pctx *agent.Context, setFilesWor
 		return
 	}
 	// default_workspace rides the files capsule's knob hook.
-	// The hook is a bare func threaded from the mount (the continuous capsule's setAgents
+	// The hook is a bare func threaded from the mount (the agents capsule's setAgents
 	// shape): nil means no files capsule is mounted and the knob stays where it was.
 	if cfg.Server.DefaultWorkspace != prevWorkspace {
 		if setFilesWorkspace != nil {

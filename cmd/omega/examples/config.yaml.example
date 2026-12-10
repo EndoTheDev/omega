@@ -158,7 +158,7 @@ trust:
     #   require review.
 
 # Toggleable capsules to keep off (opinionated modules only - kanban,
-# cron, delegate, mcp, trust, notifications, memory, continuous). The
+# cron, delegate, mcp, trust, notifications, memory, agents). The
 # webui settings pane's MODULES section writes this same key; a name that
 # is not a module or not toggleable fails the boot. A legacy omega.json
 # sidecar folds into this key on first boot and is deleted.

@@ -33,7 +33,7 @@ func productionSizedTools() []llm.ToolSchema {
 	domains := []string{
 		"shell", "files", "memory", "skills", "cron", "kanban", "delegate",
 		"verdict", "search", "browser", "insights", "journal", "canvas",
-		"continuous", "notifications", "approval", "mcp", "store", "trust",
+		"agents", "notifications", "approval", "mcp", "store", "trust",
 		"compactor", "prompt", "theme", "settings", "sessions", "metrics",
 	}
 	tools := make([]llm.ToolSchema, 0, len(domains))

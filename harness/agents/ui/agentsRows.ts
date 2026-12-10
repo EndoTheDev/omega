@@ -1,4 +1,4 @@
-import { rowStatus, type OmegaContinuousRow } from "./continuousRows.ts";
+import { rowStatus, type OmegaWakeRow } from "./wakeRows.ts";
 
 // the row is SECRET-FREE (agent/configedit.go): an agent names a provider INSTANCE,
 // never a type, host or key.
@@ -20,7 +20,7 @@ export interface OmegaAgent {
   canonical_session_id?: string;
   last_report?: string;
   last_report_at?: string;
-  continuous?: boolean;
+  wake?: boolean;
 }
 
 export interface OmegaAgentSession {
@@ -78,9 +78,9 @@ export function agentDetailLines(a: OmegaAgent): string[] {
   ];
 }
 
-/** no continuous row = no status; the live dot is off only for "sleeping" (rowStatus owns the word). */
+/** no wake row = no status; the live dot is off only for "sleeping" (rowStatus owns the word). */
 export function agentStatusFor(
-  c: OmegaContinuousRow | null,
+  c: OmegaWakeRow | null,
 ): { on: boolean; label: string } | undefined {
   if (!c) return undefined;
   const label = rowStatus(c);
@@ -140,17 +140,17 @@ export function agentPreview(
 /** a null roster row renders the config summary alone - never a phantom "sleeping" for an agent with no wake schedule. */
 export function mergedRowDetail(
   a: OmegaAgent,
-  c: OmegaContinuousRow | null,
+  c: OmegaWakeRow | null,
 ): string[] {
   if (!c) return agentDetailLines(a);
   return [...agentDetailLines(a), `wake: ${rowStatus(c)}`];
 }
 
 /** the join key: the roster and the config listing share the agent name (its folder). */
-export function continuousIndex(
-  roster: readonly OmegaContinuousRow[],
-): Record<string, OmegaContinuousRow> {
-  const out: Record<string, OmegaContinuousRow> = {};
+export function wakeIndex(
+  roster: readonly OmegaWakeRow[],
+): Record<string, OmegaWakeRow> {
+  const out: Record<string, OmegaWakeRow> = {};
   for (const r of roster) out[r.name] = r;
   return out;
 }
@@ -158,11 +158,11 @@ export function continuousIndex(
 // the create door: ONE "+" opens ONE form, and the KIND decides the wire (pure, so the
 // suite pins it without a DOM):
 //   scaffold   POST /agents - an empty, always-off home
-//   continuous POST /continuous - home + canonical chat + wake schedule
+//   wake       POST /agents/wake - home + canonical chat + wake schedule
 //   clone      POST /agents {inherit_from} - a MATERIALIZED FULL COPY at birth (a path
 //              is clone + delete, never a link)
 
-export const AGENT_KINDS = ["scaffold", "continuous", "clone"] as const;
+export const AGENT_KINDS = ["scaffold", "wake", "clone"] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 
 /** the routing reads only the fields its kind owns - an unused field is never sent. */
@@ -186,8 +186,8 @@ export function emptyCreateDraft(): AgentCreateDraft {
   };
 }
 
-export function kindNeedsContinuous(kind: AgentKind): boolean {
-  return kind === "continuous";
+export function kindNeedsWake(kind: AgentKind): boolean {
+  return kind === "wake";
 }
 
 /** a clone with no source, or any kind with no name, is null - the caller refuses instead of inventing an endpoint. */
@@ -196,9 +196,9 @@ export function createRequest(
 ): { path: string; body: Record<string, string> } | null {
   const name = d.name.trim();
   if (!name) return null;
-  if (d.kind === "continuous") {
+  if (d.kind === "wake") {
     return {
-      path: "/continuous",
+      path: "/agents/wake",
       body: { name, directive: d.directive, schedule: d.schedule.trim() },
     };
   }
@@ -224,8 +224,8 @@ export function cloneSources(
 
 export function agentKindLabel(kind: AgentKind): string {
   switch (kind) {
-    case "continuous":
-      return "continuous agent (directive + wake schedule)";
+    case "wake":
+      return "wake agent (directive + wake schedule)";
     case "clone":
       return "inherit from an agent (full copy at birth)";
     default:

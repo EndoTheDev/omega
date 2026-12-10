@@ -22,7 +22,7 @@ type omegaRegistries struct {
 	fold       *DisabledNamespaces // the live fold pointer (shared with omegaModules)
 	configPath string
 	home       string
-	setAgents  func([]string) // the continuous capsule's disabled-agents fold, nil when it is not mounted
+	setAgents  func([]string) // the agents capsule's disabled-agents fold, nil when it is not mounted
 	logger     agent.LoggerProvider
 
 	mu *sync.Mutex // one fold mutation + write at a time - SHARED pointer with omegaModules
@@ -230,14 +230,14 @@ func (r *omegaRegistries) toolKnown(name string) error {
 		cause: fmt.Errorf("no tool with that name in the registry")}
 }
 
-// agentKnown answers unknown + non-continuous agents loudly.
+// agentKnown answers unknown + non-main agents loudly.
 func (r *omegaRegistries) agentKnown(name string) error {
 	p, err := agent.LoadProfile(r.home, name)
 	if err != nil {
 		return &registryToggleError{kind: "agents", name: name, unknown: true,
 			cause: fmt.Errorf("no agent home: %w", err)}
 	}
-	if !p.Continuous {
+	if !p.Wake {
 		return fmt.Errorf("agent %s is the main home (the daemon) - it has no roster to leave and no wake to refuse", name)
 	}
 	return nil

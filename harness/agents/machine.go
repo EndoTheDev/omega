@@ -1,4 +1,4 @@
-package continuous
+package agents
 
 import (
 	"context"
@@ -296,7 +296,7 @@ func (m *Machine) Roster() []RosterRow {
 	profiles := agent.LoadProfiles(m.home)
 	rows := make([]RosterRow, 0, len(profiles))
 	for _, p := range profiles {
-		if !p.Continuous {
+		if !p.Wake {
 			continue // main: the home root, no roster row
 		}
 		if m.agentDisabled(p.Name) {

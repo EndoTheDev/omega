@@ -310,9 +310,9 @@ test("draftOf carries the listing row's prompt - editing a job never loses the m
 });
 
 const AGENTS = JSON.stringify([
-  // the LIVE wire's shape: the home root (main) answers continuous false, a secondary.
-  { name: "default", dir: "/home", continuous: false, skill_count: 3 },
-  { name: "coder", dir: "/home/agents/coder", description: "writes code", continuous: true, skill_count: 1 },
+  // the LIVE wire's shape: the home root (main) answers wake false, a secondary.
+  { name: "default", dir: "/home", wake: false, skill_count: 3 },
+  { name: "coder", dir: "/home/agents/coder", description: "writes code", wake: true, skill_count: 1 },
 ]);
 
 const MODELS = JSON.stringify({
@@ -342,8 +342,8 @@ test("fetchAgentOptions reads GET /agents and keeps the roster rows", async () =
     // the main profile is named for the home root and SAYS what it is
     assert.equal(opts[0]!.hint, "the main agent - in-process, never wakes");
     assert.equal(opts[1]!.hint, "writes code");
-    assert.equal(opts[0]!.continuous, false, "the home root is the main agent");
-    assert.equal(opts[1]!.continuous, true, "an agents/<name> home is secondary");
+    assert.equal(opts[0]!.wake, false, "the home root is the main agent");
+    assert.equal(opts[1]!.wake, true, "an agents/<name> home is secondary");
     assert.equal(opts[1]!.model, "", "a layer that authors no model inherits");
   } finally {
     restoreFetch();

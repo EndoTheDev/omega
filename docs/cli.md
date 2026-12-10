@@ -192,7 +192,7 @@ run ends with an error event.
 `--session <id>` binds the run to an EXISTING session: the run persists
 every finished message through a TurnSink - input included, provider-
 correct order - instead of printing and dropping. A typo'd id errors
-rather than forking a new session. Inside a continuous-agent wake the
+rather than forking a new session. Inside a `continuous-agent` wake the
 run's closing message is shaped before it lands: an unbacked or
 contradicted claim sentence strips, a verified one gains its evidence
 ledger citation (a claim over a URL is backed by the run's own ok
@@ -258,7 +258,7 @@ Lists the registered agent homes (name, description, model, skill
 count, memory size, directory). Main is the home root itself: its
 `memory.md`/`user.md` live at `~/.omega/` (boot retires the former
 `agents/default/` profile and moves its persona files UP, exactly
-once). `create` scaffolds a continuous agent home `~/.omega/agents/<name>/`
+once). `create` scaffolds a wake agent home `~/.omega/agents/<name>/`
 holding `config/config.yaml` (a commented layer over the home config),
 `data/` (the agent's own stores - full data isolation), and an empty
 `skills/`; `user.md`, `memory.md`, and `<name>.log` are created on

@@ -1,6 +1,6 @@
 package agent
 
-// profiles_test.go: the continuous-agent home surface.
+// profiles_test.go: the agent home surface.
 
 import (
 	"os"
@@ -86,7 +86,7 @@ func TestAgentDirMainIsRoot(t *testing.T) {
 func TestLoadProfilesMainAlwaysExists(t *testing.T) {
 	home := scratchHome(t)
 	profiles := LoadProfiles(home)
-	if len(profiles) != 1 || profiles[0].Name != DefaultAgentName || profiles[0].Continuous {
+	if len(profiles) != 1 || profiles[0].Name != DefaultAgentName || profiles[0].Wake {
 		t.Fatalf("bare home returned %+v, want exactly the main profile at the root", profiles)
 	}
 	// no memory: size 0, never fabricated.
@@ -124,8 +124,8 @@ func TestLoadProfilesScansAndSkipsMalformed(t *testing.T) {
 		}
 	}
 	for _, p := range profiles {
-		if p.Name != DefaultAgentName && !p.Continuous {
-			t.Errorf("agent profile %s lost its Continuous flag", p.Name)
+		if p.Name != DefaultAgentName && !p.Wake {
+			t.Errorf("agent profile %s lost its Wake flag", p.Name)
 		}
 	}
 }

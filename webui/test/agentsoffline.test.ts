@@ -1,6 +1,6 @@
 // omega webui: the agents panel reads /agents with no module switch in the way.
 //
-// The bug: with the continuous module off, /agents answered the app's own page
+// The bug: with the agents module off, /agents answered the app's own page
 // (200, text/html), and the panel parsed it - `Unexpected token '<'`. The tests
 // below feed that exact response to the read helper; no switch, no server.
 import { describe, it } from "node:test";
@@ -13,10 +13,10 @@ import {
   PANEL_JSON_HEADERS,
   PanelReadError,
   readPanelJSON,
-} from "../../harness/continuous/ui/panelJson.ts";
+} from "../../harness/agents/ui/panelJson.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const panel = readFileSync(`${root}../harness/continuous/ui/AgentsPanel.vue`, "utf8");
+const panel = readFileSync(`${root}../harness/agents/ui/AgentsPanel.vue`, "utf8");
 
 function appPage(): Response {
   return new Response("<!DOCTYPE html><html><body>the app</body></html>", {
@@ -26,16 +26,16 @@ function appPage(): Response {
 }
 
 function modules(state: string): Array<{ name: string; state: string }> {
-  return [{ name: "continuous", state }];
+  return [{ name: "agents", state }];
 }
 
-describe("the agents panel with the continuous module off", () => {
+describe("the agents panel with the agents module off", () => {
   it("voices the page answer as the module being off, never as data", async () => {
     await assert.rejects(
       () => readPanelJSON("/agents", appPage(), modules("disabled")),
       (err: unknown) => {
         assert.ok(err instanceof PanelReadError);
-        assert.equal(err.message, "the continuous module is off");
+        assert.equal(err.message, "the agents module is off");
         return true;
       },
     );
@@ -59,9 +59,9 @@ describe("the agents panel with the continuous module off", () => {
   });
 
   it("reads the module state off the /modules row, never a guess", () => {
-    assert.equal(moduleOff(modules("disabled"), "continuous"), true);
-    assert.equal(moduleOff(modules("mounted"), "continuous"), false);
-    assert.equal(moduleOff([], "continuous"), false);
+    assert.equal(moduleOff(modules("disabled"), "agents"), true);
+    assert.equal(moduleOff(modules("mounted"), "agents"), false);
+    assert.equal(moduleOff([], "agents"), false);
   });
 
   it("returns the parsed body when the answer is JSON data", async () => {

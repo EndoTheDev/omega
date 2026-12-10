@@ -532,15 +532,15 @@ test("fetchAgentOptions: reads GET /agents, skips nameless rows, keeps the roste
     }) as (u: string) => Promise<Response>;
   const opts = await fetchAgentOptions(
     stub([
-      { name: "default", description: "the main agent", continuous: false },
-      { name: "vera", continuous: true },
+      { name: "default", description: "the main agent", wake: false },
+      { name: "vera", wake: true },
       { name: "  ", description: "nameless" },
       { description: "no name at all" },
     ]),
   );
   assert.deepEqual(opts.map((o: AgentOption) => o.value), ["default", "vera"], "only named rows");
   assert.equal(opts[0].hint, "the main agent", "the description rides as the hint");
-  assert.equal(opts[1].hint, "agent home", "a continuous home with no description says so");
+  assert.equal(opts[1].hint, "agent home", "a wake home with no description says so");
   // a failed GET is an error the view degrades on - never a fabricated list
   await assert.rejects(
     () =>

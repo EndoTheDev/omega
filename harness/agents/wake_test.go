@@ -1,4 +1,4 @@
-package continuous
+package agents
 
 import (
 	"encoding/json"

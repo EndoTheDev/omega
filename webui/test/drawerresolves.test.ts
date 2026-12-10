@@ -49,6 +49,7 @@ import {
   DOCKABLES,
   INSPECTOR_TAB_COMPONENTS,
   PRIMARY_TAB_COMPONENTS,
+  SHELL_MOUNTED_VIEWS,
   TAB_MODULES,
   defaultHostTabs,
   hostsOf,
@@ -106,7 +107,8 @@ function drawerBlock(side: DrawerSide): string {
 const PANEL_MODULES = new Set(
   scanModuleUIs(join(root, "harness"))
     .map((m) => m.module)
-    .filter((m) => !(TAB_MODULES as readonly string[]).includes(m)),
+    .filter((m) => !(TAB_MODULES as readonly string[]).includes(m))
+    .filter((m) => !(SHELL_MOUNTED_VIEWS as readonly string[]).includes(m)),
 );
 
 /** the drawer's clamp, exactly as app.vue composes it. */
@@ -336,7 +338,7 @@ test("the right drawer seats the agents view by its own branch (card t_07ad4fda)
     "the agents branch precedes the InspectorPanel catch-all",
   );
   assert.ok(
-    app.includes('import AgentsPanel from "../../harness/continuous/ui/AgentsPanel.vue"'),
+    app.includes('import AgentsPanel from "../../harness/agents/ui/AgentsPanel.vue"'),
     "the shell owns the import (a capsule UI squatting in the shell would red the path law)",
   );
 });

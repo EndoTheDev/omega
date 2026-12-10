@@ -82,7 +82,7 @@ func TestDeliverEnumResolution(t *testing.T) {
 		{"new-session", deliverNewSession},
 		{"journal", deliverAppendToFile},
 		{"append-to-file", deliverAppendToFile},
-		{"continuous-agent", deliverContinuous},
+		{"continuous-agent", deliverContinuousAgent},
 		{"memory", deliverMemory},
 	}
 	for _, c := range cases {
@@ -361,12 +361,12 @@ func TestContinuousAgentTargetWakeAndBadAgent(t *testing.T) {
 	r.tickEmit = func(p wakeTickPayload) { ticks = append(ticks, p) }
 	ctx := context.Background()
 
-	r.fire(ctx, Job{Name: "patrol", Schedule: "0 8 * * *", Prompt: "go", Deliver: deliverContinuous, Agent: "scout", Enabled: boolPtr()}, r.now())
+	r.fire(ctx, Job{Name: "patrol", Schedule: "0 8 * * *", Prompt: "go", Deliver: deliverContinuousAgent, Agent: "scout", Enabled: boolPtr()}, r.now())
 	if len(ticks) != 1 || ticks[0].Agent != "scout" {
 		t.Fatalf("continuous-agent fire produced %d ticks, want one aimed at scout: %+v", len(ticks), ticks)
 	}
 
-	r.fire(ctx, Job{Name: "ghost", Schedule: "0 8 * * *", Prompt: "go", Deliver: deliverContinuous, Agent: "nobody-here", Enabled: boolPtr()}, r.now())
+	r.fire(ctx, Job{Name: "ghost", Schedule: "0 8 * * *", Prompt: "go", Deliver: deliverContinuousAgent, Agent: "nobody-here", Enabled: boolPtr()}, r.now())
 	if len(ticks) != 1 {
 		t.Fatalf("a bad agent wake must not emit a tick: %+v", ticks)
 	}
@@ -374,12 +374,12 @@ func TestContinuousAgentTargetWakeAndBadAgent(t *testing.T) {
 		t.Errorf("bad agent error not logged clearly: %v", rec.snapshot())
 	}
 
-	r.fire(ctx, Job{Name: "main-wake", Schedule: "0 8 * * *", Prompt: "go", Deliver: deliverContinuous, Enabled: boolPtr()}, r.now())
+	r.fire(ctx, Job{Name: "main-wake", Schedule: "0 8 * * *", Prompt: "go", Deliver: deliverContinuousAgent, Enabled: boolPtr()}, r.now())
 	if len(ticks) != 1 {
 		t.Fatalf("the default agent must not wake as a fire: %+v", ticks)
 	}
-	if !rec.waitContains("no continuous session", 2*time.Second) {
-		t.Errorf("non-continuous agent error not logged: %v", rec.snapshot())
+	if !rec.waitContains("no canonical chat", 2*time.Second) {
+		t.Errorf("non-agent error not logged: %v", rec.snapshot())
 	}
 
 	// an in-process deliver with a non-default agent: clear error, never a wrong-persona.

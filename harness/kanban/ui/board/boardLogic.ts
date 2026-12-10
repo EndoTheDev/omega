@@ -276,7 +276,7 @@ export interface AgentOption {
 interface AgentRowWire {
   name?: string;
   description?: string;
-  continuous?: boolean;
+  wake?: boolean;
 }
 
 export async function fetchAgentOptions(
@@ -294,7 +294,7 @@ export async function fetchAgentOptions(
       label: name,
       hint:
         r.description ||
-        (r.continuous
+        (r.wake
           ? "agent home"
           : "the main agent - in-process, never wakes"),
     });

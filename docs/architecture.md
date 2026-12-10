@@ -11,7 +11,7 @@ webui (Nuxt SPA, embedded) -> HTTP channel -> agent (loop + tools) -> llm (provi
 | LLM     | `llm`       | Shared provider infra: SSE streaming client, retry, the think-level ladder, image sniffing; the core wire-shape aliases (`llm.ToolSchema`, `llm.ModelInfo`) - it carries no provider contract (consumers declare their own faces)                                                                                                                                                                                                                                                                         |
 | CLI     | `cmd/omega` | Entry point, CLI loop + setup, project context, trust gate, config loading (YAML + env + defaults), hot-reload                                                                                                                                                                                                                                                                                                                                                                                            |
 | Desktop | `cmd/omega` | `omega desktop`: a Wails v3 window that guarantees one agent instance exists and connects to its origin (detached `omega serve` when none answers; the shell never runs a core). Windows, macOS and linux assets (linux builds with `-tags "desktop,gtk3"`; the plain linux build has no window); `--headless-health` is the portable gate surface. See [adr/0010](adr/0010-embedded-core-desktop-shell.md)                                                                                               |
-| Modules | `harness/`  | In-process Go packages: provider, store, datadir, skills, compactor, observability (logging + the run-event ring, the 0.17.3 fold), memory, prompt, tools, files (the files tool + the /files explorer routes, split out of tools), mcp, delegate, cron, continuous, notifications, terminal (module `terminal` - the dir, the plugin name and the dockable id agree; it carries shell.run/list/read/kill + the terminal pane), browser, kanban, trust (one module: the gate, the approval guard and the verdict cards live in `harness/trust`, `harness/trust/approval`, `harness/trust/verdict`) + `datadir` (the imported leaf) |
+| Modules | `harness/`  | In-process Go packages: provider, store, datadir, skills, compactor, observability (logging + the run-event ring, the 0.17.3 fold), memory, prompt, tools, files (the files tool + the /files explorer routes, split out of tools), mcp, delegate, cron, agents (agent homes, wake subprocesses, canonical chats, the evidence ledger), notifications, terminal (module `terminal` - the dir, the plugin name and the dockable id agree; it carries shell.run/list/read/kill + the terminal pane), browser, kanban, trust (one module: the gate, the approval guard and the verdict cards live in `harness/trust`, `harness/trust/approval`, `harness/trust/verdict`) + `datadir` (the imported leaf) |
 
 ### Import direction
 
@@ -27,7 +27,7 @@ the train battery):
 
 The framework tier is the census floor: what remains when every capsule is
 deleted (`agent/api/api_census_test.go`). `harness` -> `harness` edges are
-legal opinions reading other opinions (browser -> datadir, continuous ->
+legal opinions reading other opinions (browser -> datadir, agents ->
 store + datadir, files -> store + datadir, kanban -> datadir), stated in
 `harness/README.md`; the gate allows them explicitly, never by accident.
 
@@ -61,7 +61,7 @@ agent/            Multi-turn loop machinery + the loop's need-face
 harness/          In-process module packages (21 packages: 20 plugins +
                   datadir, an imported leaf; every capsule removable -
                   compiled into omega)
-  harness/continuous  Continuous-agent machinery: agent homes (folder-as-
+  harness/agents  Wake-agent machinery: agent homes (folder-as-
                   registration under agents/), wake subprocesses, the
                   canonical chat, the evidence ledger, the roster REST + webui pane
 api/static/  Built webui SPA (tracked, embedded via go:embed)
@@ -82,7 +82,7 @@ bin/              Build output + local runtime (gitignored; skills/ templates tr
     kanban.db      Task board database (gitignored)
   user.md/memory.md/soul.md  Main persona files (the home root IS the main agent)
   skills/         Skill files
-  agents/         Continuous-agent homes (folder presence = registration)
+  agents/         Wake-agent homes (folder presence = registration)
     <name>/
       config/     The agent's config.yaml layer + its own crons.yaml
       data/       The agent's stores (omega.db, notifications.db, kanban.db, ledger.db)
@@ -422,7 +422,7 @@ The movers' tombstones (the capsule their surface rides):
 | `server_sessions.go`   | harness/store (the session MANAGEMENT surface)   |
 | `server_branch.go`     | harness/store (/sessions/{id}/branch)            |
 | `server_insights.go`   | harness/store (GET /insights)                    |
-| `server_agents.go`     | harness/continuous (the roster)                  |
+| `server_agents.go`     | harness/agents (the roster)                      |
 | `server_workspaces.go` | harness/files (the workspaces picker)            |
 | `server_verdicts.go`   | harness/trust (the verdict cards' answer surface)|
 | `server_notify.go`     | harness/notifications (the finished-things face) |

@@ -23,7 +23,7 @@ strings. `agent/` and `agent/loop` are constitutional (no loop, no
 product); every harness capsule is removable by design (the
 three-tier restructure). Note the one legal edge the
 older grammar had: harness -> harness imports stay CORRECT opinions
-reading other opinions (prompt -> tools, continuous -> store), and
+reading other opinions (prompt -> tools, agents -> store), and
 sharing a service without the import goes through
 `api.Offer(key, svc)` + the consumer's own face - never through a
 substrate-named type.
@@ -31,12 +31,12 @@ substrate-named type.
 Two load-bearing facts, settled and not open for re-litigation:
 
 - **harness -> harness imports are LEGAL.** prompt -> tools,
-  continuous -> store are correct opinions reading other opinions.
+  agents -> store are correct opinions reading other opinions.
   The forbidden edge is the reverse: harness is below agent and llm
   and never imported by them (the agent import-law test reds on any
   `omega/harness/...` import).
 - **store is a load-bearing harness capsule.** Harness capsules read
-  it (continuous, tools; more in tests and cmd), every session table
+  it (agents, tools; more in tests and cmd), every session table
   lives under it; the need face is the consumer's (agent.StoreProvider
   and its local sub-faces), the sqlite
   implementation here is a choice. Removing store removes every
@@ -156,7 +156,7 @@ the disable list. No web module exists.
 | `prompt/`       | prompt         | Generic prompt assembler (sections from owning modules) |
 | `tools/`        | tools, prompt_sections | The tools registry (tool claim + conflict law, the /tools command, the ToolsList panel, the Tools prompt section). The tool verbs live in the capsules that own them - the file and shell tools ride `files/` and `terminal/`; ships `ui/ToolsList.vue` (webui inspector panel from GET /tool-registry) |
 | `files/`        | tools          | The file domain (shell-ring shrink wave 1): the file tool set (`files.read`/`files.write`/`files.edit`/`files.batch`, phase-2 split; the `files.grep`/`files.glob` search pair) + the explorer REST (`/files/browse`, `/files/read`, `/files/raw`, `POST /files/write`, `POST /files/mkdir`) + the workspace picker (`/workspaces/browse`, `/workspaces/files`, wave 3) + its webui dock tab |
-| `continuous/`   | -              | Continuous-agent machinery: agent homes, the wake subprocess, the canonical chats, the evidence ledger; wave 2 moved the roster here - `/agents`, `/agents/{name}`, `/agents/{name}/sessions` REST riding the capsule's `agentsrest.go` (not `routes.go`: this capsule splits its handler file by topic) |
+| `agents/`       | -              | Wake-agent machinery: agent homes, the wake subprocess, the canonical chats, the evidence ledger; wave 2 moved the roster here - `/agents`, `/agents/{name}`, `/agents/{name}/sessions` REST riding the capsule's `agentsrest.go` (not `routes.go`: this capsule splits its handler file by topic) |
 | `mcp/`          | tools          | MCP bridge (stdio + Streamable HTTP servers, MCP_SERVERS env or mcp.yaml). The additive born-capsule: the bridge tool provider - every discovered server tool ships server-qualified from the single Mount - plus its management face, which is the rest of the surface: five REST routes (`GET /mcp/servers` is the inventory the MCP inspector tab lists; `POST /mcp/reload` re-reads the config and swaps the live bridge, and `POST /mcp/toggle`, `POST /mcp/save`, `POST /mcp/delete` persist their mcp.yaml edit then ride the same swap - a yaml edit goes live with no server restart), the `omega mcp list\|add\|edit\|delete` subcommand (the terminal face of the same entry CRUD - every write rides the wire handlers' saveServerAndReload/deleteServerAndReload), and the `ui/McpServers.vue` webui tab (the shell's dockables registry opens it, the panel body is the capsule's). No slash command, no skills offer, no canvas panel. Removal proof `TestMCPRemovalProof` - arc 6 capsule |
 | `delegate/`     | tools          | Subagent delegation (`delegate.task` + `delegate.status`, notifications emitter). The wired born-capsule: tool + emitter capture ship from the same Mount; no command, REST route, skills or canvas panel exists. Removal proof `TestDelegateRemovalProof` - arc 6 capsule. Gap-close: the recursion guard has a mount face (a child with OMEGA_SUBAGENT set registers NO delegate tools - depth stays at one level), children ride stored sessions (host pre-creates `delegate:<task>`, parented to the caller session, child inherits via `run --session`; `delegate.status` shows the handle), the report is a capped summary-shaped tool result (stdout only, named cut marker, short failure line on error), and `delegate.task` takes optional `agent`/`model` fields under the defaulting law (empty = default agent / session provider model, explicit model = OMEGA_MODEL, re-asserted over persona layers in cmdRun). Phase 2: `delegate.task` is YIELD-CLASS - the report re-enters as the call's tool result through the loop's wake machinery (the ctx.InjectedMessages/PendingDelegations seam retired), done tasks expose their answer through `delegate.status` (id/status/session ref/120-rune prompt digest rows, full prompt never re-enters) |
 | `datadir/`      | -              | Database directory layout (data/ folder + boot-time migration of legacy home-root dbs) |
@@ -199,7 +199,7 @@ auto-migration, the rename is the fix.
    leaves your need statement plus nil handling - nothing else. Never
    rely on a substrate-named type; never import a consumer of yours.
 6. Subscribe to events (core/events.go) the loop raises per turn -
-   the notifications and continuous capsules are the reference.
+   the notifications and agents capsules are the reference.
 7. Register the plugin in `buildPlugins()` in `cmd/omega/main.go` -
    an unregistered plugin never mounts.
 8. Leave `<name>_test.go` behind - each non-trivial package carries

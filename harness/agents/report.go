@@ -1,4 +1,4 @@
-package continuous
+package agents
 
 // report.go: the wake report's shaper. The run's closing message IS the report; before
 // it lands in the agent's canonical chat the runtime shapes it, never the agent:
@@ -30,8 +30,8 @@ import (
 )
 
 // WrapWakeSink wraps the run's TurnSink with the report shaper. The
-// shape applies only inside a wake child (OMEGA_AGENT names a
-// continuous profile); every other process gets the sink untouched -
+// shape applies only inside a wake child (OMEGA_AGENT names an agent
+// profile); every other process gets the sink untouched -
 // the report is a wake artifact, a manual run is never reshaped.
 func WrapWakeSink(inner agent.TurnSink) agent.TurnSink {
 	name := os.Getenv("OMEGA_AGENT")
@@ -43,7 +43,7 @@ func WrapWakeSink(inner agent.TurnSink) agent.TurnSink {
 		return inner
 	}
 	p, err := agent.LoadProfile(home, name)
-	if err != nil || !p.Continuous {
+	if err != nil || !p.Wake {
 		return inner
 	}
 	return &wakeReportSink{inner: inner}

@@ -16,7 +16,6 @@ const CAPSULE_NOUNS = [
   "browser",
   "terminal",
   "notifications",
-  "continuous",
   "kanban",
   "cron",
   "skills",

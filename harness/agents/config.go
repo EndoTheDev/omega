@@ -1,11 +1,11 @@
-// Package continuous owns WHAT an agent wake means. Cron owns WHEN (harness/cron reads
+// Package agents owns WHAT an agent wake means. Cron owns WHEN (harness/cron reads
 // each agent home's config/crons.yaml and fires ticks); this capsule consumes them as
 // event-spine payloads and runs the wake: home machinery (folder-as-registration), the
 // canonical chat (one permanent session per agent, compaction rewrites its context, never
 // forks it), the wake subprocess (one budgeted omega binary invoked against the agent home
 // - process death IS the sleep, a wedged wake never touches the main daemon), the
 // runtime-owned evidence ledger, and the roster shape.
-package continuous
+package agents
 
 import (
 	"fmt"
@@ -68,7 +68,7 @@ func NextCanonicalSessionID(agentName string, taken map[string]bool) string {
 	}
 }
 
-// Config is the continuous capsule's config section (continuous: in config.yaml). The
+// Config is the agents capsule's config section (agents: in config.yaml). The
 // ONLY budget is the per-wake turn budget riding the existing max-turns machinery (spawned
 // children see OMEGA_MAX_TURNS); no daily cap, no goal wallet - the agent cannot mint
 // wakes, nothing to launder.

@@ -92,7 +92,7 @@ func TestSweepRemovesObservedJourneyDriftOnStart(t *testing.T) {
 		},
 		Last: map[string]fireOutcome{
 			"jrn-05122240-roster/wake": {At: 1764600010, Ok: true},
-			"jrn-06180915-roster/wake": {At: 1765000010, Ok: false, Error: "continuous not mounted, wake inert"},
+			"jrn-06180915-roster/wake": {At: 1765000010, Ok: false, Error: "agents not mounted, wake inert"},
 		},
 	})
 

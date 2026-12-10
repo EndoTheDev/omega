@@ -65,7 +65,7 @@ files|harness/files/ui/FilesTab.vue,harness/files/ui/FileTree.vue,harness/files/
 cron|harness/cron/ui/CronJobs.vue|url:/;tab:cron;wait:!!document.querySelector('.cron-list')
 skills|harness/skills/ui/SkillsList.vue|url:/;tab:skills;wait:!!document.querySelector('.skills-list')
 tools|harness/tools/ui/ToolsList.vue|url:/;tab:tools;wait:!!document.querySelector('.tools-list')
-agents|harness/continuous/ui/AgentsPanel.vue|url:/;tab:Agents;wait:!!document.querySelector('.agents')
+agents|harness/agents/ui/AgentsPanel.vue|url:/;tab:Agents;wait:!!document.querySelector('.agents')
 mcp|harness/mcp/ui/McpServers.vue|url:/;tab:MCP;wait:!!document.querySelector('.mcp-list')
 kanban|harness/kanban/ui/Board.vue,harness/kanban/ui/board/*|url:/board;wait:!!document.querySelector('.board')
 insights|harness/store/ui/InsightsTab.vue|url:/;tab:Insights;wait:!!document.querySelector('.insights')

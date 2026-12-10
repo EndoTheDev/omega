@@ -1,6 +1,6 @@
-package continuous
+package agents
 
-// http.go: the JSON response pair shared by both REST faces in this capsule (the /continuous
+// http.go: the JSON response pair shared by both REST faces in this capsule (the /agents
 // handlers in plugin.go and the roster's /agents handlers in agentsrest.go). One body, so a
 // change to the error envelope or the content type lands everywhere at once.
 

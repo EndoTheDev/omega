@@ -1,4 +1,5 @@
-// omega webui: the continuous wake-state surface.
+// omega webui: the agent wake-state surface. The tombstones below keep the retired
+// shell tab's name on purpose: a re-add of that outlet or opener reds here.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -8,23 +9,23 @@ import {
   rowStatus,
   shortWhen,
   verifierVoice,
-  type OmegaContinuousRow,
+  type OmegaWakeRow,
   type OmegaEvidenceRow,
-} from "../../harness/continuous/ui/continuousRows.ts";
+} from "../../harness/agents/ui/wakeRows.ts";
 import {
-  continuousIndex,
+  wakeIndex,
   mergedRowDetail,
-} from "../../harness/continuous/ui/agentsRows.ts";
+} from "../../harness/agents/ui/agentsRows.ts";
 import { DOCK_COMPONENTS, DOCKABLES } from "../app/composables/dockables.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const src = (p: string): string => readFileSync(`${root}${p}`, "utf8");
-const agentsPanel = src("../harness/continuous/ui/AgentsPanel.vue");
+const agentsPanel = src("../harness/agents/ui/AgentsPanel.vue");
 const registryList = src("app/components/RegistryList.vue");
 const app = src("app/app.vue");
 const panelGone = !existsSync(`${root}app/components/agents/ContinuousPanel.vue`);
 
-function row(overrides: Partial<OmegaContinuousRow> = {}): OmegaContinuousRow {
+function row(overrides: Partial<OmegaWakeRow> = {}): OmegaWakeRow {
   return {
     name: "scout",
     skill_count: 0,
@@ -35,7 +36,7 @@ function row(overrides: Partial<OmegaContinuousRow> = {}): OmegaContinuousRow {
   };
 }
 
-describe("continuous view-model helpers", () => {
+describe("wake view-model helpers", () => {
   it("rowStatus never invents a wake: unread, next wake, or sleeping", () => {
     assert.equal(rowStatus(row({ unread: true })), "unread report");
     assert.equal(rowStatus(row({ next_wake: "2026-10-28T12:34:00Z" })), "next wake 12:34");
@@ -44,7 +45,7 @@ describe("continuous view-model helpers", () => {
 
   // previewLine DIED: the row renders no third line, so the helper is gone entirely.
   it("previewLine is deleted from the module (the row carries no preview)", () => {
-    assert.doesNotMatch(src("../harness/continuous/ui/continuousRows.ts"), /previewLine/, "the preview helper is gone");
+    assert.doesNotMatch(src("../harness/agents/ui/wakeRows.ts"), /previewLine/, "the preview helper is gone");
   });
 
   it("evidenceSummary counts without fabricating a verdict on zero rows", () => {
@@ -68,13 +69,13 @@ describe("continuous view-model helpers", () => {
 });
 
 describe("the merge: one Agents tab (card t_c7222095, deletability law)", () => {
-  it("the dock registry carries NO continuous entry - no alias, no hidden tab", () => {
+  it("the dock registry carries NO retired tab entry - no alias, no hidden tab", () => {
     const ids: readonly string[] = DOCK_COMPONENTS;
     assert.ok(!ids.includes("continuous"), "the component id left DOCK_COMPONENTS");
     assert.ok(!DOCKABLES.some((x) => x.id === "continuous"), "the registry carries no dockable");
   });
 
-  it("ContinuousPanel.vue is deleted and app.vue has zero continuous vocabulary", () => {
+  it("ContinuousPanel.vue is deleted and app.vue has zero retired-tab vocabulary", () => {
     assert.equal(panelGone, true, "the panel file is gone");
     assert.doesNotMatch(app, /ContinuousPanel/, "no mount, no import");
     assert.doesNotMatch(app, /#pane-continuous/, "the outlet dropped");
@@ -94,10 +95,10 @@ describe("the merge: one Agents tab (card t_c7222095, deletability law)", () => 
     assert.match(registryList, /registry-preview/, "RegistryList seats the preview line");
   });
 
-  it("the merged AgentsPanel rides the continuous REST surface exactly (ruling 5 + 11)", () => {
-    assert.match(agentsPanel, /fetch\("\/continuous\/roster", \{ headers: PANEL_JSON_HEADERS \}\)/, "GET roster");
+  it("the merged AgentsPanel rides the agents REST surface exactly (ruling 5 + 11)", () => {
+    assert.match(agentsPanel, /fetch\("\/agents\/roster", \{ headers: PANEL_JSON_HEADERS \}\)/, "GET roster");
     assert.match(agentsPanel, /method: "POST"/, "the POSTs exist");
-    assert.match(agentsPanel, /\/continuous\/\$\{encodeURIComponent\(/, "per-agent paths encode the name");
+    assert.match(agentsPanel, /\/agents\/\$\{encodeURIComponent\(/, "per-agent paths encode the name");
     assert.match(agentsPanel, /\/evidence`/, "the evidence read rides the wake strip");
     assert.match(agentsPanel, /\/sleep`/, "the sleep button rides POST sleep");
   });
@@ -108,29 +109,29 @@ describe("the merge: one Agents tab (card t_c7222095, deletability law)", () => 
     assert.match(agentsPanel, /createRequest\(/, "the routing is the pure createRequest");
     assert.match(agentsPanel, /fetch\(req\.path,\s*\{[\s\S]*?method: "POST"/, "one POST, the path from the kind");
     assert.match(agentsPanel, /aria-label="agent kind"/, "the kind choice lives INSIDE the form");
-    assert.match(src("../harness/continuous/ui/agentsRows.ts"), /path: "\/continuous"/, "the continuous kind targets POST /continuous");
-    assert.match(src("../harness/continuous/ui/agentsRows.ts"), /inherit_from: from/, "the clone kind targets the inherited-create door");
+    assert.match(src("../harness/agents/ui/agentsRows.ts"), /path: "\/agents\/wake"/, "the wake kind targets POST /agents/wake");
+    assert.match(src("../harness/agents/ui/agentsRows.ts"), /inherit_from: from/, "the clone kind targets the inherited-create door");
   });
 
   it("a rostered agent's wake strip keeps the wake/sleep + unread behavior", () => {
     assert.match(agentsPanel, /wake sent - the report lands in the canonical chat/, "ruling 8 wake voice");
     assert.match(agentsPanel, /sleep sent/, "sleep feedback");
-    assert.match(src("../harness/continuous/ui/agentsRows.ts"), /label !== "sleeping"/, "the on/dim split is the vocabulary");
-    assert.match(agentsPanel, /const path = `\/continuous\/\$\{enc\}\/chat`;/, "the expand fetches the canonical chat (mark-read parity)");
+    assert.match(src("../harness/agents/ui/agentsRows.ts"), /label !== "sleeping"/, "the on/dim split is the vocabulary");
+    assert.match(agentsPanel, /const path = `\/agents\/\$\{enc\}\/chat`;/, "the expand fetches the canonical chat (mark-read parity)");
   });
 
-  it("a host without the module keeps the tab honest: no badge, no continuous kind", () => {
-    assert.match(agentsPanel, /continuousAvailable/, "the availability gate exists");
+  it("a host without the module keeps the tab honest: no badge, no wake kind", () => {
+    assert.match(agentsPanel, /wakeAvailable/, "the availability gate exists");
     // (0.17.3): the ONE create door is a scaffold door first.
-    assert.match(agentsPanel, /kindNeedsContinuous\(k\) && !continuousAvailable/, "the continuous kind disables without the module");
-    assert.match(src("../harness/continuous/ui/agentsRows.ts"), /return kind === "continuous"/, "one predicate, one kind");
+    assert.match(agentsPanel, /kindNeedsWake\(k\) && !wakeAvailable/, "the wake kind disables without the module");
+    assert.match(src("../harness/agents/ui/agentsRows.ts"), /return kind === "wake"/, "one predicate, one kind");
     assert.match(agentsPanel, /return c \? rowStatus\(c\) : ""/, "a config-only agent renders no badge");
   });
 });
 
 describe("the merge, pure: joined row model (agentsRows.ts)", () => {
-  it("continuousIndex joins the roster by name", () => {
-    const idx = continuousIndex([row(), row({ name: "coder", unread: true })]);
+  it("wakeIndex joins the roster by name", () => {
+    const idx = wakeIndex([row(), row({ name: "coder", unread: true })]);
     assert.equal(idx["scout"]?.name, "scout");
     assert.equal(idx["coder"]?.unread, true);
   });

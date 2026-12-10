@@ -1,7 +1,7 @@
 // omega webui: the agents roster row's right-click rows.
 //
 // EXISTING VERBS ONLY: New agent opens the panel's own create form (POST /agents), Sleep
-// is the panel's own wake control (POST /continuous/{name}/sleep - it ends a running wake,
+// is the panel's own wake control (POST /agents/{name}/sleep - it ends a running wake,
 // so it is offered only on an awake row), and Delete opens the row's existing confirm
 // (DELETE /agents/{name} - the home, sessions included). The default agent is
 // locked-on, so it carries no Delete: its home is the daemon's root.

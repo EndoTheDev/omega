@@ -54,7 +54,7 @@ always did until a compact lands, which replaces it with a carrier.
 
 **canvas** - the multi-pane layout surface: dock splits, zone gestures, the seat map.
 
-**continuous agent** - an agent that persists across wakes in an existing session; the continuous capsule owns the loop, the cron capsule delivers the wake.
+**wake agent** - an agent that persists across wakes in an existing session; the agents capsule owns the loop, the cron capsule delivers the wake.
 
 **ephemeral session** - a no-store session; replay turns (retry/fork) are not available in one.
 

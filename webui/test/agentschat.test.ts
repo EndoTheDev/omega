@@ -16,7 +16,7 @@
 //   openChatTab).
 // The payload half (GET /agents carries canonical_session_id +
 // last_report, main included) is pinned on the Go side:
-// harness/continuous/agentsrest_test.go TestAgentsRosterCanonicalChat.
+// harness/agents/agentsrest_test.go TestAgentsRosterCanonicalChat.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -31,17 +31,17 @@ import {
   agentSessionCountText,
   DefaultAgentName,
   type OmegaAgent,
-} from "../../harness/continuous/ui/agentsRows.ts";
+} from "../../harness/agents/ui/agentsRows.ts";
 import { CHAT_SESSION_OPEN_EVENT } from "../app/composables/chat.ts";
 import { firstChatTab, makePane, makeSplit } from "../app/composables/dock.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const panelSrc = readFileSync(
-  join(root, "harness", "continuous", "ui", "AgentsPanel.vue"),
+  join(root, "harness", "agents", "ui", "AgentsPanel.vue"),
   "utf8",
 );
 const rowsSrc = readFileSync(
-  join(root, "harness", "continuous", "ui", "agentsRows.ts"),
+  join(root, "harness", "agents", "ui", "agentsRows.ts"),
   "utf8",
 );
 const listSrc = readFileSync(

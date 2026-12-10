@@ -45,7 +45,7 @@ func Home() string {
 }
 
 // AgentHome resolves the omega home the DATABASE consumers of this process should use:
-// when the process runs as a continuous agent (OMEGA_AGENT set, the spawn contract
+// when the process runs as a wake agent (OMEGA_AGENT set, the spawn contract
 // every wake child and delegated child carries), the answer is the agent's own home so
 // its sessions store, notifications, and boards resolve under <agent>/data/ - full data
 // isolation. A malformed OMEGA_AGENT value can never escape agents/: invalid names

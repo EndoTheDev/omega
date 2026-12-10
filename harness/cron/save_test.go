@@ -310,7 +310,7 @@ func TestSaveJobRefusesWakeLeaningOnTheMainAgent(t *testing.T) {
 		Name:     "wake",
 		Schedule: "17 * * * *",
 		Prompt:   "patrol",
-		Deliver:  deliverContinuous,
+		Deliver:  deliverContinuousAgent,
 		Enabled:  boolPtr(),
 	})
 	if err == nil {
@@ -333,7 +333,7 @@ func TestSaveJobRefusesWakeLeaningOnTheMainAgent(t *testing.T) {
 		Name:     "wake",
 		Schedule: "17 * * * *",
 		Prompt:   "patrol",
-		Deliver:  deliverContinuous,
+		Deliver:  deliverContinuousAgent,
 		Agent:    "scout",
 		Enabled:  boolPtr(),
 	}); err != nil {
@@ -380,7 +380,7 @@ func TestSaveJobKeepsAnAuthoredWakeAgent(t *testing.T) {
 		Name:     "pulse",
 		Schedule: "0 * * * *",
 		Prompt:   "tick",
-		Deliver:  deliverContinuous,
+		Deliver:  deliverContinuousAgent,
 		Agent:    "scout",
 		Enabled:  boolPtr(),
 	}); err != nil {

@@ -164,7 +164,7 @@ resolution mirror the one command law every surface follows:
   (archive = retire; the retired row never comes back to the roster).
   The id the answer names rides the `omega:open-chat-session` window
   event to the shell - module UI imports no shell code, so the literal
-  is copied in `harness/continuous/ui/AgentsPanel.vue` and pinned by
+  is copied in `harness/agents/ui/AgentsPanel.vue` and pinned by
   `webui/test/agentschat.test.ts`. The shell runs the ORDINARY chat
   opener, so the click opens a full interactive ChatTab (never a
   read-only observer) in the main pane, and a session already open in
@@ -191,8 +191,8 @@ resolution mirror the one command law every surface follows:
   from an earlier send sticks on the row. The stream's `agent_start`
   reports the home's `model_name`. The chip is a daemon-catalog
   control; it cannot address another home's models.
-- The continuous roster folds into the same rows over
-  `GET /continuous/roster`: the row law with a live dot + short word
+- The wake roster folds into the same rows over
+  `GET /agents/roster`: the row law with a live dot + short word
   on the subtitle (green active, dim sleeping), the right-anchored
   toggle per the pill law, and NO wake control anywhere - waking is
   the scheduler's job, the tab never spawns a wake.
@@ -229,12 +229,12 @@ resolution mirror the one command law every surface follows:
   `webui/test/agentsmakeover.test.ts`):
   - **One create door.** A single `+` in the band opens ONE form whose
     agent-kind choice decides the wire: `scaffold` (`POST /agents`),
-    `continuous` (`POST /continuous`, directive + wake schedule) or
+    `wake` (`POST /agents/wake`, directive + wake schedule) or
     `inherit from an agent` (`POST /agents` with `inherit_from` - the
     CLONE law's materialized copy at birth, the rename path is clone
     then delete). The old `@` duplicate door and its second form are
-    gone, and the `+` no longer depends on the continuous capsule -
-    only the continuous KIND does.
+    gone, and the `+` no longer depends on the agents capsule -
+    only the wake KIND does.
   - **Delete = delete the home.** Each secondary agent's expansion ends
     with a two-beat destructive lane: the trigger, then a confirm that
     NAMES the session count (`DELETE /agents/{name}`, receipt carries

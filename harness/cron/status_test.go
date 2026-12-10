@@ -73,7 +73,7 @@ func TestWakeOutcomeRidesTheTick(t *testing.T) {
 	r := newTestRunner(t, home, job)
 
 	r.fire(context.Background(), job, r.now())
-	if row := r.Jobs()[0]; row.Status != "error" || !strings.Contains(row.StatusNote, "continuous not mounted") {
+	if row := r.Jobs()[0]; row.Status != "error" || !strings.Contains(row.StatusNote, "agents not mounted") {
 		t.Errorf("inert wake = %+v, want an error status", row)
 	}
 
@@ -168,7 +168,7 @@ func TestAgentHomeRejectsSkills(t *testing.T) {
 	if err := agent.ScaffoldAgent(home, "scout", ""); err != nil {
 		t.Fatal(err)
 	}
-	// A wake's fire prompt is the continuous capsule's property - an authored skills list
+	// A wake's fire prompt is the agents capsule's property - an authored skills list
 	// would parse and never take effect (the silent-persist hole).
 	if err := os.WriteFile(filepath.Join(home, "agents", "scout", "config", "crons.yaml"),
 		[]byte("jobs:\n  - name: wake\n    schedule: \"17 * * * *\"\n    prompt: patrol\n    skills:\n      - omega-dev\n"), 0o644); err != nil {

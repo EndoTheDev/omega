@@ -1,4 +1,4 @@
-export interface OmegaContinuousRow {
+export interface OmegaWakeRow {
   name: string;
   description?: string;
   provider_type?: string;
@@ -13,7 +13,7 @@ export interface OmegaContinuousRow {
   unread: boolean;
 }
 
-// OmegaEvidenceRow is one ledger row (GET /continuous/{name}/evidence).
+// OmegaEvidenceRow is one ledger row (GET /agents/{name}/evidence).
 export interface OmegaEvidenceRow {
   id: number;
   ts: string;
@@ -30,7 +30,7 @@ export interface OmegaChatMessage {
   timestamp?: string;
 }
 
-export function rowStatus(row: OmegaContinuousRow): string {
+export function rowStatus(row: OmegaWakeRow): string {
   if (row.unread) return "unread report";
   if (row.next_wake) return `next wake ${shortWhen(row.next_wake)}`;
   return "sleeping";

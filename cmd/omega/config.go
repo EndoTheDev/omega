@@ -19,7 +19,7 @@ import (
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/api"
 	"github.com/EndoTheDev/omega/core"
-	"github.com/EndoTheDev/omega/harness/continuous"
+	"github.com/EndoTheDev/omega/harness/agents"
 	files "github.com/EndoTheDev/omega/harness/files"
 	kanbanModule "github.com/EndoTheDev/omega/harness/kanban"
 	"github.com/EndoTheDev/omega/harness/memory"
@@ -68,7 +68,10 @@ type Config struct {
 	Logging         LoggingConfig     `yaml:"logging"`
 	Web             WebConfig         `yaml:"web"`
 	Kanban          KanbanConfig      `yaml:"kanban"`
-	Continuous      continuous.Config `yaml:"continuous"`
+	// AgentsModule is the agents module's section (agents: in config.yaml). The name keeps
+	// the word apart from DisabledNamespaces.Agents, which holds agent NAMES: one word,
+	// two meanings, and the removal scrub keys on field names.
+	AgentsModule agents.Config `yaml:"agents"`
 	// Trust is the whole trust module's section: the approval guard and the verdict cards
 	// live under it, and levels_file names the per-folder level store (empty = trust.yaml
 	// beside this file).
@@ -596,6 +599,10 @@ func refuseRetiredSections(data []byte) error {
 	if _, ok := top["verdicts"]; ok {
 		return fmt.Errorf("config: the \"verdicts:\" section is retired - move it under \"trust:\" as \"trust.verdict\" (the trust module owns the verdict cards)")
 	}
+	// The module rename: one name, one section - a stale block is refused, never dropped.
+	if _, ok := top["continuous"]; ok {
+		return fmt.Errorf("config: the \"continuous:\" section is retired - rename it to \"agents:\" (the continuous module is now the agents module)")
+	}
 	return nil
 }
 
@@ -1113,10 +1120,10 @@ func (c Config) ConfigSection(name string) (any, bool) {
 		return files.Config{DefaultWorkspace: c.Server.DefaultWorkspace}, true
 	case "kanban":
 		return kanbanModule.Config{DBPath: c.Kanban.DBPath}, true
-	case "continuous":
-		cont := c.Continuous
-		cont.Disabled = slices.Clone(c.Disabled.Agents) // the disabled.agents fold rides the section
-		return cont, true
+	case "agents":
+		ag := c.AgentsModule
+		ag.Disabled = slices.Clone(c.Disabled.Agents) // the disabled.agents fold rides the section
+		return ag, true
 	case "process":
 		return terminal.RegistryConfig{
 			Home:             omegaHome(),

@@ -27,7 +27,7 @@ import (
 	"github.com/EndoTheDev/omega/core"
 	browserModule "github.com/EndoTheDev/omega/harness/browser"
 	"github.com/EndoTheDev/omega/harness/compactor"
-	"github.com/EndoTheDev/omega/harness/continuous"
+	"github.com/EndoTheDev/omega/harness/agents"
 	"github.com/EndoTheDev/omega/harness/cron"
 	"github.com/EndoTheDev/omega/harness/datadir"
 	"github.com/EndoTheDev/omega/harness/delegate"
@@ -531,10 +531,10 @@ func buildPlugins(cfg Config) ([]agent.Plugin, error) {
 		kanbanModule.NewPlugin(),
 		// The browser capsule: the tab's last-URL memory, the only server surface.
 		browserModule.NewPlugin(),
-		// The continuous capsule: agent homes, the wake subprocess, the canonical chats. The
+		// The agents capsule: agent homes, the wake subprocess, the canonical chats. The
 		// home passes through the host - exe-dir resolution is cmd/omega business, the
 		// capsule never re-guesses it.
-		continuous.NewPluginWithHome(omegaHome()),
+		agents.NewPluginWithHome(omegaHome()),
 	}, nil
 }
 
@@ -575,7 +575,7 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 	if err != nil {
 		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("mount extensions: %w", err)
 	}
-	// The registry-toggle adapter needs the one continuous plugin instance the mount. The
+	// The registry-toggle adapter needs the one agents plugin instance the mount. The
 	// hook threads as a func, never as the capsule's type - the nm-purity scrub deletes
 	// the whole strand when the capsule leaves, and the host keeps a nil hook (nm-purity
 	// scrub shape).
@@ -588,7 +588,7 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 	// setAgentPromptHook is the HTTP channel plugin's serving-agent hot knob.
 	var setAgentPromptHook func(string, int)
 	for _, p := range plugins {
-		if cp, ok := p.(*continuous.Plugin); ok {
+		if cp, ok := p.(*agents.Plugin); ok {
 			setAgents = cp.SetDisabledAgents
 		}
 		if fp, ok := p.(*files.Plugin); ok {
@@ -642,7 +642,7 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 
 	// setAgentConfig is the runtime-knob hot hook: ONE closure covers BOTH agents a
 	// settings save of system_prompt / max_turns must reach - the host-owned agent here
-	// (cron and the continuous carriers ride it via StartDeps) and every mounted HTTP
+	// (cron and the agents carriers ride it via StartDeps) and every mounted HTTP
 	// bind's serving agent (the channel builds its own agent with empty AgentOptions, so
 	// the boot values reach it only through the wire-time push the serve boot calls
 	// below); the channel store doubles as the boot bake for a late wire.
@@ -988,7 +988,7 @@ func isLoopbackHost(host string) bool {
 }
 
 // shutdown tears the runtime down: channel Stop, cron Stop, the module dismount (the
-// capsules close what they opened - the kanban and notifications stores, the continuous
+// capsules close what they opened - the kanban and notifications stores, the agents
 // ledger), logger Close, store Close. Idempotent - a failed boot and the caller's defer
 // may both reach it.
 func (rt *serveRuntime) shutdown() {
@@ -1152,7 +1152,7 @@ func cmdRun(configPath string, args []string, trust trustFlags) error {
 			return fmt.Errorf("run: --session %s: %w", sessionID, err)
 		}
 		ctx = agent.WithTurnSink(ctx, agent.NewStoreTurnSink(store, sessionID, ""))
-		ctx = agent.WithTurnSink(ctx, continuous.WrapWakeSink(agent.RunTurnSink(ctx)))
+		ctx = agent.WithTurnSink(ctx, agents.WrapWakeSink(agent.RunTurnSink(ctx)))
 		ctx = agent.WithPersistInput(ctx, []core.Message{userMsg})
 	}
 	var response strings.Builder

@@ -1,4 +1,4 @@
-package continuous
+package agents
 
 // stub_test.go: the windows wake-child stub. CreateProcess cannot run a shebang script,
 // and a.bat sleeper spawns a grandchild that keeps the wake log open after the kill -
