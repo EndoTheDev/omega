@@ -702,8 +702,8 @@ func TestLoadConfigAcceptsAgentsSection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a config with agents: failed: %v", err)
 	}
-	if cfg.Agents.WakeTimeoutSeconds != 120 {
-		t.Fatalf("agents.wake_timeout_seconds = %d, want 120", cfg.Agents.WakeTimeoutSeconds)
+	if cfg.AgentsModule.WakeTimeoutSeconds != 120 {
+		t.Fatalf("agents.wake_timeout_seconds = %d, want 120", cfg.AgentsModule.WakeTimeoutSeconds)
 	}
 }
 

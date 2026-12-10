@@ -68,7 +68,10 @@ type Config struct {
 	Logging         LoggingConfig     `yaml:"logging"`
 	Web             WebConfig         `yaml:"web"`
 	Kanban          KanbanConfig      `yaml:"kanban"`
-	Agents          agents.Config     `yaml:"agents"`
+	// AgentsModule is the agents module's section (agents: in config.yaml). The name keeps
+	// the word apart from DisabledNamespaces.Agents, which holds agent NAMES: one word,
+	// two meanings, and the removal scrub keys on field names.
+	AgentsModule agents.Config `yaml:"agents"`
 	// Trust is the whole trust module's section: the approval guard and the verdict cards
 	// live under it, and levels_file names the per-folder level store (empty = trust.yaml
 	// beside this file).
@@ -1118,7 +1121,7 @@ func (c Config) ConfigSection(name string) (any, bool) {
 	case "kanban":
 		return kanbanModule.Config{DBPath: c.Kanban.DBPath}, true
 	case "agents":
-		ag := c.Agents
+		ag := c.AgentsModule
 		ag.Disabled = slices.Clone(c.Disabled.Agents) // the disabled.agents fold rides the section
 		return ag, true
 	case "process":
