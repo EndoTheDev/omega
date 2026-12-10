@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/EndoTheDev/omega/agent"
@@ -98,17 +99,18 @@ func (s *Server) handleDisabledToggle(w http.ResponseWriter, r *http.Request, to
 	writeSettingsJSON(w, disabledPayload(s.Registries().Disabled()))
 }
 
-// disabledPayload renders the wire shape: nil lists become [].
+// disabledPayload renders the wire shape: nil lists become [], and each list rides
+// name-ascending by code point - the registry panels render these in wire order, and the
+// fold behind them is a set with no order of its own.
 func disabledPayload(out core.DisabledNames) disabledLists {
-	return disabledLists{Skills: orEmpty(out.Skills), Tools: orEmpty(out.Tools), Agents: orEmpty(out.Agents)}
+	return disabledLists{Skills: sortedNames(out.Skills), Tools: sortedNames(out.Tools), Agents: sortedNames(out.Agents)}
 }
 
-// orEmpty never lets null ride the wire: a nil list is [].
-func orEmpty(names []string) []string {
-	if names == nil {
-		return []string{}
-	}
-	return names
+// sortedNames is the list's one order, and never lets null ride the wire: a nil list is [].
+func sortedNames(names []string) []string {
+	out := append([]string{}, names...)
+	sort.Strings(out)
+	return out
 }
 
 // statusForToggleRefusal maps a toggle error to its status: unknown

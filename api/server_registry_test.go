@@ -6,6 +6,7 @@ package api
 // same wall the UI's locked pill renders.
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -17,13 +18,15 @@ import (
 
 // foldStub records ToggleAgent calls and serves a fixed fold.
 type foldStub struct {
+	skills  []string
+	tools   []string
 	agents  []string
 	calls   [][2]string // [name, direction]
 	refused bool
 }
 
 func (f *foldStub) Disabled() core.DisabledNames {
-	return core.DisabledNames{Skills: []string{}, Tools: []string{}, Agents: append([]string{}, f.agents...)}
+	return core.DisabledNames{Skills: f.skills, Tools: f.tools, Agents: f.agents}
 }
 func (f *foldStub) ToggleSkill(name string, enabled bool) error { return nil }
 func (f *foldStub) ToggleTool(name string, enabled bool) error  { return nil }
@@ -79,6 +82,39 @@ func boolJSON(b bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+// TestDisabledListsNameOrder pins the one order on the three /disabled lists: name
+// ascending by code point, whatever order the fold hands them in (an upper-case name
+// leads - a locale compare would not).
+func TestDisabledListsNameOrder(t *testing.T) {
+	stub := &foldStub{
+		skills: []string{"zeta", "Alpha", "beta"},
+		tools:  []string{"zeta.tool", "Write", "kanban.create"},
+		agents: []string{"scout", "default", "coder"},
+	}
+	srv := newToggleTestServer(t, stub)
+	code, body := getJSON(t, srv.URL+"/disabled")
+	if code != http.StatusOK {
+		t.Fatalf("GET /disabled = %d (%s)", code, body)
+	}
+	var got disabledLists
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decode /disabled: %v", err)
+	}
+	for _, c := range []struct {
+		name string
+		got  []string
+		want []string
+	}{
+		{"skills", got.Skills, []string{"Alpha", "beta", "zeta"}},
+		{"tools", got.Tools, []string{"Write", "kanban.create", "zeta.tool"}},
+		{"agents", got.Agents, []string{"coder", "default", "scout"}},
+	} {
+		if strings.Join(c.got, " ") != strings.Join(c.want, " ") {
+			t.Fatalf("%s = %v, want %v", c.name, c.got, c.want)
+		}
+	}
 }
 
 // TestPutDisabledAgentsRefusesDefaultAgent pins the trust boundary: the refusal lives

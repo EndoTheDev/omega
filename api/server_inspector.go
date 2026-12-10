@@ -17,7 +17,8 @@ import (
 // The inspector HTTP surface.
 
 // handleCronJobs serves GET /cron/jobs: the cron runner's job set as a
-// name/schedule/enabled/next array, sorted by name.
+// name/schedule/enabled/next array, name-ascending (the capsule's Jobs() owns that
+// order, pass-through here - the panel and the CLI read one sequence).
 func (s *Server) handleCronJobs(w http.ResponseWriter, r *http.Request) {
 	if !getOnly(w, r) {
 		return

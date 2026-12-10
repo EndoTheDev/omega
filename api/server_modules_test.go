@@ -194,6 +194,50 @@ func TestModulesAlwaysOnTierRejectedAtTheSeam(t *testing.T) {
 	}
 }
 
+// TestModulesPayloadOrder pins the one module order: the always-on rows first, then the
+// switchable rows, each block name-ascending by code point. An upper-case name leads its
+// block ("Alpha" before "beta") - a locale compare would flip that - and a disabled row
+// keeps its slot, so a toggle never moves a row.
+func TestModulesPayloadOrder(t *testing.T) {
+	fm := &fakeModules{mods: []core.ModuleStatus{
+		fakeModule("zeta", "mounted", true),
+		fakeModule("server", "mounted", false),
+		fakeModule("Alpha", "mounted", true),
+		fakeModule("provider", "mounted", false),
+		fakeModule("kanban", "mounted", true),
+		fakeModule("prompt", "mounted", false),
+		fakeModule("agent-loop", "mounted", false),
+		fakeModule("beta", "disabled", true),
+		fakeModule("observability", "mounted", false),
+	}}
+	s := NewServer(nil, nil, nil, nil, fm, nil)
+	order := func(rec *httptest.ResponseRecorder) string {
+		if rec.Code != http.StatusOK {
+			t.Fatalf("answered %d: %s", rec.Code, rec.Body.String())
+		}
+		var payload modulesPayload
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		names := make([]string, 0, len(payload.Modules))
+		for _, m := range payload.Modules {
+			names = append(names, m.Name)
+		}
+		return strings.Join(names, " ")
+	}
+	const want = "agent-loop observability prompt provider server Alpha beta kanban zeta"
+	get := httptest.NewRecorder()
+	s.Handler().ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/modules", nil))
+	if got := order(get); got != want {
+		t.Fatalf("GET /modules order = %q, want %q", got, want)
+	}
+	put := httptest.NewRecorder()
+	s.Handler().ServeHTTP(put, httptest.NewRequest(http.MethodPut, "/modules/kanban", stringBody(`{"enabled":false}`)))
+	if got := order(put); got != want {
+		t.Fatalf("PUT /modules/kanban order = %q, want %q", got, want)
+	}
+}
+
 // TestAlwaysOnTierListsAgree pins VERIFY 4: the api seam's map and the agent tier list
 // name the same modules. A member present in one only is either a switch the UI offers
 // and the seam refuses, or a module the refusal text calls always on while a config can

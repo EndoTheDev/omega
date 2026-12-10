@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,6 +147,37 @@ func TestAgentJobStateKeysNamespace(t *testing.T) {
 	}
 	if _, ok := r.lastFireOf("warden/wake"); !ok {
 		t.Error("warden/wake never recorded")
+	}
+}
+
+// TestJobsListIsNameOrderAcrossHomes pins the one cron order: an agent-owned row
+// interleaves with the main home's rows by name - ownership marks a row, it does not
+// group the list.
+func TestJobsListIsNameOrderAcrossHomes(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "crons.yaml"),
+		[]byte("jobs:\n  - name: zulu\n    schedule: \"0 8 * * *\"\n    prompt: p\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.ScaffoldAgent(home, "scout", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "agents", "scout", "config", "crons.yaml"),
+		[]byte("jobs:\n  - name: alpha\n    schedule: \"17 * * * *\"\n    prompt: patrol\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadAllConfigs(home)
+	if err != nil {
+		t.Fatalf("LoadAllConfigs: %v", err)
+	}
+	r := NewRunner(cfg, home)
+	r.now = time.Now
+	var names []string
+	for _, row := range r.Jobs() {
+		names = append(names, row.Name)
+	}
+	if got := strings.Join(names, " "); got != "alpha zulu" {
+		t.Fatalf("cron order = %q, want \"alpha zulu\" (name order across homes)", got)
 	}
 }
 

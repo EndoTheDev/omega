@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/EndoTheDev/omega/core"
@@ -26,6 +27,22 @@ var alwaysOnModules = map[string]bool{
 	"prompt":        true,
 }
 
+// orderModules is the ONE module-list order: the always-on rows first, then the
+// switchable rows, each block name-ascending by code point (< on the name). The mark is
+// the wire's toggleable flag - the same flag the settings row reads - so the payload
+// order and the pane's row order cannot diverge. A new module needs no list edit here.
+func orderModules(mods []core.ModuleStatus) []core.ModuleStatus {
+	out := append([]core.ModuleStatus(nil), mods...)
+	sort.SliceStable(out, func(i, j int) bool {
+		ai, aj := !out[i].Toggleable, !out[j].Toggleable
+		if ai != aj {
+			return ai
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
 // handleModules serves GET.
 func (s *Server) handleModules(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -36,7 +53,7 @@ func (s *Server) handleModules(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "module toggles not configured", http.StatusNotImplemented)
 		return
 	}
-	mods := s.ModuleToggles().Modules()
+	mods := orderModules(s.ModuleToggles().Modules())
 	payload := &modulesPayload{Modules: mods, Refusals: refusalsTail(s.ModuleToggles())}
 	writeSettingsJSON(w, payload)
 }
@@ -111,5 +128,5 @@ func (s *Server) handleModuleToggle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	writeSettingsJSON(w, &modulesPayload{Modules: s.ModuleToggles().Modules(), Refusals: refusalsTail(s.ModuleToggles())})
+	writeSettingsJSON(w, &modulesPayload{Modules: orderModules(s.ModuleToggles().Modules()), Refusals: refusalsTail(s.ModuleToggles())})
 }

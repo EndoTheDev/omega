@@ -83,6 +83,19 @@ func TestStatusRouteEmptyBridge(t *testing.T) {
 	}
 }
 
+// serverByName finds one report row by name: the report is name-ordered, so no assertion
+// depends on the config-file position of a server.
+func serverByName(t *testing.T, rep StatusReport, name string) ServerStatus {
+	t.Helper()
+	for _, s := range rep.Servers {
+		if s.Name == name {
+			return s
+		}
+	}
+	t.Fatalf("%q missing from the report: %+v", name, rep.Servers)
+	return ServerStatus{}
+}
+
 func TestStatusReportConnectionTruth(t *testing.T) {
 	srv := mockMCPServer(t, "test-session")
 	cfg := &mcpConfig{Servers: []serverConfig{
@@ -98,7 +111,7 @@ func TestStatusReportConnectionTruth(t *testing.T) {
 	if len(rep.Servers) != 3 {
 		t.Fatalf("servers: got %d, want 3", len(rep.Servers))
 	}
-	obsidian := rep.Servers[0]
+	obsidian := serverByName(t, rep, "obsidian")
 	if obsidian.Name != "obsidian" || obsidian.Transport != "http" {
 		t.Fatalf("obsidian shape: %+v", obsidian)
 	}
@@ -111,19 +124,42 @@ func TestStatusReportConnectionTruth(t *testing.T) {
 	if len(obsidian.Tools) == 0 || obsidian.Tools[0] != "obsidian.echo" {
 		t.Fatalf("obsidian tools: %v, want [obsidian.echo]", obsidian.Tools)
 	}
-	void := rep.Servers[1]
+	void := serverByName(t, rep, "void")
 	if void.Connected || void.Error == "" {
 		t.Fatalf("void truth: connected=%v error=%q", void.Connected, void.Error)
 	}
 	if void.Transport != "" {
 		t.Fatalf("void transport: %q, want empty", void.Transport)
 	}
-	dead := rep.Servers[2]
+	dead := serverByName(t, rep, "dead")
 	if dead.Connected {
 		t.Fatal("dead: a refusing URL must not report connected")
 	}
 	if dead.Error == "" {
 		t.Fatal("dead: the connect failure must be recorded, not lost")
+	}
+}
+
+// TestStatusServersNameOrder pins the one server order: the payload is name-ascending by
+// code point whatever order the config file lists the servers in (an upper-case name
+// leads - a locale compare would not).
+func TestStatusServersNameOrder(t *testing.T) {
+	off := false
+	cfg := &mcpConfig{Servers: []serverConfig{
+		{Name: "zeta", Enabled: &off},
+		{Name: "Alpha", Enabled: &off},
+		{Name: "beta", Enabled: &off},
+	}}
+	b, err := NewBridge(cfg)
+	if err != nil {
+		t.Fatalf("NewBridge: %v", err)
+	}
+	names := make([]string, 0, len(b.Status().Servers))
+	for _, s := range b.Status().Servers {
+		names = append(names, s.Name)
+	}
+	if want := "Alpha beta zeta"; strings.Join(names, " ") != want {
+		t.Fatalf("servers order = %v, want %q", names, want)
 	}
 }
 
@@ -185,7 +221,7 @@ func TestStatusWireCarriesEntryAndMasksSecrets(t *testing.T) {
 	if len(rep.Servers) != 2 {
 		t.Fatalf("servers: got %d, want 2", len(rep.Servers))
 	}
-	stdio := rep.Servers[0]
+	stdio := serverByName(t, rep, "stdio")
 	if len(stdio.Args) != 2 || stdio.Args[0] != "--flag" || stdio.Args[1] != "value" {
 		t.Fatalf("args: %v, want [--flag value] plain", stdio.Args)
 	}
@@ -195,7 +231,7 @@ func TestStatusWireCarriesEntryAndMasksSecrets(t *testing.T) {
 	if got, ok := stdio.Env["EMPTY"]; !ok || got != "" {
 		t.Fatalf("env EMPTY: %q (present=%v), want the empty value as itself", got, ok)
 	}
-	if got := rep.Servers[1].Headers["Authorization"]; got != maskedValue {
+	if got := serverByName(t, rep, "http").Headers["Authorization"]; got != maskedValue {
 		t.Fatalf("header Authorization: %q, want the mask", got)
 	}
 	raw, err := json.Marshal(rep)
