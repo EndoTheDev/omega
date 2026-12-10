@@ -1,15 +1,16 @@
-// omega webui: canvas C2 - THE SIDEBAR SHAPE LAW. A sidebar is TABS + a STACK:
-// it stacks panes (direction "column") and never puts two columns of content
-// side by side, because the shell's two columns ARE the two sidebars. This file
-// pins the three halves of that law:
-//   1. the shape predicate (panes.ts) and the bounded pointer read (dockdnd.ts)
-// a sidebar body offers no left/right half at all, so the deleted
-//      split-sidebar gesture has no entry point to enter through;
-//   2. the pure one-time migration (resetSidebarShape) - a sidebar carrying a
-//      local split tree was the deleted model's work and resets to the clean
-//      default, while center and bottom layouts survive untouched;
-//   3. the loader's one-time run (createDock on a pre-v4 record) plus the v4
-//      record that proves the reset can never fire twice.
+// omega webui: THE SIDEBAR SHAPE LAW - ONE STACKING METHOD.
+//
+// A sidebar is TABS + a STACK of collapsible rows (one container: its active view hosts, the
+// other views follow as rows). The older two-card model - a shell carrying a LOCAL SPLIT
+// TREE, so each view painted its own card with its own band - is GONE: a shell never splits,
+// and no pane is ever minted inside one. This file pins the three halves of that law:
+//   1. the shape predicate (panes.ts) and the bounded pointer read (dockdnd.ts) - a sidebar
+//      body has no split half at all, and its vertical halves stack;
+//   2. the record fold (foldGrownViews, reached through both loaders) - a stored record that
+//      still carries a shell's `grown` tree loads as ONE container, so nobody loses their
+//      views when the old model's record lands on the new code;
+//   3. the loader's run (createDock) - a v4 record boots folded and re-persists v5, and a v5
+//      record boots with no repair report at all.
 // Render-free; node's built-in test runner.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -20,13 +21,14 @@ import {
   deserializeLayout,
   findEdgePane,
   findPane,
-  growRoot,
   isPane,
   makePane,
   makeSplit,
-  resetSidebarShape,
+  parseAnyLayout,
+  predictDockDrop,
   sectionKeyOf,
   serialize,
+  dockDropToZone,
   type DockNode,
   type DockPane,
   type DockSplit,
@@ -62,17 +64,7 @@ function flush(): Promise<void> {
 const asSplit = (n: DockNode) => n as DockSplit;
 const tabComps = (p: DockPane) => p.tabs.map((t) => t.component);
 
-/** the shell's tabs on a FRESH boot - the "clean default" this card resets to */
-function freshShells(): { left: string[]; right: string[] } {
-  const dock = createDock(new MemoryStorage() as unknown as Storage);
-  const tree = dock.tree.value;
-  return {
-    left: tabComps(findEdgePane(tree, "sidebar")!),
-    right: tabComps(findEdgePane(tree, "inspector")!),
-  };
-}
-
-/** the shell arrangement: [left sidebar | main] over the bottom shell */
+/** the shell arrangement: [left sidebar | main | right sidebar] */
 function shellTree(): DockSplit {
   const left: DockPane = {
     kind: "pane",
@@ -94,19 +86,33 @@ function shellTree(): DockSplit {
   return makeSplit("row", [left, main, right]);
 }
 
-/** the pane whose bar holds `component` */
-function paneWith(tree: DockNode, component: string): DockPane | undefined {
-  for (const n of allNodes(tree)) {
-    if (isPane(n) && n.tabs.some((t) => t.component === component)) return n;
-  }
-  return undefined;
+/** a v4-era record: the left sidebar carrying the REMOVED model's local split tree */
+function grownRecord(): string {
+  const tree = shellTree();
+  const left: DockPane = {
+    kind: "pane", id: "n2", tabs: [], active: 0, fixed: 264, edge: "left",
+  };
+  (left as unknown as { grown: unknown }).grown = {
+    kind: "split", id: "nc", direction: "column",
+    children: [
+      { kind: "pane", id: "nb", tabs: [{ component: "sidebar" }], active: 0, fixed: null },
+      { kind: "pane", id: "na", tabs: [{ component: "agents" }, { component: "cron" }], active: 1, fixed: null },
+    ],
+    px: [500, 500],
+  };
+  const rec = {
+    v: 4,
+    tree: asSplit(makeSplit("row", [left as unknown as DockNode, asSplit(tree).children[1]!, asSplit(tree).children[2]!])),
+    closedEdges: [],
+  };
+  return JSON.stringify(rec);
 }
 
-describe("the shape predicate (canvas C2: tabs + stacks only)", () => {
-  it("a sidebar stacks and never splits into columns; main and bottom split both ways", () => {
+describe("the shape predicate (one stacking method)", () => {
+  it("a sidebar never splits; main and bottom split both ways", () => {
     for (const zone of ["left", "right"] as const) {
       assert.equal(splitFitsZone(zone, "row"), false, `${zone}: no side-by-side columns`);
-      assert.equal(splitFitsZone(zone, "column"), true, `${zone}: the stack stays`);
+      assert.equal(splitFitsZone(zone, "column"), false, `${zone}: no split - the shell stacks rows`);
     }
     for (const zone of ["main", "bottom"] as const) {
       assert.equal(splitFitsZone(zone, "row"), true);
@@ -127,50 +133,49 @@ describe("the shape predicate (canvas C2: tabs + stacks only)", () => {
     const zone: PaneZone = "bottom";
     assert.equal(zoneForPointer(zone, rect.x + rect.w - 10, 400, rect), "right");
   });
+
+  it("a sidebar body drop (its vertical half) stacks a ROW - it mints no pane", () => {
+    const tree = shellTree();
+    const left = findPane(tree, "n2") as DockPane;
+    const main = findPane(tree, asSplit(tree).children[1]!.id) as DockPane;
+    main.tabs = [{ component: "files" }]; // a sidebar-class view: the seat law lets it land
+    const before = [...allNodes(tree)].filter(isPane).length;
+    // the shell's ACTIVE view (sessions) hosts the container
+    const stacked = dockDropToZone(tree, main.id, 0, left.id, "bottom");
+    assert.notEqual(stacked, tree);
+    assert.equal([...allNodes(stacked)].filter(isPane).length, before, "no pane minted");
+    const shell = findPane(stacked, left.id) as DockPane;
+    assert.deepEqual(tabComps(shell), ["sidebar", "agents"], "the chips keep their seats");
+    assert.deepEqual(shell.tabs[0]!.members?.map((m) => m.component), ["files"],
+      "the arriving view is the row under the host");
+  });
 });
 
-describe("resetSidebarShape (the one-time migration, pure)", () => {
-  it("a grown sidebar resets to an empty single pane; the marker and width stay", () => {
-    const left = findPane(shellTree(), "n2") as DockPane;
-    const grown = growRoot(shellTree(), left.id, "column", "after");
-    assert.ok(grown);
-    const out = resetSidebarShape(grown.tree);
-    const shell = findPane(out, left.id) as DockPane;
-    assert.equal(shell.grown, undefined, "the stack tree is gone");
-    assert.deepEqual(shell.tabs, [], "the bar empties for the seat repair to refill");
-    assert.equal(shell.edge, "left", "the zone marker survives");
-    assert.equal(shell.fixed, 264, "the width is not part of the deleted model");
+describe("the record fold (a stored two-card shell loads as ONE container)", () => {
+  it("the tolerant loader folds the leaf views into the pane's container, hosts first", () => {
+    const p = parseAnyLayout(grownRecord(), shellTree);
+    const shell = findPane(p.tree, "n2") as DockPane;
+    assert.deepEqual(tabComps(shell), ["sidebar"], "the first leaf's ACTIVE view hosts");
+    assert.deepEqual(containerViews(shell.tabs[0]!).map((v) => v.component), ["sidebar", "agents", "cron"],
+      "every stored view survives as a row, none minted twice");
+    assert.deepEqual(shell.tabs[0]!.collapsed, undefined, "no phantom closed rows");
+    assert.equal(shell.edge, "left", "the zone marker is the shell's own");
+    assert.equal(shell.fixed, 264, "the width is not part of the fold");
+    assert.ok(p.repairs.some((r) => /folded into one container/.test(r)),
+      `the receipt names the fold: ${JSON.stringify(p.repairs)}`);
+    assert.equal([...allNodes(p.tree)].filter(isPane).length, 3, "the leaf panes are gone");
   });
 
-  it("a sidebar with no stack tree is untouched (same reference) - the break is as wide as the feature was", () => {
-    const t = shellTree();
-    assert.equal(resetSidebarShape(t), t);
+  it("the strict loader folds it too, so a stow cannot lose its views", () => {
+    const back = deserializeLayout(grownRecord())!;
+    const shell = findPane(back.tree, "n2") as DockPane;
+    assert.deepEqual(containerViews(shell.tabs[0]!).map((v) => v.component), ["sidebar", "agents", "cron"]);
   });
 
-  it("center and bottom layouts survive untouched: main row splits and the bottom's grown tree", () => {
-    const tree = shellTree();
-    // a grown BOTTOM shell (its home tabs) under a main row split
-    const bottom: DockPane = {
-      kind: "pane", id: "n70", tabs: [{ component: "terminal" }],
-      active: 0, fixed: 200, edge: "bottom",
-    };
-    const col = makeSplit("column", [tree, bottom]);
-    const bottomGrown = growRoot(col, bottom.id, "row", "before");
-    assert.ok(bottomGrown, "the bottom shell grows a side-by-side pair - legal there");
-    const grownBottomTree = bottomGrown.tree;
-    // .and a grown SIDEBAR beside it
-    const leftId = findPane(grownBottomTree, "n2")!.id;
-    const withGrownSidebar = growRoot(grownBottomTree, leftId, "column", "after");
-    assert.ok(withGrownSidebar);
-
-    const out = resetSidebarShape(withGrownSidebar.tree);
-    const outBottom = findPane(out, bottom.id) as DockPane;
-    assert.ok(outBottom, "the bottom shell survives");
-    assert.ok(outBottom.grown, "the bottom's grown tree is NOT the deleted model's work");
-    assert.equal(asSplit(outBottom.grown!).direction, "row", "its side-by-side split stands");
-    const outLeft = findPane(out, leftId) as DockPane;
-    assert.equal(outLeft.grown, undefined, "the sidebar's stack tree resets");
-    assert.equal(asSplit(out).children[0]!.kind, "split", "the main row's split tree stands");
+  it("a record with no stack tree earns no fold receipt and keeps its own tabs", () => {
+    const p = parseAnyLayout(serialize(shellTree()), shellTree);
+    assert.ok(!p.repairs.some((r) => /folded into one container/.test(r)), "nothing to fold");
+    assert.deepEqual(tabComps(findPane(p.tree, "n2") as DockPane), ["sidebar", "agents"]);
   });
 });
 
@@ -187,7 +192,6 @@ describe("a stacked sidebar keeps its collapsed sections (the record beside the 
     const host = findPane(back.tree, "n9")!.tabs[0]!;
     assert.deepEqual(containerViews(host).map((v) => v.component), ["files", "tools"], "the stack is the sidebar's shape");
     assert.deepEqual(host.collapsed, [toolsKey], "the closed section survives the reload");
-    assert.equal(resetSidebarShape(back.tree), back.tree, "the one-time shape reset only touches a grown tree");
   });
 
   it("the load drops a closed key whose member left (no phantom closed section)", () => {
@@ -201,71 +205,67 @@ describe("a stacked sidebar keeps its collapsed sections (the record beside the 
   });
 });
 
-describe("the loader's one-time run (createDock)", () => {
-  /** a pre-v4 record: the shell arrangement with the LEFT sidebar grown */
-  function preV4Record(): string {
-    const tree = shellTree();
-    const grown = growRoot(tree, "n2", "column", "after");
-    assert.ok(grown);
-    const rec = JSON.parse(serialize(grown.tree)) as { v: number };
-    rec.v = 3;
-    return JSON.stringify(rec);
-  }
-
-  it("a split sidebar from the old model resets to the clean default on first load", async () => {
+describe("the loader's run (createDock)", () => {
+  it("a stored two-card sidebar boots as ONE container and re-persists v5", async () => {
     const store = new MemoryStorage();
-    store.setItem(DOCK_LAYOUT_KEY, preV4Record());
+    store.setItem(DOCK_LAYOUT_KEY, grownRecord());
     const dock = createDock(store as unknown as Storage);
     await flush();
     const tree = dock.tree.value;
-    const fresh = freshShells();
     const left = findEdgePane(tree, "sidebar")!;
-    assert.equal(left.grown, undefined, "no stack tree survives the load");
-    assert.deepEqual(tabComps(left), fresh.left, "the sidebar is the clean default");
-    const right = findEdgePane(tree, "inspector")!;
-    assert.equal(right.grown, undefined, "no stack tree there either");
-    assert.deepEqual(tabComps(right).slice(0, 2), ["files", "tools"],
-      "a sidebar with no stack tree is NOT reset - it keeps its own order");
-    assert.deepEqual([...tabComps(right)].sort(), [...fresh.right].sort(),
-      "and still holds the whole class (the seat repair only appends what was missing)");
-    const main = paneWith(tree, "chat")!;
-    assert.deepEqual(tabComps(main), ["chat"], "the main pane kept its work");
-    assert.ok(dock.bootRepairs.some((r) => /sidebar shape law/.test(r)),
+    assert.equal((left as unknown as { grown?: unknown }).grown, undefined, "no stack tree survives the load");
+    assert.deepEqual(
+      containerViews(left.tabs[0]!).map((v) => v.component).sort(),
+      ["agents", "cron", "sidebar"],
+      "every view is a row of the one container",
+    );
+    assert.ok(dock.bootRepairs.some((r) => /folded into one container/.test(r)),
       `the boot says what it did: ${JSON.stringify(dock.bootRepairs)}`);
+    const persisted = JSON.parse(store.getItem(DOCK_LAYOUT_KEY)!) as { v: number };
+    assert.equal(persisted.v, 5, "the record is the one-method shape now");
+    assert.ok(!JSON.stringify(persisted).includes('"grown"'), "no stack tree is ever written again");
+    const main = [...allNodes(tree)].filter(isPane).find((n) => n.tabs.some((t) => t.component === "chat"))!;
+    assert.deepEqual(tabComps(main), ["chat"], "the main pane kept its work");
   });
 
-  it("the reset runs ONCE: the boot re-persists v4, and a v4 record never resets again", async () => {
+  it("a v5 record earns no receipt and keeps its rows", async () => {
     const store = new MemoryStorage();
-    store.setItem(DOCK_LAYOUT_KEY, preV4Record());
-    createDock(store as unknown as Storage);
+    const seeded = new MemoryStorage();
+    seeded.setItem(DOCK_LAYOUT_KEY, grownRecord());
+    createDock(seeded as unknown as Storage);
     await flush();
-    const persisted = deserializeLayout(store.getItem(DOCK_LAYOUT_KEY))!;
-    assert.equal(persisted.version, 4, "the record is the shape law's now");
-
-    const store2 = new MemoryStorage();
-    store2.setItem(DOCK_LAYOUT_KEY, store.getItem(DOCK_LAYOUT_KEY)!);
-    const dock2 = createDock(store2 as unknown as Storage);
+    store.setItem(DOCK_LAYOUT_KEY, seeded.getItem(DOCK_LAYOUT_KEY)!);
+    const dock = createDock(store as unknown as Storage);
     await flush();
-    assert.deepEqual(dock2.bootRepairs, [], "a current record earns no receipt");
-    assert.ok(!JSON.stringify(dock2.tree.value).includes('"grown"') ||
-      !(findEdgePane(dock2.tree.value, "sidebar") as DockPane).grown,
-      "no sidebar stack tree can reappear");
+    assert.deepEqual(dock.bootRepairs, [], "a current record earns no receipt");
+    const left = findEdgePane(dock.tree.value, "sidebar")!;
+    assert.deepEqual(
+      containerViews(left.tabs[0]!).map((v) => v.component).sort(),
+      ["agents", "cron", "sidebar"],
+      "the folded rows stand",
+    );
   });
 
-  it("a closed sidebar's stow is dropped when it carries a stack tree", async () => {
-    const tree = shellTree();
-    const left = findPane(tree, "n2") as DockPane;
-    const grown = growRoot(tree, left.id, "column", "after");
-    assert.ok(grown);
-    const grownShell = findPane(grown.tree, "n2") as DockPane;
-    const hidden = { kind: "pane" as const, id: "n80", tabs: [], active: 0, fixed: 264, edge: "left" as const, grown: grownShell.grown };
-    const rec = JSON.parse(serialize(grown.tree, ["sidebar"], 1000, { sidebar: hidden })) as { v: number };
-    rec.v = 3;
-    const store = new MemoryStorage();
-    store.setItem(DOCK_LAYOUT_KEY, JSON.stringify(rec));
-    createDock(store as unknown as Storage);
-    await flush();
-    const back = deserializeLayout(store.getItem(DOCK_LAYOUT_KEY))!;
-    assert.equal(back.hiddenEdges?.sidebar, undefined, "the stale sidebar stow is gone");
+  it("a closed sidebar's stow folds too, so a reopen restores the rows", async () => {
+    const raw = JSON.parse(grownRecord()) as { hiddenEdges?: unknown; closedEdges?: string[] };
+    raw.closedEdges = ["sidebar"];
+    raw.hiddenEdges = {
+      sidebar: {
+        kind: "pane", id: "n80", tabs: [], active: 0, fixed: 264, edge: "left",
+        grown: {
+          kind: "split", id: "nd", direction: "column",
+          children: [
+            { kind: "pane", id: "ne", tabs: [{ component: "sidebar" }], active: 0, fixed: null },
+            { kind: "pane", id: "nf", tabs: [{ component: "kanban" }], active: 0, fixed: null },
+          ],
+          px: [500, 500],
+        },
+      },
+    };
+    const back = deserializeLayout(JSON.stringify(raw))!;
+    const stowed = back.hiddenEdges?.sidebar as DockPane | undefined;
+    assert.ok(stowed, "the stow survives");
+    assert.deepEqual(containerViews(stowed!.tabs[0]!).map((v) => v.component), ["sidebar", "kanban"],
+      "the stowed shell carries its rows, not a local split tree");
   });
 });

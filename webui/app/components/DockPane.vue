@@ -28,7 +28,6 @@
     @drop="onPaneDrop">
     <!-- the pane's tab bar IS the header (35px, MenuBar contract) - the kit's band row. -->
     <TabBand
-      v-if="!node.grown"
       ref="tabBandRef"
       class="dock-tabbar"
       strip
@@ -97,24 +96,10 @@
       </button>
     </TabBand>
 
-    <!-- a GROWN pinned root renders its local split tree in place of its body -->
-    <DockSplitNode
-      v-if="node.grown"
-      :node="node.grown"
-      :cell-style="{ width: '100%', height: '100%' }">
-      <template
-        v-for="(_, name) in $slots"
-        #[name]="slotProps">
-        <slot
-          :name="name"
-          v-bind="slotProps ?? {}" />
-      </template>
-    </DockSplitNode>
-
-    <!-- THE STACK: a container holding more than one view renders ONE CARD PER MEMBER, each
-         with its own header row inside its border (the kit's StackHeader); a one-view
+    <!-- THE STACK: a container holding more than one view renders one collapsible row per
+         member, each row carrying its own header (the kit's StackHeader); a one-view
          container keeps the plain outlet, where the band title IS the view's title. A sash
-         between cards trades their heights. -->
+         between rows trades their heights. -->
     <div
       v-if="stackViews.length > 1"
       ref="stackEl"
@@ -223,7 +208,7 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, defineAsyncComponent, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
+  import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
   import {
     DOCK_API_KEY,
     DOCK_CHAT_OPEN_KEY,
@@ -263,7 +248,6 @@
   import { glyphKindFor, glyphIcon } from "../../../harness/files/ui/rowicon";
   import { notificationsBadgeText } from "./shell/notificationFeed";
   import { useNarrow } from "../composables/narrow";
-  const DockSplitNode = defineAsyncComponent(() => import("./DockSplit.vue"));
 
   const props = defineProps<{
     node: DockPaneNode;
@@ -856,7 +840,7 @@
 
   function onTabbarDragOver(e: DragEvent) {
     if (!isTabDrag(e)) return;
-    e.stopPropagation(); // a grown root must not re-handle its leaf's bar
+    e.stopPropagation(); // a nested pane must not re-handle its neighbour's bar
     if (!dropAllowed()) return refuse(e); // locked drag, wrong shell
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
@@ -893,7 +877,7 @@
 
   function onPaneDragOver(e: DragEvent) {
     if (!isTabDrag(e)) return;
-    e.stopPropagation(); // a grown root must not re-handle its leaf's body
+    e.stopPropagation(); // a nested pane must not re-handle its neighbour's body
     if (!dropAllowed()) return refuse(e); // locked drag, wrong shell
     e.preventDefault(); // a drop anywhere in the pane lands
     if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
@@ -980,7 +964,7 @@
   // illegal landings as no-ops, so a release never tears the layout.
   function onPaneDrop(e: DragEvent) {
     e.preventDefault();
-    e.stopPropagation(); // the leaf owns the drop; a grown root re-handles nothing
+    e.stopPropagation(); // the pane under the pointer owns the drop
     const d = payloadOf(e);
     const zone = dropZone.value;
     const overHead = (e.target as HTMLElement | null)?.closest?.(".stack-header") ?? null;

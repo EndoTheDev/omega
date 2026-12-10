@@ -62,12 +62,13 @@ export function isSidebarZone(zone: PaneZone): boolean {
 export type SplitDirection = "row" | "column";
 
 /**
- * THE SHAPE LAW (the pane side): may a pane in `zone` split in `direction`? A sidebar
- * STACKS - one column of content - and never puts two columns side by side: the shell's
- * two columns ARE the two sidebars.
+ * THE SHAPE LAW (the pane side): may a pane in `zone` split in `direction`? A sidebar never
+ * splits - it stacks its views as one container's rows, so the shell's two columns stay the
+ * two sidebars. The main area and the bottom shell split both ways.
  */
 export function splitFitsZone(zone: PaneZone, direction: SplitDirection): boolean {
-  return direction === "column" || !isSidebarZone(zone);
+  void direction;
+  return !isSidebarZone(zone);
 }
 
 export interface PaneMenuDeps {

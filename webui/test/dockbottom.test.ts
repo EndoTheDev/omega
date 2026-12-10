@@ -398,26 +398,15 @@ describe("the boot repair's strip sync (syncBottomHostTabs, card t_841df625)", (
       "the singleton stays in the main pane");
   });
 
-  it("a GROWN bottom root seats the strip in its hosting leaf (the restoreSeatSet read)", () => {
+  it("a shell that already stacks a view seats the strip in its own bar, never a second card", () => {
     const shell = makePane(null, null, "bottom");
-    shell.tabs = []; // the classic bar is empty while grown (by law)
-    const leaf = makePane(null); // the shell's original content leaf
-    leaf.tabs = [{ component: terminal }];
-    shell.grown = makeSplit("row", [leaf, makePane(null)]);
+    shell.tabs = [{ component: terminal, members: [{ component: observability }] }];
     const tree = makeSplit("column", [makePane("chat"), shell]);
     const out = syncBottomHostTabs(tree);
-    assert.equal(shellOf(out).tabs.length, 0, "the shell's own bar stays empty");
-    for (const n of allNodes(out)) {
-      if (isPane(n) && n.tabs.some((t) => t.component === terminal)) {
-        assert.deepEqual(
-          n.tabs.map((t) => t.component),
-          bottomDefaults,
-          "the leaf hosting the bottom-home tabs took the strip",
-        );
-        return;
-      }
-    }
-    assert.fail("no bottom-hosting leaf survived");
+    assert.strictEqual(out, tree, "no-op: both defaults are seated, one as a row under the host");
+    assert.deepEqual(shellOf(out).tabs.map((t) => t.component), [terminal], "the host keeps the bar");
+    assert.deepEqual(shellOf(out).tabs[0]!.members?.map((m) => m.component), [observability],
+      "the second view is the row under it");
   });
 
   it("an absent/closed bottom shell is nobody's repair target", () => {

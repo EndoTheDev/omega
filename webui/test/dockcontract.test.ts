@@ -162,7 +162,7 @@ describe("the record carries a group (an additive field, no migration)", () => {
 
   it("a record without the field loads as today (one-view containers)", () => {
     const before = JSON.stringify({
-      v: 4,
+      v: 5,
       tree: {
         kind: "split",
         id: "n1",
@@ -199,7 +199,7 @@ describe("the record carries a group (an additive field, no migration)", () => {
 
   it("a stale member degrades to the one-view default seat, never a broken pane", () => {
     const stale = JSON.stringify({
-      v: 4,
+      v: 5,
       tree: {
         kind: "pane",
         id: "n2",

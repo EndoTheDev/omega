@@ -16,7 +16,10 @@
         {{ drag.title }}
       </span>
       <span class="dock-ghost-meta">
-        <span v-if="preview.direction" class="dock-ghost-direction">
+        <span v-if="preview.stacked" class="dock-ghost-direction">
+          stack here
+        </span>
+        <span v-else-if="preview.direction" class="dock-ghost-direction">
           {{ directionLabel }}
         </span>
         <span
