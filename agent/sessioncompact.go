@@ -40,7 +40,9 @@ type CompactPlan struct {
 // CompactAnswer is what the summarizer produced: the summary text (empty = there was
 // nothing to summarize) and the tail it left verbatim. ReadTokens and SummaryTokens are
 // the model's OWN report of the call (prompt it read, completion it wrote); zero means the
-// provider reported no usage and the caller falls back to the text estimate.
+// provider reported no usage and the caller falls back to the text estimate. SummaryTokens
+// counts hidden thinking too, so the compact's arithmetic bills the summary's text, never
+// this number: thinking never rides the next request.
 type CompactAnswer struct {
 	Summary       string
 	Keep          int
@@ -191,11 +193,12 @@ func EmitCompactNotice(ctx context.Context, words CompactWords) {
 
 // CompactNumbers is the pair a finished compact reports, on ONE scale: the conversation's
 // token count at the moment the compact started - the number the start line logged and the
-// context counter shows. The delta is the model's own report: the summarizer read the folded
-// span (ReadTokens, or its text estimate when the provider reported no usage) and wrote the
-// summary (SummaryTokens, or the estimate). The retained messages, the opening head and the
-// summarizer's instruction therefore cancel out of the delta, so "from X to Y" always
-// measures the same conversation the start line named.
+// context counter shows. The delta is the compact's own move: the summarizer read the folded
+// span (ReadTokens, or its text estimate when the provider reported no usage) and the span is
+// replaced by the summary's TEXT - never the provider's completion count, which bills the
+// hidden thinking that no provider ever puts on the next request. The retained messages, the
+// opening head and the summarizer's instruction therefore cancel out of the delta, so "from X
+// to Y" measures the same conversation the start line named.
 func CompactNumbers(base int, answer CompactAnswer, material []core.Message) (before, after int) {
 	if base < 0 {
 		base = 0
@@ -204,10 +207,7 @@ func CompactNumbers(base int, answer CompactAnswer, material []core.Message) (be
 	if read <= 0 {
 		read = EstimateTokens(material)
 	}
-	written := answer.SummaryTokens
-	if written <= 0 {
-		written = SummaryTokens(answer.Summary)
-	}
+	written := SummaryTokens(answer.Summary)
 	after = base - read + written
 	if after < 0 {
 		after = 0

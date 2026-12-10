@@ -491,6 +491,13 @@ func TestCompactNumbersKeepOneBaseline(t *testing.T) {
 		t.Fatalf("silent provider: after = %d, want %d (the material estimate swapped for the summary)", after, want)
 	}
 
+	// The completion count bills hidden thinking, which never rides the next request: the
+	// summary is billed by its own text, so a thinking model cannot inflate the "after".
+	chatty := CompactAnswer{Summary: strings.Repeat("s", 800), ReadTokens: 9000, SummaryTokens: 5000}
+	if _, after := CompactNumbers(12000, chatty, material); after != 12000-9000+200 {
+		t.Fatalf("after = %d, want the summary's text cost, never the thinking-inclusive report", after)
+	}
+
 	// A summary longer than the span it replaced cannot drive the total below zero.
 	if _, after := CompactNumbers(10, CompactAnswer{Summary: "x", ReadTokens: 900, SummaryTokens: 5}, material); after != 0 {
 		t.Fatalf("after = %d, want the floor at 0", after)
