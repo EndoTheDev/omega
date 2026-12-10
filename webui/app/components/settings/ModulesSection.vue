@@ -176,6 +176,7 @@
   import {
     extensionsRows,
     extensionsSummary,
+    sortModuleRows,
     type PanelRef,
   } from "../shell/extensionsRows";
   import { modulePanels } from "../../composables/module-panels.generated";
@@ -214,11 +215,16 @@
   );
 
   const rows = computed(() =>
-    extensionsRows(
-      extensions.value,
-      panelRefs.value,
-      moduleRows.value,
-      toolCounts.value,
+    // the settings pane MERGES two sources (the mounted inventory in mount order, then
+    // the registry rows) - the one row order is applied last, so the pane reads the same
+    // sequence GET /modules serves.
+    sortModuleRows(
+      extensionsRows(
+        extensions.value,
+        panelRefs.value,
+        moduleRows.value,
+        toolCounts.value,
+      ),
     ),
   );
   const summary = computed(() => extensionsSummary(rows.value));

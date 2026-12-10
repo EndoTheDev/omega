@@ -5,7 +5,9 @@
 // is DISABLED (it unmounted, so /extensions never listed it): it rides the tail with
 // empty detail. One row per module, never two: the merge keys on the module name and
 // the inventory (mount order) owns the position; disabled rows append in registry order
-// after the mounted ones. The tool count is GET /tool-registry's per-module row count
+// after the mounted ones. The CONSUMER then applies sortModuleRows (below) - the merged
+// order is the build order, never the render order. The tool count is GET
+// /tool-registry's per-module row count
 // (the one number the Tools panel renders), never the retired inspector `tools` key; a
 // module the payload does not name (disabled, unmounted) counts zero.
 
@@ -102,6 +104,29 @@ export function extensionsRows(
     });
   }
   return rows;
+}
+
+/**
+ * THE ONE MODULE-LIST ORDER: the always-on rows (wire toggleable false) first, then the
+ * switchable rows, each block name-ascending by code point. The mark is the wire's
+ * toggleable flag - this model carries no copy of the tier - and Go's
+ * api/server_modules.go orders the payload with the same rule, so the settings pane and
+ * GET /modules read one sequence. The pane merges two sources (the mounted inventory in
+ * mount order, then the registry rows), so this runs over the merged rows.
+ */
+export function compareModuleRows(
+  a: { name: string; toggleable: boolean },
+  b: { name: string; toggleable: boolean },
+): number {
+  if (a.toggleable !== b.toggleable) return a.toggleable ? 1 : -1;
+  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+}
+
+/** sortModuleRows answers a copy of the rows in that one order. */
+export function sortModuleRows<T extends { name: string; toggleable: boolean }>(
+  rows: readonly T[],
+): T[] {
+  return [...rows].sort(compareModuleRows);
 }
 
 export function extensionsSummary(rows: readonly ExtensionRow[]): string {

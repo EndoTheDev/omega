@@ -208,6 +208,32 @@ func TestSkillsListsNameAndDescriptionOnly(t *testing.T) {
 	}
 }
 
+// TestSkillsNameOrder pins the skills list's one order: name-ascending by code point
+// (sort.Strings), so an upper-case name leads - a locale compare would not.
+func TestSkillsNameOrder(t *testing.T) {
+	s := inspectorServer(t)
+	wireInspector(t, s, map[string]any{"skills": &fakeSkillEntries{index: map[string]string{
+		"zeta":  "z",
+		"Alpha": "a",
+		"beta":  "b",
+	}}}, nil)
+	ts := serveInspector(t, s)
+	res, err := http.Get(ts.URL + "/skills")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var got []skillListing
+	json.NewDecoder(res.Body).Decode(&got)
+	names := make([]string, 0, len(got))
+	for _, row := range got {
+		names = append(names, row.Name)
+	}
+	if want := "Alpha beta zeta"; strings.Join(names, " ") != want {
+		t.Fatalf("skills order = %v, want %q", names, want)
+	}
+}
+
 func TestSkillsScanErrorSurfaces(t *testing.T) {
 	s := inspectorServer(t)
 	wireInspector(t, s, map[string]any{"skills": &fakeSkillEntries{err: os.ErrPermission}}, nil)

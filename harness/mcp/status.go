@@ -99,6 +99,9 @@ func (b *Bridge) Status() StatusReport {
 		sort.Strings(st.Tools)
 		rep.Servers = append(rep.Servers, st)
 	}
+	// the config file's order is authoring order, not a list order: the panel reads this
+	// name-ascending, so the wire carries that one order.
+	sort.Slice(rep.Servers, func(i, j int) bool { return rep.Servers[i].Name < rep.Servers[j].Name })
 	return rep
 }
 

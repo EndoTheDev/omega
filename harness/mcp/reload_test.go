@@ -198,7 +198,7 @@ func TestReloadPartialFailure(t *testing.T) {
 	if len(rep.Servers) != 2 {
 		t.Fatalf("servers: got %d, want 2 (the dead one stays visible)", len(rep.Servers))
 	}
-	live, dead := rep.Servers[0], rep.Servers[1]
+	live, dead := serverByName(t, rep, "live"), serverByName(t, rep, "dead")
 	if live.Name != "live" || !live.Connected || live.Error != "" {
 		t.Fatalf("live: %+v", live)
 	}

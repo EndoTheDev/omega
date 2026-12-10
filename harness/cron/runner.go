@@ -895,12 +895,10 @@ func (r *Runner) Jobs() []JobInfo {
 		}
 		out = append(out, row)
 	}
-	sort.Slice(out, func(i, k int) bool {
-		if out[i].Agent != out[k].Agent {
-			return out[i].Agent < out[k].Agent
-		}
-		return out[i].Name < out[k].Name
-	})
+	// one order for the list: name-ascending by code point, whatever the row's home. An
+	// agent-owned row is marked on its own line; it is not a block, so it does not group
+	// the list - the console and the CLI read the same sequence.
+	sort.SliceStable(out, func(i, k int) bool { return out[i].Name < out[k].Name })
 	return out
 }
 
