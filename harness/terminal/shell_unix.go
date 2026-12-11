@@ -11,6 +11,10 @@ import (
 
 func defaultShellID() string { return "sh" }
 
+// defaultShellName is the word the prompt's environment line carries while no shell is
+// picked: what omega always printed.
+func defaultShellName() string { return "bash" }
+
 // unixShellDirs are the install homes a bare shell word resolves through when PATH does
 // not carry it (a serve started from a minimal environment).
 var unixShellDirs = []string{"/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"}
@@ -57,7 +61,7 @@ func detectShells() []ShellChoice {
 		if _, ok := resolveShell(id); !ok {
 			continue
 		}
-		out = append(out, ShellChoice{ID: id, Label: id})
+		out = append(out, ShellChoice{ID: id, Label: ShellDisplayName(id)})
 	}
 	return out
 }

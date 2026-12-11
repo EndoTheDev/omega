@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
 )
 
 // entrySep is the delimiter between entries in the memory files.
@@ -58,15 +58,22 @@ func (fm *FileMemory) Snapshot() string {
 	return strings.Join(sections, "\n\n")
 }
 
-// promptSectionOrder places the memory snapshot first among contributed sections.
-const promptSectionOrder = 10
+// promptSectionOrder seats the memory store where the agent reads it (core's fixed list).
+const promptSectionOrder = core.PartMemory
 
-// PromptSections renders the memory snapshot as an untitled prompt block.
+// PromptSections renders memory and the user profile as TWO parts: two blocks in the
+// developer panel's received view, one unbroken body in the prompt. An untitled section
+// renders as "\n" + body + "\n", so the pair joins to exactly the single snapshot the two
+// used to share - the model reads the same bytes either way.
 func (fm *FileMemory) PromptSections(opts core.PromptBuildOptions) []core.PromptSection {
-	if snap := fm.Snapshot(); snap != "" {
-		return []core.PromptSection{{Body: snap, Order: promptSectionOrder}}
+	var out []core.PromptSection
+	if mem := fm.formatSection("MEMORY", "your personal notes", fm.load(targetMemory), fm.memoryLimit, fm.memoryEnabled); mem != "" {
+		out = append(out, core.PromptSection{Name: "memory", Body: mem, Order: core.PartMemory})
 	}
-	return nil
+	if usr := fm.formatSection("USER PROFILE", "who the user is", fm.load(targetUser), fm.userLimit, fm.userEnabled); usr != "" {
+		out = append(out, core.PromptSection{Name: "user profile", Body: usr, Order: core.PartUserProfile})
+	}
+	return out
 }
 
 // Add appends a new entry to the target store.
@@ -399,8 +406,8 @@ func (p *memoryToolProvider) buildMemoryTools() map[string]core.Tool {
 						"type": "object",
 						"properties": map[string]any{
 							"action":   map[string]any{"type": "string", "enum": memoryVerbs},
-							"target":  map[string]any{"type": "string", "enum": []string{"memory", "user"}},
-							"content": map[string]any{"type": "string"},
+							"target":   map[string]any{"type": "string", "enum": []string{"memory", "user"}},
+							"content":  map[string]any{"type": "string"},
 							"old_text": map[string]any{"type": "string"},
 						},
 						"required": []string{"action", "target"},
@@ -525,8 +532,8 @@ func (p *memoryToolProvider) runBatch(ops []memoryOp) string {
 			restore()
 			entries, _ := p.mem.List(op.Target)
 			return marshalResult(memoryResult{
-				Success: false,
-				Error:   fmt.Sprintf("batch failed at %s: %s (rolled back)", op.Action, err.Error()),
+				Success:        false,
+				Error:          fmt.Sprintf("batch failed at %s: %s (rolled back)", op.Action, err.Error()),
 				CurrentEntries: entries,
 				Usage:          usage,
 			})

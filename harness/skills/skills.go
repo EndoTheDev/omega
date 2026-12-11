@@ -153,8 +153,8 @@ func (sp *SkillsProvider) SkillRead(name string) (description, content string, e
 	return s.Description, s.Content, nil
 }
 
-// promptSectionOrder places the Available Skills section behind the memory snapshot.
-const promptSectionOrder = 20
+// promptSectionOrder seats the skills part where the agent reads it (core's fixed list).
+const promptSectionOrder = core.PartSkills
 
 func (sp *SkillsProvider) PromptSections(opts core.PromptBuildOptions) []core.PromptSection {
 	skills, _ := sp.LoadSkills("")
@@ -220,7 +220,7 @@ func (sp *SkillsProvider) PromptSections(opts core.PromptBuildOptions) []core.Pr
 		fmt.Fprintf(&sb, "- %s: %s\n", s.Name, s.Description)
 	}
 	return []core.PromptSection{
-		{Title: "Available Skills", Body: sb.String(), Order: promptSectionOrder},
+		{Name: "skills", Title: "Available Skills", Body: sb.String(), Order: promptSectionOrder},
 	}
 }
 

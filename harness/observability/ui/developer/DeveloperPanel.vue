@@ -18,34 +18,41 @@
     <p v-if="readError" class="dev-error">{{ readError }}</p>
 
     <div v-if="view === 'received'" class="dev-body">
-      <div class="dev-picker">
-        <button
-          v-for="c in captures"
-          :key="c.id"
-          class="dev-pick"
-          :class="{ on: c.id === selected }"
-          type="button"
-          @click="selected = c.id">
-          {{ captureLabel(c) }}
-        </button>
-        <p v-if="!captures.length" class="dev-empty">
-          no captures yet - the ring fills as runs execute
+      <p v-if="!captures.length" class="dev-empty">
+        no captures yet - the ring fills as runs execute
+      </p>
+      <template v-else-if="current">
+        <div class="dev-callbar">
+          <span v-if="earlierLine" class="dev-earlier">{{ earlierLine }}</span>
+          <span v-else-if="onNewest" class="dev-earlier">the newest call</span>
+          <button v-if="!onNewest" class="dev-pick" type="button" @click="pickNewest">
+            back to the newest call
+          </button>
+        </div>
+        <p v-if="!onNewest" class="dev-meta">
+          showing {{ captureLabel(current) }} - the request log opened it
         </p>
-      </div>
-      <div v-if="current" class="dev-received">
         <p class="dev-meta">
           {{ captureTotals(current) }}
           <span v-if="source"> · source: {{ source }}</span>
         </p>
-        <div v-for="s in sectionRows(current)" :key="s.name" class="dev-section">
-          <p class="dev-sec-head">
+        <section
+          v-for="(s, index) in sections"
+          :key="index"
+          class="dev-section">
+          <button
+            class="dev-sec-head"
+            type="button"
+            :aria-expanded="isOpen(s.name)"
+            @click="togglePart(s.name)">
             <strong>{{ s.name }}</strong>
             <span>~{{ s.tokens }} tokens · {{ formatBytes(s.bytes) }}</span>
             <span v-if="s.truncated" class="dev-trunc">truncated (live copy)</span>
-          </p>
-          <pre class="dev-pre">{{ s.text }}</pre>
-        </div>
-      </div>
+            <span class="dev-fold">{{ isOpen(s.name) ? "-" : "+" }}</span>
+          </button>
+          <pre v-if="isOpen(s.name)" class="dev-pre">{{ s.text }}</pre>
+        </section>
+      </template>
     </div>
 
     <div v-else-if="view === 'steps'" class="dev-body">
@@ -79,7 +86,13 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="r in requests" :key="r.id">
+          <tr
+            v-for="r in requests"
+            :key="r.id"
+            class="dev-row"
+            :class="{ on: r.id === picked }"
+            :aria-current="r.id === picked ? 'true' : undefined"
+            @click="openCall(r.id)">
             <td>{{ formatEventTime(r.at) }}</td>
             <td>{{ r.model }} <span class="dev-dim">turn {{ r.turn }}</span></td>
             <td :class="{ bad: r.status === 'error' }">{{ requestStatus(r) }}</td>
@@ -109,26 +122,34 @@
     captureQuery,
     captureTotals,
     describePanelError,
+    earlierCalls,
+    earlierCallsLine,
     ENV_PATH,
     envQuery,
     envRows,
     formatBytes,
+    isNewest,
+    OPEN_PARTS_KEY,
     parseCapturesPayload,
     parseEnvPayload,
+    parseOpenParts,
     parseRequestsPayload,
     requestStatus,
     REQUESTS_PATH,
     sectionRows,
     stepFields,
     stepRows,
+    toggleOpenPart,
     VIEW_LABELS,
     VIEWS,
+    type CapturesPayload,
     type DeveloperView,
     type EnvPayload,
     type EnvRow,
     type ModelCapture,
     type RequestRow,
     type RequestsPayload,
+    type SectionRow,
   } from "./developer";
   import {
     eventsQuery,
@@ -144,9 +165,12 @@
   const view = ref<DeveloperView>("received");
   const readError = ref("");
 
-  const captures = ref<ModelCapture[]>([]);
+  const page = ref<CapturesPayload>(parseCapturesPayload(null));
+  const captures = computed<ModelCapture[]>(() => page.value.captures);
   const source = ref("");
-  const selected = ref("");
+  /** the call the reader opened, "" = follow the newest. It survives new calls landing. */
+  const picked = ref("");
+  const openParts = ref<string[]>([]);
 
   const steps = ref(stepRows([]));
   const requests = ref<RequestRow[]>([]);
@@ -154,10 +178,46 @@
 
   const scopedSession = computed(() => props.session ?? "");
 
-  const current = computed(
-    () => captures.value.find((c) => c.id === selected.value) ?? captures.value[captures.value.length - 1],
+  const current = computed<ModelCapture | undefined>(() => {
+    const list = captures.value;
+    if (picked.value) return list.find((c) => c.id === picked.value);
+    return list[list.length - 1];
+  });
+  const sections = computed<SectionRow[]>(() => (current.value ? sectionRows(current.value) : []));
+  const onNewest = computed(
+    () => !current.value || isNewest(page.value, current.value.id),
+  );
+  const earlierLine = computed(() =>
+    current.value ? earlierCallsLine(earlierCalls(page.value, current.value.id)) : "",
   );
   const envValues = computed<EnvRow[]>(() => (env.value ? envRows(env.value) : []));
+
+  function isOpen(name: string): boolean {
+    return openParts.value.includes(name);
+  }
+
+  // Every part starts closed; a click flips one, and the list outlives the panel (a
+  // remount reopens what the reader had open). A denied localStorage keeps the toggle
+  // working for the session - the memory is the part that is lost, never the control.
+  function togglePart(name: string): void {
+    openParts.value = toggleOpenPart(openParts.value, name);
+    try {
+      localStorage.setItem(OPEN_PARTS_KEY, JSON.stringify(openParts.value));
+    } catch {
+      return;
+    }
+  }
+
+  /** openCall is the request log's row click: that call becomes the shown one. */
+  function openCall(id: string): void {
+    picked.value = id;
+    view.value = "received";
+    void load();
+  }
+
+  function pickNewest(): void {
+    picked.value = "";
+  }
 
   async function getJSON(path: string): Promise<unknown> {
     const res = await fetch(path);
@@ -173,10 +233,12 @@
     const body = parseCapturesPayload(
       await getJSON(`${CAPTURES_PATH}?${captureQuery(scopedSession.value, CAPTURE_PAGE)}`),
     );
-    captures.value = body.captures;
+    page.value = body;
     source.value = body.source;
-    if (!body.captures.some((c) => c.id === selected.value)) {
-      selected.value = body.captures.length ? body.captures[body.captures.length - 1]!.id : "";
+    // A picked call that left the ring falls back to the newest - a dead id would blank
+    // the view. A picked call still in the page stays picked as new calls land.
+    if (picked.value && !body.captures.some((c) => c.id === picked.value)) {
+      picked.value = "";
     }
   }
 
@@ -216,6 +278,7 @@
   // used to hand it, so a new call lands without a view switch.
   let timer: ReturnType<typeof setInterval> | null = null;
   onMounted(() => {
+    openParts.value = parseOpenParts(localStorage.getItem(OPEN_PARTS_KEY));
     void load();
     timer = setInterval(() => void load(), REFRESH_MS);
   });
@@ -231,8 +294,9 @@
     flex-direction: column;
     min-height: 0;
     gap: 6px;
-    padding: 6px 8px 10px;
-    border-top: 1px solid var(--stroke);
+    /* The header row keeps the chat tab's room under the tab band (the .messages 16px
+       lead-in): the pane's own border already draws the edge, so no second line here. */
+    padding: 16px 8px 10px;
   }
   .dev-head {
     display: flex;
@@ -274,10 +338,13 @@
     min-height: 0;
     overflow: auto;
   }
-  .dev-picker {
+  .dev-callbar {
     display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
+    align-items: center;
+    gap: 8px;
+  }
+  .dev-earlier {
+    opacity: 0.75;
   }
   .dev-empty,
   .dev-meta {
@@ -293,10 +360,24 @@
   .dev-sec-head {
     display: flex;
     flex-wrap: wrap;
+    align-items: baseline;
     gap: 8px;
+    width: 100%;
     margin: 0;
     padding: 4px 6px;
-    border-bottom: 1px solid var(--stroke);
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+  }
+  .dev-section .dev-pre {
+    border-top: 1px solid var(--stroke);
+  }
+  .dev-fold {
+    margin-left: auto;
+    opacity: 0.7;
   }
   .dev-trunc {
     color: var(--warn);
@@ -350,6 +431,12 @@
   }
   .dev-table td.bad {
     color: var(--err);
+  }
+  .dev-table .dev-row {
+    cursor: pointer;
+  }
+  .dev-table .dev-row.on {
+    background: var(--z2);
   }
   .dev-dim {
     opacity: 0.6;

@@ -18,6 +18,10 @@ import (
 
 func defaultShellID() string { return "cmd" }
 
+// defaultShellName is the word the prompt's environment line carries while no shell is
+// picked: what omega always printed.
+func defaultShellName() string { return "cmd.exe" }
+
 // resolveShell maps a stored id to the executable this machine runs. cmd is always
 // present; PowerShell ships with Windows; git-bash exists only where a Git install does.
 func resolveShell(id string) (shellSpec, bool) {
@@ -39,12 +43,12 @@ func resolveShell(id string) (shellSpec, bool) {
 }
 
 func detectShells() []ShellChoice {
-	out := []ShellChoice{{ID: "cmd", Label: "cmd"}}
+	out := []ShellChoice{{ID: "cmd", Label: ShellDisplayName("cmd")}}
 	if _, ok := resolveShell("powershell"); ok {
-		out = append(out, ShellChoice{ID: "powershell", Label: "PowerShell"})
+		out = append(out, ShellChoice{ID: "powershell", Label: ShellDisplayName("powershell")})
 	}
 	if _, ok := resolveShell("git-bash"); ok {
-		out = append(out, ShellChoice{ID: "git-bash", Label: "git bash"})
+		out = append(out, ShellChoice{ID: "git-bash", Label: ShellDisplayName("git-bash")})
 	}
 	return out
 }

@@ -557,6 +557,10 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 		DisabledTools: cfg.Disabled.Tools,
 		// The same per-agent manifest edit the CLI dispatch carries.
 		ToolDescriptions: cfg.ToolDescriptions,
+		// The prompt's environment line names the shell shell.run actually spawns: the
+		// pick is process-wide state read live, so a Settings save reaches the next
+		// build without a restart.
+		ShellName: func() string { return terminal.ShellDisplayName(terminal.ShellPreference()) },
 	}
 	// The API mount honors the config.yaml disabled.modules toggle list.
 	// ALWAYS OFF: an agent home mounts the locked pair plus exactly the capsules its

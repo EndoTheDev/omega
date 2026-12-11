@@ -60,7 +60,7 @@ func Mount(ctx *core.Context, api *agent.ExtensionAPI, cfg Config) (*Hub, error)
 	return hub, nil
 }
 
-const promptSectionOrder = 35 // after memory (10), skills (20), tools (30)
+const promptSectionOrder = core.PartVerdictCards // core's fixed list seats it after the tools help
 
 type verdictSectioner struct{ hub *Hub }
 
@@ -81,7 +81,7 @@ func (s *verdictSectioner) PromptSections(opts core.PromptBuildOptions) []core.P
 	}
 	body := "- verdict: ask the user when a decision materially affects them and you cannot proceed without their input - approval (two options, \"yes\" / \"no\"), a pick between options, a multi-select, or free text (allow_text). It BLOCKS the turn " + hold + " - so ask only when you cannot proceed without them, and decide autonomously for everything else.\n- Prefer concrete options over open questions; give each option a one-line description when the choice needs explaining. Options render as a list, one per row.\n- The verdict returns as JSON: {verdict:\"answer\",option,option_index} | {verdict:\"answer\",options,option_indexes} (multi) | {verdict:\"skip\"} | {verdict:\"expired\"}. Act on it through your normal tools; the card itself executes nothing.\n"
 	return []core.PromptSection{
-		{Title: "Verdict Cards", Body: body, Order: promptSectionOrder},
+		{Name: "verdict cards", Title: "Verdict Cards", Body: body, Order: promptSectionOrder},
 	}
 }
 

@@ -8,6 +8,38 @@ import (
 // The shell preference's shared contract: one word both faces read, detected options and
 // a loud refusal for a word this machine cannot run.
 
+// TestShellDisplayNameNamesEveryPick pins the prose word each Settings pick carries: the
+// prompt's environment line reads this table, so a pick can never reach the model as
+// another shell's name. The three Windows picks are named on every platform (a home
+// carried between machines keeps its word).
+func TestShellDisplayNameNamesEveryPick(t *testing.T) {
+	for id, want := range map[string]string{
+		"cmd":        "cmd",
+		"powershell": "PowerShell",
+		"git-bash":   "git bash",
+		"sh":         "sh",
+		"bash":       "bash",
+		"zsh":        "zsh",
+		"fish":       "fish",
+	} {
+		if got := ShellDisplayName(id); got != want {
+			t.Errorf("ShellDisplayName(%q) = %q, want %q", id, got, want)
+		}
+	}
+	// An unset pick keeps the words omega always printed; an unknown word answers itself
+	// rather than borrowing a default.
+	def := "bash"
+	if runtime.GOOS == "windows" {
+		def = "cmd.exe"
+	}
+	if got := ShellDisplayName(""); got != def {
+		t.Errorf("ShellDisplayName(\"\") = %q, want %q", got, def)
+	}
+	if got := ShellDisplayName("elvish"); got != "elvish" {
+		t.Errorf("ShellDisplayName(unknown) = %q, want the word itself", got)
+	}
+}
+
 func TestDefaultShellChoice(t *testing.T) {
 	want := "sh"
 	if runtime.GOOS == "windows" {

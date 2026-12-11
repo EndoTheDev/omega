@@ -43,7 +43,7 @@ func TestBuildCaptureSplitsEveryWirePart(t *testing.T) {
 		Parameters:  map[string]any{"type": "object"},
 	}}
 
-	c := buildCapture("s1", 2, "test-model", plain, wire, schemas)
+	c := buildCapture("s1", 2, "test-model", plain, wire, schemas, nil)
 
 	for _, want := range []string{"system", "tools", "history", "compaction", "pending", "attachments"} {
 		s, ok := sectionByName(c, want)
@@ -74,6 +74,72 @@ func TestBuildCaptureSplitsEveryWirePart(t *testing.T) {
 	}
 	if c.Bytes == 0 || c.Turn != 2 || c.Session != "s1" || c.Model != "test-model" || c.ID == "" {
 		t.Fatalf("envelope = %+v, want id, session, turn, model and byte total", c)
+	}
+}
+
+// TestCapturePromptPartsJoinToTheSystemText is the wire-identity pin: the builder's parts
+// ride to the capture as one section each, and those sections joined in order are the
+// system text the same call sends - byte for byte. The prompt is the string the parts
+// build here, never a golden blob.
+func TestCapturePromptPartsJoinToTheSystemText(t *testing.T) {
+	// A part set with no heading to scan for (memory) beside titled ones: the split comes
+	// from the builder's list, so a heading-less part survives it.
+	parts := []core.PromptPart{
+		{Name: "basic instructions", Order: core.PartBasicInstructions, Text: "You are an AI coding agent with access to tools.\n\n## Guidelines\n- Report what you did concisely.\n"},
+		{Name: "memory", Order: core.PartMemory, Text: "\n══════════\nMEMORY (notes) [3% - 40/2,200 chars]\n══════════\nPrefers terse answers.\n"},
+		{Name: "user profile", Order: core.PartUserProfile, Text: "\n══════════\nUSER PROFILE (who) [1% - 9/1,375 chars]\n══════════\nLives in BKK.\n"},
+		{Name: "skills", Order: core.PartSkills, Text: "\n## Available Skills\n- alpha: does the first thing\n"},
+		{Name: "environment", Order: core.PartEnvironment, Text: "\n## Environment\nCWD: /work/os\nOS: linux\nShell: bash\n"},
+	}
+	var prompt strings.Builder
+	for _, p := range parts {
+		prompt.WriteString(p.Text)
+	}
+	systemText := prompt.String()
+
+	wire := []core.Message{core.NewSystem(systemText), core.NewUser("hello")}
+	c := buildCapture("s1", 1, "test-model", wire, wire, nil, parts)
+
+	if _, ok := sectionByName(c, "system"); ok {
+		t.Fatalf("the whole-prompt block survived a split capture: %v", sectionNames(c))
+	}
+	got := make([]string, 0, len(parts))
+	last := -1 << 30
+	for _, s := range c.Sections {
+		if s.Order >= orderTools {
+			continue
+		}
+		if s.Order <= last {
+			t.Fatalf("sections out of part order: %v", sectionNames(c))
+		}
+		last = s.Order
+		got = append(got, s.Text)
+	}
+	if len(got) != len(parts) {
+		t.Fatalf("captured %d prompt parts, want %d: %v", len(got), len(parts), sectionNames(c))
+	}
+	for i, p := range parts {
+		if s := c.Sections[i]; s.Name != p.Name || s.Order != p.Order {
+			t.Fatalf("section %d = %q at %d, want %q at %d", i, s.Name, s.Order, p.Name, p.Order)
+		}
+	}
+	if joined := strings.Join(got, ""); joined != systemText {
+		t.Fatalf("the captured parts rejoin to %d bytes, the wire's system text is %d - the split is not byte-identical", len(joined), len(systemText))
+	}
+}
+
+// TestCaptureKeepsTheWholeBlockWhenPartsDoNotCoverIt pins the floor: a report that does
+// not reconstruct the system text never renders a wrong split.
+func TestCaptureKeepsTheWholeBlockWhenPartsDoNotCoverIt(t *testing.T) {
+	wire := []core.Message{core.NewSystem("the whole prompt"), core.NewUser("hello")}
+	parts := []core.PromptPart{{Name: "basic instructions", Order: core.PartBasicInstructions, Text: "a different prompt"}}
+	c := buildCapture("s1", 1, "test-model", wire, wire, nil, parts)
+	got, ok := sectionByName(c, "system")
+	if !ok {
+		t.Fatalf("no whole-prompt block: %v", sectionNames(c))
+	}
+	if !strings.Contains(got.Text, "the whole prompt") {
+		t.Fatalf("the fallback block lost the wire's text: %q", got.Text)
 	}
 }
 

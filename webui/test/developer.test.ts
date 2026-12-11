@@ -26,9 +26,12 @@ import {
   envQuery,
   envRows,
   formatBytes,
+  isNewest,
   NOT_RECORDED,
+  OPEN_PARTS_KEY,
   parseCapturesPayload,
   parseEnvPayload,
+  parseOpenParts,
   parseRequestsPayload,
   requestStatus,
   REQUESTS_PATH,
@@ -37,6 +40,9 @@ import {
   STEP_MISSING_FIELDS,
   stepFields,
   stepRows,
+  toggleOpenPart,
+  earlierCalls,
+  earlierCallsLine,
   VIEW_LABELS,
   VIEWS,
 } from "../../harness/observability/ui/developer/developer.ts";
@@ -81,9 +87,9 @@ const capturesBody = {
       truncated: true,
       tools: ["shell.run", "files.read"],
       sections: [
-        { name: "system", tokens: 100, bytes: 400, text: "you are omega" },
-        { name: "tools", tokens: 50, bytes: 200, text: "2 tool(s) offered" },
-        { name: "history", tokens: 300, bytes: 1200, text: "[user]\nhello", truncated: true },
+        { name: "system", order: 1, tokens: 100, bytes: 400, text: "you are omega" },
+        { name: "tools", order: 100, tokens: 50, bytes: 200, text: "2 tool(s) offered" },
+        { name: "history", order: 110, tokens: 300, bytes: 1200, text: "[user]\nhello", truncated: true },
       ],
       status: "ok",
       finish_reason: "stop",
@@ -127,6 +133,105 @@ test("a truncated live section is flagged for the reader", () => {
   const rows = sectionRows(c);
   assert.equal(rows[2]!.truncated, true);
   assert.match(captureTotals(c), /live copy bounded at 256 KB/);
+});
+
+test("the parts render in the build's order, never in arrival order or by name", () => {
+  // The wire's seats decide: a payload that arrives shuffled still renders basic
+  // instructions -> memory -> environment -> tools -> history.
+  const c = parseCapturesPayload({
+    captures: [
+      {
+        id: "cap-order",
+        at: "t",
+        turn: 1,
+        model: "glm-5",
+        bytes: 900,
+        usage: { prompt_tokens: 0, completion_tokens: 0 },
+        sections: [
+          { name: "history", order: 110, tokens: 10, bytes: 40, text: "h" },
+          { name: "environment", order: 40, tokens: 10, bytes: 40, text: "e" },
+          { name: "basic instructions", order: 1, tokens: 10, bytes: 40, text: "b" },
+          { name: "memory", order: 10, tokens: 10, bytes: 40, text: "m" },
+          { name: "tools", order: 100, tokens: 10, bytes: 40, text: "t" },
+        ],
+      },
+    ],
+  }).captures[0]!;
+  assert.deepEqual(
+    sectionRows(c).map((s) => s.name),
+    ["basic instructions", "memory", "environment", "tools", "history"],
+  );
+  // The joined texts in that order are the wire's own bytes.
+  assert.equal(sectionRows(c).map((s) => s.text).join(""), "bmeth");
+  // Equal seats keep the build's order (the two appended prompts share one).
+  const equal = parseCapturesPayload({
+    captures: [
+      {
+        id: "cap-equal",
+        at: "t",
+        turn: 1,
+        model: "glm-5",
+        bytes: 2,
+        usage: { prompt_tokens: 0, completion_tokens: 0 },
+        sections: [
+          { name: "appended prompt", order: 46, tokens: 0, bytes: 1, text: "1" },
+          { name: "appended prompt", order: 46, tokens: 0, bytes: 1, text: "2" },
+        ],
+      },
+    ],
+  }).captures[0]!;
+  assert.equal(sectionRows(equal).map((s) => s.text).join(""), "12");
+});
+
+test("the total line still matches the sum of the parts", () => {
+  const c = parseCapturesPayload(capturesBody).captures[0]!;
+  const rows = sectionRows(c);
+  const sum = rows.reduce((n, s) => n + s.tokens, 0);
+  assert.equal(sum, c.sections.reduce((n, s) => n + s.tokens, 0));
+  assert.match(captureTotals(c), new RegExp(`~${sum} tokens by section`));
+  assert.match(captureTotals(c), /4\.0 KB/);
+});
+
+test("an open part is remembered across a panel remount, and starts closed", () => {
+  assert.equal(OPEN_PARTS_KEY, "omega.developer-open-parts");
+  assert.deepEqual(parseOpenParts(null), [], "no stored list: every part starts closed");
+  assert.deepEqual(parseOpenParts("nope"), [], "a corrupt list opens nothing");
+  const afterOpen = toggleOpenPart([], "memory");
+  assert.deepEqual(afterOpen, ["memory"]);
+  // the stored list round-trips through the parser the panel reads on mount
+  assert.deepEqual(parseOpenParts(JSON.stringify(afterOpen)), ["memory"]);
+  assert.deepEqual(toggleOpenPart(afterOpen, "memory"), [], "a second click closes it");
+  assert.deepEqual(toggleOpenPart(afterOpen, "environment"), ["memory", "environment"]);
+});
+
+test("the received view counts earlier calls and names an older pick", () => {
+  const page = parseCapturesPayload({
+    source: "live",
+    buffered: 3,
+    returned: 3,
+    captures: [1, 2, 3].map((n) => ({
+      id: `c${n}`,
+      at: "t",
+      turn: n,
+      model: "glm-5",
+      bytes: 1,
+      usage: { prompt_tokens: 0, completion_tokens: 0 },
+      sections: [],
+    })),
+  });
+  // the newest call: everything the ring holds before it; a picked older call: the rows
+  // ahead of it
+  assert.equal(earlierCalls(page, "c3"), 2);
+  assert.equal(earlierCalls(page, "c1"), 0);
+  // a page shorter than the ring counts the rows before the page too
+  const big = parseCapturesPayload({ source: "live", buffered: 12, returned: 3, captures: page.captures });
+  assert.equal(earlierCalls(big, "c3"), 11);
+  assert.equal(earlierCalls(big, "c1"), 9);
+  assert.equal(earlierCallsLine(11), "11 earlier calls");
+  assert.equal(earlierCallsLine(1), "1 earlier call");
+  assert.equal(earlierCallsLine(0), "");
+  assert.equal(isNewest(page, "c3"), true);
+  assert.equal(isNewest(page, "c1"), false);
 });
 
 test("captureQuery scopes by session and always bounds the page", () => {
@@ -311,6 +416,61 @@ test("the tab's seat follows the switch: the bottom floor never seeds it, the op
 test("the panel scopes the environment read to its session", () => {
   assert.match(panel, /ENV_PATH\}\?\$\{envQuery\(scopedSession\.value\)\}/);
   assert.match(panel, /~\{\{ s\.tokens \}\} tokens/, "the per-section count reads as the estimate it is");
+});
+
+test("the received view shows one call, opens and closes its parts, and remembers them", () => {
+  // one call: no row of call buttons, and the picker class is gone from the view
+  assert.ok(!/dev-picker/.test(panel), "the row of call buttons is gone");
+  assert.ok(
+    !/v-for="c in captures"/.test(panel),
+    "the received view no longer buttons one call per row",
+  );
+  assert.match(panel, /{{ earlierLine }}/, "one line above the view counts the earlier calls");
+  assert.match(panel, /back to the newest call/, "an older call offers the way back");
+  assert.match(panel, /the request log opened it/, "an older call says why it is shown");
+  // a part is its own collapsible block: the title line is a button that flips one part
+  assert.match(
+    panel,
+    /<button\s+class="dev-sec-head"\s+type="button"\s+:aria-expanded="isOpen\(s\.name\)"\s+@click="togglePart\(s\.name\)">/,
+    "the title line is the open/close control",
+  );
+  assert.match(panel, /<pre v-if="isOpen\(s\.name\)"/, "the body renders only while open");
+  // the memory survives the panel: read on mount, written on every click
+  assert.match(panel, /openParts\.value = parseOpenParts\(localStorage\.getItem\(OPEN_PARTS_KEY\)\)/);
+  assert.match(panel, /localStorage\.setItem\(OPEN_PARTS_KEY, JSON\.stringify\(openParts\.value\)\)/);
+  // the received view renders the payload's own sections, ordered by the builder's seats
+  assert.match(panel, /v-for="\(s, index\) in sections"/);
+  assert.match(panel, /sectionRows\(current\.value\)/);
+});
+
+test("a request log row opens that call in the received view", () => {
+  assert.match(panel, /@click="openCall\(r\.id\)"/, "the request log's row is the door");
+  assert.match(
+    panel,
+    /function openCall\(id: string\): void \{\s*picked\.value = id;\s*view\.value = "received";/,
+    "a row click picks the call and shows the received view",
+  );
+  // a picked call outlives new calls landing: the refresh only clears a pick the ring lost
+  assert.match(
+    panel,
+    /if \(picked\.value && !body\.captures\.some\(\(c\) => c\.id === picked\.value\)\) \{\s*picked\.value = "";/,
+    "the refresh keeps a live pick and drops a dead one",
+  );
+});
+
+test("the panel's header row keeps the chat tab's room under the tab band", () => {
+  // the chat's own lead-in is the .messages padding: 16px top. The panel carries the same
+  // number and drops the second border line inside the pane's own edge.
+  const sheet = read("webui/app/assets/css/main.css");
+  const start = sheet.indexOf(".messages {");
+  const chat = sheet.slice(start, sheet.indexOf("\n}", start));
+  assert.ok(start > 0 && chat.length > 0, "the chat tab's scrollport rule moved");
+  assert.match(chat, /padding: 16px 12px;/, "the chat tab's lead-in moved");
+  const style = panel.slice(panel.indexOf("<style"));
+  const paneStart = style.indexOf(".dev-panel {");
+  const paneRule = style.slice(paneStart, style.indexOf("\n  }", paneStart));
+  assert.match(paneRule, /padding: 16px 8px 10px;/, "the panel's top room matches the chat's");
+  assert.ok(!/border-top:/.test(paneRule), "the pane's own border is the only edge");
 });
 
 test("the panel owns its refresh beat now that it is its own tab", () => {

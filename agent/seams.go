@@ -185,6 +185,14 @@ type PromptBuilder interface {
 	Guidelines(opts core.PromptBuildOptions) []string
 }
 
+// PromptPartBuilder is the optional upgrade a prompt builder implements when it can name
+// the parts its render consists of: only the builder knows where a part begins, so a
+// capture's split reads this list and never scans headings. The part texts, in render
+// order, join to exactly the string BuildPrompt returned.
+type PromptPartBuilder interface {
+	BuildPromptParts(ctx context.Context, opts core.PromptBuildOptions) (string, []core.PromptPart, bool)
+}
+
 type Provider interface {
 	Stream(ctx context.Context, messages []core.Message, tools []core.ToolSchema) <-chan core.ProviderStreamEvent
 	ModelName() string

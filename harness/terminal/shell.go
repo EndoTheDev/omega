@@ -19,6 +19,34 @@ type ShellChoice struct {
 	Label string `json:"label"`
 }
 
+// shellLabels is the prose word each persisted id carries: the Settings picker's label
+// and the prompt's environment line read the same word, so the two can never disagree.
+// The table names an id even on a machine that lacks the binary - a home carried between
+// machines keeps its word until it is spawned.
+var shellLabels = map[string]string{
+	"cmd":        "cmd",
+	"powershell": "PowerShell",
+	"git-bash":   "git bash",
+	"sh":         "sh",
+	"bash":       "bash",
+	"zsh":        "zsh",
+	"fish":       "fish",
+}
+
+// ShellDisplayName names a stored shell id for prose. Empty answers the platform
+// default's own words (cmd.exe on windows, bash elsewhere) - the line omega always printed
+// while nothing was picked.
+func ShellDisplayName(id string) string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return defaultShellName()
+	}
+	if label, ok := shellLabels[id]; ok {
+		return label
+	}
+	return id
+}
+
 // shellSpec is a resolved choice: the executable both faces spawn.
 type shellSpec struct {
 	id   string

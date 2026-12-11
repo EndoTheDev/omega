@@ -45,6 +45,8 @@ export const STEP_MISSING_FIELDS = [
 
 export interface CaptureSection {
   name: string;
+  /** the seat the builder gave the part; the panel renders by these numbers */
+  order: number;
   tokens: number;
   bytes: number;
   text: string;
@@ -140,6 +142,7 @@ export function normalizeSection(raw: unknown): CaptureSection | null {
   if (!name) return null;
   return {
     name,
+    order: num(s.order),
     tokens: num(s.tokens),
     bytes: num(s.bytes),
     text: str(s.text),
@@ -290,23 +293,73 @@ export function captureLabel(c: ModelCapture): string {
   return parts.join(" · ");
 }
 
-/** the received view's section rows, in wire order, with the truncation marker flagged */
+/** the received view's section rows, in the builder's order, with the truncation marker */
 export interface SectionRow {
   name: string;
+  order: number;
   tokens: number;
   bytes: number;
   text: string;
   truncated: boolean;
 }
 
+/**
+ * sectionRows renders a capture's sections by the seat the builder gave each one. The
+ * panel never guesses an order and never sorts the text: a part the wire did not send
+ * leaves no row, and equal seats keep the build's own order (a stable sort).
+ */
 export function sectionRows(c: ModelCapture): SectionRow[] {
-  return c.sections.map((s) => ({
-    name: s.name,
-    tokens: s.tokens,
-    bytes: s.bytes,
-    text: s.text,
-    truncated: s.truncated === true,
-  }));
+  return c.sections
+    .map((s) => ({
+      name: s.name,
+      order: s.order,
+      tokens: s.tokens,
+      bytes: s.bytes,
+      text: s.text,
+      truncated: s.truncated === true,
+    }))
+    .sort((a, b) => a.order - b.order);
+}
+
+/** the client-state key the received view's open parts ride: a remounted panel reopens them */
+export const OPEN_PARTS_KEY = "omega.developer-open-parts";
+
+/** parseOpenParts reads the stored open list. Anything else answers none open: a part
+ *  starts closed until the reader opens it. */
+export function parseOpenParts(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return list(parsed).filter((v): v is string => typeof v === "string");
+  } catch {
+    return [];
+  }
+}
+
+/** toggleOpenPart opens or closes one part and answers the next stored list. */
+export function toggleOpenPart(open: readonly string[], name: string): string[] {
+  return open.includes(name) ? open.filter((n) => n !== name) : [...open, name];
+}
+
+/** how many calls the ring holds before the shown one (the log's own count, not a guess) */
+export function earlierCalls(p: CapturesPayload, id: string): number {
+  const i = p.captures.findIndex((c) => c.id === id);
+  const total = Math.max(p.buffered, p.captures.length);
+  // a page shorter than the ring holds its newest rows: the rows before the page count too
+  const beforePage = Math.max(0, total - p.captures.length);
+  if (i < 0) return Math.max(0, total - 1);
+  return beforePage + i;
+}
+
+/** the one line above the received view: how many earlier calls exist, or nothing */
+export function earlierCallsLine(n: number): string {
+  if (n <= 0) return "";
+  return n === 1 ? "1 earlier call" : `${n} earlier calls`;
+}
+
+/** isNewest reports whether the shown call is the last one the payload carries. */
+export function isNewest(p: CapturesPayload, id: string): boolean {
+  return p.captures.length > 0 && p.captures[p.captures.length - 1]!.id === id;
 }
 
 /** the received view's one-line total: estimated per section, model-reported at the end */

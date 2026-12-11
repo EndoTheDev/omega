@@ -24,52 +24,97 @@ func NewPromptBuilder(ctx *core.Context) *PromptBuilder {
 }
 
 // BuildPrompt assembles the full system prompt from the build options.
-func (b *PromptBuilder) BuildPrompt(_ context.Context, opts core.PromptBuildOptions) (string, bool) {
-	var sb strings.Builder
-	sb.WriteString(posture(opts))
+func (b *PromptBuilder) BuildPrompt(ctx context.Context, opts core.PromptBuildOptions) (string, bool) {
+	text, _, ok := b.BuildPromptParts(ctx, opts)
+	return text, ok
+}
 
-	sb.WriteString("\n## Guidelines\n")
-	for _, g := range b.Guidelines(opts) {
-		fmt.Fprintf(&sb, "- %s\n", g)
+// BuildPromptParts assembles the prompt and reports the parts it wrote, in render order:
+// the list the developer panel's received view splits the prompt into. Only the builder
+// knows where a part begins (three of the nine carry no heading to scan for), so the
+// capture reads this list instead of re-deriving boundaries. The part texts concatenated
+// are the returned prompt, byte for byte.
+func (b *PromptBuilder) BuildPromptParts(_ context.Context, opts core.PromptBuildOptions) (string, []core.PromptPart, bool) {
+	var sb strings.Builder
+	var parts []core.PromptPart
+	// emit renders one part into its own buffer first, so the part's text IS the prompt's
+	// slice of it: the joined parts equal the prompt by construction, never by a second
+	// render that could drift.
+	emit := func(name string, order int, write func(*strings.Builder)) {
+		var pb strings.Builder
+		write(&pb)
+		if pb.Len() == 0 {
+			return
+		}
+		text := pb.String()
+		sb.WriteString(text)
+		parts = append(parts, core.PromptPart{Name: name, Order: order, Text: text})
 	}
+
+	emit("basic instructions", core.PartBasicInstructions, func(w *strings.Builder) {
+		w.WriteString(posture(opts))
+		w.WriteString("\n## Guidelines\n")
+		for _, g := range b.Guidelines(opts) {
+			fmt.Fprintf(w, "- %s\n", g)
+		}
+	})
 
 	if opts.ProjectContext != "" {
-		sb.WriteString("\n## Project Context\n")
-		sb.WriteString(opts.ProjectContext)
-		sb.WriteString("\n")
+		emit("project instructions", core.PartProjectInstructions, func(w *strings.Builder) {
+			w.WriteString("\n## Project Context\n")
+			w.WriteString(opts.ProjectContext)
+			w.WriteString("\n")
+		})
 	}
 
-	b.writeSections(&sb, opts)
+	b.writeSections(emit, opts)
 
 	// The environment lines describe a world only a shell or a file reader can reach.
 	// With neither on the wire they tell the model about a machine it cannot touch.
 	if opts.ToolsEnabled("shell.run", "files.read", "files.grep", "files.glob") {
-		sb.WriteString("\n## Environment\n")
-		fmt.Fprintf(&sb, "CWD: %s\n", opts.CWD)
-		fmt.Fprintf(&sb, "OS: %s\n", runtime.GOOS)
-		if runtime.GOOS == "windows" {
-			sb.WriteString("Shell: cmd.exe\n")
-		} else {
-			sb.WriteString("Shell: bash\n")
-		}
+		emit("environment", core.PartEnvironment, func(w *strings.Builder) {
+			w.WriteString("\n## Environment\n")
+			fmt.Fprintf(w, "CWD: %s\n", opts.CWD)
+			fmt.Fprintf(w, "OS: %s\n", runtime.GOOS)
+			fmt.Fprintf(w, "Shell: %s\n", b.shellName())
+		})
 	}
 
 	if opts.Custom != "" {
-		sb.WriteString("\n")
-		sb.WriteString(opts.Custom)
-		sb.WriteString("\n")
+		emit("custom instructions", core.PartCustom, func(w *strings.Builder) {
+			w.WriteString("\n")
+			w.WriteString(opts.Custom)
+			w.WriteString("\n")
+		})
 	}
 	for _, extra := range opts.Append {
-		sb.WriteString("\n")
-		sb.WriteString(extra)
-		sb.WriteString("\n")
+		emit("appended prompt", core.PartAppend, func(w *strings.Builder) {
+			w.WriteString("\n")
+			w.WriteString(extra)
+			w.WriteString("\n")
+		})
 	}
 
-	return sb.String(), true
+	return sb.String(), parts, true
 }
 
-// writeSections collects PromptSections from every contributing capsule and renders them.
-func (b *PromptBuilder) writeSections(sb *strings.Builder, opts core.PromptBuildOptions) {
+// shellName names the shell the run's command tool spawns: the host's live reader of the
+// Settings pick, or the words omega always printed while nothing is picked.
+func (b *PromptBuilder) shellName() string {
+	if b.pctx != nil && b.pctx.ShellName != nil {
+		if name := b.pctx.ShellName(); name != "" {
+			return name
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return "cmd.exe"
+	}
+	return "bash"
+}
+
+// writeSections collects PromptSections from every contributing capsule and renders them,
+// one prompt part each.
+func (b *PromptBuilder) writeSections(emit func(name string, order int, write func(*strings.Builder)), opts core.PromptBuildOptions) {
 	if b.pctx == nil {
 		return
 	}
@@ -86,15 +131,30 @@ func (b *PromptBuilder) writeSections(sb *strings.Builder, opts core.PromptBuild
 	})
 
 	for _, sec := range sections {
-		if sec.Title != "" {
-			fmt.Fprintf(sb, "\n## %s\n", sec.Title)
-			sb.WriteString(sec.Body)
-		} else {
-			sb.WriteString("\n")
-			sb.WriteString(sec.Body)
-			sb.WriteString("\n")
-		}
+		sec := sec
+		emit(partName(sec), sec.Order, func(sb *strings.Builder) {
+			if sec.Title != "" {
+				fmt.Fprintf(sb, "\n## %s\n", sec.Title)
+				sb.WriteString(sec.Body)
+			} else {
+				sb.WriteString("\n")
+				sb.WriteString(sec.Body)
+				sb.WriteString("\n")
+			}
+		})
 	}
+}
+
+// partName is the received view's name for a contributed section: the capsule's own word,
+// else its rendered title lowercased, so every part carries a name.
+func partName(sec core.PromptSection) string {
+	if sec.Name != "" {
+		return sec.Name
+	}
+	if sec.Title != "" {
+		return strings.ToLower(sec.Title)
+	}
+	return "untitled section"
 }
 
 // posture is the prompt's opening line. It never claims a capability the run cannot
