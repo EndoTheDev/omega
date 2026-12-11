@@ -531,6 +531,82 @@ func TestLoopEscalationConvertsRunningCall(t *testing.T) {
 	}
 }
 
+// TestLoopEscalationWallClockEdgeFires is the one pin that keeps the PRODUCTION budget
+// edge: a real time.AfterFunc arm converts the RUNNING call, and nothing here swaps
+// inlineBudgetEdge. The window decides WHEN the conversion happens, never WHETHER this
+// pin's claim holds - the tool blocks until the conversion's ledger row exists, so the
+// edge wins the race even on a box starved past the window. A budget edge that never
+// fires leaves the call inline and reds this pin.
+func TestLoopEscalationWallClockEdgeFires(t *testing.T) {
+	old := inlineToolBudget
+	inlineToolBudget = 20 * time.Millisecond
+	t.Cleanup(func() { inlineToolBudget = old })
+
+	provider := testutil.NewScripts[agent.Provider]("test",
+		[]core.ProviderStreamEvent{
+			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "slow", Arguments: map[string]any{"msg": "hi"}}},
+			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "never"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+	)
+	ledger := agent.NewMemYieldLedger()
+	rec := &wakeRecorder{}
+	var runs int32
+	opts := yieldOpts(provider,
+		map[string]core.Tool{"slow": {
+			Description: "Runs until the wall-clock edge converts it",
+			Run: func(ctx context.Context, args map[string]any) (string, error) {
+				atomic.AddInt32(&runs, 1)
+				deadline := time.Now().Add(testWaitTimeout)
+				for time.Now().Before(deadline) {
+					if len(ledger.Pending("s1")) > 0 {
+						msg, _ := args["msg"].(string)
+						return "slow:" + msg, nil
+					}
+					select {
+					case <-ctx.Done():
+						return "", ctx.Err()
+					case <-time.After(time.Millisecond):
+					}
+				}
+				return "", fmt.Errorf("the inline budget edge never registered the call")
+			},
+		}},
+		ledger,
+		rec.add)
+	// The converted call's cap is the hang bound: no shorter deadline decides this pin.
+	opts.YieldTimeout = testWaitTimeout
+	opts.Messages = []core.Message{core.NewUser("go")}
+
+	_, end := runLoop(t, agent.WithSessionID(context.Background(), "s1"), opts)
+
+	if end.finish != "yielded" {
+		t.Errorf("finish = %q, want yielded", end.finish)
+	}
+	if end.turns != 1 {
+		t.Errorf("turns = %d, want 1 (the wall-clock edge ended the turn)", end.turns)
+	}
+	if end.pending != 1 {
+		t.Errorf("TurnEnd pending = %d, want 1", end.pending)
+	}
+	if provider.Calls() != 1 {
+		t.Errorf("provider calls = %d, want 1 - the run ended on the converted call", provider.Calls())
+	}
+	waitForWakes(t, rec, 1)
+	if res := rec.snapshot()[0]; res.ToolCallID != "c1" || res.Content != "slow:hi" || res.IsError || res.Timeout {
+		t.Errorf("wake = %+v", res)
+	}
+	if runs != 1 {
+		t.Errorf("executions = %d, want 1 - the conversion must not restart or duplicate the call", runs)
+	}
+	if left := ledger.All(); len(left) != 0 {
+		t.Errorf("ledger still holds %d entries after settle-then-inject: %+v", len(left), left)
+	}
+}
+
 // TestLoopFastToolRunsInlineZeroOverhead: a call that finishes inside the budget is
 // exactly today's fast path.
 func TestLoopFastToolRunsInlineZeroOverhead(t *testing.T) {
