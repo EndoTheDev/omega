@@ -375,10 +375,11 @@ func workspaceFor(ctx context.Context, args map[string]any, home string) Workspa
 
 // ownChatFolder is the run's own chat folder: <omega home>/data/sessions/<session id>/,
 // the sibling of the session's jsonl file and the place the fold writes tool results.
-// Empty means no exemption: no home, no session id, or an id that is not a plain name.
+// Empty means no exemption: no home, no session id, or an id that is not a plain name
+// (the store refuses `.` and `..`, and so does this).
 func ownChatFolder(ctx context.Context, home string) string {
 	id := agent.SessionIDFromContext(ctx)
-	if home == "" || id == "" || strings.ContainsAny(id, `/\`) {
+	if home == "" || id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) {
 		return ""
 	}
 	return filepath.Join(home, "data", "sessions", id)

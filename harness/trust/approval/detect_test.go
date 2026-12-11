@@ -95,6 +95,10 @@ func TestWorkspaceFence(t *testing.T) {
 		if got := Reaches("ls /C", wsFence); len(got) != 0 {
 			t.Errorf("an uppercase cmd flag read as a drive root: %+v", got)
 		}
+		// cmd's own /c switch is a flag, not the MSYS spelling of C:\
+		if got := Reaches("cmd /c dir", wsFence); len(got) != 0 {
+			t.Errorf("cmd's lowercase /c switch read as a drive root: %+v", got)
+		}
 	}
 	// No workspace = not applicable. Never a pass: nothing is reported either way.
 	if got := Reaches("cat /etc/hosts", Workspace{}); len(got) != 0 {
@@ -159,7 +163,16 @@ func TestWorkspaceOwnChatFolderIsReadOnlyExempt(t *testing.T) {
 		{"write inside the own folder", "echo hi > " + filepath.Join(own, "out.txt"), true},
 		{"glued redirect inside the own folder", "echo hi 2>" + filepath.Join(own, "err.txt"), true},
 		{"remove inside the own folder", "rm " + filepath.Join(own, "tool-result.txt"), true},
+		{"sed -i own", "sed -i s/a/b/ " + filepath.Join(own, "a.txt"), true},
+		{"sed in-place glued flags", "sed -ni 1p " + filepath.Join(own, "a.txt"), true},
 		{"tee inside the own folder", "echo hi | tee " + filepath.Join(own, "copy.txt"), true},
+		// a command the proof cannot read as a read is a write: an output flag, an
+		// interpreter, a redirect. Each names the own folder and still asks.
+		{"curl output flag inside the own folder", "curl -o " + filepath.Join(own, "out.txt") + " https://example.invalid/x", true},
+		{"go build output flag inside the own folder", "go build -o " + filepath.Join(own, "omega.exe") + " ./...", true},
+		{"sort output flag inside the own folder", "sort -o " + filepath.Join(own, "sorted.txt") + " notes.txt", true},
+		{"interpreter script inside the own folder", "python " + filepath.Join(own, "script.py"), true},
+		{"reader with a redirect", "cat " + filepath.Join(own, "a.txt") + " 2>/dev/null", true},
 	}
 	for _, tc := range cases {
 		got := Reaches(tc.cmd, fence)

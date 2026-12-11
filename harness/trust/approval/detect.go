@@ -199,8 +199,9 @@ type Workspace struct {
 	CWD string
 	// ReadRoot is the run's OWN chat folder (<omega home>/data/sessions/<session id>/).
 	// The loop reads folded tool results and folded sections from there by design, so a
-	// READ there never asks. A WRITE there and a read of any OTHER chat stay reaches.
-	// Empty means no exemption (no home, no session id): the fence behaves as before.
+	// read the fence certifies (readOnlyCommand) never asks. A WRITE there and a read of
+	// any OTHER chat stay reaches. Empty means no exemption (no home, no session id): the
+	// fence behaves as before.
 	ReadRoot string
 }
 
@@ -221,7 +222,8 @@ type Reach struct {
 // escape, so a windows path (C:\Users\..., all backslashes) never survives the parse. An
 // unscoped Workspace returns nothing (not applicable - see Workspace).
 //
-// The run's own chat folder is the one exempt place, and only for reads: see Workspace.
+// The run's own chat folder is the one exempt place, and only when readOnlyCommand puts
+// every piece of the command on the read list: see Workspace.
 func Reaches(command string, ws Workspace) []Reach {
 	if !ws.Scoped() {
 		return nil
@@ -231,28 +233,39 @@ func Reaches(command string, ws Workspace) []Reach {
 	if ws.CWD != "" {
 		base = filepath.Clean(ws.CWD)
 	}
-	writePaths, writes := scanWrites(command, base)
+	readOnly := readOnlyCommand(command)
 	var out []Reach
 	seen := map[string]bool{}
 	// the command's own working folder is a reach when it sits outside: every relative
 	// path in the command then lands outside the workspace too. A read-only command run
 	// from the run's own chat folder is the one exemption.
-	if !insideWorkspace(root, base) && (writes || !insideWorkspace(ws.ReadRoot, base)) {
+	if !insideWorkspace(root, base) && !(readOnly && insideWorkspace(ws.ReadRoot, base)) {
 		out = append(out, Reach{Resolved: base})
 		seen[base] = true
 	}
+	prev := ""
 	for _, w := range rawWords(command) {
-		r, ok := reachWord(root, base, w)
-		if !ok || seen[r.Resolved] {
-			continue
+		if !cmdDriveFlag(prev, w) {
+			if r, ok := reachWord(root, base, w); ok && !seen[r.Resolved] &&
+				!(readOnly && insideWorkspace(ws.ReadRoot, r.Resolved)) {
+				seen[r.Resolved] = true
+				out = append(out, r)
+			}
 		}
-		if insideWorkspace(ws.ReadRoot, r.Resolved) && !writePaths[pathKey(r.Resolved)] {
-			continue // a read in the run's own chat folder: the loop's own folded content
-		}
-		seen[r.Resolved] = true
-		out = append(out, r)
+		prev = w
 	}
 	return out
+}
+
+// cmdDriveFlag recognizes cmd's own bare drive-letter switch: after `cmd` (or cmd.exe), a
+// two-letter lowercase /x is a switch (/c, /k, /q), not the MSYS spelling of a drive root.
+func cmdDriveFlag(prev, word string) bool {
+	name := strings.TrimSuffix(strings.ToLower(baseWord(normalizeWord(prev))), ".exe")
+	if name != "cmd" {
+		return false
+	}
+	w := normalizeWord(word)
+	return len(w) == 2 && w[0] == '/' && w[1] >= 'a' && w[1] <= 'z'
 }
 
 // rawWords splits a command into the words a human sees: unquoted whitespace and shell
@@ -475,37 +488,95 @@ func insideWorkspace(root, path string) bool {
 	return strings.HasPrefix(p, strings.TrimSuffix(r, string(filepath.Separator))+string(filepath.Separator))
 }
 
-// pathKey folds a resolved path for the write-target set: cleaned, and case-folded on
-// windows where NTFS compares names in one case.
-func pathKey(p string) string {
-	p = filepath.Clean(p)
-	if runtime.GOOS == "windows" {
-		p = strings.ToLower(p)
+// readCommands are the commands that only read. A path under the run's own chat folder is
+// exempt from the fence only when EVERY command in the chain is one of these and the
+// command carries no redirect. The list is deliberately small: a command it does not know
+// asks, because an unknown writer must never pass as a reader.
+var readCommands = set(
+	"cat", "head", "tail", "less", "more", "ls", "dir", "grep", "egrep", "fgrep", "rg",
+	"wc", "stat", "file", "du", "diff", "cmp", "cut", "uniq", "tr",
+	"md5sum", "sha1sum", "sha256sum", "sed", "pwd")
+
+// readOnlyCommand certifies a command as a read: every piece of it is on the read list
+// and nothing is redirected. Only such a command gets the own-chat-folder exemption - an
+// output flag (curl -o, sort -o, go build -o), an interpreter (python -c) or any command
+// the list does not know is treated as a write and asks. The check is text-level like the
+// rest of the fence: a write hidden inside a script body is not seen.
+func readOnlyCommand(command string) bool {
+	segs := rawSegments(command)
+	if len(segs) == 0 {
+		return false
 	}
-	return p
+	for _, seg := range segs {
+		if !readOnlySegment(seg) {
+			return false
+		}
+	}
+	return true
 }
 
-// writeCommands create, remove or rewrite a path named on their line.
-var writeCommands = set(
-	"tee", "rm", "rmdir", "unlink", "shred", "truncate", "dd", "mv", "cp", "rsync",
-	"ln", "install", "patch", "touch", "mkdir", "chmod", "chown", "chgrp", "tar",
-	"unzip", "gzip", "gunzip", "zip")
+// readOnlySegment proves one command piece: no redirect, and the command word is a known
+// reader. sed with an in-place flag rewrites its file, so it fails the proof.
+func readOnlySegment(toks []string) bool {
+	for _, tok := range toks {
+		if _, _, isRedirect := redirectWrite(tok); isRedirect {
+			return false
+		}
+	}
+	i := 0
+	for i < len(toks) {
+		if eq := strings.Index(toks[i], "="); eq > 0 && assignmentName(toks[i][:eq]) {
+			i++ // FOO=bar before the command word
+			continue
+		}
+		break
+	}
+	if i == len(toks) {
+		return true // a bare assignment runs no command
+	}
+	name := strings.ToLower(baseWord(toks[i]))
+	if !readCommands[name] {
+		return false
+	}
+	if name == "sed" {
+		for _, a := range toks[i+1:] {
+			// -i, -i.bak, -ni (an in-place flag glued onto others), --in-place
+			glued := strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") &&
+				strings.ContainsRune(a[1:], 'i')
+			if a == "-i" || strings.HasPrefix(a, "-i.") || strings.HasPrefix(a, "--in-place") || glued {
+				return false
+			}
+		}
+	}
+	return true
+}
 
-// rawTokens splits a command into shell words as written, keeping backslashes and quote
-// contents. Parse's tokeniser eats backslashes (a windows path arrives as fragments), so
-// the write scan reads the text itself. Whitespace and the control operators end a word;
-// the redirection characters stay inside the token, so 2>out.txt reads as one word.
-func rawTokens(command string) []string {
-	var out []string
+// rawSegments splits a command into its command pieces at the shell operators that start
+// a new one (; && || | & parentheses, a newline), keeping quotes whole and the redirection
+// characters inside the token, so 2>out.txt stays one word. Parse's tokeniser eats
+// backslashes (a windows path arrives as fragments), so the read proof reads the text
+// itself.
+func rawSegments(command string) [][]string {
+	var segs [][]string
+	var seg []string
 	var cur strings.Builder
 	var quote rune
-	flush := func() {
+	flushWord := func() {
 		if cur.Len() > 0 {
-			out = append(out, cur.String())
+			seg = append(seg, cur.String())
 			cur.Reset()
 		}
 	}
-	for _, r := range command {
+	flushSeg := func() {
+		flushWord()
+		if len(seg) > 0 {
+			segs = append(segs, seg)
+			seg = nil
+		}
+	}
+	runes := []rune(command)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
 		switch {
 		case quote != 0:
 			if r == quote {
@@ -515,35 +586,25 @@ func rawTokens(command string) []string {
 			}
 		case r == '\'' || r == '"':
 			quote = r
-		case r == ' ' || r == '	' || r == '\r' || r == '\n',
-			r == ';' || r == '|' || r == '(' || r == ')':
-			flush()
+		case r == ' ' || r == '	' || r == '\r':
+			flushWord()
+		case r == '\n' || r == ';' || r == '|' || r == '(' || r == ')':
+			flushSeg()
+		case r == '&':
+			if i+1 < len(runes) && runes[i+1] == '>' {
+				cur.WriteRune(r) // an &> / &>> redirect, not a separator
+				continue
+			}
+			flushSeg()
+			if i+1 < len(runes) && runes[i+1] == '&' {
+				i++
+			}
 		default:
 			cur.WriteRune(r)
 		}
 	}
-	flush()
-	return out
-}
-
-// tokenWrites reports a writer command anywhere in the token list: a file command, or an
-// in-place editor. The scan is coarse and covers the whole command, because a missed
-// write is a silent escape while a false ask costs a click.
-func tokenWrites(toks []string) bool {
-	for i, tok := range toks {
-		b := baseWord(tok)
-		if writeCommands[b] {
-			return true
-		}
-		if b == "sed" {
-			for _, a := range toks[i+1:] {
-				if a == "-i" || strings.HasPrefix(a, "-i.") || strings.HasPrefix(a, "--in-place") {
-					return true
-				}
-			}
-		}
-	}
-	return false
+	flushSeg()
+	return segs
 }
 
 // redirectWrite classifies one token as a redirection. target is a glued operand, awaits
@@ -579,47 +640,6 @@ func redirectWrite(w string) (target string, awaits, isRedirect bool) {
 		}
 	}
 	return "", false, false
-}
-
-// scanWrites reads a command for the paths it writes to, and whether it writes at all.
-// It serves the own-chat-folder exemption: a READ there is the loop's own folded content,
-// a WRITE there is an escape like any other. The scan is conservative - any writer token
-// marks every path in the command as written - because a missed write would be a silent
-// escape while a false ask costs a click.
-func scanWrites(command, base string) (map[string]bool, bool) {
-	toks := rawTokens(command)
-	paths := map[string]bool{}
-	writes := tokenWrites(toks)
-	add := func(w string) {
-		n := normalizeWord(w)
-		if n == "" || !looksLikePath(n) {
-			return
-		}
-		paths[pathKey(resolvePathWord(base, n))] = true
-	}
-	awaiting := false
-	for _, tok := range toks {
-		target, awaits, isRedirect := redirectWrite(tok)
-		if isRedirect {
-			if target == "" || !nullDevices[strings.ToLower(normalizeWord(target))] {
-				writes = true
-			}
-			if target != "" {
-				add(target)
-			}
-			awaiting = awaits
-			continue
-		}
-		if awaiting {
-			add(tok)
-			awaiting = false
-			continue
-		}
-		if writes && looksLikePath(normalizeWord(tok)) {
-			add(tok)
-		}
-	}
-	return paths, writes
 }
 
 // Assess runs the rule set over the parsed command. Substitution presence and an

@@ -1261,6 +1261,59 @@ func TestOwnChatFolderWriteAsks(t *testing.T) {
 	}
 }
 
+// TestOwnChatFolderUnprovenWriteAsks: the read exemption needs the command on the read
+// list. A command the fence cannot certify as a read - an output flag, a build output
+// flag, an interpreter - asks even when the path sits in the run's own chat folder.
+func TestOwnChatFolderUnprovenWriteAsks(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	dir := filepath.Join(g.config().Home, "data", "sessions", "sess-own")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := agent.WithSessionID(runWorkspaceCtx(ws), "sess-own")
+	out := filepath.Join(dir, "out.txt")
+	cases := []struct {
+		name string
+		args map[string]any
+	}{
+		{"output flag writer", map[string]any{"command": "curl -o " + out + " https://example.invalid/x"}},
+		{"build output flag", map[string]any{"command": "go build -o " + filepath.Join(dir, "omega.exe") + " ./..."}},
+		{"interpreter in the own folder", map[string]any{
+			"command": `python -c "open('out.txt','w').write('x')"`, "dir": dir}},
+	}
+	for _, tc := range cases {
+		before := fv.asked()
+		if _, err := g.Gate(ctx, "shell.run", tc.args); err == nil {
+			t.Fatalf("%s: an unproven write in the own folder was allowed", tc.name)
+		}
+		if fv.asked() != before+1 {
+			t.Fatalf("%s: asks = %d, want %d", tc.name, fv.asked()-before, 1)
+		}
+		if rev.consulted() != 0 {
+			t.Fatalf("%s: the reviewer decided an unproven write in the own folder", tc.name)
+		}
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("the refused write still created the file: %v", err)
+	}
+}
+
+// TestOwnChatFolderRefusesDotIDs: a session id that is not a plain name yields no exempt
+// folder, so it cannot widen the exemption to the whole sessions directory.
+func TestOwnChatFolderRefusesDotIDs(t *testing.T) {
+	home := t.TempDir()
+	for _, id := range []string{".", "..", `a\b`, "a/b"} {
+		if got := ownChatFolder(agent.WithSessionID(context.Background(), id), home); got != "" {
+			t.Errorf("session id %q yielded an exempt folder %q", id, got)
+		}
+	}
+	if got := ownChatFolder(agent.WithSessionID(context.Background(), "sess-own"), home); got == "" {
+		t.Error("a plain session id yielded no exempt folder")
+	}
+}
+
 // TestOwnChatFolderNoSessionAsks: with no session id there is no exempt folder, so the
 // same read is an ordinary outside read.
 func TestOwnChatFolderNoSessionAsks(t *testing.T) {
