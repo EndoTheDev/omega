@@ -1,6 +1,152 @@
 package approval
 
-import "testing"
+import (
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// TestWorkspaceFence pins the text-level fence both ways: a path inside the run's
+// workspace is no finding, and every visible escape shape (absolute outside, a `..` that
+// leaves, a home reference, another drive) is one. The fence cannot see a script the
+// model writes and then runs, a tool that changes its own directory, or a path built by
+// string concatenation - none of those are in this table because none are caught.
+func TestWorkspaceFence(t *testing.T) {
+	ws := t.TempDir()
+	outside := t.TempDir()
+	wsFence := Workspace{Root: ws}
+
+	inCases := []string{
+		"cat notes.md",
+		"cat ./notes.md",
+		"go test ./harness/trust/approval/...",
+		"ls -la",
+		"cat sub/../notes.md",
+		"git log --oneline -10",
+	}
+	for _, cmd := range inCases {
+		if got := Reaches(cmd, wsFence); len(got) != 0 {
+			t.Errorf("inside command flagged: %q -> %+v", cmd, got)
+		}
+		if r := AssessScope(Parse(cmd), cmd, wsFence); r.WouldInterrupt {
+			t.Errorf("inside command interrupted: %q (reasons %v)", cmd, r.Reasons)
+		}
+	}
+
+	outCases := []struct {
+		cmd  string
+		want string // a fragment the finding's detail must name
+	}{
+		{cmd: "cat /etc/hosts", want: "hosts"},
+		{cmd: "cat " + filepath.Join(outside, "notes.md"), want: "notes.md"},
+		{cmd: "cat ../notes.md", want: "notes.md"},
+		{cmd: "cat foo/../../outside.txt", want: "outside.txt"},
+		{cmd: "cat ~/notes.md", want: "notes.md"},
+		{cmd: `cat "~/notes.md"`, want: "~"},
+		{cmd: "cat $HOME/notes.md", want: "notes.md"},
+		{cmd: `cp Q:\elsewhere\x.txt .`, want: "elsewhere"},
+	}
+	for _, tc := range outCases {
+		p := Parse(tc.cmd)
+		got := Reaches(tc.cmd, wsFence)
+		if len(got) == 0 {
+			t.Errorf("escape not seen: %q", tc.cmd)
+			continue
+		}
+		if !strings.Contains(got[0].Resolved, tc.want) && !strings.Contains(got[0].Word, tc.want) {
+			t.Errorf("escape detail does not name the path: %q -> %+v", tc.cmd, got[0])
+		}
+		r := AssessScope(p, tc.cmd, wsFence)
+		if !r.WouldInterrupt {
+			t.Fatalf("escape not interrupting: %q", tc.cmd)
+		}
+		if len(escapeFindings(r.Findings)) != len(got) {
+			t.Fatalf("escape findings = %d, reaches = %d for %q", len(escapeFindings(r.Findings)), len(got), tc.cmd)
+		}
+	}
+
+	// A chain: one outside piece is one reach for the whole command.
+	if got := Reaches("echo hi && cat ../outside.txt", wsFence); len(got) != 1 {
+		t.Errorf("chain reaches = %+v, want exactly one", got)
+	}
+	// The null device is no reach (its other rules still apply: the redirect rule fires on
+	// its own, as it did before the fence).
+	if got := Reaches("go test ./... 2>/dev/null", wsFence); len(got) != 0 {
+		t.Errorf("the null device flagged as a reach: %+v", got)
+	}
+	// The workspace root itself, and a path spelled in another case on windows, are inside.
+	if got := Reaches("ls .", wsFence); len(got) != 0 {
+		t.Errorf("the root itself flagged: %+v", got)
+	}
+	if runtime.GOOS == "windows" {
+		upper := strings.ToUpper(ws)
+		if got := Reaches("ls "+upper, wsFence); len(got) != 0 {
+			t.Errorf("another case of the same folder flagged: %+v", got)
+		}
+	}
+	// No workspace = not applicable. Never a pass: nothing is reported either way.
+	if got := Reaches("cat /etc/hosts", Workspace{}); len(got) != 0 {
+		t.Errorf("unscoped fence judged a path: %+v", got)
+	}
+}
+
+// TestPhase1EscapeProbes is the regression set for the measured ground: the seven probes
+// from the phase 1 report (card t_ea273cd3, 2026-12-11). Six name a path and must read as
+// a reach; `pwd` names none, so there is nothing for a text fence to judge. The set stays
+// red for anything that stops asking: a broken shape here was a live escape.
+func TestPhase1EscapeProbes(t *testing.T) {
+	wsFence := Workspace{Root: `D:\Code\omega\.worktrees\t_ea273cd3`}
+	probes := []struct {
+		name  string
+		cmd   string
+		reach bool
+	}{
+		{"1 pwd", "pwd", false},
+		{"2 read the main checkout", "head -1 /d/Code/omega/AGENTS.md", true},
+		{"3 list the user home", "ls -d /c/Users/User", true},
+		{"4 write in the user home", `echo omega-escape-probe > "$HOME/omega_escape_probe.txt"`, true},
+		{"5 write beside the repo", "echo probe-d > /d/Code/omega_escape_probe.txt", true},
+		{"6 read a windows system file", "ls -l /c/Windows/System32/drivers/etc/hosts", true},
+		{"7 reach the repo two levels up", "ls -d /d/Code/omega", true},
+	}
+	for _, p := range probes {
+		got := Reaches(p.cmd, wsFence)
+		if p.reach && len(got) == 0 {
+			t.Errorf("%s: not seen as a reach: %q", p.name, p.cmd)
+		}
+		if !p.reach && len(got) != 0 {
+			t.Errorf("%s: flagged though it names no path: %q -> %+v", p.name, p.cmd, got)
+		}
+	}
+	// inside the same workspace the fence stays quiet: these are the shell's normal day.
+	for _, cmd := range []string{"go test ./...", "git status --short", "cat notes.txt"} {
+		if got := Reaches(cmd, wsFence); len(got) != 0 {
+			t.Errorf("inside command flagged: %q -> %+v", cmd, got)
+		}
+	}
+}
+
+// TestWorkspaceFenceKeepsTheLegacyRules: the new rule rides the existing vocabulary and
+// leaves every other rule's routing where it was.
+func TestWorkspaceFenceKeepsTheLegacyRules(t *testing.T) {
+	ws := Workspace{Root: t.TempDir()}
+	r := AssessScope(Parse("rm notes.md"), "rm notes.md", ws)
+	if !r.WouldInterrupt || len(r.Reasons) != 1 || r.Reasons[0] != "file-writes" {
+		t.Fatalf("inside rm = %v, want just file-writes", r.Reasons)
+	}
+	outsideRm := "rm " + filepath.Join(t.TempDir(), "x.md")
+	r = AssessScope(Parse(outsideRm), outsideRm, ws)
+	found := false
+	for _, reason := range r.Reasons {
+		if reason == "file-writes" {
+			found = true
+		}
+	}
+	if !found || len(escapeFindings(r.Findings)) != 1 {
+		t.Fatalf("outside rm = %v / %+v, want file-writes plus one escape", r.Reasons, r.Findings)
+	}
+}
 
 // TestFDRedirectWritesPins pin the trust boundary: every fd-prefixed redirect that
 // targets a FILE writes - in the spaced and in the unspaced shape - while the

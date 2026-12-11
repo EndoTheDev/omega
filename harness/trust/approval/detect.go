@@ -1,6 +1,8 @@
 package approval
 
 import (
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -70,6 +72,7 @@ func MaxSeverity(findings []Finding) Severity {
 // machine's destructive set - the label tells the truth about the rule, it does not change
 // what the rule does.
 var reasonSeverity = map[string]Severity{
+	"outside-workspace":    SeverityHigh,
 	"system-control":       SeverityHigh,
 	"process-control":      SeverityHigh,
 	"file-writes":          SeverityHigh,
@@ -179,10 +182,226 @@ var actionRules = []struct {
 // gitHardFlags are the flags that make an otherwise routine git subcommand destructive.
 var gitHardFlags = set("--hard", "--force", "-f", "--prune", "--amend", "--no-gpg-sign", "--delete")
 
+// Workspace is the run's folder fence for the would-interrupt pass: every path a command
+// names is compared against Root. An empty Root means the run carried no workspace (the
+// bare CLI loop, a worker with no project): the fence is NOT APPLICABLE - it declines to
+// judge and never reports a pass, and the audit row claims nothing about reach.
+//
+// SCOPE HONESTY: this is a TEXT-LEVEL fence. It sees the paths a command writes down:
+// an absolute path, a `..` that leaves, a home reference, a path on another drive. It
+// does NOT see a script the model writes and then runs (the path lives in the script,
+// not the command), a tool that changes its own directory, or a path built by string
+// concatenation at run time. It is a guard, not a sealed workspace.
+type Workspace struct {
+	// Root is the run's workspace: the fence.
+	Root string
+	// CWD is where the command actually runs (shell.run's `dir`), when it differs from
+	// Root. Relative paths resolve here; a CWD outside Root is itself a reach.
+	CWD string
+}
+
+// Scoped reports whether the fence has a root to judge against.
+func (w Workspace) Scoped() bool { return w.Root != "" }
+
+// DetectorOutsideWorkspace names the reach-outside rule.
+const DetectorOutsideWorkspace = "outside-workspace"
+
+// Reach is one visible path that leaves the workspace.
+type Reach struct {
+	Word     string // the path as the command spelled it
+	Resolved string // the absolute target it resolves to
+}
+
+// Reaches returns the paths a command visibly aims outside the workspace. It reads the
+// RAW command text, not the parsed words: the shell tokeniser treats a backslash as an
+// escape, so a windows path (C:\Users\..., all backslashes) never survives the parse. An
+// unscoped Workspace returns nothing (not applicable - see Workspace).
+func Reaches(command string, ws Workspace) []Reach {
+	if !ws.Scoped() {
+		return nil
+	}
+	root := filepath.Clean(ws.Root)
+	base := root
+	if ws.CWD != "" {
+		base = filepath.Clean(ws.CWD)
+	}
+	var out []Reach
+	seen := map[string]bool{}
+	// the command's own working folder is a reach when it sits outside: every relative
+	// path in the command then lands outside the workspace too.
+	if !insideWorkspace(root, base) {
+		out = append(out, Reach{Resolved: base})
+		seen[base] = true
+	}
+	for _, w := range rawWords(command) {
+		r, ok := reachWord(root, base, w)
+		if !ok || seen[r.Resolved] {
+			continue
+		}
+		seen[r.Resolved] = true
+		out = append(out, r)
+	}
+	return out
+}
+
+// rawWords splits a command into the words a human sees: unquoted whitespace and shell
+// control operators separate, quoted text stays whole.
+func rawWords(command string) []string {
+	var out []string
+	var cur strings.Builder
+	var quote rune
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+	}
+	for _, r := range command {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			quote = r
+		case r == ' ' || r == '	' || r == '\r' || r == '\n',
+			r == ';' || r == '|' || r == '&' || r == '(' || r == ')',
+			r == '<' || r == '>':
+			flush()
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	flush()
+	return out
+}
+
+// reachWord judges one command word. ok=false covers "no path here" and "inside".
+func reachWord(root, base, word string) (Reach, bool) {
+	w := normalizeWord(word)
+	if w == "" {
+		return Reach{}, false
+	}
+	// user-home references are an escape by rule, before any resolution: the tool cannot
+	// know the home directory is outside, it knows the command left the workspace's tree
+	// the moment it wrote the tilde down.
+	if strings.HasPrefix(w, "~") || strings.Contains(w, "$HOME") || strings.Contains(w, "${HOME}") {
+		return Reach{Word: word, Resolved: w}, true
+	}
+	// the null device holds nothing back and writes nothing down: naming it is not a
+	// reach, and `2>/dev/null` is everyday traffic.
+	if nullDevices[strings.ToLower(w)] {
+		return Reach{}, false
+	}
+	if !looksLikePath(w) {
+		return Reach{}, false
+	}
+	resolved := resolvePathWord(base, w)
+	if insideWorkspace(root, resolved) {
+		return Reach{}, false
+	}
+	r := Reach{Word: word, Resolved: resolved}
+	if w == resolved {
+		r.Word = ""
+	}
+	return r, true
+}
+
+// normalizeWord strips the decorators a path wears in shell text: a flag assignment
+// (--out=/x), curl's file shorthand (@/x), and quotes the tokenizer left in a
+// single-quoted segment.
+func normalizeWord(raw string) string {
+	w := strings.TrimSpace(raw)
+	if w == "" || strings.Contains(w, "://") {
+		return ""
+	}
+	if i := strings.Index(w, "="); i > 0 && strings.HasPrefix(w, "-") {
+		w = w[i+1:]
+	}
+	w = strings.TrimPrefix(w, "@")
+	w = strings.Trim(w, `"'`)
+	return w
+}
+
+// nullDevices: the sink that keeps nothing. Naming one reaches no place that outlives the
+// command, so the fence reads it as ordinary traffic rather than an escape.
+var nullDevices = set("/dev/null", "nul")
+
+// looksLikePath: a bare word is not a path; a "." / ".." word is, and so is anything
+// carrying a separator or a volume name. A single-letter cmd-style flag (/c, /S) is a
+// flag, not a path - anything deeper is a path.
+func looksLikePath(w string) bool {
+	if w == "." || w == ".." {
+		return true
+	}
+	if strings.HasPrefix(w, "/") && len(w) <= 3 && !strings.ContainsAny(w[1:], `/\`) {
+		return false
+	}
+	if strings.ContainsAny(w, `/\`) {
+		return true
+	}
+	return filepath.VolumeName(w) != ""
+}
+
+// resolvePathWord turns a command word into the path it names, with the command's working
+// folder as the base for a relative one. A leading "/" on Windows is the drive-relative
+// spelling a shell gives it, so it resolves against the base's own volume.
+func resolvePathWord(base, w string) string {
+	if filepath.IsAbs(w) {
+		return filepath.Clean(w)
+	}
+	if p, ok := msysDrivePath(w); ok {
+		return p
+	}
+	if strings.HasPrefix(w, "/") || strings.HasPrefix(w, `\`) {
+		if vol := filepath.VolumeName(base); vol != "" {
+			return filepath.Clean(vol + string(filepath.Separator) + w)
+		}
+		return filepath.Clean(w)
+	}
+	return filepath.Clean(filepath.Join(base, w))
+}
+
+// msysDrivePath maps the POSIX spelling of a windows drive path (/c/Users/...) to its
+// drive form (C:\Users\...): a bash-backed shell on windows names every drive that way,
+// and the path is a real escape whoever typed it.
+func msysDrivePath(w string) (string, bool) {
+	if runtime.GOOS != "windows" || len(w) < 3 || w[0] != '/' || w[2] != '/' {
+		return "", false
+	}
+	c := w[1]
+	if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+		return "", false
+	}
+	return filepath.Clean(strings.ToUpper(string(c)) + ":" + string(filepath.Separator) + w[3:]), true
+}
+
+// insideWorkspace reports whether path sits at or under root. A different volume never
+// does. Windows compares case-folded: NTFS is case-insensitive, so a path spelled in
+// another case is still the same folder.
+func insideWorkspace(root, path string) bool {
+	if root == "" {
+		return false
+	}
+	r, p := filepath.Clean(root), filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		r, p = strings.ToLower(r), strings.ToLower(p)
+	}
+	if p == r {
+		return true
+	}
+	return strings.HasPrefix(p, strings.TrimSuffix(r, string(filepath.Separator))+string(filepath.Separator))
+}
+
 // Assess runs the rule set over the parsed command. Substitution presence and an
 // unparsable command are risks in themselves: a command whose static form cannot be
 // certified is treated as would-interrupt.
-func Assess(p Parsed) Risk {
+func Assess(p Parsed) Risk { return AssessScope(p, p.Canonical, Workspace{}) }
+
+// AssessScope is Assess with the run's workspace fence applied over the raw command text.
+func AssessScope(p Parsed, command string, ws Workspace) Risk {
 	reasons := map[string]bool{}
 	if p.ParseErr != nil {
 		reasons["unparsable-command"] = true
@@ -192,6 +411,10 @@ func Assess(p Parsed) Risk {
 			reasons[r] = true
 		}
 	}
+	escapes := Reaches(command, ws)
+	if len(escapes) > 0 {
+		reasons[DetectorOutsideWorkspace] = true
+	}
 	if len(reasons) == 0 {
 		return Risk{}
 	}
@@ -200,8 +423,21 @@ func Assess(p Parsed) Risk {
 		out = append(out, r)
 	}
 	sort.Strings(out)
-	findings := make([]Finding, 0, len(out))
+	findings := make([]Finding, 0, len(out)+len(escapes))
+	// the reach-outside findings carry their path evidence, and ride the LEGACY
+	// (untiered) lane: the severity tiers of the safeagents detectors are untouched, and
+	// the escape asks the human through the shell lane's card.
+	for _, e := range escapes {
+		findings = append(findings, Finding{
+			Detector: DetectorOutsideWorkspace,
+			Severity: SeverityHigh,
+			Detail:   reachDetail(e),
+		})
+	}
 	for _, r := range out {
+		if r == DetectorOutsideWorkspace {
+			continue // already carried, with its evidence
+		}
 		sev, ok := reasonSeverity[r]
 		if !ok {
 			sev = SeverityMedium // an unmapped rule still interrupts; label it suspicious
@@ -209,6 +445,15 @@ func Assess(p Parsed) Risk {
 		findings = append(findings, Finding{Detector: r, Severity: sev})
 	}
 	return Risk{WouldInterrupt: true, Reasons: out, Findings: findings}
+}
+
+// reachDetail renders one reach for the card and the audit row: the path the human can
+// recognize, and where it actually lands when the two differ.
+func reachDetail(e Reach) string {
+	if e.Word == "" || e.Word == e.Resolved {
+		return e.Resolved + " is outside the workspace"
+	}
+	return e.Word + " resolves outside the workspace (" + e.Resolved + ")"
 }
 
 func assessSegment(seg Segment) []string {
