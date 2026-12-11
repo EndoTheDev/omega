@@ -163,12 +163,15 @@ type envSecretRow struct {
 }
 
 type envResponse struct {
-	CWD           string         `json:"cwd"`
-	WorkspaceRoot string         `json:"workspace_root"`
-	Trust         string         `json:"trust,omitempty"`
-	Secrets       []envSecretRow `json:"secrets"`
-	Modules       []envModuleRow `json:"modules"`
-	Commands      []string       `json:"commands"`
+	// Boundary is the directory a command of this session runs in, and BoundarySource
+	// names how it was resolved ("session workspace" or "process cwd").
+	Boundary       string         `json:"boundary"`
+	BoundarySource string         `json:"boundary_source"`
+	WorkspaceRoot  string         `json:"workspace_root"`
+	Trust          string         `json:"trust,omitempty"`
+	Secrets        []envSecretRow `json:"secrets"`
+	Modules        []envModuleRow `json:"modules"`
+	Commands       []string       `json:"commands"`
 }
 
 // trustStater is this capsule's own consumer face for the "trust" offer.
@@ -176,22 +179,49 @@ type trustStater interface {
 	State(cwd string, approve, noApprove bool) string
 }
 
+// sessionWorkspaceStore is this capsule's own consumer face for the "store" offer's
+// session row read: the workspace pin a run roots its tools at.
+type sessionWorkspaceStore interface {
+	GetSession(ctx context.Context, id string) (core.Session, error)
+}
+
+// boundaryDir resolves the directory a command of the given session runs in. A run
+// roots its tools at the session's pinned workspace; a session with no pin falls through
+// to a construction default this capsule cannot read, so the process cwd answers and
+// BoundarySource says which one did.
+func (rt *Routes) boundaryDir(ctx context.Context, session string) (dir, source string) {
+	if session != "" && rt.ctx != nil {
+		if st, ok := rt.ctx.Services().Resolve("store").(sessionWorkspaceStore); ok {
+			if sess, err := st.GetSession(ctx, session); err == nil {
+				if ws := strings.TrimSpace(sess.Workspace); ws != "" {
+					return ws, "session workspace"
+				}
+			}
+		}
+	}
+	if cwd, err := os.Getwd(); err == nil && cwd != "" {
+		return cwd, "process cwd"
+	}
+	return "", "unknown"
+}
+
 func (rt *Routes) handleEnv(w http.ResponseWriter, r *http.Request) {
 	if !getOnly(w, r) {
 		return
 	}
-	cwd, _ := os.Getwd()
+	dir, source := rt.boundaryDir(r.Context(), strings.TrimSpace(r.URL.Query().Get("session")))
 	resp := envResponse{
-		CWD:      cwd,
-		Secrets:  secretKinds(cwd),
-		Modules:  []envModuleRow{},
-		Commands: []string{},
+		Boundary:       dir,
+		BoundarySource: source,
+		Secrets:        secretKinds(dir),
+		Modules:        []envModuleRow{},
+		Commands:       []string{},
 	}
-	if cwd != "" {
-		resp.WorkspaceRoot = workspaceRoot(cwd)
+	if dir != "" {
+		resp.WorkspaceRoot = workspaceRoot(dir)
 		if rt.ctx != nil {
 			if ts, ok := rt.ctx.Services().Resolve("trust").(trustStater); ok {
-				resp.Trust = ts.State(cwd, false, false)
+				resp.Trust = ts.State(dir, false, false)
 			}
 		}
 	}

@@ -40,7 +40,7 @@
         <div v-for="s in sectionRows(current)" :key="s.name" class="dev-section">
           <p class="dev-sec-head">
             <strong>{{ s.name }}</strong>
-            <span>{{ s.tokens }} tokens · {{ formatBytes(s.bytes) }}</span>
+            <span>~{{ s.tokens }} tokens · {{ formatBytes(s.bytes) }}</span>
             <span v-if="s.truncated" class="dev-trunc">truncated (live copy)</span>
           </p>
           <pre class="dev-pre">{{ s.text }}</pre>
@@ -110,6 +110,7 @@
     captureTotals,
     describePanelError,
     ENV_PATH,
+    envQuery,
     envRows,
     formatBytes,
     parseCapturesPayload,
@@ -137,7 +138,7 @@
     parseEventsPayload,
   } from "../rows";
 
-  const props = defineProps<{ session?: string | null }>();
+  const props = defineProps<{ session?: string | null; refreshKey?: number }>();
 
   const view = ref<DeveloperView>("received");
   const readError = ref("");
@@ -193,7 +194,7 @@
   }
 
   async function readEnv(): Promise<void> {
-    env.value = parseEnvPayload(await getJSON(ENV_PATH));
+    env.value = parseEnvPayload(await getJSON(`${ENV_PATH}?${envQuery(scopedSession.value)}`));
   }
 
   async function load(): Promise<void> {
@@ -210,6 +211,8 @@
 
   watch(view, () => void load());
   watch(scopedSession, () => void load());
+  // the host tab polls; its tick drives this panel too, so a new call lands open.
+  watch(() => props.refreshKey, () => void load());
   onMounted(() => void load());
 </script>
 
@@ -220,7 +223,7 @@
     min-height: 0;
     gap: 6px;
     padding: 6px 8px 10px;
-    border-top: 1px solid var(--line, #2a2a2a);
+    border-top: 1px solid var(--stroke);
   }
   .dev-head {
     display: flex;
@@ -237,7 +240,7 @@
     font: inherit;
     color: inherit;
     background: transparent;
-    border: 1px solid var(--line, #2a2a2a);
+    border: 1px solid var(--stroke);
     border-radius: 4px;
     padding: 2px 8px;
     cursor: pointer;
@@ -253,7 +256,7 @@
     font-size: 0.85em;
   }
   .dev-error {
-    color: var(--error, #d33);
+    color: var(--err);
   }
   .dev-body {
     display: flex;
@@ -275,7 +278,7 @@
     margin: 0;
   }
   .dev-section {
-    border: 1px solid var(--line, #2a2a2a);
+    border: 1px solid var(--stroke);
     border-radius: 4px;
   }
   .dev-sec-head {
@@ -284,10 +287,10 @@
     gap: 8px;
     margin: 0;
     padding: 4px 6px;
-    border-bottom: 1px solid var(--line, #2a2a2a);
+    border-bottom: 1px solid var(--stroke);
   }
   .dev-trunc {
-    color: var(--warn, #c90);
+    color: var(--warn);
   }
   .dev-pre {
     margin: 0;
@@ -299,7 +302,7 @@
     font-size: 0.9em;
   }
   .dev-step {
-    border: 1px solid var(--line, #2a2a2a);
+    border: 1px solid var(--stroke);
     border-radius: 4px;
     padding: 4px 6px;
   }
@@ -334,10 +337,10 @@
   .dev-table td {
     text-align: left;
     padding: 3px 6px;
-    border-bottom: 1px solid var(--line, #2a2a2a);
+    border-bottom: 1px solid var(--stroke);
   }
   .dev-table td.bad {
-    color: var(--error, #d33);
+    color: var(--err);
   }
   .dev-dim {
     opacity: 0.6;

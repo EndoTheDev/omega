@@ -136,14 +136,8 @@ func boundCapture(c *core.ModelCapture) {
 			continue
 		}
 		keep := budget - used
-		if keep < 0 {
-			keep = 0
-		}
 		for keep > 0 && !utf8.RuneStart(s.Text[keep]) {
 			keep--
-		}
-		if keep > total {
-			keep = total
 		}
 		s.Text = s.Text[:keep] + fmt.Sprintf(captureTruncationMarker, keep, total)
 		s.Truncated = true

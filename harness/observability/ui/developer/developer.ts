@@ -3,7 +3,7 @@
 //
 //   GET /observability/captures?session=&limit= -> {source, captures, buffered, capacity}
 //   GET /observability/requests?session=&limit= -> {requests, returned}
-//   GET /observability/env                      -> {cwd, workspace_root, trust, secrets, modules, commands}
+//   GET /observability/env?session=            -> {boundary, boundary_source, workspace_root, trust, secrets, modules, commands}
 //
 // plus the tab's step view, which reads the existing event ring (GET /observability/events)
 // and shows TODAY's step fields. A field the step record does not carry is rendered as
@@ -118,7 +118,8 @@ export interface EnvModule {
 }
 
 export interface EnvPayload {
-  cwd: string;
+  boundary: string;
+  boundary_source: string;
   workspace_root: string;
   trust?: string;
   secrets: EnvSecret[];
@@ -246,13 +247,21 @@ export function parseEnvPayload(body: unknown): EnvPayload {
     modules.push(row);
   }
   return {
-    cwd: str(b.cwd),
+    boundary: str(b.boundary),
+    boundary_source: str(b.boundary_source),
     workspace_root: str(b.workspace_root),
     trust: str(b.trust) || undefined,
     secrets,
     modules,
     commands: list(b.commands).filter((c): c is string => typeof c === "string"),
   };
+}
+
+/** the environment read's query: the panel always scopes it to its open session */
+export function envQuery(session: string): string {
+  const qs = new URLSearchParams();
+  if (session) qs.set("session", session);
+  return qs.toString();
 }
 
 export function captureQuery(session: string, limit: number): string {
@@ -380,8 +389,12 @@ export function secretSummary(secrets: readonly EnvSecret[]): string {
 }
 
 export function envRows(env: EnvPayload): EnvRow[] {
+  const boundary = env.boundary || "unknown";
   const rows: EnvRow[] = [
-    { label: "workspace boundary", value: env.cwd || "unknown" },
+    {
+      label: "workspace boundary",
+      value: env.boundary_source ? `${boundary} (${env.boundary_source})` : boundary,
+    },
     {
       label: "workspace root",
       value: env.workspace_root || "none (no AGENTS.md above this directory)",

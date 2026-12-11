@@ -3,9 +3,12 @@ package observability
 // developer_routes_test.go: the three read-only reads behind the developer panel.
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -125,8 +128,86 @@ func TestEnvRouteNamesSecretKindsOnly(t *testing.T) {
 	if got.WorkspaceRoot == "" {
 		t.Fatal("workspace_root is empty; the test runs inside the repo, which carries AGENTS.md")
 	}
+	if got.BoundarySource != "process cwd" {
+		t.Fatalf("boundary_source = %q, want process cwd without a session", got.BoundarySource)
+	}
+}
+
+// TestEnvRouteDescribesTheSessionWorkspace pins the boundary row to the directory a
+// command of that session runs in: the session's workspace pin, never the server's cwd.
+func TestEnvRouteDescribesTheSessionWorkspace(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, ".env"), []byte("NAME=value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := &core.Context{}
+	ctx.ApplyOffer("store", "store", fakeSessionStore{sess: core.Session{ID: "s1", Workspace: workspace}})
+	ctx.ApplyOffer("trust", "trust", fakeTrust{state: "trusted"})
+
+	rt := newRoutes(ctx, NewRing(8), NewCaptureRing(0))
+	res := httptest.NewRecorder()
+	rt.handleEnv(res, httptest.NewRequest(http.MethodGet, "/observability/env?session=s1", nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.Code)
+	}
+	got := decodeBody[envResponse](t, res)
+	if got.Boundary != workspace {
+		t.Fatalf("boundary = %q, want the session workspace %q", got.Boundary, workspace)
+	}
+	if got.BoundarySource != "session workspace" {
+		t.Fatalf("boundary_source = %q, want session workspace", got.BoundarySource)
+	}
+	dotenv := false
+	for _, s := range got.Secrets {
+		if s.Kind == "dotenv file" {
+			dotenv = true
+		}
+	}
+	if !dotenv {
+		t.Fatalf("secrets = %+v, want the workspace dotenv probed", got.Secrets)
+	}
+	if got.Trust != "trusted" {
+		t.Fatalf("trust = %q, want the state asked about the session workspace", got.Trust)
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		if got.Boundary == cwd || got.WorkspaceRoot == cwd {
+			t.Fatalf("the body named the process cwd %q: %s", cwd, res.Body.String())
+		}
+	}
+}
+
+// TestEnvRouteFallsBackWhenTheSessionHasNoWorkspace: an unpinned session names the
+// process cwd and says so, rather than pretending it described the pin.
+func TestEnvRouteFallsBackWhenTheSessionHasNoWorkspace(t *testing.T) {
+	ctx := &core.Context{}
+	ctx.ApplyOffer("store", "store", fakeSessionStore{sess: core.Session{ID: "s1"}})
+
+	rt := newRoutes(ctx, NewRing(8), NewCaptureRing(0))
+	res := httptest.NewRecorder()
+	rt.handleEnv(res, httptest.NewRequest(http.MethodGet, "/observability/env?session=s1", nil))
+	got := decodeBody[envResponse](t, res)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Boundary != cwd || got.BoundarySource != "process cwd" {
+		t.Fatalf("boundary = %q (%s), want the process cwd fallback", got.Boundary, got.BoundarySource)
+	}
 }
 
 type fakeTrust struct{ state string }
 
 func (f fakeTrust) State(string, bool, bool) string { return f.state }
+
+type fakeSessionStore struct {
+	sess core.Session
+	err  error
+}
+
+func (f fakeSessionStore) GetSession(context.Context, string) (core.Session, error) {
+	if f.err != nil {
+		return core.Session{}, f.err
+	}
+	return f.sess, nil
+}

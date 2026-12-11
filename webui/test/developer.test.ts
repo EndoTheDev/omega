@@ -23,6 +23,7 @@ import {
   describePanelError,
   DEVELOPER_PANEL_KNOB,
   ENV_PATH,
+  envQuery,
   envRows,
   formatBytes,
   NOT_RECORDED,
@@ -182,7 +183,8 @@ test("requests parse newest-first fields and never carry section text", () => {
 
 test("envRows names secret KINDs and counts, never a value", () => {
   const env = parseEnvPayload({
-    cwd: "/work",
+    boundary: "/work",
+    boundary_source: "session workspace",
     workspace_root: "/work",
     trust: "trusted",
     secrets: [
@@ -198,7 +200,14 @@ test("envRows names secret KINDs and counts, never a value", () => {
   assert.equal(secretRow.value, "api key x2, token x1");
   assert.ok(!secretRow.value.includes("="), "a secret row carries no assignment");
   assert.equal(rows.find((r) => r.label === "trust")!.value, "trusted");
+  const boundary = rows.find((r) => r.label === "workspace boundary")!;
+  assert.equal(boundary.value, "/work (session workspace)", "the boundary row names its source");
   assert.ok(rows.some((r) => r.label === "module: observability" && r.value.includes("/logs")));
+});
+
+test("envQuery scopes the read to the open session", () => {
+  assert.equal(envQuery("s1"), "session=s1");
+  assert.equal(envQuery(""), "");
 });
 
 test("the panel's error sentence is named per route", () => {
@@ -229,6 +238,25 @@ test("the panel is mounted only behind the developer switch", () => {
   assert.match(app, /:developer="developerPanel"/);
   assert.match(app, /v-model:developer-panel="developerPanel"/);
   assert.match(app, /localStorage\.getItem\(DEVELOPER_PANEL_KEY\) === "1"/);
+});
+
+test("the panel refreshes on the host tab's poll, not only on a view change", () => {
+  assert.match(tab, /:refresh-key="tick"/);
+  assert.match(tab, /function refresh\(\): Promise<void> \{\s*\n\s*tick\.value\+\+;/);
+  assert.match(panel, /watch\(\(\) => props\.refreshKey, \(\) => void load\(\)\)/);
+});
+
+test("the panel scopes the environment read to its session", () => {
+  assert.match(panel, /ENV_PATH\}\?\$\{envQuery\(scopedSession\.value\)\}/);
+  assert.match(panel, /~\{\{ s\.tokens \}\} tokens/, "the per-section count reads as the estimate it is");
+});
+
+test("the panel's own style carries theme tokens, never raw color literals", () => {
+  const style = panel.slice(panel.indexOf("<style"));
+  assert.ok(style.length > 0, "the panel ships a style block");
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(style), "a raw hex literal in the panel style");
+  assert.ok(!/rgba?\(/.test(style), "a raw rgb() literal in the panel style");
+  assert.ok(!/font-family\s*:/.test(style), "a raw font-family in the panel style");
 });
 
 test("the settings switch is its own client group, off by default", () => {
