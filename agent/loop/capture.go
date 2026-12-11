@@ -27,11 +27,33 @@ import (
 // meter per part); the model's own report rides Usage once the stream ends.
 const captureCharsPerToken = 4
 
+// The wire blocks that are not system prompt parts, and their seats after every part.
+// The nine parts' seats live in core's fixed list; these follow them, so the panel's sort
+// never depends on the order a run happened to append its blocks in.
+const (
+	captureSystem      = "system"
+	captureTools       = "tools"
+	captureHistory     = "history"
+	captureCompaction  = "compaction"
+	capturePending     = "pending"
+	captureAttachments = "attachments"
+)
+
+const (
+	orderSystem      = 50
+	orderTools       = 100
+	orderHistory     = 110
+	orderCompaction  = 120
+	orderPending     = 130
+	orderAttachments = 140
+)
+
 var captureSeq atomic.Uint64
 
 // buildCapture renders the exact wire into its parts. plain is the run's own message
-// slice before AttachmentContext, so the attachment delta is visible.
-func buildCapture(sessionID string, turn int, model string, plain, wire []core.Message, schemas []llm.ToolSchema) core.ModelCapture {
+// slice before AttachmentContext, so the attachment delta is visible. parts is the prompt
+// builder's own list of what it wrote: the system message becomes one section per part.
+func buildCapture(sessionID string, turn int, model string, plain, wire []core.Message, schemas []llm.ToolSchema, parts []core.PromptPart) core.ModelCapture {
 	c := core.ModelCapture{
 		ID:      fmt.Sprintf("cap-%d-%d", time.Now().UnixNano(), captureSeq.Add(1)),
 		At:      core.NowISO(),
@@ -42,11 +64,14 @@ func buildCapture(sessionID string, turn int, model string, plain, wire []core.M
 	}
 
 	var system, history, compaction, pending, attachments strings.Builder
+	var promptParts []core.CaptureSection
 	for i, msg := range wire {
 		switch m := msg.(type) {
 		case core.System:
 			if strings.HasPrefix(m.Content, core.ContextCompactPrefix) {
 				writePart(&compaction, "system", m.Content)
+			} else if sections, ok := splitPromptParts(parts, m.Content); ok {
+				promptParts = append(promptParts, sections...)
 			} else {
 				writePart(&system, "system", m.Content)
 			}
@@ -80,29 +105,65 @@ func buildCapture(sessionID string, turn int, model string, plain, wire []core.M
 		}
 	}
 
+	sections := promptParts
 	for _, part := range []struct {
-		name string
-		text string
+		name  string
+		order int
+		text  string
 	}{
-		{"system", system.String()},
-		{"tools", renderTools(schemas)},
-		{"history", history.String()},
-		{"compaction", compaction.String()},
-		{"pending", pending.String()},
-		{"attachments", attachments.String()},
+		{captureSystem, orderSystem, system.String()},
+		{captureTools, orderTools, renderTools(schemas)},
+		{captureHistory, orderHistory, history.String()},
+		{captureCompaction, orderCompaction, compaction.String()},
+		{capturePending, orderPending, pending.String()},
+		{captureAttachments, orderAttachments, attachments.String()},
 	} {
 		if part.text == "" {
 			continue
 		}
-		c.Sections = append(c.Sections, core.CaptureSection{
+		sections = append(sections, core.CaptureSection{
 			Name:   part.name,
+			Order:  part.order,
 			Tokens: len(part.text) / captureCharsPerToken,
 			Bytes:  len(part.text),
 			Text:   part.text,
 		})
-		c.Bytes += len(part.text)
+	}
+	c.Sections = sections
+	for _, s := range sections {
+		c.Bytes += s.Bytes
 	}
 	return c
+}
+
+// splitPromptParts renders the builder's reported parts as one capture section each. It
+// answers false unless the parts cover text EXACTLY: a capture shows a split of the wire,
+// never a guess, so a prompt the parts do not reconstruct keeps its whole block.
+func splitPromptParts(parts []core.PromptPart, text string) ([]core.CaptureSection, bool) {
+	if len(parts) == 0 {
+		return nil, false
+	}
+	var joined strings.Builder
+	for _, p := range parts {
+		joined.WriteString(p.Text)
+	}
+	if joined.String() != text {
+		return nil, false
+	}
+	out := make([]core.CaptureSection, 0, len(parts))
+	for _, p := range parts {
+		if p.Text == "" {
+			continue
+		}
+		out = append(out, core.CaptureSection{
+			Name:   p.Name,
+			Order:  p.Order,
+			Tokens: len(p.Text) / captureCharsPerToken,
+			Bytes:  len(p.Text),
+			Text:   p.Text,
+		})
+	}
+	return out, true
 }
 
 // writePart appends one message under a role header. The content itself is verbatim;

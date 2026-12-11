@@ -32,7 +32,7 @@ func Mount(ctx *core.Context, api *agent.ExtensionAPI, cfg Config) (*Gate, error
 	return gate, nil
 }
 
-const promptSectionOrder = 36 // after verdict cards (35)
+const promptSectionOrder = core.PartApprovalRule // core's fixed list seats it after the verdict cards
 
 type approvalSectioner struct{}
 
@@ -48,5 +48,5 @@ func (approvalSectioner) PromptSections(opts core.PromptBuildOptions) []core.Pro
 	body := "- approval gate: shell commands with write, network or system effects pass an approval check before they run. Read-only and inspecting commands are unaffected.\n" +
 		"- In smart mode a decision model reviews flagged commands: APPROVE/DENY decide automatically, ESCALATE rises as a verdict card (interactive) or a tool error + notification (cron runs). A DENY or escalation means the command never executed - do not retry the identical command expecting a different answer; change it, or ask the user.\n" +
 		"- In manual mode every flagged command asks you to approve via a card. Keep ordinary operations in files tools and routine commands; batch related shell work into fewer commands.\n"
-	return []core.PromptSection{{Title: "Approval Gate", Body: body, Order: promptSectionOrder}}
+	return []core.PromptSection{{Name: "approval rule", Title: "Approval Gate", Body: body, Order: promptSectionOrder}}
 }

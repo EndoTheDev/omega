@@ -3,6 +3,7 @@ package prompt
 import (
 	"context"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/core"
+	"github.com/EndoTheDev/omega/harness/terminal"
 )
 
 var (
@@ -146,6 +148,137 @@ func TestBuildPromptSections(t *testing.T) {
 	if !(rawIdx < secondIdx && secondIdx < thirdIdx && thirdIdx < envIdx) {
 		t.Errorf("section order wrong:\n%s", prompt)
 	}
+}
+
+// TestBuildPromptPartsJoinToThePrompt is the parts pin: the builder reports what it wrote,
+// in the order the agent reads it, and the part texts joined are the prompt byte for byte.
+// The received view splits the REAL prompt - never a second render that could drift.
+func TestBuildPromptPartsJoinToThePrompt(t *testing.T) {
+	ctx := &core.Context{
+		PromptSectioners: []core.PromptSectioner{
+			&stubSectioner{sections: []core.PromptSection{
+				{Name: "memory", Body: "memory body\n", Order: core.PartMemory},
+			}},
+			&stubSectioner{sections: []core.PromptSection{
+				{Title: "Second", Body: "second body\n", Order: core.PartSkills},
+			}},
+		},
+	}
+	b := NewPromptBuilder(ctx)
+	opts := core.PromptBuildOptions{
+		CWD:            "/test/cwd",
+		ProjectContext: "# AGENTS.md\n\nproject rules\n",
+		Custom:         "Tone: terse.",
+		Append:         []string{"first extra", "second extra"},
+	}
+	prompt, parts, ok := b.BuildPromptParts(context.Background(), opts)
+	if !ok {
+		t.Fatal("BuildPromptParts returned ok=false")
+	}
+	var joined strings.Builder
+	last := -1 << 30
+	for _, p := range parts {
+		joined.WriteString(p.Text)
+		// Equal orders are legal (the appended prompts share a seat); a part may never
+		// move backwards.
+		if p.Order < last {
+			t.Errorf("part %q at %d runs before order %d", p.Name, p.Order, last)
+		}
+		last = p.Order
+		if p.Text == "" {
+			t.Errorf("part %q carries no text", p.Name)
+		}
+	}
+	if joined.String() != prompt {
+		t.Fatalf("the parts rejoin to %d bytes, the prompt is %d - the split is not byte-identical", joined.Len(), len(prompt))
+	}
+	// The order is the build's: basic, project, memory, skills, environment, custom, the
+	// two appended prompts. `second` is the fallback name a titled section gets.
+	want := []string{"basic instructions", "project instructions", "memory", "second", "environment", "custom instructions", "appended prompt", "appended prompt"}
+	got := make([]string, 0, len(parts))
+	for _, p := range parts {
+		got = append(got, p.Name)
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("part order = %v, want %v", got, want)
+	}
+	// The project instructions sit between the basic instructions and memory (the render
+	// order, not the design table's seat).
+	if got := indexOfPart(parts, "project instructions"); got <= indexOfPart(parts, "basic instructions") || got >= indexOfPart(parts, "memory") {
+		t.Errorf("project instructions at %d, want between basic instructions and memory", got)
+	}
+	// Every part's text is the prompt's own slice, at its seat.
+	at := 0
+	for _, p := range parts {
+		if !strings.HasPrefix(prompt[at:], p.Text) {
+			t.Fatalf("part %q is not the prompt's bytes at offset %d", p.Name, at)
+		}
+		at += len(p.Text)
+	}
+}
+
+func indexOfPart(parts []core.PromptPart, name string) int {
+	for i, p := range parts {
+		if p.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// TestBuildPromptPartsOmitWhatTheRunDoesNotSend pins the empty-part law: a chat with no
+// project instructions carries no project part, and the prompt carries no heading for it.
+func TestBuildPromptPartsOmitWhatTheRunDoesNotSend(t *testing.T) {
+	b := NewPromptBuilder(&core.Context{})
+	prompt, parts, ok := b.BuildPromptParts(context.Background(), core.PromptBuildOptions{CWD: "/test/cwd"})
+	if !ok {
+		t.Fatal("BuildPromptParts returned ok=false")
+	}
+	if strings.Contains(prompt, "## Project Context") {
+		t.Fatalf("a prompt with no project context rendered the heading:\n%s", prompt)
+	}
+	for _, p := range parts {
+		if p.Name == "project instructions" || p.Order == core.PartProjectInstructions {
+			t.Fatalf("a run with no project context reported the part: %+v", p)
+		}
+	}
+}
+
+// TestEnvironmentNamesThePickedShell pins the shell line: the three Settings picks each
+// reach the environment block under their own word, and an unset pick keeps the words
+// omega always printed.
+func TestEnvironmentNamesThePickedShell(t *testing.T) {
+	for _, pick := range []string{"cmd", "powershell", "git-bash"} {
+		pick := pick
+		b := NewPromptBuilder(&core.Context{ShellName: func() string { return terminal.ShellDisplayName(pick) }})
+		prompt, ok := b.BuildPrompt(context.Background(), core.PromptBuildOptions{CWD: "/test/cwd"})
+		if !ok {
+			t.Fatalf("pick %q: BuildPrompt returned ok=false", pick)
+		}
+		want := "Shell: " + terminal.ShellDisplayName(pick) + "\n"
+		if !strings.Contains(prompt, want) {
+			t.Errorf("pick %q: prompt wants %q, got %q", pick, want, shellLine(prompt))
+		}
+	}
+	unset := NewPromptBuilder(&core.Context{})
+	prompt, _ := unset.BuildPrompt(context.Background(), core.PromptBuildOptions{CWD: "/test/cwd"})
+	want := "Shell: bash\n"
+	if runtime.GOOS == "windows" {
+		want = "Shell: cmd.exe\n"
+	}
+	if !strings.Contains(prompt, want) {
+		t.Errorf("unset pick: prompt wants %q, got %q", want, shellLine(prompt))
+	}
+}
+
+// shellLine pulls the rendered Shell line out of a prompt, for the failure message.
+func shellLine(prompt string) string {
+	for _, line := range strings.Split(prompt, "\n") {
+		if strings.HasPrefix(line, "Shell: ") {
+			return line
+		}
+	}
+	return "(no Shell line)"
 }
 
 // TestBuildPromptNilContext verifies the builder tolerates a nil Context.

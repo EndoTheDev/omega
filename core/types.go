@@ -45,9 +45,9 @@ type Insights struct {
 
 // ExtensionCommand is a slash command registered by an extension.
 type ExtensionCommand struct {
-	Name        string `json:"name"` // includes leading slash, e.g. "/mycmd"
-	Description string `json:"description"`
-	Args []string `json:"args,omitempty"`
+	Name        string   `json:"name"` // includes leading slash, e.g. "/mycmd"
+	Description string   `json:"description"`
+	Args        []string `json:"args,omitempty"`
 }
 
 // CommandResult is what an extension command returns.
@@ -150,12 +150,12 @@ func ToolNames(infos []ExtensionInfo) []string {
 
 // ExtensionInfo is metadata about a loaded extension, for display.
 type ExtensionInfo struct {
-	Name        string
-	Description string // one-line purpose, from the optional Describer seam
-	Tools       int
-	Commands    int
-	Seams       []string   // declared seam types ("prompt_builder", "compactor", etc.)
-	ToolList    []ToolInfo // tools provided by this extension (name + description)
+	Name         string
+	Description  string // one-line purpose, from the optional Describer seam
+	Tools        int
+	Commands     int
+	Seams        []string   // declared seam types ("prompt_builder", "compactor", etc.)
+	ToolList     []ToolInfo // tools provided by this extension (name + description)
 	CommandNames []string
 }
 
@@ -242,7 +242,36 @@ func (o PromptBuildOptions) HasTools() bool {
 // Sections render between Project Context and Environment, sorted by Order (stable
 // sort; equal orders keep plugin mount order).
 type PromptSection struct {
+	Name  string // the part's name in the developer panel's received view; empty falls back to Title
 	Title string // rendered as "\n## <Title>\n"; empty = untitled block
 	Body  string // section content, lines carry their own newlines
-	Order int    // sort key; lower renders earlier
+	Order int    // sort key; lower renders earlier - a seat on the part list below
 }
+
+// PromptPart is one part of a rendered system prompt: the unit the developer panel's
+// received view shows as its own block. The builder that wrote the prompt reports its
+// parts in render order, and their texts concatenated are the prompt, byte for byte.
+type PromptPart struct {
+	Name  string
+	Order int
+	Text  string
+}
+
+// The system prompt's parts, in the order the agent reads them. ONE fixed list: a capsule
+// seats its PromptSection on its part's number, the builder seats its own prose on it, and
+// the developer panel renders a capture's parts by the same numbers. A part a call does
+// not send leaves no section.
+const (
+	PartBasicInstructions   = 1
+	PartProjectInstructions = 5
+	PartMemory              = 10
+	PartUserProfile         = 15
+	PartSkills              = 20
+	PartToolsHelp           = 30
+	PartVerdictCards        = 35
+	PartApprovalRule        = 36
+	PartEnvironment         = 40
+	PartCustom              = 45
+	PartAppend              = 46
+	PartExtensionGuidelines = 47
+)

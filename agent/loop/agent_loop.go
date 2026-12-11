@@ -126,6 +126,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 	messages := opts.Messages
 
 	prompt := ""
+	var promptParts []core.PromptPart
 	if opts.PromptBuilder != nil {
 		// The prompt carries the SAME fold the wire carries: a section or guideline that
 		// describes a tool the run cannot call is a lie the model acts on. A toolless run
@@ -151,14 +152,30 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			Append:         opts.PromptAppend,
 			DisabledTools:  fold,
 		}
-		if extPrompt, ok := opts.PromptBuilder.BuildPrompt(ctx, build); ok {
+		// A builder that can name its parts reports them beside the text; the capture
+		// splits the system block by that list, never by scanning headings. A builder
+		// without the upgrade keeps the whole-prompt block the panel always showed.
+		if pb, upgraded := opts.PromptBuilder.(agent.PromptPartBuilder); upgraded {
+			if extPrompt, extParts, built := pb.BuildPromptParts(ctx, build); built {
+				prompt, promptParts = extPrompt, extParts
+			}
+		} else if extPrompt, built := opts.PromptBuilder.BuildPrompt(ctx, build); built {
 			prompt = extPrompt
 		}
 		if prompt != "" {
 			if extra := unrenderedGuidelines(prompt, opts.PromptBuilder.Guidelines(build)); len(extra) > 0 {
-				prompt += "\n## Extension Guidelines\n"
+				var tail strings.Builder
+				tail.WriteString("\n## Extension Guidelines\n")
 				for _, g := range extra {
-					prompt += "- " + g + "\n"
+					tail.WriteString("- " + g + "\n")
+				}
+				prompt += tail.String()
+				if promptParts != nil {
+					promptParts = append(promptParts, core.PromptPart{
+						Name:  "extension guidelines",
+						Order: core.PartExtensionGuidelines,
+						Text:  tail.String(),
+					})
 				}
 			}
 		}
@@ -286,7 +303,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		// The capture is always on: one record per model call, before the call, so a dump
 		// exists even for a call that never returns. The observability capsule stores it;
 		// the settings switch only shows or hides the panel that reads it.
-		capture := buildCapture(sessionID, turns, opts.Provider.ModelName(), messages, wire, schemas)
+		capture := buildCapture(sessionID, turns, opts.Provider.ModelName(), messages, wire, schemas, promptParts)
 		opts.Events <- core.ModelRequestEvent{Type: "model_request", Capture: capture}
 		callStarted := time.Now()
 		for event := range opts.Provider.Stream(ctx, wire, schemas) {

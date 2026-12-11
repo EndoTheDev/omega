@@ -10,11 +10,13 @@ package core
 // it lands.
 
 type CaptureSection struct {
-	Name      string `json:"name"`
-	Tokens    int    `json:"tokens"`
-	Bytes     int    `json:"bytes"`
-	Text      string `json:"text"`
-	Truncated bool   `json:"truncated,omitempty"`
+	Name   string `json:"name"`
+	Order  int    `json:"order"`
+	Tokens int    `json:"tokens"`
+	Bytes  int    `json:"bytes"`
+	Text   string `json:"text"`
+	// Truncated marks a LIVE copy shortened at the ring's ceiling.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // CaptureUsage is the call's own token report, filled when the stream ends.

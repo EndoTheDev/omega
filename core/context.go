@@ -41,6 +41,11 @@ type Context struct {
 	CWD     string
 	Configs map[string]any // per-plugin typed config, keyed by plugin Name()
 
+	// ShellName reports the shell the run's command tool spawns, in the words the
+	// prompt's environment line shows. The host installs a LIVE reader (a Settings save
+	// reaches the next prompt); nil = the platform default words.
+	ShellName func() string
+
 	// Lifecycle is the goroutine fence run-group. Nil until the first module
 	// registers a handle - Reach it through RunGroup, never assign it directly.
 	Lifecycle *Lifecycle

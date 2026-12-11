@@ -698,23 +698,45 @@ func TestPluginMount(t *testing.T) {
 	}
 }
 
-// TestPromptSections verifies FileMemory contributes its snapshot as an untitled block.
+// TestPromptSections verifies FileMemory contributes memory and the user profile as TWO
+// parts: separate blocks in the received view, one unbroken body in the prompt.
 func TestPromptSections(t *testing.T) {
 	fm := newTestMemory(t)
 	fm.Add(targetMemory, "Test fact one")
 
 	secs := fm.PromptSections(core.PromptBuildOptions{})
 	if len(secs) != 1 {
-		t.Fatalf("expected 1 section, got %d", len(secs))
+		t.Fatalf("expected 1 section with no user profile, got %d", len(secs))
 	}
 	if secs[0].Title != "" {
 		t.Errorf("Title = %q, want empty (untitled block)", secs[0].Title)
+	}
+	if secs[0].Name != "memory" {
+		t.Errorf("Name = %q, want memory", secs[0].Name)
 	}
 	if secs[0].Order != promptSectionOrder {
 		t.Errorf("Order = %d, want %d", secs[0].Order, promptSectionOrder)
 	}
 	if secs[0].Body != fm.Snapshot() {
-		t.Error("section body does not match Snapshot()")
+		t.Error("the memory-only section body does not match Snapshot()")
+	}
+
+	// Both stores: two parts on their own seats, and the pair renders to exactly the
+	// single snapshot the split replaced - the model reads the same bytes.
+	fm.Add(targetUser, "Test user fact")
+	both := fm.PromptSections(core.PromptBuildOptions{})
+	if len(both) != 2 {
+		t.Fatalf("expected 2 sections with both stores, got %d", len(both))
+	}
+	if both[0].Name != "memory" || both[0].Order != core.PartMemory {
+		t.Errorf("first part = %q at %d, want memory at %d", both[0].Name, both[0].Order, core.PartMemory)
+	}
+	if both[1].Name != "user profile" || both[1].Order != core.PartUserProfile {
+		t.Errorf("second part = %q at %d, want the user profile at %d", both[1].Name, both[1].Order, core.PartUserProfile)
+	}
+	rendered := "\n" + both[0].Body + "\n" + "\n" + both[1].Body + "\n"
+	if want := "\n" + fm.Snapshot() + "\n"; rendered != want {
+		t.Errorf("the two parts do not join to the old snapshot:\n got %q\nwant %q", rendered, want)
 	}
 
 	empty := NewFileMemory(Config{

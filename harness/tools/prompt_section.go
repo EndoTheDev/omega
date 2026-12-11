@@ -7,8 +7,8 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-// promptSectionOrder places the tools list last among the contributed sections.
-const promptSectionOrder = 30
+// promptSectionOrder seats the tools help part where the agent reads it (core's fixed list).
+const promptSectionOrder = core.PartToolsHelp
 
 // PromptSections renders the "## Tools" section. A tool with structured Actions still
 // renders the split: the domain line once, then each action labeled with its one-liner,
@@ -39,7 +39,7 @@ func (p *Plugin) PromptSections(opts core.PromptBuildOptions) []core.PromptSecti
 		return nil
 	}
 	return []core.PromptSection{
-		{Title: "Tools", Body: sb.String(), Order: promptSectionOrder},
+		{Name: "tools help", Title: "Tools", Body: sb.String(), Order: promptSectionOrder},
 	}
 }
 
