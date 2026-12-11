@@ -358,9 +358,9 @@ func storeAgentIdentity() string {
 // were. `listed = 0` rows are machinery-owned conversations that are never the
 // maintainer's own: they open from the agents roster and have no sidebar row.
 func (s *Store) ListSessions(ctx context.Context) ([]core.Session, error) {
-	query := `SELECT ` + sessionColumns + ` FROM sessions WHERE agent = 'default' AND listed = 1 ORDER BY created_at`
+	query := `SELECT ` + sessionColumns + ` FROM sessions WHERE agent = 'default' AND listed = 1 ORDER BY created_at, id`
 	if s.identity != "" {
-		query = `SELECT ` + sessionColumns + ` FROM sessions ORDER BY created_at`
+		query = `SELECT ` + sessionColumns + ` FROM sessions ORDER BY created_at, id`
 	}
 	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {
