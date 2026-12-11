@@ -4,8 +4,8 @@
 //   1. the PURE half (harness/observability/ui/developer/developer.ts): the wire guards, the
 //      section rows with their token counts, the "not recorded yet" fields, the request
 //      log rows, the environment rows and the secret-kind summary.
-//   2. the SFC wiring (DeveloperPanel.vue, ObservabilityTab.vue, SettingsTab.vue,
-//      app.vue) as structural pins - the node suite has no DOM.
+//   2. the SFC wiring (DeveloperPanel.vue, app.vue, SettingsTab.vue) as structural pins,
+//      plus the dock tree's own open/close ops - the node suite has no DOM.
 //
 // Run: node --test test/developer.test.ts
 import { test } from "node:test";
@@ -40,6 +40,18 @@ import {
   VIEW_LABELS,
   VIEWS,
 } from "../../harness/observability/ui/developer/developer.ts";
+import {
+  DEVELOPER_PANEL_KEY,
+  developerPanelStored,
+  type ModuleGate,
+} from "../app/composables/dockables.ts";
+import {
+  bottomShellPane,
+  findComponentTab,
+  openSingleton,
+  pruneGatedTabs,
+  type DockNode,
+} from "../app/composables/dock.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");
@@ -48,6 +60,8 @@ const tab = read("harness/observability/ui/ObservabilityTab.vue");
 const settings = read("webui/app/components/settings/SettingsTab.vue");
 const nav = read("webui/app/components/settings/settingsNav.ts");
 const app = read("webui/app/app.vue");
+const registry = read("webui/app/composables/dockables.ts");
+const drawer = read("webui/app/composables/mobileDrawer.ts");
 
 // A byte-faithful slice of GET /observability/captures (core.ModelCapture).
 const capturesBody = {
@@ -233,22 +247,78 @@ test("formatBytes reads like a size, never like a float", () => {
 
 // --- structural pins ---------------------------------------------------------------
 
-test("the panel is mounted only behind the developer switch", () => {
-  assert.match(tab, /<DeveloperPanel[\s\S]*?v-if="developer"/);
-  assert.match(app, /:developer="developerPanel"/);
-  assert.match(app, /v-model:developer-panel="developerPanel"/);
-  assert.match(app, /localStorage\.getItem\(DEVELOPER_PANEL_KEY\) === "1"/);
+test("the panel is its own tab, never mounted inside the Logs tab", () => {
+  // the Logs tab is back to the log view it always was
+  assert.ok(!/DeveloperPanel|developer/.test(tab), "the Logs tab names no developer view");
+  // app.vue owns the tab: the pane slot renders the harness component with the open session
+  assert.match(
+    app,
+    /<template #pane-developer>[\s\S]*?<DeveloperPanel[\s\S]*?:session="focusedSessionId"/,
+  );
+  assert.match(
+    app,
+    /import DeveloperPanel from "\.\.\/\.\.\/harness\/observability\/ui\/developer\/DeveloperPanel\.vue"/,
+  );
+  // the mobile bottom drawer is the same zone's second face
+  assert.match(app, /bottomDrawerActiveId === 'developer'/);
+  assert.match(drawer, /bottom: \[[^\]]*"developer"/);
 });
 
-test("the panel refreshes on the host tab's poll, not only on a view change", () => {
-  assert.match(tab, /:refresh-key="tick"/);
-  assert.match(tab, /function refresh\(\): Promise<void> \{\s*\n\s*tick\.value\+\+;/);
-  assert.match(panel, /watch\(\(\) => props\.refreshKey, \(\) => void load\(\)\)/);
+test("the switch and the tab read ONE stored state", () => {
+  // the key and its parser live beside the tab's registry entry
+  assert.match(registry, /DEVELOPER_PANEL_KEY = "omega\.developer-panel"/);
+  assert.equal(DEVELOPER_PANEL_KEY, "omega.developer-panel");
+  // the three refresh states at the one storage read: missing, off, on
+  assert.equal(developerPanelStored(null), false, "no stored value: off");
+  assert.equal(developerPanelStored("0"), false, "stored off: off");
+  assert.equal(developerPanelStored("1"), true, "stored on: on");
+  // boot restores through the parser
+  assert.match(app, /developerPanelStored\(localStorage\.getItem\(DEVELOPER_PANEL_KEY\)\)/);
+  // the tab rides the SHELL's module gate: developer is in the owner map, and the switch
+  // off adds it to the off set, so the strip and the switch cannot disagree
+  assert.match(app, /moduleOwners\.set\("developer", "developer"\)/);
+  assert.match(app, /off\.add\("developer"\)/);
+  assert.match(app, /watch\(\s*\[modulesOff, developerPanel\],/);
+  // on: the opener seats it; a flip re-evaluates the gate in the same watcher pair
+  assert.match(
+    app,
+    /function openDeveloperTab\(\) \{\s*paletteOpenDockable\("developer"\);\s*\}\s*watch\(developerPanel, \(on\) => \{\s*if \(on\) openDeveloperTab\(\);\s*\}\);/,
+  );
+});
+
+test("the tab's seat follows the switch: the bottom floor never seeds it, the opener seats it, the gate removes it", () => {
+  // off at boot: the default floor holds the two bottom views, never the switch-owned tab
+  const booted = bottomShellPane();
+  assert.deepEqual(
+    booted.tabs.map((t) => t.component),
+    ["terminal", "observability"],
+  );
+  let tree: DockNode = booted;
+  assert.equal(findComponentTab(tree, "developer"), null, "no tab while the switch is off");
+  // on: the opener seats it in the bottom shell
+  const opened = openSingleton(tree, booted.id, "developer");
+  assert.equal(opened.action, "created");
+  tree = opened.tree;
+  assert.ok(findComponentTab(tree, "developer"), "the tab is there while the switch is on");
+  // off again: the shell gate prunes it out (it has no X, so the gate is the only close),
+  // and the persisted tree then has nothing for a later boot to resurrect
+  const gate: ModuleGate = { owner: new Map([["developer", "developer"]]), off: new Set(["developer"]) };
+  const pruned = pruneGatedTabs(tree, gate);
+  assert.equal(pruned.changed, true);
+  assert.equal(findComponentTab(pruned.tree, "developer"), null, "the tab is gone after the switch off");
 });
 
 test("the panel scopes the environment read to its session", () => {
   assert.match(panel, /ENV_PATH\}\?\$\{envQuery\(scopedSession\.value\)\}/);
   assert.match(panel, /~\{\{ s\.tokens \}\} tokens/, "the per-section count reads as the estimate it is");
+});
+
+test("the panel owns its refresh beat now that it is its own tab", () => {
+  // the Logs tab used to hand it a tick; as its own tab the panel runs the same interval
+  assert.match(panel, /setInterval\(\(\) => void load\(\), REFRESH_MS\)/);
+  assert.match(panel, /import \{\s*computed,\s*onBeforeUnmount,\s*onMounted,/);
+  assert.ok(!/:refresh-key/.test(app), "the shell passes no refresh tick");
+  assert.ok(!/refreshKey/.test(panel), "no host tick prop is left behind");
 });
 
 test("the panel's own style carries theme tokens, never raw color literals", () => {
@@ -265,8 +335,25 @@ test("the settings switch is its own client group, off by default", () => {
   assert.match(settings, /default: false/);
   assert.match(settings, /CLIENT_KNOB_PREFIXES = \["chat\.", "dock\.", "developer\."\]/);
   assert.match(settings, /emit\("update:developerPanel", on\)/);
+  assert.match(settings, /opens the developer tab/);
   assert.match(nav, /developer: SURFACE_FRONTEND/);
   assert.equal(DEVELOPER_PANEL_KNOB, "developer.panel");
+});
+
+test("the switch's box reads the live prop, never a fallthrough", () => {
+  // the reported defect: clientValue had no developer branch, so the box fell through to
+  // the theme id and always rendered empty while the panel was open.
+  const body = settings.slice(
+    settings.indexOf("const clientValue"),
+    settings.indexOf("// serverValue reads draft-first"),
+  );
+  assert.match(body, /if \(knob\.key === "developer\.panel"\) return props\.developerPanel === true;/);
+  // the fallthrough must stay the theme id: the developer row can never own it
+  assert.ok(
+    body.trimEnd().endsWith("return props.themeId;\n  };"),
+    "the theme id stays the last fallthrough",
+  );
+  assert.match(app, /v-model:developer-panel="developerPanel"/);
 });
 
 test("the panel and its pure half issue no write", () => {

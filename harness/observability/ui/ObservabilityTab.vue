@@ -129,19 +129,11 @@
     </div>
 
     <p class="obs-meta">{{ metaLine }}</p>
-
-    <!-- the developer panel: shown only while the Settings switch is on. Off, this
-         section does not exist and the tab is exactly the log view it always was. -->
-    <DeveloperPanel
-      v-if="developer"
-      :session="session ?? null"
-      :refresh-key="tick" />
   </section>
 </template>
 
 <script setup lang="ts">
   import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-  import DeveloperPanel from "./developer/DeveloperPanel.vue";
   import { isNarrowWidth } from "./narrow";
   import {
     describeReadError,
@@ -167,7 +159,7 @@
   } from "./rows";
 
   // `session` is the OPEN session (app.vue's focusedSessionId).
-  const props = defineProps<{ session?: string | null; developer?: boolean }>();
+  const props = defineProps<{ session?: string | null }>();
 
   const events = ref<ObservatoryEvent[]>([]);
   const buffered = ref(0);
@@ -187,9 +179,6 @@
   // the clear button's watermark: display-only, so a refresh keeps arriving and paints
   // over it while the rows already read stay hidden.
   const clearedThrough = ref(0);
-  // the host's poll tick: every refresh bumps it, and the developer panel reads on the
-  // same beat so a new call appears without a view switch.
-  const tick = ref(0);
   // session id -> store label; the label is the one provenance the record cannot carry -
   // a run's origin rides the row, the scheduler writes its name here.
   const labels = ref<Map<string, string>>(new Map());
@@ -361,7 +350,6 @@
   }
 
   function refresh(): Promise<void> {
-    tick.value++;
     return tailOpen.value ? readTail() : readStream();
   }
 

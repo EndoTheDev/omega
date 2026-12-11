@@ -79,7 +79,9 @@ const DRAWERS = {
     shell: "bottom",
     activeRef: "bottomDrawerActiveId",
     floorArg: `drawerTabsFor("bottom", bottomFloor.value)`,
-    floor: defaultHostTabs("bottom"),
+    // the switch-owned developer tab joins the floor only while its switch is on; app.vue's
+    // bottomFloor carries the same union
+    floor: [...defaultHostTabs("bottom"), "developer"] as DockComponentName[],
   },
 } as const;
 
@@ -249,6 +251,12 @@ test("each drawer derives its tabs through the clamp, never the raw edge read", 
       "(the clamp is what keeps a drifted tab out of the active-id chain)",
   );
   assert.ok(app.includes("DRAWER_RENDERABLE"), "the shell reads the clamp map");
+  // the bottom floor's switch-owned entry travels with the switch, never a static seat
+  assert.match(
+    app,
+    /\.\.\.\(developerPanel\.value \? \["developer" as DockComponentName\] : \[\]\)/,
+    "the developer tab joins the bottom floor only while its switch is on",
+  );
 });
 
 test("cross-host drag residual: a tab outside a drawer's branch set never surfaces as a chip", () => {

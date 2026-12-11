@@ -137,8 +137,15 @@
             :is="observabilityTabView"
             v-if="observabilityTabView && !isMobile"
             class="pane"
-            :session="focusedSessionId"
-            :developer="developerPanel" />
+            :session="focusedSessionId" />
+        </template>
+        <!-- the developer panel's own tab: the Settings switch is its only door, so the
+             tab exists exactly while that switch is on -->
+        <template #pane-developer>
+          <DeveloperPanel
+            v-if="!isMobile"
+            class="pane"
+            :session="focusedSessionId" />
         </template>
         <template #pane-browser>
           <component
@@ -354,8 +361,12 @@
         :is="observabilityTabView"
         v-else-if="bottomDrawerActiveId === 'observability' && observabilityTabView"
         class="pane"
-        :session="focusedSessionId"
-        :developer="developerPanel" />
+        :session="focusedSessionId" />
+      <!-- the developer panel is a SHELL-owned view: the component ships from harness/ -->
+      <DeveloperPanel
+        v-else-if="bottomDrawerActiveId === 'developer'"
+        class="pane"
+        :session="focusedSessionId" />
       <!-- the terminal is a TAB capsule too, and the drawer's FIRST default -->
       <component
         :is="terminalTabView"
@@ -460,6 +471,8 @@
   import AppSidebar from "../../harness/store/ui/AppSidebar.vue";
   import InsightsTab from "../../harness/store/ui/InsightsTab.vue";
   import AgentsPanel from "../../harness/agents/ui/AgentsPanel.vue";
+  // the developer panel is a SHELL-mounted view too: its tab body is a harness import
+  import DeveloperPanel from "../../harness/observability/ui/developer/DeveloperPanel.vue";
   import {
     archiveSession,
     branchSession,
@@ -547,7 +560,9 @@
     INSPECTOR_TAB_COMPONENTS,
     PRIMARY_TAB_COMPONENTS,
     COMPONENT_TITLES,
+    DEVELOPER_PANEL_KEY,
     DOCKABLES,
+    developerPanelStored,
     moduleOwnership,
     defaultHostTabs,
     isClosableTab,
@@ -728,9 +743,8 @@
   // desktop tree state stays untouched below the breakpoint.
   const bottomDrawerOpen = ref(false);
   const showThinking = ref(true);
-  // the developer panel switch: client state, off by default. It only shows or hides the
-  // panel in the Logs tab; the capture behind it always runs.
-  const DEVELOPER_PANEL_KEY = "omega.developer-panel";
+  // the developer panel switch: client state, off by default. It owns the panel's own tab
+  // (see the DEVELOPER TAB section below); the capture behind it always runs.
   const developerPanel = ref(false);
   watch(developerPanel, (on) => {
     localStorage.setItem(DEVELOPER_PANEL_KEY, on ? "1" : "0");
@@ -752,8 +766,16 @@
   // the ownership join: which module ships each pane the dock can host. Derived from the
   // two composition manifests; the off set is the same store the settings rows write.
   const moduleOwners = moduleOwnership(modulePanels, moduleTabs);
+  // the developer tab is SWITCH-owned: its body ships from the observability capsule's ui/,
+  // but the gate that hides it is the Settings switch, not the module. It rides the same
+  // gate so the switch and the strip read one off set (a prune removes the tab even though
+  // it has no X, and reaches a closed shell's stow too).
+  moduleOwners.set("developer", "developer");
   function currentModuleGate(): ModuleGate {
-    return { owner: moduleOwners, off: modulesOff.value };
+    if (developerPanel.value) return { owner: moduleOwners, off: modulesOff.value };
+    const off = new Set(modulesOff.value);
+    off.add("developer");
+    return { owner: moduleOwners, off };
   }
   // the store module off is FULLY off: no row to list, no session to read, and a chat
   // cannot persist. The one unsaved lane (the ephemeral chat) carries conversation.
@@ -764,7 +786,7 @@
   // the gate applies to the loaded tree BEFORE the first render, then again on change.
   rawDock.setModuleGate(currentModuleGate());
   watch(
-    () => modulesOff.value,
+    [modulesOff, developerPanel],
     () => rawDock.setModuleGate(currentModuleGate()),
   );
 
@@ -1829,9 +1851,12 @@
 
   const mobileBottomTab = ref(0);
   const bottomFloor = computed(() =>
-    defaultHostTabs("bottom").filter(
-      (id) => !moduleGated(id, currentModuleGate()),
-    ),
+    [
+      ...defaultHostTabs("bottom"),
+      // the developer tab is optIn: it joins the floor exactly while its switch is on, so
+      // a drifting pane can never strand it on the narrow viewport
+      ...(developerPanel.value ? ["developer" as DockComponentName] : []),
+    ].filter((id) => !moduleGated(id, currentModuleGate())),
   );
   const bottomDrawerTabs = computed(() =>
     drawerTabsFor("bottom", bottomFloor.value),
@@ -1928,6 +1953,16 @@
       : dock.ensureMainPane();
     dock.openSingleton(paneId, id);
   }
+
+  // THE DEVELOPER TAB: the Settings switch owns it. On, the tab is seated in the bottom
+  // shell (the zone the Logs tab lives in); off, the gate above prunes it out. Both halves
+  // read the one stored switch, so a refresh cannot show one without the other.
+  function openDeveloperTab() {
+    paletteOpenDockable("developer");
+  }
+  watch(developerPanel, (on) => {
+    if (on) openDeveloperTab();
+  });
 
   // the menubar gear's opener. A live instance focuses in place (never a duplicate);
   // otherwise the tab opens in the LAST FOCUSED main pane - VSCode's
@@ -2291,7 +2326,9 @@
     void refreshUserThemes();
 
     appearance.value = parseAppearance(localStorage.getItem(APPEARANCE_KEY));
-    developerPanel.value = localStorage.getItem(DEVELOPER_PANEL_KEY) === "1";
+    // the stored switch is the ONE truth for the tab: off, the boot gate has already pruned
+    // a stale record out; on, the watch seats the tab before the first paint.
+    developerPanel.value = developerPanelStored(localStorage.getItem(DEVELOPER_PANEL_KEY));
 
     mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
     systemPrefersDark = mediaQuery.matches;

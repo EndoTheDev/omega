@@ -82,7 +82,7 @@ export function routeShellToggle(
 export const DRAWER_RENDERABLE: Record<MobileShell, readonly DockComponentName[]> = {
   sidebar: ["sidebar", "agents", "files", "settings"],
   inspector: ["files", "git", "settings", "insights", "notifications", "agents"],
-  bottom: ["files", "settings", "observability", "terminal"],
+  bottom: ["files", "settings", "observability", "developer", "terminal"],
 };
 
 /** the ids NO drawer block branches */
