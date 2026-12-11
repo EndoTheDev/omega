@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -597,5 +600,176 @@ func TestPromptOmitsExtensionBlockWhenNothingIsExtra(t *testing.T) {
 	}
 	if n := strings.Count(sys, "- Shared line.\n"); n != 1 {
 		t.Errorf("guideline bullet appears %d times, want 1:\n%s", n, sys)
+	}
+}
+
+// runOneToolResult drives one tool call through the loop and returns the result the chat
+// would carry. ctx carries the run seams (session folder, token limit) under test.
+func runOneToolResult(t *testing.T, ctx context.Context, output string, maxToolOutput int) core.ToolResult {
+	t.Helper()
+	provider := testutil.NewScripts[agent.Provider]("test",
+		[]core.ProviderStreamEvent{
+			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "verbose", Arguments: map[string]any{}}},
+			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "done"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+	)
+	tools := map[string]core.Tool{
+		"verbose": {
+			Description: "Returns the scripted output",
+			Parameters:  map[string]any{"type": "object"},
+			Run: func(context.Context, map[string]any) (string, error) {
+				return output, nil
+			},
+		},
+	}
+	events := make(chan core.Event, 64)
+	go func() {
+		defer close(events)
+		Loop{}.Run(ctx, agent.LoopOptions{
+			Provider:      provider,
+			Messages:      []core.Message{core.NewUser("go")},
+			Tools:         tools,
+			MaxToolOutput: maxToolOutput,
+			Events:        events,
+		})
+	}()
+	for e := range events {
+		if tre, ok := e.(core.ToolResultEvent); ok {
+			return tre.Message
+		}
+	}
+	t.Fatal("no ToolResultEvent received")
+	return core.ToolResult{}
+}
+
+// TestToolResultAboveLimitGoesToChatFolder: a result over the run's token limit never
+// reaches the chat as text. The chat keeps a pointer naming a file in the chat's own
+// folder, and the file holds the full result.
+func TestToolResultAboveLimitGoesToChatFolder(t *testing.T) {
+	dir := t.TempDir()
+	output := "FULL-RESULT " + strings.Repeat("x", 4000)
+	ctx := agent.WithSessionID(context.Background(), "chat-1")
+	ctx = agent.WithChatFilesDir(ctx, dir)
+	ctx = agent.WithToolResultTokens(ctx, 10) // 10 estimated tokens = 40 chars
+
+	got := runOneToolResult(t, ctx, output, 0)
+
+	if strings.Contains(got.Content, "FULL-RESULT") || strings.Contains(got.Content, strings.Repeat("x", 40)) {
+		t.Fatalf("tool result reached the chat as text: %q", got.Content)
+	}
+	wantPath := filepath.Join(dir, "result-1.txt")
+	if !strings.Contains(got.Content, wantPath) {
+		t.Fatalf("tool result = %q, want the pointer to name %s", got.Content, wantPath)
+	}
+	if !strings.Contains(got.Content, fmt.Sprintf("(%d bytes)", len(output))) {
+		t.Fatalf("tool result = %q, want the pointer to name the size %d", got.Content, len(output))
+	}
+	saved, err := os.ReadFile(wantPath)
+	if err != nil {
+		t.Fatalf("read the result file: %v", err)
+	}
+	if string(saved) != output {
+		t.Errorf("result file holds %d bytes, want the full %d", len(saved), len(output))
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Errorf("chat folder entries = %v err %v, want exactly one result file", entries, err)
+	}
+}
+
+// TestToolResultBelowLimitUnchanged: under the token limit the result enters the chat
+// byte for byte.
+func TestToolResultBelowLimitUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	output := "small result"
+	ctx := agent.WithSessionID(context.Background(), "chat-1")
+	ctx = agent.WithChatFilesDir(ctx, dir)
+	ctx = agent.WithToolResultTokens(ctx, 4000)
+
+	got := runOneToolResult(t, ctx, output, 0)
+
+	if got.Content != output {
+		t.Errorf("tool result = %q, want %q unchanged", got.Content, output)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read the chat folder: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("chat folder holds %d files, want none below the limit", len(entries))
+	}
+}
+
+// TestToolResultWithoutChatFolderKeepsShortenedResult: an unsaved chat has no folder, so a
+// large result stays shortened in the chat through the older character truncation.
+func TestToolResultWithoutChatFolderKeepsShortenedResult(t *testing.T) {
+	output := "FULL-RESULT " + strings.Repeat("x", 4000)
+	ctx := agent.WithSessionID(context.Background(), "unpersisted")
+	ctx = agent.WithToolResultTokens(ctx, 10)
+	ctx = agent.WithChatFilesDir(ctx, "") // no stored chat, no folder
+
+	got := runOneToolResult(t, ctx, output, 100)
+
+	if !strings.Contains(got.Content, "... [truncated") {
+		t.Fatalf("tool result = %q, want the old truncation note", got.Content)
+	}
+	if len(got.Content) >= len(output) {
+		t.Errorf("tool result is %d bytes, want it shortened below the %d-byte result", len(got.Content), len(output))
+	}
+}
+
+// captureLoop records the run context the agent hands the loop, then ends the run.
+type captureLoop struct {
+	ctx context.Context
+}
+
+func (c *captureLoop) Run(ctx context.Context, _ agent.LoopOptions) error {
+	c.ctx = ctx
+	return nil
+}
+
+// fakeChatFiles answers the session id it was asked for and the folder to use.
+type fakeChatFiles struct {
+	dir string
+	id  string
+}
+
+func (f *fakeChatFiles) ChatFilesDir(sessionID string) string {
+	f.id = sessionID
+	return f.dir
+}
+
+// TestRunContextCarriesResultLimitAndChatFolder: the agent's run boundary is what puts the
+// token limit and the chat's folder on the loop's context, one lookup per run.
+func TestRunContextCarriesResultLimitAndChatFolder(t *testing.T) {
+	provider := testutil.New[agent.Provider]("test",
+		core.ResponseChunk{Type: "response_chunk", Content: "hello"},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	)
+	sink := &captureLoop{}
+	files := &fakeChatFiles{dir: filepath.Join(t.TempDir(), "chat-9")}
+	a := agent.NewAgent(provider, nil, 1)
+	a.SetLoopProvider(sink)
+	a.SetMaxToolResultTokens(4000)
+	a.SetChatFilesResolver(files)
+
+	ctx := agent.WithSessionID(context.Background(), "chat-9")
+	for range a.Run(ctx, []core.Message{core.NewUser("hi")}, nil) {
+	}
+	if sink.ctx == nil {
+		t.Fatal("the loop never ran")
+	}
+	if got := agent.ToolResultTokensFromContext(sink.ctx); got != 4000 {
+		t.Errorf("run token limit = %d, want 4000", got)
+	}
+	if got := agent.ChatFilesDirFromContext(sink.ctx); got != files.dir {
+		t.Errorf("run chat folder = %q, want %q", got, files.dir)
+	}
+	if files.id != "chat-9" {
+		t.Errorf("resolver asked for session %q, want chat-9", files.id)
 	}
 }

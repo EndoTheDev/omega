@@ -15,6 +15,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/EndoTheDev/omega/core"
 )
@@ -189,7 +190,9 @@ func rollbackAppend(path string, before, wrote int64, cause error) error {
 
 // deleteSessions removes the named sessions and every descendant's file. The old schema
 // cascaded a delete through parent_id and delegate_parent; the files have to follow, or
-// the next catch-up would resurrect the children as orphans.
+// the next catch-up would resurrect the children as orphans. A chat's companion folder
+// (result files, folded sections) is the session file's sibling and goes with it: both the
+// explicit delete and the retention sweep run through here, so one removal covers both.
 func (s *Store) deleteSessions(ctx context.Context, ids []string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -212,6 +215,11 @@ func (s *Store) deleteSessions(ctx context.Context, ids []string) error {
 			}
 			continue
 		}
+		if derr := os.RemoveAll(filepath.Join(s.sessionsDir, victim)); derr != nil {
+			if firstErr == nil {
+				firstErr = derr
+			}
+		}
 		if rerr := os.Remove(path); rerr != nil && !os.IsNotExist(rerr) {
 			if firstErr == nil {
 				firstErr = rerr
@@ -226,6 +234,20 @@ func (s *Store) deleteSessions(ctx context.Context, ids []string) error {
 		return err
 	}
 	return firstErr
+}
+
+// ChatFilesDir returns the folder that holds one chat's companion files (large tool
+// results, folded sections): the directory beside the chat's own session file. Empty when
+// the chat has no stored file - an unsaved chat writes nothing.
+func (s *Store) ChatFilesDir(sessionID string) string {
+	path, err := s.sessionPath(sessionID)
+	if err != nil {
+		return ""
+	}
+	if _, err := os.Stat(path); err != nil {
+		return ""
+	}
+	return filepath.Join(s.sessionsDir, sessionID)
 }
 
 // descendantSet expands the roots to every session below them in either lineage.

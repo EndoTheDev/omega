@@ -124,6 +124,7 @@ export const KNOB_SUBGROUPS: Readonly<Record<string, string>> = {
   "compaction.context_window": "budget",
   "compaction.reserve_tokens": "budget",
   "compaction.max_tool_output": "budget",
+  "compaction.max_tool_result_tokens": "budget",
   "compaction.keep_first": "window",
   "compaction.keep_last": "window",
   "max_turns": "loop",

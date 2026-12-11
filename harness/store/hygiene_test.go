@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/agent/testutil"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -160,6 +162,38 @@ func TestSummarizerRespectsAgeFloorAndCap(t *testing.T) {
 	}
 	if prov.Calls() < maxSummariesPerPass {
 		t.Fatalf("consults %d < summarized %d", prov.Calls(), rep.Summarized)
+	}
+}
+
+// TestPruneRemovesChatFolder: the retention sweep removes an aged chat's companion folder
+// with the chat. The sweep shares deleteSessions with the explicit delete, so this is the
+// one removal route seen from the prune side.
+func TestPruneRemovesChatFolder(t *testing.T) {
+	s := newFileStore(t)
+	ctx := context.Background()
+	if err := s.CreateSession(ctx, "aged", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	ageSession(t, s, "aged", 100)
+	dir := s.ChatFilesDir("aged")
+	if dir == "" {
+		t.Fatal("ChatFilesDir = \"\", want the stored chat's folder")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("create chat folder: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "result-1.txt"), []byte("full result"), 0o644); err != nil {
+		t.Fatalf("write result file: %v", err)
+	}
+	ids, err := s.PruneSessions(ctx, 30)
+	if err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != "aged" {
+		t.Fatalf("pruned %v, want [aged]", ids)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("chat folder %s survived the sweep (err = %v)", dir, err)
 	}
 }
 

@@ -20,6 +20,10 @@ type CompactionConfig struct {
 	KeepLast      int     `yaml:"keep_last"`
 	ReserveTokens int     `yaml:"reserve_tokens"`
 	MaxToolOutput int     `yaml:"max_tool_output"`
+	// MaxToolResultTokens bounds a tool result that ENTERS the chat, in estimated tokens.
+	// Above it the loop writes the full result beside the chat and the chat keeps a
+	// pointer; at or below it the character truncation above still applies. 0 = off.
+	MaxToolResultTokens int `yaml:"max_tool_result_tokens"`
 	// Model is the per-subsystem model slot. The host routing (cmd/omega
 	// compactionSection) copies it in from the top-level compaction_model knob - never a
 	// separate yaml key.
@@ -54,6 +58,12 @@ func EstimateTokens(history []core.Message) int {
 		total += len(MessageText(m))
 	}
 	return total / charsPerToken
+}
+
+// EstimateTextTokens returns a rough token count for one text block on the same
+// chars-per-token scale as EstimateTokens.
+func EstimateTextTokens(text string) int {
+	return len(text) / charsPerToken
 }
 
 // ContextTokens is a conversation's token count as every surface reports it: the newest

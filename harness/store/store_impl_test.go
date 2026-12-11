@@ -4,13 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/loop"
+	"github.com/EndoTheDev/omega/agent/testutil"
+	"github.com/EndoTheDev/omega/core"
 )
 
 func newTestStore(t *testing.T) *Store {
@@ -92,6 +96,55 @@ func TestDeleteSession(t *testing.T) {
 	}
 	if _, err := s.GetSession(ctx, "s1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound after delete", err)
+	}
+}
+
+// TestDeleteSessionRemovesChatFolder: a chat's companion folder (large tool results,
+// folded sections) is removed with the chat, through the same delete path the retention
+// sweep uses.
+func TestDeleteSessionRemovesChatFolder(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.CreateSession(ctx, "s1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	dir := s.ChatFilesDir("s1")
+	if dir == "" {
+		t.Fatal("ChatFilesDir = \"\", want the stored chat's folder")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("create chat folder: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "result-1.txt"), []byte("full result"), 0o644); err != nil {
+		t.Fatalf("write result file: %v", err)
+	}
+	if err := s.DeleteSession(ctx, "s1"); err != nil {
+		t.Fatalf("delete session: %v", err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("chat folder %s survived the delete (err = %v)", dir, err)
+	}
+}
+
+// TestChatFilesDir: the chat's folder is the directory beside its own session file, under
+// <home>/data/sessions/<chat id>. A chat with no stored session has none.
+func TestChatFilesDir(t *testing.T) {
+	home := t.TempDir()
+	s, err := Open(filepath.Join(home, "data", "omega.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	if err := s.CreateSession(ctx, "chat-1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	want := filepath.Join(home, "data", "sessions", "chat-1")
+	if got := s.ChatFilesDir("chat-1"); got != want {
+		t.Errorf("ChatFilesDir = %q, want %q", got, want)
+	}
+	if got := s.ChatFilesDir("never-saved"); got != "" {
+		t.Errorf("ChatFilesDir(unsaved) = %q, want empty", got)
 	}
 }
 
@@ -1532,5 +1585,81 @@ CREATE TABLE IF NOT EXISTS sessions (
 	}
 	if old.LastRun == nil || old.LastRun.TokensPerSecond != 9 {
 		t.Fatalf("post-migration write = %+v, want 9 tok/s", old.LastRun)
+	}
+}
+
+// TestLargeToolResultLandsInChatFolder is the chain end to end over a real store: the
+// loop's result file lands inside <home>/data/sessions/<chat id>/, holds the full result,
+// and the chat carries only the pointer.
+func TestLargeToolResultLandsInChatFolder(t *testing.T) {
+	home := t.TempDir()
+	s, err := Open(filepath.Join(home, "data", "omega.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	if err := s.CreateSession(ctx, "chat-1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	output := "FULL-RESULT " + strings.Repeat("y", 4000)
+	provider := testutil.NewScripts[agent.Provider]("test",
+		[]core.ProviderStreamEvent{
+			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "big", Arguments: map[string]any{}}},
+			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "done"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+	)
+	tools := map[string]core.Tool{
+		"big": {
+			Description: "returns a large result",
+			Parameters:  map[string]any{"type": "object"},
+			Run: func(context.Context, map[string]any) (string, error) {
+				return output, nil
+			},
+		},
+	}
+	runCtx := agent.WithSessionID(ctx, "chat-1")
+	runCtx = agent.WithChatFilesDir(runCtx, s.ChatFilesDir("chat-1"))
+	runCtx = agent.WithToolResultTokens(runCtx, 10)
+	events := make(chan core.Event, 64)
+	go func() {
+		defer close(events)
+		loop.Loop{}.Run(runCtx, agent.LoopOptions{
+			Provider: provider,
+			Messages: []core.Message{core.NewUser("go")},
+			Tools:    tools,
+			Events:   events,
+		})
+	}()
+
+	var result *core.ToolResult
+	for e := range events {
+		if tre, ok := e.(core.ToolResultEvent); ok {
+			tr := tre.Message
+			result = &tr
+		}
+	}
+	if result == nil {
+		t.Fatal("no ToolResultEvent received")
+	}
+	wantDir := filepath.Join(home, "data", "sessions", "chat-1")
+	wantFile := filepath.Join(wantDir, "result-1.txt")
+	if !strings.Contains(result.Content, wantFile) {
+		t.Fatalf("chat carries %q, want the pointer to %s", result.Content, wantFile)
+	}
+	if strings.Contains(result.Content, "FULL-RESULT") {
+		t.Fatalf("the full result reached the chat: %q", result.Content)
+	}
+	saved, err := os.ReadFile(wantFile)
+	if err != nil {
+		t.Fatalf("read the stored result: %v", err)
+	}
+	if string(saved) != output {
+		t.Errorf("stored result = %d bytes, want the full %d", len(saved), len(output))
 	}
 }
