@@ -34,10 +34,11 @@ func TestWorkspaceFence(t *testing.T) {
 		}
 	}
 
-	outCases := []struct {
+	type outCase struct {
 		cmd  string
 		want string // a fragment the finding's detail must name
-	}{
+	}
+	outCases := []outCase{
 		{cmd: "cat /etc/hosts", want: "hosts"},
 		{cmd: "cat " + filepath.Join(outside, "notes.md"), want: "notes.md"},
 		{cmd: "cat ../notes.md", want: "notes.md"},
@@ -49,7 +50,11 @@ func TestWorkspaceFence(t *testing.T) {
 		{cmd: "cat $USERPROFILE/notes.md", want: "notes.md"},
 		{cmd: "FOO=/etc/passwd cat x", want: "passwd"},
 		{cmd: "curl -o/etc/passwd x", want: "passwd"},
-		{cmd: `cp Q:\elsewhere\x.txt .`, want: "elsewhere"},
+	}
+	if runtime.GOOS == "windows" {
+		// A drive-absolute path escapes only where "\" and ":" carry path meaning;
+		// on POSIX that text is one relative filename, so the fence is right to pass it.
+		outCases = append(outCases, outCase{cmd: `cp Q:\elsewhere\x.txt .`, want: "elsewhere"})
 	}
 	for _, tc := range outCases {
 		p := Parse(tc.cmd)
