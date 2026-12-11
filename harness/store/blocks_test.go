@@ -140,6 +140,75 @@ func TestAppendCompactNeedsASession(t *testing.T) {
 	}
 }
 
+// TestFoldKeepsTheOriginalsReadable pins both halves of the tier rule: the third compact
+// resolves itself to the next level and names the two live summaries it folds, the wire
+// then shows one summary, and every row and block the earlier compacts appended stays
+// stored exactly as it landed. The tier is left at the default here - the store resolves it.
+func TestFoldKeepsTheOriginalsReadable(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.CreateSession(ctx, "fold", "", "work"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	seedRows(t, s, "fold", 4)
+	first, err := s.AppendCompact(ctx, "fold", core.CompactWrite{
+		Summary: "first summary", From: 2, To: 3, Keep: 4,
+	})
+	if err != nil {
+		t.Fatalf("first compact: %v", err)
+	}
+	seedRows(t, s, "fold", 2)
+	second, err := s.AppendCompact(ctx, "fold", core.CompactWrite{
+		Summary: "second summary", From: 4, To: 5, Keep: 6,
+	})
+	if err != nil {
+		t.Fatalf("second compact: %v", err)
+	}
+	seedRows(t, s, "fold", 2)
+	third, err := s.AppendCompact(ctx, "fold", core.CompactWrite{
+		Summary: "folded summary", From: 6, To: 7, Keep: 8,
+	})
+	if err != nil {
+		t.Fatalf("third compact: %v", err)
+	}
+	if third.Tier != 2 {
+		t.Fatalf("third block tier = %d, want 2 (the store resolves the default from the blocks it holds)", third.Tier)
+	}
+	if len(third.Sources) != 2 || third.Sources[0] != first.ID || third.Sources[1] != second.ID {
+		t.Fatalf("third block sources = %v, want the two live summaries %s and %s", third.Sources, first.ID, second.ID)
+	}
+
+	// The originals stay stored: three blocks, and every summary text still readable.
+	blocks, err := s.ContextBlocks(ctx, "fold")
+	if err != nil || len(blocks) != 3 {
+		t.Fatalf("blocks = %+v, err %v, want the three compacts kept", blocks, err)
+	}
+	texts := map[string]bool{}
+	for _, row := range mustRows(t, s, "fold") {
+		texts[agent.MessageText(row.Message)] = true
+	}
+	for _, want := range []string{"first summary", "second summary", "folded summary"} {
+		if !texts[want] {
+			t.Fatalf("the stored rows lost %q: the folded originals must stay readable", want)
+		}
+	}
+
+	// The wire shows the one level-two summary and nothing the fold replaced.
+	wire, err := agent.SessionContext(ctx, s, "fold")
+	if err != nil {
+		t.Fatalf("context: %v", err)
+	}
+	var summaries []string
+	for _, m := range wire {
+		if agent.IsCarrierResult(m) {
+			summaries = append(summaries, agent.MessageText(m))
+		}
+	}
+	if len(summaries) != 1 || summaries[0] != "folded summary" {
+		t.Fatalf("wire summaries = %v, want the one folded summary", summaries)
+	}
+}
+
 // TestAncientBlockIsNeverAgedOut is the no-age-GC law: a block written years ago still
 // governs the wire. Age-based deactivation lost memory in the source design, so the tier
 // model never retires a block by its timestamp.

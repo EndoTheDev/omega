@@ -35,10 +35,19 @@ func (s *compactStore) ContextBlocks(context.Context, string) ([]core.ContextBlo
 func (s *compactStore) AppendCompact(_ context.Context, _ string, req core.CompactWrite) (core.ContextBlock, error) {
 	call := int64(100 + 2*len(s.writes))
 	s.writes = append(s.writes, req)
-	return core.ContextBlock{
+	callMsg, resultMsg := CarrierMessages(req.Summary, req.From, req.To)
+	block := core.ContextBlock{
 		ID: fmt.Sprintf("blk-%d", call), Tier: req.Tier, From: req.From, To: req.To,
-		Keep: req.Keep, Call: call, Carrier: call + 1,
-	}, nil
+		Keep: req.Keep, Call: call, Carrier: call + 1, Sources: req.Sources,
+		// Poisoned numbers: the outcome must come from its own reads, never from here.
+		Before: 4242, After: 7,
+	}
+	s.path = append(s.path,
+		core.StoredMessage{ID: call, Message: callMsg},
+		core.StoredMessage{ID: call + 1, Message: resultMsg},
+	)
+	s.blocks = append(s.blocks, block)
+	return block, nil
 }
 
 // compactFace is the capsule's compact face: a fixed answer, and the request it was handed.
@@ -502,4 +511,143 @@ func TestCompactNumbersKeepOneBaseline(t *testing.T) {
 	if _, after := CompactNumbers(10, CompactAnswer{Summary: "x", ReadTokens: 900, SummaryTokens: 5}, material); after != 0 {
 		t.Fatalf("after = %d, want the floor at 0", after)
 	}
+}
+
+// idRows builds n user rows with the given store ids.
+func idRows(ids ...int64) []core.StoredMessage {
+	out := make([]core.StoredMessage, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, core.StoredMessage{ID: id, Message: core.NewUser(fmt.Sprintf("row %d", id))})
+	}
+	return out
+}
+
+// TestFoldTargetKeepsTwoLevels pins the block law on its own: two live summaries and a
+// third compact fold into one summary one level higher; a folded block is not live again,
+// so the wire never shows more than two levels.
+func TestFoldTargetKeepsTwoLevels(t *testing.T) {
+	if tier, sources := core.FoldTarget(nil); tier != 1 || len(sources) != 0 {
+		t.Fatalf("an empty structure resolved to tier %d sources %v, want tier 1 and nothing folded", tier, sources)
+	}
+	first := core.ContextBlock{ID: "blk-1", Tier: 1}
+	if tier, sources := core.FoldTarget([]core.ContextBlock{first}); tier != 1 || len(sources) != 0 {
+		t.Fatalf("one live summary resolved to tier %d sources %v, want tier 1 and nothing folded", tier, sources)
+	}
+	second := core.ContextBlock{ID: "blk-2", Tier: 1}
+	tier, sources := core.FoldTarget([]core.ContextBlock{first, second})
+	if tier != 2 || len(sources) != 2 || sources[0] != "blk-1" || sources[1] != "blk-2" {
+		t.Fatalf("two live summaries resolved to tier %d sources %v, want tier 2 folding both", tier, sources)
+	}
+	third := core.ContextBlock{ID: "blk-3", Tier: 2, Sources: sources}
+	blocks := []core.ContextBlock{first, second, third}
+	if live := core.LiveBlocks(blocks); len(live) != 1 || live[0].ID != "blk-3" {
+		t.Fatalf("live blocks = %+v, want only the level-two summary", live)
+	}
+	// One live summary at level 2 leaves the next compact at level 1: the wire then holds
+	// two levels, and the compact after that folds both into level 3.
+	fourth := core.ContextBlock{ID: "blk-4", Tier: 1}
+	if tier, sources := core.FoldTarget(blocks); tier != 1 || len(sources) != 0 {
+		t.Fatalf("one live summary resolved to tier %d sources %v, want tier 1 and nothing folded", tier, sources)
+	}
+	if live := core.LiveBlocks(append(blocks, fourth)); len(live) != 2 {
+		t.Fatalf("live blocks = %+v, want the level-two summary plus the new level-one one", live)
+	}
+	if tier, sources := core.FoldTarget(append(blocks, fourth)); tier != 3 || len(sources) != 2 {
+		t.Fatalf("two live levels resolved to tier %d sources %v, want tier 3 folding both", tier, sources)
+	}
+}
+
+// TestCompactSessionFoldsTheOldestSummariesAtTheThirdCompact is the ruling: three compacts
+// never leave three summaries in the chat. The third block lands one level higher, names
+// the two live summaries it folds, and the derivation shows one carrier where it used to
+// show two.
+func TestCompactSessionFoldsTheOldestSummariesAtTheThirdCompact(t *testing.T) {
+	ctx := context.Background()
+	st := &compactStore{path: userRows(5)}
+	c := &compactFace{answer: CompactAnswer{Summary: "first summary", Keep: 1}}
+	if _, err := CompactSessionAt(ctx, st, nil, c, "s-1", 0); err != nil {
+		t.Fatalf("first compact: %v", err)
+	}
+	st.path = append(st.path, idRows(6, 7)...)
+	c.answer = CompactAnswer{Summary: "second summary", Keep: 1}
+	if _, err := CompactSessionAt(ctx, st, nil, c, "s-1", 0); err != nil {
+		t.Fatalf("second compact: %v", err)
+	}
+	st.path = append(st.path, idRows(8, 9)...)
+	c.answer = CompactAnswer{Summary: "folded summary", Keep: 1}
+	out, err := CompactSessionAt(ctx, st, nil, c, "s-1", 0)
+	if err != nil {
+		t.Fatalf("third compact: %v", err)
+	}
+	if !out.Compacted {
+		t.Fatalf("third compact refused: %v", out.Why)
+	}
+	for _, b := range st.blocks {
+		t.Logf("block %s: tier %d, carrier row %d, folds %v", b.ID, b.Tier, b.Carrier, b.Sources)
+	}
+	if len(st.writes) != 3 {
+		t.Fatalf("writes = %d, want one block per compact", len(st.writes))
+	}
+	third := st.writes[2]
+	if third.Tier != 2 {
+		t.Fatalf("third block tier = %d, want 2 (one level above the summaries it folds)", third.Tier)
+	}
+	if len(third.Sources) != 2 || third.Sources[0] != st.blocks[0].ID || third.Sources[1] != st.blocks[1].ID {
+		t.Fatalf("third block sources = %v, want the two live summaries %s and %s", third.Sources, st.blocks[0].ID, st.blocks[1].ID)
+	}
+
+	// What the model reads: the opening head, one level-two summary, the kept tail.
+	msgs, err := SessionContext(ctx, st, "s-1")
+	if err != nil {
+		t.Fatalf("SessionContext: %v", err)
+	}
+	var summaries []string
+	levels := map[int]bool{}
+	for _, m := range msgs {
+		if IsCarrierResult(m) {
+			summaries = append(summaries, MessageText(m))
+		}
+	}
+	for _, b := range core.LiveBlocks(st.blocks) {
+		levels[b.Tier] = true
+	}
+	if len(summaries) != 1 || summaries[0] != "folded summary" {
+		t.Fatalf("wire summaries = %v, want the one folded summary", summaries)
+	}
+	if len(levels) > 2 {
+		t.Fatalf("wire holds %d summary levels, want at most two", len(levels))
+	}
+	if len(msgs) != 4 || MessageText(msgs[0]) != "row 1" || MessageText(msgs[3]) != "row 9" {
+		t.Fatalf("wire = %d messages, want head + one carrier pair + kept row 9", len(msgs))
+	}
+
+	// The two older summaries were the summarizer's material: the fold is what puts them
+	// inside the level-two summary.
+	fold := FoldMaterial(c.got.Wire)
+	if len(fold) != 2 || MessageText(fold[0]) != "first summary" || MessageText(fold[1]) != "second summary" {
+		t.Fatalf("fold material = %v, want the two live summaries the third compact replaces", messageTexts(fold))
+	}
+
+	// The done line keeps its wording and its real numbers, read now exactly as before: the
+	// baseline is the pre-compact wire's own count, and the move is the folded span swapped
+	// for the summary. A number taken from the stored block would read 4242 to 7 here.
+	if out.Before != ContextTokens(c.got.Wire) {
+		t.Fatalf("before = %d, want the wire's own count %d", out.Before, ContextTokens(c.got.Wire))
+	}
+	if out.After <= 0 || out.After >= out.Before {
+		t.Fatalf("after = %d, want a smaller positive count than the %d before", out.After, out.Before)
+	}
+	want := fmt.Sprintf("Done: from %d to %d tokens, %d messages folded", out.Before, out.After, out.Rows)
+	if got := CompactSay(out).Text; got != want {
+		t.Fatalf("line = %q, want %q", got, want)
+	}
+}
+
+// messageTexts is the plain text of a message list, for failure output.
+func messageTexts(msgs []core.Message) []string {
+	out := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		out = append(out, MessageText(m))
+	}
+	return out
 }

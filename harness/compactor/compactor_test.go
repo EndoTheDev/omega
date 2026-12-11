@@ -826,3 +826,109 @@ func TestDuplicateSignatureNeedsToolArgumentsAndResult(t *testing.T) {
 		t.Errorf("a result with no call row got a signature: %q", got)
 	}
 }
+
+// foldedWire is a conversation the model already read: the opening head, the summary
+// carriers earlier compacts left, then n live rows of size characters each.
+func foldedWire(summaries []string, n, size int) []core.Message {
+	out := []core.Message{core.NewUser("the opening request")}
+	for _, s := range summaries {
+		call, result := agent.CarrierMessages(s, 2, 3)
+		out = append(out, call, result)
+	}
+	for i := 0; i < n; i++ {
+		out = append(out, core.NewUser(strings.Repeat("x", size)))
+	}
+	return out
+}
+
+// TestCompactNowReadsTheFoldedSummaries is the summary-of-summaries half on the summarizer:
+// a compact landing on two live summaries hands BOTH to the model as material, so the one
+// summary it writes carries them, and the call stays one.
+func TestCompactNowReadsTheFoldedSummaries(t *testing.T) {
+	provider := summarizer("the level-two summary")
+	c := &Compactor{
+		provider: provider,
+		config:   agent.CompactionConfig{Enabled: true, KeepLast: 1},
+	}
+	wire := foldedWire([]string{"first summary", "second summary"}, 4, 200)
+	answer, err := c.CompactNow(context.Background(), agent.CompactRequest{
+		Wire: wire, LiveStart: agent.LiveStart(wire), Keep: -1,
+	})
+	if err != nil {
+		t.Fatalf("CompactNow: %v", err)
+	}
+	if answer.Summary != "the level-two summary" {
+		t.Fatalf("summary = %q, want the provider's one answer", answer.Summary)
+	}
+	prompt := summarizerPrompt(t, provider)
+	if !strings.Contains(prompt, "EARLIER SUMMARIES") {
+		t.Fatalf("the prompt does not say it folds earlier summaries:\n%s", prompt)
+	}
+	for _, want := range []string{"- [summary] first summary", "- [summary] second summary"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the compact left %q out of the fold material\nprompt:\n%s", want, prompt)
+		}
+	}
+	if !strings.Contains(prompt, "- [user] "+strings.Repeat("x", 100)) {
+		t.Errorf("the compact skipped the live material it still has to summarize\nprompt:\n%s", prompt)
+	}
+	if provider.Calls() != 1 {
+		t.Fatalf("provider saw %d calls, want the one summarize call", provider.Calls())
+	}
+}
+
+// TestCompactCollapsesTheFoldedCarriers is the same ruling on the wire the run keeps: after
+// a fold the returned wire carries the one higher summary in place of the two it replaced,
+// so the model never reads three levels in the same run.
+func TestCompactCollapsesTheFoldedCarriers(t *testing.T) {
+	provider := numberedSummarizer("the level-two summary", 20000, 120)
+	c := &Compactor{
+		provider: provider,
+		config: agent.CompactionConfig{
+			Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 2,
+		},
+	}
+	wire := foldedWire([]string{"first summary", "second summary"}, 16, 6000)
+	rec := &fakeRecorder{block: core.ContextBlock{ID: "blk-3", From: 2, To: 9}}
+	var got []agent.CompactWords
+	ctx := agent.WithCompactNotice(
+		agent.WithCompactRecorder(sessionCtx("second-level"), rec),
+		func(w agent.CompactWords) { got = append(got, w) },
+	)
+
+	out, err := c.Compact(ctx, wire)
+	if err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	if len(out) != 5 {
+		t.Fatalf("compact = %d messages, want head + one carrier pair + the 2 newest: %s", len(out), messageDump(out))
+	}
+	if !agent.IsCarrierResult(out[2]) || agent.MessageText(out[2]) != "the level-two summary" {
+		t.Fatalf("out[2] = %q, want the one higher summary", agent.MessageText(out[2]))
+	}
+	for _, m := range out {
+		for _, old := range []string{"first summary", "second summary"} {
+			if agent.MessageText(m) == old {
+				t.Fatalf("the folded carrier %q still rides the wire: %s", old, messageDump(out))
+			}
+		}
+	}
+	if rec.calls != 1 {
+		t.Fatalf("recorder saw %d calls, want one compact", rec.calls)
+	}
+	if len(got) != 2 || got[1].State != agent.CompactStateDone {
+		t.Fatalf("notices = %+v, want a start line and one done line", got)
+	}
+	// The done line still reports the conversation's own move: the whole wire's count, then
+	// the same count with the folded span swapped for the one summary.
+	base := agent.ContextTokens(wire)
+	if got[1].Before != base || got[1].After <= 0 || got[1].After >= base {
+		t.Fatalf("done line numbers = %+v, want from %d to a smaller count", got[1], base)
+	}
+	if !strings.HasPrefix(got[1].Text, fmt.Sprintf("Done: from %d to %d tokens, ", base, got[1].After)) {
+		t.Fatalf("done line = %q, want the same wording and numbers as before", got[1].Text)
+	}
+	if provider.Calls() != 1 {
+		t.Fatalf("provider saw %d calls, want the one summarize call", provider.Calls())
+	}
+}
