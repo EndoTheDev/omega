@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/agent/testutil"
+	"github.com/EndoTheDev/omega/harness/files"
 
 	"github.com/EndoTheDev/omega/core"
 )
@@ -1016,4 +1020,188 @@ func TestCompactCollapsesTheFoldedCarriers(t *testing.T) {
 	if provider.Calls() != 1 {
 		t.Fatalf("provider saw %d calls, want the one summarize call", provider.Calls())
 	}
+}
+
+// chatFolderCtx is a run context shaped like a stored chat's: the session id, and the folder
+// agent.RunWithProvider resolves for it (agent/agent.go:717-721).
+func chatFolderCtx(t *testing.T, dir string) context.Context {
+	t.Helper()
+	return agent.WithChatFilesDir(sessionCtx("chat-1"), dir)
+}
+
+// foldedWire is a chat a compact folds: an opening head, the turns that become the folded
+// section (with one tool call row, so the file keeps the call), then the live turn.
+func foldSectionWire() []core.Message {
+	call := core.Assistant{
+		Content: "FOLDED-TWO the page holds the answer",
+		ToolCalls: []core.ToolCall{{
+			ID: "c1", Name: "files.read", Arguments: map[string]any{"path": "/tmp/page.md"},
+		}},
+	}
+	return []core.Message{
+		core.NewUser("the opening request"),
+		core.NewUser("FOLDED-ONE the search returned a page"),
+		call,
+		core.NewToolResult("FOLDED-THREE the file body", "c1", false),
+		core.NewUser("the live turn"),
+	}
+}
+
+// TestCompactLeavesTheFoldedSectionAndTheSummaryNamesIt is the card's shape: a compact writes
+// the folded turns, in order, to folded-N.md in the chat's folder, the summarizer is told to
+// name that file where a later turn needs a detail, and the summary the compact lands carries
+// the name. The provider is scripted, so the summary text is the one a model that followed
+// the instruction writes; the instruction itself is the part the compact ships.
+func TestCompactLeavesTheFoldedSectionAndTheSummaryNamesIt(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "chat-1")
+	path := filepath.Join(dir, "folded-1.md")
+	provider := summarizer("a lean summary - the page body is in " + path + ", the tool turn")
+	c := &Compactor{provider: provider, config: agent.CompactionConfig{Enabled: true, KeepLast: 1}}
+
+	answer, err := c.CompactNow(chatFolderCtx(t, dir), agent.CompactRequest{Wire: foldSectionWire(), LiveStart: 1, Keep: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v (folder: %v)", path, err, listDir(dir))
+	}
+	got := string(body)
+	one := strings.Index(got, "FOLDED-ONE")
+	two := strings.Index(got, "FOLDED-TWO")
+	three := strings.Index(got, "FOLDED-THREE")
+	if one < 0 || two < 0 || three < 0 {
+		t.Fatalf("folded section lost a turn:\n%s", got)
+	}
+	if !(one < two && two < three) {
+		t.Fatalf("folded section is out of order (%d, %d, %d):\n%s", one, two, three, got)
+	}
+	if !strings.Contains(got, "tool call: files.read") {
+		t.Errorf("folded section dropped the assistant turn's call:\n%s", got)
+	}
+	if strings.Contains(got, "the live turn") {
+		t.Errorf("folded section took the retained live turn:\n%s", got)
+	}
+	if !strings.Contains(answer.Summary, path) {
+		t.Errorf("summary %q does not name %q", answer.Summary, path)
+	}
+	// The summarizer was told where the file is and asked to say which turn holds a detail.
+	prompt := summarizerPrompt(t, provider)
+	for _, want := range []string{
+		"FOLDED FILE: the messages below are also written to " + path,
+		"Name that path in the summary wherever a later turn may need a detail the summary only sketches",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("instruction lost %q:\n%s", want, prompt)
+		}
+	}
+	// A later turn gets the content back with the read tool it already has: no new tool.
+	fp := files.FileProvider{}
+	read, err := fp.Tools()["files.read"].Run(context.Background(), map[string]any{"path": path})
+	if err != nil {
+		t.Fatalf("read the folded section back: %v", err)
+	}
+	for _, want := range []string{"FOLDED-ONE", "FOLDED-TWO", "FOLDED-THREE"} {
+		if !strings.Contains(read, want) {
+			t.Errorf("read-back lost %q:\n%s", want, read)
+		}
+	}
+}
+
+// TestFoldedSectionNumberingAdvances pins N: the chat's second fold is folded-2.md.
+func TestFoldedSectionNumberingAdvances(t *testing.T) {
+	c := &Compactor{provider: summarizer("a lean summary"), config: agent.CompactionConfig{Enabled: true, KeepLast: 1}}
+	ctx := chatFolderCtx(t, filepath.Join(t.TempDir(), "chat-1"))
+	for i := 0; i < 2; i++ {
+		if _, err := c.CompactNow(ctx, agent.CompactRequest{Wire: foldSectionWire(), LiveStart: 1, Keep: -1}); err != nil {
+			t.Fatalf("compact %d: %v", i+1, err)
+		}
+	}
+	for _, name := range []string{"folded-1.md", "folded-2.md"} {
+		if _, err := os.Stat(filepath.Join(agent.ChatFilesDirFromContext(ctx), name)); err != nil {
+			t.Errorf("%s missing: %v", name, err)
+		}
+	}
+}
+
+// TestFoldedFileGoneAnswersPlainly is the stale-pointer case: the read tool the model already
+// has opens the path and answers with a not-exist error, and the instruction tells the model
+// to say the file is gone instead of guessing at its content.
+func TestFoldedFileGoneAnswersPlainly(t *testing.T) {
+	c := &Compactor{provider: summarizer("a lean summary"), config: agent.CompactionConfig{Enabled: true, KeepLast: 1}}
+	dir := filepath.Join(t.TempDir(), "chat-1")
+	if _, err := c.CompactNow(chatFolderCtx(t, dir), agent.CompactRequest{Wire: foldSectionWire(), LiveStart: 1, Keep: -1}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "folded-1.md")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	// files.read is the tool the model already has; nothing new is registered for this.
+	provider := files.FileProvider{}
+	read := provider.Tools()["files.read"]
+	content, err := read.Run(context.Background(), map[string]any{"path": path})
+	if err == nil {
+		t.Fatalf("read of a gone folded file answered %q, want an error", content)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("read of a gone folded file = %v, want fs.ErrNotExist", err)
+	}
+	if content != "" {
+		t.Errorf("read of a gone folded file answered content %q, want none", content)
+	}
+	if !strings.Contains(summaryInstruction, "If the file is gone, say so instead of guessing.") {
+		t.Error("instruction does not tell the model what a missing file means")
+	}
+}
+
+// TestUnsavedChatWritesNoFoldedFile: a chat with no stored folder writes nothing and the
+// summary the compact lands is exactly the provider's text.
+func TestUnsavedChatWritesNoFoldedFile(t *testing.T) {
+	provider := summarizer("a lean summary")
+	c := &Compactor{provider: provider, config: agent.CompactionConfig{Enabled: true, KeepLast: 1}}
+	answer, err := c.CompactNow(sessionCtx("unsaved"), agent.CompactRequest{Wire: foldSectionWire(), LiveStart: 1, Keep: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer.Summary != "a lean summary" {
+		t.Errorf("summary = %q, want the provider's text alone", answer.Summary)
+	}
+	if prompt := summarizerPrompt(t, provider); strings.Contains(prompt, "FOLDED FILE:") {
+		t.Errorf("instruction names a folded file for an unstored chat:\n%s", prompt)
+	}
+}
+
+// TestSummaryInstructionCarriesTheFoldedFileRule: the one rule the card adds, searched as a
+// substring of the doctrine string and of the instruction half (before the material lines).
+func TestSummaryInstructionCarriesTheFoldedFileRule(t *testing.T) {
+	rule := "read a folded file only when the summary is not enough for the next step, and never right after a compact"
+	if !strings.Contains(summaryInstruction, rule) {
+		t.Fatalf("doctrine lost the folded-file rule %q:\n%s", rule, summaryInstruction)
+	}
+	provider := summarizer("a lean summary")
+	c := &Compactor{provider: provider, config: agent.CompactionConfig{Enabled: true, KeepLast: 1}}
+	if _, err := c.CompactNow(sessionCtx("doctrine"), agent.CompactRequest{Wire: foldSectionWire(), LiveStart: 1, Keep: -1}); err != nil {
+		t.Fatal(err)
+	}
+	prompt := summarizerPrompt(t, provider)
+	header := prompt[:strings.Index(prompt, "- [user]")]
+	if !strings.Contains(header, rule) {
+		t.Errorf("the rule rides the material half, not the instruction half:\n%s", header)
+	}
+}
+
+// listDir is a test failure aid: the names a folder holds, or why it could not be read.
+func listDir(dir string) any {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err.Error()
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
 }
