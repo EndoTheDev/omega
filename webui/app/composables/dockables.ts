@@ -35,6 +35,9 @@ export const DOCK_COMPONENTS = [
   "kanban",
   "insights",
   "mcp",
+  // the developer panel's own tab: switch-owned (Settings > developer), so it is never a
+  // default seat and never opens from a menu - its pane body is a shell import
+  "developer",
   // One terminal per pane (the singleton invariant reads one per host). Known ceiling:
   // X-Frame-Options sites refuse the embed; the tab shows a fallback panel, never blank.
   ...TAB_MODULES,
@@ -113,6 +116,8 @@ export interface DockableComponent {
   homes?: readonly DockArea[];
   defaultHome?: DockArea;
   closable: boolean;
+  /** opened ONLY on demand (a switch, a door), never seeded by its zone's default floor */
+  optIn?: boolean;
   /** the honest px floor a pane holding this tab may never be starved below */
   minPx: number;
 }
@@ -265,6 +270,17 @@ export const DOCKABLE_INVENTORY: readonly (Omit<DockableComponent, "minPx" | "ar
     closable: false,
   },
   {
+    // the shell-mounted developer panel, its own tab: the Settings switch is its only door,
+    // so it is optIn and never rides the bottom zone's default floor.
+    id: "developer",
+    title: "Developer",
+    icon: "file-code",
+    policy: "singleton",
+    class: "bottom",
+    closable: false,
+    optIn: true,
+  },
+  {
     // the body is harness/browser/ui/BrowserTab.vue over GET/PUT /browser/last (the
     // resume URL); embed-refusing sites get the fallback panel, never a blank frame
     id: "browser",
@@ -312,6 +328,7 @@ const DOCKABLE_MIN_PX: Record<DockComponentName, number> = {
   mcp: MIN_PANE_PX,
   browser: MIN_PANE_PX,
   notifications: MIN_PANE_PX,
+  developer: MIN_PANE_PX,
   terminal: MIN_PANE_PX,
   observability: MIN_PANE_PX,
 };
@@ -569,7 +586,7 @@ export const MAIN_DOCKABLES: readonly DockComponentName[] =
 
 // the '+' / empty-pane MENU inventory; sessions is locked, so the loader alone seats it.
 // The config documents open through the configDocument door - their tabs are never minted
-// empty from a menu, so they sit out too.
+// empty from a menu, so they sit out too. The developer tab rides its Settings switch.
 export const MENU_DOCKABLES: readonly DockComponentName[] = DOCKABLES
   .filter(
     (d) =>
@@ -577,7 +594,8 @@ export const MENU_DOCKABLES: readonly DockComponentName[] = DOCKABLES
       d.id !== "settings" &&
       d.id !== "viewer" &&
       d.id !== "mcpdoc" &&
-      d.id !== "crondoc",
+      d.id !== "crondoc" &&
+      d.id !== "developer",
   )
   .map((d) => d.id);
 
@@ -590,8 +608,16 @@ export const PRIMARY_TAB_COMPONENTS: readonly DockComponentName[] =
 
 export function defaultHostTabs(host: DockArea): DockComponentName[] {
   return DOCKABLES
-    .filter((d) => (d.defaultHome ?? d.area) === host)
+    .filter((d) => (d.defaultHome ?? d.area) === host && d.optIn !== true)
     .map((d) => d.id);
+}
+
+// THE DEVELOPER TAB'S ONE STORED TRUTH. The switch and the tab read this key and nothing
+// else, so a refresh can never leave the checkbox and the tab apart. Only "1" opens it: a
+// missing key, "0" or any other value is off.
+export const DEVELOPER_PANEL_KEY = "omega.developer-panel";
+export function developerPanelStored(raw: string | null | undefined): boolean {
+  return raw === "1";
 }
 
 export function hostsOf(id: DockComponentName): readonly DockArea[] {

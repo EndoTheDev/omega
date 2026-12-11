@@ -13,6 +13,7 @@ import {
   MENU_DOCKABLES,
   PRIMARY_TAB_COMPONENTS,
   areaOfClass,
+  defaultHostTabs,
   isClosableTab,
   isLockedTab,
   dockableOf,
@@ -149,6 +150,7 @@ describe("the dockable registry", () => {
           d.title === "Notifications" && d.id === "notifications" ||
           d.title === "Terminal" && d.id === "terminal" ||
           d.title === "Logs" && d.id === "observability" ||
+          d.title === "Developer" && d.id === "developer" ||
           d.title === "mcp.yaml" && d.id === "mcpdoc" ||
           d.title === "crons.yaml" && d.id === "crondoc" ||
           d.title === d.id,
@@ -204,6 +206,18 @@ describe("the dockable registry", () => {
     ]);
   });
 
+  it("THE SWITCH-OWNED TAB: developer is optIn, so no zone floor and no menu ever seats it", () => {
+    const d = dockableOf("developer");
+    assert.equal(d.class, "bottom", "the Logs tab's zone");
+    assert.equal(d.title, "Developer");
+    assert.equal(d.closable, false, "no X: the Settings switch is the only door out");
+    assert.equal(d.optIn, true);
+    assert.ok(!defaultHostTabs("bottom").includes("developer"), "never a default seat");
+    assert.ok(!MENU_DOCKABLES.includes("developer"), "never a menu entry");
+    assert.equal(seatAllowsIn("developer", "bottom"), true);
+    assert.equal(seatAllowsIn("developer", "main"), false, "a bottom view never enters main");
+  });
+
   it("THE SEAT MAP (canvas C1): the primary sidebar seats sessions+agents+crons, the secondary the inspector views", () => {
     // The class law is the ONE list.
     assert.deepEqual(
@@ -238,7 +252,7 @@ describe("the dockable registry", () => {
     );
     assert.deepEqual(
       DOCKABLES.filter((d) => d.area === "bottom").map((d) => d.id),
-      ["terminal", "observability"],
+      ["terminal", "observability", "developer"],
     );
     for (const d of DOCKABLES) {
       assert.equal(

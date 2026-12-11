@@ -543,8 +543,8 @@
     colorMode: ColorMode;
     themeId: string;
     userThemes: UserTheme[];
-    /** the developer panel switch: client state, off by default. The capture behind the
-     *  panel is always on; this only shows or hides the views. */
+    /** the developer panel switch: client state, off by default. It opens or closes the
+     *  developer tab; the capture behind the panel is always on. */
     developerPanel?: boolean;
     /** the mobile drawer's overlay state (desktop never toggles it) */
     open?: boolean;
@@ -841,9 +841,9 @@
         value: props.developerPanel === true,
         default: false,
         help:
-          "shows the developer panel in the Logs tab: the exact prompt and feature list " +
-          "of a turn with token counts per section, step details, the request log and an " +
-          "environment check. Read-only. The capture itself always runs",
+          "opens the developer tab: the exact prompt and feature list of a turn with " +
+          "token counts per section, step details, the request log and an environment " +
+          "check. Read-only. The capture itself always runs",
       },
     ],
   }));
@@ -1490,6 +1490,7 @@
     if (knob.key === "chat.thinking_display") return props.thinkingDisplay;
     if (knob.key === "dock.bottom_width") return bottomWidthMode.value;
     if (knob.key === "chat.color_mode") return props.colorMode;
+    if (knob.key === "developer.panel") return props.developerPanel === true;
     return props.themeId;
   };
 

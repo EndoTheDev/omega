@@ -101,7 +101,7 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, onMounted, ref, watch } from "vue";
+  import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
   import {
     CAPTURES_PATH,
     CAPTURE_PAGE,
@@ -136,9 +136,10 @@
     formatDuration,
     formatEventTime,
     parseEventsPayload,
+    REFRESH_MS,
   } from "../rows";
 
-  const props = defineProps<{ session?: string | null; refreshKey?: number }>();
+  const props = defineProps<{ session?: string | null }>();
 
   const view = ref<DeveloperView>("received");
   const readError = ref("");
@@ -211,9 +212,17 @@
 
   watch(view, () => void load());
   watch(scopedSession, () => void load());
-  // the host tab polls; its tick drives this panel too, so a new call lands open.
-  watch(() => props.refreshKey, () => void load());
-  onMounted(() => void load());
+  // the panel owns its beat now that it is its own tab: the same interval the Logs tab
+  // used to hand it, so a new call lands without a view switch.
+  let timer: ReturnType<typeof setInterval> | null = null;
+  onMounted(() => {
+    void load();
+    timer = setInterval(() => void load(), REFRESH_MS);
+  });
+  onBeforeUnmount(() => {
+    if (timer !== null) clearInterval(timer);
+    timer = null;
+  });
 </script>
 
 <style scoped>
