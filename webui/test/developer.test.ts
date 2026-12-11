@@ -1,0 +1,285 @@
+// omega webui: unit tests for the developer panel (the one-tool step 1, item 1).
+// Two halves, the house convention:
+//
+//   1. the PURE half (harness/observability/ui/developer/developer.ts): the wire guards, the
+//      section rows with their token counts, the "not recorded yet" fields, the request
+//      log rows, the environment rows and the secret-kind summary.
+//   2. the SFC wiring (DeveloperPanel.vue, ObservabilityTab.vue, SettingsTab.vue,
+//      app.vue) as structural pins - the node suite has no DOM.
+//
+// Run: node --test test/developer.test.ts
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+import {
+  CAPTURES_PATH,
+  CAPTURE_PAGE,
+  captureLabel,
+  captureQuery,
+  captureTotals,
+  describePanelError,
+  DEVELOPER_PANEL_KNOB,
+  ENV_PATH,
+  envQuery,
+  envRows,
+  formatBytes,
+  NOT_RECORDED,
+  parseCapturesPayload,
+  parseEnvPayload,
+  parseRequestsPayload,
+  requestStatus,
+  REQUESTS_PATH,
+  sectionRows,
+  secretSummary,
+  STEP_MISSING_FIELDS,
+  stepFields,
+  stepRows,
+  VIEW_LABELS,
+  VIEWS,
+} from "../../harness/observability/ui/developer/developer.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const read = (p: string) => readFileSync(join(root, p), "utf8");
+const panel = read("harness/observability/ui/developer/DeveloperPanel.vue");
+const tab = read("harness/observability/ui/ObservabilityTab.vue");
+const settings = read("webui/app/components/settings/SettingsTab.vue");
+const nav = read("webui/app/components/settings/settingsNav.ts");
+const app = read("webui/app/app.vue");
+
+// A byte-faithful slice of GET /observability/captures (core.ModelCapture).
+const capturesBody = {
+  source: "live",
+  buffered: 1,
+  capacity: 64,
+  capacity_bytes: 262144,
+  returned: 1,
+  captures: [
+    {
+      id: "cap-1",
+      at: "2026-12-11T05:00:00Z",
+      session: "s1",
+      turn: 2,
+      model: "glm-5",
+      bytes: 4096,
+      truncated: true,
+      tools: ["shell.run", "files.read"],
+      sections: [
+        { name: "system", tokens: 100, bytes: 400, text: "you are omega" },
+        { name: "tools", tokens: 50, bytes: 200, text: "2 tool(s) offered" },
+        { name: "history", tokens: 300, bytes: 1200, text: "[user]\nhello", truncated: true },
+      ],
+      status: "ok",
+      finish_reason: "stop",
+      duration_ms: 1200,
+      usage: { prompt_tokens: 450, completion_tokens: 20 },
+    },
+  ],
+};
+
+test("parseCapturesPayload keeps the per-section token counts and the envelope", () => {
+  const got = parseCapturesPayload(capturesBody);
+  assert.equal(got.source, "live");
+  assert.equal(got.capacity_bytes, 262144);
+  assert.equal(got.captures.length, 1);
+  const c = got.captures[0]!;
+  assert.deepEqual(c.tools, ["shell.run", "files.read"]);
+  assert.equal(c.sections.length, 3);
+  assert.deepEqual(
+    sectionRows(c).map((s) => [s.name, s.tokens]),
+    [
+      ["system", 100],
+      ["tools", 50],
+      ["history", 300],
+    ],
+  );
+  assert.equal(c.usage.prompt_tokens, 450);
+  assert.match(captureTotals(c), /~450 tokens by section/);
+  assert.match(captureTotals(c), /450 prompt \/ 20 completion reported/);
+});
+
+test("a malformed capture is dropped, never a crash", () => {
+  assert.equal(parseCapturesPayload(null).captures.length, 0);
+  assert.equal(parseCapturesPayload({ captures: "nope" }).captures.length, 0);
+  const partial = parseCapturesPayload({ captures: [{ turn: 1 }, { id: "ok", sections: [{}] }] });
+  assert.equal(partial.captures.length, 1);
+  assert.equal(partial.captures[0]!.sections.length, 0);
+});
+
+test("a truncated live section is flagged for the reader", () => {
+  const c = parseCapturesPayload(capturesBody).captures[0]!;
+  const rows = sectionRows(c);
+  assert.equal(rows[2]!.truncated, true);
+  assert.match(captureTotals(c), /live copy bounded at 256 KB/);
+});
+
+test("captureQuery scopes by session and always bounds the page", () => {
+  assert.equal(captureQuery("s1", CAPTURE_PAGE), `session=s1&limit=${CAPTURE_PAGE}`);
+  assert.equal(captureQuery("", 5), "limit=5");
+});
+
+test("captureLabel names the turn, the model and the wire size", () => {
+  const c = parseCapturesPayload(capturesBody).captures[0]!;
+  assert.match(captureLabel(c), /turn 2/);
+  assert.match(captureLabel(c), /glm-5/);
+  assert.match(captureLabel(c), /4\.0 KB/);
+});
+
+test("stepRows keeps only tool rows; stepFields names every missing field", () => {
+  const rows = stepRows([
+    { seq: 1, time: "t", type: "agent_start", level: "info", summary: "run started" },
+    { seq: 2, time: "t", type: "tool_call", level: "info", tool: "shell.run", summary: "calling shell.run" },
+    { seq: 3, time: "t", type: "tool_result", level: "error", tool: "shell.run", summary: "shell.run failed", error: "exit 1", duration_ms: 34 },
+  ]);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[1]!.tool, "shell.run");
+  const fields = stepFields(rows[1]!);
+  const labels = fields.map((f) => f.label);
+  for (const want of ["tool", "result", "duration", "error", ...STEP_MISSING_FIELDS]) {
+    assert.ok(labels.includes(want), `missing field ${want}`);
+  }
+  const missing = fields.filter((f) => f.missing);
+  assert.equal(missing.length, STEP_MISSING_FIELDS.length);
+  for (const f of missing) assert.equal(f.value, NOT_RECORDED);
+  // the carried fields keep their real values
+  assert.equal(fields.find((f) => f.label === "duration")!.value, "34ms");
+  assert.equal(fields.find((f) => f.label === "error")!.value, "exit 1");
+});
+
+test("stepFields marks duration missing when the record never paired the call", () => {
+  const rows = stepRows([
+    { seq: 1, time: "t", type: "tool_result", level: "info", tool: "files.read", summary: "files.read returned" },
+  ]);
+  const duration = stepFields(rows[0]!).find((f) => f.label === "duration")!;
+  assert.equal(duration.missing, true);
+  assert.equal(duration.value, NOT_RECORDED);
+});
+
+test("requests parse newest-first fields and never carry section text", () => {
+  const got = parseRequestsPayload({
+    requests: [
+      {
+        id: "cap-1",
+        at: "2026-12-11T05:00:00Z",
+        turn: 1,
+        model: "glm-5",
+        status: "ok",
+        sections: 4,
+        tools: 7,
+        bytes: 8192,
+        duration_ms: 900,
+        usage: { prompt_tokens: 1200, completion_tokens: 30 },
+      },
+      { id: "cap-2", at: "t", turn: 2, model: "glm-5", status: "error", error: "rate limited", bytes: 10 },
+    ],
+  });
+  assert.equal(got.requests.length, 2);
+  assert.equal(requestStatus(got.requests[0]!), "ok");
+  assert.equal(requestStatus(got.requests[1]!), "rate limited");
+  assert.equal(got.requests[0]!.usage.prompt_tokens, 1200);
+});
+
+test("envRows names secret KINDs and counts, never a value", () => {
+  const env = parseEnvPayload({
+    boundary: "/work",
+    boundary_source: "session workspace",
+    workspace_root: "/work",
+    trust: "trusted",
+    secrets: [
+      { kind: "api key", count: 2 },
+      { kind: "token", count: 1 },
+    ],
+    modules: [{ name: "observability", tools: 0, commands: ["/logs"] }],
+    commands: ["/logs"],
+  });
+  assert.equal(secretSummary(env.secrets), "api key x2, token x1");
+  const rows = envRows(env);
+  const secretRow = rows.find((r) => r.label === "secrets visible")!;
+  assert.equal(secretRow.value, "api key x2, token x1");
+  assert.ok(!secretRow.value.includes("="), "a secret row carries no assignment");
+  assert.equal(rows.find((r) => r.label === "trust")!.value, "trusted");
+  const boundary = rows.find((r) => r.label === "workspace boundary")!;
+  assert.equal(boundary.value, "/work (session workspace)", "the boundary row names its source");
+  assert.ok(rows.some((r) => r.label === "module: observability" && r.value.includes("/logs")));
+});
+
+test("envQuery scopes the read to the open session", () => {
+  assert.equal(envQuery("s1"), "session=s1");
+  assert.equal(envQuery(""), "");
+});
+
+test("the panel's error sentence is named per route", () => {
+  assert.match(describePanelError(CAPTURES_PATH, 404), /observability module is not loaded/);
+  assert.match(describePanelError(REQUESTS_PATH, 500), /GET \/observability\/requests: 500/);
+  assert.match(describePanelError(ENV_PATH, 500), /GET \/observability\/env: 500/);
+});
+
+test("the views and their labels are the four the ruling names", () => {
+  assert.deepEqual([...VIEWS], ["received", "steps", "requests", "env"]);
+  assert.equal(VIEW_LABELS.received, "received");
+  assert.equal(VIEW_LABELS.steps, "step details");
+  assert.equal(VIEW_LABELS.requests, "request log");
+  assert.equal(VIEW_LABELS.env, "environment");
+});
+
+test("formatBytes reads like a size, never like a float", () => {
+  assert.equal(formatBytes(0), "0 B");
+  assert.equal(formatBytes(512), "512 B");
+  assert.equal(formatBytes(2048), "2.0 KB");
+  assert.equal(formatBytes(5 * 1024 * 1024), "5.0 MB");
+});
+
+// --- structural pins ---------------------------------------------------------------
+
+test("the panel is mounted only behind the developer switch", () => {
+  assert.match(tab, /<DeveloperPanel[\s\S]*?v-if="developer"/);
+  assert.match(app, /:developer="developerPanel"/);
+  assert.match(app, /v-model:developer-panel="developerPanel"/);
+  assert.match(app, /localStorage\.getItem\(DEVELOPER_PANEL_KEY\) === "1"/);
+});
+
+test("the panel refreshes on the host tab's poll, not only on a view change", () => {
+  assert.match(tab, /:refresh-key="tick"/);
+  assert.match(tab, /function refresh\(\): Promise<void> \{\s*\n\s*tick\.value\+\+;/);
+  assert.match(panel, /watch\(\(\) => props\.refreshKey, \(\) => void load\(\)\)/);
+});
+
+test("the panel scopes the environment read to its session", () => {
+  assert.match(panel, /ENV_PATH\}\?\$\{envQuery\(scopedSession\.value\)\}/);
+  assert.match(panel, /~\{\{ s\.tokens \}\} tokens/, "the per-section count reads as the estimate it is");
+});
+
+test("the panel's own style carries theme tokens, never raw color literals", () => {
+  const style = panel.slice(panel.indexOf("<style"));
+  assert.ok(style.length > 0, "the panel ships a style block");
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(style), "a raw hex literal in the panel style");
+  assert.ok(!/rgba?\(/.test(style), "a raw rgb() literal in the panel style");
+  assert.ok(!/font-family\s*:/.test(style), "a raw font-family in the panel style");
+});
+
+test("the settings switch is its own client group, off by default", () => {
+  assert.match(settings, /key: "developer\.panel"/);
+  assert.match(settings, /key: "developer",\s*\n\s*label: "developer"/);
+  assert.match(settings, /default: false/);
+  assert.match(settings, /CLIENT_KNOB_PREFIXES = \["chat\.", "dock\.", "developer\."\]/);
+  assert.match(settings, /emit\("update:developerPanel", on\)/);
+  assert.match(nav, /developer: SURFACE_FRONTEND/);
+  assert.equal(DEVELOPER_PANEL_KNOB, "developer.panel");
+});
+
+test("the panel and its pure half issue no write", () => {
+  for (const [name, src] of [
+    ["DeveloperPanel.vue", panel],
+    ["developer.ts", read("harness/observability/ui/developer/developer.ts")],
+  ] as const) {
+    assert.ok(!/\bPOST\b/.test(src), `${name} mentions POST`);
+    assert.ok(!/\bPUT\b/.test(src), `${name} mentions PUT`);
+    assert.ok(!/\bDELETE\b/.test(src), `${name} mentions DELETE`);
+    assert.ok(!/method:\s*["']/.test(src), `${name} passes a request method`);
+  }
+  // every fetch in the SFC is a bare GET of a route constant
+  const fetches = panel.match(/fetch\(/g) ?? [];
+  assert.equal(fetches.length, 1, "one fetch helper, one code path");
+});

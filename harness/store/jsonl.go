@@ -101,6 +101,9 @@ type fileLine struct {
 
 	// block
 	Block *core.ContextBlock `json:"block,omitempty"`
+
+	// capture
+	Capture *core.ModelCapture `json:"capture,omitempty"`
 }
 
 // storedMsg is one message line read back.

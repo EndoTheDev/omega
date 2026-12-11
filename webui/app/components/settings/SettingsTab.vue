@@ -543,6 +543,9 @@
     colorMode: ColorMode;
     themeId: string;
     userThemes: UserTheme[];
+    /** the developer panel switch: client state, off by default. The capture behind the
+     *  panel is always on; this only shows or hides the views. */
+    developerPanel?: boolean;
     /** the mobile drawer's overlay state (desktop never toggles it) */
     open?: boolean;
     /** whether this tab can close right now - app.vue reads the dock's own refusal (the
@@ -558,6 +561,7 @@
     (e: "update:appearance", value: Appearance): void;
     (e: "update:toolDisplay", value: ToolDisplay): void;
     (e: "update:thinkingDisplay", value: ThinkingDisplay): void;
+    (e: "update:developerPanel", value: boolean): void;
     (e: "set-color-mode", mode: ColorMode): void;
     (e: "set-theme", id: string): void;
     (e: "open-module", moduleId: string): void;
@@ -824,15 +828,36 @@
     ],
   }));
 
+  // the developer panel switch: its own client-state group, off by default. It never
+  // turns the capture off - the observability recorder runs whether or not this is on.
+  const developerGroup = computed<SettingGroup>(() => ({
+    key: "developer",
+    label: "developer",
+    knobs: [
+      {
+        key: "developer.panel",
+        label: "developer panel",
+        type: "toggle",
+        value: props.developerPanel === true,
+        default: false,
+        help:
+          "shows the developer panel in the Logs tab: the exact prompt and feature list " +
+          "of a turn with token counts per section, step details, the request log and an " +
+          "environment check. Read-only. The capture itself always runs",
+      },
+    ],
+  }));
+
   // routing is per KNOB, never per group: the Commonly Used group renders both origins
   // side by side, and a curated theme row read through serverValue would render empty
   // and swallow its edit into a PUT /settings the server never accepts.
-  const CLIENT_KNOB_PREFIXES = ["chat.", "dock."];
+  const CLIENT_KNOB_PREFIXES = ["chat.", "dock.", "developer."];
   const isClientKnob = (knob: SettingKnob) =>
     CLIENT_KNOB_PREFIXES.some((prefix) => knob.key.startsWith(prefix));
   const isClient = (group: SettingGroup, knob?: SettingKnob) =>
     group.key === "chat" ||
     group.key === "dock" ||
+    group.key === "developer" ||
     (knob !== undefined && isClientKnob(knob));
 
   const isPathKnob = (knob: SettingKnob) =>
@@ -953,6 +978,7 @@
       ...(commonlyUsedGroup.value ? [commonlyUsedGroup.value] : []),
       chatGroup.value,
       dockGroup.value,
+      developerGroup.value,
       ...groups.value,
     ];
   });
@@ -964,7 +990,7 @@
   // lookup is built from the real groups, never from the nav.
   const ownerGroups = computed<SettingGroup[]>(() =>
     activeScope.value === null
-      ? [chatGroup.value, dockGroup.value, ...groups.value]
+      ? [chatGroup.value, dockGroup.value, developerGroup.value, ...groups.value]
       : scopeGroups.value,
   );
   const ownerMap = computed(() => {
@@ -1565,6 +1591,7 @@
   function setToggle(group: SettingGroup, knob: SettingKnob, on: boolean) {
     if (isClient(group, knob)) {
       if (knob.key === "chat.show_thinking") emit("update:showThinking", on);
+      else if (knob.key === "developer.panel") emit("update:developerPanel", on);
       return;
     }
     writeDraft(knob.key, on);

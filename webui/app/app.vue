@@ -137,7 +137,8 @@
             :is="observabilityTabView"
             v-if="observabilityTabView && !isMobile"
             class="pane"
-            :session="focusedSessionId" />
+            :session="focusedSessionId"
+            :developer="developerPanel" />
         </template>
         <template #pane-browser>
           <component
@@ -179,6 +180,7 @@
             v-model:appearance="appearance"
             v-model:tool-display="toolDisplay"
             v-model:thinking-display="thinkingDisplay"
+            v-model:developer-panel="developerPanel"
             :color-mode="colorMode"
             :theme-id="themeId"
             :user-themes="userThemes"
@@ -254,6 +256,7 @@
         v-model:appearance="appearance"
         v-model:tool-display="toolDisplay"
         v-model:thinking-display="thinkingDisplay"
+        v-model:developer-panel="developerPanel"
         :color-mode="colorMode"
         :theme-id="themeId"
         :user-themes="userThemes"
@@ -286,6 +289,7 @@
         v-model:appearance="appearance"
         v-model:tool-display="toolDisplay"
         v-model:thinking-display="thinkingDisplay"
+        v-model:developer-panel="developerPanel"
         :color-mode="colorMode"
         :theme-id="themeId"
         :user-themes="userThemes"
@@ -340,6 +344,7 @@
         :color-mode="colorMode"
         :theme-id="themeId"
         :user-themes="userThemes"
+        v-model:developer-panel="developerPanel"
         :open="bottomDrawerOpen"
         @open-module="openModuleTab"
         @set-color-mode="setColorMode"
@@ -349,7 +354,8 @@
         :is="observabilityTabView"
         v-else-if="bottomDrawerActiveId === 'observability' && observabilityTabView"
         class="pane"
-        :session="focusedSessionId" />
+        :session="focusedSessionId"
+        :developer="developerPanel" />
       <!-- the terminal is a TAB capsule too, and the drawer's FIRST default -->
       <component
         :is="terminalTabView"
@@ -722,6 +728,13 @@
   // desktop tree state stays untouched below the breakpoint.
   const bottomDrawerOpen = ref(false);
   const showThinking = ref(true);
+  // the developer panel switch: client state, off by default. It only shows or hides the
+  // panel in the Logs tab; the capture behind it always runs.
+  const DEVELOPER_PANEL_KEY = "omega.developer-panel";
+  const developerPanel = ref(false);
+  watch(developerPanel, (on) => {
+    localStorage.setItem(DEVELOPER_PANEL_KEY, on ? "1" : "0");
+  });
   const appearance = ref<Appearance>("chat");
   const toolDisplay = useToolDisplay();
   watch(toolDisplay, (mode) => {
@@ -2278,6 +2291,7 @@
     void refreshUserThemes();
 
     appearance.value = parseAppearance(localStorage.getItem(APPEARANCE_KEY));
+    developerPanel.value = localStorage.getItem(DEVELOPER_PANEL_KEY) === "1";
 
     mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
     systemPrefersDark = mediaQuery.matches;

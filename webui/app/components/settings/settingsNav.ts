@@ -37,6 +37,7 @@ export const SECTION_SURFACES: Readonly<Record<string, string>> = {
   [MODULES_CATEGORY]: SURFACE_MODULES,
   chat: SURFACE_FRONTEND,
   dock: SURFACE_FRONTEND,
+  developer: SURFACE_FRONTEND,
   provider: SURFACE_BACKEND,
   shell: SURFACE_BACKEND,
   desktop: SURFACE_BACKEND,
