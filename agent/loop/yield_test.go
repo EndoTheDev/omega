@@ -419,24 +419,61 @@ func TestLoopPendingPlaceholders(t *testing.T) {
 	}
 }
 
-// shrinkBudget points the loop's inline budget at a test-sized window.
-func shrinkBudget(t *testing.T, d time.Duration) {
+// inlineEdges swaps the inline budget's wall-clock edge for a test-driven registry: the loop
+// still arms one edge per RUNNING call and the edge still converts that call, but the test
+// fires it by call id. A loaded box then delays nothing a pin asserts - the inline window is
+// a signal in these tests, never a stopwatch.
+func inlineEdges(t *testing.T) *edgeRegistry {
 	t.Helper()
-	old := inlineToolBudget
-	inlineToolBudget = d
-	t.Cleanup(func() { inlineToolBudget = old })
+	reg := &edgeRegistry{fires: map[string]func(){}}
+	old := inlineBudgetEdge
+	inlineBudgetEdge = func(callID string, _ time.Duration, fire func()) func() {
+		reg.mu.Lock()
+		reg.fires[callID] = fire
+		reg.mu.Unlock()
+		return func() {}
+	}
+	t.Cleanup(func() { inlineBudgetEdge = old })
+	return reg
 }
 
-// slowEcho returns after d.
-func slowEcho(d time.Duration, runs *int32) core.Tool {
+// edgeRegistry holds each call's armed budget edge. Disarming is deliberately a no-op here:
+// a late fire must still reach convert() so a pin can prove the finished guard holds.
+type edgeRegistry struct {
+	mu    sync.Mutex
+	fires map[string]func()
+}
+
+// pastWindow fires the call's budget edge - the "this call outlived its inline window"
+// signal a test tool raises for itself. The poll bounds a MISSING arm (a hang); it never
+// times a claim, because the edge is armed before the tool runs.
+func (r *edgeRegistry) pastWindow(t *testing.T, callID string) {
+	t.Helper()
+	deadline := time.Now().Add(testWaitTimeout)
+	for time.Now().Before(deadline) {
+		r.mu.Lock()
+		fire := r.fires[callID]
+		r.mu.Unlock()
+		if fire != nil {
+			fire()
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Errorf("call %q never armed its inline budget edge", callID)
+}
+
+// echoAfter returns a tool that raises the call's "outlived the window" signal first, then
+// answers - the only clock left is the tool's own report.
+func echoAfter(t *testing.T, edges *edgeRegistry, callID string, runs *int32) core.Tool {
 	return core.Tool{
 		Description: "Echo slowly",
 		Run: func(_ context.Context, args map[string]any) (string, error) {
-			msg, _ := args["msg"].(string)
-			time.Sleep(d)
+			edges.pastWindow(t, callID)
 			if runs != nil {
 				atomic.AddInt32(runs, 1)
 			}
+			msg, _ := args["msg"].(string)
 			return "slow:" + msg, nil
 		},
 	}
@@ -448,7 +485,7 @@ func slowEcho(d time.Duration, runs *int32) core.Tool {
 // yield_result re-enters through the wake, and the ledger is empty after the
 // settle-then-inject.
 func TestLoopEscalationConvertsRunningCall(t *testing.T) {
-	shrinkBudget(t, 20*time.Millisecond)
+	edges := inlineEdges(t)
 	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "slow", Arguments: map[string]any{"msg": "hi"}}},
@@ -463,7 +500,7 @@ func TestLoopEscalationConvertsRunningCall(t *testing.T) {
 	rec := &wakeRecorder{}
 	var runs int32
 	opts := yieldOpts(provider,
-		map[string]core.Tool{"slow": slowEcho(150*time.Millisecond, &runs)},
+		map[string]core.Tool{"slow": echoAfter(t, edges, "c1", &runs)},
 		ledger,
 		rec.add)
 	opts.Messages = []core.Message{core.NewUser("go")}
@@ -497,7 +534,7 @@ func TestLoopEscalationConvertsRunningCall(t *testing.T) {
 // TestLoopFastToolRunsInlineZeroOverhead: a call that finishes inside the budget is
 // exactly today's fast path.
 func TestLoopFastToolRunsInlineZeroOverhead(t *testing.T) {
-	shrinkBudget(t, 20*time.Millisecond)
+	edges := inlineEdges(t)
 	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "fast", Name: "fast", Arguments: map[string]any{"msg": "now"}}},
@@ -512,12 +549,23 @@ func TestLoopFastToolRunsInlineZeroOverhead(t *testing.T) {
 	rec := &wakeRecorder{}
 	var runs int32
 	opts := yieldOpts(provider,
-		map[string]core.Tool{"fast": slowEcho(time.Millisecond, &runs)},
+		map[string]core.Tool{"fast": {
+			Description: "Echo now, counting runs",
+			Run: func(_ context.Context, args map[string]any) (string, error) {
+				atomic.AddInt32(&runs, 1)
+				msg, _ := args["msg"].(string)
+				return "fast:" + msg, nil
+			},
+		}},
 		ledger,
 		rec.add)
 	opts.Messages = []core.Message{core.NewUser("go")}
 
 	_, end := runLoop(t, agent.WithSessionID(context.Background(), "s1"), opts)
+
+	// The call finished before its window closed. The edge arriving late must be a no-op:
+	// a converted-but-finished call would register a ledger row and end the turn.
+	edges.pastWindow(t, "fast")
 
 	if end.finish != "stop" || end.turns != 2 {
 		t.Errorf("end = %+v, want stop after 2 turns (the fast call ran inline)", end)
@@ -541,7 +589,7 @@ func TestLoopFastToolRunsInlineZeroOverhead(t *testing.T) {
 // the do-not-work-around instruction for the escalated call (the old "dispatched"
 // wording sent a live agent to spawn a duplicate).
 func TestLoopEscalatedPendingMarkerWording(t *testing.T) {
-	shrinkBudget(t, 20*time.Millisecond)
+	edges := inlineEdges(t)
 	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "fast", Name: "fast", Arguments: map[string]any{"msg": "now"}}},
@@ -558,7 +606,7 @@ func TestLoopEscalatedPendingMarkerWording(t *testing.T) {
 	opts := yieldOpts(provider,
 		map[string]core.Tool{
 			"fast": loopbackEcho(),
-			"slow": slowEcho(150*time.Millisecond, nil),
+			"slow": echoAfter(t, edges, "slow", nil),
 		},
 		ledger,
 		rec.add)
@@ -596,9 +644,11 @@ func TestLoopEscalatedPendingMarkerWording(t *testing.T) {
 	}
 }
 
-// TestLoopStopCancelsStillInlineCall: a run stop inside the inline window still kills.
+// TestLoopStopCancelsStillInlineCall: a run stop inside the inline window still kills. The
+// window itself never closes here - the stop is the only edge that fires, and it fires after
+// the call reports it is running, so no wall-clock margin decides the outcome.
 func TestLoopStopCancelsStillInlineCall(t *testing.T) {
-	shrinkBudget(t, 100*time.Millisecond)
+	inlineEdges(t)
 	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "slow", Arguments: map[string]any{"msg": "hi"}}},
@@ -611,15 +661,18 @@ func TestLoopStopCancelsStillInlineCall(t *testing.T) {
 	)
 	ledger := agent.NewMemYieldLedger()
 	rec := &wakeRecorder{}
+	started := make(chan struct{})
+	var startOnce sync.Once
 	opts := yieldOpts(provider,
 		map[string]core.Tool{"slow": {
 			Description: "Echo slowly, ctx-aware",
 			Run: func(ctx context.Context, _ map[string]any) (string, error) {
+				startOnce.Do(func() { close(started) })
 				select {
 				case <-ctx.Done():
 					return "", ctx.Err()
-				case <-time.After(500 * time.Millisecond):
-					return "slow:hi", nil
+				case <-time.After(testWaitTimeout):
+					return "", fmt.Errorf("the run stop never reached the inline call")
 				}
 			},
 		}},
@@ -629,7 +682,6 @@ func TestLoopStopCancelsStillInlineCall(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(agent.WithSessionID(context.Background(), "s1"))
 	defer cancel()
-	time.AfterFunc(20*time.Millisecond, cancel)
 	sawInlineErr := false
 	events := make(chan core.Event, 256)
 	opts.Events = events
@@ -637,6 +689,12 @@ func TestLoopStopCancelsStillInlineCall(t *testing.T) {
 		defer close(events)
 		Loop{}.Run(ctx, opts)
 	}()
+	select {
+	case <-started:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("the inline call never started")
+	}
+	cancel()
 	finish := ""
 	for e := range events {
 		if tr, ok := e.(core.ToolResultEvent); ok && tr.Message.ToolCallID == "c1" {
@@ -675,7 +733,7 @@ func (f failingRegisterLedger) Register(_ agent.PendingCall) error {
 // TestLoopEscalationRegisterFailureStaysInline: a conversion whose ledger registration
 // fails stays inline - blocking beats a result with nowhere to go.
 func TestLoopEscalationRegisterFailureStaysInline(t *testing.T) {
-	shrinkBudget(t, 20*time.Millisecond)
+	edges := inlineEdges(t)
 	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "slow", Arguments: map[string]any{"msg": "hi"}}},
@@ -690,7 +748,7 @@ func TestLoopEscalationRegisterFailureStaysInline(t *testing.T) {
 	rec := &wakeRecorder{}
 	var runs int32
 	opts := yieldOpts(provider,
-		map[string]core.Tool{"slow": slowEcho(80*time.Millisecond, &runs)},
+		map[string]core.Tool{"slow": echoAfter(t, edges, "c1", &runs)},
 		ledger,
 		rec.add)
 	opts.Messages = []core.Message{core.NewUser("go")}

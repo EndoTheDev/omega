@@ -82,7 +82,7 @@ func TestUserStopKillsDispatchedCallAndDropsItsResult(t *testing.T) {
 
 // TestUserStopKillsConvertedCallAndDropsItsResult is the same promise.
 func TestUserStopKillsConvertedCallAndDropsItsResult(t *testing.T) {
-	shrinkBudget(t, 20*time.Millisecond)
+	edges := inlineEdges(t)
 	provider := testutil.NewScripts[agent.Provider]("test",
 		[]core.ProviderStreamEvent{
 			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "slow", Name: "slow", Arguments: map[string]any{"msg": "hi"}}},
@@ -100,6 +100,7 @@ func TestUserStopKillsConvertedCallAndDropsItsResult(t *testing.T) {
 	opts := yieldOpts(provider, map[string]core.Tool{"slow": {
 		Description: "runs past the inline budget, ctx-aware",
 		Run: func(ctx context.Context, _ map[string]any) (string, error) {
+			edges.pastWindow(t, "slow")
 			started.Store(true)
 			<-ctx.Done()
 			terminated.Store(true)
