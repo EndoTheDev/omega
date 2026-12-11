@@ -48,41 +48,27 @@
         {{ pending }} pending
       </button>
       </template>
-      <!-- every metric zone: the kit glyph carries the meaning, the label word rides the
-           zone as ITS OWN hover title AND accessible name - METRIC_LABEL holds the one
-           string both attributes read. The source order below IS the bar's order, left
-           to right, and the version closes it. -->
-      <template v-if="shows('tokens')">
-      <span
-        v-if="tokens"
-        class="seg hide-sm"
-        :title="METRIC_LABEL.tokens"
-        :aria-label="METRIC_LABEL.tokens">
-        <Icon name="tokens" />
-        <span>{{ tokensEstimated ? "~" : "" }}{{ tokens }}</span>
-      </span>
-      </template>
+      <!-- every metric zone: the kit glyph carries the meaning, and the label word rides
+           the zone as ITS OWN hover title AND accessible name. The source order below IS
+           the bar's order, left to right, and the version closes it. -->
+      <!--
+        the context piece: the total current context over the model's window, one figure
+        and its fill. The first number is the active branch's latest completed run
+        (provider-reported, so the fixed opening is in it); before the first reply it is
+        the wire estimate, marked with "~". The window follows, then the flat fill and the
+        percent - the fill and the percent both read that one first number.
+        Spent left the bar: it rides this piece's hover and accessible name, with the
+        chat's call count, so hiding the piece hides the spent figure with it.
+      -->
       <template v-if="shows('context')">
-      <span
-        v-if="contextSize"
-        class="seg hide-sm"
-        :title="METRIC_LABEL.context"
-        :aria-label="METRIC_LABEL.context">
-        <Icon name="context" />
-        <span>{{ formatCtx }}</span>
-      </span>
-      </template>
-
-      <!-- the context meter, third: one flat fill and its percent. The tokens and the
-           context zones before it already carry the two numbers, so the zone prints no
-           figure of its own and wears no glyph. Flat forever - one token paints the
-           fill in both themes, never a ramp or a threshold. -->
-      <template v-if="shows('meter')">
       <span
         v-if="meterPercent != null"
         class="seg hide-sm ctx-meter"
-        :title="METRIC_LABEL.meter"
-        :aria-label="METRIC_LABEL.meter">
+        :title="contextTitle"
+        :aria-label="contextTitle">
+        <Icon name="context" />
+        <span class="ctx-used">{{ usedText }}</span>
+        <span class="ctx-window">/ {{ formatCtx }} -</span>
         <span
           class="meter-track"
           aria-hidden="true">
@@ -363,7 +349,7 @@
     bundleTitle,
     type BundleIdentity,
   } from "../../composables/buildstamp.ts";
-  import { contextPercent, statMenuItems, statVisible } from "./statusStats";
+  import { contextPercent, contextUsed, formatTokenCount, statMenuItems, statVisible } from "./statusStats";
   import {
     INSTANCE_CHANGED_EVENT,
     instanceAddressKey,
@@ -391,13 +377,17 @@
     healthy: boolean;
     streaming: boolean;
     messageCount: number;
+    // the chat's SPENT figure: every provider call of the session, retries included.
+    // It no longer paints on the bar - the context piece's hover names it.
     tokens: number;
     // true while `tokens` carries a run-time estimate instead of reported usage
     tokensEstimated?: boolean;
-    // the context meter's two numbers: the active branch's latest completed run
-    // (provider-reported) and the wire estimate it falls back to when no run answers
+    // the context piece's numbers: the active branch's latest completed run
+    // (provider-reported) and the wire estimate it falls back to before the first reply
     runTokens?: number;
     contextTokens?: number;
+    // the provider calls whose reports the active path holds - the hover's call count
+    calls?: number;
     // the latest response's prompt-cache share (percent); null = not reported
     cachePercent?: number | null;
     contextSize: number;
@@ -440,14 +430,13 @@
 
   // the metric labels: the glyph replaced the word on the bar, so each word lives on as
   // its zone's hover title AND accessible name. One record, so the two can never drift.
+  // The context piece is not here: its hover carries the two ruled lines (context and
+  // spent), so it reads a computed, never a fixed word.
   const METRIC_LABEL = {
-    tokens: "tokens spent, active session",
     cache: "prompt cache hit share of the latest response",
-    context: "model context window",
     liveRate: "canvas delta repaints per second (live)",
     throughput: "chunks per second, last run",
     speed: "generation speed, last run",
-    meter: "context meter - the active branch's latest run, of the model's context window",
   } as const;
 
   const shows = (id: string) => statVisible(props.hiddenStats ?? [], id);
@@ -507,15 +496,41 @@
     return String(n);
   });
 
-  // the meter's ONE number: the fill width and the printed percentage both read it, so
-  // they can never disagree; a window the provider never reported has no zone (null).
-  // The numerator is the active branch's LATEST RUN - never the session lifetime sum,
-  // which a retry sibling would swell. While a run streams the meter HOLDS the previous
-  // run's number until the run-end refresh (chat.ts) lands the new one - a mid-run
-  // freeze is the accepted shape, not a bug.
+  // the context piece's ONE number: the fill width and the printed percentage both read
+  // it, so they can never disagree; a window the provider never reported has no piece
+  // (null). The numerator is the active branch's LATEST RUN - never the session lifetime
+  // sum, which a retry sibling would swell. While a run streams the piece HOLDS the
+  // previous run's number until the run-end refresh (chat.ts) lands the new one - a
+  // mid-run freeze is the accepted shape, not a bug.
   const meterPercent = computed(() =>
     contextPercent(meterTokens(props.runTokens ?? 0, props.contextTokens ?? 0), props.contextSize),
   );
+
+  // the piece's first number: the reported run when one answered, else the estimate -
+  // marked with "~" so an estimate is never read as a measurement.
+  const contextNumber = computed(() =>
+    contextUsed(props.runTokens ?? 0, props.contextTokens ?? 0),
+  );
+  const usedText = computed(
+    () => `${contextNumber.value.estimated ? "~" : ""}${formatTokenCount(contextNumber.value.tokens)}`,
+  );
+
+  // the piece's hover AND accessible name, one string: the context line, then the spent
+  // line. Spent is the session's cumulative figure (every call, retries included), and
+  // its call count is the provider calls the active path's reports hold - a path with no
+  // stamped report (runs that predate the stamp) keeps the figure and drops the count
+  // rather than claim "0 calls".
+  const contextTitle = computed(() => {
+    const pct = meterPercent.value ?? 0;
+    const contextLine = `context: ${usedText.value} of ${formatCtx.value} (${pct}%)`;
+    const spent = `${props.tokensEstimated ? "~" : ""}${formatTokenCount(props.tokens)}`;
+    const calls = props.calls ?? 0;
+    const spentLine =
+      calls > 0
+        ? `spent in this chat: ${spent} tokens over ${calls} ${calls === 1 ? "call" : "calls"}`
+        : `spent in this chat: ${spent} tokens`;
+    return `${contextLine}\n${spentLine}`;
+  });
 
   const formatUp = computed(() => {
     const total = Math.floor(props.upSeconds);

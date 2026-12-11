@@ -8,18 +8,24 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-// sessionContextInfo is one GET /sessions/{id}/context answer: the two numbers the
-// model-switch dialog decides on - the live context estimate of the session's ACTIVE
-// PATH wire, and the context window of the model a pick would switch TO. The estimate
-// is agent.EstimateTokens over agent.DeriveWire, the same pair the compaction machinery
-// budgets with, so the dialog can never quote a number the compactor disagrees with.
+// sessionContextInfo is one GET /sessions/{id}/context answer: the numbers the status
+// bar's context piece and the model-switch dialog decide on - the live context estimate
+// of the session's ACTIVE PATH wire, the window of the model a pick would switch TO, and
+// the active path's latest completed run. The estimate is agent.EstimateTokens over
+// agent.DeriveWire, the same pair the compaction machinery budgets with, so the dialog
+// can never quote a number the compactor disagrees with.
 type sessionContextInfo struct {
 	Tokens int `json:"tokens"`
 	// RunTokens is the ACTIVE branch's latest completed run: that run's own
 	// provider-reported prompt plus completion, read off the newest stamped assistant
 	// record on the active path. No estimate lands here. 0 means no stamped run answers
 	// this path (a session whose runs predate the stamp); the client falls back to Tokens.
-	RunTokens     int    `json:"run_tokens"`
+	RunTokens int `json:"run_tokens"`
+	// Calls is how many provider calls the active path's stamped assistant records hold:
+	// every record carrying a provider report is one call, so a tool-using run contributes
+	// one per round. The hover's call count rides it; 0 means no record on the path
+	// carries a report.
+	Calls         int    `json:"calls"`
 	ContextWindow int    `json:"context_window"`
 	Model         string `json:"model,omitempty"`
 }
@@ -36,6 +42,21 @@ func stampedUsage(msgs []core.Message) (prompt, completion int) {
 		}
 	}
 	return 0, 0
+}
+
+// stampedCalls counts the provider calls the ACTIVE path's reports came from: an
+// assistant record carrying a prompt or completion report is one call. A tool-using run
+// writes one record per call, so the count is the run's calls, not its turns. A call
+// that persisted no record (a stream error, or a retried-away sibling) is not counted -
+// the count names the reports the conversation actually holds.
+func stampedCalls(msgs []core.Message) int {
+	calls := 0
+	for _, msg := range msgs {
+		if a, ok := msg.(core.Assistant); ok && (a.PromptTokens > 0 || a.CompletionTokens > 0) {
+			calls++
+		}
+	}
+	return calls
 }
 
 // pathMessages maps a stored path onto its message payloads for stampedUsage.
@@ -137,6 +158,7 @@ func (s *Server) handleSessionContext(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, sessionContextInfo{
 		Tokens:        agent.EstimateTokens(wire),
 		RunTokens:     runPrompt + runCompletion,
+		Calls:         stampedCalls(wire),
 		ContextWindow: window,
 		Model:         slot,
 	})

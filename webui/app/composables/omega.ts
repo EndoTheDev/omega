@@ -2981,12 +2981,15 @@ export async function setSessionContext(
   }
 }
 
-/** one GET /sessions/{id}/context answer: the model-switch dialog's two numbers. */
+/** one GET /sessions/{id}/context answer: the status bar's context piece and the
+    model-switch dialog's numbers. */
 export interface SessionContextInfo {
   /** the live context ESTIMATE of the active-path wire (the compactor's own budget) */
   tokens: number;
   /** the active branch's latest completed run, provider-REPORTED; 0 = no stamped run */
   run_tokens: number;
+  /** the provider calls whose reports the active path holds - the hover's call count */
+  calls: number;
   context_window: number;
   model?: string;
 }

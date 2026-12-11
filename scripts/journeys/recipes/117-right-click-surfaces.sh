@@ -150,9 +150,9 @@ step "ok: Branch forked the session (the row carries its branch mark)"
 # --- 2. the statusbar ----------------------------------------------------
 right_click_js "(() => {const b=document.querySelector('.statusbar'); const r=b.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
-assert_eq "$(menu_count)" "10" "the bar lists its nine stats plus the Reset row"
+assert_eq "$(menu_count)" "8" "the bar lists its seven stats plus the Reset row"
 checks=$(jsq '[...document.querySelectorAll(".context-menu-item .context-menu-check")].map(e=>e.textContent.trim()==="\u2713"?1:0).join("")')
-assert_eq "${checks//\"/}" "111111111" "every stat opens checked - none is hidden yet"
+assert_eq "${checks//\"/}" "1111111" "every stat opens checked - none is hidden yet"
 step "ok: the statusbar's right-click lists every stat with its check state"
 
 click_row "Message count"

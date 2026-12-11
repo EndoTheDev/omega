@@ -177,7 +177,7 @@ SURFACES = [
         "shape": {"hidden": []},
         "witnesses": [
             ("scripts/journeys/recipes/117-right-click-surfaces.sh", "count",
-             "the bar lists its nine stats plus the Reset row"),
+             "the bar lists its seven stats plus the Reset row"),
             ("scripts/journeys/recipes/117-right-click-surfaces.sh", "click",
              "Message count"),
             ("scripts/journeys/recipes/119-wire-only-menus.sh", "last",
