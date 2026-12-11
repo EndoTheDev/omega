@@ -74,7 +74,8 @@
   );
 
   const elapsedLabel = useElapsed(
-    () => props.finalMs,
+    // a stored compress row carries no duration: its 0 is "none", not a zero-length meter
+    () => (props.finalMs && props.finalMs > 0 ? props.finalMs : undefined),
     () => props.live === true,
   );
 </script>

@@ -108,7 +108,7 @@ test("an unknown call id reads nothing (a row with no live tail)", () => {
 // derivationSource is the transcript derivation's own source: from the
 // computed's declaration to the next computed. The purity pin reads it.
 function derivationSource(source: string): string {
-  const start = source.indexOf("const transcript = computed(");
+  const start = source.indexOf("const transcriptItems = computed(");
   assert.ok(start >= 0, "the transcript derivation exists");
   const end = source.indexOf("const statusLine", start);
   assert.ok(end > start, "the derivation sits ahead of the status line");

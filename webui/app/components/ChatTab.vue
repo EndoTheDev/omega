@@ -14,7 +14,7 @@
         @scroll="onScroll"
         @contextmenu="onChatContextMenu">
         <p
-          v-if="transcript.length === 0"
+          v-if="transcriptItems.length === 0"
           class="empty">
           say something to
           <span class="brand">Ωmega</span>
@@ -262,7 +262,7 @@
     type ModelSwitchChoice,
   } from "../composables/modelSwitch";
   import { dispatchCommand, COMPACT_START_LINE, COMPACT_STATE_DONE, COMPACT_STATE_START } from "../composables/commands";
-  import { pushCompactNotice } from "../composables/chat";
+  import { pushCompactNotice, retireCompactFromRows } from "../composables/chat";
   import {
     codeMenuItems,
     emptyChatMenuItems,
@@ -542,22 +542,12 @@
   // is PURE, so a landed chunk repaints one row and never re-derives the transcript.
   const restoreItems = computed(() => state.value?.restored ?? []);
   const transcriptItems = computed(() => canvasItems.value ?? restoreItems.value);
-  // The durable compress step is not drawn while the tab's live block stands for it: the
-  // live instance is the same block, and it is the one holding the total time.
-  const transcript = computed(() => {
-    const block = state.value?.compact;
-    if (!block?.summary) return transcriptItems.value;
-    return transcriptItems.value.filter(
-      (it) =>
-        !(it.kind === "tool" && it.name === "compress" && it.result === block.summary),
-    );
-  });
   // the composer's arrow-up recall reads this chat's own sent messages from the
   // transcript already in memory - no new persistence, no cross-chat history.
-  const recallHistory = computed(() => sentUserTexts(transcript.value));
+  const recallHistory = computed(() => sentUserTexts(transcriptItems.value));
   const statusLine = computed(() => state.value?.statusLine ?? "");
   const itemKey = createItemKeySource();
-  const blocks = computed(() => splitBlocks(transcript.value));
+  const blocks = computed(() => splitBlocks(transcriptItems.value));
   // the outer key rides the block's first ENTRY.
   function blockKey(block: ChatEntry[]): number {
     const first = block[0];
@@ -581,20 +571,24 @@
   // is an idle session still holding unsettled calls (a yielded turn): a send wakes it now
   // rather than waiting for the wake turn.
   const queued = computed(() => state.value?.queued ?? []);
-  // The compact block the tab shows. It is the live instance while the tab holds one: that
-  // instance carries the total time the durable row cannot, so the row it became is not
-  // drawn beside it - one compact, one block, at every moment. A reload holds no live block
-  // and renders the row itself.
+  // The compact block the tab shows. While the compact runs it is the live instance at the
+  // transcript's tail; once the store's compress step is in the rows that row takes the
+  // block over in its own place, drawn by the same component - one compact, one block.
   const liveCompact = computed(() =>
-    liveCompactOf(state.value?.compact ?? null, transcript.value),
+    liveCompactOf(state.value?.compact ?? null, transcriptItems.value),
   );
+  // the canvas panel carries the store's rows without a load: latch the live block dead as
+  // soon as its twin is drawn there, so a window that slides the row out cannot bring it back.
+  watch([transcriptItems, () => state.value?.compact?.summary], ([items]) => {
+    if (state.value) retireCompactFromRows(state.value, items);
+  });
   // the done moment's total: from the notice that opened the block to the one that closed it
   const liveCompactMs = computed(() => {
     const c = state.value?.compact;
     return c && c.closedAt != null ? c.closedAt - c.openedAt : undefined;
   });
   const waiting = computed(() => state.value?.waiting ?? []);
-  const sleeping = computed(() => !busy.value && transcriptHasPending(transcript.value));
+  const sleeping = computed(() => !busy.value && transcriptHasPending(transcriptItems.value));
   const hintText = computed(() =>
     sendHint({ busy: busy.value, sleeping: sleeping.value, hasDraft: draft.value.trim() !== "" }),
   );
@@ -606,14 +600,14 @@
     () =>
       !busy.value &&
       sessionId.value !== null &&
-      lastUserText(transcript.value) !== null &&
+      lastUserText(transcriptItems.value) !== null &&
       !state.value?.ephemeral,
   );
 
   // the retry affordance lives on the message action row. BOTH signals are derived here:
   // the run must be idle (canRetry), and the item must be the NEWEST assistant response.
   const lastAssistantId = computed(() => {
-    const items = transcript.value;
+    const items = transcriptItems.value;
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i]!;
       if (it.kind === "message" && it.role === "assistant") return it.id ?? null;
@@ -630,7 +624,7 @@
     );
   }
 
-  const liveRun = computed(() => liveRunSlice(transcript.value));
+  const liveRun = computed(() => liveRunSlice(transcriptItems.value));
   const liveLayout = computed(
     () =>
       props.appearance === "stacked" &&
@@ -646,7 +640,7 @@
   }
 
   const sessionGateBinding = computed(() =>
-    bindGateQuestions(transcript.value, pendingVerdictList.value, sessionId.value ?? null),
+    bindGateQuestions(transcriptItems.value, pendingVerdictList.value, sessionId.value ?? null),
   );
   const gateByItem = computed(() => {
     const m = new Map<TranscriptItem, NonNullable<ReturnType<typeof bindGateQuestions>["assigned"][number]["card"]>>();
@@ -670,7 +664,7 @@
 
   // one elapsed meter per phase stretch, recreated on the phase swap: the counter restarts
   // on the event that ended one phase and began the next, with a running tool's initialMs.
-  const activity = computed(() => activityPhase(transcript.value, busy.value));
+  const activity = computed(() => activityPhase(transcriptItems.value, busy.value));
   const tickLabel = ref("");
   const activityText = computed(() => {
     const a = activity.value;
@@ -854,7 +848,7 @@
 
   // the painted transcript changed: follow the tail, then re-prime the RO targets. The pinned
   // flag moves only on real scroll events, never after an append (the scroll-pinning law).
-  watch(transcript, () => {
+  watch(transcriptItems, () => {
     scrollDown();
     nextTick(resizeContentRO);
   });
@@ -884,7 +878,7 @@
   }
 
   const variantAnchorMap = computed(() =>
-    variantAnchors(transcript.value, state.value?.variants),
+    variantAnchors(transcriptItems.value, state.value?.variants),
   );
   function variantOfItem(item: TranscriptItem): VariantBlock | null {
     const st = state.value;
@@ -899,7 +893,7 @@
 
   // consecutive tool rows fold into collapsible group blocks; a variant-anchored row stays
   // in flow so its switcher stays visible
-  const groupedTranscript = computed(() => groupToolRuns(transcript.value, variantOfItem));
+  const groupedTranscript = computed(() => groupToolRuns(transcriptItems.value, variantOfItem));
   const groupedBlocks = computed(() =>
     blocks.value.map((block) => groupToolRuns(block, variantOfItem)),
   );
@@ -933,7 +927,7 @@
   function onFork(messageId: string) {
     if (refuseUnsaved("fork")) return;
     // a USER target reruns that turn immediately (replay semantics, native /chat fork).
-    const target = findMessageItem(transcript.value, messageId);
+    const target = findMessageItem(transcriptItems.value, messageId);
     if (!target) return;
     if (target.role === "user") {
       void host.replayFork(stateKey, messageId, modelValue.value, thinkingLevelWire(props.thinking));
@@ -951,7 +945,7 @@
   const prevIds = computed(() => {
     const map = new Map<string, string>();
     let prev: string | undefined;
-    for (const item of transcript.value) {
+    for (const item of transcriptItems.value) {
       if (!item.id) continue;
       if (prev) map.set(item.id, prev);
       prev = item.id;
@@ -990,7 +984,7 @@
   /** edit: the USER text loads into the draft and the fork arms at the row before it */
   function onEdit(messageId: string): void {
     if (refuseUnsaved("editing a message")) return;
-    const target = findMessageItem(transcript.value, messageId);
+    const target = findMessageItem(transcriptItems.value, messageId);
     if (!target || target.role !== "user") return;
     const prev = prevIds.value.get(messageId);
     if (!prev) return;
@@ -1052,7 +1046,7 @@
   const forkAnchor = computed(() => {
     const id = state.value?.forkFrom;
     if (!id) return null;
-    return findMessageItem(transcript.value, id) ? id : null;
+    return findMessageItem(transcriptItems.value, id) ? id : null;
   });
 
   // composer auto-focus: each pane renders only its ACTIVE tab, so the instance whose state

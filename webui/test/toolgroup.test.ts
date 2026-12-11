@@ -153,7 +153,7 @@ test("ChatTab renders the group at BOTH sites and keys on item identity", () => 
   // the grouping rides the transcript level (render-site view), never
   // a transcript mutation
   assert.match(t, /import \{ groupToolRuns, isToolRun, foldAddress, type ChatEntry \}/);
-  assert.match(t, /groupToolRuns\(transcript\.value, variantOfItem\)/);
+  assert.match(t, /groupToolRuns\(transcriptItems\.value, variantOfItem\)/);
   assert.match(t, /groupToolRuns\(block, variantOfItem\)/);
   assert.doesNotMatch(t, /groupToolRuns\(liveRun\.value\.body/);
   // the group's key is its HEAD ROW's key.

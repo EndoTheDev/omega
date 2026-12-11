@@ -145,7 +145,7 @@ describe("content-change follow (t_bef3f45e)", () => {
 
   it("the RO targets re-sync on every growth surface", () => {
     const src = chatTab();
-    const tw = src.indexOf("watch(transcript, () => {");
+    const tw = src.indexOf("watch(transcriptItems, () => {");
     assert.ok(tw !== -1, "the transcript watcher exists");
     assert.match(
       src.slice(tw, tw + 300),

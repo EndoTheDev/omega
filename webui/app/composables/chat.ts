@@ -169,6 +169,10 @@ export interface CompactBlock {
   /** when the start notice opened the block, and when the terminal notice closed it */
   openedAt: number;
   closedAt?: number;
+  /** set once the store's compress step carrying this summary is in the rows: the row is
+      the block from then on, so a window that later slides the row out cannot bring the
+      live copy back at the tail */
+  landed?: boolean;
 }
 
 /** WaitingRow is a send parked behind a running compact. */
@@ -210,17 +214,32 @@ export function pushCompactNotice(
 }
 
 /** liveCompactOf is the ONE block a tab shows for its current compact, or null once the
-    store's durable compress step is in the rows carrying the same summary - the durable
-    block replaces the live one, so a compact is never two blocks. Pure. */
+    store's durable compress step carrying the same summary is in the rows. The durable row
+    replaces the live instance, so a compact is never two blocks, and `landed` keeps the
+    live copy dead after the row slides out of the view. Pure. */
 export function liveCompactOf(
   block: CompactBlock | null,
   items: readonly TranscriptItem[],
 ): CompactBlock | null {
-  if (!block || !block.summary) return block;
-  const landed = items.some(
-    (it) => it.kind === "tool" && it.name === "compress" && it.result === block.summary,
+  if (!block || block.landed) return null;
+  if (!block.summary) return block;
+  return carriesCompact(items, block.summary) ? null : block;
+}
+
+/** carriesCompact answers whether a compress step carrying this summary is in the rows. */
+function carriesCompact(items: readonly TranscriptItem[], summary: string): boolean {
+  return items.some(
+    (it) => it.kind === "tool" && it.name === "compress" && it.result === summary,
   );
-  return landed ? null : block;
+}
+
+/** retireCompactFromRows latches the live block dead the moment its durable twin is in the
+    rows: the row draws the block from then on, in order, and a transcript window that
+    later slides the row out does not resurrect the live copy at the tail. */
+export function retireCompactFromRows(st: ChatState, items: readonly TranscriptItem[]): void {
+  const block = st.compact;
+  if (!block?.summary || block.landed) return;
+  if (carriesCompact(items, block.summary)) block.landed = true;
 }
 
 /** the dock tab's sessionRef marker for a composer-first draft. Never a real session id. */
@@ -958,6 +977,9 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
       // restore IS rendering where the canvas panel does not cover, through the cache, so rows keep their instance.
       // The run's write record rides the response: the notice row is the last transcript row.
       st.restored = restoreFor(st).apply(detail.items, sessionId, detail.files);
+      // a loaded restore that already carries this compact's compress step is its durable
+      // twin: the live block is dead, the row draws the block from here on.
+      retireCompactFromRows(st, st.restored);
       // the branch points ride the restore; absent key = plain session, [] keeps it total
       st.variants = detail.variants ?? [];
       st.loaded = true;

@@ -1,5 +1,5 @@
 #!/bin/bash
-# 125-compact-block - a compact is ONE block in the chat (Endo ruling 2026-12-12): named
+# 125-compact-block - a compact is ONE block in the chat: named
 # compress, opened by the start notice, settled by the result - never a loose text row.
 #
 # The chat here is a fresh throwaway session with nothing to fold, so the server answers

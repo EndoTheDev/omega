@@ -474,9 +474,9 @@ func TestCompactSayIsTheOneWording(t *testing.T) {
 	}
 }
 
-// TestCompactDoneLineRoundsBigNumbers pins the display rule the ruling added: a value of a
-// thousand or more rounds to the nearest hundred, a smaller one prints exactly, and the
-// line names the kept count beside the folded one.
+// TestCompactDoneLineRoundsBigNumbers pins the display rule: a value of a thousand or more
+// rounds to the nearest hundred, a smaller one prints exactly, and the line names the kept
+// count beside the folded one.
 func TestCompactDoneLineRoundsBigNumbers(t *testing.T) {
 	cases := []struct {
 		before, after, folded, kept int

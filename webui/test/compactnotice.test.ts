@@ -22,6 +22,7 @@ import {
   createChatHost,
   liveCompactOf,
   pushCompactNotice,
+  retireCompactFromRows,
   type ChatHostDeps,
   type ChatState,
   type CompactBlock,
@@ -79,8 +80,13 @@ describe("the block is the chat's one surface for a compact", () => {
     assert.match(chatTab, /liveCompactOf\(/, "one block per compact, by the pure rule");
     assert.match(
       chatTab,
+      /retireCompactFromRows\(/,
+      "the durable row takes the block over for good",
+    );
+    assert.doesNotMatch(
+      chatTab,
       /transcriptItems\.value\.filter\(/,
-      "the durable twin is not drawn while the live block stands for it",
+      "the transcript keeps the durable row in its own place",
     );
     assert.match(chatTab, /class="compact-waiting"/, "a parked send keeps its own line");
   });
@@ -185,6 +191,14 @@ describe("a compact's block: one, in place, from start to done", () => {
       liveCompactOf(block, [step(SUMMARY)]),
       null,
       "the store's step carries this summary: the durable row is the block now",
+    );
+
+    retireCompactFromRows(st, [step(SUMMARY)]);
+    assert.equal(block.landed, true, "seeing the twin latches the live copy dead");
+    assert.equal(
+      liveCompactOf(block, []),
+      null,
+      "a window that slides the row out cannot resurrect the live copy",
     );
   });
 
@@ -297,8 +311,8 @@ describe("a compact reaches the open chat as the step a reload shows", () => {
       assert.equal(landed.file, FILE, "and the folded file the block names when opened");
       assert.equal(canvasReads, 1, "the canvas panel rows were re-read too");
 
-      // the live block keeps the surface: its summary is in the rows, so the pane renders
-      // the live instance and hides the durable twin - never two blocks for one compact.
+      // the row is the block from here on: the pane draws the store's step in its place and
+      // the live instance is latched dead - never two blocks for one compact.
       const block = st.compact as CompactBlock;
       assert.equal(block.summary, SUMMARY);
       assert.equal(
@@ -306,11 +320,58 @@ describe("a compact reaches the open chat as the step a reload shows", () => {
         null,
         "the pure rule knows the store's row is this compact's twin",
       );
+      assert.equal(block.landed, true, "the handover is latched for good");
       assert.equal(
         st.statusLine,
         "",
         "the block does not leave an empty status in place of the line",
       );
+    } finally {
+      restore();
+    }
+  });
+
+  it("a turn after the compact leaves the block in order, exactly once", async () => {
+    const LATER = [
+      ...WITH_STEP,
+      { kind: "user", id: "4", content: "a later question", time: "2026-12-11T09:01:00Z" },
+      { kind: "message", id: "5", content: "a later answer", time: "2026-12-11T09:01:01Z" },
+    ];
+    const restore = stubWire(
+      () => LATER,
+      () =>
+        json({
+          kind: "command",
+          text: DONE_TEXT,
+          compact: {
+            state: COMPACT_STATE_DONE,
+            before: 15691,
+            after: 1936,
+            folded: 43,
+            summary: SUMMARY,
+            file: FILE,
+          },
+        }),
+    );
+    try {
+      const host = createChatHost(hostDeps());
+      host.ensureState("c1", SID);
+      await host.load("c1", SID);
+      await host.command("c1", "/compact");
+
+      const st = host.states.get("c1")!;
+      assert.equal(st.restored.filter(isCompressStep).length, 1, "the block is one row");
+      const at = st.restored.findIndex((it) => isCompressStep(it));
+      assert.ok(
+        at >= 0 && at < st.restored.length - 2,
+        "the block sits before the turn that followed it, not at the tail",
+      );
+      assert.equal(
+        liveCompactOf(st.compact, st.restored as readonly TranscriptItem[]),
+        null,
+        "the tail carries no second copy of the block",
+      );
+      assert.equal(st.compact?.landed, true, "the handover is latched");
     } finally {
       restore();
     }
