@@ -465,6 +465,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			}
 			if yieldReady {
 				ex.budget = inlineToolBudget
+				ex.edge = inlineBudgetEdge
 			}
 			inlineExecs = append(inlineExecs, ex)
 		}
@@ -497,6 +498,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 					}
 					if yieldReady {
 						ex.budget = inlineToolBudget
+						ex.edge = inlineBudgetEdge
 					}
 					inlineExecs = append(inlineExecs, ex)
 					continue
@@ -744,6 +746,20 @@ const defaultYieldTimeout = 15 * time.Minute
 // inlineToolBudget is the inline window a tool call gets before the RUNNING call converts.
 var inlineToolBudget = 2 * time.Second
 
+// budgetEdgeFn arms one RUNNING call's inline budget edge: fire runs when the window
+// lapses, and the returned func disarms it. The call id is the edge's address - the id the
+// ledger and the logs use - so a test can fire one call's edge without touching its siblings'.
+type budgetEdgeFn func(callID string, window time.Duration, fire func()) (disarm func())
+
+// inlineBudgetEdge arms the budget on the wall clock. It is a SEAM: a test fires the edge on
+// a signal from the call itself, because the wall clock decides WHEN a real box converts a
+// call, never WHETHER an inline-vs-escalate pin's claim holds - load delays a timer, it must
+// not red a correct loop.
+var inlineBudgetEdge budgetEdgeFn = func(_ string, window time.Duration, fire func()) func() {
+	t := time.AfterFunc(window, fire)
+	return func() { t.Stop() }
+}
+
 // inlineExec is one tool call executing inline under the inline budget. The run goroutine
 // executes the gate and the tool; the budget timer (armed when execution starts, so a gate's
 // human deliberation never escalates) may convert the RUNNING call mid-flight. The mutex is
@@ -758,6 +774,7 @@ type inlineExec struct {
 	opts         agent.LoopOptions
 	sessionID    string
 	budget       time.Duration // 0 = degraded run: block to completion, no conversion
+	edge         budgetEdgeFn  // arms this call's budget edge; read in the run goroutine
 	yieldTimeout time.Duration // the converted call's wall-clock cap
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -838,7 +855,8 @@ func (ex *inlineExec) run() {
 		gateLine = line
 	}
 	if ex.budget > 0 {
-		time.AfterFunc(ex.budget, ex.convert)
+		disarm := ex.edge(ex.call.ID, ex.budget, ex.convert)
+		defer disarm()
 	}
 	ex.start = time.Now()
 	result, err := ex.tool.Run(ex.ctx, args)
