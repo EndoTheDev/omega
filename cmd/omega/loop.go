@@ -422,7 +422,7 @@ func (lo *cliLoop) commandExtension(name, args string) error {
 
 // hostAction executes one host action a command declared. The CLI loop owns a session and
 // the mounted compactor, so `run_compact` runs the SAME compact the HTTP dispatch runs and
-// prints the same line (agent.CompactLine); an action this surface cannot execute says so
+// prints the same line (agent.CompactSay); an action this surface cannot execute says so
 // instead of vanishing: silence is the defect this path exists to fix.
 func (lo *cliLoop) hostAction(ctx context.Context, a core.CmdAction) error {
 	switch a.Type {
@@ -472,7 +472,7 @@ func (lo *cliLoop) compactBefore() int {
 }
 
 // compactor is the mounted compact face. The capsule owns the summarizer, the loop owns
-// the session: the two meet at agent.CompactSession, never at a second implementation.
+// the session: the two meet at agent.CompactSessionAt, never at a second implementation.
 func (lo *cliLoop) compactor() agent.ContextCompactor {
 	if lo.pctx == nil {
 		return nil

@@ -91,9 +91,9 @@ func carrierRows(rows []core.StoredMessage, summary string) ([]core.StoredMessag
 func TestCompactSessionAppendsTheCarrier(t *testing.T) {
 	st := &compactStore{path: userRows(5)}
 	c := &compactFace{answer: CompactAnswer{Summary: "the middle", Keep: 1}}
-	out, err := CompactSession(context.Background(), st, c, "s-1")
+	out, err := CompactSessionAt(context.Background(), st, nil, c, "s-1", 0)
 	if err != nil {
-		t.Fatalf("CompactSession: %v", err)
+		t.Fatalf("CompactSessionAt: %v", err)
 	}
 	if !out.Compacted || out.Rows != 3 || out.Kept != 1 {
 		t.Fatalf("outcome = %+v, want compacted rows=3 kept=1", out)
@@ -112,7 +112,7 @@ func TestCompactSessionAppendsTheCarrier(t *testing.T) {
 		t.Fatalf("outcome = %+v, want the compact's two token numbers", out)
 	}
 	want := fmt.Sprintf("Done: from %d to %d tokens, 3 messages folded", out.Before, out.After)
-	if got := CompactLine(out); got != want {
+	if got := CompactSay(out).Text; got != want {
 		t.Fatalf("line = %q, want %q", got, want)
 	}
 }
@@ -295,14 +295,14 @@ func TestCompactSessionRefusals(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			out, err := CompactSession(context.Background(), tt.st, tt.c, tt.id)
+			out, err := CompactSessionAt(context.Background(), tt.st, nil, tt.c, tt.id, 0)
 			if err != nil {
-				t.Fatalf("CompactSession: %v", err)
+				t.Fatalf("CompactSessionAt: %v", err)
 			}
 			if out.Compacted {
 				t.Fatalf("outcome = %+v, want a refusal", out)
 			}
-			if got := CompactLine(out); got != tt.want {
+			if got := CompactSay(out).Text; got != tt.want {
 				t.Fatalf("line = %q, want %q", got, tt.want)
 			}
 			if len(tt.st.writes) != 0 {
@@ -315,7 +315,7 @@ func TestCompactSessionRefusals(t *testing.T) {
 // TestCompactSessionNeedsABlockSurface pins the capability gap as a typed sentinel: the
 // HTTP dispatch answers 501 on it, the CLI prints its error - neither invents a result.
 func TestCompactSessionNeedsABlockSurface(t *testing.T) {
-	_, err := CompactSession(context.Background(), fakeStore{}, &compactFace{}, "s-1")
+	_, err := CompactSessionAt(context.Background(), fakeStore{}, nil, &compactFace{}, "s-1", 0)
 	if !errors.Is(err, ErrNoSessionContext) {
 		t.Fatalf("err = %v, want ErrNoSessionContext", err)
 	}
@@ -325,7 +325,7 @@ func TestCompactSessionNeedsABlockSurface(t *testing.T) {
 // caller's error to name, and it writes no block.
 func TestCompactSessionSurfacesTheCompactorError(t *testing.T) {
 	st := &compactStore{path: userRows(3)}
-	_, err := CompactSession(context.Background(), st, &compactFace{err: errors.New("compactor: upstream is down")}, "s-1")
+	_, err := CompactSessionAt(context.Background(), st, nil, &compactFace{err: errors.New("compactor: upstream is down")}, "s-1", 0)
 	if err == nil || !strings.Contains(err.Error(), "upstream is down") {
 		t.Fatalf("err = %v, want the upstream's own failure", err)
 	}

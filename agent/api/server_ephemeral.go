@@ -284,18 +284,6 @@ func (r *ephRegistry) AppendEphCompact(ctx context.Context, id string, req core.
 	return block, nil
 }
 
-// compactionCarry is what a later save brings along: the record's rows in order and the
-// compacts that named spans of them.
-func (r *ephRegistry) compactionCarry(id string) ([]core.StoredMessage, []core.ContextBlock, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	s, ok := r.records[id]
-	if !ok {
-		return nil, nil, false
-	}
-	return append([]core.StoredMessage(nil), s.rows...), append([]core.ContextBlock(nil), s.blocks...), true
-}
-
 // snapshot copies the record's items.
 func (r *ephRegistry) snapshotItems(id string) []transcriptItem {
 	r.mu.Lock()

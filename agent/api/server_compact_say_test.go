@@ -1,8 +1,8 @@
 package api
 
 // server_compact_say_test.go: the compact's four moments as a human meets them (chat line
-// and log line from ONE decision), the queue around a running compact, the unsaved chat's
-// in-memory compact and the carry a later save inherits.
+// and log line from ONE decision), the queue around a running compact, and the unsaved
+// chat's in-memory compact.
 
 import (
 	"context"
@@ -222,6 +222,77 @@ func TestASendDuringACompactWaitsThenGoesOut(t *testing.T) {
 	}
 }
 
+// TestAParkedSendNeverStartsBesideTheNextCompact pins the drain guard: when a second compact
+// takes the gate the instant the first releases, the drain that follows hands the parked row
+// to the new holder's own release instead of starting its run beside that compact.
+func TestAParkedSendNeverStartsBesideTheNextCompact(t *testing.T) {
+	s, st := newTestServerWithStore(t)
+	seedSession(t, s, st, "s-1", "one", "two", "three")
+
+	releaseA, ok := s.compacts.enter(context.Background(), "s-1")
+	if !ok {
+		t.Fatal("the compact gate refused a free session")
+	}
+	body := `{"session_id":"s-1","messages":[{"role":"user","content":"typed while compacting"}]}`
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/chat", strings.NewReader(body)))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202 (the send parked) - %s", rec.Code, rec.Body)
+	}
+
+	// The next compact is already queued on the gate when the first releases.
+	holding := make(chan struct{})
+	held := make(chan struct{})
+	releaseB := make(chan struct{})
+	go func() {
+		release, ok := s.compacts.enter(context.Background(), "s-1")
+		if !ok {
+			close(holding)
+			close(held)
+			return
+		}
+		close(holding)
+		<-releaseB
+		release()
+		close(held)
+	}()
+	releaseA()
+	<-holding
+	if !s.compacts.busy("s-1") {
+		t.Fatal("the queued compact never took the gate")
+	}
+
+	s.drainQueue("s-1")
+	if s.runs.active("s-1") {
+		t.Fatal("the parked send started a run beside the compact that took the gate")
+	}
+	if rows := s.steers.listSteers("s-1"); len(rows) == 0 {
+		t.Fatal("the drain ate the parked row instead of leaving it for the holder's release")
+	}
+
+	close(releaseB)
+	<-held
+	s.drainQueue("s-1")
+
+	deadline := time.Now().Add(testWaitTimeout)
+	for time.Now().Before(deadline) {
+		if len(s.steers.listSteers("s-1")) == 0 && !s.runs.active("s-1") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	msgs, err := st.GetMessages(context.Background(), "s-1")
+	if err != nil {
+		t.Fatalf("messages: %v", err)
+	}
+	for _, m := range msgs {
+		if u, isUser := m.(core.User); isUser && strings.Contains(u.Content, "typed while compacting") {
+			return
+		}
+	}
+	t.Fatalf("the parked message never went out: %d rows, none carrying it", len(msgs))
+}
+
 // TestACompactWaitsForTheAnsweringRun pins ruling 4's second half: a compact requested while
 // the model is answering does not race the answer - it starts once the run is done.
 func TestACompactWaitsForTheAnsweringRun(t *testing.T) {
@@ -291,82 +362,8 @@ func TestAnUnsavedChatCompactsInMemory(t *testing.T) {
 	if items := s.eph.snapshotItems(id); len(items) != 3 {
 		t.Fatalf("visible messages = %d, want the original 3 (a compact moves the context, never the chat)", len(items))
 	}
-	if _, blocks, ok := s.eph.compactionCarry(id); !ok || len(blocks) != 1 || blocks[0].Before != base {
-		t.Fatalf("carry = %+v, want the record to hold its compaction with the baseline %d", blocks, base)
-	}
-}
-
-// TestAnUnsavedChatsCompactionTravelsWhenSaved pins the save-later carry: the blocks an
-// unsaved chat made land on the session a save writes, and the derived wire keeps the
-// summary instead of replaying the folded rows.
-func TestAnUnsavedChatsCompactionTravelsWhenSaved(t *testing.T) {
-	s, st := newTestServerWithStore(t)
-	const id = "eph-carry"
-	s.eph.create(id)
-	row := strings.Repeat("one two three ", 27)
-	for i := 0; i < 4; i++ {
-		s.eph.appendHistory(id, core.NewUser(row), time.Now())
-	}
-	mountCompactor(t, s, &compactCompactor{answer: agent.CompactAnswer{
-		Summary: "carried summary", Keep: 1, ReadTokens: 250, SummaryTokens: 30,
-	}})
-	base := s.compactBefore(context.Background(), id)
-	if code, _, body := compactCall(t, s, id); code != http.StatusOK {
-		t.Fatalf("compact: %d (%s)", code, body)
-	}
-
-	rows, blocks, ok := s.eph.compactionCarry(id)
-	if !ok || len(blocks) != 1 {
-		t.Fatalf("carry = %d rows / %d blocks, want the one compact", len(rows), len(blocks))
-	}
-
-	ctx := context.Background()
-	if err := st.CreateSession(ctx, "saved", "", ""); err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	sink := agent.NewStoreTurnSink(st, "saved", "")
-	saved := agent.CarryRows(rows, blocks)
-	for _, r := range saved {
-		if err := sink.AppendTurnMessage(ctx, r.Message); err != nil {
-			t.Fatalf("append: %v", err)
-		}
-	}
-	view, err := st.GetActiveView(ctx, "saved")
-	if err != nil {
-		t.Fatalf("view: %v", err)
-	}
-	if len(view.Path) != len(saved) {
-		t.Fatalf("saved rows = %d, want %d", len(view.Path), len(saved))
-	}
-	renamed := func(old int64) int64 {
-		for i, r := range saved {
-			if r.ID == old {
-				return view.Path[i].ID
-			}
-		}
-		return 0
-	}
-	for _, w := range agent.CarryCompacts(rows, blocks, renamed) {
-		if _, err := st.AppendCompact(ctx, "saved", w); err != nil {
-			t.Fatalf("append compact: %v", err)
-		}
-	}
-	carried, err := st.ContextBlocks(ctx, "saved")
-	if err != nil {
-		t.Fatalf("blocks: %v", err)
-	}
-	if len(carried) != 1 || carried[0].Before != base {
-		t.Fatalf("saved blocks = %+v, want the carried compact with the baseline %d", carried, base)
-	}
-	wire, err := agent.SessionContext(ctx, st, "saved")
-	if err != nil {
-		t.Fatalf("context: %v", err)
-	}
-	if len(wire) != 4 {
-		t.Fatalf("saved wire = %d messages, want 4 (head + carrier pair + kept tail)", len(wire))
-	}
-	if !agent.IsCarrierResult(wire[2]) || agent.MessageText(wire[2]) != "carried summary" {
-		t.Fatalf("wire[2] = %#v, want the carried summary", wire[2])
+	if plan, ok := s.eph.EphPlan(context.Background(), id); !ok || len(plan.Blocks) != 1 || plan.Blocks[0].Before != base {
+		t.Fatalf("plan = %+v, want the record to hold its compaction with the baseline %d", plan.Blocks, base)
 	}
 }
 

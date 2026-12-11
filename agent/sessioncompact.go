@@ -263,67 +263,6 @@ func PlanRows(rows []core.StoredMessage, blocks []core.ContextBlock, sess core.S
 	return planFromRows(rows, blocks, sess)
 }
 
-// CarryCompacts maps an unsaved chat's compacts onto the rows a LATER save writes: renames
-// answers the new id of each old row, and each block's span follows the rename. The summary
-// rides the carrier row itself, so nothing but the rows and the blocks is needed.
-//
-// The save writes CarryRows, never the carrier pair: AppendCompact re-creates the pair under
-// the saved ids, and a pair written twice would replay the summary twice.
-func CarryCompacts(rows []core.StoredMessage, blocks []core.ContextBlock, renamed func(int64) int64) []core.CompactWrite {
-	if renamed == nil {
-		return nil
-	}
-	summaryOf := make(map[int64]string, len(rows))
-	for _, sm := range rows {
-		if carrier, ok := sm.Message.(core.ToolResult); ok {
-			summaryOf[sm.ID] = carrier.Content
-		}
-	}
-	out := make([]core.CompactWrite, 0, len(blocks))
-	for _, b := range blocks {
-		summary, ok := summaryOf[b.Carrier]
-		if !ok || summary == "" {
-			continue // a block whose carrier is not in the rows had nothing to carry
-		}
-		out = append(out, core.CompactWrite{
-			Summary: summary,
-			From:    renamed(b.From),
-			To:      renamed(b.To),
-			Keep:    renamed(b.Keep),
-			Tier:    b.Tier,
-			Before:  b.Before,
-			After:   b.After,
-			Sources: b.Sources,
-		})
-	}
-	return out
-}
-
-// CarryRows is the row set a save writes for an unsaved chat: every row except the carrier
-// pair each block names. AppendCompact writes that pair again under the saved ids.
-func CarryRows(rows []core.StoredMessage, blocks []core.ContextBlock) []core.StoredMessage {
-	if len(blocks) == 0 {
-		return append([]core.StoredMessage(nil), rows...)
-	}
-	carrier := make(map[int64]bool, 2*len(blocks))
-	for _, b := range blocks {
-		if b.Call != 0 {
-			carrier[b.Call] = true
-		}
-		if b.Carrier != 0 {
-			carrier[b.Carrier] = true
-		}
-	}
-	out := make([]core.StoredMessage, 0, len(rows))
-	for _, sm := range rows {
-		if carrier[sm.ID] {
-			continue
-		}
-		out = append(out, sm)
-	}
-	return out
-}
-
 // contextBlocksOf is the block read, tolerant of a store without the surface.
 func contextBlocksOf(ctx context.Context, store StoreProvider, sessionID string) []core.ContextBlock {
 	blocks, ok := store.(SessionBlockStore)
@@ -577,28 +516,17 @@ func CompactSpan(plan ContextPlan, keep int) (from, to, keepID int64, rows int, 
 	return from, to, keepID, end - start, true
 }
 
-// CompactSession compacts a session because a human asked (/compact). The session
-// PERSISTS - a compact moves the context, it never starts a new conversation. Nothing is
-// written when there is no summary to write: a boundary that drops the middle and keeps
-// nothing in its place is worse than no compact at all.
-func CompactSession(ctx context.Context, store StoreProvider, compactor ContextCompactor, sessionID string) (CompactOutcome, error) {
-	return compactSessionKeep(ctx, store, nil, compactor, sessionID, -1, 0)
-}
-
-// CompactSessionWithEph is CompactSession for a host that also holds an unsaved chat
-// registry: an `eph-` id compacts IN MEMORY there instead of being refused.
-func CompactSessionWithEph(ctx context.Context, store StoreProvider, eph EphBlockStore, compactor ContextCompactor, sessionID string) (CompactOutcome, error) {
-	return compactSessionKeep(ctx, store, eph, compactor, sessionID, -1, 0)
-}
-
-// CompactSessionAt is CompactSessionWithEph with the host's own "before" count: the number
-// its start line already logged (the same one the context counter shows), so the done line's
-// X and the start line cannot disagree. baseline <= 0 measures the wire here.
+// CompactSessionAt compacts a session because a human asked (/compact), with the host's own
+// "before" count: the number its start line already logged (the same one the context counter
+// shows), so the done line's X and the start line cannot disagree. baseline <= 0 measures the
+// wire here. The session PERSISTS - a compact moves the context, it never starts a new
+// conversation. Nothing is written when there is no summary to write: a boundary that drops
+// the middle and keeps nothing in its place is worse than no compact at all.
 func CompactSessionAt(ctx context.Context, store StoreProvider, eph EphBlockStore, compactor ContextCompactor, sessionID string, baseline int) (CompactOutcome, error) {
 	return compactSessionKeep(ctx, store, eph, compactor, sessionID, -1, baseline)
 }
 
-// CompactSessionKeep is CompactSession with the retained tail forced (keep >= 0): /new on
+// CompactSessionKeep is CompactSessionAt with the retained tail forced (keep >= 0): /new on
 // a machinery-owned conversation keeps one row as a foothold, never zero.
 func CompactSessionKeep(ctx context.Context, store StoreProvider, compactor ContextCompactor, sessionID string, keep int) (CompactOutcome, error) {
 	return compactSessionKeep(ctx, store, nil, compactor, sessionID, keep, 0)
@@ -694,12 +622,6 @@ func compactSessionKeep(ctx context.Context, store StoreProvider, eph EphBlockSt
 		Before:    before,
 		After:     after,
 	}, nil
-}
-
-// CompactLine is the one wording of a compact's answer: the compact's real numbers, or the
-// real refusal. Hosts print this verbatim - never a hand-rolled variant.
-func CompactLine(out CompactOutcome) string {
-	return CompactSay(out).Text
 }
 
 // CompactPath cuts the active path at a legacy compacted conversation's context boundary.

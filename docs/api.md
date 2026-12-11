@@ -491,8 +491,8 @@ same registration seams:
   on the session queue (202) and goes out when the compact's own drain
   starts its turn; a compact requested during a live run waits for that
   run to finish. An `eph-` session compacts in server memory (hand-run and
-  automatic), and its blocks travel with its rows for whichever save door
-  writes the chat;
+  automatic); the summary dies with the chat, like the messages it
+  replaced;
   if no command matches and the name resolves to a skill, it answers
   `{"kind":"skill","name":...,"content":...}` - the content the client
   arms as a System preamble on its next send. Unknown names are 404,

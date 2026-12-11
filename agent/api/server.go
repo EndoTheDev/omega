@@ -1802,7 +1802,7 @@ func (s *Server) manualCompactor() agent.ContextCompactor {
 }
 
 // errNoCompactFace: the store cannot hold a context boundary - the agent package's
-// sentinel, because the compact itself lives there (agent.CompactSession) and both hosts
+// sentinel, because the compact itself lives there (agent.CompactSessionAt) and both hosts
 // must see the same verdict.
 var errNoCompactFace = agent.ErrNoSessionContext
 

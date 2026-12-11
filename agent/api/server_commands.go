@@ -60,7 +60,7 @@ type compactReport struct {
 
 // compactAction is the /compact intent, declared once in core so both hosts read the same
 // name. The capsule declares it (it owns the summarizer, no store); the host holding the
-// session runs it through agent.CompactSession.
+// session runs it through agent.CompactSessionAt.
 const compactAction = core.CmdRunCompact
 
 // compactRunTimeout bounds one /compact end to end. It is deliberately not the command
@@ -217,8 +217,13 @@ func (s *Server) compactBefore(ctx context.Context, sessionID string) int {
 	return agent.ContextTokens(wire)
 }
 
-// drainQueue starts the turn that delivers rows parked while a compact ran.
+// drainQueue starts the turn that delivers rows parked while a compact ran. A compact that
+// took the gate while the releasing compact's defer ran owns the drain: its own release
+// drains the row, so a parked send never starts its run beside a compact.
 func (s *Server) drainQueue(sessionID string) {
+	if s.compacts.busy(sessionID) {
+		return
+	}
 	batch := s.steers.take(sessionID)
 	if len(batch) == 0 {
 		return

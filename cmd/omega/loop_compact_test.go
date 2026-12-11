@@ -2,7 +2,7 @@ package main
 
 // loop_compact_test.go: the CLI loop's half of the /compact contract. A capsule declares
 // the intent with no text; the loop owns the session, so it must run the compact the HTTP
-// dispatch runs - and print the SAME line (agent.CompactLine), or say why not. Silence is
+// dispatch runs - and print the SAME line (agent.CompactSay), or say why not. Silence is
 // the defect this path was carded for, so every branch here asserts a printed line.
 
 import (
