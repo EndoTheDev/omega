@@ -138,6 +138,42 @@ func (c *Compactor) tailFoldEnd(wire []core.Message, end int) int {
 			seen[sig] = true
 		}
 	}
+	if best > end {
+		best = wholeCallRows(wire, best, limit, end, callRowIndex(wire))
+	}
+	return best
+}
+
+// wholeCallRows moves a fold end forward over the rest of a call row the fold already
+// took. A retained tail must never open on a tool result whose call row went into the
+// summary, or the next request carries a tool_use_id no message names. A row that can
+// only be completed by taking the live turn leaves the fold at its base end instead.
+func wholeCallRows(wire []core.Message, best, limit, base int, rows map[string]int) int {
+	for best < len(wire) {
+		tr, ok := wire[best].(core.ToolResult)
+		if !ok {
+			return best
+		}
+		row, known := rows[tr.ToolCallID]
+		if !known || row >= best {
+			return best
+		}
+		next := best + 1
+		for next < len(wire) {
+			sibling, ok := wire[next].(core.ToolResult)
+			if !ok {
+				break
+			}
+			if r, known := rows[sibling.ToolCallID]; !known || r != row {
+				break
+			}
+			next++
+		}
+		if next > limit {
+			return base
+		}
+		best = next
+	}
 	return best
 }
 
@@ -161,8 +197,8 @@ func liveTurnStart(wire []core.Message) int {
 	return len(wire) - 1
 }
 
-// toolCallsByID indexes every tool call on the wire by its id, so a result can be compared
-// against the call it answers.
+// toolCallsByID indexes every tool call on the wire by its id. A result with no entry
+// gets no signature, so only its size can judge it.
 func toolCallsByID(wire []core.Message) map[string]core.ToolCall {
 	calls := make(map[string]core.ToolCall, 8)
 	for _, m := range wire {
@@ -177,6 +213,24 @@ func toolCallsByID(wire []core.Message) map[string]core.ToolCall {
 		}
 	}
 	return calls
+}
+
+// callRowIndex maps a call id to the index of the assistant row that carries it: a result
+// and its siblings are recognised as one row by the call rows they answer.
+func callRowIndex(wire []core.Message) map[string]int {
+	rows := make(map[string]int, 8)
+	for i, m := range wire {
+		a, ok := m.(core.Assistant)
+		if !ok {
+			continue
+		}
+		for _, call := range a.ToolCalls {
+			if call.ID != "" {
+				rows[call.ID] = i
+			}
+		}
+	}
+	return rows
 }
 
 // resultSignature is a duplicate read's whole identity: the tool, its canonical arguments

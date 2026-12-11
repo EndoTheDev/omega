@@ -736,6 +736,63 @@ func TestFoldStopsAtAPendingTurn(t *testing.T) {
 	}
 }
 
+// parallelCallRow builds the assistant row that carries several calls at once.
+func parallelCallRow(calls ...core.ToolCall) core.Assistant {
+	a := core.NewAssistant("")
+	a.ToolCalls = calls
+	return a
+}
+
+// TestFoldKeepsAParallelCallRowWhole: a large result in a row of parallel calls must not
+// leave its small sibling at the head of the retained tail. Such a tail would open on a
+// result whose call row went into the summary, and the next request would carry a
+// tool_use_id that no message names.
+func TestFoldKeepsAParallelCallRowWhole(t *testing.T) {
+	provider := numberedSummarizer("a summary", 9000, 90)
+	c := &Compactor{
+		provider: provider,
+		config: agent.CompactionConfig{
+			Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 5,
+			MaxToolResultTokens: 4000,
+		},
+	}
+	big := strings.Repeat("p", 60_000)
+	wire := []core.Message{
+		core.NewUser("the opening request"),
+		parallelCallRow(
+			core.ToolCall{ID: "c1", Name: "read", Arguments: map[string]any{"path": "big.txt"}},
+			core.ToolCall{ID: "c2", Name: "read", Arguments: map[string]any{"path": "tiny.txt"}},
+		),
+		core.NewToolResult(big, "c1", false),
+		core.NewToolResult("tiny", "c2", false),
+		core.NewAssistant("done"),
+		core.NewUser("next"),
+	}
+	out := compactWire(t, c, sessionCtx("parallel-row"), wire)
+	if len(out) != 5 {
+		t.Fatalf("compact = %d messages, want head + carrier pair + the 2 newest: %s", len(out), messageDump(out))
+	}
+	tail := out[len(out)-2:]
+	if _, ok := tail[0].(core.ToolResult); ok {
+		t.Fatalf("the retained tail opens on a tool result: %s", messageDump(out))
+	}
+	if got := agent.MessageText(tail[0]); got != "done" {
+		t.Fatalf("tail[0] = %q, want the turn after the parallel row", got)
+	}
+	prompt := summarizerPrompt(t, provider)
+	for _, want := range []struct{ name, text string }{
+		{"the large result", big},
+		{"its small sibling", "tiny"},
+	} {
+		if !strings.Contains(prompt, want.text) {
+			t.Errorf("the summary lost %s of the parallel row", want.name)
+		}
+	}
+	if provider.Calls() != 1 {
+		t.Fatalf("provider saw %d calls, want the one summarize call", provider.Calls())
+	}
+}
+
 // TestDuplicateSignatureNeedsToolArgumentsAndResult pins how a repeat is recognised: same
 // tool, same arguments, same result. Any one of the three differing is a different read.
 func TestDuplicateSignatureNeedsToolArgumentsAndResult(t *testing.T) {
