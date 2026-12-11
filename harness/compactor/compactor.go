@@ -5,7 +5,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -467,13 +471,147 @@ const summaryInstruction = "Summarize the conversation below for a context compa
 	"- descriptions of the system prompt: the model already receives it\n" +
 	"\n" +
 	"STRUCTURE: order the summary to match the conversation's chronology; one line per item; " +
-	"no commentary about the summarization itself; output only the summary.\n"
+	"no commentary about the summarization itself; output only the summary.\n" +
+	"READING FOLDED FILES: read a folded file only when the summary is not enough for the next step, and never right after a compact. If the file is gone, say so instead of guessing.\n"
 
 // foldInstruction is the extra paragraph a summary of summaries carries.
 const foldInstruction = "EARLIER SUMMARIES: the summaries below fold into this one. They replaced older turns and will not ride the conversation again, so carry every load-bearing fact they hold into your summary.\n"
 
+// foldedFileName is the pattern of a folded section inside the chat's own folder: folded-N.md,
+// N counting the chat's folds from one.
+const foldedFileName = "folded-%d.md"
+
+// writeFoldedSection stores the turns a compact is about to fold in the chat's folder, so a
+// later turn can read them back with the read tool it already has. O_EXCL picks the names,
+// so parallel compacts never share a file and need no lock.
+func writeFoldedSection(dir string, fold, middle []core.Message) (string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	n := foldedSectionCount(dir)
+	for i := 0; i < 1000; i++ {
+		path := filepath.Join(dir, fmt.Sprintf(foldedFileName, n))
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, os.ErrExist) {
+			n++
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, werr := f.WriteString(renderFoldedSection(fold, middle))
+		cerr := f.Close()
+		if werr != nil {
+			return "", werr
+		}
+		if cerr != nil {
+			return "", cerr
+		}
+		return path, nil
+	}
+	return "", fmt.Errorf("no free folded file slot in %s", dir)
+}
+
+// foldedSectionCount returns one past the highest folded-N.md already in the folder, so the
+// chat's first fold is folded-1.md.
+func foldedSectionCount(dir string) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 1
+	}
+	highest := 0
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, "folded-") || !strings.HasSuffix(name, ".md") {
+			continue
+		}
+		if n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name, "folded-"), ".md")); err == nil && n > highest {
+			highest = n
+		}
+	}
+	return highest + 1
+}
+
+// renderFoldedSection is the file a compact leaves behind: the earlier summaries it folds
+// first, then the messages it summarized, in the order the chat held them. An assistant turn
+// carries its calls too, so a folded tool row keeps the call that produced it.
+func renderFoldedSection(fold, middle []core.Message) string {
+	var b strings.Builder
+	b.WriteString("# folded section\n\n")
+	for _, m := range fold {
+		b.WriteString("## [summary]\n\n")
+		b.WriteString(agent.MessageText(m))
+		b.WriteString("\n\n")
+	}
+	for _, m := range middle {
+		b.WriteString("## [")
+		switch v := m.(type) {
+		case core.System:
+			b.WriteString("system")
+		case core.User:
+			b.WriteString("user")
+		case core.Assistant:
+			b.WriteString("assistant")
+			b.WriteString("]\n\n")
+			b.WriteString(v.Content)
+			b.WriteString(renderCalls(v.ToolCalls))
+			b.WriteString("\n\n")
+			continue
+		case core.ToolResult:
+			b.WriteString("tool")
+		}
+		b.WriteString("]\n\n")
+		b.WriteString(agent.MessageText(m))
+		b.WriteString("\n\n")
+	}
+	return b.String()
+}
+
+// renderCalls writes a folded assistant turn's tool calls, one per line.
+func renderCalls(calls []core.ToolCall) string {
+	if len(calls) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n")
+	for _, call := range calls {
+		args, err := json.Marshal(call.Arguments)
+		if err != nil {
+			args = []byte("{}")
+		}
+		fmt.Fprintf(&b, "tool call: %s %s\n", call.Name, args)
+	}
+	return b.String()
+}
+
+// foldedFilePointer names the written file to the summarizer and asks it to say where a
+// detail a later turn needs came from - the path, and the turn of the file that holds it.
+func foldedFilePointer(path string) string {
+	return "FOLDED FILE: the messages below are also written to " + path + ", in their original order. " +
+		"Name that path in the summary wherever a later turn may need a detail the summary only sketches, and say which turn of the file holds it.\n"
+}
+
+// discardFolded removes a folded file whose compact landed no summary: nothing in the chat
+// would ever point at it.
+func discardFolded(path string) {
+	if path == "" {
+		return
+	}
+	_ = os.Remove(path)
+}
+
 func (c *Compactor) summarize(ctx context.Context, fold, middle []core.Message) (string, int, int, error) {
 	instruction := summaryInstruction
+	foldedPath := ""
+	// The chat's folder comes from the run context (agent.ChatFilesDirFromContext): a chat
+	// with no stored file has none, so nothing is written for it. A failed write is not a
+	// failed compact - the summary still lands, without the pointer.
+	if dir := agent.ChatFilesDirFromContext(ctx); dir != "" {
+		if path, err := writeFoldedSection(dir, fold, middle); err == nil {
+			foldedPath = path
+			instruction += foldedFilePointer(path)
+		}
+	}
 	if len(fold) > 0 {
 		instruction += foldInstruction
 	}
@@ -516,6 +654,7 @@ func (c *Compactor) summarize(ctx context.Context, fold, middle []core.Message) 
 			summary.WriteString(e.Content)
 		case core.StreamEnd:
 			if e.FinishReason == "error" {
+				discardFolded(foldedPath)
 				return "", 0, 0, fmt.Errorf("summarize: %s", e.Error)
 			}
 			if e.PromptEvalCount != nil {
@@ -529,6 +668,7 @@ func (c *Compactor) summarize(ctx context.Context, fold, middle []core.Message) 
 
 	s := strings.TrimSpace(summary.String())
 	if s == "" {
+		discardFolded(foldedPath)
 		return "", 0, 0, fmt.Errorf("summarize: empty summary")
 	}
 	// The reported prompt counts the instruction too. The human's "before" number is what
