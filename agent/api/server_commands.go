@@ -156,7 +156,20 @@ func (s *Server) runCompact(ctx context.Context, sessionID string) (agent.Compac
 	}
 	words := agent.CompactSay(out)
 	s.logCompact(words)
+	if out.Compacted {
+		s.repaintChatPanel(sessionID)
+	}
 	return words, nil
+}
+
+// repaintChatPanel re-declares the chat panel from the store after a compact appended its
+// compress step. The canvas answers its CACHED state, and the open panes render from that
+// panel: without this push the step a reload shows would wait for one.
+func (s *Server) repaintChatPanel(sessionID string) {
+	if s.chat == nil || sessionID == "" {
+		return
+	}
+	s.chat.Push(s.chat.buildPanel(sessionID, false))
 }
 
 // logCompact writes one compact line to omega.log.

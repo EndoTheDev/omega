@@ -233,6 +233,9 @@ export interface ChatHost {
   /** mount-time restore: history + telemetry, then attach if the detail reports a live run.
       Refetch is skipped while attached/busy or already current; force = the caller KNOWS. */
   load(key: string, sessionId: string, force?: boolean): Promise<void>;
+  /** re-read the rows a compact appended - the canvas panel and the restore route - so the
+      open chat shows the compaction's compress step with no reload. */
+  refreshCompactRows(key: string): Promise<void>;
   /** subscribe to the session's live run for THIS tab (the duplicate-tab path) */
   attach(key: string): Promise<void>;
   /** the ONE send path; false when the per-session gate refused (double send, never double run). */
@@ -908,6 +911,17 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
     }
   }
 
+  // A compact appends its compress step to the session AFTER the rows the pane already
+  // renders, so an open chat shows the notice lines only until something reads them again.
+  // Both row sources the transcript can come from are re-read here - the canvas panel and
+  // the restore route - so the step lands now and reads exactly as it does after a reload.
+  async function refreshCompactRows(key: string): Promise<void> {
+    const st = states.get(key);
+    const sid = st?.sessionId;
+    if (!st || !sid) return;
+    await Promise.all([deps.canvasRefresh?.() ?? Promise.resolve(), load(key, sid, true)]);
+  }
+
   async function submit(
     key: string,
     text: string,
@@ -1069,9 +1083,14 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
         } else if (isCompact) {
           // The server's answer IS the compact's line: its own wording and its own numbers,
           // never a guess re-derived here.
-          pushCompactNotice(st, res.compact?.state ?? COMPACT_STATE_DONE, res.text ?? "");
+          const state = res.compact?.state ?? COMPACT_STATE_DONE;
+          pushCompactNotice(st, state, res.text ?? "");
           st.statusLine = "";
           void refreshContext(st);
+          // A recorded compact is a compress step the store already holds: read the rows so
+          // this open chat shows it now, not only after a reload. A skipped or failed
+          // compact appended nothing and keeps its line alone.
+          if (state === COMPACT_STATE_DONE) await refreshCompactRows(key);
         } else {
           // the first line that carries TEXT: several commands open with a blank line, which reads as nothing happened.
           // An answer with no text is an answer with NO TEXT - the fabricated "done" is precisely how /compact read as
@@ -1247,6 +1266,7 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
     ensureState,
     chatPanel,
     load,
+    refreshCompactRows,
     attach,
     submit,
     command,
