@@ -459,9 +459,12 @@
         if (state.value) pushCompactNotice(state.value, COMPACT_STATE_START, COMPACT_START_LINE);
         const res = await dispatchCommand("/compact", "", id);
         // The server's report IS the line: a skip, a done or a failure, never assumed done.
+        const compactState = res.compact?.state ?? COMPACT_STATE_DONE;
         if (state.value) {
-          pushCompactNotice(state.value, res.compact?.state ?? COMPACT_STATE_DONE, res.text ?? "");
+          pushCompactNotice(state.value, compactState, res.text ?? "");
         }
+        // a recorded compact is a row in the session: read it into this open chat now
+        if (compactState === COMPACT_STATE_DONE) await host.refreshCompactRows(stateKey);
         return res.text ?? "";
       },
       // the compact's answer lands in the pane's status line BEFORE the switch emits

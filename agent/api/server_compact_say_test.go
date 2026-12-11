@@ -441,3 +441,84 @@ func TestACompactOutlivesTheRequestThatAskedForIt(t *testing.T) {
 		t.Fatalf("blocks = %d, want the compact the dead request asked for", len(blocks))
 	}
 }
+
+// TestARecordedCompactRepaintsTheChatPanel pins the open chat's view. The canvas answers
+// its CACHED panel, so a compact that only appended rows leaves every open pane rendering
+// the rows from before it; the push is what makes the compress step appear without a
+// reload. The pushed panel is the SAME read a reload does, so the two cannot differ.
+func TestARecordedCompactRepaintsTheChatPanel(t *testing.T) {
+	s, st := newTestServerWithStore(t)
+	row := strings.Repeat("one two three ", 27)
+	seedSession(t, s, st, "s-1", row, row, row)
+	mountCompactor(t, s, &compactCompactor{answer: agent.CompactAnswer{
+		Summary: "the middle of it", Keep: 1, ReadTokens: 200, SummaryTokens: 60,
+	}})
+
+	var pushed []core.Panel
+	s.chat.SetPanelUpdate(func(p core.Panel) error {
+		pushed = append(pushed, p)
+		return nil
+	})
+
+	code, got, body := compactCall(t, s, "s-1")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", code, body)
+	}
+	if got.Compact == nil || got.Compact.State != agent.CompactStateDone {
+		t.Fatalf("report = %+v, want a done compact", got.Compact)
+	}
+	if len(pushed) != 1 {
+		t.Fatalf("panel pushes = %d, want the one repaint the recorded compact makes", len(pushed))
+	}
+	payload, ok := pushed[0].Payload.(core.ChatPayload)
+	if !ok {
+		t.Fatalf("pushed payload = %T, want the chat view-model", pushed[0].Payload)
+	}
+	if payload.Session != "s-1" {
+		t.Fatalf("pushed session = %q, want the compacted session", payload.Session)
+	}
+	var carryingCall bool
+	var summary string
+	for _, row := range payload.Rows {
+		for _, b := range row.Blocks {
+			if b.ToolCall != nil && b.ToolCall.Name == core.CompressToolName {
+				carryingCall = true
+			}
+			if b.Type == core.ChatBlockToolResult && strings.HasPrefix(b.ToolCallID, core.CompressToolName+"-") {
+				summary = b.Content
+			}
+		}
+	}
+	if !carryingCall {
+		t.Fatalf("pushed rows carry no compress call: %+v", payload.Rows)
+	}
+	if summary != "the middle of it" {
+		t.Fatalf("pushed summary = %q, want the stored summary verbatim", summary)
+	}
+}
+
+// TestASkippedCompactLeavesThePanelAlone: nothing was appended, so nothing is repainted -
+// a push there would hand every open pane a panel the store did not change.
+func TestASkippedCompactLeavesThePanelAlone(t *testing.T) {
+	s, st := newTestServerWithStore(t)
+	seedSession(t, s, st, "s-2", "only one row")
+	mountCompactor(t, s, &compactCompactor{answer: agent.CompactAnswer{
+		Summary: "the middle", Keep: 1, ReadTokens: 50, SummaryTokens: 5,
+	}})
+	pushes := 0
+	s.chat.SetPanelUpdate(func(core.Panel) error {
+		pushes++
+		return nil
+	})
+
+	code, got, body := compactCall(t, s, "s-2")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", code, body)
+	}
+	if got.Compact == nil || got.Compact.State != agent.CompactStateSkipped {
+		t.Fatalf("report = %+v, want the skipped state", got.Compact)
+	}
+	if pushes != 0 {
+		t.Fatalf("panel pushes = %d, want none for a compact that appended nothing", pushes)
+	}
+}
