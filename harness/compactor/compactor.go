@@ -317,7 +317,8 @@ func (c *Compactor) PlanCompact(ctx context.Context, req agent.CompactRequest) a
 
 // CompactNow summarizes the material a request covers and answers the summary plus the
 // tail it left verbatim. The user trigger runs through here with the gate out of the way:
-// an explicit compact outranks the nudge's veto.
+// an explicit compact outranks the nudge's veto. The live summaries the wire still shows
+// are material too: a third compact folds them into its own summary, one level higher.
 func (c *Compactor) CompactNow(ctx context.Context, req agent.CompactRequest) (agent.CompactAnswer, error) {
 	if !c.config.Enabled {
 		return agent.CompactAnswer{}, nil
@@ -327,7 +328,7 @@ func (c *Compactor) CompactNow(ctx context.Context, req agent.CompactRequest) (a
 	if end <= start {
 		return agent.CompactAnswer{}, nil
 	}
-	summary, read, written, err := c.summarize(ctx, req.Wire[start:end])
+	summary, read, written, err := c.summarize(ctx, agent.FoldMaterial(req.Wire), req.Wire[start:end])
 	if err != nil {
 		return agent.CompactAnswer{}, fmt.Errorf("compactor: %w", err)
 	}
@@ -368,7 +369,17 @@ func (c *Compactor) Compact(ctx context.Context, messages []core.Message) ([]cor
 	if end < req.LiveStart {
 		end = req.LiveStart
 	}
-	before, after := agent.CompactNumbers(base, answer, messages[req.LiveStart:end])
+	// The summaries this compact folds were part of what the model read, so the move the
+	// done line reports includes them; the in-memory wire splices from the head, which is
+	// where a folded level collapses.
+	fold := agent.FoldMaterial(messages)
+	material := messages[req.LiveStart:end]
+	carrierStart := req.LiveStart
+	if len(fold) > 0 {
+		material = append(append([]core.Message(nil), fold...), material...)
+		carrierStart = agent.HeadEnd(messages)
+	}
+	before, after := agent.CompactNumbers(base, answer, material)
 	nums := agent.CompactNums{Before: before, After: after}
 	// A compact nobody can record is a compact the NEXT run pays for again. The in-memory
 	// wire still goes back to the caller (the emergency shape), but the human hears the
@@ -391,7 +402,7 @@ func (c *Compactor) Compact(ctx context.Context, messages []core.Message) ([]cor
 		After:     after,
 		Block:     block.ID,
 	}))
-	return agent.CarrierWire(messages, req.LiveStart, end, answer.Summary, block.From, block.To), nil
+	return agent.CarrierWire(messages, carrierStart, end, answer.Summary, block.From, block.To), nil
 }
 
 // note records the session's first sight and answers whether it was seen before.
@@ -429,7 +440,7 @@ func (c *Compactor) reset(ctx context.Context, tokens int) {
 	c.baseline[session] = tokens
 }
 
-func (c *Compactor) summarize(ctx context.Context, middle []core.Message) (string, int, int, error) {
+func (c *Compactor) summarize(ctx context.Context, fold, middle []core.Message) (string, int, int, error) {
 	var b strings.Builder
 	// The summary is the only thing that survives a compact, so the classes below tell the
 	// model what must not be lost.
@@ -442,8 +453,17 @@ func (c *Compactor) summarize(ctx context.Context, middle []core.Message) (strin
 		"DROP: verbose tool output once its result is captured; duplicate reads of the same content; " +
 		"dead-end exploration - but keep the LESSON of the dead end (what was tried and why it failed).\n" +
 		"STRUCTURE: order the summary to match the conversation's chronology; " +
-		"no commentary about the summarization itself; output only the summary.\n\n")
+		"no commentary about the summarization itself; output only the summary.\n")
+	if len(fold) > 0 {
+		b.WriteString("EARLIER SUMMARIES: the summaries below fold into this one. They replaced older turns and will not ride the conversation again, so carry every load-bearing fact they hold into your summary.\n")
+	}
+	b.WriteString("\n")
 	instruction := b.String()
+	for _, m := range fold {
+		b.WriteString("- [summary] ")
+		b.WriteString(agent.MessageText(m))
+		b.WriteString("\n")
+	}
 	for _, m := range middle {
 		b.WriteString("- [")
 		switch m.(type) {

@@ -311,6 +311,15 @@ func deriveFromBlocks(rows []core.StoredMessage, blocks []core.ContextBlock) ([]
 	if len(blocks) == 0 {
 		return StoredMessages(rows), rowIDs(rows), nil
 	}
+	// A fold replaces the older summaries it carries: their carriers stop riding the wire,
+	// while their rows stay stored. Only a folder the rows can carry does the hiding, so a
+	// truncated branch keeps the summaries its own path still holds.
+	folded := make(map[string]bool, len(blocks))
+	for _, b := range blocks {
+		for _, s := range b.Sources {
+			folded[s] = true
+		}
+	}
 	carrier := make(map[int64]bool, 2*len(blocks))
 	for _, b := range blocks {
 		if b.Call != 0 {
@@ -335,6 +344,9 @@ func deriveFromBlocks(rows []core.StoredMessage, blocks []core.ContextBlock) ([]
 		}
 	}
 	for _, b := range blocks {
+		if b.ID != "" && folded[b.ID] {
+			continue
+		}
 		for _, id := range []int64{b.Call, b.Carrier} {
 			if id == 0 {
 				continue
@@ -423,6 +435,33 @@ func liveStart(wire []core.Message) int {
 		i += 2
 	}
 	return i
+}
+
+// HeadEnd is the index right after the wire's opening head: the first user message. A fold
+// replaces the carrier pairs that follow the head, so the wire it leaves splices from here.
+func HeadEnd(wire []core.Message) int {
+	for i, m := range wire {
+		if _, ok := m.(core.User); ok {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// FoldMaterial is the live summaries a compact folds into its own: the carrier results
+// between the head and the live rows, oldest first. Two of them mean the new summary
+// carries them forward at one level higher, exactly as core.FoldTarget decides from the
+// blocks; fewer mean nothing folds. The summaries ride the wire as messages, so the
+// summarizer reads the same text the model read.
+func FoldMaterial(wire []core.Message) []core.Message {
+	var out []core.Message
+	for i := HeadEnd(wire); i+1 < len(wire) && IsCarrierCall(wire[i]) && IsCarrierResult(wire[i+1]); i += 2 {
+		out = append(out, wire[i+1])
+	}
+	if len(out) < 2 {
+		return nil
+	}
+	return out
 }
 
 // IsCarrierCall reports a compact's compress tool call.
@@ -600,15 +639,24 @@ func compactSessionKeep(ctx context.Context, store StoreProvider, eph EphBlockSt
 	if baseline <= 0 {
 		baseline = ContextTokens(plan.Wire)
 	}
-	before, after := CompactNumbers(baseline, answer, plan.Wire[plan.LiveStart:tailStart])
+	// The tier and the folded sources ride this same append as block data: the summary a
+	// third compact writes lands one level higher and names the live summaries it carries,
+	// so the next derivation shows one carrier where the chat used to show two.
+	tier, sources := core.FoldTarget(plan.Blocks)
+	material := plan.Wire[plan.LiveStart:tailStart]
+	if fold := FoldMaterial(plan.Wire); len(fold) > 0 {
+		material = append(append([]core.Message(nil), fold...), material...)
+	}
+	before, after := CompactNumbers(baseline, answer, material)
 	block, err := appendCompact(core.CompactWrite{
 		Summary: answer.Summary,
 		From:    from,
 		To:      to,
 		Keep:    keepID,
-		Tier:    1,
+		Tier:    tier,
 		Before:  before,
 		After:   after,
+		Sources: sources,
 	})
 	if err != nil {
 		return CompactOutcome{}, err

@@ -39,10 +39,53 @@ type CompactWrite struct {
 	From    int64
 	To      int64
 	Keep    int64
+	// Tier is the level the new summary lands at; the default (0 or 1) lets a writer
+	// resolve it from the block structure. Sources names the live blocks the summary folds.
 	Tier    int
 	Before  int
 	After   int
 	Sources []string
+}
+
+// LiveBlocks answers the blocks the wire still shows: every block no other block names in
+// its Sources, in the order the compacts landed.
+func LiveBlocks(blocks []ContextBlock) []ContextBlock {
+	folded := make(map[string]bool, len(blocks))
+	for _, b := range blocks {
+		for _, s := range b.Sources {
+			if s != "" {
+				folded[s] = true
+			}
+		}
+	}
+	out := make([]ContextBlock, 0, len(blocks))
+	for _, b := range blocks {
+		if b.ID != "" && folded[b.ID] {
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+// FoldTarget resolves a compact's place in the block structure: two live summaries and a
+// third compact mean the older ones fold into one summary one level higher, so the wire
+// holds at most two levels of summaries. One or no live summary means tier 1, nothing folded.
+func FoldTarget(blocks []ContextBlock) (tier int, sources []string) {
+	live := LiveBlocks(blocks)
+	if len(live) < 2 {
+		return 1, nil
+	}
+	tier = 1
+	for _, b := range live {
+		if b.Tier > tier {
+			tier = b.Tier
+		}
+		if b.ID != "" {
+			sources = append(sources, b.ID)
+		}
+	}
+	return tier + 1, sources
 }
 
 type Session struct {

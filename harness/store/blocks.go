@@ -49,6 +49,16 @@ func (s *Store) AppendCompact(ctx context.Context, sessionID string, req core.Co
 	if !s.sessionFileExists(sessionID) {
 		return core.ContextBlock{}, fmt.Errorf("store: session %q does not exist", sessionID)
 	}
+	// The block structure's own law resolves the level when the caller left the default:
+	// two live summaries and a third compact mean the older ones fold into one summary one
+	// level higher. A caller that names the level (2 or higher) keeps its own pair.
+	if block.Tier <= 1 {
+		f, err := s.readSessionFile(sessionID)
+		if err != nil {
+			return core.ContextBlock{}, err
+		}
+		block.Tier, block.Sources = core.FoldTarget(f.blocks)
+	}
 	// The carrier rides the active leaf: the tree must place it after the row the compact
 	// left live, never beside an abandoned variant.
 	leaf, err := s.leafID(ctx, sessionID)
