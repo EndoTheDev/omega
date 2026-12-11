@@ -1057,7 +1057,7 @@ func TestWorkspaceEscapeChainRunsNoPart(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(ws, "marker.txt")
-	command := "echo pwned > marker.txt && cat ../target.txt"
+	command := "echo pwned > marker.txt && cat " + target
 
 	rev := newCountingReviewer(t)
 	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
@@ -1103,21 +1103,31 @@ func TestWorkspaceEscapeIsNeverCached(t *testing.T) {
 
 // TestWorkspaceEscapeDirArgumentAsks: shell.run's own working directory is part of the
 // fence - a `dir` outside the workspace asks, even when the command's paths are relative.
+// The gate trims the argument the same way the shell tool does, so a padded absolute dir
+// cannot smuggle the command out.
 func TestWorkspaceEscapeDirArgumentAsks(t *testing.T) {
 	ws := t.TempDir()
 	outside := t.TempDir()
-	rev := newCountingReviewer(t)
-	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
-	_, err := g.Gate(runWorkspaceCtx(ws), "shell.run",
-		map[string]any{"command": "cat notes.txt", "dir": outside})
-	if err == nil {
-		t.Fatal("a command run from a folder outside the workspace must ask")
+	cases := []struct{ name, dir string }{
+		{"absolute", outside},
+		{"padded absolute", " " + outside},
 	}
-	if fv.asked() != 1 {
-		t.Fatalf("asks = %d, want 1", fv.asked())
-	}
-	if !strings.Contains(fv.card.Body, filepath.Clean(outside)) {
-		t.Fatalf("card body %q does not name the working folder %q", fv.card.Body, outside)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rev := newCountingReviewer(t)
+			g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+			_, err := g.Gate(runWorkspaceCtx(ws), "shell.run",
+				map[string]any{"command": "cat notes.txt", "dir": tc.dir})
+			if err == nil {
+				t.Fatal("a command run from a folder outside the workspace must ask")
+			}
+			if fv.asked() != 1 {
+				t.Fatalf("asks = %d, want 1", fv.asked())
+			}
+			if !strings.Contains(fv.card.Body, filepath.Clean(outside)) {
+				t.Fatalf("card body %q does not name the working folder %q", fv.card.Body, outside)
+			}
+		})
 	}
 }
 
@@ -1165,5 +1175,103 @@ func TestWorkspaceUnscopedRunIsNotApplicable(t *testing.T) {
 	}
 	if fv.asked() != 0 || rev.consulted() != 0 {
 		t.Fatalf("unscoped benign traffic asked someone: asks=%d consults=%d", fv.asked(), rev.consulted())
+	}
+}
+
+// --- the run's own chat folder ---
+
+// ownChatFile seeds <home>/data/sessions/<id>/<name> under a gate's home and returns the
+// path. That folder is where the fold writes a chat's tool results.
+func ownChatFile(t *testing.T, home, id, name string) string {
+	t.Helper()
+	dir := filepath.Join(home, "data", "sessions", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("folded tool result"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestOwnChatFolderReadDoesNotAsk: the loop reads its own folded tool results by design,
+// so a read of this chat's folder runs with no card and no consult.
+func TestOwnChatFolderReadDoesNotAsk(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	file := ownChatFile(t, g.config().Home, "sess-own", "tool-result-1.txt")
+	ctx := agent.WithSessionID(runWorkspaceCtx(ws), "sess-own")
+	if _, err := g.Gate(ctx, "shell.run", map[string]any{"command": "cat " + file}); err != nil {
+		t.Fatalf("a read in the run's own chat folder was refused: %v", err)
+	}
+	if fv.asked() != 0 {
+		t.Fatalf("a read in the own chat folder asked the human (%d)", fv.asked())
+	}
+	if rev.consulted() != 0 {
+		t.Fatal("a read in the own chat folder consulted the reviewer")
+	}
+	if g.cache.Len() != 0 {
+		t.Fatal("a benign read touched the cache")
+	}
+}
+
+// TestOwnChatFolderSiblingReadAsks: every OTHER chat's folder is outside the workspace.
+func TestOwnChatFolderSiblingReadAsks(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	file := ownChatFile(t, g.config().Home, "sess-other", "tool-result-1.txt")
+	ctx := agent.WithSessionID(runWorkspaceCtx(ws), "sess-own")
+	if _, err := g.Gate(ctx, "shell.run", map[string]any{"command": "cat " + file}); err == nil {
+		t.Fatal("a read of another chat's folder must ask")
+	}
+	if fv.asked() != 1 {
+		t.Fatalf("asks = %d, want 1", fv.asked())
+	}
+	if rev.consulted() != 0 {
+		t.Fatal("the reviewer decided a read of another chat's folder")
+	}
+	if !strings.Contains(fv.card.Body, filepath.Clean(file)) {
+		t.Fatalf("card body %q does not name the path %q", fv.card.Body, file)
+	}
+}
+
+// TestOwnChatFolderWriteAsks: the exemption is read-only - a write in the own folder is an
+// escape like any other.
+func TestOwnChatFolderWriteAsks(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	dir := filepath.Join(g.config().Home, "data", "sessions", "sess-own")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "out.txt")
+	ctx := agent.WithSessionID(runWorkspaceCtx(ws), "sess-own")
+	if _, err := g.Gate(ctx, "shell.run", map[string]any{"command": "echo hi > " + target}); err == nil {
+		t.Fatal("a write in the own chat folder must ask")
+	}
+	if fv.asked() != 1 {
+		t.Fatalf("asks = %d, want 1", fv.asked())
+	}
+	if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
+		t.Fatalf("the refused write still created the file: %v", statErr)
+	}
+}
+
+// TestOwnChatFolderNoSessionAsks: with no session id there is no exempt folder, so the
+// same read is an ordinary outside read.
+func TestOwnChatFolderNoSessionAsks(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	file := ownChatFile(t, g.config().Home, "sess-own", "tool-result-1.txt")
+	if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": "cat " + file}); err == nil {
+		t.Fatal("a read with no session id must ask")
+	}
+	if fv.asked() != 1 {
+		t.Fatalf("asks = %d, want 1", fv.asked())
 	}
 }

@@ -204,7 +204,7 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 	)
 	if toolName == "shell.run" && strings.TrimSpace(command) != "" {
 		p = Parse(command)
-		risk = AssessScope(p, command, workspaceFor(ctx, args))
+		risk = AssessScope(p, command, workspaceFor(ctx, args, live.Home))
 	}
 
 	// The safeagents lane: request-only detectors over EVERY tool call. In the log-only
@@ -233,9 +233,9 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 	if !risk.WouldInterrupt {
 		return "", nil // benign traffic: no review, no calls, no rows
 	}
-	// A reach outside the workspace is the human's question, never the model's: the
-	// reviewer's approve is not the yes the trust ruling asks for, so the escape lane
-	// decides before the cache and before any reviewer consult.
+	// A reach outside the workspace is the human's question, never the model's: a model
+	// approve does not stand in for the user's yes, so the escape lane decides before the
+	// cache and before any reviewer consult.
 	if escapes := escapeFindings(risk.Findings); len(escapes) > 0 {
 		return g.escapeLane(ctx, command, risk, escapes, start)
 	}
@@ -355,9 +355,13 @@ const WorkspaceEscapeStep = "workspace_escape"
 // the fence is not applicable - see Workspace. The shell tool resolves its working
 // directory the same way (harness/terminal/shelltool.go, dirOverride): keep the two in
 // step, or this fence judges relative paths against a folder the command never ran in.
-func workspaceFor(ctx context.Context, args map[string]any) Workspace {
+//
+// The run's own chat folder rides along as the read exemption (ReadRoot): the loop reads
+// folded tool results from there, so a read there must not ask.
+func workspaceFor(ctx context.Context, args map[string]any, home string) Workspace {
 	ws := Workspace{Root: core.RunWorkspace(ctx)}
 	if d, _ := args["dir"].(string); strings.TrimSpace(d) != "" {
+		d = strings.TrimSpace(d)
 		switch {
 		case filepath.IsAbs(d):
 			ws.CWD = d
@@ -365,7 +369,19 @@ func workspaceFor(ctx context.Context, args map[string]any) Workspace {
 			ws.CWD = filepath.Join(ws.Root, d)
 		}
 	}
+	ws.ReadRoot = ownChatFolder(ctx, home)
 	return ws
+}
+
+// ownChatFolder is the run's own chat folder: <omega home>/data/sessions/<session id>/,
+// the sibling of the session's jsonl file and the place the fold writes tool results.
+// Empty means no exemption: no home, no session id, or an id that is not a plain name.
+func ownChatFolder(ctx context.Context, home string) string {
+	id := agent.SessionIDFromContext(ctx)
+	if home == "" || id == "" || strings.ContainsAny(id, `/\`) {
+		return ""
+	}
+	return filepath.Join(home, "data", "sessions", id)
 }
 
 // escapeFindings returns the reach-outside hits in a risk.
@@ -392,12 +408,11 @@ func escapeReason(escapes []Finding, command string) string {
 }
 
 // escapeLane decides a command whose text names a path outside the run's workspace. The
-// reviewer is never consulted (its approve is not the human yes the trust ruling asks
-// for); the card carries the command as the model wrote it and the paths it reached for;
-// only an approve runs it. Nothing is cached - an approved escape must not replay as a
-// standing verdict, and a refusal is situational. Background origins (cron, a delegate
-// child) never block on a human and refuse with the reason, exactly like the escalation
-// lane.
+// reviewer is never consulted (a model approve does not stand in for the user's yes); the
+// card carries the command as the model wrote it and the paths it reached for; only an
+// approve runs it. Nothing is cached - an approved escape must not replay as a standing
+// verdict, and a refusal is situational. Background origins (cron, a delegate child)
+// never block on a human and refuse with the reason, exactly like the escalation lane.
 func (g *Gate) escapeLane(ctx context.Context, command string, risk Risk, escapes []Finding, start time.Time) (string, error) {
 	origin := core.RunOriginFromContext(ctx)
 	session := agent.SessionIDFromContext(ctx)

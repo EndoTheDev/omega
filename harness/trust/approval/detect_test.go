@@ -45,6 +45,10 @@ func TestWorkspaceFence(t *testing.T) {
 		{cmd: "cat ~/notes.md", want: "notes.md"},
 		{cmd: `cat "~/notes.md"`, want: "~"},
 		{cmd: "cat $HOME/notes.md", want: "notes.md"},
+		{cmd: `cat %USERPROFILE%\notes.md`, want: "notes.md"},
+		{cmd: "cat $USERPROFILE/notes.md", want: "notes.md"},
+		{cmd: "FOO=/etc/passwd cat x", want: "passwd"},
+		{cmd: "curl -o/etc/passwd x", want: "passwd"},
 		{cmd: `cp Q:\elsewhere\x.txt .`, want: "elsewhere"},
 	}
 	for _, tc := range outCases {
@@ -84,6 +88,13 @@ func TestWorkspaceFence(t *testing.T) {
 		if got := Reaches("ls "+upper, wsFence); len(got) != 0 {
 			t.Errorf("another case of the same folder flagged: %+v", got)
 		}
+		// a bare drive root is a path (C:\), not a cmd flag
+		if got := Reaches("ls /c", wsFence); len(got) == 0 {
+			t.Error("a bare drive root is not seen as a reach")
+		}
+		if got := Reaches("ls /C", wsFence); len(got) != 0 {
+			t.Errorf("an uppercase cmd flag read as a drive root: %+v", got)
+		}
 	}
 	// No workspace = not applicable. Never a pass: nothing is reported either way.
 	if got := Reaches("cat /etc/hosts", Workspace{}); len(got) != 0 {
@@ -91,10 +102,10 @@ func TestWorkspaceFence(t *testing.T) {
 	}
 }
 
-// TestPhase1EscapeProbes is the regression set for the measured ground: the seven probes
-// from the phase 1 report (card t_ea273cd3, 2026-12-11). Six name a path and must read as
-// a reach; `pwd` names none, so there is nothing for a text fence to judge. The set stays
-// red for anything that stops asking: a broken shape here was a live escape.
+// TestPhase1EscapeProbes is the regression set measured on the product before the fence:
+// six probes name a path and must read as a reach; `pwd` names none, so there is nothing
+// for a text fence to judge. The set stays red for anything that stops asking: a broken
+// shape here was a live escape.
 func TestPhase1EscapeProbes(t *testing.T) {
 	wsFence := Workspace{Root: `D:\Code\omega\.worktrees\t_ea273cd3`}
 	probes := []struct {
@@ -127,8 +138,41 @@ func TestPhase1EscapeProbes(t *testing.T) {
 	}
 }
 
-// TestWorkspaceFenceKeepsTheLegacyRules: the new rule rides the existing vocabulary and
-// leaves every other rule's routing where it was.
+// TestWorkspaceOwnChatFolderIsReadOnlyExempt pins the read exemption: the run's own chat
+// folder never asks for a READ, while a write there and a read of any other chat still do.
+// With no ReadRoot there is no exemption at all.
+func TestWorkspaceOwnChatFolderIsReadOnlyExempt(t *testing.T) {
+	ws := t.TempDir()
+	home := t.TempDir()
+	own := filepath.Join(home, "data", "sessions", "sess-own")
+	sibling := filepath.Join(home, "data", "sessions", "sess-other")
+	fence := Workspace{Root: ws, ReadRoot: own}
+
+	cases := []struct {
+		name  string
+		cmd   string
+		reach bool
+	}{
+		{"read a folded tool result", "cat " + filepath.Join(own, "tool-result.txt"), false},
+		{"list the own folder", "ls -la " + own, false},
+		{"read a sibling chat", "cat " + filepath.Join(sibling, "tool-result.txt"), true},
+		{"write inside the own folder", "echo hi > " + filepath.Join(own, "out.txt"), true},
+		{"glued redirect inside the own folder", "echo hi 2>" + filepath.Join(own, "err.txt"), true},
+		{"remove inside the own folder", "rm " + filepath.Join(own, "tool-result.txt"), true},
+		{"tee inside the own folder", "echo hi | tee " + filepath.Join(own, "copy.txt"), true},
+	}
+	for _, tc := range cases {
+		got := Reaches(tc.cmd, fence)
+		if tc.reach != (len(got) > 0) {
+			t.Errorf("%s: reach=%v, want %v (%q -> %+v)", tc.name, len(got) > 0, tc.reach, tc.cmd, got)
+		}
+	}
+	// no session folder means no exemption: the same read is an ordinary outside read
+	if got := Reaches("cat "+filepath.Join(own, "tool-result.txt"), Workspace{Root: ws}); len(got) == 0 {
+		t.Error("a read in the chat folder passed with no ReadRoot set")
+	}
+}
+
 func TestWorkspaceFenceKeepsTheLegacyRules(t *testing.T) {
 	ws := Workspace{Root: t.TempDir()}
 	r := AssessScope(Parse("rm notes.md"), "rm notes.md", ws)

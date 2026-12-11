@@ -72,7 +72,6 @@ func MaxSeverity(findings []Finding) Severity {
 // machine's destructive set - the label tells the truth about the rule, it does not change
 // what the rule does.
 var reasonSeverity = map[string]Severity{
-	"outside-workspace":    SeverityHigh,
 	"system-control":       SeverityHigh,
 	"process-control":      SeverityHigh,
 	"file-writes":          SeverityHigh,
@@ -198,6 +197,11 @@ type Workspace struct {
 	// CWD is where the command actually runs (shell.run's `dir`), when it differs from
 	// Root. Relative paths resolve here; a CWD outside Root is itself a reach.
 	CWD string
+	// ReadRoot is the run's OWN chat folder (<omega home>/data/sessions/<session id>/).
+	// The loop reads folded tool results and folded sections from there by design, so a
+	// READ there never asks. A WRITE there and a read of any OTHER chat stay reaches.
+	// Empty means no exemption (no home, no session id): the fence behaves as before.
+	ReadRoot string
 }
 
 // Scoped reports whether the fence has a root to judge against.
@@ -216,6 +220,8 @@ type Reach struct {
 // RAW command text, not the parsed words: the shell tokeniser treats a backslash as an
 // escape, so a windows path (C:\Users\..., all backslashes) never survives the parse. An
 // unscoped Workspace returns nothing (not applicable - see Workspace).
+//
+// The run's own chat folder is the one exempt place, and only for reads: see Workspace.
 func Reaches(command string, ws Workspace) []Reach {
 	if !ws.Scoped() {
 		return nil
@@ -225,11 +231,13 @@ func Reaches(command string, ws Workspace) []Reach {
 	if ws.CWD != "" {
 		base = filepath.Clean(ws.CWD)
 	}
+	writePaths, writes := scanWrites(command, base)
 	var out []Reach
 	seen := map[string]bool{}
 	// the command's own working folder is a reach when it sits outside: every relative
-	// path in the command then lands outside the workspace too.
-	if !insideWorkspace(root, base) {
+	// path in the command then lands outside the workspace too. A read-only command run
+	// from the run's own chat folder is the one exemption.
+	if !insideWorkspace(root, base) && (writes || !insideWorkspace(ws.ReadRoot, base)) {
 		out = append(out, Reach{Resolved: base})
 		seen[base] = true
 	}
@@ -237,6 +245,9 @@ func Reaches(command string, ws Workspace) []Reach {
 		r, ok := reachWord(root, base, w)
 		if !ok || seen[r.Resolved] {
 			continue
+		}
+		if insideWorkspace(ws.ReadRoot, r.Resolved) && !writePaths[pathKey(r.Resolved)] {
+			continue // a read in the run's own chat folder: the loop's own folded content
 		}
 		seen[r.Resolved] = true
 		out = append(out, r)
@@ -286,8 +297,8 @@ func reachWord(root, base, word string) (Reach, bool) {
 	}
 	// user-home references are an escape by rule, before any resolution: the tool cannot
 	// know the home directory is outside, it knows the command left the workspace's tree
-	// the moment it wrote the tilde down.
-	if strings.HasPrefix(w, "~") || strings.Contains(w, "$HOME") || strings.Contains(w, "${HOME}") {
+	// the moment it wrote the reference down.
+	if homeReference(w) {
 		return Reach{Word: word, Resolved: w}, true
 	}
 	// the null device holds nothing back and writes nothing down: naming it is not a
@@ -309,20 +320,76 @@ func reachWord(root, base, word string) (Reach, bool) {
 	return r, true
 }
 
-// normalizeWord strips the decorators a path wears in shell text: a flag assignment
-// (--out=/x), curl's file shorthand (@/x), and quotes the tokenizer left in a
-// single-quoted segment.
+// normalizeWord strips the decorators a path wears in shell text: a variable assignment
+// (FOO=/x, --out=/x), a flag glued onto its value (-o/etc/hosts), curl's file shorthand
+// (@/x), and quotes the tokenizer left in a single-quoted segment.
 func normalizeWord(raw string) string {
 	w := strings.TrimSpace(raw)
 	if w == "" || strings.Contains(w, "://") {
 		return ""
 	}
-	if i := strings.Index(w, "="); i > 0 && strings.HasPrefix(w, "-") {
+	if i := strings.Index(w, "="); i > 0 && assignmentName(w[:i]) {
 		w = w[i+1:]
+	}
+	if strings.HasPrefix(w, "-") {
+		if i := strings.IndexAny(w, `/\`); i > 1 && isFlagPrefix(w[:i]) {
+			w = w[i:]
+		}
 	}
 	w = strings.TrimPrefix(w, "@")
 	w = strings.Trim(w, `"'`)
 	return w
+}
+
+// assignmentName reports a shell variable or flag name before an '=': FOO, PATH, --out.
+func assignmentName(s string) bool {
+	if s == "" {
+		return false
+	}
+	if s[0] == '-' {
+		return true
+	}
+	for i, r := range s {
+		switch {
+		case r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z':
+		case i > 0 && r >= '0' && r <= '9':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// isFlagPrefix reports a short flag glued onto a path (-o, -I, --out): letters, digits,
+// dashes and underscores only.
+func isFlagPrefix(s string) bool {
+	if s == "" || s[0] != '-' {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r == '-' || r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// homeReference names a user-home spelling: the tilde, $HOME (in either brace form), and
+// the windows profile spellings. A home reference is a reach by rule; the tool cannot
+// know where the home lands, but the command left the workspace tree by writing it.
+func homeReference(w string) bool {
+	if strings.HasPrefix(w, "~") {
+		return true
+	}
+	up := strings.ToUpper(w)
+	for _, ref := range []string{"$HOME", "$USERPROFILE", "%USERPROFILE%", "$HOMEPATH", "$HOMEDRIVE"} {
+		if strings.Contains(up, ref) {
+			return true
+		}
+	}
+	return false
 }
 
 // nullDevices: the sink that keeps nothing. Naming one reaches no place that outlives the
@@ -330,10 +397,13 @@ func normalizeWord(raw string) string {
 var nullDevices = set("/dev/null", "nul")
 
 // looksLikePath: a bare word is not a path; a "." / ".." word is, and so is anything
-// carrying a separator or a volume name. A single-letter cmd-style flag (/c, /S) is a
+// carrying a separator or a volume name. A single-letter cmd-style flag (/C, /S) is a
 // flag, not a path - anything deeper is a path.
 func looksLikePath(w string) bool {
 	if w == "." || w == ".." {
+		return true
+	}
+	if _, ok := msysDrivePath(w); ok {
 		return true
 	}
 	if strings.HasPrefix(w, "/") && len(w) <= 3 && !strings.ContainsAny(w[1:], `/\`) {
@@ -366,13 +436,23 @@ func resolvePathWord(base, w string) string {
 
 // msysDrivePath maps the POSIX spelling of a windows drive path (/c/Users/...) to its
 // drive form (C:\Users\...): a bash-backed shell on windows names every drive that way,
-// and the path is a real escape whoever typed it.
+// and the path is a real escape whoever typed it. A bare root (/c) maps to C:\, but only
+// in lowercase: the documented cmd flags (/C, /S, /D) keep reading as flags.
 func msysDrivePath(w string) (string, bool) {
-	if runtime.GOOS != "windows" || len(w) < 3 || w[0] != '/' || w[2] != '/' {
+	if runtime.GOOS != "windows" || len(w) < 2 || w[0] != '/' {
 		return "", false
 	}
 	c := w[1]
 	if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+		return "", false
+	}
+	if len(w) == 2 {
+		if c < 'a' || c > 'z' {
+			return "", false
+		}
+		return strings.ToUpper(string(c)) + ":" + string(filepath.Separator), true
+	}
+	if w[2] != '/' {
 		return "", false
 	}
 	return filepath.Clean(strings.ToUpper(string(c)) + ":" + string(filepath.Separator) + w[3:]), true
@@ -393,6 +473,153 @@ func insideWorkspace(root, path string) bool {
 		return true
 	}
 	return strings.HasPrefix(p, strings.TrimSuffix(r, string(filepath.Separator))+string(filepath.Separator))
+}
+
+// pathKey folds a resolved path for the write-target set: cleaned, and case-folded on
+// windows where NTFS compares names in one case.
+func pathKey(p string) string {
+	p = filepath.Clean(p)
+	if runtime.GOOS == "windows" {
+		p = strings.ToLower(p)
+	}
+	return p
+}
+
+// writeCommands create, remove or rewrite a path named on their line.
+var writeCommands = set(
+	"tee", "rm", "rmdir", "unlink", "shred", "truncate", "dd", "mv", "cp", "rsync",
+	"ln", "install", "patch", "touch", "mkdir", "chmod", "chown", "chgrp", "tar",
+	"unzip", "gzip", "gunzip", "zip")
+
+// rawTokens splits a command into shell words as written, keeping backslashes and quote
+// contents. Parse's tokeniser eats backslashes (a windows path arrives as fragments), so
+// the write scan reads the text itself. Whitespace and the control operators end a word;
+// the redirection characters stay inside the token, so 2>out.txt reads as one word.
+func rawTokens(command string) []string {
+	var out []string
+	var cur strings.Builder
+	var quote rune
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+	}
+	for _, r := range command {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			quote = r
+		case r == ' ' || r == '	' || r == '\r' || r == '\n',
+			r == ';' || r == '|' || r == '(' || r == ')':
+			flush()
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	flush()
+	return out
+}
+
+// tokenWrites reports a writer command anywhere in the token list: a file command, or an
+// in-place editor. The scan is coarse and covers the whole command, because a missed
+// write is a silent escape while a false ask costs a click.
+func tokenWrites(toks []string) bool {
+	for i, tok := range toks {
+		b := baseWord(tok)
+		if writeCommands[b] {
+			return true
+		}
+		if b == "sed" {
+			for _, a := range toks[i+1:] {
+				if a == "-i" || strings.HasPrefix(a, "-i.") || strings.HasPrefix(a, "--in-place") {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// redirectWrite classifies one token as a redirection. target is a glued operand, awaits
+// says the operand is the next word, and isRedirect false means no redirection at all.
+// A descriptor duplication (2>&1) redirects no file and counts as no write.
+func redirectWrite(w string) (target string, awaits, isRedirect bool) {
+	body := strings.TrimLeft(w, "0123456789")
+	switch {
+	case body == ">", body == ">>", body == "&>", body == "&>>", body == ">|":
+		return "", true, true
+	case strings.HasPrefix(body, "<>"):
+		return body[2:], false, true
+	case strings.HasPrefix(body, ">&"), strings.HasPrefix(body, "<&"):
+		tail := body[2:]
+		switch {
+		case tail == "":
+			return "", true, true
+		case isFDOperand(tail):
+			return "", false, true
+		}
+		return tail, false, true
+	case strings.HasPrefix(body, "&>>"):
+		return body[3:], false, true
+	case strings.HasPrefix(body, "&>"):
+		return body[2:], false, true
+	case strings.HasPrefix(body, ">|"):
+		return body[2:], false, true
+	case strings.HasPrefix(body, ">>"):
+		return body[2:], false, true
+	case strings.HasPrefix(body, ">"):
+		if tail := body[1:]; tail != "" && !strings.HasPrefix(tail, "&") {
+			return tail, false, true
+		}
+	}
+	return "", false, false
+}
+
+// scanWrites reads a command for the paths it writes to, and whether it writes at all.
+// It serves the own-chat-folder exemption: a READ there is the loop's own folded content,
+// a WRITE there is an escape like any other. The scan is conservative - any writer token
+// marks every path in the command as written - because a missed write would be a silent
+// escape while a false ask costs a click.
+func scanWrites(command, base string) (map[string]bool, bool) {
+	toks := rawTokens(command)
+	paths := map[string]bool{}
+	writes := tokenWrites(toks)
+	add := func(w string) {
+		n := normalizeWord(w)
+		if n == "" || !looksLikePath(n) {
+			return
+		}
+		paths[pathKey(resolvePathWord(base, n))] = true
+	}
+	awaiting := false
+	for _, tok := range toks {
+		target, awaits, isRedirect := redirectWrite(tok)
+		if isRedirect {
+			if target == "" || !nullDevices[strings.ToLower(normalizeWord(target))] {
+				writes = true
+			}
+			if target != "" {
+				add(target)
+			}
+			awaiting = awaits
+			continue
+		}
+		if awaiting {
+			add(tok)
+			awaiting = false
+			continue
+		}
+		if writes && looksLikePath(normalizeWord(tok)) {
+			add(tok)
+		}
+	}
+	return paths, writes
 }
 
 // Assess runs the rule set over the parsed command. Substitution presence and an
