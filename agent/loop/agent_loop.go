@@ -281,6 +281,12 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			copy(fresh, wire)
 			wire = append(fresh, core.NewSystem(line))
 		}
+		// The capture is always on: one record per model call, before the call, so a dump
+		// exists even for a call that never returns. The observability capsule stores it;
+		// the settings switch only shows or hides the panel that reads it.
+		capture := buildCapture(sessionID, turns, opts.Provider.ModelName(), messages, wire, schemas)
+		opts.Events <- core.ModelRequestEvent{Type: "model_request", Capture: capture}
+		callStarted := time.Now()
 		for event := range opts.Provider.Stream(ctx, wire, schemas) {
 			switch e := event.(type) {
 			case core.ResponseChunk:
@@ -308,6 +314,21 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 				}
 			}
 			opts.Events <- core.StreamEvent{Event: event}
+		}
+
+		status := "ok"
+		if streamErr != "" {
+			status = "error"
+		}
+		opts.Events <- core.ModelResponseEvent{
+			Type:             "model_response",
+			CaptureID:        capture.ID,
+			Status:           status,
+			FinishReason:     finishReason,
+			Error:            streamErr,
+			DurationMs:       time.Since(callStarted).Milliseconds(),
+			PromptTokens:     callPrompt,
+			CompletionTokens: callCompletion,
 		}
 
 		if streamErr != "" {

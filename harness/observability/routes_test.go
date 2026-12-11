@@ -23,7 +23,7 @@ func newTestRoutes(ctx *core.Context, events []Event) (*Routes, *Ring) {
 	for _, e := range events {
 		ring.Append(e)
 	}
-	return newRoutes(ctx, ring), ring
+	return newRoutes(ctx, ring, NewCaptureRing(0)), ring
 }
 
 func TestEventsRouteServesSessionScopedPage(t *testing.T) {

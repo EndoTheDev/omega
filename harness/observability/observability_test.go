@@ -276,7 +276,13 @@ func TestPluginMountsRoutesAndObserver(t *testing.T) {
 	for _, rt := range ctx.ModuleRoutes {
 		patterns = append(patterns, rt.Pattern)
 	}
-	want := []string{"GET /observability/events", "GET /observability/logs"}
+	want := []string{
+		"GET /observability/events",
+		"GET /observability/logs",
+		"GET /observability/captures",
+		"GET /observability/requests",
+		"GET /observability/env",
+	}
 	if strings.Join(patterns, ",") != strings.Join(want, ",") {
 		t.Fatalf("routes = %v, want %v", patterns, want)
 	}
@@ -284,8 +290,8 @@ func TestPluginMountsRoutesAndObserver(t *testing.T) {
 		t.Fatalf("lifecycle handles = %d, want 1 (the ring)", got)
 	}
 	subs := ctx.SessionEventObservers()
-	if len(subs) != 1 {
-		t.Fatalf("session observers = %d, want 1 (the recorder)", len(subs))
+	if len(subs) != 2 {
+		t.Fatalf("session observers = %d, want 2 (the recorder and the capture recorder)", len(subs))
 	}
 	if err := ctx.RunGroup().StartAll(context.Background(), core.StartDeps{}, ""); err != nil {
 		t.Fatalf("start handles: %v", err)

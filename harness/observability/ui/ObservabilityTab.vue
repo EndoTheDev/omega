@@ -129,11 +129,18 @@
     </div>
 
     <p class="obs-meta">{{ metaLine }}</p>
+
+    <!-- the developer panel: shown only while the Settings switch is on. Off, this
+         section does not exist and the tab is exactly the log view it always was. -->
+    <DeveloperPanel
+      v-if="developer"
+      :session="session ?? null" />
   </section>
 </template>
 
 <script setup lang="ts">
   import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+  import DeveloperPanel from "./developer/DeveloperPanel.vue";
   import { isNarrowWidth } from "./narrow";
   import {
     describeReadError,
@@ -159,7 +166,7 @@
   } from "./rows";
 
   // `session` is the OPEN session (app.vue's focusedSessionId).
-  const props = defineProps<{ session?: string | null }>();
+  const props = defineProps<{ session?: string | null; developer?: boolean }>();
 
   const events = ref<ObservatoryEvent[]>([]);
   const buffered = ref(0);
