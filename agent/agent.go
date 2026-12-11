@@ -29,6 +29,8 @@ type Agent struct {
 	maxTurns         int
 	compactor        CompactionProvider
 	maxToolOutput    int
+	maxResultTokens  int
+	chatFiles        ChatFilesResolver
 	cwd              string
 	promptCustom     string
 	promptAppend     []string
@@ -100,6 +102,18 @@ func (a *Agent) SetCompactionProvider(c CompactionProvider) {
 // SetMaxToolOutput sets the maximum tool result length in characters.
 func (a *Agent) SetMaxToolOutput(n int) {
 	a.maxToolOutput = n
+}
+
+// SetMaxToolResultTokens sets the token limit above which a tool result is written to the
+// chat's own folder and replaced by a pointer. 0 turns the limit off.
+func (a *Agent) SetMaxToolResultTokens(n int) {
+	a.maxResultTokens = n
+}
+
+// SetChatFilesResolver installs the store's per-chat folder resolver. Nil (no store
+// mounted) leaves every run without a folder, so large results stay shortened in the chat.
+func (a *Agent) SetChatFilesResolver(r ChatFilesResolver) {
+	a.chatFiles = r
 }
 
 // SetMaxTurns swaps the per-run turn cap live.
@@ -598,6 +612,18 @@ func NewFromContext(ctx *Context, opts AgentOptions) *Agent {
 	ag.SetExtensionInfos(ctx.Inventory())
 	ag.SetLogger(bindNeed[LoggerProvider](ctx, "logger"))
 	ag.SetMaxToolOutput(opts.MaxToolOutput)
+	// The tool-result limit rides the compactor's routed config, the one section the host
+	// already fills from the compaction knobs. No compactor config = the limit stays off.
+	if c, ok := ctx.Configs["compactor"].(CompactionConfig); ok {
+		ag.SetMaxToolResultTokens(c.MaxToolResultTokens)
+	}
+	// The per-chat folder is the store's truth: a chat with no stored session answers
+	// empty, and the loop then keeps its shortened result in the chat.
+	if st := bindNeed[StoreProvider](ctx, "store"); st != nil {
+		if r, ok := st.(ChatFilesResolver); ok {
+			ag.SetChatFilesResolver(r)
+		}
+	}
 	ag.SetPromptCustom(opts.PromptCustom)
 	ag.SetPromptAppend(opts.PromptAppend)
 	ag.SetPromptContext(opts.PromptContext)
@@ -672,6 +698,25 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 	if SessionIDFromContext(ctx) == "" {
 		if st, ok := RunTurnSink(ctx).(*storeTurnSink); ok {
 			ctx = WithSessionID(ctx, st.sessionID)
+		}
+	}
+	// The tool-result shape reaches the loop through the run context: the token limit and
+	// the chat's folder are both per-run facts (a live limit change never rewrites a run
+	// already started, and the folder is resolved for THIS session id).
+	ctx = WithToolResultTokens(ctx, a.maxResultTokens)
+	resolver := a.chatFiles
+	if resolver == nil {
+		// A host supply stands in for an absent store capsule; the turn sink still holds
+		// the store the run writes through, so the folder rides it.
+		if sink, ok := RunTurnSink(ctx).(*storeTurnSink); ok && sink.store != nil {
+			if r, ok := sink.store.(ChatFilesResolver); ok {
+				resolver = r
+			}
+		}
+	}
+	if resolver != nil {
+		if id := SessionIDFromContext(ctx); id != "" {
+			ctx = WithChatFilesDir(ctx, resolver.ChatFilesDir(id))
 		}
 	}
 	// The tools module's master cut, read at the request boundary: with that module off the

@@ -7,6 +7,41 @@ func SessionIDFromContext(ctx context.Context) string {
 	return id
 }
 
+// ChatFilesResolver is the store-offered shape behind a chat's own folder: the directory
+// beside the chat's session file that holds its companion files. The interface belongs to
+// this consumer; the store satisfies it structurally. An empty answer means the chat is
+// not stored, so nothing may be written for it.
+type ChatFilesResolver interface {
+	ChatFilesDir(sessionID string) string
+}
+
+// WithChatFilesDir returns a child context carrying the folder that holds this chat's
+// companion files (<omega home>/data/sessions/<chat id>). Empty = no stored chat.
+func WithChatFilesDir(ctx context.Context, dir string) context.Context {
+	if dir == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, chatFilesDirKey{}, dir)
+}
+
+// ChatFilesDirFromContext returns the run's chat folder, or "" when the chat has none.
+func ChatFilesDirFromContext(ctx context.Context) string {
+	dir, _ := ctx.Value(chatFilesDirKey{}).(string)
+	return dir
+}
+
+// WithToolResultTokens returns a child context carrying the run's tool-result token limit.
+// 0 = the limit is off (the loop keeps the older character truncation alone).
+func WithToolResultTokens(ctx context.Context, limit int) context.Context {
+	return context.WithValue(ctx, toolResultTokensKey{}, limit)
+}
+
+// ToolResultTokensFromContext returns the run's tool-result token limit, 0 when off.
+func ToolResultTokensFromContext(ctx context.Context) int {
+	limit, _ := ctx.Value(toolResultTokensKey{}).(int)
+	return limit
+}
+
 // WithSessionID returns a child context carrying the session id for this run. Values are
 // run-scoped: each RunWithProvider caller wraps its own context, so parallel runs never share.
 func WithSessionID(ctx context.Context, sessionID string) context.Context {
@@ -57,3 +92,7 @@ type deniedToolsKey struct{}
 type toollessKey struct{}
 
 type sessionIDKey struct{}
+
+type chatFilesDirKey struct{}
+
+type toolResultTokensKey struct{}

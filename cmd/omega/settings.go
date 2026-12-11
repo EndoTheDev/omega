@@ -498,6 +498,11 @@ func compactionKnobs(cfg, def *Config) []core.SettingsKnob {
 			Value:   c.MaxToolOutput,
 			Default: d.MaxToolOutput,
 			Help:    "tool-result truncation length in characters; applies on restart"},
+		{Key: "compaction.max_tool_result_tokens", Label: "max tool result tokens", Type: "number",
+			Min: ptrF(1), Step: ptrF(1),
+			Value:   c.MaxToolResultTokens,
+			Default: d.MaxToolResultTokens,
+			Help:    "tool results above this many estimated tokens are written to a file in the chat's own folder and the chat keeps a short pointer; applies on restart"},
 	}
 }
 
@@ -713,6 +718,8 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 			err = setInt(&cfg.Compaction.ReserveTokens, key, raw, 1, math.MaxInt32)
 		case "compaction.max_tool_output":
 			err = setInt(&cfg.Compaction.MaxToolOutput, key, raw, 1, math.MaxInt32)
+		case "compaction.max_tool_result_tokens":
+			err = setInt(&cfg.Compaction.MaxToolResultTokens, key, raw, 1, math.MaxInt32)
 		case "http_timeout":
 			err = setInt(&cfg.HTTPTimeout, key, raw, 1, math.MaxInt32)
 		case "max_turns":

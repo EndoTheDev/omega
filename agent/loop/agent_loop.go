@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -830,8 +832,8 @@ func (ex *inlineExec) run() {
 		if ex.opts.Logger != nil {
 			ex.opts.Logger.Errorf("tool %s error: %v", ex.call.Name, err)
 		}
-	} else if ex.opts.MaxToolOutput > 0 && len(content) > ex.opts.MaxToolOutput {
-		content = truncateToolOutput(content, ex.opts.MaxToolOutput)
+	} else {
+		content = shapeToolResult(ex.ctx, ex.opts, content)
 	}
 	res := core.NewToolResult(content, ex.call.ID, isErr)
 	res.Gate = gateLine
@@ -904,9 +906,7 @@ func (ex *inlineExec) settleOut(result string, err error, gateLine string) {
 	case err != nil:
 		content, isErr = err.Error(), true
 	default:
-		if ex.opts.MaxToolOutput > 0 && len(content) > ex.opts.MaxToolOutput {
-			content = truncateToolOutput(content, ex.opts.MaxToolOutput)
-		}
+		content = shapeToolResult(ex.ctx, ex.opts, content)
 	}
 	res := core.YieldResult{
 		ToolCallID: ex.call.ID,
@@ -1038,10 +1038,7 @@ func dispatchYieldCall(runCtx context.Context, call core.ToolCall, tool core.Too
 		case err != nil:
 			content, isErr = err.Error(), true
 		default:
-			content = result
-			if opts.MaxToolOutput > 0 && len(result) > opts.MaxToolOutput {
-				content = truncateToolOutput(result, opts.MaxToolOutput)
-			}
+			content = shapeToolResult(ctx, opts, result)
 		}
 	}
 
@@ -1227,4 +1224,81 @@ func toolSchemas(tools map[string]core.Tool) []llm.ToolSchema {
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result
+}
+
+// shapeToolResult is the one place a tool result is bounded before it enters the chat.
+// Above the run's token limit the full result goes to a file in the chat's own folder and
+// the chat keeps only a pointer; at or below it the older character truncation still
+// applies. A chat with no stored folder (no store, or an unsaved chat) writes nothing and
+// falls back to that truncation.
+func shapeToolResult(ctx context.Context, opts agent.LoopOptions, content string) string {
+	limit := agent.ToolResultTokensFromContext(ctx)
+	if limit > 0 && agent.EstimateTextTokens(content) > limit {
+		if dir := agent.ChatFilesDirFromContext(ctx); dir != "" {
+			path, err := writeToolResultFile(dir, content)
+			if err == nil {
+				return toolResultPointer(path, len(content))
+			}
+			if opts.Logger != nil {
+				opts.Logger.Errorf("tool result file: %v", err)
+			}
+		}
+	}
+	if opts.MaxToolOutput > 0 && len(content) > opts.MaxToolOutput {
+		return truncateToolOutput(content, opts.MaxToolOutput)
+	}
+	return content
+}
+
+// writeToolResultFile stores one full tool result as result-N.txt in the chat's folder.
+// O_EXCL picks the names, so parallel calls never share a file and need no lock.
+func writeToolResultFile(dir, content string) (string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	n := resultFileCount(dir)
+	for i := 0; i < 1000; i++ {
+		path := filepath.Join(dir, fmt.Sprintf("result-%d.txt", n))
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, os.ErrExist) {
+			n++
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, werr := f.WriteString(content)
+		cerr := f.Close()
+		if werr != nil {
+			return "", werr
+		}
+		if cerr != nil {
+			return "", cerr
+		}
+		return path, nil
+	}
+	return "", fmt.Errorf("no free result file slot in %s", dir)
+}
+
+// resultFileCount returns one past the number of result-N.txt names already in the folder,
+// so a new write starts after them instead of probing from 1 each time.
+func resultFileCount(dir string) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 1
+	}
+	n := 1
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, "result-") && strings.HasSuffix(name, ".txt") {
+			n++
+		}
+	}
+	return n
+}
+
+// toolResultPointer is all the chat keeps of an oversized result: where the file is and
+// how big it is. The model reads the file for the content.
+func toolResultPointer(path string, size int) string {
+	return fmt.Sprintf("[tool result written to a file: %s (%d bytes) - read it to see the output]", path, size)
 }

@@ -349,6 +349,9 @@ func TestCompactionDefaults(t *testing.T) {
 	if cfg.Compaction.KeepLast != 10 {
 		t.Errorf("compaction.keep_last default = %d, want 10", cfg.Compaction.KeepLast)
 	}
+	if cfg.Compaction.MaxToolResultTokens != 4000 {
+		t.Errorf("compaction.max_tool_result_tokens default = %d, want 4000", cfg.Compaction.MaxToolResultTokens)
+	}
 }
 
 func TestCompactionEnvOverride(t *testing.T) {
@@ -376,6 +379,7 @@ provider:
 	t.Setenv("OMEGA_COMPACTION_KEEP_LAST", "20")
 	t.Setenv("OMEGA_COMPACTION_RESERVE_TOKENS", "8192")
 	t.Setenv("OMEGA_COMPACTION_MAX_TOOL_OUTPUT", "16384")
+	t.Setenv("OMEGA_COMPACTION_MAX_TOOL_RESULT_TOKENS", "9000")
 
 	cfg, err := LoadConfig(path)
 	if err != nil {
@@ -395,6 +399,9 @@ provider:
 	}
 	if cfg.Compaction.MaxToolOutput != 16384 {
 		t.Errorf("compaction.max_tool_output = %d, want 16384", cfg.Compaction.MaxToolOutput)
+	}
+	if cfg.Compaction.MaxToolResultTokens != 9000 {
+		t.Errorf("compaction.max_tool_result_tokens = %d, want 9000", cfg.Compaction.MaxToolResultTokens)
 	}
 }
 
