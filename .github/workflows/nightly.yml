@@ -304,7 +304,7 @@ jobs:
             {
               echo "## Soak - eligible points (ahead of master, 48h+):${eligible:- none}"
               echo ""
-              echo "Picked \\`$picked\\` - newest eligible by commit date."
+              echo "Picked \`$picked\` - newest eligible by commit date."
             } >>"$GITHUB_STEP_SUMMARY"
           else
             echo "NONE=true" >>"$GITHUB_OUTPUT"
