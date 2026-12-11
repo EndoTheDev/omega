@@ -103,7 +103,9 @@ func emptyParams() map[string]any {
 }
 
 // dirOverride resolves the optional working-directory argument. A missing or
-// non-directory path is a named tool error, never a cryptic exec chdir failure.
+// non-directory path is a named tool error, never a cryptic exec chdir failure. The
+// approval gate resolves this same base for its workspace fence (approval.workspaceFor):
+// a change here changes what that fence judges.
 func dirOverride(ctx context.Context, args map[string]any) (string, error) {
 	v, _ := args["dir"].(string)
 	v = strings.TrimSpace(v)

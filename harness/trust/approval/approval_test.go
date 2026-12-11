@@ -309,6 +309,7 @@ func TestSanitize(t *testing.T) {
 type fakeVerdicts struct {
 	mu   sync.Mutex
 	card core.QuestionPrompt
+	asks int // the number of times the gate asked the human
 	// answer set before Ask is called (single-answer race helper)
 	answers core.QuestionAnswer
 }
@@ -317,6 +318,7 @@ func (f *fakeVerdicts) Ask(_ context.Context, card core.QuestionPrompt) (core.Qu
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.card = card
+	f.asks++
 	return f.answers, nil
 }
 func (f *fakeVerdicts) Answer(sessionID, cardID string, v core.QuestionAnswer) (core.QuestionAnswer, error) {
@@ -883,5 +885,446 @@ func TestOutcomeErrorExpiredDistinct(t *testing.T) {
 	other := outcomeError(Outcome{Verdict: VerdictEscalate, Step: "review_refused", Reason: "the reviewer refused"})
 	if other == nil || !strings.HasPrefix(other.Error(), "approval escalated") {
 		t.Fatalf("non-expiry escalations keep the generic prefix, got %v", other)
+	}
+}
+
+// --- the workspace fence, through the gate ---
+
+// countingReviewer is a live reviewer that approves everything and counts its consults:
+// the escape lane must never reach it.
+type countingReviewer struct {
+	srv   *httptest.Server
+	mu    sync.Mutex
+	calls int
+}
+
+func newCountingReviewer(t *testing.T) *countingReviewer {
+	t.Helper()
+	cr := &countingReviewer{}
+	answers := reviewAnswers("APPROVE", 0.99, 0.1)
+	cr.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		cr.mu.Lock()
+		cr.calls++
+		cr.mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"answers": answers})
+	}))
+	t.Cleanup(cr.srv.Close)
+	return cr
+}
+
+func (c *countingReviewer) consulted() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls
+}
+
+// workspaceGate wires a smart gate whose reviewer answers APPROVE, over a fake verdicts
+// seam carrying the human's answer.
+func workspaceGate(t *testing.T, host string, answer core.QuestionAnswer) (*Gate, *fakeVerdicts) {
+	t.Helper()
+	g := NewGate(Config{Mode: ModeSmart, Model: "m", HTTPHost: host, Home: t.TempDir()},
+		func() verdictHub { return nil }, func() finishedThings { return nil }, nil)
+	fv := &fakeVerdicts{answers: answer}
+	g.verdicts = func() verdictHub { return fv }
+	return g, fv
+}
+
+func runWorkspaceCtx(ws string) context.Context {
+	return core.WithRunWorkspace(context.Background(), ws, "")
+}
+
+// answers resets the human's answer mid-test (the seam's answer changes between calls).
+func (f *fakeVerdicts) answerWith(a core.QuestionAnswer) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.answers = a
+}
+
+func (f *fakeVerdicts) asked() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.asks
+}
+
+// TestWorkspaceInsideRunsWithoutACard: a command that names nothing outside the workspace
+// runs as before - no card, no consult, no cache entry.
+func TestWorkspaceInsideRunsWithoutACard(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "notes.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	for _, cmd := range []string{"cat notes.txt", "ls -la"} {
+		if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": cmd}); err != nil {
+			t.Fatalf("inside command %q refused: %v", cmd, err)
+		}
+	}
+	if fv.asked() != 0 {
+		t.Fatalf("a read inside the workspace asked the human %d times", fv.asked())
+	}
+	if rev.consulted() != 0 {
+		t.Fatalf("a read inside the workspace consulted the reviewer")
+	}
+	if g.cache.Len() != 0 {
+		t.Fatalf("benign traffic touched the cache")
+	}
+}
+
+// TestWorkspaceInsideRiskKeepsTheReviewerLane: every rule that is not a reach outside
+// keeps its routing - a risky command inside the workspace still goes to the reviewer.
+func TestWorkspaceInsideRiskKeepsTheReviewerLane(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	line, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": "rm notes.md"})
+	if err != nil {
+		t.Fatalf("an inside rm the reviewer approved must run: %v", err)
+	}
+	if line != GateAutoApproved {
+		t.Fatalf("stamp = %q, want %q", line, GateAutoApproved)
+	}
+	if rev.consulted() != 1 {
+		t.Fatalf("reviewer consults = %d, want 1 (the old lane decides non-escapes)", rev.consulted())
+	}
+	if fv.asked() != 0 {
+		t.Fatalf("the human was asked about an inside rm")
+	}
+}
+
+// TestWorkspaceEscapeAsksTheHuman: an absolute outside path, a `..` that leaves and a
+// home reference each raise ONE card that names the command and the path; the reviewer is
+// never consulted; a yes runs the command and a no refuses it.
+func TestWorkspaceEscapeAsksTheHuman(t *testing.T) {
+	ws := t.TempDir()
+	outside := t.TempDir()
+	target := filepath.Join(outside, "notes.md")
+	cases := []struct{ name, command, wantPath string }{
+		{"absolute", "cat " + target, target},
+		{"parent", "cat ../notes.md", "notes.md"},
+		{"home", "cat ~/notes.md", "notes.md"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rev := newCountingReviewer(t)
+			g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 1, Option: "approve"})
+			if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": tc.command}); err != nil {
+				t.Fatalf("an approved escape must run: %v", err)
+			}
+			if fv.asked() != 1 {
+				t.Fatalf("asks = %d, want exactly one card", fv.asked())
+			}
+			if rev.consulted() != 0 {
+				t.Fatalf("the reviewer decided an escape (%d consults)", rev.consulted())
+			}
+			if !strings.HasPrefix(fv.card.Title, "cat ") {
+				t.Fatalf("card title %q does not name the command", fv.card.Title)
+			}
+			if !strings.Contains(fv.card.Body, tc.wantPath) {
+				t.Fatalf("card body %q does not name the path %q", fv.card.Body, tc.wantPath)
+			}
+			if !strings.Contains(fv.card.Body, WorkspaceEscapeStep) || !strings.Contains(fv.card.Body, "reaches outside the workspace") {
+				t.Fatalf("card body does not say what happened: %q", fv.card.Body)
+			}
+			if g.cache.Len() != 0 {
+				t.Fatalf("an escape was cached (%d entries)", g.cache.Len())
+			}
+
+			// the same command, denied: it must not run
+			denyRev := newCountingReviewer(t)
+			g2, fv2 := workspaceGate(t, denyRev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+			_, err := g2.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": tc.command})
+			if err == nil {
+				t.Fatal("a refused escape must not run")
+			}
+			if !strings.Contains(err.Error(), "not executed") {
+				t.Fatalf("the refusal must tell the agent nothing ran: %v", err)
+			}
+			if fv2.asked() != 1 {
+				t.Fatalf("deny path asks = %d, want 1", fv2.asked())
+			}
+		})
+	}
+}
+
+// TestWorkspaceEscapeChainRunsNoPart: one outside piece judges the whole chain - one card,
+// and neither piece runs when the human says no.
+func TestWorkspaceEscapeChainRunsNoPart(t *testing.T) {
+	ws := t.TempDir()
+	outside := t.TempDir()
+	target := filepath.Join(outside, "target.txt")
+	if err := os.WriteFile(target, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(ws, "marker.txt")
+	command := "echo pwned > marker.txt && cat " + target
+
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	// the agent loop's contract: a non-nil gate error means the tool is never called, so
+	// the first piece cannot run on the strength of the second one being refused.
+	if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": command}); err == nil {
+		if werr := os.WriteFile(marker, []byte("ran"), 0o644); werr != nil {
+			t.Fatal(werr)
+		}
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("part of the chain ran: %v", err)
+	}
+	if body, err := os.ReadFile(target); err != nil || string(body) != "original" {
+		t.Fatalf("the outside target changed: %q (%v)", body, err)
+	}
+	if fv.asked() != 1 {
+		t.Fatalf("asks = %d, want one card for the whole chain", fv.asked())
+	}
+}
+
+// TestWorkspaceEscapeIsNeverCached: an approval is a decision about this command now, not
+// a standing verdict - the next escape asks again.
+func TestWorkspaceEscapeIsNeverCached(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 1, Option: "approve"})
+	cmd := map[string]any{"command": "cat ../notes.md"}
+	if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", cmd); err != nil {
+		t.Fatalf("approved escape must run: %v", err)
+	}
+	fv.answerWith(core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", cmd); err == nil {
+		t.Fatal("an earlier approval replayed as a standing verdict for an escape")
+	}
+	if fv.asked() != 2 {
+		t.Fatalf("asks = %d, want 2 (every escape asks)", fv.asked())
+	}
+	if g.cache.Len() != 0 {
+		t.Fatalf("escape decisions were cached")
+	}
+}
+
+// TestWorkspaceEscapeDirArgumentAsks: shell.run's own working directory is part of the
+// fence - a `dir` outside the workspace asks, even when the command's paths are relative.
+// The gate trims the argument the same way the shell tool does, so a padded absolute dir
+// cannot smuggle the command out.
+func TestWorkspaceEscapeDirArgumentAsks(t *testing.T) {
+	ws := t.TempDir()
+	outside := t.TempDir()
+	cases := []struct{ name, dir string }{
+		{"absolute", outside},
+		{"padded absolute", " " + outside},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rev := newCountingReviewer(t)
+			g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+			_, err := g.Gate(runWorkspaceCtx(ws), "shell.run",
+				map[string]any{"command": "cat notes.txt", "dir": tc.dir})
+			if err == nil {
+				t.Fatal("a command run from a folder outside the workspace must ask")
+			}
+			if fv.asked() != 1 {
+				t.Fatalf("asks = %d, want 1", fv.asked())
+			}
+			if !strings.Contains(fv.card.Body, filepath.Clean(outside)) {
+				t.Fatalf("card body %q does not name the working folder %q", fv.card.Body, outside)
+			}
+		})
+	}
+}
+
+// TestWorkspaceEscapeBackgroundRefuses: a cron fire or a delegate child never blocks on a
+// human - the escape refuses with the reason, and the ledger records it.
+func TestWorkspaceEscapeBackgroundRefuses(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 1, Option: "approve"})
+	ctx := core.WithRunOrigin(runWorkspaceCtx(ws), "cron")
+	_, err := g.Gate(ctx, "shell.run", map[string]any{"command": "cat ../notes.md"})
+	if err == nil {
+		t.Fatal("a background escape must refuse")
+	}
+	if fv.asked() != 0 {
+		t.Fatalf("a background run blocked on a human card (%d asks)", fv.asked())
+	}
+	if rev.consulted() != 0 {
+		t.Fatalf("a background escape consulted the reviewer")
+	}
+	if !strings.Contains(err.Error(), WorkspaceEscapeStep) || !strings.Contains(err.Error(), "notes.md") {
+		t.Fatalf("the refusal must name the step and the path: %v", err)
+	}
+	raw, rerr := os.ReadFile(filepath.Join(g.config().Home, auditFileName))
+	if rerr != nil {
+		t.Fatalf("audit log missing: %v", rerr)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	var row AuditRow
+	if jerr := json.Unmarshal([]byte(lines[len(lines)-1]), &row); jerr != nil {
+		t.Fatalf("row not JSONL: %v", jerr)
+	}
+	if row.Step != WorkspaceEscapeStep || row.Executed {
+		t.Fatalf("ledger row = step %q executed %v, want the escape refusal", row.Step, row.Executed)
+	}
+}
+
+// TestWorkspaceUnscopedRunIsNotApplicable: a run with no workspace does not judge reach -
+// the check is not applicable, and the command keeps the routing it had before the fence.
+func TestWorkspaceUnscopedRunIsNotApplicable(t *testing.T) {
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	if _, err := g.Gate(context.Background(), "shell.run", map[string]any{"command": "cat ../notes.md"}); err != nil {
+		t.Fatalf("an unscoped run must not invent an escape: %v", err)
+	}
+	if fv.asked() != 0 || rev.consulted() != 0 {
+		t.Fatalf("unscoped benign traffic asked someone: asks=%d consults=%d", fv.asked(), rev.consulted())
+	}
+}
+
+// --- the run's own chat folder ---
+
+// ownChatFile seeds <home>/data/sessions/<id>/<name> under a gate's home and returns the
+// path. That folder is where the fold writes a chat's tool results.
+func ownChatFile(t *testing.T, home, id, name string) string {
+	t.Helper()
+	dir := filepath.Join(home, "data", "sessions", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("folded tool result"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestOwnChatFolderReadDoesNotAsk: the loop reads its own folded tool results by design,
+// so a read of this chat's folder runs with no card and no consult.
+func TestOwnChatFolderReadDoesNotAsk(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	file := ownChatFile(t, g.config().Home, "sess-own", "tool-result-1.txt")
+	ctx := agent.WithSessionID(runWorkspaceCtx(ws), "sess-own")
+	if _, err := g.Gate(ctx, "shell.run", map[string]any{"command": "cat " + file}); err != nil {
+		t.Fatalf("a read in the run's own chat folder was refused: %v", err)
+	}
+	if fv.asked() != 0 {
+		t.Fatalf("a read in the own chat folder asked the human (%d)", fv.asked())
+	}
+	if rev.consulted() != 0 {
+		t.Fatal("a read in the own chat folder consulted the reviewer")
+	}
+	if g.cache.Len() != 0 {
+		t.Fatal("a benign read touched the cache")
+	}
+}
+
+// TestOwnChatFolderSiblingReadAsks: every OTHER chat's folder is outside the workspace.
+func TestOwnChatFolderSiblingReadAsks(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	file := ownChatFile(t, g.config().Home, "sess-other", "tool-result-1.txt")
+	ctx := agent.WithSessionID(runWorkspaceCtx(ws), "sess-own")
+	if _, err := g.Gate(ctx, "shell.run", map[string]any{"command": "cat " + file}); err == nil {
+		t.Fatal("a read of another chat's folder must ask")
+	}
+	if fv.asked() != 1 {
+		t.Fatalf("asks = %d, want 1", fv.asked())
+	}
+	if rev.consulted() != 0 {
+		t.Fatal("the reviewer decided a read of another chat's folder")
+	}
+	if !strings.Contains(fv.card.Body, filepath.Clean(file)) {
+		t.Fatalf("card body %q does not name the path %q", fv.card.Body, file)
+	}
+}
+
+// TestOwnChatFolderWriteAsks: the exemption is read-only - a write in the own folder is an
+// escape like any other.
+func TestOwnChatFolderWriteAsks(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	dir := filepath.Join(g.config().Home, "data", "sessions", "sess-own")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "out.txt")
+	ctx := agent.WithSessionID(runWorkspaceCtx(ws), "sess-own")
+	if _, err := g.Gate(ctx, "shell.run", map[string]any{"command": "echo hi > " + target}); err == nil {
+		t.Fatal("a write in the own chat folder must ask")
+	}
+	if fv.asked() != 1 {
+		t.Fatalf("asks = %d, want 1", fv.asked())
+	}
+	if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
+		t.Fatalf("the refused write still created the file: %v", statErr)
+	}
+}
+
+// TestOwnChatFolderUnprovenWriteAsks: the read exemption needs the command on the read
+// list. A command the fence cannot certify as a read - an output flag, a build output
+// flag, an interpreter - asks even when the path sits in the run's own chat folder.
+func TestOwnChatFolderUnprovenWriteAsks(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	dir := filepath.Join(g.config().Home, "data", "sessions", "sess-own")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := agent.WithSessionID(runWorkspaceCtx(ws), "sess-own")
+	out := filepath.Join(dir, "out.txt")
+	cases := []struct {
+		name string
+		args map[string]any
+	}{
+		{"output flag writer", map[string]any{"command": "curl -o " + out + " https://example.invalid/x"}},
+		{"build output flag", map[string]any{"command": "go build -o " + filepath.Join(dir, "omega.exe") + " ./..."}},
+		{"interpreter in the own folder", map[string]any{
+			"command": `python -c "open('out.txt','w').write('x')"`, "dir": dir}},
+	}
+	for _, tc := range cases {
+		before := fv.asked()
+		if _, err := g.Gate(ctx, "shell.run", tc.args); err == nil {
+			t.Fatalf("%s: an unproven write in the own folder was allowed", tc.name)
+		}
+		if fv.asked() != before+1 {
+			t.Fatalf("%s: asks = %d, want %d", tc.name, fv.asked()-before, 1)
+		}
+		if rev.consulted() != 0 {
+			t.Fatalf("%s: the reviewer decided an unproven write in the own folder", tc.name)
+		}
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("the refused write still created the file: %v", err)
+	}
+}
+
+// TestOwnChatFolderRefusesDotIDs: a session id that is not a plain name yields no exempt
+// folder, so it cannot widen the exemption to the whole sessions directory.
+func TestOwnChatFolderRefusesDotIDs(t *testing.T) {
+	home := t.TempDir()
+	for _, id := range []string{".", "..", `a\b`, "a/b"} {
+		if got := ownChatFolder(agent.WithSessionID(context.Background(), id), home); got != "" {
+			t.Errorf("session id %q yielded an exempt folder %q", id, got)
+		}
+	}
+	if got := ownChatFolder(agent.WithSessionID(context.Background(), "sess-own"), home); got == "" {
+		t.Error("a plain session id yielded no exempt folder")
+	}
+}
+
+// TestOwnChatFolderNoSessionAsks: with no session id there is no exempt folder, so the
+// same read is an ordinary outside read.
+func TestOwnChatFolderNoSessionAsks(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	file := ownChatFile(t, g.config().Home, "sess-own", "tool-result-1.txt")
+	if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": "cat " + file}); err == nil {
+		t.Fatal("a read with no session id must ask")
+	}
+	if fv.asked() != 1 {
+		t.Fatalf("asks = %d, want 1", fv.asked())
 	}
 }

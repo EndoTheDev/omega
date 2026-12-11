@@ -3,6 +3,7 @@ package approval
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -194,7 +195,8 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 	origin := core.RunOriginFromContext(ctx)
 	session := agent.SessionIDFromContext(ctx)
 
-	// The legacy lane: shell commands only - parse plus the would-interrupt rule set.
+	// The legacy lane: shell commands only - parse plus the would-interrupt rule set. The
+	// fence is the run's own working folder, resolved ONCE here and passed down.
 	command, _ := args["command"].(string)
 	var (
 		p    Parsed
@@ -202,7 +204,7 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 	)
 	if toolName == "shell.run" && strings.TrimSpace(command) != "" {
 		p = Parse(command)
-		risk = Assess(p)
+		risk = AssessScope(p, command, workspaceFor(ctx, args, live.Home))
 	}
 
 	// The safeagents lane: request-only detectors over EVERY tool call. In the log-only
@@ -230,6 +232,12 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 
 	if !risk.WouldInterrupt {
 		return "", nil // benign traffic: no review, no calls, no rows
+	}
+	// A reach outside the workspace is the human's question, never the model's: a model
+	// approve does not stand in for the user's yes, so the escape lane decides before the
+	// cache and before any reviewer consult.
+	if escapes := escapeFindings(risk.Findings); len(escapes) > 0 {
+		return g.escapeLane(ctx, command, risk, escapes, start)
 	}
 	sanitized, redacted := sanitize(p.Canonical)
 	targets := TargetContentHash(p.Segments)
@@ -336,6 +344,108 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 }
 
 func (g *Gate) mode() string { return g.config().NormalizedMode() }
+
+// WorkspaceEscapeStep names the reach-outside decision (the audit row's step column, the
+// escalation card's body).
+const WorkspaceEscapeStep = "workspace_escape"
+
+// workspaceFor resolves the fence for one decision: the run's working folder, overridden
+// by shell.run's own `dir` argument (an absolute one is the command's real directory; a
+// relative one resolves against the run's). No run workspace and no absolute dir means
+// the fence is not applicable - see Workspace. The shell tool resolves its working
+// directory the same way (harness/terminal/shelltool.go, dirOverride): keep the two in
+// step, or this fence judges relative paths against a folder the command never ran in.
+//
+// The run's own chat folder rides along as the read exemption (ReadRoot): the loop reads
+// folded tool results from there, so a read there must not ask.
+func workspaceFor(ctx context.Context, args map[string]any, home string) Workspace {
+	ws := Workspace{Root: core.RunWorkspace(ctx)}
+	if d, _ := args["dir"].(string); strings.TrimSpace(d) != "" {
+		d = strings.TrimSpace(d)
+		switch {
+		case filepath.IsAbs(d):
+			ws.CWD = d
+		case ws.Root != "":
+			ws.CWD = filepath.Join(ws.Root, d)
+		}
+	}
+	ws.ReadRoot = ownChatFolder(ctx, home)
+	return ws
+}
+
+// ownChatFolder is the run's own chat folder: <omega home>/data/sessions/<session id>/,
+// the sibling of the session's jsonl file and the place the fold writes tool results.
+// Empty means no exemption: no home, no session id, or an id that is not a plain name
+// (the store refuses `.` and `..`, and so does this).
+func ownChatFolder(ctx context.Context, home string) string {
+	id := agent.SessionIDFromContext(ctx)
+	if home == "" || id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) {
+		return ""
+	}
+	return filepath.Join(home, "data", "sessions", id)
+}
+
+// escapeFindings returns the reach-outside hits in a risk.
+func escapeFindings(findings []Finding) []Finding {
+	var out []Finding
+	for _, f := range findings {
+		if f.Detector == DetectorOutsideWorkspace {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// escapeReason is the card's plain-text question: the command, then every path it
+// reached for. The paths ride verbatim - they are the evidence the human answers about,
+// and the egress blob rule would mask a long path segment that is nobody's credential.
+func escapeReason(escapes []Finding, command string) string {
+	paths := make([]string, 0, len(escapes))
+	for _, e := range escapes {
+		paths = append(paths, e.Detail)
+	}
+	return fmt.Sprintf("the command %q reaches outside the workspace: %s",
+		truncTo(command, 200), truncTo(strings.Join(paths, "; "), 400))
+}
+
+// escapeLane decides a command whose text names a path outside the run's workspace. The
+// reviewer is never consulted (a model approve does not stand in for the user's yes); the
+// card carries the command as the model wrote it and the paths it reached for; only an
+// approve runs it. Nothing is cached - an approved escape must not replay as a standing
+// verdict, and a refusal is situational. Background origins (cron, a delegate child)
+// never block on a human and refuse with the reason, exactly like the escalation lane.
+func (g *Gate) escapeLane(ctx context.Context, command string, risk Risk, escapes []Finding, start time.Time) (string, error) {
+	origin := core.RunOriginFromContext(ctx)
+	session := agent.SessionIDFromContext(ctx)
+	// the raw text, not the parsed canonical: the tokeniser mangles a windows path, and
+	// the human answers about the command the model actually wrote.
+	sanitized, redacted := sanitize(command)
+	outcome := Outcome{VerdictEscalate, WorkspaceEscapeStep, escapeReason(escapes, sanitized)}
+	record := func(resolved Outcome, decidedBy string, fromCard bool, cardErr error) {
+		g.audit.Append(g.row(rowInput{
+			mode: g.mode(), origin: origin, session: session,
+			command: sanitized, rules: risk.Reasons, findings: risk.Findings,
+			decidedBy: decidedBy, outcome: resolved, redacted: redacted, cardErr: cardErr,
+			fromCard: fromCard, executed: resolved.Verdict == VerdictApprove,
+			latency: time.Since(start),
+		}))
+	}
+	if origin == originScheduled || origin == originSubagent {
+		g.notifyEscalation(session, origin, sanitized, outcome)
+		record(outcome, "escape", false, nil)
+		return "", fmt.Errorf("approval escalated, command not executed (%s): %s", outcome.Step, outcome.Reason)
+	}
+	resolved, followUp, cardErr := g.humanCard(ctx, sanitized, outcome)
+	record(resolved, "human_card", true, cardErr)
+	if cardErr != nil {
+		return g.stamp(resolved, true), fmt.Errorf("approval escalated, command not executed (%s): %s", resolved.Step, resolved.Reason)
+	}
+	stamp := g.stamp(resolved, true)
+	if followUp != "" && g.mode() == ModeSmart {
+		stamp = GateEscAnswered + ": " + truncTo(followUp, stampGuidanceMax)
+	}
+	return stamp, outcomeError(resolved)
+}
 
 // outcomeError maps a resolution to the tool error (nil runs).
 func outcomeError(o Outcome) error {

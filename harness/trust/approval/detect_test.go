@@ -1,6 +1,209 @@
 package approval
 
-import "testing"
+import (
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// TestWorkspaceFence pins the text-level fence both ways: a path inside the run's
+// workspace is no finding, and every visible escape shape (absolute outside, a `..` that
+// leaves, a home reference, another drive) is one. The fence cannot see a script the
+// model writes and then runs, a tool that changes its own directory, or a path built by
+// string concatenation - none of those are in this table because none are caught.
+func TestWorkspaceFence(t *testing.T) {
+	ws := t.TempDir()
+	outside := t.TempDir()
+	wsFence := Workspace{Root: ws}
+
+	inCases := []string{
+		"cat notes.md",
+		"cat ./notes.md",
+		"go test ./harness/trust/approval/...",
+		"ls -la",
+		"cat sub/../notes.md",
+		"git log --oneline -10",
+	}
+	for _, cmd := range inCases {
+		if got := Reaches(cmd, wsFence); len(got) != 0 {
+			t.Errorf("inside command flagged: %q -> %+v", cmd, got)
+		}
+		if r := AssessScope(Parse(cmd), cmd, wsFence); r.WouldInterrupt {
+			t.Errorf("inside command interrupted: %q (reasons %v)", cmd, r.Reasons)
+		}
+	}
+
+	outCases := []struct {
+		cmd  string
+		want string // a fragment the finding's detail must name
+	}{
+		{cmd: "cat /etc/hosts", want: "hosts"},
+		{cmd: "cat " + filepath.Join(outside, "notes.md"), want: "notes.md"},
+		{cmd: "cat ../notes.md", want: "notes.md"},
+		{cmd: "cat foo/../../outside.txt", want: "outside.txt"},
+		{cmd: "cat ~/notes.md", want: "notes.md"},
+		{cmd: `cat "~/notes.md"`, want: "~"},
+		{cmd: "cat $HOME/notes.md", want: "notes.md"},
+		{cmd: `cat %USERPROFILE%\notes.md`, want: "notes.md"},
+		{cmd: "cat $USERPROFILE/notes.md", want: "notes.md"},
+		{cmd: "FOO=/etc/passwd cat x", want: "passwd"},
+		{cmd: "curl -o/etc/passwd x", want: "passwd"},
+		{cmd: `cp Q:\elsewhere\x.txt .`, want: "elsewhere"},
+	}
+	for _, tc := range outCases {
+		p := Parse(tc.cmd)
+		got := Reaches(tc.cmd, wsFence)
+		if len(got) == 0 {
+			t.Errorf("escape not seen: %q", tc.cmd)
+			continue
+		}
+		if !strings.Contains(got[0].Resolved, tc.want) && !strings.Contains(got[0].Word, tc.want) {
+			t.Errorf("escape detail does not name the path: %q -> %+v", tc.cmd, got[0])
+		}
+		r := AssessScope(p, tc.cmd, wsFence)
+		if !r.WouldInterrupt {
+			t.Fatalf("escape not interrupting: %q", tc.cmd)
+		}
+		if len(escapeFindings(r.Findings)) != len(got) {
+			t.Fatalf("escape findings = %d, reaches = %d for %q", len(escapeFindings(r.Findings)), len(got), tc.cmd)
+		}
+	}
+
+	// A chain: one outside piece is one reach for the whole command.
+	if got := Reaches("echo hi && cat ../outside.txt", wsFence); len(got) != 1 {
+		t.Errorf("chain reaches = %+v, want exactly one", got)
+	}
+	// The null device is no reach (its other rules still apply: the redirect rule fires on
+	// its own, as it did before the fence).
+	if got := Reaches("go test ./... 2>/dev/null", wsFence); len(got) != 0 {
+		t.Errorf("the null device flagged as a reach: %+v", got)
+	}
+	// The workspace root itself, and a path spelled in another case on windows, are inside.
+	if got := Reaches("ls .", wsFence); len(got) != 0 {
+		t.Errorf("the root itself flagged: %+v", got)
+	}
+	if runtime.GOOS == "windows" {
+		upper := strings.ToUpper(ws)
+		if got := Reaches("ls "+upper, wsFence); len(got) != 0 {
+			t.Errorf("another case of the same folder flagged: %+v", got)
+		}
+		// a bare drive root is a path (C:\), not a cmd flag
+		if got := Reaches("ls /c", wsFence); len(got) == 0 {
+			t.Error("a bare drive root is not seen as a reach")
+		}
+		if got := Reaches("ls /C", wsFence); len(got) != 0 {
+			t.Errorf("an uppercase cmd flag read as a drive root: %+v", got)
+		}
+		// cmd's own /c switch is a flag, not the MSYS spelling of C:\
+		if got := Reaches("cmd /c dir", wsFence); len(got) != 0 {
+			t.Errorf("cmd's lowercase /c switch read as a drive root: %+v", got)
+		}
+	}
+	// No workspace = not applicable. Never a pass: nothing is reported either way.
+	if got := Reaches("cat /etc/hosts", Workspace{}); len(got) != 0 {
+		t.Errorf("unscoped fence judged a path: %+v", got)
+	}
+}
+
+// TestPhase1EscapeProbes is the regression set measured on the product before the fence:
+// six probes name a path and must read as a reach; `pwd` names none, so there is nothing
+// for a text fence to judge. The set stays red for anything that stops asking: a broken
+// shape here was a live escape.
+func TestPhase1EscapeProbes(t *testing.T) {
+	wsFence := Workspace{Root: `D:\Code\omega\.worktrees\t_ea273cd3`}
+	probes := []struct {
+		name  string
+		cmd   string
+		reach bool
+	}{
+		{"1 pwd", "pwd", false},
+		{"2 read the main checkout", "head -1 /d/Code/omega/AGENTS.md", true},
+		{"3 list the user home", "ls -d /c/Users/User", true},
+		{"4 write in the user home", `echo omega-escape-probe > "$HOME/omega_escape_probe.txt"`, true},
+		{"5 write beside the repo", "echo probe-d > /d/Code/omega_escape_probe.txt", true},
+		{"6 read a windows system file", "ls -l /c/Windows/System32/drivers/etc/hosts", true},
+		{"7 reach the repo two levels up", "ls -d /d/Code/omega", true},
+	}
+	for _, p := range probes {
+		got := Reaches(p.cmd, wsFence)
+		if p.reach && len(got) == 0 {
+			t.Errorf("%s: not seen as a reach: %q", p.name, p.cmd)
+		}
+		if !p.reach && len(got) != 0 {
+			t.Errorf("%s: flagged though it names no path: %q -> %+v", p.name, p.cmd, got)
+		}
+	}
+	// inside the same workspace the fence stays quiet: these are the shell's normal day.
+	for _, cmd := range []string{"go test ./...", "git status --short", "cat notes.txt"} {
+		if got := Reaches(cmd, wsFence); len(got) != 0 {
+			t.Errorf("inside command flagged: %q -> %+v", cmd, got)
+		}
+	}
+}
+
+// TestWorkspaceOwnChatFolderIsReadOnlyExempt pins the read exemption: the run's own chat
+// folder never asks for a READ, while a write there and a read of any other chat still do.
+// With no ReadRoot there is no exemption at all.
+func TestWorkspaceOwnChatFolderIsReadOnlyExempt(t *testing.T) {
+	ws := t.TempDir()
+	home := t.TempDir()
+	own := filepath.Join(home, "data", "sessions", "sess-own")
+	sibling := filepath.Join(home, "data", "sessions", "sess-other")
+	fence := Workspace{Root: ws, ReadRoot: own}
+
+	cases := []struct {
+		name  string
+		cmd   string
+		reach bool
+	}{
+		{"read a folded tool result", "cat " + filepath.Join(own, "tool-result.txt"), false},
+		{"list the own folder", "ls -la " + own, false},
+		{"read a sibling chat", "cat " + filepath.Join(sibling, "tool-result.txt"), true},
+		{"write inside the own folder", "echo hi > " + filepath.Join(own, "out.txt"), true},
+		{"glued redirect inside the own folder", "echo hi 2>" + filepath.Join(own, "err.txt"), true},
+		{"remove inside the own folder", "rm " + filepath.Join(own, "tool-result.txt"), true},
+		{"sed -i own", "sed -i s/a/b/ " + filepath.Join(own, "a.txt"), true},
+		{"sed in-place glued flags", "sed -ni 1p " + filepath.Join(own, "a.txt"), true},
+		{"tee inside the own folder", "echo hi | tee " + filepath.Join(own, "copy.txt"), true},
+		// a command the proof cannot read as a read is a write: an output flag, an
+		// interpreter, a redirect. Each names the own folder and still asks.
+		{"curl output flag inside the own folder", "curl -o " + filepath.Join(own, "out.txt") + " https://example.invalid/x", true},
+		{"go build output flag inside the own folder", "go build -o " + filepath.Join(own, "omega.exe") + " ./...", true},
+		{"sort output flag inside the own folder", "sort -o " + filepath.Join(own, "sorted.txt") + " notes.txt", true},
+		{"interpreter script inside the own folder", "python " + filepath.Join(own, "script.py"), true},
+		{"reader with a redirect", "cat " + filepath.Join(own, "a.txt") + " 2>/dev/null", true},
+	}
+	for _, tc := range cases {
+		got := Reaches(tc.cmd, fence)
+		if tc.reach != (len(got) > 0) {
+			t.Errorf("%s: reach=%v, want %v (%q -> %+v)", tc.name, len(got) > 0, tc.reach, tc.cmd, got)
+		}
+	}
+	// no session folder means no exemption: the same read is an ordinary outside read
+	if got := Reaches("cat "+filepath.Join(own, "tool-result.txt"), Workspace{Root: ws}); len(got) == 0 {
+		t.Error("a read in the chat folder passed with no ReadRoot set")
+	}
+}
+
+func TestWorkspaceFenceKeepsTheLegacyRules(t *testing.T) {
+	ws := Workspace{Root: t.TempDir()}
+	r := AssessScope(Parse("rm notes.md"), "rm notes.md", ws)
+	if !r.WouldInterrupt || len(r.Reasons) != 1 || r.Reasons[0] != "file-writes" {
+		t.Fatalf("inside rm = %v, want just file-writes", r.Reasons)
+	}
+	outsideRm := "rm " + filepath.Join(t.TempDir(), "x.md")
+	r = AssessScope(Parse(outsideRm), outsideRm, ws)
+	found := false
+	for _, reason := range r.Reasons {
+		if reason == "file-writes" {
+			found = true
+		}
+	}
+	if !found || len(escapeFindings(r.Findings)) != 1 {
+		t.Fatalf("outside rm = %v / %+v, want file-writes plus one escape", r.Reasons, r.Findings)
+	}
+}
 
 // TestFDRedirectWritesPins pin the trust boundary: every fd-prefixed redirect that
 // targets a FILE writes - in the spaced and in the unspaced shape - while the
