@@ -3,6 +3,8 @@ package compactor
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -76,11 +78,22 @@ func (c *Compactor) keep(forced int) int {
 	return keep
 }
 
-// materialEnd is where a compact's raw material stops: the retained tail, clamped at a
-// pending turn (the never-compact law - a turn whose calls have not settled is never
-// summarized away).
+// foldResultTokens is the default size above which a tool result is too big to ride the
+// retained tail: half the summary cap, so folding one pays its summary back twice.
+const foldResultTokens = 1024
+
+// materialEnd is where a compact's raw material stops: the retained tail, then the least
+// valuable content inside that tail (the fold-first rule), clamped at the newest user
+// message and at a pending turn (the never-compact law - a turn whose calls have not
+// settled is never summarized away).
 func (c *Compactor) materialEnd(ctx context.Context, wire []core.Message, keep int) int {
 	end := len(wire) - keep
+	if end < 0 {
+		end = 0
+	}
+	if fold := c.tailFoldEnd(wire, end); fold > end {
+		end = fold
+	}
 	if ledger := agent.YieldLedgerFromContext(ctx); ledger != nil {
 		if sid := agent.SessionIDFromContext(ctx); sid != "" {
 			if idx := agent.PendingAssistantIndex(wire, ledger.Pending(sid)); idx > 0 && idx < end {
@@ -89,6 +102,158 @@ func (c *Compactor) materialEnd(ctx context.Context, wire []core.Message, keep i
 		}
 	}
 	return end
+}
+
+// tailFoldEnd walks the retained tail and answers where the fold stops once the least
+// valuable content goes first: the last tool result above the size limit, or the last tool
+// result that repeats one before it. Everything the walk takes sits older than the messages
+// it keeps, so the newest turns never leave the tail before the cheapest content does. The
+// walk stops at the newest user message: the live turn rides verbatim.
+func (c *Compactor) tailFoldEnd(wire []core.Message, end int) int {
+	limit := liveTurnStart(wire)
+	if limit <= end {
+		return end
+	}
+	calls := toolCallsByID(wire)
+	seen := make(map[string]bool, 8)
+	for i := 0; i < end; i++ {
+		if sig := resultSignature(wire[i], calls); sig != "" {
+			seen[sig] = true
+		}
+	}
+	budget := c.foldTokenLimit()
+	best := end
+	for i := end; i < limit; i++ {
+		tr, ok := wire[i].(core.ToolResult)
+		if !ok {
+			continue
+		}
+		sig := resultSignature(wire[i], calls)
+		if sig != "" && seen[sig] {
+			best = i + 1
+		} else if agent.EstimateTextTokens(tr.Content) > budget {
+			best = i + 1
+		}
+		if sig != "" {
+			seen[sig] = true
+		}
+	}
+	if best > end {
+		best = wholeCallRows(wire, best, limit, end, callRowIndex(wire))
+	}
+	return best
+}
+
+// wholeCallRows moves a fold end forward over the rest of a call row the fold already
+// took. A retained tail must never open on a tool result whose call row went into the
+// summary, or the next request carries a tool_use_id no message names. A row that can
+// only be completed by taking the live turn leaves the fold at its base end instead.
+func wholeCallRows(wire []core.Message, best, limit, base int, rows map[string]int) int {
+	for best < len(wire) {
+		tr, ok := wire[best].(core.ToolResult)
+		if !ok {
+			return best
+		}
+		row, known := rows[tr.ToolCallID]
+		if !known || row >= best {
+			return best
+		}
+		next := best + 1
+		for next < len(wire) {
+			sibling, ok := wire[next].(core.ToolResult)
+			if !ok {
+				break
+			}
+			if r, known := rows[sibling.ToolCallID]; !known || r != row {
+				break
+			}
+			next++
+		}
+		if next > limit {
+			return base
+		}
+		best = next
+	}
+	return best
+}
+
+// foldTokenLimit is the size above which a tail result folds ahead of the tail: the same
+// limit the entry guard files a result above, or the default when that guard is off.
+func (c *Compactor) foldTokenLimit() int {
+	if c.config.MaxToolResultTokens > 0 {
+		return c.config.MaxToolResultTokens
+	}
+	return foldResultTokens
+}
+
+// liveTurnStart is where the turn in progress begins: the newest user message. Nothing from
+// there on is raw material. A wire with no user message keeps its newest message verbatim.
+func liveTurnStart(wire []core.Message) int {
+	for i := len(wire) - 1; i >= 0; i-- {
+		if _, ok := wire[i].(core.User); ok {
+			return i
+		}
+	}
+	return len(wire) - 1
+}
+
+// toolCallsByID indexes every tool call on the wire by its id. A result with no entry
+// gets no signature, so only its size can judge it.
+func toolCallsByID(wire []core.Message) map[string]core.ToolCall {
+	calls := make(map[string]core.ToolCall, 8)
+	for _, m := range wire {
+		a, ok := m.(core.Assistant)
+		if !ok {
+			continue
+		}
+		for _, call := range a.ToolCalls {
+			if call.ID != "" {
+				calls[call.ID] = call
+			}
+		}
+	}
+	return calls
+}
+
+// callRowIndex maps a call id to the index of the assistant row that carries it: a result
+// and its siblings are recognised as one row by the call rows they answer.
+func callRowIndex(wire []core.Message) map[string]int {
+	rows := make(map[string]int, 8)
+	for i, m := range wire {
+		a, ok := m.(core.Assistant)
+		if !ok {
+			continue
+		}
+		for _, call := range a.ToolCalls {
+			if call.ID != "" {
+				rows[call.ID] = i
+			}
+		}
+	}
+	return rows
+}
+
+// resultSignature is a duplicate read's whole identity: the tool, its canonical arguments
+// and the result's content. The encoder sorts map keys at every level, so key order in the
+// model's own JSON cannot make two signatures for one call. Empty means the terms cannot be
+// proven for this result (no call row, or arguments the encoder rejects), so it is judged
+// by size alone. A result the entry guard filed away is compared by its pointer text, which
+// names the file and its size; two identical reads written to two files do not match,
+// because their content never rides the wire.
+func resultSignature(m core.Message, calls map[string]core.ToolCall) string {
+	tr, ok := m.(core.ToolResult)
+	if !ok {
+		return ""
+	}
+	call, ok := calls[tr.ToolCallID]
+	if !ok {
+		return ""
+	}
+	args, err := json.Marshal(call.Arguments)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%s\x00%s\x00%x", call.Name, args, sha256.Sum256([]byte(tr.Content)))
 }
 
 // summaryBudget is what a summary may cost: the doctrine's 2K cap, never more than a

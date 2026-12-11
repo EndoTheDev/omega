@@ -557,3 +557,272 @@ func TestAnUnrecordableAutomaticCompactSaysFailed(t *testing.T) {
 		})
 	}
 }
+
+// toolCall builds the assistant message that carries one call.
+func toolCall(id, name string, args map[string]any) core.Assistant {
+	a := core.NewAssistant("")
+	a.ToolCalls = []core.ToolCall{{ID: id, Name: name, Arguments: args}}
+	return a
+}
+
+// measuredWire is a conversation shaped like the lane's measured chats: three large tool
+// results, one of them read twice, then a few small turns.
+func measuredWire() []core.Message {
+	big := func(ch string, n int) string { return strings.Repeat(ch, n) }
+	return []core.Message{
+		core.NewUser("the opening request"),                       // 0 head
+		toolCall("c1", "search", map[string]any{"q": "alpha"}),    // 1
+		core.NewToolResult(big("a", 120_000), "c1", false),        // 2 large
+		toolCall("c2", "read", map[string]any{"path": "main.go"}), // 3
+		core.NewToolResult(big("b", 100_000), "c2", false),        // 4 large
+		core.NewAssistant("read it"),                              // 5
+		toolCall("c3", "search", map[string]any{"q": "alpha"}),    // 6 same call as c1
+		core.NewToolResult(big("a", 120_000), "c3", false),        // 7 repeat of 2
+		toolCall("c4", "read", map[string]any{"path": "util.go"}), // 8
+		core.NewToolResult(big("d", 90_000), "c4", false),         // 9 large
+		core.NewAssistant("short answer"),                         // 10 small turn
+		core.NewUser("and now the next question"),                 // 11 live turn
+	}
+}
+
+// TestFoldTakesBigResultsAndDuplicatesBeforeTheTail is the ruling: on the measured shape the
+// compact folds the large results and the repeated read first, and the newest turns ride
+// verbatim. It also reads the before and after counts off the done line.
+func TestFoldTakesBigResultsAndDuplicatesBeforeTheTail(t *testing.T) {
+	provider := numberedSummarizer("a summary", 100_000, 120)
+	c := &Compactor{
+		provider: provider,
+		config: agent.CompactionConfig{
+			Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 6,
+			MaxToolResultTokens: 4000,
+		},
+	}
+	wire := measuredWire()
+	var got []agent.CompactWords
+	ctx := agent.WithCompactNotice(
+		agent.WithCompactRecorder(sessionCtx("fold-first"), &fakeRecorder{block: core.ContextBlock{ID: "blk-1"}}),
+		func(w agent.CompactWords) { got = append(got, w) },
+	)
+
+	out, err := c.Compact(ctx, wire)
+	if err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	if len(got) != 2 || got[1].State != agent.CompactStateDone {
+		t.Fatalf("notices = %+v, want a start line and one done line", got)
+	}
+	done := got[1]
+	t.Logf("done line: %q (before %d, after %d)", done.Text, done.Before, done.After)
+	if done.Before != agent.ContextTokens(wire) || done.After <= 0 || done.After >= done.Before {
+		t.Fatalf("done line numbers = %+v, want the measured before and a smaller after", done)
+	}
+
+	// The retained tail is the two newest messages, and nothing large rides in it.
+	if len(out) != 5 {
+		t.Fatalf("compact = %d messages, want head + carrier pair + the 2 newest: %s", len(out), messageDump(out))
+	}
+	if got := agent.MessageText(out[3]); got != "short answer" {
+		t.Fatalf("out[3] = %q, want the small turn that follows the large results", got)
+	}
+	if got := agent.MessageText(out[4]); got != "and now the next question" {
+		t.Fatalf("out[4] = %q, want the live turn verbatim", got)
+	}
+	for i, m := range out {
+		if n := agent.EstimateTextTokens(agent.MessageText(m)); n > 100 {
+			t.Fatalf("out[%d] holds %d tokens: a large result survived the fold", i, n)
+		}
+	}
+
+	// The large results and the repeat were summarized, not deleted: the summarizer read them.
+	prompt := summarizerPrompt(t, provider)
+	for _, want := range []string{
+		"- [tool] " + strings.Repeat("a", 100),
+		"- [tool] " + strings.Repeat("b", 100),
+		"- [tool] " + strings.Repeat("d", 100),
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the fold left the large result starting %q out of the summary", want[:12])
+		}
+	}
+	if !strings.Contains(prompt, "- [tool] "+strings.Repeat("a", 120_000)) {
+		t.Error("the folded span lost the repeated read")
+	}
+	// The fold order is arithmetic, never a second model call.
+	if provider.Calls() != 1 {
+		t.Fatalf("provider saw %d calls, want the one summarize call", provider.Calls())
+	}
+}
+
+// TestFoldNeverCrossesTheLiveTurn: a large result the live turn owns rides verbatim. The
+// fold stops at the newest user message, so the answer being computed keeps its evidence.
+func TestFoldNeverCrossesTheLiveTurn(t *testing.T) {
+	provider := numberedSummarizer("a summary", 9000, 90)
+	c := &Compactor{
+		provider: provider,
+		config: agent.CompactionConfig{
+			Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 3,
+			MaxToolResultTokens: 4000,
+		},
+	}
+	live := strings.Repeat("z", 60_000)
+	wire := []core.Message{
+		core.NewUser("the opening request"),
+		core.NewAssistant("an older answer"),
+		core.NewUser("the question I am asking now"),
+		toolCall("c1", "read", map[string]any{"path": "big.txt"}),
+		core.NewToolResult(live, "c1", false),
+	}
+	out := compactWire(t, c, sessionCtx("live-turn"), wire)
+	if len(out) != 6 {
+		t.Fatalf("compact = %d messages, want the carrier pair plus the live turn: %s", len(out), messageDump(out))
+	}
+	if got := agent.MessageText(out[len(out)-1]); got != live {
+		t.Fatalf("the live turn's result did not ride verbatim: %d chars", len(got))
+	}
+	prompt := summarizerPrompt(t, provider)
+	if strings.Contains(prompt, live) {
+		t.Fatal("the fold summarized the live turn's own result")
+	}
+	if !strings.Contains(prompt, "an older answer") {
+		t.Fatalf("the fold skipped the older turn it was meant to take:\n%s", prompt)
+	}
+}
+
+// TestFoldStopsAtAPendingTurn: the fold-first extension never crosses a turn whose calls are
+// still pending, even when a large result sits before it.
+func TestFoldStopsAtAPendingTurn(t *testing.T) {
+	ledger := agent.NewMemYieldLedger()
+	if err := ledger.Register(agent.PendingCall{
+		SessionID: "s1", CallID: "c2", ToolName: "probe", DispatchedAt: core.NowISO(),
+	}); err != nil {
+		t.Fatalf("register pending: %v", err)
+	}
+	provider := summarizer("summary of the fold before the pending turn")
+	c := &Compactor{
+		provider: provider,
+		config: agent.CompactionConfig{
+			Enabled: true, Threshold: 0.6, ContextWindow: 10, KeepLast: 5, ReserveTokens: 1,
+			MaxToolResultTokens: 4000,
+		},
+	}
+	first := strings.Repeat("x", 60_000)
+	live := strings.Repeat("y", 60_000)
+	wire := []core.Message{
+		core.NewUser("the opening request"),
+		toolCall("c1", "read", map[string]any{"path": "big.txt"}),
+		core.NewToolResult(first, "c1", false),
+		pendingAnchor("c2"),
+		core.NewAssistant("a small turn after the pending call"),
+		toolCall("c3", "read", map[string]any{"path": "other.txt"}),
+		core.NewToolResult(live, "c3", false),
+		core.NewUser("and now the next question"),
+	}
+	out := compactWire(t, c, pendingCtx("s1", ledger), wire)
+	if len(out) != 8 {
+		t.Fatalf("compact = %d messages, want head + carrier pair + everything from the pending turn: %s", len(out), messageDump(out))
+	}
+	if as, ok := out[3].(core.Assistant); !ok || len(as.ToolCalls) == 0 || as.ToolCalls[0].ID != "c2" {
+		t.Fatalf("the pending turn left the wire: %s", messageDump(out))
+	}
+	if got := agent.MessageText(out[6]); got != live {
+		t.Fatalf("a result after the pending turn was folded across it: %d chars", len(got))
+	}
+	prompt := summarizerPrompt(t, provider)
+	if strings.Contains(prompt, live) {
+		t.Fatalf("the fold summarized a result that sits after the pending turn:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, first) {
+		t.Fatalf("the fold skipped the large result before the pending turn:\n%s", prompt)
+	}
+}
+
+// parallelCallRow builds the assistant row that carries several calls at once.
+func parallelCallRow(calls ...core.ToolCall) core.Assistant {
+	a := core.NewAssistant("")
+	a.ToolCalls = calls
+	return a
+}
+
+// TestFoldKeepsAParallelCallRowWhole: a large result in a row of parallel calls must not
+// leave its small sibling at the head of the retained tail. Such a tail would open on a
+// result whose call row went into the summary, and the next request would carry a
+// tool_use_id that no message names.
+func TestFoldKeepsAParallelCallRowWhole(t *testing.T) {
+	provider := numberedSummarizer("a summary", 9000, 90)
+	c := &Compactor{
+		provider: provider,
+		config: agent.CompactionConfig{
+			Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 5,
+			MaxToolResultTokens: 4000,
+		},
+	}
+	big := strings.Repeat("p", 60_000)
+	wire := []core.Message{
+		core.NewUser("the opening request"),
+		parallelCallRow(
+			core.ToolCall{ID: "c1", Name: "read", Arguments: map[string]any{"path": "big.txt"}},
+			core.ToolCall{ID: "c2", Name: "read", Arguments: map[string]any{"path": "tiny.txt"}},
+		),
+		core.NewToolResult(big, "c1", false),
+		core.NewToolResult("tiny", "c2", false),
+		core.NewAssistant("done"),
+		core.NewUser("next"),
+	}
+	out := compactWire(t, c, sessionCtx("parallel-row"), wire)
+	if len(out) != 5 {
+		t.Fatalf("compact = %d messages, want head + carrier pair + the 2 newest: %s", len(out), messageDump(out))
+	}
+	tail := out[len(out)-2:]
+	if _, ok := tail[0].(core.ToolResult); ok {
+		t.Fatalf("the retained tail opens on a tool result: %s", messageDump(out))
+	}
+	if got := agent.MessageText(tail[0]); got != "done" {
+		t.Fatalf("tail[0] = %q, want the turn after the parallel row", got)
+	}
+	prompt := summarizerPrompt(t, provider)
+	for _, want := range []struct{ name, text string }{
+		{"the large result", big},
+		{"its small sibling", "tiny"},
+	} {
+		if !strings.Contains(prompt, want.text) {
+			t.Errorf("the summary lost %s of the parallel row", want.name)
+		}
+	}
+	if provider.Calls() != 1 {
+		t.Fatalf("provider saw %d calls, want the one summarize call", provider.Calls())
+	}
+}
+
+// TestDuplicateSignatureNeedsToolArgumentsAndResult pins how a repeat is recognised: same
+// tool, same arguments, same result. Any one of the three differing is a different read.
+func TestDuplicateSignatureNeedsToolArgumentsAndResult(t *testing.T) {
+	wire := []core.Message{
+		toolCall("c1", "search", map[string]any{"q": "alpha", "limit": 5}),
+		core.NewToolResult("hits", "c1", false),
+		toolCall("c2", "search", map[string]any{"limit": 5, "q": "alpha"}),
+		core.NewToolResult("hits", "c2", false),
+		toolCall("c3", "search", map[string]any{"q": "beta", "limit": 5}),
+		core.NewToolResult("hits", "c3", false),
+		toolCall("c4", "fetch", map[string]any{"q": "alpha", "limit": 5}),
+		core.NewToolResult("hits", "c4", false),
+		toolCall("c5", "search", map[string]any{"q": "alpha", "limit": 5}),
+		core.NewToolResult("other hits", "c5", false),
+		core.NewToolResult("hits", "no-call-row", false),
+	}
+	calls := toolCallsByID(wire)
+	first := resultSignature(wire[1], calls)
+	if first == "" {
+		t.Fatal("a result with a call row got no signature")
+	}
+	if same := resultSignature(wire[3], calls); same != first {
+		t.Errorf("same tool, same arguments and same result signatures differ: %q vs %q", first, same)
+	}
+	for _, i := range []int{5, 7, 9} {
+		if got := resultSignature(wire[i], calls); got == first {
+			t.Errorf("result %d matched: a different arguments set, tool or result must not", i)
+		}
+	}
+	if got := resultSignature(wire[10], calls); got != "" {
+		t.Errorf("a result with no call row got a signature: %q", got)
+	}
+}
