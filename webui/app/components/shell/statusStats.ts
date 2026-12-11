@@ -13,13 +13,11 @@ interface StatusStat {
 
 export const STATUS_STATS: readonly StatusStat[] = [
   { id: "pending", label: "Pending calls" },
-  { id: "tokens", label: "Tokens" },
+  { id: "context", label: "Context" },
   { id: "cache", label: "Prompt cache" },
-  { id: "context", label: "Context window" },
   { id: "throughput", label: "Throughput" },
   { id: "speed", label: "Generation speed" },
   { id: "messages", label: "Message count" },
-  { id: "meter", label: "Context meter" },
   { id: "version", label: "Build version" },
 ];
 
@@ -33,6 +31,35 @@ export function contextPercent(used: number, max: number): number | null {
   if (!Number.isFinite(max) || max <= 0) return null;
   if (!Number.isFinite(used) || used <= 0) return 0;
   return Math.min(100, Math.round((used / max) * 100));
+}
+
+/**
+ * The context piece's first number: the active branch's latest completed run when one
+ * answered (provider-REPORTED, the fixed opening included), else the wire estimate -
+ * which `estimated` says to mark with "~". A path with neither answers zero, never a
+ * guessed figure.
+ */
+export function contextUsed(
+  runTokens: number,
+  wireEstimate: number,
+): { tokens: number; estimated: boolean } {
+  if (Number.isFinite(runTokens) && runTokens > 0) {
+    return { tokens: Math.round(runTokens), estimated: false };
+  }
+  const estimate = Number.isFinite(wireEstimate) && wireEstimate > 0 ? wireEstimate : 0;
+  return { tokens: Math.round(estimate), estimated: true };
+}
+
+/**
+ * A token count as the bar prints it: one decimal above a thousand with the unit letter
+ * ("11.6K", "1.0M"), whole below it. The rounding up to the unit is folded in, so 999,950
+ * reads "1.0M" and never "1000.0K".
+ */
+export function formatTokenCount(n: number): string {
+  const value = Number.isFinite(n) && n > 0 ? n : 0;
+  if (value >= 999_950) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
+  return String(Math.round(value));
 }
 
 /** a stat shows unless the persisted hidden set names it */

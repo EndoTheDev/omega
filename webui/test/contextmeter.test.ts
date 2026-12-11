@@ -107,16 +107,19 @@ describe("the wiring (source pins)", () => {
   const bar = src("app/components/shell/StatusBar.vue");
   const app = src("app/app.vue");
 
-  it("the bar's meter reads the run's numbers, never the spent figure", () => {
+  it("the bar's piece reads the run's numbers, never the spent figure", () => {
     assert.match(bar, /contextPercent\(meterTokens\(props\.runTokens \?\? 0, props\.contextTokens \?\? 0\)/);
-    assert.doesNotMatch(bar, /contextPercent\(props\.tokens/, "the ledger never feeds the meter");
-    assert.match(bar, /tokens: "tokens spent, active session"/, "the spent figure keeps its own label");
+    assert.doesNotMatch(bar, /contextPercent\(props\.tokens/, "the ledger never feeds the piece");
+    assert.match(bar, /contextUsed\(props\.runTokens \?\? 0, props\.contextTokens \?\? 0\)/, "the piece's first number is the run's report, or its estimate");
+    assert.match(bar, /spent in this chat: \$\{spent\} tokens/, "spent keeps its own line, in the hover");
   });
 
-  it("the host hands the bar both numbers", () => {
+  it("the host hands the bar both numbers and the call count", () => {
     assert.match(app, /:run-tokens="runTokens"/);
     assert.match(app, /:context-tokens="contextTokens"/);
+    assert.match(app, /:calls="runCalls"/);
     assert.match(app, /focusedChatState\.value\.runTokens/);
+    assert.match(app, /focusedChatState\.value\.runCalls/);
   });
 
   it("chat.ts refreshes through the ONE endpoint on load and at run end", () => {

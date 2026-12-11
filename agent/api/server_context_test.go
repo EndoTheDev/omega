@@ -50,6 +50,9 @@ func TestSessionContextProbe(t *testing.T) {
 	if base.Tokens != 5000 {
 		t.Fatalf("tokens = %d, want 5000 (the active-path estimate)", base.Tokens)
 	}
+	if base.Calls != 0 {
+		t.Fatalf("calls = %d, want 0 - no assistant record on the path carries a report", base.Calls)
+	}
 	if base.ContextWindow != agent.DefaultContextWindow {
 		t.Fatalf("window = %d, want the DefaultContextWindow floor for a silent provider",
 			base.ContextWindow)
@@ -141,6 +144,9 @@ func TestSessionContextRunTokensIsOneRun(t *testing.T) {
 	if info.RunTokens != 165 {
 		t.Fatalf("run_tokens = %d, want 165 (turn 2's own report, never the two-turn sum)", info.RunTokens)
 	}
+	if info.Calls != 2 {
+		t.Fatalf("calls = %d, want 2 - one provider call per turn, both reports on the path", info.Calls)
+	}
 	if info.Tokens == 0 || info.Tokens == info.RunTokens {
 		t.Fatalf("tokens = %d, want the wire estimate beside the reported number", info.Tokens)
 	}
@@ -210,6 +216,10 @@ func TestSessionContextRunTokensToolRound(t *testing.T) {
 		t.Fatalf("run_tokens = %d, want 7140 (the closing call's own report, never the two-call sum)",
 			info.RunTokens)
 	}
+	if info.Calls != 2 {
+		t.Fatalf("calls = %d, want 2 - the tool round and the closing call each wrote a stamped record",
+			info.Calls)
+	}
 
 	sess, err := st.GetSession(ctx, "rk3")
 	if err != nil {
@@ -270,11 +280,50 @@ func TestSessionContextRunTokensFollowsVariant(t *testing.T) {
 	if picked.RunTokens != 1100 {
 		t.Fatalf("run_tokens after switch = %d, want 1100 (the selected branch's run)", picked.RunTokens)
 	}
+	if picked.Calls != 1 {
+		t.Fatalf("calls after switch = %d, want 1 - the selected branch's one stamped record", picked.Calls)
+	}
 	sess, err := st.GetSession(ctx, "rk2")
 	if err != nil {
 		t.Fatalf("get session: %v", err)
 	}
 	if sess.LastRun == nil || sess.LastRun.PromptTokens != 1000 || sess.LastRun.CompletionTokens != 100 {
 		t.Fatalf("last_run after switch = %+v, want the selected branch's 1000/100", sess.LastRun)
+	}
+}
+
+// TestSessionContextCallsCountsStampedRecords: the hover's call count is the number of
+// assistant records on the active path that carry a provider report. An unstamped
+// record (a call that reported no usage) is not a counted call, and a stamped one is
+// one call - the count is not the message count.
+func TestSessionContextCallsCountsStampedRecords(t *testing.T) {
+	s, st, _, _ := newInstanceTestServer(t)
+	ctx := context.Background()
+	if err := st.CreateSession(ctx, "ck1", "", "labeled"); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "ck1", core.NewUser("hi")); err != nil {
+		t.Fatalf("append user: %v", err)
+	}
+	stamped := core.NewAssistant("first answer")
+	stamped.PromptTokens, stamped.CompletionTokens = 7000, 20
+	if err := st.AppendMessage(ctx, "ck1", stamped); err != nil {
+		t.Fatalf("append stamped run: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "ck1", core.NewAssistant("a call that reported nothing")); err != nil {
+		t.Fatalf("append unstamped run: %v", err)
+	}
+	closing := core.NewAssistant("second answer")
+	closing.PromptTokens, closing.CompletionTokens = 7040, 100
+	if err := st.AppendMessage(ctx, "ck1", closing); err != nil {
+		t.Fatalf("append closing run: %v", err)
+	}
+
+	_, info := sessionContextOf(t, s, "/sessions/ck1/context")
+	if info.Calls != 2 {
+		t.Fatalf("calls = %d, want 2 - the unstamped record is not a reported call", info.Calls)
+	}
+	if info.RunTokens != 7140 {
+		t.Fatalf("run_tokens = %d, want 7140 (the newest stamped report)", info.RunTokens)
 	}
 }

@@ -8,9 +8,11 @@
 #
 #   zones    - two children: .zone.left leads with the HEALTH segment, then
 #              the picker (.ws-btn); .zone.right hosts the metrics in ENDO'S
-#              ORDER (card t_32eb3d4c): tokens, context, the meter's fill,
-#              cache, tok/s, messages, ch/s, the bundle - and the version
-#              LAST. The composer renders NO .ws-btn.
+#              ORDER (card t_32eb3d4c, revised by card t_816c1d78): the one
+#              CONTEXT piece (used of window, its fill and percent), cache,
+#              tok/s, messages, ch/s, the bundle - and the version LAST. Spent
+#              no longer paints on the bar: it rides the context piece's hover
+#              with the chat's call count. The composer renders NO .ws-btn.
 #   closed   - the bar's only <button>s are health + (when live) pending;
 #              every metric segment stays a span. Buttons INSIDE the open
 #              panel are panel content, never bar segments.
@@ -124,14 +126,15 @@ step "ok: two zones - workdir left, metrics + build right, no composer chip"
 # --- 1b. the metric zones read as glyphs, the label rides the hover -----------
 # card t_90722d9a: every metric segment traded its label word for a kit glyph.
 # The word survives as the segment's title AND its aria-label - the same string
-# in both - and never as visible text. A BARE lane renders no metric segment at
-# all (every figure is 0/absent with no session and no provider - the ctx zone
-# goes with the others), so the probe grades every metric it FINDS and always
-# bans the label words from the bar; a lane with a live session grades the glyph
-# path itself, and the vitest zones test pins the source on every run.
+# in both - and never as visible text. The CONTEXT piece is graded by its own
+# probe below (its hover is the ruled two-line context + spent string, not a
+# word). A BARE lane renders no figure segment at all (every figure is 0/absent
+# with no session and no provider), so the probe grades every metric it FINDS and
+# always bans the label words from the bar; the vitest zones test pins the source
+# on every run.
 probe_metrics() {
   jsq '(()=>{const r=document.querySelector(".statusbar .zone.right");if(!r)return "no-zone";
-const labels=["tokens used, active session","prompt cache hit share of the latest response","model context window","canvas delta repaints per second (live)","chunks per second, last run","generation speed, last run"];
+const labels=["prompt cache hit share of the latest response","canvas delta repaints per second (live)","chunks per second, last run","generation speed, last run"];
 const segs=[...r.querySelectorAll(".seg")];
 const metrics=segs.filter(s=>labels.includes(s.getAttribute("title")||""));
 for(const s of metrics){const t=s.getAttribute("title"),a=s.getAttribute("aria-label");if(a!==t)return "label-mismatch["+t+"|"+a+"]";if(!s.querySelector("svg"))return "no-glyph["+t+"]";const fig=((s.querySelector("span")||{}).textContent||"").trim();if(!fig)return "no-figure["+t+"]";}
@@ -152,13 +155,13 @@ v=$(probe_buttons)
 [ "$v" = "1" ] || die "the clickable set is not closed: $(jsq '(()=>{return [...document.querySelector(".statusbar").querySelectorAll("button")].map(b=>b.className).join("|")})()')"
 step "ok: only health (and a live pending) are buttons - every metric stays a read"
 
-# THE BAR'S ORDER (card t_32eb3d4c): tokens, context, the meter's fill, cache, tok/s,
-# messages, ch/s, the bundle - and the VERSION is the last item on the bar. The probe
-# grades the zones THE LANE ACTUALLY RENDERS (a bare lane has no session, so the token
-# and cache zones are absent) in the ruled sequence, then the tail: the version closes
-# the bar, the bundle right before it.
-# A provider that reports no model window (the unknown sentinel 0) leaves the meter off
-# the bar: absence is honest, never a guessed denominator.
+# THE BAR'S ORDER (card t_32eb3d4c, revised by card t_816c1d78): the one context
+# piece, cache, tok/s, messages, ch/s, the bundle - and the VERSION is the last item
+# on the bar. The probe grades the zones THE LANE ACTUALLY RENDERS (a bare lane has no
+# session, so the cache zone is absent) in the ruled sequence, then the tail: the
+# version closes the bar, the bundle right before it.
+# A provider that reports no model window (the unknown sentinel 0) leaves the context
+# piece off the bar: absence is honest, never a guessed denominator.
 meter_window=$(curl -s -m 10 "${JOURNEY_BASE_URL}/models" | python3 -c '
 import sys, json
 try:
@@ -170,7 +173,7 @@ try:
 except Exception:
     print(0)
 ' 2>/dev/null)
-[ -n "$meter_window" ] || die "the lane answered no /models body - the meter's window has no source"
+[ -n "$meter_window" ] || die "the lane answered no /models body - the context piece's window has no source"
 
 probe_order() {
   jsq '(()=>{const r=document.querySelector(".statusbar .zone.right");if(!r)return "no-zone";
@@ -182,9 +185,7 @@ if(ver<0)return "no-version";
 if(ver!==segs.length-1)return "version-not-last["+segs[segs.length-1].className+"]";
 const bundle=idx(s=>s.classList.contains("build-seg"));
 if(bundle>=0&&bundle!==ver-1)return "bundle-not-before-version["+bundle+"/"+ver+"]";
-const seq=[["tokens",idx(s=>title(s)==="tokens used, active session")],
-["context",idx(s=>title(s)==="model context window")],
-["meter",idx(s=>s.classList.contains("ctx-meter"))],
+const seq=[["context",idx(s=>s.classList.contains("ctx-meter"))],
 ["cache",idx(s=>title(s)==="prompt cache hit share of the latest response")],
 ["tok/s",idx(s=>title(s)==="generation speed, last run")],
 ["messages",idx(s=>/^[0-9]+ messages$/.test((s.textContent||"").replace(/\s+/g," ").trim()))],
@@ -200,44 +201,59 @@ case "$order" in
   *) die "the status bar's zone order is off: $order" ;;
 esac
 
-# --- 1c. the context meter's fill and its percent ---------------------------
-# The meter renders the fill and the percent when the lane knows the window: the printed
-# percentage is the fill's own width (within a pixel), and the zone carries ONE label
-# string for title + aria. No figure and no glyph of its own - the tokens and context
-# zones carry those two numbers - and the meter is a MIDDLE zone, never the tail.
-probe_meter() {
+# --- 1c. the context piece: used of window, its fill and its percent ---------
+# One piece replaces the old tokens + context + meter zones. Its first number is the
+# active branch's latest completed run (provider-reported) or, before the first reply,
+# the wire estimate marked with "~"; the window follows; then the fill and the percent.
+# The fill's width IS the printed percent, and the percent is that used figure over the
+# window (the journey allows one point either way: the printed figures are rounded for
+# display, and the exact arithmetic is unit-pinned in webui/test/statusstats.test.ts).
+# The hover carries the two ruled lines - the context line and the spent line with the
+# chat's call count - as title AND aria-label, one string in both.
+probe_context() {
   jsq '(()=>{const r=document.querySelector(".statusbar .zone.right");if(!r)return "no-zone";
 const m=r.querySelector(".ctx-meter");
 if(!m)return "absent";
 const t=m.getAttribute("title")||"",a=m.getAttribute("aria-label")||"";
 if(a!==t)return "label-mismatch["+t+"|"+a+"]";
-if(m.querySelector("svg"))return "glyph-present";
-if(m.querySelector(".meter-num"))return "fraction-present";
-const txt=(m.textContent||"").replace(/\s+/g," ").trim();
-if(!/^[0-9]+%$/.test(txt))return "text["+txt+"]";
+const lines=t.split("\n");
+if(lines.length!==2)return "lines["+lines.length+"|"+t+"]";
+const ctx=lines[0].match(/^context: (~?[0-9]+(?:\.[0-9])?[KM]?) of ([0-9]+(?:\.[0-9])?[KM]?) \(([0-9]+)%\)$/);
+if(!ctx)return "context-line["+lines[0]+"]";
+if(!/^spent in this chat: ~?[0-9]+(?:\.[0-9])?[KM]? tokens( over [0-9]+ calls?)?$/.test(lines[1]))return "spent-line["+lines[1]+"]";
+if(!m.querySelector("svg"))return "no-glyph";
+const used=((m.querySelector(".ctx-used")||{}).textContent||"").trim();
+if(used!==ctx[1])return "used["+used+"|"+ctx[1]+"]";
+const win=((m.querySelector(".ctx-window")||{}).textContent||"").replace(/\s+/g," ").trim();
+if(win!=="/ "+ctx[2]+" -")return "window["+win+"]";
+const pctText=((m.querySelector(".meter-pct")||{}).textContent||"").trim();
+if(pctText!==ctx[3]+"%")return "pct["+pctText+"|"+ctx[3]+"]";
 const track=m.querySelector(".meter-track"),fill=m.querySelector(".meter-fill");
 if(!track||!fill)return "no-track";
-const pctText=((m.querySelector(".meter-pct")||{}).textContent||"").trim();
-const pct=parseInt(pctText,10);
-if(!isFinite(pct))return "pct["+pctText+"]";
 const tw=track.getBoundingClientRect().width,fw=fill.getBoundingClientRect().width;
 if(tw<=0)return "track-zero";
+const pct=parseInt(ctx[3],10);
 const want=tw*pct/100;
 if(Math.abs(fw-want)>1)return "fill["+fw.toFixed(1)+" vs "+want.toFixed(1)+" for "+pct+"%]";
+const toN=s=>{const v=parseFloat(s.replace(/^~/,""));if(/K$/.test(s))return v*1000;if(/M$/.test(s))return v*1000000;return v};
+const usedN=toN(ctx[1]),winN=toN(ctx[2]);
+if(winN<=0)return "window-zero";
+const wantPct=Math.min(100,Math.round(usedN/winN*100));
+if(Math.abs(wantPct-pct)>1)return "pct-arithmetic["+pct+" vs "+wantPct+" for "+usedN+"/"+winN+"]";
 if([...r.querySelectorAll(".seg")].pop()===m)return "still-tail";
 const color=getComputedStyle(fill).backgroundColor;
 if(!color||color==="rgba(0, 0, 0, 0)")return "no-paint";
-return "ok:"+txt+"|"+fw.toFixed(1)+"/"+tw.toFixed(1)+"|"+color})()' 2>&1 | tail -1 | tr -d '"'
+return "ok:"+used+"|"+pctText+"|"+fw.toFixed(1)+"/"+tw.toFixed(1)})()' 2>&1 | tail -1 | tr -d '"'
 }
-v=$(probe_meter)
+v=$(probe_context)
 if [ "$meter_window" -gt 0 ]; then
   case "$v" in
-    ok:*) step "ok: context meter - fill and percent only, mid-bar [$v]" ;;
-    *) die "the context meter is wrong (lane window=$meter_window): $v" ;;
+    ok:*) step "ok: context piece - used of window, one glyph, fill width is the percent, spent in the hover [$v]" ;;
+    *) die "the context piece is wrong (lane window=$meter_window): $v" ;;
   esac
 else
-  assert_eq "$v" "absent" "no reported window: no meter on the bar"
-  step "ok: no model window reported - the meter stays off the bar"
+  assert_eq "$v" "absent" "no reported window: no context piece on the bar"
+  step "ok: no model window reported - the context piece stays off the bar"
 fi
 
 # card t_be30543a: the version segment carries the SHORT VERSION alone - the

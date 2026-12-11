@@ -12,7 +12,7 @@ set -uo pipefail
 #     sequences (the whole point: it has to tell the next worker which half moved)
 #   - a reordered pair REDS (order is the contract, not the label set)
 #   - a stat the recipe CLICKS by name reds when the builder renames it, and a
-#     stat ADDED to the catalog reds the row count (117 asserts nine rows)
+#     stat ADDED to the catalog reds the row count (117 asserts seven rows)
 #   - a shape the recipes do not drive stays FREE (a running session row is not
 #     asserted by 117, so its Stop row may move without a red)
 #   - a witness phrase that moved is loud (exit 2, never a silent pass), and a
@@ -140,7 +140,7 @@ grep -q 'Lane uptime' "$D/webui/app/components/shell/statusStats.ts" \
   || bad "the extra-stat mutation never landed"
 out=$(run_pin --root "$D"); rc=$?
 if [ "$rc" -ne 1 ]; then bad "an added stat exited $rc (want 1) | $out"
-elif ! grep -q 'renders 11 rows' <<<"$out"; then
+elif ! grep -q 'renders 9 rows' <<<"$out"; then
   bad "the added-stat red does not state the new row count: $out"
 else ok; fi
 

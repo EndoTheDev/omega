@@ -10,11 +10,11 @@
 //   6. narrow collapses to health dot + workdir (hide-sm on the rest).
 //   7. no session label (the session hash rides the version's hover instead).
 //   8. every METRIC zone renders a kit glyph; the label word is the zone's title AND
-//      aria-label - the same string in both, never visible text. The five metric zones
-//      wear five DISTINCT glyphs.
-//   9. THE ORDER, left to right: tokens, context, the meter's fill, cache, tok/s,
-//      messages, ch/s, then the build pair with the version LAST. The meter prints the
-//      fill and its percent only - the tokens and context zones carry those two numbers.
+//      aria-label - the same string in both, never visible text. The metric zones
+//      wear four DISTINCT glyphs, and the context piece is one of them.
+//   9. THE ORDER, left to right: the context piece (used of window, the fill and its
+//      percent), cache, tok/s, messages, ch/s, then the build pair with the version
+//      LAST. Spent no longer paints on the bar: it rides the context piece's hover.
 // Plus the health popover's facts: the ones with a wire source render, the
 // ones without it say "not reported" (never an invented value).
 // Run: node --test test/statusbar-zones.test.ts
@@ -172,12 +172,10 @@ describe("the bar's zones and the closed clickable set", () => {
     assert.doesNotMatch(seg, /· up/, 'no "· up <duration>" tail on the bar');
   });
 
-  it("reads left to right: tokens, context, the meter, cache, tok/s, messages, ch/s, version", () => {
+  it("reads left to right: the context piece, cache, tok/s, messages, ch/s, version", () => {
     const bar = statusBar();
     const right = bar.slice(bar.indexOf('class="zone right"'), bar.indexOf('class="health-pop"'));
     const order = [
-      'METRIC_LABEL.tokens',
-      'METRIC_LABEL.context',
       'class="seg hide-sm ctx-meter"',
       'METRIC_LABEL.cache',
       'METRIC_LABEL.speed',
@@ -193,10 +191,14 @@ describe("the bar's zones and the closed clickable set", () => {
       assert.ok(at > prev, `${needle} is out of order - the bar reads the ruled sequence`);
       prev = at;
     }
-    // the meter is a MIDDLE zone now: it no longer closes the bar
-    const meter = right.indexOf('class="seg hide-sm ctx-meter"');
-    const cache = right.indexOf("METRIC_LABEL.cache");
-    assert.ok(meter < cache, "the meter sits between context and cache");
+    // the one context piece opens the metrics: the tokens zone and the separate meter
+    // zone are gone, so nothing sits between the pending segment and the piece
+    assert.ok(!bar.includes('METRIC_LABEL.tokens'), "the tokens zone left the bar");
+    assert.ok(!bar.includes('METRIC_LABEL.meter'), "the separate meter zone left the bar");
+    assert.ok(
+      !bar.includes('{{ tokensEstimated ? "~" : "" }}{{ tokens }}'),
+      "the spent figure no longer paints on the bar",
+    );
   });
 
   it("the clickable set is CLOSED: workdir, health, pending - nothing else", () => {
@@ -217,11 +219,15 @@ describe("the bar's zones and the closed clickable set", () => {
       assert.ok(!/(^|\s)seg-btn(\s|$)/.test(cls), `a panel button is never a bar segment: ${cls}`);
     }
     const blocks = [...segments.matchAll(/<button[\s\S]*?<\/button>/g)].map((m) => m[0]);
-    for (const key of ["tokens", "cache", "context", "liveRate", "throughput", "speed"]) {
+    for (const key of ["cache", "liveRate", "throughput", "speed"]) {
       const binding = `:aria-label="METRIC_LABEL.${key}"`;
       assert.ok(bar.includes(binding), `metric zone missing its label: ${key}`);
       for (const b of blocks) assert.ok(!b.includes(binding), `${key} must stay a span, never a button`);
     }
+    assert.ok(
+      bar.includes(':aria-label="contextTitle"'),
+      "the context piece names itself too - a span, never a button",
+    );
   });
 
   it("no model segment, and no session label - the hash rides the version's hover", () => {
@@ -259,9 +265,7 @@ describe("the bar's zones and the closed clickable set", () => {
 
 describe("the metric zones read as glyphs, the label rides the hover", () => {
   const METRICS = [
-    { key: "tokens", glyph: "tokens" },
     { key: "cache", glyph: "cache" },
-    { key: "context", glyph: "context" },
     { key: "liveRate", glyph: "throughput" },
     { key: "throughput", glyph: "throughput" },
     { key: "speed", glyph: "speed" },
@@ -275,17 +279,24 @@ describe("the metric zones read as glyphs, the label rides the hover", () => {
       const zone = bar.slice(bar.lastIndexOf("<span", at), bar.indexOf("</span>", at));
       assert.match(zone, new RegExp(`<Icon name="${glyph}" />`), `${key} renders its glyph`);
     }
+    // the context piece wears the context glyph beside its figure, and its hover is the
+    // ruled two-line string, not a record word
+    const ctx = bar.slice(bar.indexOf('class="seg hide-sm ctx-meter"'));
+    const piece = ctx.slice(0, ctx.indexOf("</template>"));
+    assert.match(piece, /<Icon name="context" \/>/, "the context piece renders its glyph");
+    assert.match(piece, /:title="contextTitle"[\s\S]{0,40}:aria-label="contextTitle"/);
   });
 
-  it("five metric zones, five distinct glyphs", () => {
+  it("four metric glyphs, four distinct names", () => {
     const bar = statusBar();
     const names = [...bar.matchAll(/<Icon name="([^"]+)"/g)].map((m) => m[1]);
     assert.deepEqual(
       [...new Set(names)].sort(),
-      ["cache", "context", "speed", "throughput", "tokens"],
-      "tokens, context, cache, tok/s and ch/s each wear their own kit glyph",
+      ["cache", "context", "speed", "throughput"],
+      "the context piece, cache, tok/s and ch/s each wear their own kit glyph",
     );
-    assert.equal(names.length, 6, "the throughput zone's two branches share its one glyph");
+    assert.equal(names.length, 5, "the throughput zone's two branches share its one glyph");
+    assert.ok(!names.includes("tokens"), "the spent glyph left with its zone");
   });
 
   it("the label survives as hover text: title and aria-label read ONE record key", () => {
@@ -299,23 +310,22 @@ describe("the metric zones read as glyphs, the label rides the hover", () => {
     }
     const record = bar.slice(bar.indexOf("const METRIC_LABEL = {"), bar.indexOf("} as const;"));
     for (const label of [
-      "tokens spent, active session",
       "prompt cache hit share of the latest response",
-      "model context window",
       "canvas delta repaints per second (live)",
       "chunks per second, last run",
       "generation speed, last run",
     ]) {
       assert.ok(record.includes(`"${label}"`), `the label record lost: ${label}`);
     }
+    for (const gone of ["tokens:", "context:", "meter:"]) {
+      assert.ok(!record.includes(gone), `the label record kept a dead key: ${gone}`);
+    }
   });
 
   it("no metric zone prints its label word beside the figure any more", () => {
     const bar = statusBar();
     for (const gone of [
-      "{{ tokens }} tok",
       "{{ formatCacheShare(cachePercent) }} cache",
-      "{{ formatCtx }} ctx",
       "{{ liveDeltasPerSecond }} d/s",
       "{{ lastChunksPerSecond }} ch/s",
       "{{ tokensPerSecond }} tok/s",
@@ -324,9 +334,9 @@ describe("the metric zones read as glyphs, the label rides the hover", () => {
     }
     // the figure itself stays: the glyph replaces the WORD, never the number
     for (const kept of [
-      '{{ tokensEstimated ? "~" : "" }}{{ tokens }}',
-      "{{ formatCacheShare(cachePercent) }}",
+      "{{ usedText }}",
       "{{ formatCtx }}",
+      "{{ formatCacheShare(cachePercent) }}",
       "{{ liveDeltasPerSecond }}",
       "{{ lastChunksPerSecond }}",
       "{{ tokensPerSecond }}",
@@ -338,29 +348,54 @@ describe("the metric zones read as glyphs, the label rides the hover", () => {
 
 // 9.
 
-describe("the flat context meter", () => {
-  it("prints the fill and its percent only - the two numbers live in their own zones", () => {
+describe("the context piece", () => {
+  it("prints the used figure, the window, the fill and its percent in one zone", () => {
     const bar = statusBar();
     const at = bar.indexOf('class="seg hide-sm ctx-meter"');
-    assert.ok(at > 0, "the meter zone renders");
+    assert.ok(at > 0, "the context piece renders");
     const zone = bar.slice(at, bar.indexOf("</template>", at));
-    assert.doesNotMatch(zone, /<Icon /, "no glyph - the meter is the fill and the percent");
-    assert.doesNotMatch(zone, /\{\{ tokens \}\}/, "no tokens figure - the tokens zone carries it");
-    assert.doesNotMatch(zone, /formatCtx/, "no window figure - the context zone carries it");
-    assert.match(zone, /class="meter-track"/, "the track renders");
-    assert.match(zone, /\{\{ meterPercent \}\}%/, "the percent prints");
+    assert.match(zone, /<Icon name="context" \/>/, "the piece wears ONE kit glyph");
+    assert.match(zone, /class="ctx-used">\{\{ usedText \}\}/, "the used figure leads");
+    assert.match(zone, /class="ctx-window">\/ \{\{ formatCtx \}\} -/, "the window follows");
+    assert.match(zone, /class="meter-track"/, "the little fill renders");
+    assert.match(zone, /\{\{ meterPercent \}\}%/, "the percent closes it");
+    assert.doesNotMatch(zone, /<button/, "the piece is a read, never a control");
+  });
+
+  it("carries both ruled lines as ONE hover string on title and aria-label", () => {
+    const bar = statusBar();
+    const zone = bar.slice(
+      bar.indexOf('class="seg hide-sm ctx-meter"'),
+      bar.indexOf("</template>", bar.indexOf('class="seg hide-sm ctx-meter"')),
+    );
     assert.match(
       zone,
-      /:title="METRIC_LABEL\.meter"\s*:aria-label="METRIC_LABEL\.meter"/,
-      "the label is hover text and the accessible name, one string",
+      /:title="contextTitle"\s*:aria-label="contextTitle"/,
+      "the title and the accessible name are the same string",
     );
-    assert.ok(
-      bar.includes(
-        'meter: "context meter - the active branch\'s latest run, of the model\'s context window"',
-      ),
-      "the label record carries the meter's word",
+    const title = bar.slice(bar.indexOf("const contextTitle = computed("));
+    const body = title.slice(0, title.indexOf("});"));
+    assert.match(body, /`context: \$\{usedText\.value\} of \$\{formatCtx\.value\} \(\$\{pct\}%\)`/,
+      "line 1: the context line, used of window with the percent");
+    assert.match(body, /spent in this chat:/, "line 2: the spent line");
+    assert.match(body, /tokens over \$\{calls\}/, "the spent line names the call count");
+    assert.match(body, /return `\$\{contextLine\}\\n\$\{spentLine\}`/, "both lines, newline-separated");
+  });
+
+  it("marks the estimate with ~ and drops the marker once a run reports", () => {
+    const bar = statusBar();
+    assert.match(
+      bar,
+      /const contextNumber = computed\(\(\) =>\s*contextUsed\(props\.runTokens \?\? 0, props\.contextTokens \?\? 0\)/,
+      "the number choice is the one helper",
     );
-    assert.doesNotMatch(zone, /<button/, "the meter is a read, never a control");
+    assert.match(
+      bar,
+      /contextNumber\.value\.estimated \? "~" : ""/,
+      "the estimate marker rides the used figure, and only there",
+    );
+    assert.match(bar, /calls\?: number;/, "the bar takes the call count");
+    assert.match(bar, /props\.calls \?\? 0/, "an absent count is not a call");
   });
 
   it("paints the ONE percent as both the fill width and the printed number", () => {
@@ -376,22 +411,27 @@ describe("the flat context meter", () => {
       /const meterPercent = computed\(\(\) =>[\s\S]{0,160}contextPercent\(meterTokens\(props\.runTokens \?\? 0, props\.contextTokens \?\? 0\), props\.contextSize\),/,
       "one computed feeds both - they cannot drift apart",
     );
+    assert.match(bar, /const pct = meterPercent\.value \?\? 0;/, "the hover reads the same percent");
   });
 
-  it("fills by a clamped whole percent, and has no meter without a reported window", () => {
+  it("fills by a clamped whole percent, and has no piece without a reported window", () => {
     assert.equal(contextPercent(64000, 128000), 50);
     assert.equal(contextPercent(40000, 128000), 31, "whole percent, rounded");
     assert.equal(contextPercent(0, 128000), 0, "a fresh session starts empty, not absent");
     assert.equal(contextPercent(200000, 128000), 100, "cumulative use never overruns the track");
-    assert.equal(contextPercent(500, 0), null, "no window = no meter, never a guessed denominator");
+    assert.equal(contextPercent(500, 0), null, "no window = no piece, never a guessed denominator");
     assert.equal(contextPercent(500, -1), null);
     assert.equal(contextPercent(Number.NaN, 128000), 0, "junk usage fills nothing, never NaN");
   });
 
-  it("is catalogued, so the stat menu can toggle it like every other segment", () => {
+  it("is catalogued ONCE, so the stat menu toggles the piece and its spent line", () => {
     assert.ok(
-      STATUS_STATS.some((stat) => stat.id === "meter"),
-      "the meter is in the bar's inventory",
+      STATUS_STATS.some((stat) => stat.id === "context" && stat.label === "Context"),
+      "the piece is in the bar's inventory under its one name",
+    );
+    assert.ok(
+      !STATUS_STATS.some((stat) => stat.id === "tokens" || stat.id === "meter"),
+      "the spent and the meter rows left with their zones",
     );
   });
 
@@ -414,7 +454,7 @@ describe("the flat context meter", () => {
     );
     assert.doesNotMatch(block, /--(ok|warn|err)\b/, "no state ramp");
     assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}\b/, "no colour literal");
-    assert.doesNotMatch(block, /border-radius/, "the meter is flat");
+    assert.doesNotMatch(block, /border-radius/, "the fill is flat");
     assert.doesNotMatch(block, /@media|data-theme/, "one rule paints both themes");
   });
 });

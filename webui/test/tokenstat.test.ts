@@ -88,15 +88,24 @@ describe("one writer, one meaning (source pins)", () => {
     assert.doesNotMatch(chat, /AddSessionTokens/, "usage is the server's to record");
   });
 
-  it("the bar marks the estimate and keeps the ONE label", () => {
-    assert.match(bar, /tokens: "tokens spent, active session"/, "the label word lives in the record");
-    assert.match(bar, /:title="METRIC_LABEL\.tokens"\s*:aria-label="METRIC_LABEL\.tokens"/, "one string serves title and aria");
-    assert.match(bar, /\{\{ tokensEstimated \? "~" : "" \}\}\{\{ tokens \}\}/, "the estimate marker rides the figure");
+  it("the bar marks the estimate and carries the spent figure on the context piece's hover", () => {
+    assert.match(
+      bar,
+      /const spent = `\$\{props\.tokensEstimated \? "~" : ""\}\$\{formatTokenCount\(props\.tokens\)\}`/,
+      "the estimate marker still rides the spent figure",
+    );
+    assert.match(bar, /spent in this chat: \$\{spent\} tokens/, "the hover names the spent figure");
     assert.match(bar, /tokensEstimated\?: boolean/);
     assert.match(app, /:tokens-estimated="tokensEstimated"/);
     assert.match(
       app,
       /const tokensEstimated = computed\(\(\) => focusedChatState\.value\.tokensEstimated\)/,
+    );
+    // the spent zone left the bar: no title, no painted figure of its own
+    assert.ok(!bar.includes(':title="METRIC_LABEL.tokens"'), "the spent zone left the bar");
+    assert.ok(
+      !bar.includes('{{ tokensEstimated ? "~" : "" }}{{ tokens }}'),
+      "the spent figure no longer paints on the bar",
     );
   });
 });

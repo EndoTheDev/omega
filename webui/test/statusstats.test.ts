@@ -7,6 +7,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   STATUS_STATS,
+  contextUsed,
+  formatTokenCount,
   parseHiddenStats,
   statMenuItems,
   statVisible,
@@ -69,6 +71,22 @@ describe("the stat catalog", () => {
     }
   });
 
+  it("holds the seven zones, the context piece ONCE - no tokens zone, no separate meter", () => {
+    assert.deepEqual(
+      STATUS_STATS.map((s) => s.id),
+      ["pending", "context", "cache", "throughput", "speed", "messages", "version"],
+      "one row per segment on the bar",
+    );
+    const context = STATUS_STATS.find((s) => s.id === "context");
+    assert.equal(context?.label, "Context", "the piece's menu row is the one word");
+    for (const gone of ["tokens", "meter"]) {
+      assert.ok(
+        !STATUS_STATS.some((s) => s.id === gone),
+        `the ${gone} row left with its zone - spent and the fill live on the context piece`,
+      );
+    }
+  });
+
   it("Reset statusbar is the LAST row and clears the whole hidden set", () => {
     const calls: [string, boolean][] = [];
     const items = statMenuItems(["tokens", "context", "gone-in-a-later-build"], (id, hidden) =>
@@ -116,11 +134,11 @@ describe("the stat catalog", () => {
     assert.equal(target.checked, false, "a hidden stat reads unchecked");
     target.run();
     assert.deepEqual(calls, [["context", false]], "clicking a hidden stat shows it");
-    const tokens = items.find((i) => (i as { id: string }).id === "stat:tokens") as {
+    const messages = items.find((i) => (i as { id: string }).id === "stat:messages") as {
       run: () => void;
     };
-    tokens.run();
-    assert.deepEqual(calls[1], ["tokens", true], "clicking a shown stat hides it");
+    messages.run();
+    assert.deepEqual(calls[1], ["messages", true], "clicking a shown stat hides it");
   });
 
   it("hidden means the segment is gone, and unknown ids never match a stat", () => {
@@ -170,5 +188,34 @@ describe("the hidden set persists in the layout record", () => {
     assert.ok(back, "one bad visibility entry never kills the layout");
     assert.deepEqual(back?.hiddenStats, ["tokens"]);
     assert.equal(back?.hiddenTabs, undefined);
+  });
+});
+
+describe("the context piece's number", () => {
+  it("reads the reported run after a reply, the estimate before it", () => {
+    assert.deepEqual(
+      contextUsed(11552, 34),
+      { tokens: 11552, estimated: false },
+      "a reported run outranks the wire estimate",
+    );
+    assert.deepEqual(
+      contextUsed(0, 34),
+      { tokens: 34, estimated: true },
+      "before the first reply the estimate answers, marked",
+    );
+    assert.deepEqual(contextUsed(0, 0), { tokens: 0, estimated: true });
+    assert.deepEqual(contextUsed(Number.NaN, 1200), { tokens: 1200, estimated: true });
+    assert.deepEqual(contextUsed(2200.4, 34), { tokens: 2200, estimated: false });
+  });
+
+  it("prints one decimal above a thousand, whole below it", () => {
+    assert.equal(formatTokenCount(34), "34");
+    assert.equal(formatTokenCount(999), "999");
+    assert.equal(formatTokenCount(11552), "11.6K");
+    assert.equal(formatTokenCount(34908), "34.9K");
+    assert.equal(formatTokenCount(1048576), "1.0M");
+    assert.equal(formatTokenCount(999950), "1.0M", "the rounding never prints 1000.0K");
+    assert.equal(formatTokenCount(-4), "0");
+    assert.equal(formatTokenCount(Number.NaN), "0");
   });
 });

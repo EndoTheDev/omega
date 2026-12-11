@@ -110,11 +110,13 @@ export interface ChatState {
   tokensEstimated: boolean;
   // the last STORE-reported cumulative total: the base a live run counts onto
   tokensDurable: number;
-  // the context meter's two numbers, both from GET /sessions/{id}/context: the active
+  // the context piece's numbers, both from GET /sessions/{id}/context: the active
   // branch's latest completed run (provider-reported) and the wire estimate it falls
-  // back to when no run on the path carries a report
+  // back to before the first reply. `runCalls` is the provider calls whose reports the
+  // active path holds - the hover's call count.
   runTokens: number;
   contextTokens: number;
+  runCalls: number;
   // the latest response's prompt-cache share (percent, one decimal); null = the
   // provider reported no cache figure - the bar leaves the slot empty, never 0%
   cachePercent: number | null;
@@ -185,6 +187,7 @@ export const DEFAULT_CHAT_STATE: ChatState = {
   tokensDurable: 0,
   runTokens: 0,
   contextTokens: 0,
+  runCalls: 0,
   cachePercent: null,
   tokensPerSecond: 0,
   liveDeltasPerSecond: 0,
@@ -537,6 +540,7 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
       if (st.sessionId !== sid) return;
       st.runTokens = info.run_tokens ?? 0;
       st.contextTokens = info.tokens ?? 0;
+      st.runCalls = info.calls ?? 0;
     } catch {
       // a probe is a nicety: a fault leaves the numbers the surface already holds
     }
@@ -558,6 +562,7 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
         tokensDurable: 0,
         runTokens: 0,
         contextTokens: 0,
+        runCalls: 0,
         cachePercent: null,
         tokensPerSecond: 0,
         liveDeltasPerSecond: 0,
@@ -587,6 +592,7 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
       paintDurable(st, 0);
       st.runTokens = 0;
       st.contextTokens = 0;
+      st.runCalls = 0;
       st.cachePercent = null;
     }
     if (ephemeral !== undefined) st.ephemeral = ephemeral;
