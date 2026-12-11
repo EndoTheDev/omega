@@ -332,10 +332,14 @@ func TestSummarizeDoctrinePrompt(t *testing.T) {
 		"exact values (names, ids, versions, flags)",
 		"references to earlier turns by their position",
 		"DROP:",
-		"verbose tool output once its result is captured",
+		"verbose tool output and long logs once their result is captured",
 		"duplicate reads of the same content",
 		"dead-end exploration",
 		"LESSON of the dead end",
+		"commit lists",
+		"greetings",
+		"time-check turns",
+		"descriptions of the system prompt",
 		"STRUCTURE:",
 		"order the summary to match the conversation's chronology",
 		"output only the summary",
@@ -358,6 +362,87 @@ func TestSummarizeDoctrinePrompt(t *testing.T) {
 	for _, want := range []string{"- [user] middle alpha", "- [user] middle beta"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt lost summarized line %q\nprompt:\n%s", want, prompt)
+		}
+	}
+}
+
+// TestLeanSummaryKeepsDecisionsAndDropsNoise is the lean-list ruling on a real-shaped chat:
+// a greeting, a time check, a decision with its reason, a path with a line number, an exact
+// error message and a commit list. The test decides "kept" and "dropped" by searching TEXT:
+//   - kept: the fact itself appears in the material half of the prompt (the part after the
+//     first "- [" line), so the model receives it, AND the instruction half carries the
+//     clause that names its class in KEEP VERBATIM;
+//   - dropped: the prompt half before the first "- [" line carries the clause that names
+//     the class in DROP. The material still carries the greeting and the commit list -
+//     the compact hands the model everything; the instruction is what tells it what a
+//     summary keeps.
+//
+// A substring search is the witness here because the summary text comes from the scripted
+// provider: the doctrine string is the deliverable the compact actually ships.
+func TestLeanSummaryKeepsDecisionsAndDropsNoise(t *testing.T) {
+	provider := summarizer("a lean summary")
+	c := &Compactor{
+		provider: provider,
+		config:   agent.CompactionConfig{Enabled: true, KeepLast: 1},
+	}
+	commits := "6f2b1a4 fix the retry loop\n9c3d8e2 wire the backoff\n1a4b5c6 bump the version"
+	wire := []core.Message{
+		core.NewUser("the opening request"),
+		core.NewUser("hi"),
+		core.NewAssistant("Hello. What can I do for you?"),
+		core.NewUser("what time is it"),
+		core.NewAssistant("It is 12:03."),
+		core.NewAssistant("Decision: keep the 2s backoff, because the upstream 429 window is 2s."),
+		core.NewAssistant("The failure is at harness/compactor/compactor.go:261 with compactor: empty summary."),
+		core.NewToolResult(commits, "c1", false),
+		core.NewUser("continue"),
+	}
+	answer, err := c.CompactNow(sessionCtx("lean"), agent.CompactRequest{Wire: wire, LiveStart: 1, Keep: -1})
+	if err != nil {
+		t.Fatalf("CompactNow: %v", err)
+	}
+	if answer.Summary != "a lean summary" {
+		t.Fatalf("summary = %q, want the provider's one answer", answer.Summary)
+	}
+	prompt := summarizerPrompt(t, provider)
+	idx := strings.Index(prompt, "- [")
+	if idx < 0 {
+		t.Fatalf("prompt carries no material lines: %q", prompt)
+	}
+	instruction, material := prompt[:idx], prompt[idx:]
+
+	// Kept: every load-bearing fact reached the summarizer and its KEEP clause exists.
+	kept := []struct{ clause, fact string }{
+		{"decisions WITH their rationale", "keep the 2s backoff, because the upstream 429 window is 2s"},
+		{"file paths with line numbers", "harness/compactor/compactor.go:261"},
+		{"exact error strings", "compactor: empty summary"},
+		{"exact values (names, ids, versions, flags)", "2s"},
+	}
+	for _, k := range kept {
+		if !strings.Contains(instruction, k.clause) {
+			t.Errorf("the instruction lost the KEEP clause %q\ninstruction:\n%s", k.clause, instruction)
+		}
+		if !strings.Contains(material, k.fact) {
+			t.Errorf("the compact left %q out of the material it hands the model\nmaterial:\n%s", k.fact, material)
+		}
+	}
+	// Dropped: the two classes the ruling names carry their own DROP clause.
+	for _, clause := range []string{"commit lists", "greetings, screenshots and time-check turns"} {
+		if !strings.Contains(instruction, clause) {
+			t.Errorf("the instruction lost the DROP clause %q\ninstruction:\n%s", clause, instruction)
+		}
+	}
+	// The noise really is in front of the model, so it is the clause that drops it, not the
+	// span arithmetic.
+	for _, noise := range []string{"what time is it", "6f2b1a4 fix the retry loop"} {
+		if !strings.Contains(material, noise) {
+			t.Errorf("the test chat lost its noise line %q\nmaterial:\n%s", noise, material)
+		}
+	}
+	// The instruction still asks for the summary only, and never for commentary about itself.
+	for _, want := range []string{"no commentary about the summarization itself", "output only the summary"} {
+		if !strings.Contains(instruction, want) {
+			t.Errorf("the instruction lost %q\ninstruction:\n%s", want, instruction)
 		}
 	}
 }

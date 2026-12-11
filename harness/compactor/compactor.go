@@ -440,25 +440,46 @@ func (c *Compactor) reset(ctx context.Context, tokens int) {
 	c.baseline[session] = tokens
 }
 
+// summaryInstruction is the summary doctrine: the one prompt a compact hands the model.
+// The summary is the only thing that survives a compact, so the list below tells the model
+// what must not be lost and what must not be spent. A rewrite that drops a KEEP or DROP
+// class goes red in the tests, which search this text clause by clause.
+const summaryInstruction = "Summarize the conversation below for a context compaction. " +
+	"The summary is the only thing that survives a compaction; messages outside the ones below ride along verbatim, so everything below must be represented in the summary.\n" +
+	"\n" +
+	"Write a lean list, not a transcript.\n" +
+	"\n" +
+	"KEEP VERBATIM:\n" +
+	"- file paths with line numbers\n" +
+	"- function/type signatures and load-bearing code lines\n" +
+	"- exact error strings\n" +
+	"- decisions WITH their rationale\n" +
+	"- exact values (names, ids, versions, flags)\n" +
+	"- open tasks, and what blocks each one\n" +
+	"- references to earlier turns by their position, so a later human can find the original\n" +
+	"\n" +
+	"DROP:\n" +
+	"- verbose tool output and long logs once their result is captured\n" +
+	"- duplicate reads of the same content\n" +
+	"- dead-end exploration - but keep the LESSON of the dead end (what was tried and why it failed)\n" +
+	"- commit lists and long lists of ids: keep the one id a later turn acts on, never the run of them\n" +
+	"- greetings, screenshots and time-check turns\n" +
+	"- descriptions of the system prompt: the model already receives it\n" +
+	"\n" +
+	"STRUCTURE: order the summary to match the conversation's chronology; one line per item; " +
+	"no commentary about the summarization itself; output only the summary.\n"
+
+// foldInstruction is the extra paragraph a summary of summaries carries.
+const foldInstruction = "EARLIER SUMMARIES: the summaries below fold into this one. They replaced older turns and will not ride the conversation again, so carry every load-bearing fact they hold into your summary.\n"
+
 func (c *Compactor) summarize(ctx context.Context, fold, middle []core.Message) (string, int, int, error) {
-	var b strings.Builder
-	// The summary is the only thing that survives a compact, so the classes below tell the
-	// model what must not be lost.
-	b.WriteString("Summarize the conversation below for a context compaction. " +
-		"The summary is the only thing that survives a compaction; messages outside the ones below ride along verbatim, so everything below must be represented in the summary.\n" +
-		"\n" +
-		"KEEP VERBATIM: file paths with line numbers; function/type signatures and load-bearing code lines; " +
-		"exact error strings; decisions WITH their rationale; exact values (names, ids, versions, flags); " +
-		"references to earlier turns by their position so a later human can find the original.\n" +
-		"DROP: verbose tool output once its result is captured; duplicate reads of the same content; " +
-		"dead-end exploration - but keep the LESSON of the dead end (what was tried and why it failed).\n" +
-		"STRUCTURE: order the summary to match the conversation's chronology; " +
-		"no commentary about the summarization itself; output only the summary.\n")
+	instruction := summaryInstruction
 	if len(fold) > 0 {
-		b.WriteString("EARLIER SUMMARIES: the summaries below fold into this one. They replaced older turns and will not ride the conversation again, so carry every load-bearing fact they hold into your summary.\n")
+		instruction += foldInstruction
 	}
+	var b strings.Builder
+	b.WriteString(instruction)
 	b.WriteString("\n")
-	instruction := b.String()
 	for _, m := range fold {
 		b.WriteString("- [summary] ")
 		b.WriteString(agent.MessageText(m))
