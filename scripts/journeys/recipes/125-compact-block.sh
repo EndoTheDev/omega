@@ -18,17 +18,28 @@ label_journey_session "$SID" "(journey) compact-block $TAG"
 
 open_app
 open_journey_row "(journey) compact-block $TAG"
-wait_js '!!document.querySelector(".composer")' 15 \
+wait_js '!!document.querySelector(".composer-input")' 20 \
   || die "the composer never rendered in the journey pane"
 
-ab find placeholder "message omega" click >/dev/null
+# focus the composer's editor directly (a placeholder lookup is a race: the pane mounts
+# before the editor takes its seat, and a keyboard type with no focus goes nowhere)
+js '(()=>{const e=document.querySelector(".composer-input");if(!e)return 0;e.focus();return 1})()' >/dev/null
 ab keyboard type "/compact"
 wait_js '(()=>{const e=document.querySelector(".composer-input");return !!e&&((e.innerText||e.textContent||"").includes("/compact"))})()' 10 \
   || die "the typed /compact never landed in the composer draft"
 # the slash palette opens on the token; Escape closes it and keeps the draft, so Enter
-# below is the composer's send (the same keypress a human uses), not a palette pick.
+# below is the composer's send. The palette owns Enter while it has a row (it completes
+# the command), so the loop presses Enter until the draft is actually consumed - the
+# same two keypresses a human makes.
 ab press Escape
-ab press Enter
+sent=0
+for _ in 1 2 3 4; do
+  ab press Enter
+  sleep 0.5
+  draft=$(jsq '(()=>{const e=document.querySelector(".composer-input");return (e.innerText||e.textContent||"").trim()})()' | tr -d '"')
+  [ -z "$draft" ] && sent=1 && break
+done
+[ "$sent" = "1" ] || die "the composer never consumed the /compact draft (still: $(jsq '(()=>{const e=document.querySelector(".composer-input");return (e.innerText||e.textContent||"").slice(0,40)})()'))"
 step "sent /compact in a short chat"
 
 # --- BEAT 1: exactly one compact block, no loose row ------------------------
