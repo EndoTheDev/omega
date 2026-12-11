@@ -146,29 +146,81 @@ export interface ChatState {
   // next batch boundary. SESSION-held server-side, so a crashed turn does not eat them.
   queued: QueuedRow[];
   // compacting is true while this tab's /compact is in flight: a send during it parks and
-  // shows as waiting, and the notice lines land in the transcript.
+  // shows as waiting.
   compacting: boolean;
-  // notices are the compact's own lines: they stay in the transcript (not a transient
-  // status line) for as long as the tab is open.
-  notices: CompactNotice[];
+  // compact is the ONE live compact block: the start notice opens it, the terminal notice
+  // (done, skipped, failed) settles it in place. It leaves when the durable compress step
+  // the store holds replaces it.
+  compact: CompactBlock | null;
+  // waiting is the parked-send line: a message that arrived while a compact ran.
+  waiting: WaitingRow[];
 }
 
-/** CompactNotice is one compact line a human reads in the chat itself. */
-export interface CompactNotice {
+/** CompactBlock is one compact's live block, from the notice that opened it to the one that
+    settled it. The opened block also carries what the done moment shows inside it. */
+export interface CompactBlock {
   id: string;
-  /** "start" | "skipped" | "done" | "failed" */
+  /** "start" while it runs, then "done" | "skipped" | "failed" */
   state: string;
+  text: string;
+  /** the summary the compact wrote, and the folded file behind it (done only) */
+  summary?: string;
+  file?: string;
+  /** when the start notice opened the block, and when the terminal notice closed it */
+  openedAt: number;
+  closedAt?: number;
+}
+
+/** WaitingRow is a send parked behind a running compact. */
+export interface WaitingRow {
+  id: string;
   text: string;
 }
 
-// compactNoticeSeq keys the rendered rows; monotone per page, never reused.
+// the notice ids key the rendered rows; monotone per page, never reused.
 let compactNoticeSeq = 0;
 
-/** pushCompactNotice appends one compact line to a tab's transcript notices. */
-export function pushCompactNotice(st: ChatState, state: string, text: string): void {
+/** pushCompactNotice feeds one notice into the tab's compact block. The start notice opens
+    a block; a terminal notice settles the open one in place, so one compact is never two
+    blocks. A queued row is not a compact: it lands on the waiting line. */
+export function pushCompactNotice(
+  st: ChatState,
+  state: string,
+  text: string,
+  extra: { summary?: string; file?: string } = {},
+): void {
   if (!text) return;
+  const now = Date.now();
+  if (state === COMPACT_STATE_QUEUED) {
+    compactNoticeSeq += 1;
+    st.waiting = [...st.waiting, { id: `cw${compactNoticeSeq}`, text }];
+    return;
+  }
+  const open = st.compact?.state === COMPACT_STATE_START ? st.compact : null;
   compactNoticeSeq += 1;
-  st.notices = [...st.notices, { id: `cn${compactNoticeSeq}`, state, text }];
+  st.compact = {
+    id: open?.id ?? `cn${compactNoticeSeq}`,
+    state,
+    text,
+    summary: extra.summary || undefined,
+    file: extra.file || undefined,
+    openedAt: open?.openedAt ?? now,
+    closedAt: state === COMPACT_STATE_START ? undefined : now,
+  };
+}
+
+/** liveCompactOf is the ONE block a tab shows for its current compact, or null once the
+    store's durable compress step is in the rows carrying the same summary - the durable
+    block replaces the live one, so a compact is never two blocks. Pure. */
+export function liveCompactOf(
+  block: CompactBlock | null,
+  items: readonly TranscriptItem[],
+): CompactBlock | null {
+  if (!block || !block.summary) return block;
+  const landed = items.some(
+    (it) => it.kind === "tool" && it.name === "compress" && it.result === block.summary,
+  );
+  return landed ? null : block;
 }
 
 /** the dock tab's sessionRef marker for a composer-first draft. Never a real session id. */
@@ -202,7 +254,8 @@ export const DEFAULT_CHAT_STATE: ChatState = {
   runSeq: 0,
   queued: [],
   compacting: false,
-  notices: [],
+  compact: null,
+  waiting: [],
 };
 
 /** marks a "/" command dispatch as a SEND: a resolving skill arms AND posts its token as a message. */
@@ -579,7 +632,8 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
         runSeq: 0,
         queued: [],
         compacting: false,
-        notices: [],
+        compact: null,
+        waiting: [],
       };
       states.set(key, fresh);
       st = states.get(key) as ChatState;
@@ -633,7 +687,11 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
         onSteerDelivered: (id) => {
           st.queued = dropQueuedRow(st.queued, id);
         },
-        onCompactNotice: (notice) => pushCompactNotice(st, notice.state, notice.text),
+        onCompactNotice: (notice) =>
+          pushCompactNotice(st, notice.state, notice.text, {
+            summary: notice.summary,
+            file: notice.file,
+          }),
       };
       try {
         handlePayload(payload, handlers, {});
@@ -1088,9 +1146,13 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
           st.statusLine = `[skill: ${st.pendingSkill!.name}] armed - the next send carries it`;
         } else if (isCompact) {
           // The server's answer IS the compact's line: its own wording and its own numbers,
-          // never a guess re-derived here.
+          // never a guess re-derived here; the done moment also carries what the block
+          // shows when it is opened.
           const state = res.compact?.state ?? COMPACT_STATE_DONE;
-          pushCompactNotice(st, state, res.text ?? "");
+          pushCompactNotice(st, state, res.text ?? "", {
+            summary: res.compact?.summary,
+            file: res.compact?.file,
+          });
           st.statusLine = "";
           void refreshContext(st);
           // A recorded compact is a compress step the store already holds: read the rows so
@@ -1523,6 +1585,14 @@ export function createCanvasTranscript(): CanvasTranscript {
         block.tool_call?.arguments != null ?
           JSON.stringify(block.tool_call.arguments, null, 2)
         : undefined;
+      if (it.name === "compress") {
+        // the compact block reads its finished line, its folded file and its folded count
+        // off the durable call, so the pane and a reload render the same block.
+        const args = (block.tool_call?.arguments ?? {}) as Record<string, unknown>;
+        it.text = typeof args.text === "string" ? args.text : undefined;
+        it.file = typeof args.file === "string" ? args.file : undefined;
+        it.folded = typeof args.messages === "number" ? args.messages : undefined;
+      }
       // an unanswered call is the PENDING chip, never a done line
       it.status =
         blockRunning ? "running"

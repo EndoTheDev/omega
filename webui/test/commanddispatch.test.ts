@@ -214,8 +214,15 @@ describe("palette dispatch: the tab's session rides the wire", () => {
     const wire = stubFetch(() =>
       json({
         kind: "command",
-        text: "Done: from 12000 to 900 tokens, 24 messages folded",
-        compact: { state: "done", before: 12000, after: 900, folded: 24 },
+        text: "Done: from about 12000 to about 900 tokens, 24 messages folded, 2 kept unchanged.",
+        compact: {
+          state: "done",
+          before: 12000,
+          after: 900,
+          folded: 24,
+          summary: "the folded summary",
+          file: "/tmp/folded-1.md",
+        },
       }),
     );
     try {
@@ -228,13 +235,14 @@ describe("palette dispatch: the tab's session rides the wire", () => {
         session_id: "s-1",
       });
       const st = host.states.get("c1")!;
-      const lines = st.notices.map((n) => n.text);
-      assert.deepEqual(
-        lines,
-        ["Compacting...", "Done: from 12000 to 900 tokens, 24 messages folded"],
-        "the chat keeps the start line and the server's own answer, in that order",
+      assert.equal(st.compact?.state, "done", "the tab's ONE compact block settled");
+      assert.equal(
+        st.compact?.text,
+        "Done: from about 12000 to about 900 tokens, 24 messages folded, 2 kept unchanged.",
+        "the block carries the server's own answer",
       );
-      assert.equal(st.notices[1]!.state, "done");
+      assert.equal(st.compact?.summary, "the folded summary", "the opened block shows it");
+      assert.equal(st.compact?.file, "/tmp/folded-1.md", "and the folded file");
       assert.equal(st.compacting, false, "the compact released the tab");
     } finally {
       wire.restore();
@@ -247,8 +255,7 @@ describe("palette dispatch: the tab's session rides the wire", () => {
       const host = createChatHost(deps());
       host.ensureState("c1", "s-1");
       await host.command("c1", "/compact");
-      const lines = host.states.get("c1")!.notices.map((n) => n.text);
-      assert.deepEqual(lines, ["Compacting...", "Compacting failed, your chat is unchanged"]);
+      assert.equal(host.states.get("c1")!.compact?.text, "Compacting failed, your chat is unchanged");
     } finally {
       wire.restore();
     }

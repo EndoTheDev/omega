@@ -106,6 +106,18 @@
               @edit="onEdit" />
           </template>
         </template>
+        <!-- the ONE live compact block. It sits at the transcript's tail - where the durable
+             compress step lands - and leaves the moment that step is in the rows, so the two
+             never show together. -->
+        <CompactBlock
+          v-if="liveCompact"
+          :key="liveCompact.id"
+          :status="liveCompact.state"
+          :text="liveCompact.text"
+          :summary="liveCompact.summary"
+          :file="liveCompact.file"
+          :live="liveCompact.state === COMPACT_STATE_START"
+          :final-ms="liveCompactMs" />
         <GateCard
           v-for="card in sessionGateBinding.standalone"
           :key="card.id"
@@ -113,10 +125,9 @@
           :session-id="sessionId ?? undefined" />
       </div>
       <div
-        v-for="notice in notices"
-        :key="notice.id"
-        class="compact-line"
-        :class="'compact-' + notice.state">{{ notice.text }}</div>
+        v-for="row in waiting"
+        :key="row.id"
+        class="compact-waiting">{{ row.text }}</div>
       <div
         v-if="activityText"
         class="activity-line">{{ activityText }}</div>
@@ -269,6 +280,7 @@
   import { pendingVerdictList, refreshNotifications } from "./shell/notificationFeed";
   import AppComposer from "./chat/AppComposer.vue";
   import ChatItem from "./ChatItem.vue";
+  import CompactBlock from "./chat/CompactBlock.vue";
   import GateCard from "./chat/GateCard.vue";
   import ModelSwitchDialog from "./chat/ModelSwitchDialog.vue";
   import ToolGroup from "./chat/ToolGroup.vue";
@@ -461,7 +473,10 @@
         // The server's report IS the line: a skip, a done or a failure, never assumed done.
         const compactState = res.compact?.state ?? COMPACT_STATE_DONE;
         if (state.value) {
-          pushCompactNotice(state.value, compactState, res.text ?? "");
+          pushCompactNotice(state.value, compactState, res.text ?? "", {
+            summary: res.compact?.summary,
+            file: res.compact?.file,
+          });
         }
         // a recorded compact is a row in the session: read it into this open chat now
         if (compactState === COMPACT_STATE_DONE) await host.refreshCompactRows(stateKey);
@@ -526,7 +541,17 @@
   // the live chip tail is read AT THE ROW (ToolCallLine, keyed by call id); this projection
   // is PURE, so a landed chunk repaints one row and never re-derives the transcript.
   const restoreItems = computed(() => state.value?.restored ?? []);
-  const transcript = computed(() => canvasItems.value ?? restoreItems.value);
+  const transcriptItems = computed(() => canvasItems.value ?? restoreItems.value);
+  // The durable compress step is not drawn while the tab's live block stands for it: the
+  // live instance is the same block, and it is the one holding the total time.
+  const transcript = computed(() => {
+    const block = state.value?.compact;
+    if (!block?.summary) return transcriptItems.value;
+    return transcriptItems.value.filter(
+      (it) =>
+        !(it.kind === "tool" && it.name === "compress" && it.result === block.summary),
+    );
+  });
   // the composer's arrow-up recall reads this chat's own sent messages from the
   // transcript already in memory - no new persistence, no cross-chat history.
   const recallHistory = computed(() => sentUserTexts(transcript.value));
@@ -556,9 +581,19 @@
   // is an idle session still holding unsettled calls (a yielded turn): a send wakes it now
   // rather than waiting for the wake turn.
   const queued = computed(() => state.value?.queued ?? []);
-  // the compact lines: they live IN the transcript and stay there (never the transient
-  // status line, which the activity text hides).
-  const notices = computed(() => state.value?.notices ?? []);
+  // The compact block the tab shows. It is the live instance while the tab holds one: that
+  // instance carries the total time the durable row cannot, so the row it became is not
+  // drawn beside it - one compact, one block, at every moment. A reload holds no live block
+  // and renders the row itself.
+  const liveCompact = computed(() =>
+    liveCompactOf(state.value?.compact ?? null, transcript.value),
+  );
+  // the done moment's total: from the notice that opened the block to the one that closed it
+  const liveCompactMs = computed(() => {
+    const c = state.value?.compact;
+    return c && c.closedAt != null ? c.closedAt - c.openedAt : undefined;
+  });
+  const waiting = computed(() => state.value?.waiting ?? []);
   const sleeping = computed(() => !busy.value && transcriptHasPending(transcript.value));
   const hintText = computed(() =>
     sendHint({ busy: busy.value, sleeping: sleeping.value, hasDraft: draft.value.trim() !== "" }),

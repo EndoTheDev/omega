@@ -45,6 +45,10 @@ type CompactWrite struct {
 	Before  int
 	After   int
 	Sources []string
+	// Text is the compact's finished chat line and File the folded section it wrote: they
+	// ride the carrier's call arguments so a reopened chat renders the block it saw live.
+	Text string
+	File string
 }
 
 // LiveBlocks answers the blocks the wire still shows: every block no other block names in

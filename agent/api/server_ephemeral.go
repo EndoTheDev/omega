@@ -173,6 +173,8 @@ func (s *ephTurnSink) RecordCompact(ctx context.Context, summary string, keep in
 		Tier:    1,
 		Before:  nums.Before,
 		After:   nums.After,
+		Text:    nums.Text,
+		File:    nums.File,
 	})
 }
 
@@ -256,6 +258,14 @@ func (r *ephRegistry) AppendEphCompact(ctx context.Context, id string, req core.
 		tier = 1
 	}
 	call, result := agent.CarrierMessages(req.Summary, req.From, req.To)
+	// The done line and the folded file ride the call's arguments, exactly as the stored
+	// carrier does, so a reopened chat's block reads the same on either surface.
+	if req.Text != "" {
+		call.ToolCalls[0].Arguments["text"] = req.Text
+	}
+	if req.File != "" {
+		call.ToolCalls[0].Arguments["file"] = req.File
+	}
 	s.nextID++
 	callID := s.nextID
 	s.nextID++

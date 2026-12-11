@@ -203,13 +203,16 @@ export interface CommandDispatchWire {
   text?: string;
   name?: string;
   content?: string;
-  // compact is /compact's own outcome: the state the server reported and the numbers it
-  // measured. The chat renders THIS, never a re-derived guess.
+  // compact is /compact's own outcome: the state the server reported, the numbers it
+  // measured, and - on the done state - the summary the block shows when opened and the
+  // folded file behind it. The chat renders THIS, never a re-derived guess.
   compact?: {
     state: CompactState;
     before?: number;
     after?: number;
     folded?: number;
+    summary?: string;
+    file?: string;
   };
 }
 

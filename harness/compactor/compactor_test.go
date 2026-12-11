@@ -570,7 +570,7 @@ func TestAutomaticCompactSpeaksTheSameLine(t *testing.T) {
 	if w.State != agent.CompactStateDone {
 		t.Fatalf("state = %q, want done", w.State)
 	}
-	if want := "Done: from " + fmt.Sprint(base) + " to "; !strings.HasPrefix(w.Text, want) {
+	if want := "Done: from about "; !strings.HasPrefix(w.Text, want) {
 		t.Fatalf("chat line = %q, want it to open %q", w.Text, want)
 	}
 	if w.Before != base || w.After <= 0 || w.After >= base || w.Folded == 0 {
@@ -1014,7 +1014,7 @@ func TestCompactCollapsesTheFoldedCarriers(t *testing.T) {
 	if got[1].Before != base || got[1].After <= 0 || got[1].After >= base {
 		t.Fatalf("done line numbers = %+v, want from %d to a smaller count", got[1], base)
 	}
-	if !strings.HasPrefix(got[1].Text, fmt.Sprintf("Done: from %d to %d tokens, ", base, got[1].After)) {
+	if !strings.HasPrefix(got[1].Text, "Done: from about ") {
 		t.Fatalf("done line = %q, want the same wording and numbers as before", got[1].Text)
 	}
 	if provider.Calls() != 1 {
@@ -1085,6 +1085,10 @@ func TestCompactLeavesTheFoldedSectionAndTheSummaryNamesIt(t *testing.T) {
 	}
 	if !strings.Contains(answer.Summary, path) {
 		t.Errorf("summary %q does not name %q", answer.Summary, path)
+	}
+	// The block names the file it left behind; the write and the answer are one decision.
+	if answer.File != path {
+		t.Errorf("answer.File = %q, want the folded section %q", answer.File, path)
 	}
 	// The summarizer was told where the file is and asked to say which turn holds a detail.
 	prompt := summarizerPrompt(t, provider)
@@ -1169,8 +1173,32 @@ func TestUnsavedChatWritesNoFoldedFile(t *testing.T) {
 	if answer.Summary != "a lean summary" {
 		t.Errorf("summary = %q, want the provider's text alone", answer.Summary)
 	}
+	if answer.File != "" {
+		t.Errorf("answer.File = %q, want no file for a chat with no folder", answer.File)
+	}
 	if prompt := summarizerPrompt(t, provider); strings.Contains(prompt, "FOLDED FILE:") {
 		t.Errorf("instruction names a folded file for an unstored chat:\n%s", prompt)
+	}
+}
+
+// TestDiscardedFoldedSectionReportsNoFile: a summary that never landed takes its folded file
+// with it, and the answer says there is none - a block must not point at a file the chat
+// cannot read.
+func TestDiscardedFoldedSectionReportsNoFile(t *testing.T) {
+	upstream := testutil.New[agent.Provider]("test",
+		core.StreamEnd{Type: "stream_end", FinishReason: "error", Error: "upstream is down"},
+	)
+	c := &Compactor{provider: upstream, config: agent.CompactionConfig{Enabled: true, KeepLast: 1}}
+	dir := filepath.Join(t.TempDir(), "chat-1")
+	answer, err := c.CompactNow(chatFolderCtx(t, dir), agent.CompactRequest{Wire: foldSectionWire(), LiveStart: 1, Keep: -1})
+	if err == nil {
+		t.Fatalf("compact = %+v, want the summary failure", answer)
+	}
+	if answer.File != "" {
+		t.Errorf("answer.File = %q, want none when the file was discarded", answer.File)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "folded-1.md")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("folded-1.md still on disk (%v), want the discarded file gone", err)
 	}
 }
 

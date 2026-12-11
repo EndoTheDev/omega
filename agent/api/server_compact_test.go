@@ -130,7 +130,7 @@ func TestCompactMovesTheSession(t *testing.T) {
 	s, st := newTestServerWithStore(t)
 	ctx := context.Background()
 	seedSession(t, s, st, "s-1", "one", "two", "three")
-	c := &compactCompactor{answer: agent.CompactAnswer{Summary: "the middle of it", Keep: 1}}
+	c := &compactCompactor{answer: agent.CompactAnswer{Summary: "the middle of it", Keep: 1, File: "/tmp/chat-1/folded-1.md"}}
 	mountCompactor(t, s, c)
 
 	code, got, body := compactCall(t, s, "s-1")
@@ -152,7 +152,7 @@ func TestCompactMovesTheSession(t *testing.T) {
 	if b.Tier != 1 || b.From != 2 || b.To != 3 || b.Keep != 3 || b.Call == 0 || b.Carrier == 0 {
 		t.Fatalf("block = %+v, want tier 1 spanning rows 2-3 with a kept tail at 3", b)
 	}
-	want := fmt.Sprintf("Done: from %d to %d tokens, 1 messages folded", b.Before, b.After)
+	want := agent.CompactDoneLine(b.Before, b.After, 1, 1)
 	if got.Text != want {
 		t.Fatalf("answer = %q, want %q", got.Text, want)
 	}
@@ -180,6 +180,18 @@ func TestCompactMovesTheSession(t *testing.T) {
 	}
 	if len(transcript) != 5 {
 		t.Fatalf("transcript = %d rows, want all 3 plus the carrier pair", len(transcript))
+	}
+	// The durable call carries the block's finished line and its folded file: a reload
+	// renders the same block from this pair, with no live notice to lean on.
+	call, ok := transcript[3].(core.Assistant)
+	if !ok || len(call.ToolCalls) != 1 {
+		t.Fatalf("transcript[3] = %#v, want the compress call", transcript[3])
+	}
+	if got := call.ToolCalls[0].Arguments["text"]; got != want {
+		t.Fatalf("carrier text = %v, want the done line %q", got, want)
+	}
+	if got := call.ToolCalls[0].Arguments["file"]; got != "/tmp/chat-1/folded-1.md" {
+		t.Fatalf("carrier file = %v, want the folded section", got)
 	}
 }
 

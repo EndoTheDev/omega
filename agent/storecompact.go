@@ -13,11 +13,13 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-// CompactNums is a compact's token pair, handed to the durable writer with the block so
-// the stored block carries the numbers the human was told.
+// CompactNums is a compact's numbers and its finished chat line, handed to the durable
+// writer with the block so the stored block carries what the human was told.
 type CompactNums struct {
 	Before int
 	After  int
+	Text   string
+	File   string
 }
 
 // CompactRecorder is the run's durable compact seam.
@@ -91,5 +93,7 @@ func (r *storeCompactRecorder) RecordCompact(ctx context.Context, summary string
 		Tier:    1,
 		Before:  nums.Before,
 		After:   nums.After,
+		Text:    nums.Text,
+		File:    nums.File,
 	})
 }

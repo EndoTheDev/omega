@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/EndoTheDev/omega/core"
@@ -40,14 +41,15 @@ type CompactPlan struct {
 // CompactAnswer is what the summarizer produced: the summary text (empty = there was
 // nothing to summarize) and the tail it left verbatim. ReadTokens and SummaryTokens are
 // the model's OWN report of the call (prompt it read, completion it wrote); zero means the
-// provider reported no usage and the caller falls back to the text estimate. SummaryTokens
-// counts hidden thinking too, so the compact's arithmetic bills the summary's text, never
-// this number: thinking never rides the next request.
+// provider reported no usage. SummaryTokens counts hidden thinking too, so the compact's
+// arithmetic bills the summary's text, never this number: thinking never rides the next
+// request. File is the folded section this compact wrote, empty when it wrote none.
 type CompactAnswer struct {
 	Summary       string
 	Keep          int
 	ReadTokens    int
 	SummaryTokens int
+	File          string
 }
 
 // ContextCompactor is the compaction face a host resolves from the mounted capsules: the
@@ -80,9 +82,11 @@ type CompactOutcome struct {
 	Carrier   string // the compress tool call that carries its summary
 	Rows      int    // messages the compact removed from the live context
 	Kept      int    // messages the next context keeps verbatim
-	// Before is the token count the summarizer reported READING (the model's own number,
-	// not a text estimate); After is the context the compact left behind: the summary it
-	// wrote plus the retained tail and the opening head.
+	Summary   string // the text the compact wrote, shown when the block is opened
+	File      string // the folded section it wrote, empty when it wrote none
+	// Before is the conversation's token count when the compact started (the number the
+	// start line logged); After is that count less the folded span's size plus the
+	// summary's own text. Both are estimates on one measure.
 	Before int
 	After  int
 	Why    string // the refusal, when Compacted is false
@@ -108,6 +112,10 @@ type CompactWords struct {
 	Before int
 	After  int
 	Folded int
+	// The done moment's opened block: the summary the compact wrote, and the folded file
+	// it left behind (empty when there is none). Both ride the notice to the chat.
+	Summary string
+	File    string
 }
 
 // CompactSay words a finished compact. Refusals that mean "too little to fold" say so;
@@ -121,14 +129,34 @@ func CompactSay(out CompactOutcome) CompactWords {
 		}
 	}
 	return CompactWords{
-		State: CompactStateDone,
-		Text:  fmt.Sprintf("Done: from %d to %d tokens, %d messages folded", out.Before, out.After, out.Rows),
-		Log: fmt.Sprintf("compact: done, from %d to %d tokens, %d messages folded, %d kept verbatim, block %s",
-			out.Before, out.After, out.Rows, out.Kept, out.Block),
-		Before: out.Before,
-		After:  out.After,
-		Folded: out.Rows,
+		State:   CompactStateDone,
+		Text:    CompactDoneLine(out.Before, out.After, out.Rows, out.Kept),
+		Log:     fmt.Sprintf("compact: done, from %d to %d tokens, %d messages folded, %d kept verbatim, block %s", out.Before, out.After, out.Rows, out.Kept, out.Block),
+		Before:  out.Before,
+		After:   out.After,
+		Folded:  out.Rows,
+		Summary: out.Summary,
+		File:    out.File,
 	}
+}
+
+// CompactDoneLine words the done moment's chat line. Both numbers sit on one estimate
+// scale, so the line says "about"; a value of a thousand or more is rounded to the nearest
+// hundred, a smaller one is printed exactly.
+func CompactDoneLine(before, after, folded, kept int) string {
+	return fmt.Sprintf("Done: from about %s to about %s tokens, %d messages folded, %d kept unchanged.",
+		compactTokenWord(before), compactTokenWord(after), folded, kept)
+}
+
+// compactTokenWord renders one estimate as a human reads it.
+func compactTokenWord(n int) string {
+	if n < 0 {
+		n = 0
+	}
+	if n >= 1000 {
+		n = (n + 50) / 100 * 100
+	}
+	return strconv.Itoa(n)
 }
 
 // CompactStartWords words the moment a compact begins, with the count the context held.
@@ -193,22 +221,15 @@ func EmitCompactNotice(ctx context.Context, words CompactWords) {
 
 // CompactNumbers is the pair a finished compact reports, on ONE scale: the conversation's
 // token count at the moment the compact started - the number the start line logged and the
-// context counter shows. The delta is the compact's own move: the summarizer read the folded
-// span (ReadTokens, or its text estimate when the provider reported no usage) and the span is
-// replaced by the summary's TEXT - never the provider's completion count, which bills the
-// hidden thinking that no provider ever puts on the next request. The retained messages, the
-// opening head and the summarizer's instruction therefore cancel out of the delta, so "from X
-// to Y" measures the same conversation the start line named.
+// context counter shows - less the size of the folded span, plus the summary's own text.
+// The folded span is the material the caller hands the summarizer, measured here: the
+// provider's own read count also bills the retained tail and the summarizer's instruction,
+// so using it drives the result to zero on exactly the compacts that fold most of the chat.
 func CompactNumbers(base int, answer CompactAnswer, material []core.Message) (before, after int) {
 	if base < 0 {
 		base = 0
 	}
-	read := answer.ReadTokens
-	if read <= 0 {
-		read = EstimateTokens(material)
-	}
-	written := SummaryTokens(answer.Summary)
-	after = base - read + written
+	after = base - EstimateTokens(material) + SummaryTokens(answer.Summary)
 	if after < 0 {
 		after = 0
 	}
@@ -648,6 +669,8 @@ func compactSessionKeep(ctx context.Context, store StoreProvider, eph EphBlockSt
 		material = append(append([]core.Message(nil), fold...), material...)
 	}
 	before, after := CompactNumbers(baseline, answer, material)
+	kept := len(plan.Wire) - plan.LiveStart - rows
+	line := CompactDoneLine(before, after, rows, kept)
 	block, err := appendCompact(core.CompactWrite{
 		Summary: answer.Summary,
 		From:    from,
@@ -657,6 +680,10 @@ func compactSessionKeep(ctx context.Context, store StoreProvider, eph EphBlockSt
 		Before:  before,
 		After:   after,
 		Sources: sources,
+		// The line and the folded file ride the durable carrier too: a reload renders the
+		// same block from the stored pair, never a second, thinner one.
+		Text: line,
+		File: answer.File,
 	})
 	if err != nil {
 		return CompactOutcome{}, err
@@ -666,9 +693,11 @@ func compactSessionKeep(ctx context.Context, store StoreProvider, eph EphBlockSt
 		Block:     block.ID,
 		Carrier:   fmt.Sprintf("%s-%d", core.CompressToolName, block.Call),
 		Rows:      rows,
-		Kept:      len(plan.Wire) - plan.LiveStart - rows,
+		Kept:      kept,
 		Before:    before,
 		After:     after,
+		Summary:   answer.Summary,
+		File:      answer.File,
 	}, nil
 }
 

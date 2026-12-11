@@ -332,14 +332,14 @@ func (c *Compactor) CompactNow(ctx context.Context, req agent.CompactRequest) (a
 	if end <= start {
 		return agent.CompactAnswer{}, nil
 	}
-	summary, read, written, err := c.summarize(ctx, agent.FoldMaterial(req.Wire), req.Wire[start:end])
+	summary, file, read, written, err := c.summarize(ctx, agent.FoldMaterial(req.Wire), req.Wire[start:end])
 	if err != nil {
 		return agent.CompactAnswer{}, fmt.Errorf("compactor: %w", err)
 	}
 	c.reset(ctx, agent.EstimateTokens(req.Wire[:start])+agent.SummaryTokens(summary)+agent.EstimateTokens(req.Wire[end:]))
 	// The answer names the tail that is ACTUALLY retained: a pending turn can push it past
 	// the configured keep, and the caller's span arithmetic must see the same number.
-	return agent.CompactAnswer{Summary: summary, Keep: len(req.Wire) - end, ReadTokens: read, SummaryTokens: written}, nil
+	return agent.CompactAnswer{Summary: summary, Keep: len(req.Wire) - end, ReadTokens: read, SummaryTokens: written, File: file}, nil
 }
 
 // Compact is the loop's automatic arm and its overflow emergency. The gate decides whether
@@ -384,7 +384,14 @@ func (c *Compactor) Compact(ctx context.Context, messages []core.Message) ([]cor
 		carrierStart = agent.HeadEnd(messages)
 	}
 	before, after := agent.CompactNumbers(base, answer, material)
-	nums := agent.CompactNums{Before: before, After: after}
+	// The line the block shows rides the durable write too, so the reopened chat renders
+	// the block it saw live instead of a second, thinner one.
+	nums := agent.CompactNums{
+		Before: before,
+		After:  after,
+		Text:   agent.CompactDoneLine(before, after, end-req.LiveStart, answer.Keep),
+		File:   answer.File,
+	}
 	// A compact nobody can record is a compact the NEXT run pays for again. The in-memory
 	// wire still goes back to the caller (the emergency shape), but the human hears the
 	// failed words instead of a Done the durable history does not back.
@@ -405,6 +412,8 @@ func (c *Compactor) Compact(ctx context.Context, messages []core.Message) ([]cor
 		Before:    before,
 		After:     after,
 		Block:     block.ID,
+		Summary:   answer.Summary,
+		File:      answer.File,
 	}))
 	return agent.CarrierWire(messages, carrierStart, end, answer.Summary, block.From, block.To), nil
 }
@@ -600,7 +609,10 @@ func discardFolded(path string) {
 	_ = os.Remove(path)
 }
 
-func (c *Compactor) summarize(ctx context.Context, fold, middle []core.Message) (string, int, int, error) {
+// summarize asks the model for a compact's summary and answers it with the folded section
+// it wrote (empty when the chat has no folder, the write failed, or the summary never
+// landed and the file was discarded), plus the model's own read and write counts.
+func (c *Compactor) summarize(ctx context.Context, fold, middle []core.Message) (string, string, int, int, error) {
 	instruction := summaryInstruction
 	foldedPath := ""
 	// The chat's folder comes from the run context (agent.ChatFilesDirFromContext): a chat
@@ -655,7 +667,7 @@ func (c *Compactor) summarize(ctx context.Context, fold, middle []core.Message) 
 		case core.StreamEnd:
 			if e.FinishReason == "error" {
 				discardFolded(foldedPath)
-				return "", 0, 0, fmt.Errorf("summarize: %s", e.Error)
+				return "", "", 0, 0, fmt.Errorf("summarize: %s", e.Error)
 			}
 			if e.PromptEvalCount != nil {
 				read = *e.PromptEvalCount
@@ -669,7 +681,7 @@ func (c *Compactor) summarize(ctx context.Context, fold, middle []core.Message) 
 	s := strings.TrimSpace(summary.String())
 	if s == "" {
 		discardFolded(foldedPath)
-		return "", 0, 0, fmt.Errorf("summarize: empty summary")
+		return "", "", 0, 0, fmt.Errorf("summarize: empty summary")
 	}
 	// The reported prompt counts the instruction too. The human's "before" number is what
 	// the compact read OF THE CONVERSATION, so the doctrine's own size comes off here -
@@ -679,5 +691,5 @@ func (c *Compactor) summarize(ctx context.Context, fold, middle []core.Message) 
 	} else {
 		read = 0
 	}
-	return s, read, written, nil
+	return s, foldedPath, read, written, nil
 }
