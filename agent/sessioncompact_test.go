@@ -91,9 +91,9 @@ func carrierRows(rows []core.StoredMessage, summary string) ([]core.StoredMessag
 func TestCompactSessionAppendsTheCarrier(t *testing.T) {
 	st := &compactStore{path: userRows(5)}
 	c := &compactFace{answer: CompactAnswer{Summary: "the middle", Keep: 1}}
-	out, err := CompactSession(context.Background(), st, c, "s-1")
+	out, err := CompactSessionAt(context.Background(), st, nil, c, "s-1", 0)
 	if err != nil {
-		t.Fatalf("CompactSession: %v", err)
+		t.Fatalf("CompactSessionAt: %v", err)
 	}
 	if !out.Compacted || out.Rows != 3 || out.Kept != 1 {
 		t.Fatalf("outcome = %+v, want compacted rows=3 kept=1", out)
@@ -108,8 +108,11 @@ func TestCompactSessionAppendsTheCarrier(t *testing.T) {
 	if len(c.got.Wire) != 5 || c.got.LiveStart != 1 {
 		t.Fatalf("compactor handed %d messages (live start %d), want the 5-row wire starting at 1", len(c.got.Wire), c.got.LiveStart)
 	}
-	want := "compacted 3 messages into a summary carried by compress-100 - the last 1 stays verbatim"
-	if got := CompactLine(out); got != want {
+	if out.Before <= 0 || out.After <= 0 {
+		t.Fatalf("outcome = %+v, want the compact's two token numbers", out)
+	}
+	want := fmt.Sprintf("Done: from %d to %d tokens, 3 messages folded", out.Before, out.After)
+	if got := CompactSay(out).Text; got != want {
 		t.Fatalf("line = %q, want %q", got, want)
 	}
 }
@@ -284,22 +287,22 @@ func TestCompactSessionRefusals(t *testing.T) {
 		c    ContextCompactor
 		want string
 	}{
-		{"no session", "", &compactStore{path: userRows(3)}, &compactFace{}, "nothing compacted: no session is bound to this chat yet"},
-		{"ephemeral", "eph-live", &compactStore{path: userRows(3)}, &compactFace{}, "nothing compacted: ephemeral sessions keep no history"},
-		{"empty conversation", "s-1", &compactStore{}, &compactFace{}, "nothing compacted: this conversation has no messages yet"},
-		{"no compactor", "s-1", &compactStore{path: userRows(3)}, nil, "nothing compacted: the compaction module is not mounted"},
-		{"nothing to summarize", "s-1", &compactStore{path: userRows(3)}, &compactFace{}, "nothing compacted: the compactor had nothing to summarize (a short conversation, or compaction is off)"},
+		{"no session", "", &compactStore{path: userRows(3)}, &compactFace{}, "Skipped: no session is bound to this chat yet"},
+		{"ephemeral without a memory surface", "eph-live", &compactStore{path: userRows(3)}, &compactFace{}, "Skipped: this chat isn't saved yet"},
+		{"empty conversation", "s-1", &compactStore{}, &compactFace{}, "Skipped: too little to compact"},
+		{"no compactor", "s-1", &compactStore{path: userRows(3)}, nil, "Skipped: the compaction module is not mounted"},
+		{"nothing to summarize", "s-1", &compactStore{path: userRows(3)}, &compactFace{}, "Skipped: too little to compact"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			out, err := CompactSession(context.Background(), tt.st, tt.c, tt.id)
+			out, err := CompactSessionAt(context.Background(), tt.st, nil, tt.c, tt.id, 0)
 			if err != nil {
-				t.Fatalf("CompactSession: %v", err)
+				t.Fatalf("CompactSessionAt: %v", err)
 			}
 			if out.Compacted {
 				t.Fatalf("outcome = %+v, want a refusal", out)
 			}
-			if got := CompactLine(out); got != tt.want {
+			if got := CompactSay(out).Text; got != tt.want {
 				t.Fatalf("line = %q, want %q", got, tt.want)
 			}
 			if len(tt.st.writes) != 0 {
@@ -312,7 +315,7 @@ func TestCompactSessionRefusals(t *testing.T) {
 // TestCompactSessionNeedsABlockSurface pins the capability gap as a typed sentinel: the
 // HTTP dispatch answers 501 on it, the CLI prints its error - neither invents a result.
 func TestCompactSessionNeedsABlockSurface(t *testing.T) {
-	_, err := CompactSession(context.Background(), fakeStore{}, &compactFace{}, "s-1")
+	_, err := CompactSessionAt(context.Background(), fakeStore{}, nil, &compactFace{}, "s-1", 0)
 	if !errors.Is(err, ErrNoSessionContext) {
 		t.Fatalf("err = %v, want ErrNoSessionContext", err)
 	}
@@ -322,7 +325,7 @@ func TestCompactSessionNeedsABlockSurface(t *testing.T) {
 // caller's error to name, and it writes no block.
 func TestCompactSessionSurfacesTheCompactorError(t *testing.T) {
 	st := &compactStore{path: userRows(3)}
-	_, err := CompactSession(context.Background(), st, &compactFace{err: errors.New("compactor: upstream is down")}, "s-1")
+	_, err := CompactSessionAt(context.Background(), st, nil, &compactFace{err: errors.New("compactor: upstream is down")}, "s-1", 0)
 	if err == nil || !strings.Contains(err.Error(), "upstream is down") {
 		t.Fatalf("err = %v, want the upstream's own failure", err)
 	}
@@ -405,5 +408,98 @@ func TestCarrierMessagesRoundTrip(t *testing.T) {
 	}
 	if MessageText(wire[0]) != "a" || MessageText(wire[3]) != "c" {
 		t.Fatalf("carrier wire = %#v, want head + carrier + tail", wire)
+	}
+}
+
+// TestCompactSayIsTheOneWording pins the four moments: each state words the CHAT line and
+// the LOG line from one decision, so the two surfaces cannot disagree.
+func TestCompactSayIsTheOneWording(t *testing.T) {
+	cases := []struct {
+		name  string
+		words CompactWords
+		state string
+		text  string
+		log   string
+	}{
+		{
+			name:  "start",
+			words: CompactStartWords(4100),
+			state: CompactStateStart,
+			text:  "Compacting...",
+			log:   "compact: start, 4100 tokens before",
+		},
+		{
+			name:  "skipped",
+			words: CompactSay(CompactOutcome{Why: "the compactor had nothing to summarize (a short conversation, or compaction is off)"}),
+			state: CompactStateSkipped,
+			text:  "Skipped: too little to compact",
+			log:   "compact: skipped, the compactor had nothing to summarize (a short conversation, or compaction is off)",
+		},
+		{
+			name:  "done",
+			words: CompactSay(CompactOutcome{Compacted: true, Rows: 24, Kept: 10, Before: 12000, After: 900, Block: "blk-7"}),
+			state: CompactStateDone,
+			text:  "Done: from 12000 to 900 tokens, 24 messages folded",
+			log:   "compact: done, from 12000 to 900 tokens, 24 messages folded, 10 kept verbatim, block blk-7",
+		},
+		{
+			name:  "failed",
+			words: CompactFailedWords(errors.New("summarize: upstream is down")),
+			state: CompactStateFailed,
+			text:  "Compacting failed, your chat is unchanged",
+			log:   "compact: failed, summarize: upstream is down",
+		},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.words.State != tt.state {
+				t.Fatalf("state = %q, want %q", tt.words.State, tt.state)
+			}
+			if tt.words.Text != tt.text {
+				t.Fatalf("chat line = %q, want %q", tt.words.Text, tt.text)
+			}
+			if tt.words.Log != tt.log {
+				t.Fatalf("log line = %q, want %q", tt.words.Log, tt.log)
+			}
+		})
+	}
+}
+
+// TestCompactNumbersKeepOneBaseline pins the one-scale arithmetic: X is the count the start
+// line logged for this conversation, and Y is that same count with the folded span swapped
+// for the summary - the delta is the model's own report, so "from X to Y" never mixes two
+// scales the way a whole-request count next to a summarizer-only count did.
+func TestCompactNumbersKeepOneBaseline(t *testing.T) {
+	answer := CompactAnswer{Summary: strings.Repeat("s", 800), ReadTokens: 9000, SummaryTokens: 200}
+	material := []core.Message{core.NewUser(strings.Repeat("m", 1200))} // 300 estimated tokens
+	before, after := CompactNumbers(12000, answer, material)
+	if before != 12000 {
+		t.Fatalf("before = %d, want the baseline the start line logged", before)
+	}
+	if want := 12000 - 9000 + 200; after != want {
+		t.Fatalf("after = %d, want %d (baseline minus what the model read plus what it wrote)", after, want)
+	}
+
+	// A provider that reports no usage falls back to the text estimate of the material -
+	// and never claims zero.
+	silent := CompactAnswer{Summary: strings.Repeat("s", 800)}
+	before, after = CompactNumbers(12000, silent, material)
+	if before != 12000 {
+		t.Fatalf("silent provider: before = %d, want the baseline", before)
+	}
+	if want := 12000 - 300 + 200; after != want {
+		t.Fatalf("silent provider: after = %d, want %d (the material estimate swapped for the summary)", after, want)
+	}
+
+	// The completion count bills hidden thinking, which never rides the next request: the
+	// summary is billed by its own text, so a thinking model cannot inflate the "after".
+	chatty := CompactAnswer{Summary: strings.Repeat("s", 800), ReadTokens: 9000, SummaryTokens: 5000}
+	if _, after := CompactNumbers(12000, chatty, material); after != 12000-9000+200 {
+		t.Fatalf("after = %d, want the summary's text cost, never the thinking-inclusive report", after)
+	}
+
+	// A summary longer than the span it replaced cannot drive the total below zero.
+	if _, after := CompactNumbers(10, CompactAnswer{Summary: "x", ReadTokens: 900, SummaryTokens: 5}, material); after != 0 {
+		t.Fatalf("after = %d, want the floor at 0", after)
 	}
 }

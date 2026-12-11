@@ -63,6 +63,9 @@ type Server struct {
 	// steers is the session-held live-turn input queue (steer.go): rows outlive the run
 	// that queued them and drain at its next batch boundary.
 	steers      *steerHub
+	// compacts is the per-session compact gate (server_commands.go): one compact at a
+	// time, never racing the answering run, and sends park while it holds the session.
+	compacts compactGate
 	bootCtx     context.Context
 	bootStop    context.CancelFunc
 	yieldLedger agent.YieldLedger
@@ -1096,8 +1099,9 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	// A live run takes this send as a STEER instead of the 409: the row is parked in the
 	// session-held queue and delivered at the run's next batch boundary, so the agent
 	// adjusts in the SAME turn. Replay turns (retry/fork) address the persisted tree and
-	// keep their own gates.
-	if s.steerNow(&req) {
+	// keep their own gates. A running COMPACT parks the send the same way: the compact
+	// holds the session, and the row goes out against the shortened chat when it is done.
+	if s.compacts.busy(req.SessionID) || s.steerNow(&req) {
 		s.steerSend(w, r, &req, messages)
 		return
 	}
@@ -1798,7 +1802,7 @@ func (s *Server) manualCompactor() agent.ContextCompactor {
 }
 
 // errNoCompactFace: the store cannot hold a context boundary - the agent package's
-// sentinel, because the compact itself lives there (agent.CompactSession) and both hosts
+// sentinel, because the compact itself lives there (agent.CompactSessionAt) and both hosts
 // must see the same verdict.
 var errNoCompactFace = agent.ErrNoSessionContext
 

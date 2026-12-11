@@ -24,6 +24,12 @@ type ContextBlock struct {
 	Keep    int64    `json:"keep,omitempty"`
 	Call    int64    `json:"call,omitempty"`
 	Carrier int64    `json:"carrier,omitempty"`
+	// Before and After are the compact's token numbers on one scale: Before is the
+	// conversation's count when the compact started (the number the start line logs),
+	// After is that count minus what the summarizer read plus what its summary costs.
+	// Both additive - a block written before the numbers existed reads as zeros.
+	Before  int      `json:"before,omitempty"`
+	After   int      `json:"after,omitempty"`
 	Sources []string `json:"sources,omitempty"`
 	At      string   `json:"at,omitempty"`
 }
@@ -34,6 +40,8 @@ type CompactWrite struct {
 	To      int64
 	Keep    int64
 	Tier    int
+	Before  int
+	After   int
 	Sources []string
 }
 

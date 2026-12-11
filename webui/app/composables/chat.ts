@@ -53,7 +53,17 @@ import {
   type OmegaMessage,
   type RestoreTranscript,
 } from "./omega.ts";
-import { SHELL_COMMAND_NAMES, dispatchCommand } from "./commands.ts";
+import {
+  COMPACT_FAILED_LINE,
+  COMPACT_START_LINE,
+  COMPACT_STATE_DONE,
+  COMPACT_STATE_FAILED,
+  COMPACT_STATE_QUEUED,
+  COMPACT_STATE_START,
+  COMPACT_WAITING_LINE,
+  SHELL_COMMAND_NAMES,
+  dispatchCommand,
+} from "./commands.ts";
 import { stripDayStamp } from "./datestamp.ts";
 import { isLive, isStreaming } from "./toolStatus.ts";
 import { filesNoticeItem, runPaths, samePaths } from "./runfiles.ts";
@@ -133,6 +143,30 @@ export interface ChatState {
   // the visible steer queue: sends parked for the live turn, delivered in order at its
   // next batch boundary. SESSION-held server-side, so a crashed turn does not eat them.
   queued: QueuedRow[];
+  // compacting is true while this tab's /compact is in flight: a send during it parks and
+  // shows as waiting, and the notice lines land in the transcript.
+  compacting: boolean;
+  // notices are the compact's own lines: they stay in the transcript (not a transient
+  // status line) for as long as the tab is open.
+  notices: CompactNotice[];
+}
+
+/** CompactNotice is one compact line a human reads in the chat itself. */
+export interface CompactNotice {
+  id: string;
+  /** "start" | "skipped" | "done" | "failed" */
+  state: string;
+  text: string;
+}
+
+// compactNoticeSeq keys the rendered rows; monotone per page, never reused.
+let compactNoticeSeq = 0;
+
+/** pushCompactNotice appends one compact line to a tab's transcript notices. */
+export function pushCompactNotice(st: ChatState, state: string, text: string): void {
+  if (!text) return;
+  compactNoticeSeq += 1;
+  st.notices = [...st.notices, { id: `cn${compactNoticeSeq}`, state, text }];
 }
 
 /** the dock tab's sessionRef marker for a composer-first draft. Never a real session id. */
@@ -164,6 +198,8 @@ export const DEFAULT_CHAT_STATE: ChatState = {
   view: emptyChatViewState(),
   runSeq: 0,
   queued: [],
+  compacting: false,
+  notices: [],
 };
 
 /** marks a "/" command dispatch as a SEND: a resolving skill arms AND posts its token as a message. */
@@ -534,6 +570,8 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
         view: emptyChatViewState(),
         runSeq: 0,
         queued: [],
+        compacting: false,
+        notices: [],
       };
       states.set(key, fresh);
       st = states.get(key) as ChatState;
@@ -586,6 +624,7 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
         onSteerDelivered: (id) => {
           st.queued = dropQueuedRow(st.queued, id);
         },
+        onCompactNotice: (notice) => pushCompactNotice(st, notice.state, notice.text),
       };
       try {
         handlePayload(payload, handlers, {});
@@ -661,6 +700,11 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
         // parked row - the send was accepted, so it must never vanish.
         st.queued = mergeQueuedRows(st.queued, rows);
         st.statusLine = "";
+        // Parked behind a COMPACT (not a run): say so in the chat. The row goes out when
+        // the compact is done, against the shortened history.
+        if (st.compacting && rows.length) {
+          pushCompactNotice(st, COMPACT_STATE_QUEUED, COMPACT_WAITING_LINE);
+        }
         deps.refreshSessions();
       },
     };
@@ -1006,30 +1050,52 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
       return true;
     }
     try {
-      const res = await dispatchCommand(name, args, st.sessionId || "");
-      if (res.kind === "skill") {
-        st.pendingSkill = { name: res.name || name.slice(1), content: res.content || "" };
-        if (send) {
-          await submit(key, text, send.model, send.thinking, send.fork);
-          return true;
+      // /compact speaks in the transcript, not in a one-line status: the start line shows
+      // while the model summarizes, and the answer replaces it with the real numbers.
+      const isCompact = name === "/compact";
+      if (isCompact) {
+        st.compacting = true;
+        pushCompactNotice(st, COMPACT_STATE_START, COMPACT_START_LINE);
+      }
+      try {
+        const res = await dispatchCommand(name, args, st.sessionId || "");
+        if (res.kind === "skill") {
+          st.pendingSkill = { name: res.name || name.slice(1), content: res.content || "" };
+          if (send) {
+            await submit(key, text, send.model, send.thinking, send.fork);
+            return true;
+          }
+          st.statusLine = `[skill: ${st.pendingSkill!.name}] armed - the next send carries it`;
+        } else if (isCompact) {
+          // The server's answer IS the compact's line: its own wording and its own numbers,
+          // never a guess re-derived here.
+          pushCompactNotice(st, res.compact?.state ?? COMPACT_STATE_DONE, res.text ?? "");
+          st.statusLine = "";
+          void refreshContext(st);
+        } else {
+          // the first line that carries TEXT: several commands open with a blank line, which reads as nothing happened.
+          // An answer with no text is an answer with NO TEXT - the fabricated "done" is precisely how /compact read as
+          // a success while it ran nothing at all.
+          const first = (res.text ?? "")
+            .split("\n")
+            .map((l) => l.trim())
+            .find((l) => l !== "");
+          st.statusLine = !first
+            ? `${name}: no answer from the server`
+            : first.length > 160
+              ? first.slice(0, 157) + "..."
+              : first;
         }
-        st.statusLine = `[skill: ${st.pendingSkill!.name}] armed - the next send carries it`;
-      } else {
-        // the first line that carries TEXT: several commands open with a blank line, which reads as nothing happened.
-        // An answer with no text is an answer with NO TEXT - the fabricated "done" is precisely how /compact read as
-        // a success while it ran nothing at all.
-        const first = (res.text ?? "")
-          .split("\n")
-          .map((l) => l.trim())
-          .find((l) => l !== "");
-        st.statusLine = !first
-          ? `${name}: no answer from the server`
-          : first.length > 160
-            ? first.slice(0, 157) + "..."
-            : first;
+      } finally {
+        if (isCompact) st.compacting = false;
       }
     } catch (e) {
       st.statusLine = `${name}: ${e instanceof Error ? e.message : String(e)}`;
+      if (name === "/compact") {
+        // A dispatch that never answered is a FAILED compact: the chat is unchanged and
+        // the transcript says so instead of leaving the start line hanging.
+        pushCompactNotice(st, COMPACT_STATE_FAILED, COMPACT_FAILED_LINE);
+      }
     }
     return true;
   }

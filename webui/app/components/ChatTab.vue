@@ -113,6 +113,11 @@
           :session-id="sessionId ?? undefined" />
       </div>
       <div
+        v-for="notice in notices"
+        :key="notice.id"
+        class="compact-line"
+        :class="'compact-' + notice.state">{{ notice.text }}</div>
+      <div
         v-if="activityText"
         class="activity-line">{{ activityText }}</div>
       <div
@@ -245,7 +250,8 @@
     type ModelSwitchPlan,
     type ModelSwitchChoice,
   } from "../composables/modelSwitch";
-  import { dispatchCommand } from "../composables/commands";
+  import { dispatchCommand, COMPACT_START_LINE, COMPACT_STATE_DONE, COMPACT_STATE_START } from "../composables/commands";
+  import { pushCompactNotice } from "../composables/chat";
   import {
     codeMenuItems,
     emptyChatMenuItems,
@@ -450,7 +456,12 @@
       compact: async () => {
         const id = sessionId.value;
         if (!id) throw new Error("no session to compact");
+        if (state.value) pushCompactNotice(state.value, COMPACT_STATE_START, COMPACT_START_LINE);
         const res = await dispatchCommand("/compact", "", id);
+        // The server's report IS the line: a skip, a done or a failure, never assumed done.
+        if (state.value) {
+          pushCompactNotice(state.value, res.compact?.state ?? COMPACT_STATE_DONE, res.text ?? "");
+        }
         return res.text ?? "";
       },
       // the compact's answer lands in the pane's status line BEFORE the switch emits
@@ -542,6 +553,9 @@
   // is an idle session still holding unsettled calls (a yielded turn): a send wakes it now
   // rather than waiting for the wake turn.
   const queued = computed(() => state.value?.queued ?? []);
+  // the compact lines: they live IN the transcript and stay there (never the transient
+  // status line, which the activity text hides).
+  const notices = computed(() => state.value?.notices ?? []);
   const sleeping = computed(() => !busy.value && transcriptHasPending(transcript.value));
   const hintText = computed(() =>
     sendHint({ busy: busy.value, sleeping: sleeping.value, hasDraft: draft.value.trim() !== "" }),

@@ -37,6 +37,8 @@ func (s *Store) AppendCompact(ctx context.Context, sessionID string, req core.Co
 		From:    req.From,
 		To:      req.To,
 		Keep:    req.Keep,
+		Before:  req.Before,
+		After:   req.After,
 		Sources: req.Sources,
 	}
 	if block.Tier <= 0 {

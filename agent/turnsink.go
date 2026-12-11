@@ -15,18 +15,37 @@ type TurnSink interface {
 }
 
 // WithTurnSink returns a child context carrying the run's TurnSink.
-// Callers wrap their own run context, so parallel runs never share one. A store-backed
-// sink also installs the run's compact recorder: a run that compacts in memory must leave
-// the block in the store, or the next run derives the uncompacted history again.
+// Callers wrap their own run context, so parallel runs never share one. A sink that can
+// record a compact also installs the run's compact recorder: a run that compacts must leave
+// the block where the next run reads it, or the context is compacted again from scratch.
 func WithTurnSink(ctx context.Context, sink TurnSink) context.Context {
 	if sink == nil {
 		return ctx
 	}
 	ctx = context.WithValue(ctx, turnSinkKey{}, sink)
-	if st, ok := sink.(*storeTurnSink); ok {
-		ctx = WithCompactRecorder(ctx, &storeCompactRecorder{store: st.store, sessionID: st.sessionID})
+	if rec := compactRecorderFor(sink); rec != nil {
+		ctx = WithCompactRecorder(ctx, rec)
 	}
 	return ctx
+}
+
+// TurnSinkWrapper is a sink that forwards to another one (a wake note). The compact
+// recorder is decided by the sink that actually persists, never by the wrapper.
+type TurnSinkWrapper interface {
+	InnerTurnSink() TurnSink
+}
+
+// compactRecorderFor resolves the recorder behind a sink, unwrapping a wrapper.
+func compactRecorderFor(sink TurnSink) CompactRecorder {
+	switch st := sink.(type) {
+	case CompactRecorder:
+		return st
+	case *storeTurnSink:
+		return &storeCompactRecorder{store: st.store, sessionID: st.sessionID}
+	case TurnSinkWrapper:
+		return compactRecorderFor(st.InnerTurnSink())
+	}
+	return nil
 }
 
 // RunTurnSink returns the run's TurnSink, or nil when the run has no persistence seam.

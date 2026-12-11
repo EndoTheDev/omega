@@ -203,7 +203,35 @@ export interface CommandDispatchWire {
   text?: string;
   name?: string;
   content?: string;
+  // compact is /compact's own outcome: the state the server reported and the numbers it
+  // measured. The chat renders THIS, never a re-derived guess.
+  compact?: {
+    state: CompactState;
+    before?: number;
+    after?: number;
+    folded?: number;
+  };
 }
+
+// The compact's four moments, in the server's own words (agent/sessioncompact.go carries
+// the identical strings; the chat test pins the two together). "queued" is the client's
+// own fifth line: a send parked behind a running compact, waiting its turn.
+export type CompactState = "start" | "skipped" | "done" | "failed" | "queued";
+
+export const COMPACT_STATE_START: CompactState = "start";
+export const COMPACT_STATE_SKIPPED: CompactState = "skipped";
+export const COMPACT_STATE_DONE: CompactState = "done";
+export const COMPACT_STATE_FAILED: CompactState = "failed";
+export const COMPACT_STATE_QUEUED: CompactState = "queued";
+
+// The start line the composer shows the instant a compact is dispatched: the server logs
+// the same phrase, and the dispatch answer carries the outcome line.
+export const COMPACT_START_LINE = "Compacting...";
+export const COMPACT_FAILED_LINE = "Compacting failed, your chat is unchanged";
+// COMPACT_WAITING_LINE is a send parked behind a running compact: the row goes out when
+// the compact is done, against the shortened chat.
+export const COMPACT_WAITING_LINE = "Waiting for the compact to finish...";
+
 
 export async function fetchPaletteCommands(): Promise<PaletteExtensionCommand[]> {
   const r = await fetch("/commands");

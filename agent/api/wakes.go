@@ -308,6 +308,10 @@ type wakeNoteSink struct {
 	wrote bool
 }
 
+// InnerTurnSink lets the run's compact recorder follow the wrapper to the sink that
+// actually persists.
+func (w *wakeNoteSink) InnerTurnSink() agent.TurnSink { return w.inner }
+
 // wakeEmptyNoteText words the note.
 func wakeEmptyNoteText(toolName string) string {
 	if toolName == "" {

@@ -13,11 +13,18 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
+// CompactNums is a compact's token pair, handed to the durable writer with the block so
+// the stored block carries the numbers the human was told.
+type CompactNums struct {
+	Before int
+	After  int
+}
+
 // CompactRecorder is the run's durable compact seam.
 type CompactRecorder interface {
 	// RecordCompact appends a compact's block for the span the summarizer just replaced,
 	// retaining the last keep live messages verbatim. It answers the block it wrote.
-	RecordCompact(ctx context.Context, summary string, keep int) (core.ContextBlock, error)
+	RecordCompact(ctx context.Context, summary string, keep int, nums CompactNums) (core.ContextBlock, error)
 }
 
 type compactRecorderKey struct{}
@@ -58,7 +65,7 @@ type storeCompactRecorder struct {
 	sessionID string
 }
 
-func (r *storeCompactRecorder) RecordCompact(ctx context.Context, summary string, keep int) (core.ContextBlock, error) {
+func (r *storeCompactRecorder) RecordCompact(ctx context.Context, summary string, keep int, nums CompactNums) (core.ContextBlock, error) {
 	if summary == "" {
 		return core.ContextBlock{}, errors.New("compact recorder: no summary to record")
 	}
@@ -82,5 +89,7 @@ func (r *storeCompactRecorder) RecordCompact(ctx context.Context, summary string
 		To:      to,
 		Keep:    keepID,
 		Tier:    1,
+		Before:  nums.Before,
+		After:   nums.After,
 	})
 }

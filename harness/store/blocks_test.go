@@ -196,7 +196,7 @@ func TestStoreTurnSinkInstallsTheCompactRecorder(t *testing.T) {
 	if rec == nil {
 		t.Fatal("a store-backed turn sink did not install the compact recorder")
 	}
-	block, err := rec.RecordCompact(runCtx, "the middle", 1)
+	block, err := rec.RecordCompact(runCtx, "the middle", 1, agent.CompactNums{Before: 900, After: 120})
 	if err != nil {
 		t.Fatalf("record compact: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestCompactRecorderRefusesAnEmptySpan(t *testing.T) {
 	seedRows(t, s, "s1", 2)
 	runCtx := agent.WithTurnSink(ctx, agent.NewStoreTurnSink(s, "s1", ""))
 	rec := agent.CompactRecorderFromContext(runCtx)
-	if _, err := rec.RecordCompact(runCtx, "s", 1); err == nil {
+	if _, err := rec.RecordCompact(runCtx, "s", 1, agent.CompactNums{}); err == nil {
 		t.Fatal("a keep of 1 over a 2-row wire has no compactable span, want an error")
 	}
 	blocks, err := s.ContextBlocks(ctx, "s1")

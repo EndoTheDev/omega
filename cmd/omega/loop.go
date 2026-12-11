@@ -65,6 +65,9 @@ type cliLoop struct {
 	history   []core.Message
 	queued    []string
 	sig       <-chan os.Signal
+	// logger is the observability seam the interactive loop writes its compact lines to:
+	// the same file the serving host writes, so both surfaces log the same four lines.
+	logger agent.LoggerProvider
 }
 
 // cmdLoop is the loop entry (bare `omega` and the legacy `chat` alias). A home without
@@ -135,6 +138,7 @@ func cmdLoop(configPath string, appendPrompts []string, trust trustFlags) error 
 		cwd:      cwd(),
 		ansi:     loopColor(),
 		sig:      sig,
+		logger:   logger,
 	}
 	// One-shot mode blocks waiting for late subagent results; the loop is interactive and
 	// never blocks, so carry the flag.
@@ -418,16 +422,25 @@ func (lo *cliLoop) commandExtension(name, args string) error {
 
 // hostAction executes one host action a command declared. The CLI loop owns a session and
 // the mounted compactor, so `run_compact` runs the SAME compact the HTTP dispatch runs and
-// prints the same line (agent.CompactLine); an action this surface cannot execute says so
+// prints the same line (agent.CompactSay); an action this surface cannot execute says so
 // instead of vanishing: silence is the defect this path exists to fix.
 func (lo *cliLoop) hostAction(ctx context.Context, a core.CmdAction) error {
 	switch a.Type {
 	case core.CmdRunCompact:
-		out, err := agent.CompactSession(ctx, lo.store, lo.compactor(), lo.sessionID)
+		// The count is measured once, here, and handed to the compact: the start line and
+		// the done line quote the same conversation.
+		base := lo.compactBefore()
+		lo.printCompact(agent.CompactStartWords(base))
+		// The compact's own words go through the same notifier the automatic arm uses, so
+		// the terminal prints exactly what the log records.
+		runCtx := agent.WithCompactNotice(ctx, lo.printCompact)
+		out, err := agent.CompactSessionAt(runCtx, lo.store, nil, lo.compactor(), lo.sessionID, base)
 		if err != nil {
-			return err
+			words := agent.CompactFailedWords(err)
+			lo.printCompact(words)
+			return nil
 		}
-		lo.printf("%s\n", agent.CompactLine(out))
+		lo.printCompact(agent.CompactSay(out))
 		if out.Compacted {
 			// The loop sends its own history, so the boundary it just wrote only reaches
 			// the next run when the in-memory context is rebuilt from the store.
@@ -442,8 +455,24 @@ func (lo *cliLoop) hostAction(ctx context.Context, a core.CmdAction) error {
 	return nil
 }
 
+// printCompact is the terminal's one compact sink: the chat line on stdout and the log line
+// in omega.log, both from the words the shared helper decided.
+func (lo *cliLoop) printCompact(words agent.CompactWords) {
+	lo.printf("%s\n", words.Text)
+	if lo.logger != nil {
+		lo.logger.Printf("%s", words.Log)
+	}
+	lo.out.Flush()
+}
+
+// compactBefore is the count a compact starts with: the newest provider-reported run on
+// the loop's own context, else the text estimate (agent's one measure).
+func (lo *cliLoop) compactBefore() int {
+	return agent.ContextTokens(lo.history)
+}
+
 // compactor is the mounted compact face. The capsule owns the summarizer, the loop owns
-// the session: the two meet at agent.CompactSession, never at a second implementation.
+// the session: the two meet at agent.CompactSessionAt, never at a second implementation.
 func (lo *cliLoop) compactor() agent.ContextCompactor {
 	if lo.pctx == nil {
 		return nil
@@ -497,6 +526,9 @@ func (lo *cliLoop) send(text string, lines <-chan string) error {
 	runCtx = core.WithRunOrigin(runCtx, "interactive")
 	runCtx = agent.WithTurnSink(runCtx, agent.NewStoreTurnSink(lo.store, lo.sessionID, ""))
 	runCtx = agent.WithPersistInput(runCtx, []core.Message{userMsg})
+	// The automatic compact speaks on this surface too: the terminal prints the same line
+	// the log records.
+	runCtx = agent.WithCompactNotice(runCtx, lo.printCompact)
 
 	render := &loopRenderer{lo: lo}
 	events := lo.ag.Run(runCtx, lo.history, nil)

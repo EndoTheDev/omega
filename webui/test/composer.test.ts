@@ -78,9 +78,11 @@ function build(
   const emit = (name: string, ...args: unknown[]) => {
     if (name === "send") sends.push(sends.length + 1);
   };
-  const acceptActive = (submit: boolean) => {
+  const acceptActive = (submit: boolean): boolean => {
     const item = paletteItems.value[active.value];
     accepted.push({ item, submit });
+    // mirrors production: a rowless palette reports NOT consumed, so Enter falls through
+    return !!item;
   };
   const closePalette = () => {
     closed.push(closed.length + 1);
@@ -197,6 +199,17 @@ describe("palette ownership is unchanged (t_631b5362: palette block untouched)",
     );
     assert.ok(block.length > 0, "palette block precedes the Backspace branch");
     assert.doesNotMatch(block, /shiftKey/);
+  });
+
+  it("a palette with NO row never eats the Enter: the send still goes out", () => {
+    // Measured on the lane: /compact typed before /commands answered showed "no matches"
+    // and Enter died in acceptActive - the message was never sent and nothing said so.
+    const { onKeydown, sends, accepted } = build({ open: true, items: [] });
+    const e = key("Enter");
+    onKeydown(e);
+    assert.equal(accepted.length, 1, "the palette was asked first");
+    assert.equal(sends.length, 1, "a rowless palette must fall through to the send");
+    assert.equal(e.defaultPrevented, true, "the editor still claims the key");
   });
 });
 

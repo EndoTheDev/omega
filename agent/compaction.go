@@ -56,6 +56,19 @@ func EstimateTokens(history []core.Message) int {
 	return total / charsPerToken
 }
 
+// ContextTokens is a conversation's token count as every surface reports it: the newest
+// provider-reported run on the wire (its prompt plus completion), else the text estimate.
+// One function so the compact's start line, its done line and the context counter cannot
+// quote three different scales for the same conversation.
+func ContextTokens(wire []core.Message) int {
+	for i := len(wire) - 1; i >= 0; i-- {
+		if a, ok := wire[i].(core.Assistant); ok && (a.PromptTokens > 0 || a.CompletionTokens > 0) {
+			return a.PromptTokens + a.CompletionTokens
+		}
+	}
+	return EstimateTokens(wire)
+}
+
 // SummaryTokens estimates what a compact's summary costs on the wire: the doctrine caps it
 // at the summary budget, so the estimate bills the smaller of the text and that cap.
 func SummaryTokens(summary string) int {

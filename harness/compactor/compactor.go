@@ -162,14 +162,14 @@ func (c *Compactor) CompactNow(ctx context.Context, req agent.CompactRequest) (a
 	if end <= start {
 		return agent.CompactAnswer{}, nil
 	}
-	summary, err := c.summarize(ctx, req.Wire[start:end])
+	summary, read, written, err := c.summarize(ctx, req.Wire[start:end])
 	if err != nil {
 		return agent.CompactAnswer{}, fmt.Errorf("compactor: %w", err)
 	}
 	c.reset(ctx, agent.EstimateTokens(req.Wire[:start])+agent.SummaryTokens(summary)+agent.EstimateTokens(req.Wire[end:]))
 	// The answer names the tail that is ACTUALLY retained: a pending turn can push it past
 	// the configured keep, and the caller's span arithmetic must see the same number.
-	return agent.CompactAnswer{Summary: summary, Keep: len(req.Wire) - end}, nil
+	return agent.CompactAnswer{Summary: summary, Keep: len(req.Wire) - end, ReadTokens: read, SummaryTokens: written}, nil
 }
 
 // Compact is the loop's automatic arm and its overflow emergency. The gate decides whether
@@ -182,19 +182,51 @@ func (c *Compactor) Compact(ctx context.Context, messages []core.Message) ([]cor
 	if !plan.Fire {
 		return messages, nil
 	}
+	// The same start line the human's /compact logs: the count is measured here, on the
+	// wire this compact is about to fold.
+	base := agent.ContextTokens(messages)
+	agent.EmitCompactNotice(ctx, agent.CompactStartWords(base))
 	answer, err := c.CompactNow(ctx, agent.CompactRequest{Wire: messages, LiveStart: req.LiveStart, Keep: plan.Keep})
-	if err != nil || answer.Summary == "" {
+	if err != nil {
+		// The automatic arm speaks the same four lines the human's /compact does: a compact
+		// that failed the model's own request is not a silent turn.
+		agent.EmitCompactNotice(ctx, agent.CompactFailedWords(err))
 		return messages, err
 	}
-	// The store half: a block the run cannot write leaves the in-memory compact as the
-	// emergency shape it is - no error into the model, the next run re-derives the truth.
-	var from, to int64
-	if rec := agent.CompactRecorderFromContext(ctx); rec != nil {
-		if block, rerr := rec.RecordCompact(ctx, answer.Summary, answer.Keep); rerr == nil {
-			from, to = block.From, block.To
-		}
+	if answer.Summary == "" {
+		agent.EmitCompactNotice(ctx, agent.CompactSay(agent.CompactOutcome{
+			Why: "the compactor had nothing to summarize (a short conversation, or compaction is off)",
+		}))
+		return messages, nil
 	}
-	return agent.CarrierWire(messages, req.LiveStart, len(messages)-answer.Keep, answer.Summary, from, to), nil
+	end := len(messages) - answer.Keep
+	if end < req.LiveStart {
+		end = req.LiveStart
+	}
+	before, after := agent.CompactNumbers(base, answer, messages[req.LiveStart:end])
+	nums := agent.CompactNums{Before: before, After: after}
+	// A compact nobody can record is a compact the NEXT run pays for again. The in-memory
+	// wire still goes back to the caller (the emergency shape), but the human hears the
+	// failed words instead of a Done the durable history does not back.
+	rec := agent.CompactRecorderFromContext(ctx)
+	if rec == nil {
+		agent.EmitCompactNotice(ctx, agent.CompactFailedWords(fmt.Errorf("no compact recorder: the summary would not survive this run")))
+		return agent.CarrierWire(messages, req.LiveStart, end, answer.Summary, 0, 0), nil
+	}
+	block, rerr := rec.RecordCompact(ctx, answer.Summary, answer.Keep, nums)
+	if rerr != nil {
+		agent.EmitCompactNotice(ctx, agent.CompactFailedWords(fmt.Errorf("record compact: %w", rerr)))
+		return agent.CarrierWire(messages, req.LiveStart, end, answer.Summary, 0, 0), nil
+	}
+	agent.EmitCompactNotice(ctx, agent.CompactSay(agent.CompactOutcome{
+		Compacted: true,
+		Rows:      end - req.LiveStart,
+		Kept:      answer.Keep,
+		Before:    before,
+		After:     after,
+		Block:     block.ID,
+	}))
+	return agent.CarrierWire(messages, req.LiveStart, end, answer.Summary, block.From, block.To), nil
 }
 
 // note records the session's first sight and answers whether it was seen before.
@@ -232,7 +264,7 @@ func (c *Compactor) reset(ctx context.Context, tokens int) {
 	c.baseline[session] = tokens
 }
 
-func (c *Compactor) summarize(ctx context.Context, middle []core.Message) (string, error) {
+func (c *Compactor) summarize(ctx context.Context, middle []core.Message) (string, int, int, error) {
 	var b strings.Builder
 	// The summary is the only thing that survives a compact, so the classes below tell the
 	// model what must not be lost.
@@ -246,6 +278,7 @@ func (c *Compactor) summarize(ctx context.Context, middle []core.Message) (strin
 		"dead-end exploration - but keep the LESSON of the dead end (what was tried and why it failed).\n" +
 		"STRUCTURE: order the summary to match the conversation's chronology; " +
 		"no commentary about the summarization itself; output only the summary.\n\n")
+	instruction := b.String()
 	for _, m := range middle {
 		b.WriteString("- [")
 		switch m.(type) {
@@ -270,20 +303,35 @@ func (c *Compactor) summarize(ctx context.Context, middle []core.Message) (strin
 
 	events := prov.Stream(ctx, []core.Message{core.NewUser(b.String())}, nil)
 	var summary strings.Builder
+	var read, written int
 	for ev := range events {
 		switch e := ev.(type) {
 		case core.ResponseChunk:
 			summary.WriteString(e.Content)
 		case core.StreamEnd:
 			if e.FinishReason == "error" {
-				return "", fmt.Errorf("summarize: %s", e.Error)
+				return "", 0, 0, fmt.Errorf("summarize: %s", e.Error)
+			}
+			if e.PromptEvalCount != nil {
+				read = *e.PromptEvalCount
+			}
+			if e.EvalCount != nil {
+				written = *e.EvalCount
 			}
 		}
 	}
 
 	s := strings.TrimSpace(summary.String())
 	if s == "" {
-		return "", fmt.Errorf("summarize: empty summary")
+		return "", 0, 0, fmt.Errorf("summarize: empty summary")
 	}
-	return s, nil
+	// The reported prompt counts the instruction too. The human's "before" number is what
+	// the compact read OF THE CONVERSATION, so the doctrine's own size comes off here -
+	// never off the material, which is the part the number is about.
+	if overhead := agent.EstimateTokens([]core.Message{core.NewUser(instruction)}); read > overhead {
+		read -= overhead
+	} else {
+		read = 0
+	}
+	return s, read, written, nil
 }

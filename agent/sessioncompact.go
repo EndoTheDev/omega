@@ -38,10 +38,16 @@ type CompactPlan struct {
 }
 
 // CompactAnswer is what the summarizer produced: the summary text (empty = there was
-// nothing to summarize) and the tail it left verbatim.
+// nothing to summarize) and the tail it left verbatim. ReadTokens and SummaryTokens are
+// the model's OWN report of the call (prompt it read, completion it wrote); zero means the
+// provider reported no usage and the caller falls back to the text estimate. SummaryTokens
+// counts hidden thinking too, so the compact's arithmetic bills the summary's text, never
+// this number: thinking never rides the next request.
 type CompactAnswer struct {
-	Summary string
-	Keep    int
+	Summary       string
+	Keep          int
+	ReadTokens    int
+	SummaryTokens int
 }
 
 // ContextCompactor is the compaction face a host resolves from the mounted capsules: the
@@ -74,7 +80,147 @@ type CompactOutcome struct {
 	Carrier   string // the compress tool call that carries its summary
 	Rows      int    // messages the compact removed from the live context
 	Kept      int    // messages the next context keeps verbatim
-	Why       string // the refusal, when Compacted is false
+	// Before is the token count the summarizer reported READING (the model's own number,
+	// not a text estimate); After is the context the compact left behind: the summary it
+	// wrote plus the retained tail and the opening head.
+	Before int
+	After  int
+	Why    string // the refusal, when Compacted is false
+}
+
+// The four moments a compact shows a human. Start, Done and Failed are per compact;
+// Skipped is a compact that decided there was nothing to fold.
+const (
+	CompactStateStart   = "start"
+	CompactStateSkipped = "skipped"
+	CompactStateDone    = "done"
+	CompactStateFailed  = "failed"
+)
+
+// CompactWords is one compact's two lines: the chat line a human reads in the transcript
+// and the log line an operator reads in omega.log. Both come from ONE decision
+// (CompactSay), so the two surfaces cannot tell different stories.
+type CompactWords struct {
+	State string
+	Text  string // the chat line
+	Log   string // the log line
+	// The numbers the two lines both quote; zero on start/skip/failed where none exist.
+	Before int
+	After  int
+	Folded int
+}
+
+// CompactSay words a finished compact. Refusals that mean "too little to fold" say so;
+// every other refusal carries its own reason.
+func CompactSay(out CompactOutcome) CompactWords {
+	if !out.Compacted {
+		return CompactWords{
+			State: CompactStateSkipped,
+			Text:  "Skipped: " + compactSkipReason(out.Why),
+			Log:   "compact: skipped, " + out.Why,
+		}
+	}
+	return CompactWords{
+		State: CompactStateDone,
+		Text:  fmt.Sprintf("Done: from %d to %d tokens, %d messages folded", out.Before, out.After, out.Rows),
+		Log: fmt.Sprintf("compact: done, from %d to %d tokens, %d messages folded, %d kept verbatim, block %s",
+			out.Before, out.After, out.Rows, out.Kept, out.Block),
+		Before: out.Before,
+		After:  out.After,
+		Folded: out.Rows,
+	}
+}
+
+// CompactStartWords words the moment a compact begins, with the count the context held.
+func CompactStartWords(before int) CompactWords {
+	return CompactWords{
+		State: CompactStateStart,
+		Text:  "Compacting...",
+		Log:   fmt.Sprintf("compact: start, %d tokens before", before),
+	}
+}
+
+// CompactFailedWords words a compact whose summarizer (or store write) failed: the chat is
+// unchanged, and the log keeps the reason.
+func CompactFailedWords(err error) CompactWords {
+	reason := "unknown error"
+	if err != nil {
+		reason = err.Error()
+	}
+	return CompactWords{
+		State: CompactStateFailed,
+		Text:  "Compacting failed, your chat is unchanged",
+		Log:   "compact: failed, " + reason,
+	}
+}
+
+// compactSkipReason shortens a refusal to the phrase a human reads. The three refusals
+// that mean "nothing worth folding" share one wording; the rest speak for themselves.
+func compactSkipReason(why string) string {
+	switch why {
+	case "this conversation has no messages yet",
+		"the compactor had nothing to summarize (a short conversation, or compaction is off)",
+		"nothing between the head and the retained tail to summarize",
+		"this conversation is all head and retained tail":
+		return "too little to compact"
+	}
+	if why == "" {
+		return "nothing to compact"
+	}
+	return why
+}
+
+// CompactNoticeFunc receives every compact's words (the manual arm and the automatic one).
+type CompactNoticeFunc func(CompactWords)
+
+type compactNoticeKey struct{}
+
+// WithCompactNotice installs the surface's compact notice sink: the run path installs the
+// chat frame and the log line, the CLI prints both. No sink = no notice, never a panic.
+func WithCompactNotice(ctx context.Context, fn CompactNoticeFunc) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, compactNoticeKey{}, fn)
+}
+
+// EmitCompactNotice hands one compact's words to the installed sink, if any.
+func EmitCompactNotice(ctx context.Context, words CompactWords) {
+	if fn, ok := ctx.Value(compactNoticeKey{}).(CompactNoticeFunc); ok && fn != nil {
+		fn(words)
+	}
+}
+
+// CompactNumbers is the pair a finished compact reports, on ONE scale: the conversation's
+// token count at the moment the compact started - the number the start line logged and the
+// context counter shows. The delta is the compact's own move: the summarizer read the folded
+// span (ReadTokens, or its text estimate when the provider reported no usage) and the span is
+// replaced by the summary's TEXT - never the provider's completion count, which bills the
+// hidden thinking that no provider ever puts on the next request. The retained messages, the
+// opening head and the summarizer's instruction therefore cancel out of the delta, so "from X
+// to Y" measures the same conversation the start line named.
+func CompactNumbers(base int, answer CompactAnswer, material []core.Message) (before, after int) {
+	if base < 0 {
+		base = 0
+	}
+	read := answer.ReadTokens
+	if read <= 0 {
+		read = EstimateTokens(material)
+	}
+	written := SummaryTokens(answer.Summary)
+	after = base - read + written
+	if after < 0 {
+		after = 0
+	}
+	return base, after
+}
+
+// EphBlockStore is the unsaved chat's context surface: the same block structure the store
+// keeps, held in server memory and gone when the chat closes. A host that offers it lets
+// an ephemeral session compact; a host without it keeps the old refusal.
+type EphBlockStore interface {
+	EphPlan(ctx context.Context, sessionID string) (ContextPlan, bool)
+	AppendEphCompact(ctx context.Context, sessionID string, req core.CompactWrite) (core.ContextBlock, error)
 }
 
 // PlanContext derives a session's provider-facing context together with the store rows
@@ -109,6 +255,12 @@ func SessionContext(ctx context.Context, store StoreProvider, sessionID string) 
 // as they always did until a carrier replaces them.
 func DeriveWire(rows []core.StoredMessage, blocks []core.ContextBlock, sess core.Session) []core.Message {
 	return planFromRows(rows, blocks, sess).Wire
+}
+
+// PlanRows is the same derivation for a host that holds its rows itself (an unsaved chat's
+// in-memory conversation): the plan a compact needs, with the ids and the head boundary.
+func PlanRows(rows []core.StoredMessage, blocks []core.ContextBlock, sess core.Session) ContextPlan {
+	return planFromRows(rows, blocks, sess)
 }
 
 // contextBlocksOf is the block read, tolerant of a store without the surface.
@@ -364,33 +516,59 @@ func CompactSpan(plan ContextPlan, keep int) (from, to, keepID int64, rows int, 
 	return from, to, keepID, end - start, true
 }
 
-// CompactSession compacts a session because a human asked (/compact). The session
-// PERSISTS - a compact moves the context, it never starts a new conversation. Nothing is
-// written when there is no summary to write: a boundary that drops the middle and keeps
-// nothing in its place is worse than no compact at all.
-func CompactSession(ctx context.Context, store StoreProvider, compactor ContextCompactor, sessionID string) (CompactOutcome, error) {
-	return CompactSessionKeep(ctx, store, compactor, sessionID, -1)
+// CompactSessionAt compacts a session because a human asked (/compact), with the host's own
+// "before" count: the number its start line already logged (the same one the context counter
+// shows), so the done line's X and the start line cannot disagree. baseline <= 0 measures the
+// wire here. The session PERSISTS - a compact moves the context, it never starts a new
+// conversation. Nothing is written when there is no summary to write: a boundary that drops
+// the middle and keeps nothing in its place is worse than no compact at all.
+func CompactSessionAt(ctx context.Context, store StoreProvider, eph EphBlockStore, compactor ContextCompactor, sessionID string, baseline int) (CompactOutcome, error) {
+	return compactSessionKeep(ctx, store, eph, compactor, sessionID, -1, baseline)
 }
 
-// CompactSessionKeep is CompactSession with the retained tail forced (keep >= 0): /new on
+// CompactSessionKeep is CompactSessionAt with the retained tail forced (keep >= 0): /new on
 // a machinery-owned conversation keeps one row as a foothold, never zero.
 func CompactSessionKeep(ctx context.Context, store StoreProvider, compactor ContextCompactor, sessionID string, keep int) (CompactOutcome, error) {
-	switch {
-	case sessionID == "":
+	return compactSessionKeep(ctx, store, nil, compactor, sessionID, keep, 0)
+}
+
+func compactSessionKeep(ctx context.Context, store StoreProvider, eph EphBlockStore, compactor ContextCompactor, sessionID string, keep, baseline int) (CompactOutcome, error) {
+	if sessionID == "" {
 		return CompactOutcome{Why: "no session is bound to this chat yet"}, nil
+	}
+	var plan ContextPlan
+	var appendCompact func(core.CompactWrite) (core.ContextBlock, error)
+	switch {
 	case IsEphemeralID(sessionID):
-		return CompactOutcome{Why: "ephemeral sessions keep no history"}, nil
-	}
-	if store == nil {
-		return CompactOutcome{}, ErrNoSessionContext
-	}
-	blocks, ok := store.(SessionBlockStore)
-	if !ok {
-		return CompactOutcome{}, ErrNoSessionContext
-	}
-	plan, err := PlanContext(ctx, store, sessionID)
-	if err != nil {
-		return CompactOutcome{}, err
+		// An unsaved chat compacts in MEMORY: its blocks live in the server's record and
+		// vanish with the chat, exactly like the messages they summarize.
+		if eph == nil {
+			return CompactOutcome{Why: "this chat isn't saved yet"}, nil
+		}
+		p, found := eph.EphPlan(ctx, sessionID)
+		if !found {
+			return CompactOutcome{Why: "this chat isn't saved yet"}, nil
+		}
+		plan = p
+		appendCompact = func(req core.CompactWrite) (core.ContextBlock, error) {
+			return eph.AppendEphCompact(ctx, sessionID, req)
+		}
+	default:
+		if store == nil {
+			return CompactOutcome{}, ErrNoSessionContext
+		}
+		blocks, ok := store.(SessionBlockStore)
+		if !ok {
+			return CompactOutcome{}, ErrNoSessionContext
+		}
+		p, err := PlanContext(ctx, store, sessionID)
+		if err != nil {
+			return CompactOutcome{}, err
+		}
+		plan = p
+		appendCompact = func(req core.CompactWrite) (core.ContextBlock, error) {
+			return blocks.AppendCompact(ctx, sessionID, req)
+		}
 	}
 	if len(plan.Wire) == 0 {
 		return CompactOutcome{Why: "this conversation has no messages yet"}, nil
@@ -412,12 +590,25 @@ func CompactSessionKeep(ctx context.Context, store StoreProvider, compactor Cont
 	if !ok {
 		return CompactOutcome{Why: "nothing between the head and the retained tail to summarize"}, nil
 	}
-	block, err := blocks.AppendCompact(ctx, sessionID, core.CompactWrite{
+	tailStart := len(plan.Wire) - keep
+	if tailStart < 0 {
+		tailStart = 0
+	}
+	// The "before" count is measured on the wire this compact is about to fold, at the
+	// moment of compacting. A host that already logged that count hands it over so both
+	// lines quote one number; without one the same measure runs here.
+	if baseline <= 0 {
+		baseline = ContextTokens(plan.Wire)
+	}
+	before, after := CompactNumbers(baseline, answer, plan.Wire[plan.LiveStart:tailStart])
+	block, err := appendCompact(core.CompactWrite{
 		Summary: answer.Summary,
 		From:    from,
 		To:      to,
 		Keep:    keepID,
 		Tier:    1,
+		Before:  before,
+		After:   after,
 	})
 	if err != nil {
 		return CompactOutcome{}, err
@@ -428,23 +619,9 @@ func CompactSessionKeep(ctx context.Context, store StoreProvider, compactor Cont
 		Carrier:   fmt.Sprintf("%s-%d", core.CompressToolName, block.Call),
 		Rows:      rows,
 		Kept:      len(plan.Wire) - plan.LiveStart - rows,
+		Before:    before,
+		After:     after,
 	}, nil
-}
-
-// CompactLine is the one wording of a compact's answer: the compact's real numbers, or the
-// real refusal. Hosts print this verbatim - never a hand-rolled variant.
-func CompactLine(out CompactOutcome) string {
-	if !out.Compacted {
-		return "nothing compacted: " + out.Why
-	}
-	tail := fmt.Sprintf("the last %d stay verbatim", out.Kept)
-	switch out.Kept {
-	case 0:
-		tail = "nothing is kept verbatim"
-	case 1:
-		tail = "the last 1 stays verbatim"
-	}
-	return fmt.Sprintf("compacted %d messages into a summary carried by %s - %s", out.Rows, out.Carrier, tail)
 }
 
 // CompactPath cuts the active path at a legacy compacted conversation's context boundary.

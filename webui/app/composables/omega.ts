@@ -1169,6 +1169,8 @@ export interface StreamHandlers {
   onQueued?: (rows: QueuedRow[]) => void;
   /** one queue row reached the live turn - the surface retires it by id */
   onSteerDelivered?: (rowId: string) => void;
+  /** a compact spoke inside the run (the automatic arm): the chat keeps its line */
+  onCompactNotice?: (notice: { state: string; text: string }) => void;
 }
 
 /** QueuedRow is one steer waiting for the live turn's next batch boundary. */
@@ -1234,6 +1236,15 @@ export function handlePayload(
       // leaves the queue surface.
       const id = typeof p.id === "string" ? p.id : "";
       if (id) handlers.onSteerDelivered?.(id);
+      break;
+    }
+    case "compact_notice": {
+      // The automatic arm compacted inside the run: the same start/done/failed line the
+      // human's /compact writes, shown in the chat itself.
+      handlers.onCompactNotice?.({
+        state: typeof p.state === "string" ? p.state : "done",
+        text: typeof p.text === "string" ? p.text : "",
+      });
       break;
     }
     case "error":

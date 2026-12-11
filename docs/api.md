@@ -475,6 +475,24 @@ same registration seams:
   consumes `run_compact` itself - every other intent a capsule used to
   declare was dead, so the store's session verbs now answer text and
   ship none);
+  `/compact` additionally answers `"compact":{"state","before","after","folded"}`:
+  one decision (`agent.CompactSay`) words both the chat line (`text`) and
+  the line the server writes to `omega.log`, over the compact's real
+  numbers (the model's reported read and summary counts plus the retained
+  head/tail measure). The four states are `start`, `skipped`, `done`,
+  `failed`; a summarizer failure is the `failed` line in the chat with
+  200 - only a store without the block surface is 501. The `before` count
+  is measured once, when the compact starts (the same number the start
+  line logs and the context counter shows), and `after` is that count minus
+  what the summarizer read plus what it wrote. The dispatch runs
+  a compact on a context detached from the request (`compactRunTimeout`,
+  ten minutes), so a long compact survives the one-minute command cap and
+  a client that walks away. A send arriving while a compact runs is parked
+  on the session queue (202) and goes out when the compact's own drain
+  starts its turn; a compact requested during a live run waits for that
+  run to finish. An `eph-` session compacts in server memory (hand-run and
+  automatic); the summary dies with the chat, like the messages it
+  replaced;
   if no command matches and the name resolves to a skill, it answers
   `{"kind":"skill","name":...,"content":...}` - the content the client
   arms as a System preamble on its next send. Unknown names are 404,

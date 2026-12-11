@@ -1045,11 +1045,17 @@
     });
   }
 
-  // Tab completes without submitting.
-  function acceptActive(submit: boolean) {
+  // Tab completes without submitting. Returns true when a row took the key.
+  function acceptActive(submit: boolean): boolean {
     const item = paletteItems.value[active.value];
-    if (!item) return closePalette();
-    if (submit) return acceptItem(item);
+    if (!item) {
+      closePalette();
+      return false;
+    }
+    if (submit) {
+      acceptItem(item);
+      return true;
+    }
     if (!mention.value.active) {
       const next = replaceSlashToken(props.draft, caretAt.value, slash.value.token, item.name);
       emit("update:draft", next.draft);
@@ -1062,10 +1068,11 @@
       closePalette();
       const el = ta.value;
       if (el) nextTick(() => placeCaretAt(el, next.caret));
-      return;
+      return true;
     }
     // a mention Tab completes too.
-    return acceptItem(item);
+    acceptItem(item);
+    return true;
   }
 
   function onKeydown(e: KeyboardEvent) {
@@ -1094,7 +1101,14 @@
       }
       if (e.key === "Enter") {
         e.preventDefault();
-        acceptActive(true);
+        // A palette with NO row must never eat the Enter: the registry can still be
+        // loading (cold mount, slow /commands) or the name may simply not be registered,
+        // and a swallowed Enter is a message the human believes they sent. Accept the row
+        // when there is one, otherwise send.
+        if (!acceptActive(true)) {
+          resetRecall();
+          emit("send");
+        }
         return;
       }
     }
