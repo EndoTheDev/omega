@@ -15,6 +15,11 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import {
+  APPROVALS_PATH,
+  APPROVAL_PAGE,
+  approvalText,
+  approvalsQuery,
+  attachApprovals,
   CAPTURES_PATH,
   CAPTURE_PAGE,
   CAPTURE_WINDOW,
@@ -22,16 +27,22 @@ import {
   callPosition,
   captureAnswer,
   captureQuery,
+  captureTurns,
   captureTotals,
+  DECIDER_NOTE,
+  defaultOpenKeys,
   describePanelError,
   DEVELOPER_PANEL_KNOB,
   ENV_PATH,
   envQuery,
   envRows,
   formatBytes,
+  HISTORY_PART,
+  historyEntries,
   isNewest,
   NOT_RECORDED,
   OPEN_PARTS_KEY,
+  parseApprovalsPayload,
   parseCapturesPayload,
   parseEnvPayload,
   parseOpenParts,
@@ -44,7 +55,8 @@ import {
   stepCall,
   stepFields,
   stepRows,
-  toggleOpenPart,
+  toggleOpen,
+  turnKey,
   VIEW_LABELS,
   VIEWS,
   windowNote,
@@ -199,12 +211,12 @@ test("an open part is remembered across a panel remount, and starts closed", () 
   assert.equal(OPEN_PARTS_KEY, "omega.developer-open-parts");
   assert.deepEqual(parseOpenParts(null), [], "no stored list: every part starts closed");
   assert.deepEqual(parseOpenParts("nope"), [], "a corrupt list opens nothing");
-  const afterOpen = toggleOpenPart([], "memory");
+  const afterOpen = toggleOpen([], "memory");
   assert.deepEqual(afterOpen, ["memory"]);
   // the stored list round-trips through the parser the panel reads on mount
   assert.deepEqual(parseOpenParts(JSON.stringify(afterOpen)), ["memory"]);
-  assert.deepEqual(toggleOpenPart(afterOpen, "memory"), [], "a second click closes it");
-  assert.deepEqual(toggleOpenPart(afterOpen, "environment"), ["memory", "environment"]);
+  assert.deepEqual(toggleOpen(afterOpen, "memory"), [], "a second click closes it");
+  assert.deepEqual(toggleOpen(afterOpen, "environment"), ["memory", "environment"]);
 });
 
 test("the call bar steps from the first call on record to the newest", () => {
@@ -385,7 +397,157 @@ test("formatBytes reads like a size, never like a float", () => {
   assert.equal(formatBytes(5 * 1024 * 1024), "5.0 MB");
 });
 
-// --- structural pins ---------------------------------------------------------------
+// --- the history in turns -----------------------------------------------------------
+
+// A history part as the builder writes it: [role] headers, the assistant's tool call on
+// its own line, tool bodies verbatim.
+const historyText = [
+  "\n[user]\nfirst question\n",
+  "\n[assistant]\nfirst answer\n",
+  "\n[user]\nsecond question\n",
+  "\n[assistant]\nsure\n[tool_call id=call-1 name=shell.run] {\"command\":\"ls\"}\n",
+  "\n[tool_result]\nfile a\n",
+].join("");
+
+function captureWithHistory(text: string, answer?: string) {
+  return parseCapturesPayload({
+    captures: [
+      {
+        id: "cap-1",
+        at: "2026-12-12T10:00:00Z",
+        turn: 2,
+        model: "glm-5",
+        bytes: 160,
+        usage: { prompt_tokens: 10, completion_tokens: 2 },
+        sections: [
+          { name: "system", order: 50, tokens: 1, bytes: 4, text: "sys" },
+          { name: HISTORY_PART, order: 110, tokens: 40, bytes: 160, text },
+        ],
+        answer,
+      },
+    ],
+  }).captures[0]!;
+}
+
+test("the history splits on the roles the record already carries", () => {
+  const entries = historyEntries(historyText);
+  assert.deepEqual(
+    entries.map((e) => e.kind),
+    ["request", "agent_response", "request", "agent_response", "tool_call", "tool_response"],
+  );
+  assert.equal(entries[4]!.tool, "shell.run", "a tool call carries the tool it asked for");
+  assert.match(entries[4]!.text, /ls/);
+  assert.equal(entries[5]!.text.trim(), "file a");
+  // a body with no header at all is shown as raw history text, never dropped
+  assert.deepEqual(historyEntries("no headers here").map((e) => e.kind), ["raw"]);
+  assert.deepEqual(historyEntries(""), []);
+});
+
+test("a turn is one request, what the agent did for it, and its answer", () => {
+  const turns = captureTurns(captureWithHistory(historyText, "the answer of this call"));
+  assert.equal(turns.length, 2);
+  assert.equal(turns[0]!.title, "first question");
+  assert.deepEqual(turns[0]!.entries.map((e) => e.kind), ["request", "agent_response"]);
+  assert.equal(turns[1]!.title, "second question");
+  assert.deepEqual(
+    turns[1]!.entries.map((e) => e.kind),
+    ["request", "agent_response", "tool_call", "tool_response", "agent_response"],
+  );
+  // the answer of the shown call closes its own turn, and it is that call's own text
+  const closing = turns[1]!.entries[turns[1]!.entries.length - 1]!;
+  assert.equal(closing.text, "the answer of this call");
+  // the record has one time: this call's. An earlier turn names it missing
+  assert.equal(turns[0]!.at, "");
+  assert.equal(turns[1]!.at, "2026-12-12T10:00:00Z");
+  // every entry carries its own key, so one opens without the rest
+  const keys = turns.flatMap((t) => t.entries.map((e) => e.key));
+  assert.equal(new Set(keys).size, keys.length);
+});
+
+test("an approval lands inside the turn that was running, marked and before its answer", () => {
+  const capture = captureWithHistory(historyText, "the answer of this call");
+  const page = parseCapturesPayload({
+    captures: [
+      { id: "cap-1", at: "2026-12-12T10:00:00Z", turn: 2, model: "m", bytes: 1, usage: {}, sections: [] },
+    ],
+  });
+  const approvals = parseApprovalsPayload({
+    approvals: [
+      {
+        ts: "2026-12-12T10:00:03Z",
+        session: "s1",
+        tool: "shell.run",
+        verdict: "allow",
+        decided_by: "reviewer",
+        executed: true,
+      },
+    ],
+  }).approvals;
+
+  const grouped = attachApprovals(captureTurns(capture), approvals, page.captures);
+  assert.equal(grouped.unattached, 0);
+  assert.equal(grouped.turns.length, 2, "a pause is never a turn of its own");
+  const turn = grouped.turns[1]!;
+  const kinds = turn.entries.map((e) => e.kind);
+  assert.equal(kinds.filter((k) => k === "approval").length, 1);
+  assert.equal(kinds[kinds.length - 1], "agent_response", "the answer still closes the turn");
+  const approval = turn.entries.find((e) => e.kind === "approval")!;
+  assert.equal(approval.label, "waited for approval");
+  assert.match(approval.text, /decided by: reviewer/, "the decider class is shown");
+  assert.match(approval.text, /decided at: 2026-12-12T10:00:03Z/, "the time is shown");
+  assert.equal("command" in approval, false, "an approval entry never carries a command");
+
+  // a verdict older than every call on record belongs to a turn the window lost
+  const older = parseApprovalsPayload({
+    approvals: [{ ts: "2026-12-12T09:00:00Z", tool: "shell.run", verdict: "allow", executed: true }],
+  }).approvals;
+  const strayed = attachApprovals(captureTurns(capture), older, page.captures);
+  assert.equal(strayed.unattached, 1);
+  assert.equal(
+    strayed.turns.some((t) => t.entries.some((e) => e.kind === "approval")),
+    false,
+  );
+});
+
+test("the approvals read parses the trail and never carries a command", () => {
+  const got = parseApprovalsPayload({
+    approvals: [
+      {
+        ts: "2026-12-12T10:00:03Z",
+        tool: "shell.run",
+        verdict: "deny",
+        step: "detector",
+        decided_by: "detector",
+        executed: false,
+        command: "rm -rf /", // the route never serves it; the parser keeps no field for it
+      },
+      { not: "a row" },
+    ],
+    returned: 2,
+  });
+  assert.equal(got.approvals.length, 1, "a row with no time, tool and verdict is dropped");
+  assert.equal(got.approvals[0]!.decided_by, "detector");
+  assert.equal("command" in got.approvals[0]!, false);
+  assert.match(approvalText(got.approvals[0]!), /verdict: deny/);
+  assert.match(DECIDER_NOTE, /never a person's name/, "the view says a name is not in the record");
+  assert.equal(APPROVALS_PATH, "/observability/approvals");
+  assert.equal(approvalsQuery("s1", APPROVAL_PAGE), `session=s1&limit=${APPROVAL_PAGE}`);
+  assert.equal(approvalsQuery("", 5), "limit=5");
+});
+
+test("the default open state: the last turn open, its request and answer inside it", () => {
+  const turns = captureTurns(captureWithHistory(historyText, "the answer of this call"));
+  const keys = defaultOpenKeys(turns);
+  assert.ok(keys.includes(turnKey(2)), "the last turn is open");
+  assert.ok(!keys.includes(turnKey(1)), "an earlier turn starts closed");
+  const open = turns[1]!.entries
+    .filter((e) => keys.includes(e.key))
+    .map((e) => e.kind);
+  assert.deepEqual(open, ["request", "agent_response", "agent_response"],
+    "the request and the answer are open; the tool rows stay closed");
+  assert.deepEqual(defaultOpenKeys([]), []);
+});
+
 
 test("the panel is its own tab, never mounted inside the Logs tab", () => {
   // the Logs tab is back to the log view it always was
@@ -480,16 +642,39 @@ test("the received view shows one call, opens and closes its parts, and remember
   assert.match(panel, /openParts\.value = parseOpenParts\(localStorage\.getItem\(OPEN_PARTS_KEY\)\)/);
   assert.match(panel, /localStorage\.setItem\(OPEN_PARTS_KEY, JSON\.stringify\(openParts\.value\)\)/);
   // the received view renders the payload's own sections, ordered by the builder's seats
-  assert.match(panel, /v-for="\(s, index\) in sections"/);
+  assert.match(panel, /v-for="\(s, index\) in parts"/);
+  assert.match(panel, /const parts = computed<SectionRow\[\]>\(\(\) => sections\.value\.filter\(\(s\) => s\.name !== HISTORY_PART\)\)/);
   assert.match(panel, /sectionRows\(current\.value\)/);
 });
 
+test("the history renders as turns of collapsible entries, each with its own control", () => {
+  // a turn is its own block: the title line shows the number, the time and the request
+  assert.match(panel, /<strong>turn \{\{ t\.number \}\}<\/strong>/);
+  assert.match(panel, /t\.at \? formatEventTime\(t\.at\) : NOT_RECORDED/);
+  assert.match(panel, /\{\{ t\.title \}\}/);
+  assert.match(
+    panel,
+    /:aria-expanded="isOpenKey\(turnKey\(t\.number\)\)"\s+@click="toggleKey\(turnKey\(t\.number\)\)"/,
+    "the turn's title line opens and closes it",
+  );
+  // every entry inside a turn opens on its own
+  assert.match(panel, /v-for="e in t\.entries"/);
+  assert.match(
+    panel,
+    /:aria-expanded="isOpenKey\(e\.key\)"\s+@click="toggleKey\(e\.key\)"/,
+    "an entry's title line opens and closes it",
+  );
+  assert.match(panel, /<pre v-if="isOpenKey\(e\.key\)" class="dev-pre">\{\{ e\.text \}\}<\/pre>/);
+  // the approval is a marked tool call inside its turn, and the view says who is not named
+  assert.match(panel, /'dev-entry-' \+ e\.kind/, "an approval entry carries its own mark");
+  assert.match(panel, /\{\{ DECIDER_NOTE \}\}/);
+});
+
 test("each step ends with the answer of that call", () => {
-  // the answer is the capture's own response half, never a section of the wire
-  assert.match(panel, /const answer = computed\(\(\) => \(current\.value \? captureAnswer\(current\.value\) : ""\)\)/);
-  assert.match(panel, /<section v-if="answer" class="dev-section dev-answer">/);
-  assert.match(panel, /<pre class="dev-pre">\{\{ answer \}\}<\/pre>/);
-  assert.match(panel, /answer_truncated/, "the live cut of the answer is marked");
+  // the answer is the capture's own response half, folded into the last turn
+  assert.match(panel, /const grouped = computed<\{ turns: Turn\[\]; unattached: number \}>/);
+  assert.match(panel, /attachApprovals\(captureTurns\(shown\), approvals\.value, captures\.value\)/);
+  assert.match(panel, /answer_truncated|historyRow\?\.truncated/, "the live cut is marked");
   // a chat over the window names how many calls it holds, from the pure half
   assert.match(panel, /\{\{ windowLine \}\}/);
   assert.match(read("harness/observability/ui/developer/developer.ts"), /calls on record/);

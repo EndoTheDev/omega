@@ -54,7 +54,7 @@
           <span v-if="source"> · source: {{ source }}</span>
         </p>
         <section
-          v-for="(s, index) in sections"
+          v-for="(s, index) in parts"
           :key="index"
           class="dev-section">
           <button
@@ -69,14 +69,52 @@
           </button>
           <pre v-if="isOpen(s.name)" class="dev-pre">{{ s.text }}</pre>
         </section>
-        <section v-if="answer" class="dev-section dev-answer">
+
+        <section class="dev-section dev-history">
           <p class="dev-sec-head dev-static">
-            <strong>answer of this call</strong>
-            <span v-if="current.answer_truncated" class="dev-trunc">truncated (live copy)</span>
+            <strong>history</strong>
+            <span v-if="historyRow">~{{ historyRow.tokens }} tokens · {{ formatBytes(historyRow.bytes) }}</span>
+            <span v-if="historyRow?.truncated" class="dev-trunc">truncated (live copy)</span>
           </p>
-          <pre class="dev-pre">{{ answer }}</pre>
+          <div class="dev-turns">
+            <p v-if="!turns.length" class="dev-empty">this call carries no message in its history yet</p>
+            <div v-for="t in turns" :key="t.number" class="dev-turn">
+              <button
+                class="dev-turn-head"
+                type="button"
+                :aria-expanded="isOpenKey(turnKey(t.number))"
+                @click="toggleKey(turnKey(t.number))">
+                <strong>turn {{ t.number }}</strong>
+                <span>{{ t.at ? formatEventTime(t.at) : NOT_RECORDED }}</span>
+                <span class="dev-dim">{{ t.title }}</span>
+                <span class="dev-fold">{{ isOpenKey(turnKey(t.number)) ? "-" : "+" }}</span>
+              </button>
+              <div v-if="isOpenKey(turnKey(t.number))" class="dev-entries">
+                <div
+                  v-for="e in t.entries"
+                  :key="e.key"
+                  class="dev-entry"
+                  :class="'dev-entry-' + e.kind">
+                  <button
+                    class="dev-entry-head"
+                    type="button"
+                    :aria-expanded="isOpenKey(e.key)"
+                    @click="toggleKey(e.key)">
+                    <strong>{{ e.label }}</strong>
+                    <span class="dev-dim">{{ e.oneLine }}</span>
+                    <span class="dev-fold">{{ isOpenKey(e.key) ? "-" : "+" }}</span>
+                  </button>
+                  <pre v-if="isOpenKey(e.key)" class="dev-pre">{{ e.text }}</pre>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p v-if="approvals.length" class="dev-note">{{ DECIDER_NOTE }}</p>
+          <p v-if="unattached" class="dev-meta">
+            {{ unattached }} verdict(s) on record belong to turns before this window
+          </p>
+          <p v-if="approvalError" class="dev-error">{{ approvalError }}</p>
         </section>
-        <p v-else class="dev-empty">no answer recorded for this call (it may still be running)</p>
       </template>
     </div>
 
@@ -141,21 +179,30 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
   import {
+    APPROVALS_PATH,
+    APPROVAL_PAGE,
+    approvalsQuery,
+    attachApprovals,
     CAPTURES_PATH,
     CAPTURE_PAGE,
     CAPTURE_WINDOW,
     callBarLabel,
     callPosition,
-    captureAnswer,
     captureQuery,
+    captureTurns,
     captureTotals,
+    DECIDER_NOTE,
+    defaultOpenKeys,
     describePanelError,
     ENV_PATH,
     envQuery,
     envRows,
     formatBytes,
+    HISTORY_PART,
     isNewest,
+    NOT_RECORDED,
     OPEN_PARTS_KEY,
+    parseApprovalsPayload,
     parseCapturesPayload,
     parseEnvPayload,
     parseOpenParts,
@@ -166,10 +213,12 @@
     stepCall,
     stepFields,
     stepRows,
-    toggleOpenPart,
+    toggleOpen,
+    turnKey,
     VIEW_LABELS,
     VIEWS,
     windowNote,
+    type ApprovalRow,
     type CapturesPayload,
     type DeveloperView,
     type EnvPayload,
@@ -178,6 +227,7 @@
     type RequestRow,
     type RequestsPayload,
     type SectionRow,
+    type Turn,
   } from "./developer";
   import {
     eventsQuery,
@@ -204,6 +254,14 @@
   const requests = ref<RequestRow[]>([]);
   const env = ref<EnvPayload | null>(null);
 
+  const approvals = ref<ApprovalRow[]>([]);
+  const approvalError = ref("");
+  /** the open keys of the history: turns and the entries inside them. Panel state, no
+   *  second storage mechanism beside the prompt parts' OPEN_PARTS_KEY. */
+  const openKeys = ref<string[]>([]);
+  /** once the reader flips a turn or an entry, the default is theirs to keep */
+  let keysTouched = false;
+
   const scopedSession = computed(() => props.session ?? "");
 
   const current = computed<ModelCapture | undefined>(() => {
@@ -212,6 +270,17 @@
     return list[list.length - 1];
   });
   const sections = computed<SectionRow[]>(() => (current.value ? sectionRows(current.value) : []));
+  const parts = computed<SectionRow[]>(() => sections.value.filter((s) => s.name !== HISTORY_PART));
+  const historyRow = computed<SectionRow | undefined>(() =>
+    sections.value.find((s) => s.name === HISTORY_PART),
+  );
+  const grouped = computed<{ turns: Turn[]; unattached: number }>(() => {
+    const shown = current.value;
+    if (!shown) return { turns: [], unattached: 0 };
+    return attachApprovals(captureTurns(shown), approvals.value, captures.value);
+  });
+  const turns = computed<Turn[]>(() => grouped.value.turns);
+  const unattached = computed(() => grouped.value.unattached);
   const onNewest = computed(
     () => !current.value || isNewest(page.value, current.value.id),
   );
@@ -228,18 +297,27 @@
     return pos.index < pos.total - 1;
   });
   const windowLine = computed(() => windowNote(captures.value));
-  const answer = computed(() => (current.value ? captureAnswer(current.value) : ""));
   const envValues = computed<EnvRow[]>(() => (env.value ? envRows(env.value) : []));
 
   function isOpen(name: string): boolean {
     return openParts.value.includes(name);
   }
 
+  function isOpenKey(key: string): boolean {
+    return openKeys.value.includes(key);
+  }
+
+  /** toggleKey flips one turn or one entry. The reader's click outranks the default. */
+  function toggleKey(key: string): void {
+    keysTouched = true;
+    openKeys.value = toggleOpen(openKeys.value, key);
+  }
+
   // Every part starts closed; a click flips one, and the list outlives the panel (a
   // remount reopens what the reader had open). A denied localStorage keeps the toggle
   // working for the session - the memory is the part that is lost, never the control.
   function togglePart(name: string): void {
-    openParts.value = toggleOpenPart(openParts.value, name);
+    openParts.value = toggleOpen(openParts.value, name);
     try {
       localStorage.setItem(OPEN_PARTS_KEY, JSON.stringify(openParts.value));
     } catch {
@@ -288,6 +366,20 @@
     readError.value = e instanceof Error ? e.message : String(e);
   }
 
+  async function readApprovals(): Promise<void> {
+    try {
+      const body = parseApprovalsPayload(
+        await getJSON(`${APPROVALS_PATH}?${approvalsQuery(scopedSession.value, APPROVAL_PAGE)}`),
+      );
+      approvals.value = body.approvals;
+      approvalError.value = "";
+    } catch (e) {
+      // The verdict trail is a second read: a server without it must not blank the view.
+      approvals.value = [];
+      approvalError.value = e instanceof Error ? e.message : String(e);
+    }
+  }
+
   async function readReceived(): Promise<void> {
     const body = parseCapturesPayload(
       await getJSON(`${CAPTURES_PATH}?${captureQuery(scopedSession.value, CAPTURE_WINDOW)}`),
@@ -299,6 +391,8 @@
     if (picked.value && !body.captures.some((c) => c.id === picked.value)) {
       picked.value = "";
     }
+    await readApprovals();
+    if (!keysTouched) openKeys.value = defaultOpenKeys(grouped.value.turns);
   }
 
   async function readSteps(): Promise<void> {
@@ -458,6 +552,51 @@
     overflow: auto;
     white-space: pre-wrap;
     word-break: break-word;
+    font-size: 0.9em;
+  }
+  .dev-turns {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px 6px 6px;
+  }
+  .dev-turn {
+    border: 1px solid var(--stroke);
+    border-radius: 4px;
+  }
+  .dev-turn-head,
+  .dev-entry-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    margin: 0;
+    padding: 3px 6px;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+  }
+  .dev-entries {
+    border-top: 1px solid var(--stroke);
+  }
+  .dev-entry {
+    border-top: 1px solid var(--stroke);
+  }
+  .dev-entry:first-child {
+    border-top: 0;
+  }
+  /* an approval is a marked tool call, not prose: it sits in the turn's flow and shows */
+  .dev-entry-approval {
+    background: var(--z2);
+  }
+  .dev-note {
+    margin: 0;
+    padding: 0 6px 6px;
+    opacity: 0.7;
     font-size: 0.9em;
   }
   .dev-step {

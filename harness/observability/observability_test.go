@@ -281,6 +281,7 @@ func TestPluginMountsRoutesAndObserver(t *testing.T) {
 		"GET /observability/logs",
 		"GET /observability/captures",
 		"GET /observability/requests",
+		"GET /observability/approvals",
 		"GET /observability/env",
 	}
 	if strings.Join(patterns, ",") != strings.Join(want, ",") {

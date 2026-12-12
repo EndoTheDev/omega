@@ -1108,7 +1108,7 @@ func (c Config) ConfigSection(name string) (any, bool) {
 	case "memory":
 		return memory.Config{Enabled: c.Memory.Enabled, UserProfileEnabled: c.Memory.UserProfileEnabled, CharLimit: c.Memory.CharLimit, UserProfileCharLimit: c.Memory.UserProfileCharLimit, File: c.Memory.File, UserProfileFile: c.Memory.UserProfileFile}, true
 	case "logging":
-		return observability.Config{Enabled: c.Logging.Enabled, File: c.Logging.File}, true
+		return observability.Config{Enabled: c.Logging.Enabled, File: c.Logging.File, Home: omegaHome()}, true
 	case "compactor":
 		return compactionSection(c), true
 	case "trust":
