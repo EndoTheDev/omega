@@ -1,18 +1,23 @@
 package observability
 
-// developer_routes.go: the developer panel's three read-only reads.
+// developer_routes.go: the developer panel's read-only reads.
 //
 //	GET /observability/captures?session=&limit=   the received view + the request log source
 //	GET /observability/requests?session=&limit=   the last model calls, summarized
+//	GET /observability/approvals?session=&limit=  the verdict trail of one chat
 //	GET /observability/env                        the environment check
 //
-// All three answer from what the always-on recorder already holds: the capture ring, the
-// event ring, and the live Context. Nothing here starts a run, writes config or touches a
-// session. The environment check reports secret KINDS and counts only; a value never
-// leaves the process through this route.
+// All four answer from what the always-on recorder already holds: the capture ring, the
+// verdict trail in the omega home, and the live Context. Nothing here starts a run, writes
+// config or touches a session. The environment check reports secret KINDS and counts only,
+// and the approvals read carries no command text: a value never leaves the process through
+// these routes.
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,8 +28,12 @@ import (
 )
 
 const (
-	captureLimitDefault = 20
-	captureLimitMax     = CaptureRingCap
+	captureLimitDefault  = 20
+	captureLimitMax      = CaptureRingCap
+	approvalLimitDefault = 50
+	approvalLimitMax     = 200
+	// approvalReadWindow bounds the trail bytes one read walks (the newest window).
+	approvalReadWindow = 1 << 20
 )
 
 type capturesResponse struct {
@@ -145,6 +154,117 @@ func (rt *Routes) handleRequests(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, requestsResponse{Requests: rows, Returned: len(rows)})
+}
+
+// approvalAuditFile is the trust capsule's verdict trail in the omega home. The file is the
+// boundary between the two capsules: no module imports another, so this route reads the
+// record by its path.
+const approvalAuditFile = "approval-decisions.jsonl"
+
+// approvalRow is one verdict as the panel shows it: what was decided about which tool,
+// by which CLASS of decider, and when. The command text is deliberately absent - the
+// record can hold a secret, and the panel needs the pause, never the string.
+type approvalRow struct {
+	TS        string `json:"ts"`
+	Mode      string `json:"mode,omitempty"`
+	Origin    string `json:"origin,omitempty"`
+	Session   string `json:"session,omitempty"`
+	Tool      string `json:"tool"`
+	Verdict   string `json:"verdict"`
+	Step      string `json:"step,omitempty"`
+	DecidedBy string `json:"decided_by,omitempty"`
+	Executed  bool   `json:"executed"`
+}
+
+type approvalsResponse struct {
+	Approvals []approvalRow `json:"approvals"`
+	Returned  int           `json:"returned"`
+}
+
+// approvalPath resolves the trail per request from this capsule's own config: the omega
+// home the host handed the logging section.
+func (rt *Routes) approvalPath() string {
+	if rt.ctx == nil {
+		return ""
+	}
+	cfg, ok := rt.ctx.Configs["logging"].(Config)
+	if !ok || cfg.Home == "" {
+		return ""
+	}
+	return filepath.Join(cfg.Home, approvalAuditFile)
+}
+
+// handleApprovals serves GET /observability/approvals: the audit rows for one chat, newest
+// first. The panel shows one chat, so a read with no session answers an empty trail rather
+// than every chat's verdicts into whichever call is shown. A home that never gated a tool
+// has no trail, which is an empty list, not an error.
+func (rt *Routes) handleApprovals(w http.ResponseWriter, r *http.Request) {
+	if !getOnly(w, r) {
+		return
+	}
+	q := r.URL.Query()
+	session := strings.TrimSpace(q.Get("session"))
+	if session == "" {
+		writeJSON(w, http.StatusOK, approvalsResponse{Approvals: []approvalRow{}})
+		return
+	}
+	limit := parseBounded(q.Get("limit"), approvalLimitDefault, approvalLimitMax)
+	rows, err := readApprovals(rt.approvalPath(), session, limit)
+	if err != nil {
+		http.Error(w, "read approvals: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, approvalsResponse{Approvals: rows, Returned: len(rows)})
+}
+
+// readApprovals walks the JSONL trail backwards, keeping the newest rows that name the
+// session. A torn line at the tail is skipped, never fatal: the trail is append-only and a
+// killed process can leave half a record. Only the newest window is read - the record
+// rotates at 4 MB and the panel wants the pauses of the chat it shows, not the archive.
+func readApprovals(path, session string, limit int) ([]approvalRow, error) {
+	out := []approvalRow{}
+	if path == "" {
+		return out, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return out, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	start := int64(0)
+	if info.Size() > approvalReadWindow {
+		start = info.Size() - approvalReadWindow
+	}
+	data := make([]byte, info.Size()-start)
+	if _, err := f.ReadAt(data, start); err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	lines := strings.Split(string(data), "\n")
+	for i := len(lines) - 1; i >= 0 && len(out) < limit; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		var row approvalRow
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			continue
+		}
+		if row.Session != session {
+			continue
+		}
+		if row.Tool == "" && row.Verdict == "" {
+			continue
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 // envModuleRow is one mounted capsule in the check: its name, its tool count and its

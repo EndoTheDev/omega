@@ -23,21 +23,38 @@
       </p>
       <template v-else-if="current">
         <div class="dev-callbar">
-          <span v-if="earlierLine" class="dev-earlier">{{ earlierLine }}</span>
-          <span v-else-if="onNewest" class="dev-earlier">the newest call</span>
-          <button v-if="!onNewest" class="dev-pick" type="button" @click="pickNewest">
-            back to the newest call
+          <button
+            class="dev-pick"
+            type="button"
+            :disabled="!canBack"
+            aria-label="previous call"
+            @click="step(-1)">
+            back
+          </button>
+          <span class="dev-pos">{{ barLabel }}</span>
+          <button
+            class="dev-pick"
+            type="button"
+            :disabled="!canForward"
+            aria-label="next call"
+            @click="step(1)">
+            forward
+          </button>
+          <button
+            class="dev-pick"
+            type="button"
+            :disabled="onNewest"
+            @click="pickNewest">
+            newest
           </button>
         </div>
-        <p v-if="!onNewest" class="dev-meta">
-          showing {{ captureLabel(current) }} - the request log opened it
-        </p>
+        <p v-if="windowLine" class="dev-meta">{{ windowLine }}</p>
         <p class="dev-meta">
           {{ captureTotals(current) }}
           <span v-if="source"> · source: {{ source }}</span>
         </p>
         <section
-          v-for="(s, index) in sections"
+          v-for="(s, index) in parts"
           :key="index"
           class="dev-section">
           <button
@@ -51,6 +68,52 @@
             <span class="dev-fold">{{ isOpen(s.name) ? "-" : "+" }}</span>
           </button>
           <pre v-if="isOpen(s.name)" class="dev-pre">{{ s.text }}</pre>
+        </section>
+
+        <section class="dev-section dev-history">
+          <p class="dev-sec-head dev-static">
+            <strong>history</strong>
+            <span v-if="historyRow">~{{ historyRow.tokens }} tokens · {{ formatBytes(historyRow.bytes) }}</span>
+            <span v-if="historyRow?.truncated" class="dev-trunc">truncated (live copy)</span>
+          </p>
+          <div class="dev-turns">
+            <p v-if="!turns.length" class="dev-empty">this call carries no message in its history yet</p>
+            <div v-for="t in turns" :key="t.number" class="dev-turn">
+              <button
+                class="dev-turn-head"
+                type="button"
+                :aria-expanded="isOpenKey(turnKey(t.number))"
+                @click="toggleKey(turnKey(t.number))">
+                <strong>turn {{ t.number }}</strong>
+                <span>{{ t.at ? formatEventTime(t.at) : NOT_RECORDED }}</span>
+                <span class="dev-dim">{{ t.title }}</span>
+                <span class="dev-fold">{{ isOpenKey(turnKey(t.number)) ? "-" : "+" }}</span>
+              </button>
+              <div v-if="isOpenKey(turnKey(t.number))" class="dev-entries">
+                <div
+                  v-for="e in t.entries"
+                  :key="e.key"
+                  class="dev-entry"
+                  :class="'dev-entry-' + e.kind">
+                  <button
+                    class="dev-entry-head"
+                    type="button"
+                    :aria-expanded="isOpenKey(e.key)"
+                    @click="toggleKey(e.key)">
+                    <strong>{{ e.label }}</strong>
+                    <span class="dev-dim">{{ e.oneLine }}</span>
+                    <span class="dev-fold">{{ isOpenKey(e.key) ? "-" : "+" }}</span>
+                  </button>
+                  <pre v-if="isOpenKey(e.key)" class="dev-pre">{{ e.text }}</pre>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p v-if="approvals.length" class="dev-note">{{ DECIDER_NOTE }}</p>
+          <p v-if="unattached" class="dev-meta">
+            {{ unattached }} verdict(s) on record belong to turns this view does not hold
+          </p>
+          <p v-if="approvalError" class="dev-error">{{ approvalError }}</p>
         </section>
       </template>
     </div>
@@ -116,20 +179,30 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
   import {
+    APPROVALS_PATH,
+    APPROVAL_PAGE,
+    approvalsQuery,
+    attachApprovals,
     CAPTURES_PATH,
     CAPTURE_PAGE,
-    captureLabel,
+    CAPTURE_WINDOW,
+    callBarLabel,
+    callPosition,
     captureQuery,
+    captureTurns,
     captureTotals,
+    DECIDER_NOTE,
+    defaultOpenKeys,
     describePanelError,
-    earlierCalls,
-    earlierCallsLine,
     ENV_PATH,
     envQuery,
     envRows,
     formatBytes,
+    HISTORY_PART,
     isNewest,
+    NOT_RECORDED,
     OPEN_PARTS_KEY,
+    parseApprovalsPayload,
     parseCapturesPayload,
     parseEnvPayload,
     parseOpenParts,
@@ -137,11 +210,15 @@
     requestStatus,
     REQUESTS_PATH,
     sectionRows,
+    stepCall,
     stepFields,
     stepRows,
-    toggleOpenPart,
+    toggleOpen,
+    turnKey,
     VIEW_LABELS,
     VIEWS,
+    windowNote,
+    type ApprovalRow,
     type CapturesPayload,
     type DeveloperView,
     type EnvPayload,
@@ -150,6 +227,7 @@
     type RequestRow,
     type RequestsPayload,
     type SectionRow,
+    type Turn,
   } from "./developer";
   import {
     eventsQuery,
@@ -176,6 +254,16 @@
   const requests = ref<RequestRow[]>([]);
   const env = ref<EnvPayload | null>(null);
 
+  const approvals = ref<ApprovalRow[]>([]);
+  const approvalError = ref("");
+  /** the open keys of the history: turns and the entries inside them. Panel state, no
+   *  second storage mechanism beside the prompt parts' OPEN_PARTS_KEY. */
+  const openKeys = ref<string[]>([]);
+  /** once the reader flips a turn or an entry, the default is theirs to keep */
+  let keysTouched = false;
+  /** the call whose open state the keys belong to: a reader's state belongs to its call */
+  let keysCall = "";
+
   const scopedSession = computed(() => props.session ?? "");
 
   const current = computed<ModelCapture | undefined>(() => {
@@ -184,23 +272,54 @@
     return list[list.length - 1];
   });
   const sections = computed<SectionRow[]>(() => (current.value ? sectionRows(current.value) : []));
+  const parts = computed<SectionRow[]>(() => sections.value.filter((s) => s.name !== HISTORY_PART));
+  const historyRow = computed<SectionRow | undefined>(() =>
+    sections.value.find((s) => s.name === HISTORY_PART),
+  );
+  const grouped = computed<{ turns: Turn[]; unattached: number }>(() => {
+    const shown = current.value;
+    if (!shown) return { turns: [], unattached: 0 };
+    return attachApprovals(captureTurns(shown, captures.value), approvals.value, captures.value);
+  });
+  const turns = computed<Turn[]>(() => grouped.value.turns);
+  const unattached = computed(() => grouped.value.unattached);
   const onNewest = computed(
     () => !current.value || isNewest(page.value, current.value.id),
   );
-  const earlierLine = computed(() =>
-    current.value ? earlierCallsLine(earlierCalls(page.value, current.value.id)) : "",
+  const barLabel = computed(() =>
+    current.value ? callBarLabel(callPosition(page.value, current.value.id)) : "",
   );
+  const canBack = computed(() => {
+    if (!current.value) return false;
+    return callPosition(page.value, current.value.id).index > 0;
+  });
+  const canForward = computed(() => {
+    if (!current.value) return false;
+    const pos = callPosition(page.value, current.value.id);
+    return pos.index < pos.total - 1;
+  });
+  const windowLine = computed(() => windowNote(captures.value));
   const envValues = computed<EnvRow[]>(() => (env.value ? envRows(env.value) : []));
 
   function isOpen(name: string): boolean {
     return openParts.value.includes(name);
   }
 
+  function isOpenKey(key: string): boolean {
+    return openKeys.value.includes(key);
+  }
+
+  /** toggleKey flips one turn or one entry. The reader's click outranks the default. */
+  function toggleKey(key: string): void {
+    keysTouched = true;
+    openKeys.value = toggleOpen(openKeys.value, key);
+  }
+
   // Every part starts closed; a click flips one, and the list outlives the panel (a
   // remount reopens what the reader had open). A denied localStorage keeps the toggle
   // working for the session - the memory is the part that is lost, never the control.
   function togglePart(name: string): void {
-    openParts.value = toggleOpenPart(openParts.value, name);
+    openParts.value = toggleOpen(openParts.value, name);
     try {
       localStorage.setItem(OPEN_PARTS_KEY, JSON.stringify(openParts.value));
     } catch {
@@ -219,6 +338,26 @@
     picked.value = "";
   }
 
+  /** step moves the replay one call back (-1) or forward (1), clamped at both ends. */
+  function step(delta: number): void {
+    const shown = current.value;
+    if (!shown) return;
+    const next = stepCall(page.value, shown.id, delta);
+    if (next && next !== shown.id) picked.value = next;
+  }
+
+  // The arrow keys are the bar's second hand: left = back, right = forward. A reader typing
+  // in a field keeps their caret - the bar yields to an input.
+  function onKey(e: KeyboardEvent): void {
+    if (view.value !== "received") return;
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const target = e.target as HTMLElement | null;
+    const tag = target?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || target?.isContentEditable) return;
+    step(e.key === "ArrowLeft" ? -1 : 1);
+    e.preventDefault();
+  }
+
   async function getJSON(path: string): Promise<unknown> {
     const res = await fetch(path);
     if (!res.ok) throw new Error(describePanelError(path.split("?")[0] ?? path, res.status));
@@ -229,9 +368,23 @@
     readError.value = e instanceof Error ? e.message : String(e);
   }
 
+  async function readApprovals(): Promise<void> {
+    try {
+      const body = parseApprovalsPayload(
+        await getJSON(`${APPROVALS_PATH}?${approvalsQuery(scopedSession.value, APPROVAL_PAGE)}`),
+      );
+      approvals.value = body.approvals;
+      approvalError.value = "";
+    } catch (e) {
+      // The verdict trail is a second read: a server without it must not blank the view.
+      approvals.value = [];
+      approvalError.value = e instanceof Error ? e.message : String(e);
+    }
+  }
+
   async function readReceived(): Promise<void> {
     const body = parseCapturesPayload(
-      await getJSON(`${CAPTURES_PATH}?${captureQuery(scopedSession.value, CAPTURE_PAGE)}`),
+      await getJSON(`${CAPTURES_PATH}?${captureQuery(scopedSession.value, CAPTURE_WINDOW)}`),
     );
     page.value = body;
     source.value = body.source;
@@ -240,6 +393,8 @@
     if (picked.value && !body.captures.some((c) => c.id === picked.value)) {
       picked.value = "";
     }
+    await readApprovals();
+    if (!keysTouched) openKeys.value = defaultOpenKeys(grouped.value.turns);
   }
 
   async function readSteps(): Promise<void> {
@@ -272,6 +427,16 @@
     }
   }
 
+  // The ruled default open state: of the history only the LAST turn is open, and inside it
+  // only the request and the answer. The prompt parts stay closed (their own stored list).
+  // The keys live in panel state, not a second storage mechanism: each shown call opens at
+  // the default until the reader flips one, and a step to another call starts there again.
+  watch(current, (shown) => {
+    if (!shown || keysCall === shown.id) return;
+    keysCall = shown.id;
+    keysTouched = false;
+    openKeys.value = defaultOpenKeys(grouped.value.turns);
+  });
   watch(view, () => void load());
   watch(scopedSession, () => void load());
   // the panel owns its beat now that it is its own tab: the same interval the Logs tab
@@ -279,10 +444,12 @@
   let timer: ReturnType<typeof setInterval> | null = null;
   onMounted(() => {
     openParts.value = parseOpenParts(localStorage.getItem(OPEN_PARTS_KEY));
+    window.addEventListener("keydown", onKey);
     void load();
     timer = setInterval(() => void load(), REFRESH_MS);
   });
   onBeforeUnmount(() => {
+    window.removeEventListener("keydown", onKey);
     if (timer !== null) clearInterval(timer);
     timer = null;
   });
@@ -343,8 +510,16 @@
     align-items: center;
     gap: 8px;
   }
-  .dev-earlier {
-    opacity: 0.75;
+  .dev-pos {
+    min-width: 9ch;
+    text-align: center;
+  }
+  .dev-pick:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .dev-static {
+    cursor: default;
   }
   .dev-empty,
   .dev-meta {
@@ -389,6 +564,51 @@
     overflow: auto;
     white-space: pre-wrap;
     word-break: break-word;
+    font-size: 0.9em;
+  }
+  .dev-turns {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px 6px 6px;
+  }
+  .dev-turn {
+    border: 1px solid var(--stroke);
+    border-radius: 4px;
+  }
+  .dev-turn-head,
+  .dev-entry-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    margin: 0;
+    padding: 3px 6px;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+  }
+  .dev-entries {
+    border-top: 1px solid var(--stroke);
+  }
+  .dev-entry {
+    border-top: 1px solid var(--stroke);
+  }
+  .dev-entry:first-child {
+    border-top: 0;
+  }
+  /* an approval is a marked tool call, not prose: it sits in the turn's flow and shows */
+  .dev-entry-approval {
+    background: var(--z2);
+  }
+  .dev-note {
+    margin: 0;
+    padding: 0 6px 6px;
+    opacity: 0.7;
     font-size: 0.9em;
   }
   .dev-step {

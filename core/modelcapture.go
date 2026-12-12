@@ -47,6 +47,12 @@ type ModelCapture struct {
 	Error        string       `json:"error,omitempty"`
 	DurationMs   int64        `json:"duration_ms,omitempty"`
 	Usage        CaptureUsage `json:"usage"`
+	// Answer is what this call answered, rendered as the next call's history renders it:
+	// its text plus any tool call it made. A call that answered with a call alone still
+	// leaves an answer; the wire holds what was SENT, the answer is what came back.
+	Answer string `json:"answer,omitempty"`
+	// AnswerTruncated marks a LIVE copy whose answer hit the ring's ceiling.
+	AnswerTruncated bool `json:"answer_truncated,omitempty"`
 }
 
 // ModelRequestEvent carries the capture to the spine. The payload rides `json:"-"`: the run
@@ -69,6 +75,9 @@ type ModelResponseEvent struct {
 	DurationMs       int64  `json:"duration_ms,omitempty"`
 	PromptTokens     int    `json:"prompt_tokens,omitempty"`
 	CompletionTokens int    `json:"completion_tokens,omitempty"`
+	// Answer rides json:"-" like the capture: the chat SSE forwards every event, and the
+	// answer is already on that stream as its own chunks. Only the capture observer reads it.
+	Answer string `json:"-"`
 }
 
 func (ModelResponseEvent) isEvent() {}

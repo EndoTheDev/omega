@@ -1,8 +1,9 @@
 // omega webui: the developer panel's PURE half, DOM-free so the node suite can pin it
-// (webui/test/developer.test.ts). Four read-only views over the observability capsule:
+// (webui/test/developer.test.ts). Five read-only reads over the observability capsule:
 //
 //   GET /observability/captures?session=&limit= -> {source, captures, buffered, capacity}
 //   GET /observability/requests?session=&limit= -> {requests, returned}
+//   GET /observability/approvals?session=&limit= -> {approvals, returned}
 //   GET /observability/env?session=            -> {boundary, boundary_source, workspace_root, trust, secrets, modules, commands}
 //
 // plus the tab's step view, which reads the existing event ring (GET /observability/events)
@@ -74,6 +75,10 @@ export interface ModelCapture {
   error?: string;
   duration_ms?: number;
   usage: CaptureUsage;
+  /** the assistant text this call produced (the response half), when the record has it */
+  answer?: string;
+  /** the live copy hit the 256 KB ceiling and carries its marker */
+  answer_truncated?: boolean;
 }
 
 export interface CapturesPayload {
@@ -180,6 +185,8 @@ export function normalizeCapture(raw: unknown): ModelCapture | null {
   if (str(c.finish_reason)) out.finish_reason = str(c.finish_reason);
   if (str(c.error)) out.error = str(c.error);
   if (num(c.duration_ms)) out.duration_ms = num(c.duration_ms);
+  if (str(c.answer)) out.answer = str(c.answer);
+  if (bool(c.answer_truncated)) out.answer_truncated = true;
   const tools = list(c.tools).filter((t): t is string => typeof t === "string");
   if (tools.length) out.tools = tools;
   return out;
@@ -274,8 +281,84 @@ export function captureQuery(session: string, limit: number): string {
   return qs.toString();
 }
 
-/** how many captures the panel asks for (the ring's own ceiling) */
+// --- the verdict trail -------------------------------------------------------------
+
+export const APPROVALS_PATH = "/observability/approvals";
+
+/** how many verdicts the panel asks for (one chat rarely pauses more often) */
+export const APPROVAL_PAGE = 50;
+
+export interface ApprovalRow {
+  ts: string;
+  mode?: string;
+  origin?: string;
+  session?: string;
+  tool: string;
+  verdict: string;
+  step?: string;
+  /** the CLASS of decider: reviewer, human_card, manual, cache, detector, monitor */
+  decided_by?: string;
+  executed: boolean;
+}
+
+export interface ApprovalsPayload {
+  approvals: ApprovalRow[];
+  returned: number;
+}
+
+export function parseApprovalsPayload(body: unknown): ApprovalsPayload {
+  const b = obj(body);
+  const approvals: ApprovalRow[] = [];
+  for (const raw of list(b.approvals)) {
+    const a = obj(raw);
+    const ts = str(a.ts);
+    const tool = str(a.tool);
+    const verdict = str(a.verdict);
+    if (!ts && !tool && !verdict) continue;
+    const row: ApprovalRow = { ts, tool, verdict, executed: bool(a.executed) };
+    if (str(a.mode)) row.mode = str(a.mode);
+    if (str(a.origin)) row.origin = str(a.origin);
+    if (str(a.session)) row.session = str(a.session);
+    if (str(a.step)) row.step = str(a.step);
+    if (str(a.decided_by)) row.decided_by = str(a.decided_by);
+    approvals.push(row);
+  }
+  return { approvals, returned: num(b.returned) || approvals.length };
+}
+
+export function approvalsQuery(session: string, limit: number): string {
+  const qs = new URLSearchParams();
+  if (session) qs.set("session", session);
+  qs.set("limit", String(limit));
+  return qs.toString();
+}
+
+/** the one sentence the view owes about the decider: a class, never a person */
+export const DECIDER_NOTE =
+  "the verdict record names the class of decider (reviewer, human_card, manual, cache, detector, monitor), never a person's name";
+
+/** approvalText is the body of a marked tool call: what was decided, by which class, when */
+export function approvalText(a: ApprovalRow): string {
+  const lines = [
+    `tool: ${a.tool || "not recorded"}`,
+    `verdict: ${a.verdict || "not recorded"}`,
+    `decided by: ${a.decided_by || "not recorded"}`,
+    `decided at: ${a.ts || "not recorded"}`,
+    `executed: ${a.executed ? "yes" : "no"}`,
+  ];
+  if (a.step) lines.push(`step: ${a.step}`);
+  return lines.join("\n");
+}
+
+/** how many calls the panel asks for (the ring's own ceiling) */
 export const CAPTURE_PAGE = 20;
+
+/**
+ * CAPTURE_WINDOW is the received view's page: the live ring's own bound (its header states
+ * 64 captures). The bar must reach from the first call on record to the newest, so the
+ * view asks for the whole window and the request log keeps its shorter page.
+ */
+export const CAPTURE_WINDOW = 64;
 
 // --- rendering helpers -------------------------------------------------------------
 
@@ -284,13 +367,6 @@ export function formatBytes(n: number): string {
   if (n < 1024) return `${Math.round(n)} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/** one capture's picker line: what the reader selects by */
-export function captureLabel(c: ModelCapture): string {
-  const parts = [`turn ${c.turn || "?"}`, c.model || "unknown model", formatBytes(c.bytes)];
-  if (c.status) parts.push(c.status);
-  return parts.join(" · ");
 }
 
 /** the received view's section rows, in the builder's order, with the truncation marker */
@@ -336,25 +412,346 @@ export function parseOpenParts(raw: string | null): string[] {
   }
 }
 
-/** toggleOpenPart opens or closes one part and answers the next stored list. */
-export function toggleOpenPart(open: readonly string[], name: string): string[] {
-  return open.includes(name) ? open.filter((n) => n !== name) : [...open, name];
+/** toggleOpen flips one open key: a prompt part, a turn, or an entry inside a turn. */
+export function toggleOpen(open: readonly string[], key: string): string[] {
+  return open.includes(key) ? open.filter((n) => n !== key) : [...open, key];
 }
 
-/** how many calls the ring holds before the shown one (the log's own count, not a guess) */
-export function earlierCalls(p: CapturesPayload, id: string): number {
+// --- the history, grouped into turns -------------------------------------------------
+
+/** the part whose text is the replayed chat (agent/loop's builder names it) */
+export const HISTORY_PART = "history";
+
+export type EntryKind =
+  | "request"
+  | "agent_response"
+  | "tool_call"
+  | "tool_response"
+  | "pending"
+  | "attachment"
+  | "approval"
+  | "raw";
+
+/** one body inside the history part, as the [role] header names it */
+export interface HistoryEntry {
+  kind: EntryKind;
+  text: string;
+  /** a tool call carries the tool it asked for */
+  tool?: string;
+}
+
+const ROLE_KIND: Record<string, EntryKind> = {
+  user: "request",
+  assistant: "agent_response",
+  tool_result: "tool_response",
+  pending: "pending",
+  attachment: "attachment",
+};
+
+const TOOL_CALL_LINE = /^\[tool_call id=\S+ name=([^\]]+)\] ?(.*)$/;
+
+/**
+ * historyEntries splits the history part on the [role] headers the builder writes. The
+ * bodies stay verbatim; only the header is consumed. A body's tool-call lines split off as
+ * their own entries - a call is a thing the agent did, not prose.
+ */
+export function historyEntries(text: string): HistoryEntry[] {
+  const marks: { role: string; head: number; start: number }[] = [];
+  const re = /\n\[([a-z_]+)\]\n/g;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    marks.push({ role: m[1]!, start: m.index, head: m.index + m[0].length });
+  }
+  if (!marks.length) {
+    const raw = text.trim();
+    return raw ? [{ kind: "raw", text: raw }] : [];
+  }
+  const out: HistoryEntry[] = [];
+  for (let i = 0; i < marks.length; i++) {
+    const kind = ROLE_KIND[marks[i]!.role];
+    if (!kind) continue;
+    const end = i + 1 < marks.length ? marks[i + 1]!.start : text.length;
+    out.push(...splitToolCalls(kind, text.slice(marks[i]!.head, end).replace(/\n$/, "")));
+  }
+  return out;
+}
+
+function splitToolCalls(kind: EntryKind, body: string): HistoryEntry[] {
+  if (kind !== "agent_response") return body ? [{ kind, text: body }] : [];
+  const out: HistoryEntry[] = [];
+  let prose: string[] = [];
+  const flush = (): void => {
+    const text = prose.join("\n").trim();
+    if (text) out.push({ kind: "agent_response", text });
+    prose = [];
+  };
+  for (const line of body.split("\n")) {
+    const m = TOOL_CALL_LINE.exec(line);
+    if (!m) {
+      prose.push(line);
+      continue;
+    }
+    flush();
+    out.push({ kind: "tool_call", tool: m[1]!, text: (m[2] ?? "").trim() });
+  }
+  flush();
+  return out;
+}
+
+export interface TurnEntry {
+  key: string;
+  kind: EntryKind;
+  /** the entry's own name: "user request", "tool call shell.run", "waited for approval" */
+  label: string;
+  text: string;
+  /** the first words, for the collapsed line */
+  oneLine: string;
+}
+
+export interface Turn {
+  number: number;
+  /** the time of the call that carries this turn; "" when the record has no time for it */
+  at: string;
+  title: string;
+  entries: TurnEntry[];
+}
+
+const ENTRY_LABEL: Record<EntryKind, string> = {
+  request: "user request",
+  agent_response: "agent response",
+  tool_call: "tool call",
+  tool_response: "tool response",
+  pending: "pending call",
+  attachment: "attachment",
+  approval: "waited for approval",
+  raw: "history text",
+};
+
+export function entryLabel(e: HistoryEntry): string {
+  const base = ENTRY_LABEL[e.kind];
+  return e.kind === "tool_call" && e.tool ? `${base} ${e.tool}` : base;
+}
+
+/** firstWords is the collapsed line: the body's first line, shortened */
+export function firstWords(text: string, max = 60): string {
+  const line = text.trim().split("\n")[0]?.trim() ?? "";
+  return line.length > max ? `${line.slice(0, max)}...` : line;
+}
+
+export function turnKey(number: number): string {
+  return `turn-${number}`;
+}
+
+function pushTurnEntry(turn: Turn, e: HistoryEntry): void {
+  const seen = turn.entries.filter((x) => x.kind === e.kind).length + 1;
+  turn.entries.push({
+    key: `${turn.number}/${e.kind}-${seen}`,
+    kind: e.kind,
+    label: entryLabel(e),
+    text: e.text.trim(),
+    oneLine: firstWords(e.text),
+  });
+}
+
+/**
+ * captureRequests counts the requests the call's history holds: the chat turn the call was
+ * made for. The loop's own `turn` field is the model-call round inside one run, reset on
+ * every Run - never the chat's turn, and never read here.
+ */
+export function captureRequests(c: ModelCapture): number {
+  const history = c.sections.find((s) => s.name === HISTORY_PART);
+  if (!history) return 0;
+  return (history.text.match(/\n\[user\]\n/g) ?? []).length;
+}
+
+/**
+ * turnTimes dates each turn from the call that was made FOR it: a call whose history still
+ * ends on its own request (nothing done for it yet) and holds N requests starts turn N. A
+ * call that already answered, called a tool or read a result holds a turn older than itself,
+ * so its time is not that turn's time and it dates nothing. A turn no call on record was
+ * made for has no time, and the panel names it missing rather than borrowing one.
+ */
+export function turnTimes(captures: readonly ModelCapture[]): Map<number, string> {
+  const out = new Map<number, string>();
+  // the payload is oldest first, so the first call made for turn N holds its start
+  for (const c of captures) {
+    const history = c.sections.find((s) => s.name === HISTORY_PART);
+    if (!history || lastRole(history.text) !== "user") continue;
+    const n = captureRequests(c);
+    if (n > 0 && !out.has(n)) out.set(n, c.at);
+  }
+  return out;
+}
+
+/** the last [role] header of a history part: the entry the call was made on */
+function lastRole(text: string): string {
+  let role = "";
+  const re = /\n\[([a-z_]+)\]\n/g;
+  for (let m = re.exec(text); m; m = re.exec(text)) role = m[1]!;
+  return role;
+}
+
+/**
+ * captureTurns groups one call's history into turns: a request opens a turn, everything the
+ * agent did for it follows, and the call's own answer closes the last turn. The grouping
+ * reads the roles already in the record - what the agent was told does not change. window
+ * supplies each turn's time (turnTimes); a call shown alone has no window and no times.
+ */
+export function captureTurns(capture: ModelCapture, window: readonly ModelCapture[] = []): Turn[] {
+  const history = capture.sections.find((s) => s.name === HISTORY_PART);
+  const entries = history ? historyEntries(history.text) : [];
+  const turns: Turn[] = [];
+  for (const e of entries) {
+    if (!turns.length || e.kind === "request") {
+      turns.push({
+        number: turns.length + 1,
+        at: "",
+        title: e.kind === "request" ? firstWords(e.text) : "",
+        entries: [],
+      });
+    }
+    pushTurnEntry(turns[turns.length - 1]!, e);
+  }
+  const answer = captureAnswer(capture);
+  if (answer) {
+    if (!turns.length) {
+      turns.push({ number: 1, at: "", title: "", entries: [] });
+    }
+    // The answer splits exactly as a history body does: a call that answered with a tool
+    // call closes its step with that call, not with an empty line.
+    const closing = turns[turns.length - 1]!;
+    for (const e of splitToolCalls("agent_response", answer)) pushTurnEntry(closing, e);
+  }
+  const times = turnTimes(window);
+  for (const t of turns) t.at = times.get(t.number) ?? "";
+  return turns;
+}
+
+/**
+ * approvalTurn names the turn that was running when the verdict was written: the last call
+ * on record that started before it, and that call's own request count - the chat turn, as
+ * the panel numbers them. An approval is a pause inside the work of the agent, never a
+ * message of its own.
+ */
+export function approvalTurn(ts: string, captures: readonly ModelCapture[]): number | null {
+  const at = Date.parse(ts);
+  if (Number.isNaN(at)) return null;
+  let best: ModelCapture | null = null;
+  let bestAt = Number.NEGATIVE_INFINITY;
+  for (const c of captures) {
+    const t = Date.parse(c.at);
+    if (Number.isNaN(t) || t > at || t < bestAt) continue;
+    best = c;
+    bestAt = t;
+  }
+  if (!best) return null;
+  return captureRequests(best) || null;
+}
+
+/** oldest first by the record's own time; a row with no readable time sorts last */
+function byRecordedTime(a: ApprovalRow, b: ApprovalRow): number {
+  const x = Date.parse(a.ts);
+  const y = Date.parse(b.ts);
+  if (Number.isNaN(x)) return Number.isNaN(y) ? 0 : 1;
+  if (Number.isNaN(y)) return -1;
+  return x - y;
+}
+
+/**
+ * attachApprovals puts each verdict inside the turn that was running, ahead of that turn's
+ * closing answer (a step that closed with a tool call keeps the pause after the call). A
+ * verdict for a turn this view does not hold is counted, never silently dropped.
+ */
+export function attachApprovals(
+  turns: readonly Turn[],
+  approvals: readonly ApprovalRow[],
+  captures: readonly ModelCapture[],
+): { turns: Turn[]; unattached: number } {
+  const out = turns.map((t) => ({ ...t, entries: [...t.entries] }));
+  const byNumber = new Map(out.map((t) => [t.number, t] as const));
+  let unattached = 0;
+  // a replay runs forward, so two pauses in one turn read oldest first whatever order the
+  // route handed them in; a row with no readable time sorts last
+  for (const a of [...approvals].sort(byRecordedTime)) {
+    const n = approvalTurn(a.ts, captures);
+    const turn = n === null ? undefined : byNumber.get(n);
+    if (!turn) {
+      unattached += 1;
+      continue;
+    }
+    const entry: TurnEntry = {
+      key: `${turn.number}/approval-${turn.entries.filter((e) => e.kind === "approval").length + 1}`,
+      kind: "approval",
+      label: ENTRY_LABEL.approval,
+      text: approvalText(a),
+      oneLine: `${a.decided_by || "decider not recorded"} at ${a.ts || "time not recorded"}`,
+    };
+    const last = turn.entries[turn.entries.length - 1];
+    if (last && last.kind === "agent_response") turn.entries.splice(turn.entries.length - 1, 0, entry);
+    else turn.entries.push(entry);
+  }
+  return { turns: out, unattached };
+}
+
+/** the ruled default: only the last turn is open, with its request and answer inside it */
+export function defaultOpenKeys(turns: readonly Turn[]): string[] {
+  const last = turns[turns.length - 1];
+  if (!last) return [];
+  const keys = [turnKey(last.number)];
+  for (const e of last.entries) {
+    if (e.kind === "request" || e.kind === "agent_response") keys.push(e.key);
+  }
+  return keys;
+}
+
+/** one step of the call bar: the call's seat in the replay and how many calls it spans */
+export interface CallPosition {
+  /** zero-based seat of the shown call */
+  index: number;
+  /** calls on record for this chat */
+  total: number;
+}
+
+export function callPosition(p: CapturesPayload, id: string): CallPosition {
+  const total = p.captures.length;
   const i = p.captures.findIndex((c) => c.id === id);
-  const total = Math.max(p.buffered, p.captures.length);
-  // a page shorter than the ring holds its newest rows: the rows before the page count too
-  const beforePage = Math.max(0, total - p.captures.length);
-  if (i < 0) return Math.max(0, total - 1);
-  return beforePage + i;
+  return { index: i < 0 ? Math.max(0, total - 1) : i, total };
 }
 
-/** the one line above the received view: how many earlier calls exist, or nothing */
-export function earlierCallsLine(n: number): string {
-  if (n <= 0) return "";
-  return n === 1 ? "1 earlier call" : `${n} earlier calls`;
+/** the bar's own words: "call 3 of 12" */
+export function callBarLabel(pos: CallPosition): string {
+  if (pos.total <= 0) return "no calls on record";
+  return `call ${pos.index + 1} of ${pos.total}`;
+}
+
+/** stepCall answers the neighbouring call's id, clamped at both ends of the replay */
+export function stepCall(p: CapturesPayload, id: string, delta: number): string {
+  if (!p.captures.length) return "";
+  const { index, total } = callPosition(p, id);
+  const next = Math.min(total - 1, Math.max(0, index + delta));
+  return p.captures[next]!.id;
+}
+
+/**
+ * windowNote names what the replay does NOT hold. The ring keeps the newest 64 calls: a
+ * chat longer than that must say so rather than open on a silent gap. A call whose history
+ * already holds more than the first request proves the earlier calls fell out of the ring.
+ */
+export function windowNote(captures: readonly ModelCapture[]): string {
+  if (!captures.length) return "";
+  const notes: string[] = [];
+  if (captures.length >= CAPTURE_WINDOW) {
+    notes.push(`${captures.length} calls on record (the live window)`);
+  }
+  const oldestTurn = captureRequests(captures[0]!);
+  if (oldestTurn > 1) {
+    notes.push(`earlier calls are not on record: the oldest call held is in turn ${oldestTurn}`);
+  }
+  return notes.join(" · ");
+}
+
+/** the answer this call produced, "" when the response half carries none */
+export function captureAnswer(c: ModelCapture): string {
+  return c.answer ?? "";
 }
 
 /** isNewest reports whether the shown call is the last one the payload carries. */

@@ -85,6 +85,9 @@ func (r *CaptureRing) Apply(ev core.ModelResponseEvent) {
 			continue
 		}
 		applyResponse(&r.buf[idx], ev)
+		// The live answer obeys the same ceiling as the sections: a reader must never read
+		// a cut answer without its marker. The persisted copy keeps the whole text.
+		boundAnswer(&r.buf[idx])
 		return
 	}
 }
@@ -120,6 +123,22 @@ func applyResponse(c *core.ModelCapture, ev core.ModelResponseEvent) {
 	c.DurationMs = ev.DurationMs
 	c.Usage.PromptTokens = ev.PromptTokens
 	c.Usage.CompletionTokens = ev.CompletionTokens
+	c.Answer = ev.Answer
+}
+
+// boundAnswer cuts a live answer to the ceiling, marker included: the same discipline the
+// sections follow, so a reader always sees that text was dropped.
+func boundAnswer(c *core.ModelCapture) {
+	total := len(c.Answer)
+	if total <= CaptureLiveMax {
+		return
+	}
+	keep := CaptureLiveMax
+	for keep > 0 && !utf8.RuneStart(c.Answer[keep]) {
+		keep--
+	}
+	c.Answer = c.Answer[:keep] + fmt.Sprintf(captureTruncationMarker, keep, total)
+	c.AnswerTruncated = true
 }
 
 // boundCapture cuts a capture's section text to the live ceiling. Sections are walked in

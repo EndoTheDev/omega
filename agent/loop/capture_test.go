@@ -3,10 +3,13 @@ package loop
 // capture_test.go: the always-on model-call capture's split and its wire safety.
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/testutil"
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/llm"
 )
@@ -175,4 +178,100 @@ func sectionNames(c core.ModelCapture) []string {
 		out = append(out, s.Name)
 	}
 	return out
+}
+
+// TestTheAnswerRidesTheResponseEventNeverTheWire pins the capture's answer half: the text
+// the model streamed reaches the response event, and the request handed to the provider
+// carries no byte of it. The assistant row that carries it later is the loop's own.
+func TestTheAnswerRidesTheResponseEventNeverTheWire(t *testing.T) {
+	provider := testutil.New[agent.Provider]("test",
+		core.ResponseChunk{Type: "response_chunk", Content: "the "},
+		core.ResponseChunk{Type: "response_chunk", Content: "answer"},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	)
+	events := make(chan core.Event, 64)
+	go func() {
+		defer close(events)
+		Loop{}.Run(context.Background(), agent.LoopOptions{
+			Provider: provider,
+			Messages: []core.Message{core.NewUser("hi")},
+			Events:   events,
+		})
+	}()
+
+	var answers []string
+	for e := range events {
+		if ev, ok := e.(core.ModelResponseEvent); ok {
+			answers = append(answers, ev.Answer)
+		}
+	}
+	if len(answers) != 1 || answers[0] != "the answer" {
+		t.Fatalf("response answers = %q, want the streamed text once", answers)
+	}
+	wire, err := json.Marshal(provider.LastMessages)
+	if err != nil {
+		t.Fatalf("marshal wire: %v", err)
+	}
+	if strings.Contains(string(wire), "the answer") {
+		t.Fatalf("the answer entered the wire: %s", wire)
+	}
+	// The run forwards every event to the chat SSE, which marshals what it forwards: the
+	// answer rides json:"-" so the chat stream is not handed the text twice.
+	data, err := json.Marshal(core.ModelResponseEvent{Type: "model_response", Answer: "the answer"})
+	if err != nil {
+		t.Fatalf("marshal event: %v", err)
+	}
+	if strings.Contains(string(data), "the answer") {
+		t.Fatalf("the answer leaked into the serialized event: %s", data)
+	}
+}
+
+// TestTheAnswerOfACallThatAsksForAToolIsTheCall pins the replay's middle steps: a call that
+// answered with a tool call and no prose still leaves an answer, rendered exactly as the
+// NEXT call's history renders that same assistant row - so one step of the replay reads as
+// the record it was cut from.
+func TestTheAnswerOfACallThatAsksForAToolIsTheCall(t *testing.T) {
+	provider := testutil.NewScripts[agent.Provider]("test",
+		[]core.ProviderStreamEvent{
+			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "missing.tool", Arguments: map[string]any{"command": "ls"}}},
+			core.StreamEnd{Type: "stream_end", FinishReason: "tool_calls"},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "done"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+	)
+	events := make(chan core.Event, 128)
+	go func() {
+		defer close(events)
+		Loop{}.Run(context.Background(), agent.LoopOptions{
+			Provider: provider,
+			Messages: []core.Message{core.NewUser("run it")},
+			Events:   events,
+		})
+	}()
+
+	var answers []string
+	for e := range events {
+		if ev, ok := e.(core.ModelResponseEvent); ok {
+			answers = append(answers, ev.Answer)
+		}
+	}
+	want := "\n[tool_call id=c1 name=missing.tool] {\"command\":\"ls\"}"
+	if len(answers) != 2 || answers[0] != want || answers[1] != "done" {
+		t.Fatalf("answers = %q, want the tool call then the closing text", answers)
+	}
+
+	// The wire equality: the assistant row the next call is handed renders byte-identically
+	// to the answer the capture recorded. The answer never feeds the wire; both read the
+	// turn's own content and calls.
+	var assistant core.Assistant
+	for _, m := range provider.LastMessages {
+		if a, ok := m.(core.Assistant); ok {
+			assistant = a
+		}
+	}
+	if got := renderAssistant(assistant); got != want {
+		t.Fatalf("the wire carried %q, the capture recorded %q", got, answers[0])
+	}
 }

@@ -80,6 +80,7 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 		{"GET /observability/logs", p.routes.handleLogs},
 		{"GET /observability/captures", p.routes.handleCaptures},
 		{"GET /observability/requests", p.routes.handleRequests},
+		{"GET /observability/approvals", p.routes.handleApprovals},
 		{"GET /observability/env", p.routes.handleEnv},
 	} {
 		if err := api.RegisterRoute(route.pattern, route.h); err != nil {

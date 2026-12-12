@@ -5,6 +5,7 @@ package observability
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -193,6 +194,107 @@ func TestEnvRouteFallsBackWhenTheSessionHasNoWorkspace(t *testing.T) {
 	}
 	if got.Boundary != cwd || got.BoundarySource != "process cwd" {
 		t.Fatalf("boundary = %q (%s), want the process cwd fallback", got.Boundary, got.BoundarySource)
+	}
+}
+
+// TestApprovalsRouteReadsTheTrailForOneSession plants a secret in a command and pins the
+// body: the panel gets the pause (tool, verdict, decider class, time), never the command.
+func TestApprovalsRouteReadsTheTrailForOneSession(t *testing.T) {
+	const secret = "sk-live-PLANTED-SECRET-VALUE"
+	home := t.TempDir()
+	trail := []string{
+		fmt.Sprintf(`{"ts":"2026-12-12T10:00:00Z","mode":"smart","origin":"gateway","session":"s1","tool":"shell.run","command":%q,"verdict":"allow","step":"reviewer","decided_by":"reviewer","executed":true}`, "curl -H 'Authorization: Bearer "+secret+"'"),
+		`{"ts":"2026-12-12T10:00:05Z","mode":"smart","origin":"gateway","session":"s2","tool":"shell.run","command":"rm -rf /tmp/x","verdict":"deny","step":"detector","decided_by":"detector","executed":false}`,
+		fmt.Sprintf(`{"ts":"2026-12-12T10:00:09Z","mode":"manual","origin":"gateway","session":"s1","tool":"files.write","command":%q,"verdict":"allow","step":"manual","decided_by":"manual","executed":true}`, "cat .env # "+secret),
+	}
+	path := filepath.Join(home, "approval-decisions.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(trail, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := &core.Context{}
+	ctx.Configs = map[string]any{"logging": Config{Enabled: true, Home: home}}
+	rt := newRoutes(ctx, NewRing(8), NewCaptureRing(0))
+
+	res := httptest.NewRecorder()
+	rt.handleApprovals(res, httptest.NewRequest(http.MethodGet, "/observability/approvals?session=s1", nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.Code)
+	}
+	body := res.Body.String()
+	if strings.Contains(body, secret) {
+		t.Fatalf("the approvals read leaked the planted secret: %s", body)
+	}
+	if strings.Contains(body, "curl") || strings.Contains(body, "rm -rf") || strings.Contains(body, "cat .env") {
+		t.Fatalf("the approvals read leaked a command value: %s", body)
+	}
+	got := decodeBody[approvalsResponse](t, res)
+	if len(got.Approvals) != 2 || got.Returned != 2 {
+		t.Fatalf("rows = %+v, want the two s1 verdicts", got.Approvals)
+	}
+	// newest first: the panel reads the pause that just happened at the top
+	if got.Approvals[0].Tool != "files.write" || got.Approvals[1].Tool != "shell.run" {
+		t.Fatalf("order = %s..%s, want newest first", got.Approvals[0].Tool, got.Approvals[1].Tool)
+	}
+	if got.Approvals[1].DecidedBy != "reviewer" || !got.Approvals[1].Executed || got.Approvals[1].TS == "" {
+		t.Fatalf("row = %+v, want the decider class, the time and the outcome", got.Approvals[1])
+	}
+
+	// a write method never reaches the trail
+	res = httptest.NewRecorder()
+	rt.handleApprovals(res, httptest.NewRequest(http.MethodPost, "/observability/approvals", nil))
+	if res.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST status = %d, want 405 (read-only)", res.Code)
+	}
+}
+
+// TestApprovalsRouteAnswersAnEmptyTrail: a home that never gated a tool has no record, and
+// that is an empty list rather than a broken read.
+func TestApprovalsRouteAnswersAnEmptyTrail(t *testing.T) {
+	home := t.TempDir()
+	ctx := &core.Context{}
+	ctx.Configs = map[string]any{"logging": Config{Enabled: true, Home: home}}
+	rt := newRoutes(ctx, NewRing(8), NewCaptureRing(0))
+
+	res := httptest.NewRecorder()
+	rt.handleApprovals(res, httptest.NewRequest(http.MethodGet, "/observability/approvals?session=s1", nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 for a home with no trail", res.Code)
+	}
+	got := decodeBody[approvalsResponse](t, res)
+	if len(got.Approvals) != 0 {
+		t.Fatalf("rows = %+v, want none", got.Approvals)
+	}
+	if !strings.Contains(res.Body.String(), `"approvals":[]`) {
+		t.Fatalf("an empty trail must serialize as an empty list: %s", res.Body.String())
+	}
+}
+
+// TestApprovalsRouteNeedsASession: the panel shows one chat, so a read with no session
+// answers an empty trail rather than every chat's verdicts at once - which the view would
+// then file by time into whichever call it shows.
+func TestApprovalsRouteNeedsASession(t *testing.T) {
+	home := t.TempDir()
+	trail := `{"ts":"2026-12-12T10:00:00Z","session":"s1","tool":"shell.run","verdict":"allow","decided_by":"reviewer","executed":true}` + "\n" +
+		`{"ts":"2026-12-12T10:00:05Z","session":"s2","tool":"files.write","verdict":"deny","decided_by":"detector","executed":false}` + "\n"
+	if err := os.WriteFile(filepath.Join(home, "approval-decisions.jsonl"), []byte(trail), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := &core.Context{}
+	ctx.Configs = map[string]any{"logging": Config{Enabled: true, Home: home}}
+	rt := newRoutes(ctx, NewRing(8), NewCaptureRing(0))
+
+	res := httptest.NewRecorder()
+	rt.handleApprovals(res, httptest.NewRequest(http.MethodGet, "/observability/approvals", nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.Code)
+	}
+	got := decodeBody[approvalsResponse](t, res)
+	if len(got.Approvals) != 0 {
+		t.Fatalf("rows = %+v, want none without a session scope", got.Approvals)
+	}
+	if !strings.Contains(res.Body.String(), `"approvals":[]`) {
+		t.Fatalf("an unscoped read must serialize as an empty list: %s", res.Body.String())
 	}
 }
 
