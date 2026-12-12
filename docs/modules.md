@@ -34,3 +34,37 @@ machinery that records what it did. It owns the file logger behind the
 (`GET /observability/events`, `GET /observability/logs`) and the
 session-file capture copy of every model call. Its whole state is the
 bounded rings it owns.
+
+## A module's own skills
+
+A capsule can bring skills with it. At mount it resolves the `skills`
+service and hands the provider its skill folder and its own name; at
+dismount it withdraws them. The consumer declares the face it uses -
+no core type exists for it:
+
+```go
+type skillContributor interface {
+	ContributeSkills(module string, root fs.FS) error
+	WithdrawSkills(module string)
+}
+```
+
+- `root` holds the skill folders - the same shape as a user skills
+  directory: `<name>/SKILL.md` with frontmatter and a body, beside its
+  linked files. Every folder under `root` that holds a `SKILL.md` is
+  one skill, named by its folder, the main folder first; a part may sit
+  below its skill (`<name>/<part>/SKILL.md`) and stands as its own
+  skill. A `SKILL.md` at `root` itself is a mount-time error. The
+  shipped shape is `//go:embed` plus `fs.Sub`; a directory path works
+  too.
+- The set is read once, at mount. A module that changes its files
+  re-registers: a second call replaces the module's set.
+- The skills stand in `omega skills list`, in the Available Skills part
+  of the system prompt and behind `skills.read`, beside the user's own
+  skills. A user skill wins a name it shares with a module skill, and
+  the `allow` and `disabled.skills` folds apply to both alike.
+- They are read-only: `skills.write`, `skills.update`, the tab's save
+  and the delete and archive routes refuse them, and the refusal names
+  the module.
+- They leave with the module: its `Dismount` calls `WithdrawSkills`, so
+  a capsule that brings skills implements `agent.Dismounter`.

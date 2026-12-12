@@ -94,6 +94,9 @@ func (sp *SkillsProvider) ArchiveSkillAs(name, actor, reason string) ([]Skill, e
 	if !validSkillName(name) {
 		return nil, fmt.Errorf("archive: invalid skill name %q", name)
 	}
+	if err := sp.refuseModuleOwned("archive", name); err != nil {
+		return nil, err
+	}
 	skillFile, err := sp.resolveSkillFile(name)
 	if err != nil {
 		return nil, err

@@ -34,6 +34,10 @@ func (sp *SkillsProvider) SaveSkill(name, description, body string) ([]Skill, er
 	if !validSkillName(name) {
 		return nil, fmt.Errorf("save: name must be a single folder component (no separators, no leading dot), got %q", name)
 	}
+	// A module skill has no file here: refuse it by name, never create a shadow folder.
+	if err := sp.refuseModuleOwned("save", name); err != nil {
+		return nil, err
+	}
 	description = strings.TrimSpace(description)
 	if description == "" || strings.ContainsAny(description, "\n\r") {
 		return nil, fmt.Errorf("save: description is required and must be one line")
@@ -96,6 +100,9 @@ func (sp *SkillsProvider) DeleteSkillAs(name, actor, reason string) ([]Skill, er
 	name = strings.TrimSpace(name)
 	if !validSkillName(name) {
 		return nil, fmt.Errorf("delete: invalid skill name %q", name)
+	}
+	if err := sp.refuseModuleOwned("delete", name); err != nil {
+		return nil, err
 	}
 	skillFile, err := sp.resolveSkillFile(name)
 	if err != nil {
