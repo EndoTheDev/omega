@@ -345,9 +345,10 @@ func settingGroups(cfg *Config) []core.SettingsGroup {
 			},
 		},
 		{
-			Key:   "compaction",
-			Label: "compaction",
-			Knobs: compactionKnobs(cfg, &def),
+			Key:    "compaction",
+			Label:  "compaction",
+			Module: "compactor",
+			Knobs:  compactionKnobs(cfg, &def),
 		},
 		{
 			Key:   "runtime",
@@ -366,8 +367,9 @@ func settingGroups(cfg *Config) []core.SettingsGroup {
 			},
 		},
 		{
-			Key:   "skills",
-			Label: "skills",
+			Key:    "skills",
+			Label:  "skills",
+			Module: "skills",
 			Knobs: []core.SettingsKnob{
 				{Key: "skills.dir", Label: "skills directory", Type: "text",
 					Value:   cfg.Skills.Dir,
@@ -377,8 +379,9 @@ func settingGroups(cfg *Config) []core.SettingsGroup {
 			},
 		},
 		{
-			Key:   "memory",
-			Label: "memory",
+			Key:    "memory",
+			Label:  "memory",
+			Module: "memory",
 			Knobs: []core.SettingsKnob{
 				{Key: "memory.enabled", Label: "enabled", Type: "toggle",
 					Value:   cfg.Memory.Enabled,
@@ -421,8 +424,9 @@ func settingGroups(cfg *Config) []core.SettingsGroup {
 			},
 		},
 		{
-			Key:   "trust",
-			Label: "trust",
+			Key:    "trust",
+			Label:  "trust",
+			Module: "trust",
 			Knobs: []core.SettingsKnob{
 				// The levels part: the per-folder gate store. Empty = the documented resolution (the
 				// home-root trust.yaml when it exists, else config/trust.yaml).
