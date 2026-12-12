@@ -27,19 +27,13 @@ js '(()=>{const e=document.querySelector(".composer-input");if(!e)return 0;e.foc
 ab keyboard type "/compact"
 wait_js '(()=>{const e=document.querySelector(".composer-input");return !!e&&((e.innerText||e.textContent||"").includes("/compact"))})()' 10 \
   || die "the typed /compact never landed in the composer draft"
-# the slash palette opens on the token; Escape closes it and keeps the draft, so Enter
-# below is the composer's send. The palette owns Enter while it has a row (it completes
-# the command), so the loop presses Enter until the draft is actually consumed - the
-# same two keypresses a human makes.
+# the slash palette opens on the token; Escape closes it and keeps the draft, so
+# Enter is the composer's send. The palette owns Enter while it has a row (it
+# completes the command), which is why Escape goes first.
 ab press Escape
-sent=0
-for _ in 1 2 3 4; do
-  ab press Enter
-  sleep 0.5
-  draft=$(jsq '(()=>{const e=document.querySelector(".composer-input");return (e.innerText||e.textContent||"").trim()})()' | tr -d '"')
-  [ -z "$draft" ] && sent=1 && break
-done
-[ "$sent" = "1" ] || die "the composer never consumed the /compact draft (still: $(jsq '(()=>{const e=document.querySelector(".composer-input");return (e.innerText||e.textContent||"").slice(0,40)})()'))"
+ab press Enter
+poll_js '(()=>{const e=document.querySelector(".composer-input");return !!e&&(e.innerText||e.textContent||"").trim()===""})()' 10 \
+  || die "the composer never consumed the /compact draft (still: $(jsq '(()=>{const e=document.querySelector(".composer-input");return (e.innerText||e.textContent||"").slice(0,40)})()'))"
 step "sent /compact in a short chat"
 
 # --- BEAT 1: exactly one compact block, no loose row ------------------------
@@ -60,6 +54,7 @@ assert_eq "$name" "compress" "the block is named compress, like a tool call"
 step "ok: the block reads the server's skip line"
 
 # --- BEAT 3: it stays one block (the presence is the assertion) ------------
-sleep 1
+# three equal samples is a second of hold: the beat the block must survive.
+wait_settled 'document.querySelectorAll(".compact-block").length' 10 3
 still=$(jsq 'document.querySelectorAll(".compact-block").length' | tr -d '"')
 assert_eq "$still" "1" "the compact block is still there - it is the chat's record of the compact"
