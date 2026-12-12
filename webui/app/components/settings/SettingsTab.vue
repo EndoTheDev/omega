@@ -230,7 +230,9 @@
             :disabled="moduleBusy !== null"
             @click="enableModule(sectionOff(section))">switch on</BandButton>
         </p>
-        <p v-if="moduleError" class="settings-error">{{ moduleError }}</p>
+        <p
+          v-if="moduleError && moduleError.name === sectionOff(section)"
+          class="settings-error">{{ moduleError.message }}</p>
       </div>
       <template v-else>
       <!-- the desktop window's own four rows: the app answers them in the embedded window,
@@ -690,6 +692,8 @@
     void reload();
     // the entries answer to the module list: a switch made in another window is true the
     // moment this pane opens. One fetch through the shared store; no polling.
+    // the store keeps its last known state when this fetch fails, so the entries render
+    // from the modules fetched at boot; a stale off mark beats a blank pane.
     void loadModules().catch(() => {});
   });
 
@@ -1063,7 +1067,8 @@
     moduleOffName(section.module, modulesOff.value, modulesKnown.value);
 
   const moduleBusy = ref<string | null>(null);
-  const moduleError = ref<string | null>(null);
+  /** keyed by module: a refusal on the trust page never shows on the memory page. */
+  const moduleError = ref<{ name: string; message: string } | null>(null);
   /** the off page's ONE button: the modules section's own write path, no second door. */
   async function enableModule(name: string) {
     if (moduleBusy.value !== null) return;
@@ -1072,7 +1077,10 @@
     try {
       await commitModuleToggle(name, true);
     } catch (err) {
-      moduleError.value = err instanceof Error ? err.message : String(err);
+      moduleError.value = {
+        name,
+        message: err instanceof Error ? err.message : String(err),
+      };
       try {
         await loadModules();
       } catch {
@@ -2739,7 +2747,6 @@
     padding: 0 4px;
     border: 1px solid var(--stroke);
     border-radius: var(--r-chip);
-    font-family: var(--mono);
     font-size: 9px;
     line-height: 13px;
     text-transform: uppercase;
