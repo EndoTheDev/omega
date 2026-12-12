@@ -502,15 +502,70 @@ test("a turn is one request, what the agent did for it, and its answer", () => {
   // the answer of the shown call closes its own turn, and it is that call's own text
   const closing = turns[1]!.entries[turns[1]!.entries.length - 1]!;
   assert.equal(closing.text, "the answer of this call");
-  // each turn is dated by the oldest call on record that already held it
+  // turn 1 is dated by the call made for it
   assert.equal(turns[0]!.at, "2026-12-12T09:58:00Z");
-  assert.equal(turns[1]!.at, "2026-12-12T10:00:00Z");
+  // the shown call was made mid-turn (its history already ends on a tool result), so its
+  // time is not turn 2's time and nothing dates that turn
+  assert.equal(turns[1]!.at, "", "a call made mid-turn never dates the turn it works on");
   // a call shown alone has no window to date its turns, and the panel names them missing
   assert.equal(captureTurns(capture)[0]!.at, "", "no window: no time to borrow");
   // every entry carries its own key, so one opens without the rest
   const keys = turns.flatMap((t) => t.entries.map((e) => e.key));
   assert.equal(new Set(keys).size, keys.length);
 });
+
+test("a turn is dated only by the call made for it, never by a later call on record", () => {
+  const call = (id: string, at: string, text: string) => ({
+    id,
+    at,
+    turn: 1,
+    model: "m",
+    bytes: 1,
+    usage: {},
+    sections: [{ name: HISTORY_PART, order: 110, tokens: 1, bytes: 1, text }],
+  });
+  const twoRequests = "\n[user]\nrequest 1\n\n[assistant]\nanswer 1\n\n[user]\nrequest 2\n";
+  const worked = `${twoRequests}\n[assistant]\nsure\n[tool_call id=c1 name=shell.run] {"command":"ls"}\n\n[tool_result]\nfile a\n`;
+
+  // the restart shape: the window opens on a call that already carries two requests and
+  // has had work done for the second - neither turn's start is on record
+  const restarted = parseCapturesPayload({
+    captures: [
+      call("cap-3", "2026-12-12T14:10:54.7642248Z", worked),
+      call("cap-4", "2026-12-12T14:10:56Z", worked),
+    ],
+  }).captures;
+  const restartedTimes = turnTimes(restarted);
+  assert.equal(restartedTimes.get(1), undefined, "turn 1 is older than the window");
+  assert.equal(restartedTimes.get(2), undefined, "the call that made request 2 is not on record");
+  const restartedTurns = captureTurns(restarted[1]!, restarted);
+  assert.equal(restartedTurns[0]!.at, "", "an earlier turn never borrows the oldest call's time");
+  assert.equal(restartedTurns[1]!.at, "");
+
+  // the window opens on the call that made request 2: that turn is dated, turn 1 is not
+  const opening = parseCapturesPayload({
+    captures: [
+      call("cap-3", "2026-12-12T14:10:54.7642248Z", twoRequests),
+      call("cap-4", "2026-12-12T14:10:56Z", worked),
+    ],
+  }).captures;
+  const openingTimes = turnTimes(opening);
+  assert.equal(openingTimes.get(1), undefined);
+  assert.equal(openingTimes.get(2), "2026-12-12T14:10:54.7642248Z");
+
+  // the whole thread on record: each turn is dated by its own first call, not the oldest
+  const whole = parseCapturesPayload({
+    captures: [
+      call("cap-1", "2026-12-12T14:10:50Z", "\n[user]\nrequest 1\n"),
+      call("cap-2", "2026-12-12T14:10:52Z", twoRequests),
+      call("cap-3", "2026-12-12T14:10:54.7642248Z", worked),
+    ],
+  }).captures;
+  const wholeTimes = turnTimes(whole);
+  assert.equal(wholeTimes.get(1), "2026-12-12T14:10:50Z");
+  assert.equal(wholeTimes.get(2), "2026-12-12T14:10:52Z", "the mid-turn call dates nothing");
+});
+
 
 test("a call that answered with a tool call closes its step with that call", () => {
   // a call that answered with a call and no prose: the capture holds the builder's own
@@ -597,6 +652,44 @@ test("an approval lands inside the turn that was running, marked and before its 
     strayed.turns.some((t) => t.entries.some((e) => e.kind === "approval")),
     false,
   );
+});
+
+test("two pauses in one turn read in the order they happened", () => {
+  const call = (id: string, at: string, text: string) => ({
+    id,
+    at,
+    turn: 1,
+    model: "m",
+    bytes: 1,
+    usage: {},
+    sections: [{ name: HISTORY_PART, order: 110, tokens: 1, bytes: 1, text }],
+  });
+  const twoRequests = "\n[user]\nrequest 1\n\n[assistant]\nanswer 1\n\n[user]\nrequest 2\n";
+  const worked = `${twoRequests}\n[assistant]\nsure\n[tool_call id=c1 name=shell.run] {"command":"ls"}\n\n[tool_result]\nfile a\n`;
+  const window = parseCapturesPayload({
+    captures: [
+      call("cap-a", "2026-12-12T10:00:05Z", twoRequests),
+      call("cap-b", "2026-12-12T10:00:09Z", worked),
+    ],
+  }).captures;
+  const shown = window[1]!;
+  // the route serves the trail newest first
+  const approvals = parseApprovalsPayload({
+    approvals: [
+      { ts: "2026-12-12T10:00:08Z", tool: "shell.run", verdict: "allow", decided_by: "manual", executed: true },
+      { ts: "2026-12-12T10:00:06Z", tool: "files.list", verdict: "allow", decided_by: "reviewer", executed: true },
+    ],
+  }).approvals;
+  const grouped = attachApprovals(captureTurns(shown, window), approvals, window);
+  const pauses = grouped.turns[1]!.entries.filter((e) => e.kind === "approval");
+  assert.equal(pauses.length, 2);
+  assert.match(pauses[0]!.oneLine, /10:00:06Z/, "the earlier pause comes first in a forward replay");
+  assert.match(pauses[1]!.oneLine, /10:00:08Z/);
+  // a row with no readable time stays unattached rather than borrowing a place
+  const untimed = parseApprovalsPayload({
+    approvals: [{ ts: "", tool: "shell.run", verdict: "allow", executed: true }],
+  }).approvals;
+  assert.equal(attachApprovals(captureTurns(shown, window), untimed, window).unattached, 1);
 });
 
 test("the default open state survives a re-render: last turn open, tools closed", () => {

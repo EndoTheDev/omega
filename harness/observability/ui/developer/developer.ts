@@ -564,20 +564,30 @@ export function captureRequests(c: ModelCapture): number {
 }
 
 /**
- * turnTimes dates each turn from the record: the OLDEST call on record whose history
- * already holds that turn is the first moment the turn is visible. A turn no call on
- * record holds has no time, and the panel names it missing rather than borrowing one.
+ * turnTimes dates each turn from the call that was made FOR it: a call whose history still
+ * ends on its own request (nothing done for it yet) and holds N requests starts turn N. A
+ * call that already answered, called a tool or read a result holds a turn older than itself,
+ * so its time is not that turn's time and it dates nothing. A turn no call on record was
+ * made for has no time, and the panel names it missing rather than borrowing one.
  */
 export function turnTimes(captures: readonly ModelCapture[]): Map<number, string> {
   const out = new Map<number, string>();
-  // the payload is oldest first, so the first call holding turn N is its oldest record
+  // the payload is oldest first, so the first call made for turn N holds its start
   for (const c of captures) {
-    const held = captureRequests(c);
-    for (let n = 1; n <= held; n++) {
-      if (!out.has(n)) out.set(n, c.at);
-    }
+    const history = c.sections.find((s) => s.name === HISTORY_PART);
+    if (!history || lastRole(history.text) !== "user") continue;
+    const n = captureRequests(c);
+    if (n > 0 && !out.has(n)) out.set(n, c.at);
   }
   return out;
+}
+
+/** the last [role] header of a history part: the entry the call was made on */
+function lastRole(text: string): string {
+  let role = "";
+  const re = /\n\[([a-z_]+)\]\n/g;
+  for (let m = re.exec(text); m; m = re.exec(text)) role = m[1]!;
+  return role;
 }
 
 /**
@@ -637,6 +647,15 @@ export function approvalTurn(ts: string, captures: readonly ModelCapture[]): num
   return captureRequests(best) || null;
 }
 
+/** oldest first by the record's own time; a row with no readable time sorts last */
+function byRecordedTime(a: ApprovalRow, b: ApprovalRow): number {
+  const x = Date.parse(a.ts);
+  const y = Date.parse(b.ts);
+  if (Number.isNaN(x)) return Number.isNaN(y) ? 0 : 1;
+  if (Number.isNaN(y)) return -1;
+  return x - y;
+}
+
 /**
  * attachApprovals puts each verdict inside the turn that was running, ahead of that turn's
  * closing answer (a step that closed with a tool call keeps the pause after the call). A
@@ -650,7 +669,9 @@ export function attachApprovals(
   const out = turns.map((t) => ({ ...t, entries: [...t.entries] }));
   const byNumber = new Map(out.map((t) => [t.number, t] as const));
   let unattached = 0;
-  for (const a of approvals) {
+  // a replay runs forward, so two pauses in one turn read oldest first whatever order the
+  // route handed them in; a row with no readable time sorts last
+  for (const a of [...approvals].sort(byRecordedTime)) {
     const n = approvalTurn(a.ts, captures);
     const turn = n === null ? undefined : byNumber.get(n);
     if (!turn) {
