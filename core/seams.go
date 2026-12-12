@@ -69,9 +69,13 @@ type SettingsKnob struct {
 }
 
 type SettingsGroup struct {
-	Key   string         `json:"key"`
-	Label string         `json:"label"`
-	Knobs []SettingsKnob `json:"knobs"`
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	// Module names the capsule that owns the group, when one does: the settings pane greys
+	// an entry whose module is off. The wire name can differ from the key (compaction
+	// belongs to compactor).
+	Module string         `json:"module,omitempty"`
+	Knobs  []SettingsKnob `json:"knobs"`
 }
 
 type SettingsSchema struct {

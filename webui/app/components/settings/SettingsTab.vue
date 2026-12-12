@@ -123,12 +123,16 @@
               aria-hidden="true" />
             <button
               class="settings-nav-cat"
-              :class="{ active: selection === cat.id, dim: searching && !matchIds.has(cat.id) }"
+              :class="{ active: selection === cat.id, dim: searching && !matchIds.has(cat.id), off: catOff(cat) !== '' }"
               type="button"
               :data-category="cat.id"
               :aria-current="selection === cat.id ? 'true' : undefined"
               @click="selectCategory(cat.id)">
               <span class="settings-nav-label">{{ cat.label }}</span>
+              <span
+                v-if="catOff(cat)"
+                class="settings-nav-off"
+                :title="`the ${catOff(cat)} module is off`">off</span>
               <span class="settings-nav-count">{{ categoryCount(cat) }}</span>
             </button>
           </div>
@@ -136,7 +140,7 @@
             v-for="sub in openChildren(cat)"
             :key="cat.id + '/' + sub.id"
             class="settings-nav-sub"
-            :class="{ active: selection === cat.id + '/' + sub.id, dim: searching && !matchIds.has(cat.id) }"
+            :class="{ active: selection === cat.id + '/' + sub.id, dim: searching && !matchIds.has(cat.id), off: catOff(cat) !== '' }"
             type="button"
             :data-category="cat.id + '/' + sub.id"
             :aria-current="selection === cat.id + '/' + sub.id ? 'true' : undefined"
@@ -214,6 +218,21 @@
         {{ section.label }}
         <span class="settings-knob-count">{{ section.count }}</span>
       </h2>
+      <!-- the group's module is off: the page keeps ONE line and the way back on. No
+           editor renders and no settings write is sent - the stored values stay as
+           they are, so turning the module on brings the page back intact. -->
+      <div v-if="sectionOff(section)" class="settings-module-off">
+        <p class="settings-module-off-line">
+          The {{ sectionOff(section) }} module is off.
+          <BandButton
+            class="settings-module-enable"
+            :label="`switch the ${sectionOff(section)} module on`"
+            :disabled="moduleBusy !== null"
+            @click="enableModule(sectionOff(section))">switch on</BandButton>
+        </p>
+        <p v-if="moduleError" class="settings-error">{{ moduleError }}</p>
+      </div>
+      <template v-else>
       <!-- the desktop window's own four rows: the app answers them in the embedded window,
            a browser tab gets the reason the autostart row is absent and edits the three
            config toggles below -->
@@ -347,6 +366,7 @@
       <!-- the update channel's live pane: current version, staged state, actions and the
            last recorded outcome, all from the same /updates engine the CLI and tray drive -->
       <UpdatesSection v-if="section.id === 'updates'" />
+      </template>
     </section>
     </template>
     <!--
@@ -492,6 +512,7 @@
     expandedCategoryIds,
     groupBySurface,
     matchingCategoryIds,
+    moduleOffName,
     modulesNavCategory,
     paneScrollIsUser,
     paneScrollOwns,
@@ -521,7 +542,7 @@
   import UpdatesSection from "./UpdatesSection.vue";
   import { useSettingsJump } from "~/composables/settingsJump";
   import { useNarrow } from "~/composables/narrow";
-  import { modulesOff } from "~/composables/moduleState";
+  import { commitModuleToggle, loadModules, modulesKnown, modulesOff } from "~/composables/moduleState";
   import { openContextMenu } from "~/composables/contextMenu";
   import { settingsMenuItems } from "./settingsMenu";
   import { DEFAULT_TOOL_DISPLAY, type ToolDisplay } from "~/composables/toolDisplay";
@@ -667,6 +688,9 @@
     // opening/closing never juggles registrations
     document.addEventListener("click", onDocumentClick);
     void reload();
+    // the entries answer to the module list: a switch made in another window is true the
+    // moment this pane opens. One fetch through the shared store; no polling.
+    void loadModules().catch(() => {});
   });
 
   async function reload() {
@@ -1029,6 +1053,35 @@
   const nav = computed<NavCategory[]>(() =>
     navGroups.value.flatMap((group) => group.items),
   );
+
+  // THE OFF STATE of an entry. The pane reads the SAME module-state store the modules
+  // section and the dock's runtime gate read: one copy, no polling. A module that is off
+  // greys its entry and turns its page into one line and the switch back on.
+  const catOff = (cat: NavCategory): string =>
+    moduleOffName(cat.module, modulesOff.value, modulesKnown.value);
+  const sectionOff = (section: DocSection): string =>
+    moduleOffName(section.module, modulesOff.value, modulesKnown.value);
+
+  const moduleBusy = ref<string | null>(null);
+  const moduleError = ref<string | null>(null);
+  /** the off page's ONE button: the modules section's own write path, no second door. */
+  async function enableModule(name: string) {
+    if (moduleBusy.value !== null) return;
+    moduleBusy.value = name;
+    moduleError.value = null;
+    try {
+      await commitModuleToggle(name, true);
+    } catch (err) {
+      moduleError.value = err instanceof Error ? err.message : String(err);
+      try {
+        await loadModules();
+      } catch {
+        // the refusal line already names what failed; the store keeps its last state
+      }
+    } finally {
+      moduleBusy.value = null;
+    }
+  }
 
   // a domain whose knobs all land in ONE child shows no child jump link.
   const navChildren = (cat: NavCategory): NavSubgroup[] =>
@@ -2675,6 +2728,24 @@
   .settings-nav-sub.dim {
     opacity: 0.38;
   }
+  /* a module that is OFF greys its entry and marks it; the entry still opens - its page
+     carries the one line and the switch back on. */
+  .settings-nav-cat.off,
+  .settings-nav-sub.off {
+    opacity: 0.6;
+  }
+  .settings-nav-off {
+    flex: none;
+    padding: 0 4px;
+    border: 1px solid var(--stroke);
+    border-radius: var(--r-chip);
+    font-family: var(--mono);
+    font-size: 9px;
+    line-height: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--text-dim);
+  }
   .settings-nav-label {
     flex: 1;
     min-width: 0;
@@ -2771,6 +2842,37 @@
     text-transform: uppercase;
     letter-spacing: 1px;
     color: var(--text-dim);
+  }
+
+  /* the off page: ONE line and the switch back on, where the rows would be */
+  .settings-module-off-line {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 6px 0;
+    font-size: var(--row-desc);
+    color: var(--text-dim);
+  }
+  .settings-module-enable {
+    flex: none;
+    padding: 2px 8px;
+    border: 1px solid var(--stroke);
+    border-radius: var(--r-chip);
+    background: var(--z0);
+    color: var(--text);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .settings-module-enable:hover,
+  .settings-module-enable:focus-visible {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  /* the kit's seat reports disabled as aria-disabled (it keeps focus) */
+  .settings-module-enable[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
   }
 
   /* (WCAG 2.2 SC 2.4.11) the pane's ONE heading STICKS. The pinned block measures 42px on

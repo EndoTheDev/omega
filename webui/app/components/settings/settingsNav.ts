@@ -211,6 +211,8 @@ export interface NavCategory {
   knobs: SettingKnob[];
   subgroups: NavSubgroup[];
   count?: number;
+  /** the capsule the category's group belongs to; absent when no module owns it */
+  module?: string;
 }
 
 export function categoryCount(cat: NavCategory): number {
@@ -249,6 +251,7 @@ export function buildNav(groups: SettingGroup[]): NavCategory[] {
     if (group.knobs.length === 0) continue;
     const flat = group.key === COMMON_CATEGORY;
     const surface = categorySurface(group.key);
+    const module = group.module !== undefined ? { module: group.module } : {};
     if (flat) {
       nav.push({
         id: group.key,
@@ -257,6 +260,7 @@ export function buildNav(groups: SettingGroup[]): NavCategory[] {
         surface,
         knobs: group.knobs,
         subgroups: [],
+        ...module,
       });
       continue;
     }
@@ -286,6 +290,7 @@ export function buildNav(groups: SettingGroup[]): NavCategory[] {
         label: subgroupLabel(id),
         knobs: byId.get(id) ?? [],
       })),
+      ...module,
     });
   }
   return nav;
@@ -374,6 +379,8 @@ export interface DocSection {
   surface: string;
   count: number;
   blocks: DocBlock[];
+  /** the capsule the section's group belongs to; absent when no module owns it */
+  module?: string;
 }
 
 interface ContentInput {
@@ -451,6 +458,7 @@ export function documentFor(
       surface: category.surface,
       count,
       blocks,
+      ...(category.module !== undefined ? { module: category.module } : {}),
     });
   }
   return sections;
@@ -499,6 +507,18 @@ export function matchingCategoryIds(
   const ids = new Set<string>();
   for (const category of nav) if (category.knobs.some(keep)) ids.add(category.id);
   return ids;
+}
+
+/** THE OFF MARK. A category whose module the store reports off is greyed and marked -
+    `""` means no mark. An unknown state marks nothing: the mark is a claim about the
+    module list, never about a cache the store has not reconciled yet. */
+export function moduleOffName(
+  module: string | undefined,
+  off: ReadonlySet<string>,
+  known: boolean,
+): string {
+  if (!module || !known) return "";
+  return off.has(module) ? module : "";
 }
 
 

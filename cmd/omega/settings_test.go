@@ -160,6 +160,24 @@ func TestModelKnobFilterValidValues(t *testing.T) {
 	}
 }
 
+// TestSettingGroupModules pins which settings group names a capsule: the pane greys the
+// entry whose module is off, and the off state is the module's own switch. logging names
+// no module - its logger sits in the always-on tier and has no switch.
+func TestSettingGroupModules(t *testing.T) {
+	cfg := DefaultConfig()
+	want := map[string]string{
+		"compaction": "compactor",
+		"skills":     "skills",
+		"memory":     "memory",
+		"trust":      "trust",
+	}
+	for _, g := range settingGroups(&cfg) {
+		if got := want[g.Key]; got != g.Module {
+			t.Errorf("%s module = %q, want %q", g.Key, g.Module, got)
+		}
+	}
+}
+
 func TestSettingGroupsCoverEveryConfigKnob(t *testing.T) {
 	cfg := DefaultConfig()
 	got := schemaKnobKeys(settingGroups(&cfg))

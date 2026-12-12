@@ -2198,6 +2198,8 @@ export interface SettingGroup {
   key: string;
   label: string;
   knobs: SettingKnob[];
+  /** the capsule that owns the group (wire `module`); absent when no module owns it */
+  module?: string;
 }
 
 // SettingsScopeKnob is one knob inside an agent scope. That flag is the seam rule's
@@ -2280,7 +2282,10 @@ export function normalizeSettingsPayload(raw: unknown): SettingsPayload {
         const knob = normalizeSettingKnob(k);
         if (knob) knobs.push(knob);
       }
-      groups.push({ key: gr.key, label: gr.label, knobs });
+      const group: SettingGroup = { key: gr.key, label: gr.label, knobs };
+      // the module the group belongs to rides the wire only when a capsule owns it
+      if (typeof gr.module === "string" && gr.module !== "") group.module = gr.module;
+      groups.push(group);
     }
   }
   // same tolerance as the groups above: a malformed scope entry drops whole, a
