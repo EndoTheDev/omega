@@ -3,13 +3,16 @@ package cron
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
@@ -1021,7 +1024,38 @@ func (r *Runner) saveCronState() error {
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	return swapFile(tmp, path)
+}
+
+const (
+	swapRetryDelay  = 20 * time.Millisecond
+	swapRetryBudget = 200 * time.Millisecond
+)
+
+// swapFile renames tmp over path, waiting out a reader that holds one of the two files.
+// On Windows a rename needs DELETE access on both; a handle opened without share-delete
+// (a status read, an editor, an indexer, a concurrent save's tmp writer) fails the swap
+// while it stays open. Such a reader lets go within moments, so the swap retries inside a
+// fixed budget; the last error returns when the budget runs out, so a file held for good
+// fails as loudly as one held for a moment would have.
+func swapFile(tmp, path string) error {
+	deadline := time.Now().Add(swapRetryBudget)
+	for {
+		err := os.Rename(tmp, path)
+		if err == nil || !fileHeld(err) || time.Now().Add(swapRetryDelay).After(deadline) {
+			return err
+		}
+		time.Sleep(swapRetryDelay)
+	}
+}
+
+// fileHeld reports whether a rename error means another handle still holds the file.
+// Windows answers access denied for a held destination and a sharing violation for a
+// held source. The violation's syscall constant is Windows-only, its number is not.
+// Elsewhere no reader blocks a rename, so a permission error is final and the retry
+// budget is spent on nothing.
+func fileHeld(err error) bool {
+	return errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.Errno(32))
 }
 
 func (r *Runner) lastFireOf(name string) (int64, bool) {
