@@ -521,6 +521,7 @@
   import UpdatesSection from "./UpdatesSection.vue";
   import { useSettingsJump } from "~/composables/settingsJump";
   import { useNarrow } from "~/composables/narrow";
+  import { modulesOff } from "~/composables/moduleState";
   import { openContextMenu } from "~/composables/contextMenu";
   import { settingsMenuItems } from "./settingsMenu";
   import { DEFAULT_TOOL_DISPLAY, type ToolDisplay } from "~/composables/toolDisplay";
@@ -970,6 +971,13 @@
     return out;
   });
 
+  // the developer panel's switch is CLIENT state, but the tab it opens belongs to the
+  // developer module: with that module off there is no panel to open, so the entry leaves
+  // the page. The module's own row (modules) is where it is turned back on.
+  const developerSwitchers = computed<SettingGroup[]>(() =>
+    modulesOff.value.has("developer") ? [] : [developerGroup.value],
+  );
+
   const allGroups = computed<SettingGroup[]>(() => {
     // an agent tab's ONE source is the scope's four groups
     if (activeScope.value !== null) return scopeGroups.value;
@@ -979,7 +987,7 @@
       ...(commonlyUsedGroup.value ? [commonlyUsedGroup.value] : []),
       chatGroup.value,
       dockGroup.value,
-      developerGroup.value,
+      ...developerSwitchers.value,
       ...groups.value,
     ];
   });
@@ -991,7 +999,7 @@
   // lookup is built from the real groups, never from the nav.
   const ownerGroups = computed<SettingGroup[]>(() =>
     activeScope.value === null
-      ? [chatGroup.value, dockGroup.value, developerGroup.value, ...groups.value]
+      ? [chatGroup.value, dockGroup.value, ...developerSwitchers.value, ...groups.value]
       : scopeGroups.value,
   );
   const ownerMap = computed(() => {

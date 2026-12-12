@@ -776,6 +776,12 @@ test("the switch and the tab read ONE stored state", () => {
   assert.match(app, /moduleOwners\.set\("developer", "developer"\)/);
   assert.match(app, /off\.add\("developer"\)/);
   assert.match(app, /watch\(\s*\[modulesOff, developerPanel\],/);
+  // the module off also takes the switch out of Settings: the entry opens a tab the
+  // capsule owns, and the module row is the door back on
+  assert.match(
+    settings,
+    /modulesOff\.value\.has\("developer"\) \? \[\] : \[developerGroup\.value\]/,
+  );
   // on: the opener seats it; a flip re-evaluates the gate in the same watcher pair
   assert.match(
     app,
