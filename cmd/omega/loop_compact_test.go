@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -107,7 +106,7 @@ func TestLoopCompactRunsTheCompaction(t *testing.T) {
 	if !strings.Contains(out.String(), "Compacting...") {
 		t.Fatalf("output = %q, want the start line before the work", out.String())
 	}
-	want := fmt.Sprintf("Done: from %d to %d tokens, 3 messages folded", blocks[0].Before, blocks[0].After)
+	want := agent.CompactDoneLine(blocks[0].Before, blocks[0].After, 3, 1)
 	if !strings.Contains(out.String(), want) {
 		t.Fatalf("output = %q, want %q", out.String(), want)
 	}

@@ -294,7 +294,7 @@ describe("the composer's wiring: the arrow branch asks the recall and claims the
 
   it("the parent feeds the composer the chat's own sent messages", () => {
     const chat = readFileSync(join(here, "../app/components/ChatTab.vue"), "utf8");
-    assert.match(chat, /sentUserTexts\(transcript\.value\)/);
+    assert.match(chat, /sentUserTexts\(transcriptItems\.value\)/);
     assert.match(chat, /:history="recallHistory"/);
   });
 });

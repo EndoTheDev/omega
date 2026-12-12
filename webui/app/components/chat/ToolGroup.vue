@@ -21,7 +21,17 @@
       <template
         v-for="(item, i) in items"
         :key="toolChildKey(item, i)">
+        <CompactBlock
+          v-if="item.name === 'compress'"
+          :status="item.status"
+          :text="item.text"
+          :summary="item.result"
+          :file="item.file"
+          :folded="item.folded"
+          :final-ms="item.finalMs"
+          :live="isLive(item.status)" />
         <ToolCallLine
+          v-else
           :name="item.name"
           :status="item.status"
           :final-ms="item.finalMs"
@@ -47,6 +57,7 @@
 
   import GateCard from "./GateCard.vue";
   import Icon from "../ui/Icon.vue";
+  import CompactBlock from "./CompactBlock.vue";
   import ToolCallLine from "./ToolCallLine.vue";
   import type { PendingVerdictCard, ToolItem } from "../../composables/omega";
   import { CHAT_FOLD_PINS_KEY } from "../../composables/chat";

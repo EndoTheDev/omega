@@ -50,12 +50,15 @@ type commandDispatchResponse struct {
 	Compact *compactReport `json:"compact,omitempty"`
 }
 
-// compactReport is one compact's answer on the wire.
+// compactReport is one compact's answer on the wire: the state, the numbers, and - on the
+// done state - the summary the block shows when it is opened and the folded file behind it.
 type compactReport struct {
-	State  string `json:"state"`
-	Before int    `json:"before,omitempty"`
-	After  int    `json:"after,omitempty"`
-	Folded int    `json:"folded,omitempty"`
+	State   string `json:"state"`
+	Before  int    `json:"before,omitempty"`
+	After   int    `json:"after,omitempty"`
+	Folded  int    `json:"folded,omitempty"`
+	Summary string `json:"summary,omitempty"`
+	File    string `json:"file,omitempty"`
 }
 
 // compactAction is the /compact intent, declared once in core so both hosts read the same
@@ -188,9 +191,11 @@ func (s *Server) compactNotice(run *activeRun) agent.CompactNoticeFunc {
 			return
 		}
 		data, err := json.Marshal(map[string]any{
-			"type":  "compact_notice",
-			"state": words.State,
-			"text":  words.Text,
+			"type":    "compact_notice",
+			"state":   words.State,
+			"text":    words.Text,
+			"summary": words.Summary,
+			"file":    words.File,
 		})
 		if err != nil {
 			return
@@ -339,7 +344,14 @@ func (s *Server) handleCommandDispatch(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			text = words.Text
-			report = &compactReport{State: words.State, Before: words.Before, After: words.After, Folded: words.Folded}
+			report = &compactReport{
+				State:   words.State,
+				Before:  words.Before,
+				After:   words.After,
+				Folded:  words.Folded,
+				Summary: words.Summary,
+				File:    words.File,
+			}
 		}
 		writeJSON(w, http.StatusOK, commandDispatchResponse{Kind: "command", Text: text, Actions: actions, Compact: report})
 		return

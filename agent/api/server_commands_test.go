@@ -455,3 +455,44 @@ func TestDispatchShipsOnlyExecutedActions(t *testing.T) {
 		}
 	}
 }
+
+// TestCompactReportCarriesTheBlock: the dispatch answer is what the chat's compress block
+// renders from - the state, the numbers, and on the done state the summary the block shows
+// when it is opened plus the folded file behind it. A skipped compact carries neither.
+func TestCompactReportCarriesTheBlock(t *testing.T) {
+	s, st := newTestServerWithStore(t)
+	seedSession(t, s, st, "s-1", "one", "two", "three")
+	mountCompactor(t, s, &compactCompactor{answer: agent.CompactAnswer{
+		Summary: "the middle of it", Keep: 1, File: "/tmp/chat-1/folded-1.md",
+	}})
+
+	code, got, body := compactCall(t, s, "s-1")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", code, body)
+	}
+	if got.Compact == nil {
+		t.Fatal("report = nil, want the compact's own outcome")
+	}
+	if got.Compact.State != agent.CompactStateDone || got.Compact.Folded == 0 || got.Compact.After <= 0 {
+		t.Fatalf("report = %+v, want the done state with its numbers", got.Compact)
+	}
+	if got.Compact.Summary != "the middle of it" {
+		t.Fatalf("summary = %q, want the text the block shows when opened", got.Compact.Summary)
+	}
+	if got.Compact.File != "/tmp/chat-1/folded-1.md" {
+		t.Fatalf("file = %q, want the folded section the compact wrote", got.Compact.File)
+	}
+
+	// The skipped moment appends nothing, so it names no summary and no file.
+	seedSession(t, s, st, "s-2", "only one row")
+	code, got, body = compactCall(t, s, "s-2")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", code, body)
+	}
+	if got.Compact == nil || got.Compact.State != agent.CompactStateSkipped {
+		t.Fatalf("report = %+v, want the skipped state", got.Compact)
+	}
+	if got.Compact.Summary != "" || got.Compact.File != "" {
+		t.Fatalf("report = %+v, want no summary and no file on a skip", got.Compact)
+	}
+}

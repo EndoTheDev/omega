@@ -141,6 +141,11 @@ export interface ToolItem {
   id?: string;
   output?: string;
   result?: string;
+  // a compact's durable pair carries the finished line, the folded file and the folded
+  // count on its call, so a reopened chat renders the block it saw live.
+  text?: string;
+  file?: string;
+  folded?: number;
   // line stamped on the call's result, rendered on this row (absent = no machine decision)
   gate?: string;
   finalMs?: number;
@@ -523,6 +528,12 @@ function mapTranscriptItems(
           it.tool_call?.arguments ?
             JSON.stringify(it.tool_call.arguments, null, 2)
           : undefined;
+        if (t.name === "compress") {
+          const args = it.tool_call?.arguments ?? {};
+          t.text = typeof args.text === "string" ? args.text : undefined;
+          t.file = typeof args.file === "string" ? args.file : undefined;
+          t.folded = typeof args.messages === "number" ? args.messages : undefined;
+        }
         // a RUNNING or PENDING call meters from its open wall clock; a yielded call pushes no delta, so restored elapsed_ms is stale.
         t.elapsedMs =
           it.running || pending ?
@@ -1169,8 +1180,13 @@ export interface StreamHandlers {
   onQueued?: (rows: QueuedRow[]) => void;
   /** one queue row reached the live turn - the surface retires it by id */
   onSteerDelivered?: (rowId: string) => void;
-  /** a compact spoke inside the run (the automatic arm): the chat keeps its line */
-  onCompactNotice?: (notice: { state: string; text: string }) => void;
+  /** a compact spoke inside the run (the automatic arm): the chat opens its block */
+  onCompactNotice?: (notice: {
+    state: string;
+    text: string;
+    summary?: string;
+    file?: string;
+  }) => void;
 }
 
 /** QueuedRow is one steer waiting for the live turn's next batch boundary. */
@@ -1239,11 +1255,13 @@ export function handlePayload(
       break;
     }
     case "compact_notice": {
-      // The automatic arm compacted inside the run: the same start/done/failed line the
-      // human's /compact writes, shown in the chat itself.
+      // The automatic arm compacted inside the run: the same start/done/failed words the
+      // human's /compact writes, and the done moment's summary and folded file with them.
       handlers.onCompactNotice?.({
         state: typeof p.state === "string" ? p.state : "done",
         text: typeof p.text === "string" ? p.text : "",
+        summary: typeof p.summary === "string" ? p.summary : "",
+        file: typeof p.file === "string" ? p.file : "",
       });
       break;
     }

@@ -31,6 +31,15 @@
     :streaming="item.streaming"
     :variant="variant"
     @select="(i) => variant && $emit('select', variant.message_id, i)" />
+  <CompactBlock
+    v-else-if="item.kind === 'tool' && item.name === 'compress'"
+    :status="item.status"
+    :text="item.text"
+    :summary="item.result"
+    :file="item.file"
+    :folded="item.folded"
+    :final-ms="item.finalMs"
+    :live="isLive(item.status)" />
   <ToolCallLine
     v-else-if="item.kind === 'tool'"
     :name="item.name"
@@ -61,6 +70,8 @@
 
 <script setup lang="ts">
   import type { PendingVerdictCard, TranscriptItem, VariantBlock } from "../composables/omega";
+  import { isLive } from "../composables/toolStatus";
+  import CompactBlock from "./chat/CompactBlock.vue";
   import GateCard from "./chat/GateCard.vue";
   import RunNotice from "./chat/RunNotice.vue";
 

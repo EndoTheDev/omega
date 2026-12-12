@@ -72,14 +72,23 @@ func (s *Store) AppendCompact(ctx context.Context, sessionID string, req core.Co
 
 	call := core.NewAssistant("")
 	call.ParentID = leaf
+	args := map[string]any{
+		"from":     core.MsgID(req.From),
+		"to":       core.MsgID(req.To),
+		"messages": req.To - req.From + 1,
+	}
+	// The done line and the folded file ride the call's arguments: the transcript renders
+	// the compact block from this pair alone, live or reloaded.
+	if req.Text != "" {
+		args["text"] = req.Text
+	}
+	if req.File != "" {
+		args["file"] = req.File
+	}
 	call.ToolCalls = []core.ToolCall{{
-		ID:   fmt.Sprintf("compress-%d", callID),
-		Name: core.CompressToolName,
-		Arguments: map[string]any{
-			"from":     core.MsgID(req.From),
-			"to":       core.MsgID(req.To),
-			"messages": req.To - req.From + 1,
-		},
+		ID:        fmt.Sprintf("compress-%d", callID),
+		Name:      core.CompressToolName,
+		Arguments: args,
 	}}
 	result := core.NewToolResult(req.Summary, call.ToolCalls[0].ID, false)
 	result.ParentID = core.MsgID(callID)

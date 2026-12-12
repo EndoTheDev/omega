@@ -2649,18 +2649,29 @@ labels stopped short of the right edge. */
   padding-left: 4px;
 }
 
-/* the compact lines: a compact speaks IN the transcript (start, skipped, done, failed,
-   and a send waiting behind it), so a human reading the chat meets the same four moments
-   the log records. Same type ramp as the status line; the state tints it. */
-.compact-line {
+/* the compact block: one compact is one block, from start to finish. It wears the tool
+   call's face (the same summary row, meter and sections); the word inside it is the
+   server's own, and a skipped or failed compact tints it the way a tool error reads. The
+   done line carries two numbers, the folded count and the kept count, so it wraps rather
+   than lose its tail to an ellipsis in a narrow pane. */
+.compact-block .compact-text {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.compact-block .compact-text.is-error { color: var(--err); }
+
+/* a send parked behind a running compact: it is not a compact, so it keeps a plain line
+   above the activity line. */
+.compact-waiting {
   font-family: var(--mono);
   font-size: 12px;
   color: var(--text-dim);
+  font-style: italic;
   padding-left: 4px;
 }
-.compact-done { color: var(--text); }
-.compact-failed { color: var(--err); }
-.compact-queued { font-style: italic; }
 
 /* the day divider: the wire's [YYYY-MM-DD] stamp drawn as the day's opening rule, one
    per stamped day above its first user row. The stamp stays history on the wire

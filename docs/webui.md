@@ -937,13 +937,17 @@ default, so a title inside it drifts to the middle.
   match (the registry still loading, or the name unregistered) hands the
   key back to the send, so a typed `/compact` can never be swallowed -
   pinned by `webui/test/composer.test.ts`.
-  The compact's own lines (`Compacting...`, `Skipped: ...`,
-  `Done: from X to Y tokens, N messages folded`, `Compacting failed, your
-  chat is unchanged`) render IN the transcript as `.compact-line` rows,
-  never as the status line the activity text hides; the wording is the
-  server's (`agent.CompactSay`) and a waiting send behind a compact says
-  so - pinned by `webui/test/compactnotice.test.ts` and
-  `webui/test/commanddispatch.test.ts`.
+  The compact shows as ONE block in the transcript, named compress, from
+  start to finish - like a tool call: `Compacting...` and a live meter at
+  the far right while it runs, the server's result line and the total time
+  when it lands, the summary it wrote (and the folded file when one exists)
+  when it is opened, and the skip or failure text tinted as a tool error.
+  The wording is the server's (`agent.CompactSay`); the live block and the
+  durable compress step the store holds render through ONE component
+  (`webui/app/components/chat/CompactBlock.vue`), and only one of them is
+  drawn at a time - pinned by `webui/test/compactnotice.test.ts`, the
+  125-compact-block journey and `webui/test/commanddispatch.test.ts`. A
+  send waiting behind a compact keeps its own plain `.compact-waiting` line.
   ONE morphing action button -
   send/stop, dimmed at idle with no draft, `+` opens the file picker,
   attach-strip (image thumbnails + non-image reference chips: type

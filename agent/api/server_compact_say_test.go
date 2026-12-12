@@ -38,7 +38,7 @@ func TestCompactSpeaksDoneAndSkipInChatAndLog(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", code, body)
 	}
-	if want := fmt.Sprintf("Done: from %d to ", base); !strings.HasPrefix(got.Text, want) {
+	if want := "Done: from about "; !strings.HasPrefix(got.Text, want) {
 		t.Fatalf("chat line = %q, want it to open %q (the number the start line logged)", got.Text, want)
 	}
 	if got.Compact == nil || got.Compact.State != agent.CompactStateDone || got.Compact.Before != base {
@@ -349,7 +349,7 @@ func TestAnUnsavedChatCompactsInMemory(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", code, body)
 	}
-	if want := fmt.Sprintf("Done: from %d to ", base); !strings.HasPrefix(got.Text, want) {
+	if want := "Done: from about "; !strings.HasPrefix(got.Text, want) {
 		t.Fatalf("chat line = %q, want the unsaved chat to compact for real (%q)", got.Text, want)
 	}
 	wire := s.eph.history(id)
@@ -383,6 +383,7 @@ func TestAutomaticCompactNoticeReachesTheChatAndTheLog(t *testing.T) {
 
 	s.compactNotice(run)(agent.CompactSay(agent.CompactOutcome{
 		Compacted: true, Rows: 12, Kept: 4, Before: 5000, After: 800, Block: "blk-1",
+		Summary: "the folded summary", File: "/tmp/folded-1.md",
 	}))
 
 	select {
@@ -391,9 +392,11 @@ func TestAutomaticCompactNoticeReachesTheChatAndTheLog(t *testing.T) {
 			t.Fatalf("frame event = %q, want compact_notice", f.event)
 		}
 		var payload struct {
-			Type  string `json:"type"`
-			State string `json:"state"`
-			Text  string `json:"text"`
+			Type    string `json:"type"`
+			State   string `json:"state"`
+			Text    string `json:"text"`
+			Summary string `json:"summary"`
+			File    string `json:"file"`
 		}
 		if err := json.Unmarshal(f.data, &payload); err != nil {
 			t.Fatalf("decode frame: %v", err)
@@ -401,8 +404,12 @@ func TestAutomaticCompactNoticeReachesTheChatAndTheLog(t *testing.T) {
 		if payload.Type != "compact_notice" || payload.State != agent.CompactStateDone {
 			t.Fatalf("payload = %+v, want a done compact_notice", payload)
 		}
-		if payload.Text != "Done: from 5000 to 800 tokens, 12 messages folded" {
+		if payload.Text != "Done: from about 5000 to about 800 tokens, 12 messages folded, 4 kept unchanged." {
 			t.Fatalf("chat line = %q, want the same numbers the log carries", payload.Text)
+		}
+		// the opened block reads both from the same payload: no second read, no reload
+		if payload.Summary != "the folded summary" || payload.File != "/tmp/folded-1.md" {
+			t.Fatalf("payload = %+v, want the summary and the folded file on the done notice", payload)
 		}
 	case <-time.After(testWaitTimeout):
 		t.Fatal("no chat frame for the automatic compact")
