@@ -85,8 +85,8 @@ type CompactOutcome struct {
 	Summary   string // the text the compact wrote, shown when the block is opened
 	File      string // the folded section it wrote, empty when it wrote none
 	// Before is the conversation's token count when the compact started (the number the
-	// start line logged); After is that count less the folded span's size plus the
-	// summary's own text. Both are estimates on one measure.
+	// start line logged); After is the estimate of what the fold leaves in place - the head,
+	// the live carriers and the retained tail - plus the summary's own text.
 	Before int
 	After  int
 	Why    string // the refusal, when Compacted is false
@@ -140,9 +140,10 @@ func CompactSay(out CompactOutcome) CompactWords {
 	}
 }
 
-// CompactDoneLine words the done moment's chat line. Both numbers sit on one estimate
-// scale, so the line says "about"; a value of a thousand or more is rounded to the nearest
-// hundred, a smaller one is printed exactly.
+// CompactDoneLine words the done moment's chat line. The two ends are different measures on
+// purpose - the start is the count the start line logged, the end is the estimate of what the
+// fold left in place - so the line says "about" on both; a value of a thousand or more is
+// rounded to the nearest hundred, a smaller one is printed exactly.
 func CompactDoneLine(before, after, folded, kept int) string {
 	return fmt.Sprintf("Done: from about %s to about %s tokens, %d messages folded, %d kept unchanged.",
 		compactTokenWord(before), compactTokenWord(after), folded, kept)
@@ -219,17 +220,20 @@ func EmitCompactNotice(ctx context.Context, words CompactWords) {
 	}
 }
 
-// CompactNumbers is the pair a finished compact reports, on ONE scale: the conversation's
-// token count at the moment the compact started - the number the start line logged and the
-// context counter shows - less the size of the folded span, plus the summary's own text.
-// The folded span is the material the caller hands the summarizer, measured here: the
-// provider's own read count also bills the retained tail and the summarizer's instruction,
-// so using it drives the result to zero on exactly the compacts that fold most of the chat.
-func CompactNumbers(base int, answer CompactAnswer, material []core.Message) (before, after int) {
+// CompactNumbers is the pair a finished compact reports, and its two ends sit on two
+// measures on purpose. The start is the count the start line logged: the context counter's
+// number, provider usage when the wire carries a stamp and the text estimate otherwise. The
+// end is what the kept wire - the head, the live carriers and the retained tail, the wire
+// the compact leaves in place - costs on that text estimate, plus the summary's own text;
+// that is the number the context route reports once the compact has landed. Subtracting the
+// folded span from the start mixed the measures, so a stamped chat ended far off the route
+// and a compact that folded most of the chat fell to zero. The summarizer's read count never
+// enters this arithmetic: it also bills the retained tail and its own instruction.
+func CompactNumbers(base int, answer CompactAnswer, kept []core.Message) (before, after int) {
 	if base < 0 {
 		base = 0
 	}
-	after = base - EstimateTokens(material) + SummaryTokens(answer.Summary)
+	after = EstimateTokens(kept) + SummaryTokens(answer.Summary)
 	if after < 0 {
 		after = 0
 	}
@@ -664,11 +668,17 @@ func compactSessionKeep(ctx context.Context, store StoreProvider, eph EphBlockSt
 	// third compact writes lands one level higher and names the live summaries it carries,
 	// so the next derivation shows one carrier where the chat used to show two.
 	tier, sources := core.FoldTarget(plan.Blocks)
-	material := plan.Wire[plan.LiveStart:tailStart]
-	if fold := FoldMaterial(plan.Wire); len(fold) > 0 {
-		material = append(append([]core.Message(nil), fold...), material...)
+	// The kept wire is what the derived context holds once this block lands: the head, the
+	// carriers that stay live, and the retained tail. A fold collapses the older carrier
+	// pairs into the new one, so they leave the wire and stop counting here.
+	headEnd := plan.LiveStart
+	if len(sources) > 0 {
+		headEnd = HeadEnd(plan.Wire)
 	}
-	before, after := CompactNumbers(baseline, answer, material)
+	keptWire := make([]core.Message, 0, headEnd+keep)
+	keptWire = append(keptWire, plan.Wire[:headEnd]...)
+	keptWire = append(keptWire, plan.Wire[tailStart:]...)
+	before, after := CompactNumbers(baseline, answer, keptWire)
 	kept := len(plan.Wire) - plan.LiveStart - rows
 	line := CompactDoneLine(before, after, rows, kept)
 	block, err := appendCompact(core.CompactWrite{

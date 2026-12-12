@@ -2651,15 +2651,15 @@ labels stopped short of the right edge. */
 
 /* the compact block: one compact is one block, from start to finish. It wears the tool
    call's face (the same summary row, meter and sections); the word inside it is the
-   server's own, and a skipped or failed compact tints it the way a tool error reads. */
+   server's own, and a skipped or failed compact tints it the way a tool error reads. The
+   done line carries two numbers, the folded count and the kept count, so it wraps rather
+   than lose its tail to an ellipsis in a narrow pane. */
 .compact-block .compact-text {
   font-family: var(--mono);
   font-size: 12px;
   color: var(--text);
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .compact-block .compact-text.is-error { color: var(--err); }
 

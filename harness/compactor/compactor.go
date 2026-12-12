@@ -373,17 +373,19 @@ func (c *Compactor) Compact(ctx context.Context, messages []core.Message) ([]cor
 	if end < req.LiveStart {
 		end = req.LiveStart
 	}
-	// The summaries this compact folds were part of what the model read, so the move the
-	// done line reports includes them; the in-memory wire splices from the head, which is
-	// where a folded level collapses.
+	// The summaries this compact folds were part of what the model read; the in-memory wire
+	// splices from the head, which is where a folded level collapses.
 	fold := agent.FoldMaterial(messages)
-	material := messages[req.LiveStart:end]
 	carrierStart := req.LiveStart
 	if len(fold) > 0 {
-		material = append(append([]core.Message(nil), fold...), material...)
 		carrierStart = agent.HeadEnd(messages)
 	}
-	before, after := agent.CompactNumbers(base, answer, material)
+	// The kept wire is what the spliced wire holds: the head, the carriers that stay live,
+	// and the retained tail. The end number bills that estimate plus the summary's text.
+	kept := make([]core.Message, 0, carrierStart+answer.Keep)
+	kept = append(kept, messages[:carrierStart]...)
+	kept = append(kept, messages[end:]...)
+	before, after := agent.CompactNumbers(base, answer, kept)
 	// The line the block shows rides the durable write too, so the reopened chat renders
 	// the block it saw live instead of a second, thinner one.
 	nums := agent.CompactNums{

@@ -493,31 +493,31 @@ func TestCompactDoneLineRoundsBigNumbers(t *testing.T) {
 	}
 }
 
-// TestCompactNumbersKeepOneBaseline pins the ruled measure: X is the count the start line
-// logged for this conversation, and Y is that same count with the folded span's own size
-// swapped for the summary's text. The summarizer's read count never enters the arithmetic -
-// it bills the retained tail and its own instruction too.
+// TestCompactNumbersKeepOneBaseline pins the ruled measure: the start is the count the start
+// line logged for this conversation; the end is what the kept wire costs on the estimate
+// scale, plus the summary's own text. The summarizer's read count never enters the
+// arithmetic - it bills the retained tail and its own instruction too.
 func TestCompactNumbersKeepOneBaseline(t *testing.T) {
 	answer := CompactAnswer{Summary: strings.Repeat("s", 800), ReadTokens: 9000, SummaryTokens: 200}
-	material := []core.Message{core.NewUser(strings.Repeat("m", 1200))} // 300 estimated tokens
-	before, after := CompactNumbers(12000, answer, material)
+	kept := []core.Message{core.NewUser(strings.Repeat("k", 1200))} // 300 estimated tokens
+	before, after := CompactNumbers(12000, answer, kept)
 	if before != 12000 {
 		t.Fatalf("before = %d, want the baseline the start line logged", before)
 	}
-	if want := 12000 - 300 + 200; after != want {
-		t.Fatalf("after = %d, want %d (baseline minus the folded span plus the summary)", after, want)
+	if want := 300 + SummaryTokens(answer.Summary); after != want {
+		t.Fatalf("after = %d, want %d (the kept wire's estimate plus the summary)", after, want)
 	}
 
 	// The provider's own read count moves nothing: it also covers the head, the retained
 	// tail and the summarizer's instruction, and trusting it is what drove a long compact's
 	// end number to zero.
-	loud := CompactAnswer{Summary: strings.Repeat("s", 800), ReadTokens: 11900, SummaryTokens: 5000}
-	if _, after := CompactNumbers(12000, loud, material); after != 12000-300+200 {
-		t.Fatalf("after = %d, want the folded span's estimate, never the model's read count", after)
+	loud := CompactAnswer{Summary: answer.Summary, ReadTokens: 11900, SummaryTokens: 5000}
+	if _, after := CompactNumbers(12000, loud, kept); after != 300+SummaryTokens(answer.Summary) {
+		t.Fatalf("after = %d, want the kept wire's estimate, never the model's read count", after)
 	}
 
-	// A summary longer than the span it replaced cannot drive the total below zero.
-	if _, after := CompactNumbers(10, CompactAnswer{Summary: "x"}, material); after != 0 {
+	// Nothing kept and no summary bills nothing, so the end never reads below zero.
+	if _, after := CompactNumbers(10, CompactAnswer{Summary: "x"}, nil); after != 0 {
 		t.Fatalf("after = %d, want the floor at 0", after)
 	}
 }
@@ -539,7 +539,8 @@ func TestCompactEndNumberSurvivesAnAlmostWhollyFoldedChat(t *testing.T) {
 	base := EstimateTokens(append(append(append([]core.Message(nil), head...), folded...), tail...))
 	answer := CompactAnswer{Summary: strings.Repeat("s", 4*1000), ReadTokens: base, SummaryTokens: 1000}
 
-	before, after := CompactNumbers(base, answer, folded)
+	kept := append(append([]core.Message(nil), head...), tail...)
+	before, after := CompactNumbers(base, answer, kept)
 	if before != base || after <= 0 {
 		t.Fatalf("numbers = %d -> %d, want a positive end number under the %d before", before, after, base)
 	}
@@ -548,6 +549,54 @@ func TestCompactEndNumberSurvivesAnAlmostWhollyFoldedChat(t *testing.T) {
 	}
 	if after >= base/10 {
 		t.Fatalf("after = %d of %d, want the end number near what was kept, not near the start", after, base)
+	}
+}
+
+// TestCompactEndNumberHoldsOnAStampedWire is the case that read zero on the lane: the newest
+// assistant carries the provider's own count (100000 + 500), while the chat is mostly folded.
+// The end number stays above zero and lands within a quarter of the number the context route
+// reports for the post-compact wire.
+func TestCompactEndNumberHoldsOnAStampedWire(t *testing.T) {
+	const perMessage = 400 // 1600 characters, 400 estimated tokens
+	head := core.NewUser(strings.Repeat("h", 4*300))
+	rows := []core.StoredMessage{{ID: 1, Message: head}}
+	for i := 0; i < 123; i++ {
+		rows = append(rows, core.StoredMessage{
+			ID:      int64(2 + i),
+			Message: core.NewToolResult(strings.Repeat("f", 4*perMessage), fmt.Sprintf("c%d", i), false),
+		})
+	}
+	stamped := core.NewAssistant(strings.Repeat("t", 4*perMessage))
+	stamped.PromptTokens = 100000
+	stamped.CompletionTokens = 500
+	rows = append(rows, core.StoredMessage{ID: 200, Message: stamped})
+	for i := 0; i < 5; i++ {
+		rows = append(rows, core.StoredMessage{ID: int64(201 + i), Message: core.NewAssistant(strings.Repeat("t", 4*perMessage))})
+	}
+
+	st := &compactStore{path: rows}
+	summary := strings.Repeat("s", 4*1000)
+	c := &compactFace{answer: CompactAnswer{Summary: summary, Keep: 6}}
+	out, err := CompactSessionAt(context.Background(), st, nil, c, "s-1", 0)
+	if err != nil {
+		t.Fatalf("CompactSessionAt: %v", err)
+	}
+	if !out.Compacted {
+		t.Fatalf("outcome = %+v, want a compact", out)
+	}
+	if out.Before != 100500 {
+		t.Fatalf("before = %d, want the provider's own count 100500", out.Before)
+	}
+	if out.After <= 0 {
+		t.Fatalf("after = %d, want a positive end number on a stamped wire", out.After)
+	}
+	route, err := PlanContext(context.Background(), st, "s-1")
+	if err != nil {
+		t.Fatalf("PlanContext after the compact: %v", err)
+	}
+	want := EstimateTokens(route.Wire)
+	if out.After > want+want/4 || out.After < want-want/4 {
+		t.Fatalf("after = %d, want within a quarter of the context route's %d", out.After, want)
 	}
 }
 
@@ -666,9 +715,9 @@ func TestCompactSessionFoldsTheOldestSummariesAtTheThirdCompact(t *testing.T) {
 		t.Fatalf("fold material = %v, want the two live summaries the third compact replaces", messageTexts(fold))
 	}
 
-	// The done line keeps its wording and its real numbers, read now exactly as before: the
-	// baseline is the pre-compact wire's own count, and the move is the folded span swapped
-	// for the summary. A number taken from the stored block would read 4242 to 7 here.
+	// The done line keeps its wording and its real numbers: the baseline is the pre-compact
+	// wire's own count, and the end is the kept wire's estimate plus the summary. A number
+	// taken from the stored block would read 4242 to 7 here.
 	if out.Before != ContextTokens(c.got.Wire) {
 		t.Fatalf("before = %d, want the wire's own count %d", out.Before, ContextTokens(c.got.Wire))
 	}

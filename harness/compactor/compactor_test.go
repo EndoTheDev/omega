@@ -1009,7 +1009,7 @@ func TestCompactCollapsesTheFoldedCarriers(t *testing.T) {
 		t.Fatalf("notices = %+v, want a start line and one done line", got)
 	}
 	// The done line still reports the conversation's own move: the whole wire's count, then
-	// the same count with the folded span swapped for the one summary.
+	// the kept wire's estimate plus the one summary.
 	base := agent.ContextTokens(wire)
 	if got[1].Before != base || got[1].After <= 0 || got[1].After >= base {
 		t.Fatalf("done line numbers = %+v, want from %d to a smaller count", got[1], base)
