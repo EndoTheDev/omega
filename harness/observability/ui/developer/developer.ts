@@ -553,11 +553,40 @@ function pushTurnEntry(turn: Turn, e: HistoryEntry): void {
 }
 
 /**
+ * captureRequests counts the requests the call's history holds: the chat turn the call was
+ * made for. The loop's own `turn` field is the model-call round inside one run, reset on
+ * every Run - never the chat's turn, and never read here.
+ */
+export function captureRequests(c: ModelCapture): number {
+  const history = c.sections.find((s) => s.name === HISTORY_PART);
+  if (!history) return 0;
+  return (history.text.match(/\n\[user\]\n/g) ?? []).length;
+}
+
+/**
+ * turnTimes dates each turn from the record: the OLDEST call on record whose history
+ * already holds that turn is the first moment the turn is visible. A turn no call on
+ * record holds has no time, and the panel names it missing rather than borrowing one.
+ */
+export function turnTimes(captures: readonly ModelCapture[]): Map<number, string> {
+  const out = new Map<number, string>();
+  // the payload is oldest first, so the first call holding turn N is its oldest record
+  for (const c of captures) {
+    const held = captureRequests(c);
+    for (let n = 1; n <= held; n++) {
+      if (!out.has(n)) out.set(n, c.at);
+    }
+  }
+  return out;
+}
+
+/**
  * captureTurns groups one call's history into turns: a request opens a turn, everything the
  * agent did for it follows, and the call's own answer closes the last turn. The grouping
- * reads the roles already in the record - what the agent was told does not change.
+ * reads the roles already in the record - what the agent was told does not change. window
+ * supplies each turn's time (turnTimes); a call shown alone has no window and no times.
  */
-export function captureTurns(capture: ModelCapture): Turn[] {
+export function captureTurns(capture: ModelCapture, window: readonly ModelCapture[] = []): Turn[] {
   const history = capture.sections.find((s) => s.name === HISTORY_PART);
   const entries = history ? historyEntries(history.text) : [];
   const turns: Turn[] = [];
@@ -575,22 +604,23 @@ export function captureTurns(capture: ModelCapture): Turn[] {
   const answer = captureAnswer(capture);
   if (answer) {
     if (!turns.length) {
-      turns.push({ number: capture.turn || 1, at: capture.at, title: "", entries: [] });
+      turns.push({ number: 1, at: "", title: "", entries: [] });
     }
-    pushTurnEntry(turns[turns.length - 1]!, { kind: "agent_response", text: answer });
+    // The answer splits exactly as a history body does: a call that answered with a tool
+    // call closes its step with that call, not with an empty line.
+    const closing = turns[turns.length - 1]!;
+    for (const e of splitToolCalls("agent_response", answer)) pushTurnEntry(closing, e);
   }
-  // The capture's time is the time of THIS call, which is the last turn's own moment. An
-  // earlier turn has no time in the record, and the panel names it missing rather than
-  // borrowing the neighbour's.
-  const last = turns[turns.length - 1];
-  if (last) last.at = capture.at;
+  const times = turnTimes(window);
+  for (const t of turns) t.at = times.get(t.number) ?? "";
   return turns;
 }
 
 /**
  * approvalTurn names the turn that was running when the verdict was written: the last call
- * on record that started before it. An approval is a pause inside the work of the agent,
- * never a message of its own.
+ * on record that started before it, and that call's own request count - the chat turn, as
+ * the panel numbers them. An approval is a pause inside the work of the agent, never a
+ * message of its own.
  */
 export function approvalTurn(ts: string, captures: readonly ModelCapture[]): number | null {
   const at = Date.parse(ts);
@@ -603,13 +633,14 @@ export function approvalTurn(ts: string, captures: readonly ModelCapture[]): num
     best = c;
     bestAt = t;
   }
-  return best ? best.turn : null;
+  if (!best) return null;
+  return captureRequests(best) || null;
 }
 
 /**
  * attachApprovals puts each verdict inside the turn that was running, ahead of that turn's
- * answer. A verdict older than every call on record belongs to a turn the window no longer
- * holds; it is counted, never silently dropped.
+ * closing answer (a step that closed with a tool call keeps the pause after the call). A
+ * verdict for a turn this view does not hold is counted, never silently dropped.
  */
 export function attachApprovals(
   turns: readonly Turn[],
@@ -633,10 +664,9 @@ export function attachApprovals(
       text: approvalText(a),
       oneLine: `${a.decided_by || "decider not recorded"} at ${a.ts || "time not recorded"}`,
     };
-    const answers = turn.entries.map((e) => e.kind);
-    const lastAnswer = answers.lastIndexOf("agent_response");
-    if (lastAnswer < 0) turn.entries.push(entry);
-    else turn.entries.splice(lastAnswer, 0, entry);
+    const last = turn.entries[turn.entries.length - 1];
+    if (last && last.kind === "agent_response") turn.entries.splice(turn.entries.length - 1, 0, entry);
+    else turn.entries.push(entry);
   }
   return { turns: out, unattached };
 }
@@ -682,7 +712,8 @@ export function stepCall(p: CapturesPayload, id: string, delta: number): string 
 
 /**
  * windowNote names what the replay does NOT hold. The ring keeps the newest 64 calls: a
- * chat longer than that must say so rather than open on a silent gap.
+ * chat longer than that must say so rather than open on a silent gap. A call whose history
+ * already holds more than the first request proves the earlier calls fell out of the ring.
  */
 export function windowNote(captures: readonly ModelCapture[]): string {
   if (!captures.length) return "";
@@ -690,9 +721,9 @@ export function windowNote(captures: readonly ModelCapture[]): string {
   if (captures.length >= CAPTURE_WINDOW) {
     notes.push(`${captures.length} calls on record (the live window)`);
   }
-  const first = captures[0]!.turn;
-  if (first > 1) {
-    notes.push(`earlier calls are not on record: the oldest call held is turn ${first}`);
+  const oldestTurn = captureRequests(captures[0]!);
+  if (oldestTurn > 1) {
+    notes.push(`earlier calls are not on record: the oldest call held is in turn ${oldestTurn}`);
   }
   return notes.join(" · ");
 }

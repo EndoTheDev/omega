@@ -270,6 +270,34 @@ func TestApprovalsRouteAnswersAnEmptyTrail(t *testing.T) {
 	}
 }
 
+// TestApprovalsRouteNeedsASession: the panel shows one chat, so a read with no session
+// answers an empty trail rather than every chat's verdicts at once - which the view would
+// then file by time into whichever call it shows.
+func TestApprovalsRouteNeedsASession(t *testing.T) {
+	home := t.TempDir()
+	trail := `{"ts":"2026-12-12T10:00:00Z","session":"s1","tool":"shell.run","verdict":"allow","decided_by":"reviewer","executed":true}` + "\n" +
+		`{"ts":"2026-12-12T10:00:05Z","session":"s2","tool":"files.write","verdict":"deny","decided_by":"detector","executed":false}` + "\n"
+	if err := os.WriteFile(filepath.Join(home, "approval-decisions.jsonl"), []byte(trail), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := &core.Context{}
+	ctx.Configs = map[string]any{"logging": Config{Enabled: true, Home: home}}
+	rt := newRoutes(ctx, NewRing(8), NewCaptureRing(0))
+
+	res := httptest.NewRecorder()
+	rt.handleApprovals(res, httptest.NewRequest(http.MethodGet, "/observability/approvals", nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.Code)
+	}
+	got := decodeBody[approvalsResponse](t, res)
+	if len(got.Approvals) != 0 {
+		t.Fatalf("rows = %+v, want none without a session scope", got.Approvals)
+	}
+	if !strings.Contains(res.Body.String(), `"approvals":[]`) {
+		t.Fatalf("an unscoped read must serialize as an empty list: %s", res.Body.String())
+	}
+}
+
 type fakeTrust struct{ state string }
 
 func (f fakeTrust) State(string, bool, bool) string { return f.state }

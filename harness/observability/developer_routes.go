@@ -195,14 +195,21 @@ func (rt *Routes) approvalPath() string {
 }
 
 // handleApprovals serves GET /observability/approvals: the audit rows for one chat, newest
-// first. A home that never gated a tool has no trail, which is an empty list, not an error.
+// first. The panel shows one chat, so a read with no session answers an empty trail rather
+// than every chat's verdicts into whichever call is shown. A home that never gated a tool
+// has no trail, which is an empty list, not an error.
 func (rt *Routes) handleApprovals(w http.ResponseWriter, r *http.Request) {
 	if !getOnly(w, r) {
 		return
 	}
 	q := r.URL.Query()
+	session := strings.TrimSpace(q.Get("session"))
+	if session == "" {
+		writeJSON(w, http.StatusOK, approvalsResponse{Approvals: []approvalRow{}})
+		return
+	}
 	limit := parseBounded(q.Get("limit"), approvalLimitDefault, approvalLimitMax)
-	rows, err := readApprovals(rt.approvalPath(), strings.TrimSpace(q.Get("session")), limit)
+	rows, err := readApprovals(rt.approvalPath(), session, limit)
 	if err != nil {
 		http.Error(w, "read approvals: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -249,7 +256,7 @@ func readApprovals(path, session string, limit int) ([]approvalRow, error) {
 		if err := json.Unmarshal([]byte(line), &row); err != nil {
 			continue
 		}
-		if session != "" && row.Session != session {
+		if row.Session != session {
 			continue
 		}
 		if row.Tool == "" && row.Verdict == "" {

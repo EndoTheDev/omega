@@ -111,7 +111,7 @@
           </div>
           <p v-if="approvals.length" class="dev-note">{{ DECIDER_NOTE }}</p>
           <p v-if="unattached" class="dev-meta">
-            {{ unattached }} verdict(s) on record belong to turns before this window
+            {{ unattached }} verdict(s) on record belong to turns this view does not hold
           </p>
           <p v-if="approvalError" class="dev-error">{{ approvalError }}</p>
         </section>
@@ -279,7 +279,7 @@
   const grouped = computed<{ turns: Turn[]; unattached: number }>(() => {
     const shown = current.value;
     if (!shown) return { turns: [], unattached: 0 };
-    return attachApprovals(captureTurns(shown), approvals.value, captures.value);
+    return attachApprovals(captureTurns(shown, captures.value), approvals.value, captures.value);
   });
   const turns = computed<Turn[]>(() => grouped.value.turns);
   const unattached = computed(() => grouped.value.unattached);

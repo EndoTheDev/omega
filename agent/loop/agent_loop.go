@@ -348,10 +348,11 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			DurationMs:       time.Since(callStarted).Milliseconds(),
 			PromptTokens:     callPrompt,
 			CompletionTokens: callCompletion,
-			// The text the model produced rides the event so the capture's response half
-			// holds it. It never enters the wire: messages are built from `content` the
-			// turn keeps, not from this event.
-			Answer: content.String(),
+			// The answer rides the event so the capture's response half holds it. It is
+			// rendered as the next call's history renders it (text plus this call's tool
+			// calls), so a call that answered with a call is not a blank step. It never
+			// enters the wire: messages are built from `content`, not from this event.
+			Answer: renderAssistant(core.Assistant{Content: content.String(), ToolCalls: toolCalls}),
 		}
 
 		if streamErr != "" {

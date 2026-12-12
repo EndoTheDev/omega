@@ -47,8 +47,9 @@ type ModelCapture struct {
 	Error        string       `json:"error,omitempty"`
 	DurationMs   int64        `json:"duration_ms,omitempty"`
 	Usage        CaptureUsage `json:"usage"`
-	// Answer is the assistant text this call produced, recorded apart from the wire: the
-	// wire holds what was SENT, the answer is what came back.
+	// Answer is what this call answered, rendered as the next call's history renders it:
+	// its text plus any tool call it made. A call that answered with a call alone still
+	// leaves an answer; the wire holds what was SENT, the answer is what came back.
 	Answer string `json:"answer,omitempty"`
 	// AnswerTruncated marks a LIVE copy whose answer hit the ring's ceiling.
 	AnswerTruncated bool `json:"answer_truncated,omitempty"`

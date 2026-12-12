@@ -18,6 +18,7 @@ import {
   APPROVALS_PATH,
   APPROVAL_PAGE,
   approvalText,
+  approvalTurn,
   approvalsQuery,
   attachApprovals,
   CAPTURES_PATH,
@@ -27,6 +28,7 @@ import {
   callPosition,
   captureAnswer,
   captureQuery,
+  captureRequests,
   captureTurns,
   captureTotals,
   DECIDER_NOTE,
@@ -57,6 +59,7 @@ import {
   stepRows,
   toggleOpen,
   turnKey,
+  turnTimes,
   VIEW_LABELS,
   VIEWS,
   windowNote,
@@ -250,22 +253,47 @@ test("the call bar steps from the first call on record to the newest", () => {
 });
 
 test("a chat longer than the window says how many calls are on record", () => {
-  const caps = (n: number, firstTurn: number) =>
-    Array.from({ length: n }, (_, i) => ({
-      id: `c${i + 1}`,
-      at: "t",
-      turn: firstTurn + i,
-      model: "glm-5",
-      bytes: 1,
-      usage: { prompt_tokens: 0, completion_tokens: 0 },
-      sections: [],
-    }));
+  // a history part holding n requests, as the builder writes it
+  const history = (n: number) =>
+    Array.from({ length: n }, (_, i) => `\n[user]\nquestion ${i + 1}\n`).join("");
+  const call = (id: string, at: string, requests: number) => ({
+    id,
+    at,
+    turn: 1,
+    model: "glm-5",
+    bytes: 1,
+    usage: { prompt_tokens: 0, completion_tokens: 0 },
+    sections: requests
+      ? [{ name: HISTORY_PART, order: 110, tokens: 1, bytes: 20, text: history(requests) }]
+      : [],
+  });
+  const caps = (n: number, oldestRequests: number) =>
+    parseCapturesPayload({
+      captures: Array.from({ length: n }, (_, i) =>
+        call(`c${i + 1}`, `2026-12-12T10:00:0${i}Z`, i === 0 ? oldestRequests : oldestRequests + i),
+      ),
+    }).captures;
+
   assert.equal(windowNote([]), "", "no calls: nothing to explain");
-  assert.equal(windowNote(parseCapturesPayload({ captures: caps(3, 1) }).captures), "",
-    "a chat that fits the window needs no note");
-  const full = parseCapturesPayload({ captures: caps(64, 5) }).captures;
+  assert.equal(windowNote(caps(3, 1)), "", "a chat that fits the window needs no note");
+  const full = caps(64, 2);
   assert.match(windowNote(full), /64 calls on record/, "the window names how many it holds");
-  assert.match(windowNote(full), /turn 5/, "the oldest call held names where the window starts");
+  assert.match(
+    windowNote(full),
+    /earlier calls are not on record: the oldest call held is in turn 2/,
+    "the oldest call held names the chat turn where the window starts",
+  );
+
+  // the count is the chat's own turn number, from the record's request headers - never the
+  // loop's per-run model-call round that rides the same field name
+  assert.equal(captureRequests(caps(1, 0)[0]!), 0, "a call with no history holds no turn");
+  assert.equal(captureRequests(caps(1, 3)[0]!), 3);
+  // each turn is dated by the OLDEST call whose history already holds it
+  const times = turnTimes(caps(3, 1));
+  assert.equal(times.get(1), "2026-12-12T10:00:00Z");
+  assert.equal(times.get(2), "2026-12-12T10:00:01Z");
+  assert.equal(times.get(3), "2026-12-12T10:00:02Z");
+  assert.equal(times.get(9), undefined, "a turn no call holds has no time");
 });
 
 test("each step carries the answer of its own call", () => {
@@ -444,7 +472,25 @@ test("the history splits on the roles the record already carries", () => {
 });
 
 test("a turn is one request, what the agent did for it, and its answer", () => {
-  const turns = captureTurns(captureWithHistory(historyText, "the answer of this call"));
+  const capture = captureWithHistory(historyText, "the answer of this call");
+  // the call that first held the first request: the oldest record of turn 1
+  const first = parseCapturesPayload({
+    captures: [
+      {
+        id: "cap-0",
+        at: "2026-12-12T09:58:00Z",
+        turn: 1,
+        model: "glm-5",
+        bytes: 40,
+        usage: {},
+        sections: [
+          { name: HISTORY_PART, order: 110, tokens: 1, bytes: 18, text: "\n[user]\nfirst question\n" },
+        ],
+      },
+    ],
+  }).captures[0]!;
+
+  const turns = captureTurns(capture, [first, capture]);
   assert.equal(turns.length, 2);
   assert.equal(turns[0]!.title, "first question");
   assert.deepEqual(turns[0]!.entries.map((e) => e.kind), ["request", "agent_response"]);
@@ -456,25 +502,63 @@ test("a turn is one request, what the agent did for it, and its answer", () => {
   // the answer of the shown call closes its own turn, and it is that call's own text
   const closing = turns[1]!.entries[turns[1]!.entries.length - 1]!;
   assert.equal(closing.text, "the answer of this call");
-  // the record has one time: this call's. An earlier turn names it missing
-  assert.equal(turns[0]!.at, "");
+  // each turn is dated by the oldest call on record that already held it
+  assert.equal(turns[0]!.at, "2026-12-12T09:58:00Z");
   assert.equal(turns[1]!.at, "2026-12-12T10:00:00Z");
+  // a call shown alone has no window to date its turns, and the panel names them missing
+  assert.equal(captureTurns(capture)[0]!.at, "", "no window: no time to borrow");
   // every entry carries its own key, so one opens without the rest
   const keys = turns.flatMap((t) => t.entries.map((e) => e.key));
   assert.equal(new Set(keys).size, keys.length);
 });
 
+test("a call that answered with a tool call closes its step with that call", () => {
+  // a call that answered with a call and no prose: the capture holds the builder's own
+  // rendering, so the step ends with the call it made rather than with an empty line
+  const capture = captureWithHistory(
+    historyText,
+    '\n[tool_call id=call-2 name=shell.run] {"command":"pwd"}',
+  );
+  const turns = captureTurns(capture, [capture]);
+  const last = turns[1]!.entries[turns[1]!.entries.length - 1]!;
+  assert.equal(last.kind, "tool_call");
+  assert.equal(last.label, "tool call shell.run");
+  assert.match(last.text, /pwd/);
+  // the ruled default stays: only the request and the answer open, a tool row stays closed
+  const keys = defaultOpenKeys(turns);
+  assert.ok(keys.includes(turnKey(2)));
+  assert.ok(!keys.includes(last.key), "a tool call opens only when the reader opens it");
+});
+
 test("an approval lands inside the turn that was running, marked and before its answer", () => {
-  const capture = captureWithHistory(historyText, "the answer of this call");
-  const page = parseCapturesPayload({
-    captures: [
-      { id: "cap-1", at: "2026-12-12T10:00:00Z", turn: 2, model: "m", bytes: 1, usage: {}, sections: [] },
-    ],
+  // A chat with two requests. The second request's run makes two calls (the loop's round
+  // field reads 1 and 2 there), and the verdict is written between them: the running call
+  // is the one whose history already holds BOTH requests. Its chat turn is 2 - the round
+  // number on that same call is 1, and reading it puts the pause in the wrong turn.
+  const call = (id: string, at: string, turn: number, answer?: string) => ({
+    id,
+    at,
+    turn,
+    model: "m",
+    bytes: 1,
+    usage: {},
+    sections: [{ name: HISTORY_PART, order: 110, tokens: 1, bytes: 1, text: historyText }],
+    answer,
   });
+  const window = parseCapturesPayload({
+    captures: [
+      call("cap-a", "2026-12-12T10:00:05Z", 1),
+      call("cap-b", "2026-12-12T10:00:09Z", 2, "the answer of this call"),
+    ],
+  }).captures;
+  const shown = window[1]!;
+  assert.equal(window[0]!.turn, 1, "the loop's round on the running call is 1, not its chat turn");
+  assert.equal(captureRequests(window[0]!), 2, "the running call's history already holds both requests");
+
   const approvals = parseApprovalsPayload({
     approvals: [
       {
-        ts: "2026-12-12T10:00:03Z",
+        ts: "2026-12-12T10:00:06Z",
         session: "s1",
         tool: "shell.run",
         verdict: "allow",
@@ -484,9 +568,15 @@ test("an approval lands inside the turn that was running, marked and before its 
     ],
   }).approvals;
 
-  const grouped = attachApprovals(captureTurns(capture), approvals, page.captures);
+  assert.equal(approvalTurn("2026-12-12T10:00:06Z", window), 2, "the chat turn comes from the request count");
+  const grouped = attachApprovals(captureTurns(shown, window), approvals, window);
   assert.equal(grouped.unattached, 0);
   assert.equal(grouped.turns.length, 2, "a pause is never a turn of its own");
+  assert.equal(
+    grouped.turns[0]!.entries.some((e) => e.kind === "approval"),
+    false,
+    "the pause is not in the first request's turn",
+  );
   const turn = grouped.turns[1]!;
   const kinds = turn.entries.map((e) => e.kind);
   assert.equal(kinds.filter((k) => k === "approval").length, 1);
@@ -494,14 +584,14 @@ test("an approval lands inside the turn that was running, marked and before its 
   const approval = turn.entries.find((e) => e.kind === "approval")!;
   assert.equal(approval.label, "waited for approval");
   assert.match(approval.text, /decided by: reviewer/, "the decider class is shown");
-  assert.match(approval.text, /decided at: 2026-12-12T10:00:03Z/, "the time is shown");
+  assert.match(approval.text, /decided at: 2026-12-12T10:00:06Z/, "the time is shown");
   assert.equal("command" in approval, false, "an approval entry never carries a command");
 
   // a verdict older than every call on record belongs to a turn the window lost
   const older = parseApprovalsPayload({
     approvals: [{ ts: "2026-12-12T09:00:00Z", tool: "shell.run", verdict: "allow", executed: true }],
   }).approvals;
-  const strayed = attachApprovals(captureTurns(capture), older, page.captures);
+  const strayed = attachApprovals(captureTurns(shown, window), older, window);
   assert.equal(strayed.unattached, 1);
   assert.equal(
     strayed.turns.some((t) => t.entries.some((e) => e.kind === "approval")),
@@ -685,7 +775,7 @@ test("the history renders as turns of collapsible entries, each with its own con
 test("each step ends with the answer of that call", () => {
   // the answer is the capture's own response half, folded into the last turn
   assert.match(panel, /const grouped = computed<\{ turns: Turn\[\]; unattached: number \}>/);
-  assert.match(panel, /attachApprovals\(captureTurns\(shown\), approvals\.value, captures\.value\)/);
+  assert.match(panel, /attachApprovals\(captureTurns\(shown, captures\.value\), approvals\.value, captures\.value\)/);
   assert.match(panel, /answer_truncated|historyRow\?\.truncated/, "the live cut is marked");
   // a chat over the window names how many calls it holds, from the pure half
   assert.match(panel, /\{\{ windowLine \}\}/);
