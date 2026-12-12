@@ -37,13 +37,12 @@ const (
 )
 
 type Routes struct {
-	ctx      *core.Context
-	ring     *Ring
-	captures *CaptureRing
+	ctx  *core.Context
+	ring *Ring
 }
 
-func newRoutes(ctx *core.Context, ring *Ring, captures *CaptureRing) *Routes {
-	return &Routes{ctx: ctx, ring: ring, captures: captures}
+func newRoutes(ctx *core.Context, ring *Ring) *Routes {
+	return &Routes{ctx: ctx, ring: ring}
 }
 
 type eventsResponse struct {

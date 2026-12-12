@@ -28,6 +28,7 @@ const CAPSULE_NOUNS = [
   "memory",
   "trust",
   "verdicts",
+  "developer", // the developer panel rides its own switchable capsule
 ];
 
 // walk components/ bottom-up, POSIX-shaped relative paths

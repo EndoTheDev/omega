@@ -14,12 +14,11 @@ import (
 // carries no Toggleable opt-in - a host cannot disable the machinery that records what it
 // did.
 type Plugin struct {
-	logger   agent.LoggerProvider
-	ring     *Ring
-	rec      *Recorder
-	captures *CaptureRing
-	capRec   *CaptureRecorder
-	routes   *Routes
+	logger agent.LoggerProvider
+	ring   *Ring
+	rec    *Recorder
+	capRec *CaptureRecorder
+	routes *Routes
 }
 
 var _ agent.Plugin = (*Plugin)(nil)
@@ -65,12 +64,11 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 
 	p.ring = NewRing(RingCap)
 	p.rec = NewRecorder(p.ring)
-	p.captures = NewCaptureRing(CaptureRingCap)
-	p.capRec = NewCaptureRecorder(ctx, p.captures)
-	p.routes = newRoutes(ctx, p.ring, p.captures)
+	p.capRec = NewCaptureRecorder(ctx)
+	p.routes = newRoutes(ctx, p.ring)
 	ctx.AddSessionEventObserver(p.rec.Observe)
-	// The capture observer rides the same spine: always on, so a dump exists before anyone
-	// goes looking. The settings switch only shows or hides the panel that reads it.
+	// The capture observer rides the same spine: always on, so the session file holds every
+	// model call before anyone goes looking. The panel that shows it is a separate module.
 	ctx.AddSessionEventObserver(p.capRec.Observe)
 	for _, route := range []struct {
 		pattern string
@@ -78,10 +76,6 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	}{
 		{"GET /observability/events", p.routes.handleEvents},
 		{"GET /observability/logs", p.routes.handleLogs},
-		{"GET /observability/captures", p.routes.handleCaptures},
-		{"GET /observability/requests", p.routes.handleRequests},
-		{"GET /observability/approvals", p.routes.handleApprovals},
-		{"GET /observability/env", p.routes.handleEnv},
 	} {
 		if err := api.RegisterRoute(route.pattern, route.h); err != nil {
 			return fmt.Errorf("observability: register %s: %w", route.pattern, err)

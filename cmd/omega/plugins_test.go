@@ -16,8 +16,9 @@ func TestBuildPlugins(t *testing.T) {
 		t.Fatalf("buildPlugins returned error: %v", err)
 	}
 
-	// TUI retired: 21 in the merged-trust era (verdict and approval folded into trust).
-	const want = 21
+	// TUI retired: 22 in the developer-module era (the developer panel left observability
+	// for its own switchable capsule).
+	const want = 22
 	if len(plugins) != want {
 		t.Fatalf("buildPlugins returned %d plugins, want %d", len(plugins), want)
 	}

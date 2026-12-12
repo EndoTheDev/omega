@@ -1,24 +1,24 @@
 // omega webui: the developer panel's PURE half, DOM-free so the node suite can pin it
-// (webui/test/developer.test.ts). Five read-only reads over the observability capsule:
+// (webui/test/developer.test.ts). Four read-only reads over the developer capsule:
 //
-//   GET /observability/captures?session=&limit= -> {source, captures, buffered, capacity}
-//   GET /observability/requests?session=&limit= -> {requests, returned}
-//   GET /observability/approvals?session=&limit= -> {approvals, returned}
-//   GET /observability/env?session=            -> {boundary, boundary_source, workspace_root, trust, secrets, modules, commands}
+//   GET /developer/captures?session=&limit= -> {source, captures, buffered, capacity}
+//   GET /developer/requests?session=&limit= -> {requests, returned}
+//   GET /developer/approvals?session=&limit= -> {approvals, returned}
+//   GET /developer/env?session=            -> {boundary, boundary_source, workspace_root, trust, secrets, modules, commands}
 //
 // plus the tab's step view, which reads the existing event ring (GET /observability/events)
 // and shows TODAY's step fields. A field the step record does not carry is rendered as
 // "not recorded yet" - never invented, never silently hidden.
 //
 // The panel is read-only by construction: every function here formats a GET payload and
-// nothing else. The capture that feeds it is always on; the Settings switch only shows or
-// hides the panel.
+// nothing else. The session-file recording behind it is always on; the Settings switch
+// only shows or hides the panel.
 
-import type { ObservatoryEvent } from "../rows";
+import type { ObservatoryEvent } from "../events";
 
-export const CAPTURES_PATH = "/observability/captures";
-export const REQUESTS_PATH = "/observability/requests";
-export const ENV_PATH = "/observability/env";
+export const CAPTURES_PATH = "/developer/captures";
+export const REQUESTS_PATH = "/developer/requests";
+export const ENV_PATH = "/developer/env";
 
 /** the client-state knob the Settings switch writes (prefix "developer." is client state) */
 export const DEVELOPER_PANEL_KNOB = "developer.panel";
@@ -283,7 +283,7 @@ export function captureQuery(session: string, limit: number): string {
 
 // --- the verdict trail -------------------------------------------------------------
 
-export const APPROVALS_PATH = "/observability/approvals";
+export const APPROVALS_PATH = "/developer/approvals";
 
 /** how many verdicts the panel asks for (one chat rarely pauses more often) */
 export const APPROVAL_PAGE = 50;
@@ -866,7 +866,7 @@ export function envRows(env: EnvPayload): EnvRow[] {
 /** the panel's read-error sentence, distinct per route */
 export function describePanelError(path: string, status: number): string {
   if (status === 404) {
-    return `${path}: 404 - the observability module is not loaded`;
+    return `${path}: 404 - the developer module is not loaded`;
   }
   return `GET ${path}: ${status}`;
 }

@@ -362,7 +362,7 @@
         v-else-if="bottomDrawerActiveId === 'observability' && observabilityTabView"
         class="pane"
         :session="focusedSessionId" />
-      <!-- the developer panel is a SHELL-owned view: the component ships from harness/ -->
+      <!-- the developer panel is a SHELL-owned view: the component ships from the capsule -->
       <DeveloperPanel
         v-else-if="bottomDrawerActiveId === 'developer'"
         class="pane"
@@ -472,8 +472,8 @@
   import AppSidebar from "../../harness/store/ui/AppSidebar.vue";
   import InsightsTab from "../../harness/store/ui/InsightsTab.vue";
   import AgentsPanel from "../../harness/agents/ui/AgentsPanel.vue";
-  // the developer panel is a SHELL-mounted view too: its tab body is a harness import
-  import DeveloperPanel from "../../harness/observability/ui/developer/DeveloperPanel.vue";
+  // the developer panel is a SHELL-mounted view too: its tab body is a capsule import
+  import DeveloperPanel from "../../harness/developer/ui/developer/DeveloperPanel.vue";
   import {
     archiveSession,
     branchSession,
@@ -767,10 +767,11 @@
   // the ownership join: which module ships each pane the dock can host. Derived from the
   // two composition manifests; the off set is the same store the settings rows write.
   const moduleOwners = moduleOwnership(modulePanels, moduleTabs);
-  // the developer tab is SWITCH-owned: its body ships from the observability capsule's ui/,
-  // but the gate that hides it is the Settings switch, not the module. It rides the same
-  // gate so the switch and the strip read one off set (a prune removes the tab even though
-  // it has no X, and reaches a closed shell's stow too).
+  // the developer tab is SWITCH-owned AND module-gated: its body ships from the developer
+  // capsule's ui/, the Settings switch opens it, and the capsule's own on/off state hides
+  // it. It rides the same gate so the switch, the module toggle and the strip read one off
+  // set (a prune removes the tab even though it has no X, and reaches a closed shell's stow
+  // too).
   moduleOwners.set("developer", "developer");
   function currentModuleGate(): ModuleGate {
     if (developerPanel.value) return { owner: moduleOwners, off: modulesOff.value };

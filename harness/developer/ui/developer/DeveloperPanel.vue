@@ -236,7 +236,7 @@
     formatEventTime,
     parseEventsPayload,
     REFRESH_MS,
-  } from "../rows";
+  } from "../events";
 
   const props = defineProps<{ session?: string | null }>();
 

@@ -544,7 +544,7 @@
     themeId: string;
     userThemes: UserTheme[];
     /** the developer panel switch: client state, off by default. It opens or closes the
-     *  developer tab; the capture behind the panel is always on. */
+     *  developer tab; the model-call recording behind the panel is always on. */
     developerPanel?: boolean;
     /** the mobile drawer's overlay state (desktop never toggles it) */
     open?: boolean;
@@ -829,7 +829,8 @@
   }));
 
   // the developer panel switch: its own client-state group, off by default. It never
-  // turns the capture off - the observability recorder runs whether or not this is on.
+  // turns the model-call recording off - the always-on recorder runs whether or not this
+  // is on; the developer capsule's own switch decides whether its reads exist.
   const developerGroup = computed<SettingGroup>(() => ({
     key: "developer",
     label: "developer",
@@ -843,7 +844,7 @@
         help:
           "opens the developer tab: the exact prompt and feature list of a turn with " +
           "token counts per section, step details, the request log and an environment " +
-          "check. Read-only. The capture itself always runs",
+          "check. Read-only. The recording itself always runs",
       },
     ],
   }));

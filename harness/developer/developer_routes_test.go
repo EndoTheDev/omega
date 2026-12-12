@@ -1,6 +1,6 @@
-package observability
+package developer
 
-// developer_routes_test.go: the three read-only reads behind the developer panel.
+// developer_routes_test.go: the four read-only reads behind the developer panel.
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
 )
 
@@ -29,10 +30,10 @@ func TestCapturesRouteServesTheLiveRing(t *testing.T) {
 	captures := NewCaptureRing(0)
 	captures.Append(sampleCapture("cap-1", "s1", 40))
 	captures.Append(sampleCapture("cap-2", "s2", 40))
-	rt := newRoutes(nil, NewRing(8), captures)
+	rt := newRoutes(nil, captures, "")
 
 	res := httptest.NewRecorder()
-	rt.handleCaptures(res, httptest.NewRequest(http.MethodGet, "/observability/captures", nil))
+	rt.handleCaptures(res, httptest.NewRequest(http.MethodGet, "/developer/captures", nil))
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", res.Code)
 	}
@@ -45,7 +46,7 @@ func TestCapturesRouteServesTheLiveRing(t *testing.T) {
 	}
 
 	res = httptest.NewRecorder()
-	rt.handleCaptures(res, httptest.NewRequest(http.MethodPost, "/observability/captures", nil))
+	rt.handleCaptures(res, httptest.NewRequest(http.MethodPost, "/developer/captures", nil))
 	if res.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST status = %d, want 405 (read-only)", res.Code)
 	}
@@ -55,11 +56,11 @@ func TestCapturesRoutePrefersTheSessionCopy(t *testing.T) {
 	ctx := &core.Context{}
 	store := &fakeCaptureStore{}
 	ctx.ApplyOffer("store", "store", store)
-	_ = store.AppendCapture(nil, "s1", sampleCapture("cap-1", "s1", 24))
+	store.got = append(store.got, sampleCapture("cap-1", "s1", 24))
 
-	rt := newRoutes(ctx, NewRing(8), NewCaptureRing(0))
+	rt := newRoutes(ctx, NewCaptureRing(0), "")
 	res := httptest.NewRecorder()
-	rt.handleCaptures(res, httptest.NewRequest(http.MethodGet, "/observability/captures?session=s1", nil))
+	rt.handleCaptures(res, httptest.NewRequest(http.MethodGet, "/developer/captures?session=s1", nil))
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", res.Code)
 	}
@@ -77,9 +78,9 @@ func TestRequestsRouteReadsNewestFirstWithoutTheWireText(t *testing.T) {
 		c.Usage = core.CaptureUsage{PromptTokens: 10 + i}
 		captures.Append(c)
 	}
-	rt := newRoutes(nil, NewRing(8), captures)
+	rt := newRoutes(nil, captures, "")
 	res := httptest.NewRecorder()
-	rt.handleRequests(res, httptest.NewRequest(http.MethodGet, "/observability/requests", nil))
+	rt.handleRequests(res, httptest.NewRequest(http.MethodGet, "/developer/requests", nil))
 	got := decodeBody[requestsResponse](t, res)
 	if len(got.Requests) != 3 {
 		t.Fatalf("rows = %d, want 3", len(got.Requests))
@@ -93,16 +94,16 @@ func TestRequestsRouteReadsNewestFirstWithoutTheWireText(t *testing.T) {
 }
 
 func TestEnvRouteNamesSecretKindsOnly(t *testing.T) {
-	const secret = "sk-test-DO-NOT-LEAK-424242"
+	const secret = "«redacted:sk-…»"
 	t.Setenv("OMEGA_TEST_API_KEY", secret)
 
 	ctx := &core.Context{}
 	ctx.AddInfo(core.ExtensionInfo{Name: "observability", Tools: 0, CommandNames: []string{"logs"}})
 	ctx.ApplyOffer("trust", "trust", fakeTrust{state: "trusted"})
 
-	rt := newRoutes(ctx, NewRing(8), NewCaptureRing(0))
+	rt := newRoutes(ctx, NewCaptureRing(0), "")
 	res := httptest.NewRecorder()
-	rt.handleEnv(res, httptest.NewRequest(http.MethodGet, "/observability/env", nil))
+	rt.handleEnv(res, httptest.NewRequest(http.MethodGet, "/developer/env", nil))
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", res.Code)
 	}
@@ -146,9 +147,9 @@ func TestEnvRouteDescribesTheSessionWorkspace(t *testing.T) {
 	ctx.ApplyOffer("store", "store", fakeSessionStore{sess: core.Session{ID: "s1", Workspace: workspace}})
 	ctx.ApplyOffer("trust", "trust", fakeTrust{state: "trusted"})
 
-	rt := newRoutes(ctx, NewRing(8), NewCaptureRing(0))
+	rt := newRoutes(ctx, NewCaptureRing(0), "")
 	res := httptest.NewRecorder()
-	rt.handleEnv(res, httptest.NewRequest(http.MethodGet, "/observability/env?session=s1", nil))
+	rt.handleEnv(res, httptest.NewRequest(http.MethodGet, "/developer/env?session=s1", nil))
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", res.Code)
 	}
@@ -184,9 +185,9 @@ func TestEnvRouteFallsBackWhenTheSessionHasNoWorkspace(t *testing.T) {
 	ctx := &core.Context{}
 	ctx.ApplyOffer("store", "store", fakeSessionStore{sess: core.Session{ID: "s1"}})
 
-	rt := newRoutes(ctx, NewRing(8), NewCaptureRing(0))
+	rt := newRoutes(ctx, NewCaptureRing(0), "")
 	res := httptest.NewRecorder()
-	rt.handleEnv(res, httptest.NewRequest(http.MethodGet, "/observability/env?session=s1", nil))
+	rt.handleEnv(res, httptest.NewRequest(http.MethodGet, "/developer/env?session=s1", nil))
 	got := decodeBody[envResponse](t, res)
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -200,7 +201,7 @@ func TestEnvRouteFallsBackWhenTheSessionHasNoWorkspace(t *testing.T) {
 // TestApprovalsRouteReadsTheTrailForOneSession plants a secret in a command and pins the
 // body: the panel gets the pause (tool, verdict, decider class, time), never the command.
 func TestApprovalsRouteReadsTheTrailForOneSession(t *testing.T) {
-	const secret = "sk-live-PLANTED-SECRET-VALUE"
+	const secret = "«redacted:sk-…»"
 	home := t.TempDir()
 	trail := []string{
 		fmt.Sprintf(`{"ts":"2026-12-12T10:00:00Z","mode":"smart","origin":"gateway","session":"s1","tool":"shell.run","command":%q,"verdict":"allow","step":"reviewer","decided_by":"reviewer","executed":true}`, "curl -H 'Authorization: Bearer "+secret+"'"),
@@ -213,11 +214,10 @@ func TestApprovalsRouteReadsTheTrailForOneSession(t *testing.T) {
 	}
 
 	ctx := &core.Context{}
-	ctx.Configs = map[string]any{"logging": Config{Enabled: true, Home: home}}
-	rt := newRoutes(ctx, NewRing(8), NewCaptureRing(0))
+	rt := newRoutes(ctx, NewCaptureRing(0), home)
 
 	res := httptest.NewRecorder()
-	rt.handleApprovals(res, httptest.NewRequest(http.MethodGet, "/observability/approvals?session=s1", nil))
+	rt.handleApprovals(res, httptest.NewRequest(http.MethodGet, "/developer/approvals?session=s1", nil))
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", res.Code)
 	}
@@ -242,7 +242,7 @@ func TestApprovalsRouteReadsTheTrailForOneSession(t *testing.T) {
 
 	// a write method never reaches the trail
 	res = httptest.NewRecorder()
-	rt.handleApprovals(res, httptest.NewRequest(http.MethodPost, "/observability/approvals", nil))
+	rt.handleApprovals(res, httptest.NewRequest(http.MethodPost, "/developer/approvals", nil))
 	if res.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST status = %d, want 405 (read-only)", res.Code)
 	}
@@ -252,12 +252,10 @@ func TestApprovalsRouteReadsTheTrailForOneSession(t *testing.T) {
 // that is an empty list rather than a broken read.
 func TestApprovalsRouteAnswersAnEmptyTrail(t *testing.T) {
 	home := t.TempDir()
-	ctx := &core.Context{}
-	ctx.Configs = map[string]any{"logging": Config{Enabled: true, Home: home}}
-	rt := newRoutes(ctx, NewRing(8), NewCaptureRing(0))
+	rt := newRoutes(&core.Context{}, NewCaptureRing(0), home)
 
 	res := httptest.NewRecorder()
-	rt.handleApprovals(res, httptest.NewRequest(http.MethodGet, "/observability/approvals?session=s1", nil))
+	rt.handleApprovals(res, httptest.NewRequest(http.MethodGet, "/developer/approvals?session=s1", nil))
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 for a home with no trail", res.Code)
 	}
@@ -280,12 +278,10 @@ func TestApprovalsRouteNeedsASession(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "approval-decisions.jsonl"), []byte(trail), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx := &core.Context{}
-	ctx.Configs = map[string]any{"logging": Config{Enabled: true, Home: home}}
-	rt := newRoutes(ctx, NewRing(8), NewCaptureRing(0))
+	rt := newRoutes(&core.Context{}, NewCaptureRing(0), home)
 
 	res := httptest.NewRecorder()
-	rt.handleApprovals(res, httptest.NewRequest(http.MethodGet, "/observability/approvals", nil))
+	rt.handleApprovals(res, httptest.NewRequest(http.MethodGet, "/developer/approvals", nil))
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", res.Code)
 	}
@@ -295,6 +291,81 @@ func TestApprovalsRouteNeedsASession(t *testing.T) {
 	}
 	if !strings.Contains(res.Body.String(), `"approvals":[]`) {
 		t.Fatalf("an unscoped read must serialize as an empty list: %s", res.Body.String())
+	}
+}
+
+// TestPluginMountsRoutesAndObserver pins the module's surface and its teardown: four reads
+// on the module's own paths, one spine observer, one lifecycle handle, and a dismount that
+// removes the routes and silences the fill.
+func TestPluginMountsRoutesAndObserver(t *testing.T) {
+	ctx := &core.Context{}
+	p := NewPlugin(t.TempDir())
+	reg, err := agent.MountAllAPI([]agent.Plugin{p}, ctx, nil, nil)
+	if err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	var patterns []string
+	for _, rt := range ctx.ModuleRoutes {
+		patterns = append(patterns, rt.Pattern)
+	}
+	want := []string{
+		"GET /developer/captures",
+		"GET /developer/requests",
+		"GET /developer/approvals",
+		"GET /developer/env",
+	}
+	if strings.Join(patterns, ",") != strings.Join(want, ",") {
+		t.Fatalf("routes = %v, want %v", patterns, want)
+	}
+	if got := len(ctx.RunGroup().Snapshot()); got != 1 {
+		t.Fatalf("lifecycle handles = %d, want 1 (the ring fill)", got)
+	}
+	subs := ctx.SessionEventObservers()
+	if len(subs) != 1 {
+		t.Fatalf("session observers = %d, want 1 (the ring fill)", len(subs))
+	}
+	if err := ctx.RunGroup().StartAll(context.Background(), core.StartDeps{}, ""); err != nil {
+		t.Fatalf("start handles: %v", err)
+	}
+	subs[0]("sess-mount", "gateway", core.ModelRequestEvent{
+		Type: "model_request", Capture: sampleCapture("cap-1", "sess-mount", 8),
+	})
+	if got := p.ring.Len(); got != 1 {
+		t.Fatalf("ring = %d after one observed request, want 1", got)
+	}
+	if page := p.ring.Page("", 0); page[0].Origin != "gateway" {
+		t.Fatalf("capture origin = %q, want the run's gateway surface", page[0].Origin)
+	}
+
+	if err := agent.DismountAll(reg, ctx); err != nil {
+		t.Fatalf("dismount: %v", err)
+	}
+	if len(ctx.ModuleRoutes) != 0 {
+		t.Fatalf("routes survived the dismount: %v", ctx.ModuleRoutes)
+	}
+	if got := len(ctx.RunGroup().Snapshot()); got != 0 {
+		t.Fatalf("lifecycle handles survived the dismount: %d", got)
+	}
+	p.obs.Observe("sess-mount", "gateway", core.ModelRequestEvent{
+		Type: "model_request", Capture: sampleCapture("cap-2", "sess-mount", 8),
+	})
+	if got := p.ring.Len(); got != 1 {
+		t.Fatalf("dismounted observer still wrote (%d captures, want 1) - the disarm did not stop it", got)
+	}
+}
+
+// TestPluginIsToggleableAndProvidesNoSeam pins the tier law for this capsule: it is in the
+// switchable set and owns no service other modules resolve.
+func TestPluginIsToggleableAndProvidesNoSeam(t *testing.T) {
+	p := NewPlugin("")
+	if p.Name() != "developer" {
+		t.Fatalf("name = %q, want developer", p.Name())
+	}
+	if !p.Toggleable() {
+		t.Fatal("the developer panel must be switchable")
+	}
+	if len(p.Provides()) != 0 || len(p.Requires()) != 0 {
+		t.Fatalf("provides = %v, requires = %v, want neither", p.Provides(), p.Requires())
 	}
 }
 
@@ -312,4 +383,23 @@ func (f fakeSessionStore) GetSession(context.Context, string) (core.Session, err
 		return core.Session{}, f.err
 	}
 	return f.sess, nil
+}
+
+// fakeCaptureStore is this test's store face: the session-copy read the panel's captures
+// route prefers.
+type fakeCaptureStore struct {
+	got []core.ModelCapture
+}
+
+func (f *fakeCaptureStore) Captures(_ context.Context, sessionID string, limit int) ([]core.ModelCapture, error) {
+	var out []core.ModelCapture
+	for _, c := range f.got {
+		if sessionID == "" || c.Session == sessionID {
+			out = append(out, c)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
 }
