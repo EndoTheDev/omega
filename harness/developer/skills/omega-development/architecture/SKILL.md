@@ -1,6 +1,6 @@
 ---
 name: architecture
-description: Use when a change touches a layer boundary, a seam, a wire contract or a boot rule.
+description: Use when a change touches a layer boundary, a seam, a wire contract or a boot rule in omega.
 ---
 
 # Architecture

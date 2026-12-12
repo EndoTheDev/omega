@@ -15,7 +15,7 @@ rules in `AGENTS.md`.
 - **What goes.** Narration of the next line, prose over a self-describing field, restated yaml keys, section banners and commented-out code all go. (`AGENTS.md`)
 - **History never lives there.** No card id, no date, no incident narrative, no "proven" or "ruling" or "receipt" citation. (`AGENTS.md`)
 - **Machine input is exempt.** `//go:build`, `//go:embed`, a shebang and a tool pragma are not prose. (`AGENTS.md`)
-- **Density has a number.** The target is about 10% of nonblank lines repo-wide, near zero in config plumbing; measure it with `scripts/comment-census.py`. (`.agents/REVIEW.md`)
+- **Density has a number.** The target is about 10% of nonblank lines repo-wide, near zero in config plumbing; measure it with `scripts/comment-census.py`. (`AGENTS.md`; same text at `docs/release-gate.md`)
 - **The test.** Would a competent reader plausibly break this code without the comment? If not, it does not earn its line. (`.agents/REVIEW.md`)
 
 ## Words

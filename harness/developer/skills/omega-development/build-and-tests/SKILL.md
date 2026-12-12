@@ -1,6 +1,6 @@
 ---
 name: build-and-tests
-description: Use when a change needs a build, a test run or a gate check on omega.
+description: Use when a change in omega needs a build, a test run or a gate check.
 ---
 
 # Build and tests

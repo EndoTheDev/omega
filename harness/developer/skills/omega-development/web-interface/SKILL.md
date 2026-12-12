@@ -1,6 +1,6 @@
 ---
 name: web-interface
-description: Use when a change touches the webui, a theme, an icon, a panel, the dock or a served page.
+description: Use when a change touches the omega webui, a theme, an icon, a panel, the dock or a served page.
 ---
 
 # Web interface

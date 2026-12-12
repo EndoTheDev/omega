@@ -11,8 +11,8 @@ sends you to the part that holds the rule for the task in front of you.
 ## When to use
 
 - **Before a change to this repository.** Read the part for the area before you write code, a commit message or a document. (`AGENTS.md`)
-- **When a rule here looks wrong.** The source file wins, and a newer ruling wins over an older file; name both on the card. (`AGENTS.md`)
-- **When no part looks right.** Name the task and the file it changes; the table below names the part. (`AGENTS.md`)
+- **When a rule here looks wrong.** The source file wins, and a newer ruling wins over an older file; name both on the card. (this set's design brief)
+- **When no part looks right.** Name the task and the file it changes; the table below names the part. (this set's design brief)
 
 ## The parts
 
@@ -34,5 +34,5 @@ sends you to the part that holds the rule for the task in front of you.
 ## How a part is written
 
 - **One rule per line.** Each rule is one line and at most 50 words, in simplified technical English. (this set's design brief)
-- **A rule and a pointer.** A part holds the rule and names its source file; it never copies a document from `docs/`. (`AGENTS.md`)
-- **No made-up rule.** A rule here is a rule of a source file, shortened; a new rule needs a card. (`AGENTS.md`)
+- **A rule and a pointer.** A part holds the rule and names its source file; it never copies a document from `docs/`. (this set's design brief)
+- **No made-up rule.** A rule here is a rule of a source file, shortened; a new rule needs a card. (this set's design brief)

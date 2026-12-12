@@ -1,6 +1,6 @@
 ---
 name: modules
-description: Use when a change adds, changes or removes a capsule, its mount, its routes or its skills.
+description: Use when a change adds, changes or removes a capsule in omega: its mount, its routes or its skills.
 ---
 
 # Modules
