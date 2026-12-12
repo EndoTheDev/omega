@@ -29,6 +29,12 @@ type SkillsProvider struct {
 	curatorModel string
 
 	disableMu sync.RWMutex
+
+	// moduleMu guards the contributed sets: written at mount and dismount, read by
+	// every inventory face.
+	moduleMu    sync.RWMutex
+	moduleSets  map[string][]Skill
+	moduleOrder []string
 }
 
 func (sp *SkillsProvider) SetCuratorModel(model string) {
@@ -77,15 +83,13 @@ func (sp *SkillsProvider) scanDirs(dir string) []string {
 	return dirs
 }
 
-// LoadSkills scans the configured directories (shared first, then dir).
+// LoadSkills scans the configured directories (shared first, then dir), then the sets
+// modules brought: a user skill wins a name, and among modules the mount order decides.
 func (sp *SkillsProvider) LoadSkills(dir string) ([]Skill, error) {
 	if dir == "" {
 		dir = sp.Dir
 	}
 	dirs := sp.scanDirs(dir)
-	if len(dirs) == 0 {
-		return nil, nil
-	}
 	seen := map[string]bool{}
 	var out []Skill
 	for _, d := range dirs {
@@ -100,6 +104,13 @@ func (sp *SkillsProvider) LoadSkills(dir string) ([]Skill, error) {
 			seen[s.Name] = true
 			out = append(out, s)
 		}
+	}
+	for _, s := range sp.contributedSkills() {
+		if seen[s.Name] {
+			continue
+		}
+		seen[s.Name] = true
+		out = append(out, s)
 	}
 	if sp.AllowSet {
 		allowed := make(map[string]bool, len(sp.Allow))
@@ -242,7 +253,7 @@ func object(props map[string]any, required ...string) map[string]any {
 func (sp *SkillsProvider) Tools() map[string]core.Tool {
 	return map[string]core.Tool{
 		"skills.read": {
-			Description: "Load a skill's full content by name. Returns the skill's markdown body and the directory path where its files (scripts, references, templates) live. The prompt's Available Skills list is the name + description inventory.",
+			Description: "Load a skill's full content by name. Returns the skill's markdown body; a user skill also returns the directory path where its files (scripts, references, templates) live, and a skill a module brought names its module (such a skill is read-only). The prompt's Available Skills list is the name + description inventory.",
 			Parameters: object(map[string]any{
 				"name": prop("string", "The skill name to load."),
 			}, "name"),
@@ -308,6 +319,9 @@ func (sp *SkillsProvider) runWrite(ctx context.Context, args map[string]any) (st
 	if !validSkillName(name) {
 		return "", fmt.Errorf("write: name must be a single folder component (no separators, no leading dot), got %q", name)
 	}
+	if err := sp.refuseModuleOwned("write", name); err != nil {
+		return "", err
+	}
 	description := strings.TrimSpace(strArg(args["description"]))
 	if description == "" || strings.ContainsAny(description, "\n\r") {
 		return "", fmt.Errorf("write: description is required and must be one line")
@@ -355,6 +369,9 @@ func (sp *SkillsProvider) runUpdate(ctx context.Context, args map[string]any) (s
 	name := strings.TrimSpace(strArg(args["name"]))
 	if !validSkillName(name) {
 		return "", fmt.Errorf("update: invalid skill name %q", name)
+	}
+	if err := sp.refuseModuleOwned("update", name); err != nil {
+		return "", err
 	}
 	oldText := strArg(args["old_text"])
 	newText := strArg(args["new_text"])
@@ -409,6 +426,10 @@ func (sp *SkillsProvider) ReadSkill(name string) (Skill, error) {
 	}
 	skillFile, err := sp.resolveSkillFile(name)
 	if err != nil {
+		// A user file wins the name; only when none answers does a module's set.
+		if s, _, ok := sp.moduleSkill(name); ok {
+			return s, nil
+		}
 		return Skill{}, err
 	}
 	s, err := loadSkill(skillFile)
@@ -466,11 +487,8 @@ func (sp *SkillsProvider) runRead(ctx context.Context, args map[string]any) (str
 	if name == "" {
 		return "", fmt.Errorf(`missing required argument "name"`)
 	}
-	dirs := sp.scanDirs(sp.Dir)
-	if len(dirs) == 0 {
-		return "", fmt.Errorf("skills directory not configured")
-	}
 	// Read resolution follows the LoadSkills merge order.
+	dirs := sp.scanDirs(sp.Dir)
 	var lastIsNotExist bool
 	for _, dir := range dirs {
 		skillFile := filepath.Join(dir, name, "SKILL.md")
@@ -483,6 +501,16 @@ func (sp *SkillsProvider) runRead(ctx context.Context, args map[string]any) (str
 		s.Dir = filepath.Join(dir, name)
 		TouchUsage(dir, name, "read", s.Author)
 		return formatSkill(s), nil
+	}
+	// A module's set is last in that order; it has no folder to age in the usage file.
+	// Only an absent name falls through - a corrupt user file is read as its error.
+	if lastIsNotExist || len(dirs) == 0 {
+		if s, _, ok := sp.moduleSkill(name); ok {
+			return formatSkill(s), nil
+		}
+	}
+	if len(dirs) == 0 {
+		return "", fmt.Errorf("skills directory not configured")
 	}
 	if lastIsNotExist {
 		skills, _ := sp.LoadSkills("")
@@ -672,44 +700,22 @@ func fileExists(path string) bool {
 }
 
 func loadSkill(path string) (Skill, error) {
-	f, err := os.Open(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return Skill{}, err
 	}
-	defer f.Close()
-
-	var s Skill
-	scanner := bufio.NewScanner(f)
-	if !scanner.Scan() || strings.TrimSpace(scanner.Text()) != "---" {
-		s.Content = scanner.Text() + "\n" + readRemaining(scanner)
-		return s, nil
-	}
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.TrimSpace(line) == "---" {
-			break
-		}
-		parts := strings.SplitN(line, ":", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		key := strings.TrimSpace(parts[0])
-		val := strings.TrimSpace(parts[1])
-		if key == "description" {
-			s.Description = val
-		}
-		if key == "author" {
-			s.Author = val
-		}
-	}
-	s.Content = readRemaining(scanner)
-	return s, scanner.Err()
+	return parseSkill(string(raw)), nil
 }
 
 func formatSkill(s Skill) string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Skill: %s\n", s.Name)
-	fmt.Fprintf(&sb, "Directory: %s\n\n", s.Dir)
+	if s.Module != "" {
+		// A module skill ships inside the module: there is no directory to hand out.
+		fmt.Fprintf(&sb, "Skill: %s (module %s, read-only)\n\n", s.Name, s.Module)
+	} else {
+		fmt.Fprintf(&sb, "Skill: %s\n", s.Name)
+		fmt.Fprintf(&sb, "Directory: %s\n\n", s.Dir)
+	}
 	sb.WriteString(s.Content)
 	return sb.String()
 }

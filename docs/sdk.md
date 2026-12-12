@@ -300,6 +300,11 @@ own local interface:
 Fourteen keys, one owner each. `harness/README.md` is the authoring guide for the
 capsules that own them; this table is the flat view.
 
+A capsule that brings skills reaches the `skills` service at mount with its own local
+interface - `ContributeSkills(module string, root fs.FS) error` and
+`WithdrawSkills(module string)` - and withdraws them in its `Dismount`.
+[modules.md](modules.md) has the folder shape and the read/write law.
+
 ## 6. The removal proof
 
 The contract's teeth are mechanical, not editorial:
