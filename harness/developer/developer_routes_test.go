@@ -300,7 +300,7 @@ func TestApprovalsRouteNeedsASession(t *testing.T) {
 func TestPluginMountsRoutesAndObserver(t *testing.T) {
 	ctx := &core.Context{}
 	p := NewPlugin(t.TempDir())
-	reg, err := agent.MountAllAPI([]agent.Plugin{p}, ctx, nil, nil)
+	reg, err := agent.MountAllAPI([]agent.Plugin{stubSkillsPlugin{svc: &fakeSkills{}}, p}, ctx, nil, nil)
 	if err != nil {
 		t.Fatalf("mount: %v", err)
 	}
@@ -355,7 +355,8 @@ func TestPluginMountsRoutesAndObserver(t *testing.T) {
 }
 
 // TestPluginIsToggleableAndProvidesNoSeam pins the tier law for this capsule: it is in the
-// switchable set and owns no service other modules resolve.
+// switchable set, owns no service other modules resolve, and requires the skills seam it
+// hands its rule set to.
 func TestPluginIsToggleableAndProvidesNoSeam(t *testing.T) {
 	p := NewPlugin("")
 	if p.Name() != "developer" {
@@ -364,8 +365,11 @@ func TestPluginIsToggleableAndProvidesNoSeam(t *testing.T) {
 	if !p.Toggleable() {
 		t.Fatal("the developer panel must be switchable")
 	}
-	if len(p.Provides()) != 0 || len(p.Requires()) != 0 {
-		t.Fatalf("provides = %v, requires = %v, want neither", p.Provides(), p.Requires())
+	if len(p.Provides()) != 0 {
+		t.Fatalf("provides = %v, want none", p.Provides())
+	}
+	if got := strings.Join(p.Requires(), ","); got != "skills" {
+		t.Fatalf("requires = %q, want the skills seam", got)
 	}
 }
 
