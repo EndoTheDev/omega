@@ -74,6 +74,10 @@ export interface ModelCapture {
   error?: string;
   duration_ms?: number;
   usage: CaptureUsage;
+  /** the assistant text this call produced (the response half), when the record has it */
+  answer?: string;
+  /** the live copy hit the 256 KB ceiling and carries its marker */
+  answer_truncated?: boolean;
 }
 
 export interface CapturesPayload {
@@ -180,6 +184,8 @@ export function normalizeCapture(raw: unknown): ModelCapture | null {
   if (str(c.finish_reason)) out.finish_reason = str(c.finish_reason);
   if (str(c.error)) out.error = str(c.error);
   if (num(c.duration_ms)) out.duration_ms = num(c.duration_ms);
+  if (str(c.answer)) out.answer = str(c.answer);
+  if (bool(c.answer_truncated)) out.answer_truncated = true;
   const tools = list(c.tools).filter((t): t is string => typeof t === "string");
   if (tools.length) out.tools = tools;
   return out;
@@ -274,8 +280,15 @@ export function captureQuery(session: string, limit: number): string {
   return qs.toString();
 }
 
-/** how many captures the panel asks for (the ring's own ceiling) */
+/** how many calls the panel asks for (the ring's own ceiling) */
 export const CAPTURE_PAGE = 20;
+
+/**
+ * CAPTURE_WINDOW is the received view's page: the live ring's own bound (its header states
+ * 64 captures). The bar must reach from the first call on record to the newest, so the
+ * view asks for the whole window and the request log keeps its shorter page.
+ */
+export const CAPTURE_WINDOW = 64;
 
 // --- rendering helpers -------------------------------------------------------------
 
@@ -284,13 +297,6 @@ export function formatBytes(n: number): string {
   if (n < 1024) return `${Math.round(n)} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/** one capture's picker line: what the reader selects by */
-export function captureLabel(c: ModelCapture): string {
-  const parts = [`turn ${c.turn || "?"}`, c.model || "unknown model", formatBytes(c.bytes)];
-  if (c.status) parts.push(c.status);
-  return parts.join(" · ");
 }
 
 /** the received view's section rows, in the builder's order, with the truncation marker */
@@ -341,20 +347,54 @@ export function toggleOpenPart(open: readonly string[], name: string): string[] 
   return open.includes(name) ? open.filter((n) => n !== name) : [...open, name];
 }
 
-/** how many calls the ring holds before the shown one (the log's own count, not a guess) */
-export function earlierCalls(p: CapturesPayload, id: string): number {
-  const i = p.captures.findIndex((c) => c.id === id);
-  const total = Math.max(p.buffered, p.captures.length);
-  // a page shorter than the ring holds its newest rows: the rows before the page count too
-  const beforePage = Math.max(0, total - p.captures.length);
-  if (i < 0) return Math.max(0, total - 1);
-  return beforePage + i;
+/** one step of the call bar: the call's seat in the replay and how many calls it spans */
+export interface CallPosition {
+  /** zero-based seat of the shown call */
+  index: number;
+  /** calls on record for this chat */
+  total: number;
 }
 
-/** the one line above the received view: how many earlier calls exist, or nothing */
-export function earlierCallsLine(n: number): string {
-  if (n <= 0) return "";
-  return n === 1 ? "1 earlier call" : `${n} earlier calls`;
+export function callPosition(p: CapturesPayload, id: string): CallPosition {
+  const total = p.captures.length;
+  const i = p.captures.findIndex((c) => c.id === id);
+  return { index: i < 0 ? Math.max(0, total - 1) : i, total };
+}
+
+/** the bar's own words: "call 3 of 12" */
+export function callBarLabel(pos: CallPosition): string {
+  if (pos.total <= 0) return "no calls on record";
+  return `call ${pos.index + 1} of ${pos.total}`;
+}
+
+/** stepCall answers the neighbouring call's id, clamped at both ends of the replay */
+export function stepCall(p: CapturesPayload, id: string, delta: number): string {
+  if (!p.captures.length) return "";
+  const { index, total } = callPosition(p, id);
+  const next = Math.min(total - 1, Math.max(0, index + delta));
+  return p.captures[next]!.id;
+}
+
+/**
+ * windowNote names what the replay does NOT hold. The ring keeps the newest 64 calls: a
+ * chat longer than that must say so rather than open on a silent gap.
+ */
+export function windowNote(captures: readonly ModelCapture[]): string {
+  if (!captures.length) return "";
+  const notes: string[] = [];
+  if (captures.length >= CAPTURE_WINDOW) {
+    notes.push(`${captures.length} calls on record (the live window)`);
+  }
+  const first = captures[0]!.turn;
+  if (first > 1) {
+    notes.push(`earlier calls are not on record: the oldest call held is turn ${first}`);
+  }
+  return notes.join(" · ");
+}
+
+/** the answer this call produced, "" when the response half carries none */
+export function captureAnswer(c: ModelCapture): string {
+  return c.answer ?? "";
 }
 
 /** isNewest reports whether the shown call is the last one the payload carries. */

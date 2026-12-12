@@ -17,7 +17,10 @@ import { dirname, join } from "node:path";
 import {
   CAPTURES_PATH,
   CAPTURE_PAGE,
-  captureLabel,
+  CAPTURE_WINDOW,
+  callBarLabel,
+  callPosition,
+  captureAnswer,
   captureQuery,
   captureTotals,
   describePanelError,
@@ -38,13 +41,13 @@ import {
   sectionRows,
   secretSummary,
   STEP_MISSING_FIELDS,
+  stepCall,
   stepFields,
   stepRows,
   toggleOpenPart,
-  earlierCalls,
-  earlierCallsLine,
   VIEW_LABELS,
   VIEWS,
+  windowNote,
 } from "../../harness/observability/ui/developer/developer.ts";
 import {
   DEVELOPER_PANEL_KEY,
@@ -204,46 +207,78 @@ test("an open part is remembered across a panel remount, and starts closed", () 
   assert.deepEqual(toggleOpenPart(afterOpen, "environment"), ["memory", "environment"]);
 });
 
-test("the received view counts earlier calls and names an older pick", () => {
+test("the call bar steps from the first call on record to the newest", () => {
   const page = parseCapturesPayload({
     source: "live",
-    buffered: 3,
-    returned: 3,
-    captures: [1, 2, 3].map((n) => ({
-      id: `c${n}`,
+    buffered: 12,
+    returned: 12,
+    captures: Array.from({ length: 12 }, (_, i) => ({
+      id: `c${i + 1}`,
       at: "t",
-      turn: n,
+      turn: i + 1,
       model: "glm-5",
       bytes: 1,
       usage: { prompt_tokens: 0, completion_tokens: 0 },
       sections: [],
     })),
   });
-  // the newest call: everything the ring holds before it; a picked older call: the rows
-  // ahead of it
-  assert.equal(earlierCalls(page, "c3"), 2);
-  assert.equal(earlierCalls(page, "c1"), 0);
-  // a page shorter than the ring counts the rows before the page too
-  const big = parseCapturesPayload({ source: "live", buffered: 12, returned: 3, captures: page.captures });
-  assert.equal(earlierCalls(big, "c3"), 11);
-  assert.equal(earlierCalls(big, "c1"), 9);
-  assert.equal(earlierCallsLine(11), "11 earlier calls");
-  assert.equal(earlierCallsLine(1), "1 earlier call");
-  assert.equal(earlierCallsLine(0), "");
-  assert.equal(isNewest(page, "c3"), true);
+  // the bar's own words: the seat of the shown call inside the calls on record
+  assert.equal(callBarLabel(callPosition(page, "c3")), "call 3 of 12");
+  assert.equal(callBarLabel(callPosition(page, "c12")), "call 12 of 12");
+  // back and forward move one call, and both ends clamp instead of wrapping
+  assert.equal(stepCall(page, "c3", -1), "c2");
+  assert.equal(stepCall(page, "c3", 1), "c4");
+  assert.equal(stepCall(page, "c1", -1), "c1", "the first call on record is the floor");
+  assert.equal(stepCall(page, "c12", 1), "c12", "the newest call is the ceiling");
+  // the view asks the ring for its whole window, so the bar reaches the first call it holds
+  assert.equal(CAPTURE_WINDOW, 64);
+  assert.equal(captureQuery("s1", CAPTURE_WINDOW).endsWith("limit=64"), true);
+  assert.equal(isNewest(page, "c12"), true);
   assert.equal(isNewest(page, "c1"), false);
+});
+
+test("a chat longer than the window says how many calls are on record", () => {
+  const caps = (n: number, firstTurn: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `c${i + 1}`,
+      at: "t",
+      turn: firstTurn + i,
+      model: "glm-5",
+      bytes: 1,
+      usage: { prompt_tokens: 0, completion_tokens: 0 },
+      sections: [],
+    }));
+  assert.equal(windowNote([]), "", "no calls: nothing to explain");
+  assert.equal(windowNote(parseCapturesPayload({ captures: caps(3, 1) }).captures), "",
+    "a chat that fits the window needs no note");
+  const full = parseCapturesPayload({ captures: caps(64, 5) }).captures;
+  assert.match(windowNote(full), /64 calls on record/, "the window names how many it holds");
+  assert.match(windowNote(full), /turn 5/, "the oldest call held names where the window starts");
+});
+
+test("each step carries the answer of its own call", () => {
+  const page = parseCapturesPayload({
+    captures: [
+      { id: "a", at: "t", turn: 1, model: "m", bytes: 1, usage: {}, sections: [], answer: "first answer" },
+      { id: "b", at: "t", turn: 2, model: "m", bytes: 1, usage: {}, sections: [], answer: "second answer" },
+      { id: "c", at: "t", turn: 3, model: "m", bytes: 1, usage: {}, sections: [] },
+    ],
+  });
+  assert.equal(captureAnswer(page.captures[0]!), "first answer");
+  assert.equal(captureAnswer(page.captures[1]!), "second answer");
+  assert.equal(captureAnswer(page.captures[2]!), "", "a call with no answer never borrows its neighbour's");
+  // the live ceiling marks the answer the ring cut
+  const cut = parseCapturesPayload({
+    captures: [
+      { id: "d", at: "t", turn: 1, model: "m", bytes: 1, usage: {}, sections: [], answer: "a…truncated", answer_truncated: true },
+    ],
+  }).captures[0]!;
+  assert.equal(cut.answer_truncated, true);
 });
 
 test("captureQuery scopes by session and always bounds the page", () => {
   assert.equal(captureQuery("s1", CAPTURE_PAGE), `session=s1&limit=${CAPTURE_PAGE}`);
   assert.equal(captureQuery("", 5), "limit=5");
-});
-
-test("captureLabel names the turn, the model and the wire size", () => {
-  const c = parseCapturesPayload(capturesBody).captures[0]!;
-  assert.match(captureLabel(c), /turn 2/);
-  assert.match(captureLabel(c), /glm-5/);
-  assert.match(captureLabel(c), /4\.0 KB/);
 });
 
 test("stepRows keeps only tool rows; stepFields names every missing field", () => {
@@ -425,9 +460,15 @@ test("the received view shows one call, opens and closes its parts, and remember
     !/v-for="c in captures"/.test(panel),
     "the received view no longer buttons one call per row",
   );
-  assert.match(panel, /{{ earlierLine }}/, "one line above the view counts the earlier calls");
-  assert.match(panel, /back to the newest call/, "an older call offers the way back");
-  assert.match(panel, /the request log opened it/, "an older call says why it is shown");
+  // the bar above the view: back, "call x of y", forward, newest
+  assert.match(panel, /@click="step\(-1\)"/, "back steps one call back");
+  assert.match(panel, /@click="step\(1\)"/, "forward steps one call forward");
+  assert.match(panel, /\{\{ barLabel \}\}/, "the bar names the seat of the shown call");
+  assert.match(panel, /callBarLabel\(callPosition\(page\.value/, "the label counts the calls on record");
+  assert.match(panel, /@click="pickNewest"/, "the newest call is one click away");
+  // the arrow keys are the same step
+  assert.match(panel, /window\.addEventListener\("keydown", onKey\)/);
+  assert.match(panel, /e\.key === "ArrowLeft" \? -1 : 1/, "the arrow keys step the replay");
   // a part is its own collapsible block: the title line is a button that flips one part
   assert.match(
     panel,
@@ -441,6 +482,18 @@ test("the received view shows one call, opens and closes its parts, and remember
   // the received view renders the payload's own sections, ordered by the builder's seats
   assert.match(panel, /v-for="\(s, index\) in sections"/);
   assert.match(panel, /sectionRows\(current\.value\)/);
+});
+
+test("each step ends with the answer of that call", () => {
+  // the answer is the capture's own response half, never a section of the wire
+  assert.match(panel, /const answer = computed\(\(\) => \(current\.value \? captureAnswer\(current\.value\) : ""\)\)/);
+  assert.match(panel, /<section v-if="answer" class="dev-section dev-answer">/);
+  assert.match(panel, /<pre class="dev-pre">\{\{ answer \}\}<\/pre>/);
+  assert.match(panel, /answer_truncated/, "the live cut of the answer is marked");
+  // a chat over the window names how many calls it holds, from the pure half
+  assert.match(panel, /\{\{ windowLine \}\}/);
+  assert.match(read("harness/observability/ui/developer/developer.ts"), /calls on record/);
+  assert.match(read("harness/observability/ui/developer/developer.ts"), /earlier calls are not on record/);
 });
 
 test("a request log row opens that call in the received view", () => {

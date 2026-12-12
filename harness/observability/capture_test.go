@@ -141,6 +141,7 @@ func TestCaptureRecorderFillsResponseAndPersistsTheWholeCopy(t *testing.T) {
 	rec.Observe("s1", "gateway", core.ModelResponseEvent{
 		Type: "model_response", CaptureID: "cap-1", Status: "ok",
 		FinishReason: "stop", DurationMs: 42, PromptTokens: 100, CompletionTokens: 7,
+		Answer: "the answer of this call",
 	})
 	rec.Stop()
 
@@ -150,6 +151,9 @@ func TestCaptureRecorderFillsResponseAndPersistsTheWholeCopy(t *testing.T) {
 	}
 	if live[0].Status != "ok" || live[0].Usage.PromptTokens != 100 || live[0].DurationMs != 42 {
 		t.Fatalf("live response half = %+v, want the reported status and usage", live[0])
+	}
+	if live[0].Answer != "the answer of this call" {
+		t.Fatalf("live answer = %q, want the text the response event carried", live[0].Answer)
 	}
 	if !live[0].Truncated {
 		t.Fatal("the live copy over 256 KB is not marked truncated")
@@ -170,6 +174,41 @@ func TestCaptureRecorderFillsResponseAndPersistsTheWholeCopy(t *testing.T) {
 	}
 	if persisted.Status != "ok" || persisted.Usage.CompletionTokens != 7 {
 		t.Fatalf("persisted response half = %+v", persisted)
+	}
+	if persisted.Answer != "the answer of this call" {
+		t.Fatalf("persisted answer = %q, want the whole text", persisted.Answer)
+	}
+}
+
+// TestCaptureRingBoundsTheLiveAnswerAndMarksIt: the answer obeys the sections' ceiling.
+// A live copy never cuts text without the marker, and the request half stays untouched.
+func TestCaptureRingBoundsTheLiveAnswerAndMarksIt(t *testing.T) {
+	ring := NewCaptureRing(0)
+	ring.Append(sampleCapture("cap-1", "s1", 8))
+	request := ring.Page("", 0)[0]
+
+	long := strings.Repeat("a", CaptureLiveMax+4096)
+	ring.Apply(core.ModelResponseEvent{CaptureID: "cap-1", Status: "ok", Answer: long})
+
+	got := ring.Page("", 0)[0]
+	if !got.AnswerTruncated {
+		t.Fatal("the answer over the ceiling is not marked truncated")
+	}
+	if len(got.Answer) > CaptureLiveMax+4096 {
+		t.Fatalf("live answer = %d bytes, over the %d ceiling", len(got.Answer), CaptureLiveMax)
+	}
+	if !strings.Contains(got.Answer, "truncated: kept the first") {
+		t.Fatalf("the cut answer has no visible marker: %q", got.Answer[max(0, len(got.Answer)-120):])
+	}
+	// The request half is the wire: recording the answer changes no byte of it.
+	if got.Bytes != request.Bytes || len(got.Sections) != len(request.Sections) {
+		t.Fatalf("the answer changed the request half: bytes %d -> %d, sections %d -> %d",
+			request.Bytes, got.Bytes, len(request.Sections), len(got.Sections))
+	}
+	for i := range got.Sections {
+		if got.Sections[i].Text != request.Sections[i].Text {
+			t.Fatalf("section %q changed when the answer landed", got.Sections[i].Name)
+		}
 	}
 }
 

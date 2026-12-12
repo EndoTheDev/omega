@@ -23,15 +23,32 @@
       </p>
       <template v-else-if="current">
         <div class="dev-callbar">
-          <span v-if="earlierLine" class="dev-earlier">{{ earlierLine }}</span>
-          <span v-else-if="onNewest" class="dev-earlier">the newest call</span>
-          <button v-if="!onNewest" class="dev-pick" type="button" @click="pickNewest">
-            back to the newest call
+          <button
+            class="dev-pick"
+            type="button"
+            :disabled="!canBack"
+            aria-label="previous call"
+            @click="step(-1)">
+            back
+          </button>
+          <span class="dev-pos">{{ barLabel }}</span>
+          <button
+            class="dev-pick"
+            type="button"
+            :disabled="!canForward"
+            aria-label="next call"
+            @click="step(1)">
+            forward
+          </button>
+          <button
+            class="dev-pick"
+            type="button"
+            :disabled="onNewest"
+            @click="pickNewest">
+            newest
           </button>
         </div>
-        <p v-if="!onNewest" class="dev-meta">
-          showing {{ captureLabel(current) }} - the request log opened it
-        </p>
+        <p v-if="windowLine" class="dev-meta">{{ windowLine }}</p>
         <p class="dev-meta">
           {{ captureTotals(current) }}
           <span v-if="source"> · source: {{ source }}</span>
@@ -52,6 +69,14 @@
           </button>
           <pre v-if="isOpen(s.name)" class="dev-pre">{{ s.text }}</pre>
         </section>
+        <section v-if="answer" class="dev-section dev-answer">
+          <p class="dev-sec-head dev-static">
+            <strong>answer of this call</strong>
+            <span v-if="current.answer_truncated" class="dev-trunc">truncated (live copy)</span>
+          </p>
+          <pre class="dev-pre">{{ answer }}</pre>
+        </section>
+        <p v-else class="dev-empty">no answer recorded for this call (it may still be running)</p>
       </template>
     </div>
 
@@ -118,12 +143,13 @@
   import {
     CAPTURES_PATH,
     CAPTURE_PAGE,
-    captureLabel,
+    CAPTURE_WINDOW,
+    callBarLabel,
+    callPosition,
+    captureAnswer,
     captureQuery,
     captureTotals,
     describePanelError,
-    earlierCalls,
-    earlierCallsLine,
     ENV_PATH,
     envQuery,
     envRows,
@@ -137,11 +163,13 @@
     requestStatus,
     REQUESTS_PATH,
     sectionRows,
+    stepCall,
     stepFields,
     stepRows,
     toggleOpenPart,
     VIEW_LABELS,
     VIEWS,
+    windowNote,
     type CapturesPayload,
     type DeveloperView,
     type EnvPayload,
@@ -187,9 +215,20 @@
   const onNewest = computed(
     () => !current.value || isNewest(page.value, current.value.id),
   );
-  const earlierLine = computed(() =>
-    current.value ? earlierCallsLine(earlierCalls(page.value, current.value.id)) : "",
+  const barLabel = computed(() =>
+    current.value ? callBarLabel(callPosition(page.value, current.value.id)) : "",
   );
+  const canBack = computed(() => {
+    if (!current.value) return false;
+    return callPosition(page.value, current.value.id).index > 0;
+  });
+  const canForward = computed(() => {
+    if (!current.value) return false;
+    const pos = callPosition(page.value, current.value.id);
+    return pos.index < pos.total - 1;
+  });
+  const windowLine = computed(() => windowNote(captures.value));
+  const answer = computed(() => (current.value ? captureAnswer(current.value) : ""));
   const envValues = computed<EnvRow[]>(() => (env.value ? envRows(env.value) : []));
 
   function isOpen(name: string): boolean {
@@ -219,6 +258,26 @@
     picked.value = "";
   }
 
+  /** step moves the replay one call back (-1) or forward (1), clamped at both ends. */
+  function step(delta: number): void {
+    const shown = current.value;
+    if (!shown) return;
+    const next = stepCall(page.value, shown.id, delta);
+    if (next && next !== shown.id) picked.value = next;
+  }
+
+  // The arrow keys are the bar's second hand: left = back, right = forward. A reader typing
+  // in a field keeps their caret - the bar yields to an input.
+  function onKey(e: KeyboardEvent): void {
+    if (view.value !== "received") return;
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const target = e.target as HTMLElement | null;
+    const tag = target?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || target?.isContentEditable) return;
+    step(e.key === "ArrowLeft" ? -1 : 1);
+    e.preventDefault();
+  }
+
   async function getJSON(path: string): Promise<unknown> {
     const res = await fetch(path);
     if (!res.ok) throw new Error(describePanelError(path.split("?")[0] ?? path, res.status));
@@ -231,7 +290,7 @@
 
   async function readReceived(): Promise<void> {
     const body = parseCapturesPayload(
-      await getJSON(`${CAPTURES_PATH}?${captureQuery(scopedSession.value, CAPTURE_PAGE)}`),
+      await getJSON(`${CAPTURES_PATH}?${captureQuery(scopedSession.value, CAPTURE_WINDOW)}`),
     );
     page.value = body;
     source.value = body.source;
@@ -279,10 +338,12 @@
   let timer: ReturnType<typeof setInterval> | null = null;
   onMounted(() => {
     openParts.value = parseOpenParts(localStorage.getItem(OPEN_PARTS_KEY));
+    window.addEventListener("keydown", onKey);
     void load();
     timer = setInterval(() => void load(), REFRESH_MS);
   });
   onBeforeUnmount(() => {
+    window.removeEventListener("keydown", onKey);
     if (timer !== null) clearInterval(timer);
     timer = null;
   });
@@ -343,8 +404,16 @@
     align-items: center;
     gap: 8px;
   }
-  .dev-earlier {
-    opacity: 0.75;
+  .dev-pos {
+    min-width: 9ch;
+    text-align: center;
+  }
+  .dev-pick:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .dev-static {
+    cursor: default;
   }
   .dev-empty,
   .dev-meta {

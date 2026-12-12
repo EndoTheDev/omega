@@ -348,6 +348,10 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			DurationMs:       time.Since(callStarted).Milliseconds(),
 			PromptTokens:     callPrompt,
 			CompletionTokens: callCompletion,
+			// The text the model produced rides the event so the capture's response half
+			// holds it. It never enters the wire: messages are built from `content` the
+			// turn keeps, not from this event.
+			Answer: content.String(),
 		}
 
 		if streamErr != "" {
