@@ -77,7 +77,9 @@ func TestOmegaDevelopmentSetRidesTheMount(t *testing.T) {
 		if rerr != nil {
 			return nil
 		}
-		body := string(raw)
+		// The GitHub windows runner checks out with core.autocrlf, and no .gitattributes
+		// rule pins *.md to LF: normalise so the fence check holds on a CRLF checkout.
+		body := strings.ReplaceAll(string(raw), "\r\n", "\n")
 		if !strings.HasPrefix(body, "---\n") || !strings.Contains(body, "description: ") {
 			t.Errorf("%s: no frontmatter description", p)
 		}
