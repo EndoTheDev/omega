@@ -1046,12 +1046,16 @@ func (r *Runner) saveCronState() error {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	if err := swapFile(tmpName, path); err != nil {
+	if err := swapStateFile(tmpName, path); err != nil {
 		_ = os.Remove(tmpName)
 		return err
 	}
 	return nil
 }
+
+// swapStateFile is the save's rename step. swapFile is the production path; a test
+// replaces it to fail one chosen save without waiting out the retry budget.
+var swapStateFile = swapFile
 
 const (
 	swapRetryDelay  = 20 * time.Millisecond
