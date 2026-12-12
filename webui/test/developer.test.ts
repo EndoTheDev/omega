@@ -509,6 +509,18 @@ test("an approval lands inside the turn that was running, marked and before its 
   );
 });
 
+test("the default open state survives a re-render: last turn open, tools closed", () => {
+  // the panel reads the default on every refresh until the reader flips a key
+  assert.match(panel, /if \(!keysTouched\) openKeys\.value = defaultOpenKeys\(grouped\.value\.turns\)/);
+  // a step to another call starts that call at the default again, not at the old keys
+  assert.match(panel, /watch\(current, \(shown\) => \{/);
+  assert.match(panel, /keysTouched = false;/);
+  // the prompt parts keep their own stored list, closed by default; the history keys are
+  // panel state - one mechanism per thing, no second storage for the turns
+  assert.equal(parseOpenParts(null).length, 0, "the prompt parts start closed");
+  assert.ok(!/localStorage\.setItem\([^)]*openKeys/.test(panel), "the history keys are not a second store");
+});
+
 test("the approvals read parses the trail and never carries a command", () => {
   const got = parseApprovalsPayload({
     approvals: [

@@ -261,6 +261,8 @@
   const openKeys = ref<string[]>([]);
   /** once the reader flips a turn or an entry, the default is theirs to keep */
   let keysTouched = false;
+  /** the call whose open state the keys belong to: a reader's state belongs to its call */
+  let keysCall = "";
 
   const scopedSession = computed(() => props.session ?? "");
 
@@ -425,6 +427,16 @@
     }
   }
 
+  // The ruled default open state: of the history only the LAST turn is open, and inside it
+  // only the request and the answer. The prompt parts stay closed (their own stored list).
+  // The keys live in panel state, not a second storage mechanism: each shown call opens at
+  // the default until the reader flips one, and a step to another call starts there again.
+  watch(current, (shown) => {
+    if (!shown || keysCall === shown.id) return;
+    keysCall = shown.id;
+    keysTouched = false;
+    openKeys.value = defaultOpenKeys(grouped.value.turns);
+  });
   watch(view, () => void load());
   watch(scopedSession, () => void load());
   // the panel owns its beat now that it is its own tab: the same interval the Logs tab
