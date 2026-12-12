@@ -9,8 +9,12 @@ package cron
 // retry; the save must wait the reader out and still land the new bytes.
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -129,4 +133,109 @@ func pinState(t *testing.T, home string) func() {
 	})
 	t.Cleanup(release)
 	return release
+}
+
+// Two saves overlap in one process: the first save's swap is held, then refused, while the
+// second save has its own temp file staged. The failure removes only the first save's temp
+// file, so the second's survives intact and the second save lands. One Runner serializes
+// its saves, so two Runners on one home are how two saves come to overlap.
+func TestFailedSaveLeavesAnotherSavesTmpIntact(t *testing.T) {
+	home := t.TempDir()
+	writeState(t, home, cronState{Jobs: map[string]int64{"stale": 100}})
+	failing := NewRunner(&Config{}, home)
+	failing.lastFire = map[string]int64{"failing": 2}
+	other := NewRunner(&Config{}, home)
+	other.lastFire = map[string]int64{"other": 1}
+
+	// The swap hook holds each save where its temp file is already staged, and refuses only
+	// the first save's swap. No outcome below waits on the product's retry budget.
+	var calls atomic.Int32
+	entered := make(chan string, 2)
+	releaseFailing := make(chan struct{})
+	releaseOther := make(chan struct{})
+	abort := make(chan struct{})
+	swapStateFile = func(tmp, path string) error {
+		n := calls.Add(1)
+		entered <- tmp
+		gate := releaseOther
+		if n == 1 {
+			gate = releaseFailing
+		}
+		select {
+		case <-gate:
+		case <-abort:
+			return errors.New("test: save aborted")
+		}
+		if n == 1 {
+			return errors.New("test: swap refused")
+		}
+		return swapFile(tmp, path)
+	}
+	t.Cleanup(func() {
+		swapStateFile = swapFile
+		close(abort)
+	})
+	await := func() string {
+		t.Helper()
+		select {
+		case name := <-entered:
+			return name
+		case <-time.After(testWaitTimeout):
+			t.Fatal("a save never reached its swap")
+			return ""
+		}
+	}
+
+	failed := make(chan error, 1)
+	go func() { failed <- failing.saveCronState() }()
+	await()
+
+	completed := make(chan error, 1)
+	go func() { completed <- other.saveCronState() }()
+	await()
+
+	staged := stateTmps(t, home)
+	if len(staged) != 2 {
+		t.Fatalf("temp files while both saves await their swap = %v, want one per save", staged)
+	}
+
+	close(releaseFailing)
+	var failErr error
+	select {
+	case failErr = <-failed:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("the refused save never returned")
+	}
+	if failErr == nil {
+		t.Fatal("the refused save returned no error")
+	}
+
+	// The failed save took only its own temp file: the other save's is still staged.
+	left := stateTmps(t, home)
+	if len(left) != 1 {
+		t.Fatalf("temp files after the failed save = %v, want the other save's one", left)
+	}
+	stagedBytes, err := os.ReadFile(left[0])
+	if err != nil {
+		t.Fatalf("read the surviving temp file %s: %v", left[0], err)
+	}
+	if !strings.Contains(string(stagedBytes), `"other"`) || strings.Contains(string(stagedBytes), `"failing"`) {
+		t.Fatalf("surviving temp file %s holds %s, want the other save's state", left[0], stagedBytes)
+	}
+
+	close(releaseOther)
+	select {
+	case err := <-completed:
+		if err != nil {
+			t.Fatalf("the save whose temp file survived the failure: %v", err)
+		}
+	case <-time.After(testWaitTimeout):
+		t.Fatal("the save whose temp file survived never finished")
+	}
+	if st := readState(t, home); st.Jobs["other"] != 1 || len(st.Jobs) != 1 {
+		t.Fatalf("on-disk state after both saves = %+v, want jobs {other:1}", st)
+	}
+	if left := stateTmps(t, home); len(left) != 0 {
+		t.Fatalf("temp files left behind: %v", left)
+	}
 }

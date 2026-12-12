@@ -85,6 +85,7 @@ type Runner struct {
 	heartbeatTimeout atomic.Int64
 
 	mu        sync.Mutex
+	saveMu    sync.Mutex             // serializes the state save's write-and-swap; never taken under mu
 	running   map[string]bool        // per-job fire guard
 	jobs      []Job                  // current job set
 	sched     *cron.Cron             // active schedule; nil until started
@@ -997,7 +998,10 @@ func (r *Runner) loadCronState() {
 	r.mu.Unlock()
 }
 
-// saveCronState atomically writes cronstate.json.
+// saveCronState atomically writes cronstate.json. The snapshot is taken under r.mu, which
+// is released before any file I/O, so state readers never wait on the disk. saveMu makes
+// saves in one process take turns across write-and-swap; each save writes its own temp
+// file, so a save that fails removes only its own and can never disturb a runner-up's.
 func (r *Runner) saveCronState() error {
 	r.mu.Lock()
 	st := cronState{
@@ -1020,12 +1024,38 @@ func (r *Runner) saveCronState() error {
 		return err
 	}
 	path := filepath.Join(r.home, cronStateFileName)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	r.saveMu.Lock()
+	defer r.saveMu.Unlock()
+	tmp, err := os.CreateTemp(r.home, cronStateFileName+".tmp-*")
+	if err != nil {
 		return err
 	}
-	return swapFile(tmp, path)
+	tmpName := tmp.Name()
+	// A failure below removes this save's own temp file and returns the original error: a
+	// cleanup miss leaves an inert file, never another save's.
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := swapStateFile(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
+
+// swapStateFile is the save's rename step. swapFile is the production path; a test
+// replaces it to fail one chosen save without waiting out the retry budget.
+var swapStateFile = swapFile
 
 const (
 	swapRetryDelay  = 20 * time.Millisecond
