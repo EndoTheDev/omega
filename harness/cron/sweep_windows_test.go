@@ -9,7 +9,9 @@ package cron
 // retry; the save must wait the reader out and still land the new bytes.
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -129,4 +131,108 @@ func pinState(t *testing.T, home string) func() {
 	})
 	t.Cleanup(release)
 	return release
+}
+
+// Two saves overlap in one process: the destination is held past the retry budget, so one
+// save cannot finish while the other is writing its own temp file. The failed save removes
+// only its own temp file, so the other's survives and the other save lands. Both saves run
+// on one home - the shape where the pre-change code handed both the one name
+// cronstate.json.tmp.
+func TestFailedSaveLeavesAnotherSavesTmpIntact(t *testing.T) {
+	const overlapMargin = 60 * time.Millisecond
+	home := t.TempDir()
+	writeState(t, home, cronState{Jobs: map[string]int64{"stale": 100}})
+	failing := NewRunner(&Config{}, home)
+	failing.lastFire = map[string]int64{"failing": 2}
+	other := NewRunner(&Config{}, home)
+	other.lastFire = map[string]int64{"other": 1}
+
+	release := pinState(t, home)
+	failed := make(chan error, 1)
+	go func() { failed <- failing.saveCronState() }()
+	waitForStateTmps(t, home, 1, failed)
+
+	// The second save starts well inside the first one's retry budget, so its temp file is
+	// staged when the first save's failure runs its cleanup; the margin also keeps the
+	// second save's own budget from running out before the first save gives up.
+	time.Sleep(overlapMargin)
+	completed := make(chan error, 1)
+	go func() { completed <- other.saveCronState() }()
+	waitForStateTmps(t, home, 2, failed)
+
+	var failErr error
+	select {
+	case failErr = <-failed:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("the save under the pinned state file never returned")
+	}
+	if failErr == nil {
+		t.Fatalf("save under a reader held past the %v budget returned no error", swapRetryBudget)
+	}
+
+	// The failed save took only its own temp file: the other save's is still staged.
+	left := stateTmps(t, home)
+	if len(left) != 1 {
+		t.Fatalf("temp files after the failed save = %v, want the other save's one", left)
+	}
+	staged := readStagedTmp(t, left[0])
+	if !strings.Contains(string(staged), `"other"`) || strings.Contains(string(staged), `"failing"`) {
+		t.Fatalf("staged temp file %s holds %s, want the other save's state", left[0], staged)
+	}
+
+	release()
+	select {
+	case err := <-completed:
+		if err != nil {
+			t.Fatalf("the save whose temp file survived the failure: %v", err)
+		}
+	case <-time.After(testWaitTimeout):
+		t.Fatal("the save whose temp file survived never finished")
+	}
+	if st := readState(t, home); st.Jobs["other"] != 1 || len(st.Jobs) != 1 {
+		t.Fatalf("on-disk state after both saves = %+v, want jobs {other:1}", st)
+	}
+	if left := stateTmps(t, home); len(left) != 0 {
+		t.Fatalf("temp files left behind: %v", left)
+	}
+}
+
+// waitForStateTmps waits until home holds want save temp files, so the test observes a
+// state rather than a fixed sleep. A save that returns first ends the wait: its failure
+// explains why the staged files never reached want.
+func waitForStateTmps(t *testing.T, home string, want int, abort <-chan error) []string {
+	t.Helper()
+	deadline := time.Now().Add(testWaitTimeout)
+	for {
+		names := stateTmps(t, home)
+		if len(names) >= want {
+			return names
+		}
+		select {
+		case err := <-abort:
+			t.Fatalf("a save returned (%v) with %d of %d temp files staged: %v", err, len(names), want, names)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("temp files = %v, want %d in flight", names, want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// readStagedTmp reads a temp file whose save is still retrying its rename: the rename
+// holds the source for a moment, so the read steps between attempts inside a hang bound.
+func readStagedTmp(t *testing.T, name string) []byte {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for {
+		data, err := os.ReadFile(name)
+		if err == nil {
+			return data
+		}
+		if !fileHeld(err) || time.Now().After(deadline) {
+			t.Fatalf("read staged temp file %s: %v", name, err)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }

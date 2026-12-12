@@ -873,3 +873,73 @@ func withinASecond(got, want time.Duration) bool {
 var _ interface {
 	SetRunTimeout(time.Duration)
 } = (*Runner)(nil)
+
+// stateTmps lists the save temp files in home: the names the atomic write stages before
+// its rename.
+func stateTmps(t *testing.T, home string) []string {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(home, cronStateFileName+".tmp*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return names
+}
+
+// Parallel job fires and the sweep reach saveCronState at the same moment. The saves take
+// turns inside the process, each with its own temp file, so every one lands: no save
+// errors, the state file parses, and the last flush holds the final writes. The probe's
+// shape: N goroutines x M saves on ONE Runner.
+func TestSaveCronStateSerializesParallelSaves(t *testing.T) {
+	const (
+		writers = 16
+		saves   = 75
+	)
+	home := t.TempDir()
+	r := NewRunner(&Config{}, home)
+
+	errs := make([]error, writers)
+	var wg sync.WaitGroup
+	for i := 0; i < writers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for j := 0; j < saves; j++ {
+				r.mu.Lock()
+				r.lastFire[fmt.Sprintf("job-%d", i)] = int64(j)
+				r.mu.Unlock()
+				if err := r.saveCronState(); err != nil {
+					errs[i] = fmt.Errorf("writer %d, save %d: %w", i, j, err)
+					return
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The writes raced the same file but never mixed: whatever landed last parses.
+	if st := readState(t, home); len(st.Jobs) == 0 || len(st.Jobs) > writers {
+		t.Fatalf("state after %d parallel saves carries %d job keys, want 1..%d", writers*saves, len(st.Jobs), writers)
+	}
+	// One flush after the racing writes must hold every writer's last value.
+	if err := r.saveCronState(); err != nil {
+		t.Fatalf("final save: %v", err)
+	}
+	st := readState(t, home)
+	if len(st.Jobs) != writers {
+		t.Fatalf("final state carries %d job keys, want %d", len(st.Jobs), writers)
+	}
+	for i := 0; i < writers; i++ {
+		key := fmt.Sprintf("job-%d", i)
+		if got := st.Jobs[key]; got != saves-1 {
+			t.Fatalf("final state %s = %d, want %d", key, got, saves-1)
+		}
+	}
+	if left := stateTmps(t, home); len(left) != 0 {
+		t.Fatalf("temp files left behind after the saves: %v", left)
+	}
+}
