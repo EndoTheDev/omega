@@ -1,7 +1,7 @@
 // omega webui: unit tests for the developer panel (the one-tool step 1, item 1).
 // Two halves, the house convention:
 //
-//   1. the PURE half (harness/observability/ui/developer/developer.ts): the wire guards, the
+//   1. the PURE half (harness/developer/ui/developer/developer.ts): the wire guards, the
 //      section rows with their token counts, the "not recorded yet" fields, the request
 //      log rows, the environment rows and the secret-kind summary.
 //   2. the SFC wiring (DeveloperPanel.vue, app.vue, SettingsTab.vue) as structural pins,
@@ -63,7 +63,7 @@ import {
   VIEW_LABELS,
   VIEWS,
   windowNote,
-} from "../../harness/observability/ui/developer/developer.ts";
+} from "../../harness/developer/ui/developer/developer.ts";
 import {
   DEVELOPER_PANEL_KEY,
   developerPanelStored,
@@ -79,7 +79,7 @@ import {
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");
-const panel = read("harness/observability/ui/developer/DeveloperPanel.vue");
+const panel = read("harness/developer/ui/developer/DeveloperPanel.vue");
 const tab = read("harness/observability/ui/ObservabilityTab.vue");
 const settings = read("webui/app/components/settings/SettingsTab.vue");
 const nav = read("webui/app/components/settings/settingsNav.ts");
@@ -87,7 +87,7 @@ const app = read("webui/app/app.vue");
 const registry = read("webui/app/composables/dockables.ts");
 const drawer = read("webui/app/composables/mobileDrawer.ts");
 
-// A byte-faithful slice of GET /observability/captures (core.ModelCapture).
+// A byte-faithful slice of GET /developer/captures (core.ModelCapture).
 const capturesBody = {
   source: "live",
   buffered: 1,
@@ -405,9 +405,9 @@ test("envQuery scopes the read to the open session", () => {
 });
 
 test("the panel's error sentence is named per route", () => {
-  assert.match(describePanelError(CAPTURES_PATH, 404), /observability module is not loaded/);
-  assert.match(describePanelError(REQUESTS_PATH, 500), /GET \/observability\/requests: 500/);
-  assert.match(describePanelError(ENV_PATH, 500), /GET \/observability\/env: 500/);
+  assert.match(describePanelError(CAPTURES_PATH, 404), /developer module is not loaded/);
+  assert.match(describePanelError(REQUESTS_PATH, 500), /GET \/developer\/requests: 500/);
+  assert.match(describePanelError(ENV_PATH, 500), /GET \/developer\/env: 500/);
 });
 
 test("the views and their labels are the four the ruling names", () => {
@@ -725,7 +725,7 @@ test("the approvals read parses the trail and never carries a command", () => {
   assert.equal("command" in got.approvals[0]!, false);
   assert.match(approvalText(got.approvals[0]!), /verdict: deny/);
   assert.match(DECIDER_NOTE, /never a person's name/, "the view says a name is not in the record");
-  assert.equal(APPROVALS_PATH, "/observability/approvals");
+  assert.equal(APPROVALS_PATH, "/developer/approvals");
   assert.equal(approvalsQuery("s1", APPROVAL_PAGE), `session=s1&limit=${APPROVAL_PAGE}`);
   assert.equal(approvalsQuery("", 5), "limit=5");
 });
@@ -754,7 +754,7 @@ test("the panel is its own tab, never mounted inside the Logs tab", () => {
   );
   assert.match(
     app,
-    /import DeveloperPanel from "\.\.\/\.\.\/harness\/observability\/ui\/developer\/DeveloperPanel\.vue"/,
+    /import DeveloperPanel from "\.\.\/\.\.\/harness\/developer\/ui\/developer\/DeveloperPanel\.vue"/,
   );
   // the mobile bottom drawer is the same zone's second face
   assert.match(app, /bottomDrawerActiveId === 'developer'/);
@@ -776,6 +776,12 @@ test("the switch and the tab read ONE stored state", () => {
   assert.match(app, /moduleOwners\.set\("developer", "developer"\)/);
   assert.match(app, /off\.add\("developer"\)/);
   assert.match(app, /watch\(\s*\[modulesOff, developerPanel\],/);
+  // the module off also takes the switch out of Settings: the entry opens a tab the
+  // capsule owns, and the module row is the door back on
+  assert.match(
+    settings,
+    /modulesOff\.value\.has\("developer"\) \? \[\] : \[developerGroup\.value\]/,
+  );
   // on: the opener seats it; a flip re-evaluates the gate in the same watcher pair
   assert.match(
     app,
@@ -872,8 +878,8 @@ test("each step ends with the answer of that call", () => {
   assert.match(panel, /answer_truncated|historyRow\?\.truncated/, "the live cut is marked");
   // a chat over the window names how many calls it holds, from the pure half
   assert.match(panel, /\{\{ windowLine \}\}/);
-  assert.match(read("harness/observability/ui/developer/developer.ts"), /calls on record/);
-  assert.match(read("harness/observability/ui/developer/developer.ts"), /earlier calls are not on record/);
+  assert.match(read("harness/developer/ui/developer/developer.ts"), /calls on record/);
+  assert.match(read("harness/developer/ui/developer/developer.ts"), /earlier calls are not on record/);
 });
 
 test("a request log row opens that call in the received view", () => {
@@ -952,7 +958,7 @@ test("the switch's box reads the live prop, never a fallthrough", () => {
 test("the panel and its pure half issue no write", () => {
   for (const [name, src] of [
     ["DeveloperPanel.vue", panel],
-    ["developer.ts", read("harness/observability/ui/developer/developer.ts")],
+    ["developer.ts", read("harness/developer/ui/developer/developer.ts")],
   ] as const) {
     assert.ok(!/\bPOST\b/.test(src), `${name} mentions POST`);
     assert.ok(!/\bPUT\b/.test(src), `${name} mentions PUT`);

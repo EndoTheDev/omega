@@ -521,6 +521,7 @@
   import UpdatesSection from "./UpdatesSection.vue";
   import { useSettingsJump } from "~/composables/settingsJump";
   import { useNarrow } from "~/composables/narrow";
+  import { modulesOff } from "~/composables/moduleState";
   import { openContextMenu } from "~/composables/contextMenu";
   import { settingsMenuItems } from "./settingsMenu";
   import { DEFAULT_TOOL_DISPLAY, type ToolDisplay } from "~/composables/toolDisplay";
@@ -544,7 +545,7 @@
     themeId: string;
     userThemes: UserTheme[];
     /** the developer panel switch: client state, off by default. It opens or closes the
-     *  developer tab; the capture behind the panel is always on. */
+     *  developer tab; the model-call recording behind the panel is always on. */
     developerPanel?: boolean;
     /** the mobile drawer's overlay state (desktop never toggles it) */
     open?: boolean;
@@ -829,7 +830,8 @@
   }));
 
   // the developer panel switch: its own client-state group, off by default. It never
-  // turns the capture off - the observability recorder runs whether or not this is on.
+  // turns the model-call recording off - the always-on recorder runs whether or not this
+  // is on; the developer capsule's own switch decides whether its reads exist.
   const developerGroup = computed<SettingGroup>(() => ({
     key: "developer",
     label: "developer",
@@ -843,7 +845,7 @@
         help:
           "opens the developer tab: the exact prompt and feature list of a turn with " +
           "token counts per section, step details, the request log and an environment " +
-          "check. Read-only. The capture itself always runs",
+          "check. Read-only. The recording itself always runs",
       },
     ],
   }));
@@ -969,6 +971,13 @@
     return out;
   });
 
+  // the developer panel's switch is CLIENT state, but the tab it opens belongs to the
+  // developer module: with that module off there is no panel to open, so the entry leaves
+  // the page. The module's own row (modules) is where it is turned back on.
+  const developerSwitchers = computed<SettingGroup[]>(() =>
+    modulesOff.value.has("developer") ? [] : [developerGroup.value],
+  );
+
   const allGroups = computed<SettingGroup[]>(() => {
     // an agent tab's ONE source is the scope's four groups
     if (activeScope.value !== null) return scopeGroups.value;
@@ -978,7 +987,7 @@
       ...(commonlyUsedGroup.value ? [commonlyUsedGroup.value] : []),
       chatGroup.value,
       dockGroup.value,
-      developerGroup.value,
+      ...developerSwitchers.value,
       ...groups.value,
     ];
   });
@@ -990,7 +999,7 @@
   // lookup is built from the real groups, never from the nav.
   const ownerGroups = computed<SettingGroup[]>(() =>
     activeScope.value === null
-      ? [chatGroup.value, dockGroup.value, developerGroup.value, ...groups.value]
+      ? [chatGroup.value, dockGroup.value, ...developerSwitchers.value, ...groups.value]
       : scopeGroups.value,
   );
   const ownerMap = computed(() => {

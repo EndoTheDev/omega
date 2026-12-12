@@ -52,6 +52,8 @@ var censusNouns = []string{
 	"prompt", "delegate", "process", "datadir",
 	// "observability" is the merged logging+observability capsule's name.
 	"observability",
+	// "developer" is the panel capsule's name.
+	"developer",
 }
 
 func TestAPICensus(t *testing.T) {

@@ -31,6 +31,7 @@ import (
 	"github.com/EndoTheDev/omega/harness/cron"
 	"github.com/EndoTheDev/omega/harness/datadir"
 	"github.com/EndoTheDev/omega/harness/delegate"
+	"github.com/EndoTheDev/omega/harness/developer"
 	"github.com/EndoTheDev/omega/harness/files"
 	kanbanModule "github.com/EndoTheDev/omega/harness/kanban"
 	"github.com/EndoTheDev/omega/harness/mcp"
@@ -531,6 +532,11 @@ func buildPlugins(cfg Config) ([]agent.Plugin, error) {
 		kanbanModule.NewPlugin(),
 		// The browser capsule: the tab's last-URL memory, the only server surface.
 		browserModule.NewPlugin(),
+		// The developer capsule: the developer panel, its four read-only views and the
+		// live capture ring they read. Toggleable; the model-call recording itself stays
+		// in the always-on observability capsule. The host hands it the omega home the
+		// approvals view reads the trust trail from.
+		developer.NewPlugin(omegaHome()),
 		// The agents capsule: agent homes, the wake subprocess, the canonical chats. The
 		// home passes through the host - exe-dir resolution is cmd/omega business, the
 		// capsule never re-guesses it.

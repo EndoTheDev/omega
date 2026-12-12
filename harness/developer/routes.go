@@ -1,14 +1,16 @@
-package observability
+package developer
 
-// developer_routes.go: the developer panel's read-only reads.
+// routes.go: the developer panel's read-only reads.
 //
-//	GET /observability/captures?session=&limit=   the received view + the request log source
-//	GET /observability/requests?session=&limit=   the last model calls, summarized
-//	GET /observability/approvals?session=&limit=  the verdict trail of one chat
-//	GET /observability/env                        the environment check
+//	GET /developer/captures?session=&limit=   the received view + the request log source
+//	GET /developer/requests?session=&limit=   the last model calls, summarized
+//	GET /developer/approvals?session=&limit=  the verdict trail of one chat
+//	GET /developer/env                        the environment check
 //
-// All four answer from what the always-on recorder already holds: the capture ring, the
-// verdict trail in the omega home, and the live Context. Nothing here starts a run, writes
+// The captures and requests reads answer from the live ring this capsule owns; the
+// approvals read answers from the verdict trail in the omega home, which the host hands
+// this capsule at construction (the trust capsule owns that file, and no module imports
+// another - the route reads the record by its path). Nothing here starts a run, writes
 // config or touches a session. The environment check reports secret KINDS and counts only,
 // and the approvals read carries no command text: a value never leaves the process through
 // these routes.
@@ -22,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/EndoTheDev/omega/core"
@@ -36,6 +39,16 @@ const (
 	approvalReadWindow = 1 << 20
 )
 
+type Routes struct {
+	ctx      *core.Context
+	captures *CaptureRing
+	home     string
+}
+
+func newRoutes(ctx *core.Context, captures *CaptureRing, home string) *Routes {
+	return &Routes{ctx: ctx, captures: captures, home: home}
+}
+
 type capturesResponse struct {
 	// Source says where the copies came from: "session" is the whole persisted copy,
 	// "live" is the bounded in-memory ring.
@@ -48,7 +61,7 @@ type capturesResponse struct {
 	CapacityBytes int `json:"capacity_bytes,omitempty"`
 }
 
-// handleCaptures serves GET /observability/captures. A session parameter reads the
+// handleCaptures serves GET /developer/captures. A session parameter reads the
 // untruncated session-file copies; without one the live ring answers.
 func (rt *Routes) handleCaptures(w http.ResponseWriter, r *http.Request) {
 	if !getOnly(w, r) {
@@ -181,20 +194,15 @@ type approvalsResponse struct {
 	Returned  int           `json:"returned"`
 }
 
-// approvalPath resolves the trail per request from this capsule's own config: the omega
-// home the host handed the logging section.
+// approvalPath is the trail the host named at construction: the omega home.
 func (rt *Routes) approvalPath() string {
-	if rt.ctx == nil {
+	if rt.home == "" {
 		return ""
 	}
-	cfg, ok := rt.ctx.Configs["logging"].(Config)
-	if !ok || cfg.Home == "" {
-		return ""
-	}
-	return filepath.Join(cfg.Home, approvalAuditFile)
+	return filepath.Join(rt.home, approvalAuditFile)
 }
 
-// handleApprovals serves GET /observability/approvals: the audit rows for one chat, newest
+// handleApprovals serves GET /developer/approvals: the audit rows for one chat, newest
 // first. The panel shows one chat, so a read with no session answers an empty trail rather
 // than every chat's verdicts into whichever call is shown. A home that never gated a tool
 // has no trail, which is an empty list, not an error.
@@ -413,4 +421,39 @@ func workspaceRoot(cwd string) string {
 		}
 		dir = parent
 	}
+}
+
+// captureStore is this capsule's own consumer face for the "store" offer's capture read.
+type captureStore interface {
+	Captures(ctx context.Context, sessionID string, limit int) ([]core.ModelCapture, error)
+}
+
+func parseBounded(raw string, def, max int) int {
+	n := def
+	if raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil {
+			n = v
+		}
+	}
+	if n < 1 {
+		n = 1
+	}
+	if n > max {
+		n = max
+	}
+	return n
+}
+
+func getOnly(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
 }

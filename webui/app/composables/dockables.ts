@@ -270,8 +270,9 @@ export const DOCKABLE_INVENTORY: readonly (Omit<DockableComponent, "minPx" | "ar
     closable: false,
   },
   {
-    // the shell-mounted developer panel, its own tab: the Settings switch is its only door,
-    // so it is optIn and never rides the bottom zone's default floor.
+    // the shell-mounted developer panel, its own tab: the Settings switch is its only door
+    // and the developer capsule's own switch gates it too, so it is optIn and never rides
+    // the bottom zone's default floor.
     id: "developer",
     title: "Developer",
     icon: "file-code",

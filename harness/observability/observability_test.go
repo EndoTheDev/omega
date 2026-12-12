@@ -279,10 +279,6 @@ func TestPluginMountsRoutesAndObserver(t *testing.T) {
 	want := []string{
 		"GET /observability/events",
 		"GET /observability/logs",
-		"GET /observability/captures",
-		"GET /observability/requests",
-		"GET /observability/approvals",
-		"GET /observability/env",
 	}
 	if strings.Join(patterns, ",") != strings.Join(want, ",") {
 		t.Fatalf("routes = %v, want %v", patterns, want)
