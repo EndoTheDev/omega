@@ -70,6 +70,11 @@ func (s *Store) renameSession(ctx context.Context, oldID, newID string) error {
 	if err := os.Remove(oldPath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("rename session: %w", err)
 	}
+	// The records live in their own file per chat and carry the id in their name, so they
+	// follow the session to its new id.
+	if err := s.moveRecords(oldID, newID); err != nil {
+		return err
+	}
 
 	if err := s.renameIndex(ctx, oldID, newID, children); err != nil {
 		return err

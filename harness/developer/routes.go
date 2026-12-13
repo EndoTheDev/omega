@@ -82,7 +82,7 @@ func (rt *Routes) handleCaptures(w http.ResponseWriter, r *http.Request) {
 			if st, ok := rt.ctx.Services().Resolve("store").(captureStore); ok {
 				// One read answers both jobs: the page (limit) and the ring seed (the whole
 				// window the ring can hold).
-				persisted, err := st.Captures(context.Background(), session, max(limit, CaptureRingCap))
+				persisted, err := st.Captures(context.Background(), session, CaptureRingCap)
 				if err == nil {
 					rt.captures.Warm(session, persisted)
 					persisted = newest(persisted, limit)
@@ -117,7 +117,7 @@ func (rt *Routes) handleCaptures(w http.ResponseWriter, r *http.Request) {
 // warm seeds the ring from the chat's durable records before a ring-backed read, so the
 // request log keeps answering after a restart instead of starting from an empty ring.
 func (rt *Routes) warm(session string) {
-	if session == "" || rt.captures == nil || rt.ctx == nil {
+	if session == "" || rt.captures == nil || rt.ctx == nil || rt.captures.Holds(session) {
 		return
 	}
 	st, ok := rt.ctx.Services().Resolve("store").(captureStore)

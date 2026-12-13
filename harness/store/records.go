@@ -17,9 +17,12 @@ package store
 // records file falls back to the capture lines an older session file carries (capture.go).
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -173,6 +176,9 @@ func (s *Store) recordPartFor(sessionID string, incoming int64) (string, error) 
 		return s.recordPath(sessionID, 1), nil
 	}
 	last := parts[len(parts)-1]
+	if err := cutTornRecordTail(last.path); err != nil {
+		return "", fmt.Errorf("store: cut records tail %s: %w", filepath.Base(last.path), err)
+	}
 	info, err := os.Stat(last.path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -184,6 +190,48 @@ func (s *Store) recordPartFor(sessionID string, incoming int64) (string, error) 
 		return s.recordPath(sessionID, last.seq+1), nil
 	}
 	return last.path, nil
+}
+
+// cutTornRecordTail drops a part's crash residue before the next append lands on it. A
+// process death between a write and its close can leave a line without its newline;
+// appendBytes rolls back only a short write that it saw fail. The next append would merge
+// onto the fragment, and that merged line is invalid JSON: readRecordFile stops there and
+// every later record of the chat is on disk but unreadable. The fragment is crash residue,
+// never a whole record, so it is cut and the append starts on a line boundary.
+func cutTornRecordTail(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0o600)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	size := info.Size()
+	const window = 8 << 10
+	buf := make([]byte, window)
+	for end := size; end > 0; {
+		start := end - window
+		if start < 0 {
+			start = 0
+		}
+		n, rerr := f.ReadAt(buf[:end-start], start)
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return rerr
+		}
+		if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
+			if start+int64(i)+1 == size {
+				return nil
+			}
+			return os.Truncate(path, start+int64(i)+1)
+		}
+		end = start
+	}
+	return os.Truncate(path, 0)
 }
 
 // encodeRecord marshals one record line with HTML escaping OFF, for the same reason every
@@ -245,6 +293,29 @@ func readRecordFile(path string) ([]core.ModelCapture, error) {
 		return nil, fmt.Errorf("store: read records %s: %w", filepath.Base(path), err)
 	}
 	return out, nil
+}
+
+// moveRecords carries a chat's record parts to the id it was renamed to. Without it a
+// renamed chat's records keep the old name: no reader of the new id finds them and the new
+// chat's delete never reaches them. A part the target already holds stops the move - two
+// chats' sequences are never merged.
+func (s *Store) moveRecords(oldID, newID string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	parts, err := s.recordParts(oldID)
+	if err != nil {
+		return err
+	}
+	for _, part := range parts {
+		dst := s.recordPath(newID, part.seq)
+		if _, serr := os.Stat(dst); serr == nil {
+			return nil
+		}
+		if rerr := os.Rename(part.path, dst); rerr != nil {
+			return fmt.Errorf("store: move records: %w", rerr)
+		}
+	}
+	return nil
 }
 
 // removeRecords deletes every part of a chat's record sequence. It is part of the chat's

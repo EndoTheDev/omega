@@ -257,6 +257,122 @@ func TestCapturesFallBackToAnOldSessionFile(t *testing.T) {
 	}
 }
 
+// TestACrashResidueAtTheTailDoesNotHideTheRecords pins the crash case: a process death
+// between a write and its newline leaves a fragment in the part, and the next append must
+// not land on it. The fragment is cut, so every whole record stays readable.
+func TestACrashResidueAtTheTailDoesNotHideTheRecords(t *testing.T) {
+	ctx := context.Background()
+	s, dsn := openRecordsTestStore(t)
+	if err := s.CreateSession(ctx, "chat-crash", "", "crash"); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	part := filepath.Join(recordsDirFor(dsn), "chat-crash.jsonl")
+	appendCall := func(id string) {
+		t.Helper()
+		capture := core.ModelCapture{
+			ID: id, Session: "chat-crash", At: core.NowISO(), Bytes: 2048, Status: "ok",
+			Sections: []core.CaptureSection{{Name: "history", Text: strings.Repeat("c", 2048), Bytes: 2048}},
+		}
+		if err := s.AppendCapture(ctx, "chat-crash", capture); err != nil {
+			t.Fatalf("append %s: %v", id, err)
+		}
+	}
+	appendCall("cap-1")
+	writeCrashResidue(t, part, `{"v":1,"kind":"record","session":"chat-crash","at":"2099-`)
+	appendCall("cap-2")
+
+	back, err := s.Captures(ctx, "chat-crash", 0)
+	if err != nil {
+		t.Fatalf("captures after a crash residue: %v", err)
+	}
+	if len(back) != 2 || back[0].ID != "cap-1" || back[1].ID != "cap-2" {
+		t.Fatalf("captures after a crash residue = %+v, want both whole records", back)
+	}
+	raw, err := os.ReadFile(part)
+	if err != nil {
+		t.Fatalf("read part: %v", err)
+	}
+	if got := strings.Count(string(raw), "\n"); got != 2 {
+		t.Fatalf("record lines = %d, want 2 (the fragment is cut, not merged): %s", got, raw)
+	}
+}
+
+// TestACrashResidueOnTheFirstCallLeavesThePartUsable covers the part that holds nothing
+// but a fragment: the whole file is residue, so the first real append starts from empty.
+func TestACrashResidueOnTheFirstCallLeavesThePartUsable(t *testing.T) {
+	ctx := context.Background()
+	s, dsn := openRecordsTestStore(t)
+	if err := s.CreateSession(ctx, "chat-crash-first", "", "crash on the first call"); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	writeCrashResidue(t, filepath.Join(recordsDirFor(dsn), "chat-crash-first.jsonl"),
+		`{"v":1,"kind":"record","session":"chat-crash-first","cap`)
+	capture := core.ModelCapture{ID: "cap-first", Session: "chat-crash-first", At: core.NowISO(), Status: "ok"}
+	if err := s.AppendCapture(ctx, "chat-crash-first", capture); err != nil {
+		t.Fatalf("append after a fragment-only part: %v", err)
+	}
+	back, err := s.Captures(ctx, "chat-crash-first", 0)
+	if err != nil {
+		t.Fatalf("captures: %v", err)
+	}
+	if len(back) != 1 || back[0].ID != "cap-first" {
+		t.Fatalf("captures = %+v, want the one whole record", back)
+	}
+}
+
+// writeCrashResidue leaves an unterminated line in path, the way a process death between a
+// write and its close does.
+func writeCrashResidue(t *testing.T, path, fragment string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir records dir: %v", err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatalf("open part: %v", err)
+	}
+	if _, err := f.WriteString(fragment); err != nil {
+		t.Fatalf("write residue: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close part: %v", err)
+	}
+}
+
+// TestRenamingAChatCarriesItsRecords: the record file carries the chat id in its name, so a
+// rename has to take it along - otherwise the new id has no records and the old file
+// outlives the chat no delete can reach.
+func TestRenamingAChatCarriesItsRecords(t *testing.T) {
+	ctx := context.Background()
+	s, dsn := openRecordsTestStore(t)
+	if err := s.CreateSession(ctx, "chat-old", "", "rename"); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	capture := core.ModelCapture{ID: "cap-renamed", Session: "chat-old", At: core.NowISO(), Status: "ok"}
+	if err := s.AppendCapture(ctx, "chat-old", capture); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if err := s.renameSession(ctx, "chat-old", "chat-new"); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(recordsDirFor(dsn), "chat-old.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("the old id's records file survived the rename: %v", err)
+	}
+	back, err := s.Captures(ctx, "chat-new", 0)
+	if err != nil {
+		t.Fatalf("captures under the new id: %v", err)
+	}
+	if len(back) != 1 || back[0].ID != "cap-renamed" {
+		t.Fatalf("captures under the new id = %+v, want the renamed chat's record", back)
+	}
+	if err := s.DeleteSession(ctx, "chat-new"); err != nil {
+		t.Fatalf("delete renamed chat: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(recordsDirFor(dsn), "chat-new.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("the renamed chat's delete left its records behind: %v", err)
+	}
+}
+
 func TestDeleteSessionRemovesItsRecords(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openRecordsTestStore(t)

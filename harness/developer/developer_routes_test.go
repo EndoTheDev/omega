@@ -416,13 +416,35 @@ func (f fakeSessionStore) GetSession(context.Context, string) (core.Session, err
 	return f.sess, nil
 }
 
+func TestWarmReadsTheStoreOncePerChat(t *testing.T) {
+	ctx := &core.Context{}
+	store := &fakeCaptureStore{}
+	ctx.ApplyOffer("store", "store", store)
+	store.got = append(store.got, sampleCapture("cap-1", "s1", 24))
+	ring := NewCaptureRing(0)
+	rt := newRoutes(ctx, ring, "")
+
+	rt.warm("s1")
+	if store.reads != 1 || ring.Len() != 1 {
+		t.Fatalf("first warm: %d store read(s), ring %d, want 1 and 1", store.reads, ring.Len())
+	}
+	// The ring now holds the chat, so the next wake of the same chat (the panel polls)
+	// must not read the records file again.
+	rt.warm("s1")
+	if store.reads != 1 {
+		t.Fatalf("a second warm of a chat already in the ring read the store again (%d reads)", store.reads)
+	}
+}
+
 // fakeCaptureStore is this test's store face: the session-copy read the panel's captures
 // route prefers.
 type fakeCaptureStore struct {
-	got []core.ModelCapture
+	got   []core.ModelCapture
+	reads int
 }
 
 func (f *fakeCaptureStore) Captures(_ context.Context, sessionID string, limit int) ([]core.ModelCapture, error) {
+	f.reads++
 	var out []core.ModelCapture
 	for _, c := range f.got {
 		if sessionID == "" || c.Session == sessionID {

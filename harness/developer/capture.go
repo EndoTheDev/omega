@@ -78,12 +78,8 @@ func (r *CaptureRing) Warm(session string, captures []core.ModelCapture) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	n := int(min(r.seq, uint64(len(r.buf))))
-	start := (r.next - n + len(r.buf)) % len(r.buf)
-	for i := 0; i < n; i++ {
-		if r.buf[(start+i)%len(r.buf)].Session == session {
-			return
-		}
+	if r.holdsLocked(session) {
+		return
 	}
 	if len(captures) > len(r.buf) {
 		captures = captures[len(captures)-len(r.buf):]
@@ -93,6 +89,29 @@ func (r *CaptureRing) Warm(session string, captures []core.ModelCapture) {
 		boundCapture(&c)
 		r.appendLocked(c)
 	}
+}
+
+// Holds reports whether the ring already carries a copy of the session. A periodic warm
+// checks it first, so a chat already in memory costs no disk read.
+func (r *CaptureRing) Holds(session string) bool {
+	if session == "" {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.holdsLocked(session)
+}
+
+// holdsLocked reports whether any buffered copy names the session. Callers hold the mutex.
+func (r *CaptureRing) holdsLocked(session string) bool {
+	n := int(min(r.seq, uint64(len(r.buf))))
+	start := (r.next - n + len(r.buf)) % len(r.buf)
+	for i := 0; i < n; i++ {
+		if r.buf[(start+i)%len(r.buf)].Session == session {
+			return true
+		}
+	}
+	return false
 }
 
 // Apply fills the response half of the capture with the given id. A miss is a stream that

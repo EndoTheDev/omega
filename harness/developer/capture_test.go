@@ -81,6 +81,23 @@ func TestCaptureRingWarmSeedsAReopenedChatOnce(t *testing.T) {
 	}
 }
 
+func TestCaptureRingHoldsSeesTheChatInMemory(t *testing.T) {
+	ring := NewCaptureRing(0)
+	if ring.Holds("s1") {
+		t.Fatal("an empty ring holds a chat")
+	}
+	if ring.Holds("") {
+		t.Fatal("an empty session id names no chat")
+	}
+	ring.Append(sampleCapture("live-1", "s1", 8))
+	if !ring.Holds("s1") {
+		t.Fatal("the ring does not report the chat it just buffered")
+	}
+	if ring.Holds("s2") {
+		t.Fatal("the ring reports a chat it never buffered")
+	}
+}
+
 func TestCaptureRingWarmKeepsTheLiveCeiling(t *testing.T) {
 	ring := NewCaptureRing(0)
 	big := core.ModelCapture{
