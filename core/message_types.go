@@ -238,6 +238,9 @@ type QuestionCard struct {
 	AllowText bool             `json:"allow_text,omitempty"`
 	TimeoutS  int              `json:"timeout_s,omitempty"`
 	Timestamp string           `json:"timestamp,omitempty"`
+	// Kind is the asking capsule (QuestionKindApproval, QuestionKindVerdict): the tag a
+	// consumer reads instead of guessing from the body text.
+	Kind string `json:"kind,omitempty"`
 }
 
 func (QuestionCard) isMessage() {}

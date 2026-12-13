@@ -361,6 +361,14 @@ type ChannelDeps struct {
 	Update UpdateSurface
 }
 
+// QuestionKind names the capsule that asked a card. A consumer reads it to tell its OWN
+// question from another capsule's on the same call: the approval gate's decision is not a
+// verdict answer, and a verdict answer is not an approval.
+const (
+	QuestionKindApproval = "approval"
+	QuestionKindVerdict  = "verdict"
+)
+
 type QuestionPrompt struct {
 	ID        string
 	SessionID string
@@ -380,6 +388,10 @@ type QuestionPrompt struct {
 	// restart carries its ORIGINAL time, so the human decides an hours-old command with
 	// the facts.
 	IssuedAt time.Time
+	// Kind is the asking capsule's name (QuestionKindApproval, QuestionKindVerdict). A
+	// durable card keeps it on the wire, so a decision re-read after a restart still
+	// knows whose question it answers. Empty on a card written before the field existed.
+	Kind string
 }
 
 // QuestionAnswer is the recorded answer to one QuestionPrompt; exactly one of its shapes

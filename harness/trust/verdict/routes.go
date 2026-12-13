@@ -22,9 +22,9 @@ type verdictCardWire struct {
 	AllowText bool                  `json:"allow_text,omitempty"`
 	TimeoutS  int                   `json:"timeout_s,omitempty"`
 	ExpiresAt int64                 `json:"expires_at"`
-	// IssuedAt is the instant the card was first shown, unix seconds (0 = unknown). A card
-	// that survived a restart carries its original time here, so the surface shows the
-	// question a human is deciding and how long it has waited.
+	// IssuedAt is the instant the card was first shown, unix milliseconds (0 = unknown). A
+	// card that survived a restart carries its original time here, so the surface shows
+	// the question a human is deciding and how long it has waited.
 	IssuedAt int64 `json:"issued_at"`
 	// CallID names the tool call that asked when one did: the answer resolves that call.
 	CallID string `json:"call_id,omitempty"`

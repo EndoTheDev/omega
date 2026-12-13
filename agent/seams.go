@@ -190,6 +190,16 @@ type QuestionStore interface {
 	DurableQuestions(ctx context.Context) ([]DurableQuestion, error)
 }
 
+// UnfinishedRunStore is the optional store upgrade the restart sweep reads beside
+// QuestionStore: the sessions whose saved wire ends in tool calls no result answered. A
+// store that cannot answer serves nothing, and the sweep falls back to the ledger and the
+// durable questions.
+type UnfinishedRunStore interface {
+	// UnfinishedRuns lists the sessions whose last assistant message asks for calls that
+	// nothing answered - the wire a run cut short by a restart leaves behind.
+	UnfinishedRuns(ctx context.Context) ([]string, error)
+}
+
 type LoggerProvider interface {
 	Printf(format string, args ...any)
 	Warnf(format string, args ...any)

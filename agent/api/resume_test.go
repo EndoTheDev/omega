@@ -152,9 +152,11 @@ func TestResumeAfterTheAnswerRunsTheCallOnce(t *testing.T) {
 	}
 }
 
-// TestResumeAnsweredWhileDownRunsTheDecision: the answer landed before the process died, so
-// the boot sweep runs the call at once (no human left to ask).
-func TestResumeAnsweredWhileDownRunsTheDecision(t *testing.T) {
+// TestResumeAnsweredWhileDownLandsTheInterruptedResult: the answer landed in a process that
+// died before the result did. The record persists BEFORE the gate wakes the command, so the
+// call may already have run: the boot sweep lands the interrupted result that carries the
+// decision, and nothing runs a second time.
+func TestResumeAnsweredWhileDownLandsTheInterruptedResult(t *testing.T) {
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -172,7 +174,9 @@ func TestResumeAnsweredWhileDownRunsTheDecision(t *testing.T) {
 	if err := st.AppendMessage(ctx, "s1", core.Assistant{ToolCalls: []core.ToolCall{call}}); err != nil {
 		t.Fatalf("append assistant: %v", err)
 	}
-	if err := st.AppendMessage(ctx, "s1", core.NewQuestionCard("card1", "cLost", "go?", "", nil, false, false, 0)); err != nil {
+	card := core.NewQuestionCard("card1", "cLost", "go?", "", nil, false, false, 0)
+	card.Kind = core.QuestionKindVerdict
+	if err := st.AppendMessage(ctx, "s1", card); err != nil {
 		t.Fatalf("append card: %v", err)
 	}
 	if err := st.AppendMessage(ctx, "s1", core.NewVerdictRecord("card1", []int{1}, []string{"approve"}, "", false, false)); err != nil {
@@ -189,9 +193,111 @@ func TestResumeAnsweredWhileDownRunsTheDecision(t *testing.T) {
 	a.SetLoopProvider(loop.Loop{})
 	s := NewServer(a, tools, st, nil, nil, nil)
 
-	waitFor(t, "the answered call ran at boot", func() bool { return ran.Load() == 1 })
 	waitFor(t, "the resume run finished", func() bool { return !s.runs.active("s1") })
 	if n := s.wakeLaunchCount("s1"); n != 1 {
 		t.Errorf("resume launches = %d, want 1", n)
+	}
+	if got := ran.Load(); got != 0 {
+		t.Errorf("the decided call ran %d time(s) after the restart, want 0 - it may already have run", got)
+	}
+	if left := s.yieldLedger.Pending("s1"); len(left) != 0 {
+		t.Errorf("the ledger still holds %+v after the resume", left)
+	}
+
+	msgs, err := st.GetMessages(ctx, "s1")
+	if err != nil {
+		t.Fatalf("read messages: %v", err)
+	}
+	results, notes := 0, 0
+	for _, m := range msgs {
+		switch v := m.(type) {
+		case core.ToolResult:
+			if v.ToolCallID != "cLost" {
+				continue
+			}
+			results++
+			if !strings.Contains(v.Content, "interrupted") || !strings.Contains(v.Content, "approve") {
+				t.Errorf("the landed result = %q, want the interrupted wording carrying the decision", v.Content)
+			}
+		case core.User:
+			if strings.Contains(v.Content, resumeNoteText) {
+				notes++
+			}
+		}
+	}
+	if results != 1 {
+		t.Errorf("results for the decided call = %d, want exactly 1", results)
+	}
+	if notes != 1 {
+		t.Errorf("resume notes = %d, want one", notes)
+	}
+}
+
+// TestBootSweepResumesARunCutInsideAnInlineCall: a non-gated call executing when the process
+// died leaves no ledger row and no card - only the wire's unanswered call. The sweep finds the
+// session, lands the interrupted result and resumes the run; the call itself never runs again.
+func TestBootSweepResumesARunCutInsideAnInlineCall(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.CreateSession(context.Background(), "s1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	muteTitles(t, st, "s1")
+	ctx := context.Background()
+	call := core.ToolCall{ID: "cInline", Name: "probe.inline", Arguments: map[string]any{"n": "3"}}
+	if err := st.AppendMessage(ctx, "s1", core.NewUser("fetch it")); err != nil {
+		t.Fatalf("append user: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "s1", core.Assistant{ToolCalls: []core.ToolCall{call}}); err != nil {
+		t.Fatalf("append assistant: %v", err)
+	}
+
+	var ran atomic.Int32
+	tools := map[string]core.Tool{"probe.inline": {Description: "runs", Run: func(context.Context, map[string]any) (string, error) {
+		ran.Add(1)
+		return "unreachable", nil
+	}}}
+	prov := newWakeScripted("step", [][]core.ProviderStreamEvent{finalStep("continued")})
+	a := agent.NewAgent(prov, nil, 0)
+	a.SetLoopProvider(loop.Loop{})
+	s := NewServer(a, tools, st, nil, nil, nil)
+
+	waitFor(t, "the resume run finished", func() bool { return !s.runs.active("s1") })
+	if n := s.wakeLaunchCount("s1"); n != 1 {
+		t.Errorf("resume launches = %d, want 1", n)
+	}
+	if got := ran.Load(); got != 0 {
+		t.Errorf("the cut-off call ran %d time(s) after the restart, want 0", got)
+	}
+
+	msgs, err := st.GetMessages(ctx, "s1")
+	if err != nil {
+		t.Fatalf("read messages: %v", err)
+	}
+	results, notes := 0, 0
+	for _, m := range msgs {
+		switch v := m.(type) {
+		case core.ToolResult:
+			if v.ToolCallID != "cInline" {
+				continue
+			}
+			results++
+			if !strings.Contains(v.Content, "interrupted") {
+				t.Errorf("the landed result = %q, want the interrupted wording", v.Content)
+			}
+		case core.User:
+			if strings.Contains(v.Content, resumeNoteText) {
+				notes++
+			}
+		}
+	}
+	if results != 1 {
+		t.Errorf("results for the cut-off call = %d, want exactly 1", results)
+	}
+	if notes != 1 {
+		t.Errorf("resume notes = %d, want one", notes)
 	}
 }

@@ -17,7 +17,10 @@
 #   c. the answer runs exactly that command, once (the marker file holds one line), the agent
 #      continues by itself, the card settles, and the chat holds one resume note;
 #   d. the same for a verdict card: asked, killed, re-shown, answered - the tool result
-#      carries the recorded answer and the agent continues.
+#      carries the recorded answer and the agent continues;
+#   e. a kill AFTER the answer, while the approved command is still running: the restart
+#      lands the interrupted result carrying the decision, and the command does not run a
+#      second time (the marker file still holds one line).
 #
 # The kill is SIGKILL on purpose: a graceful stop cancels the waiting turn and persists a
 # failed result (the pre-change behavior), so only a crash reproduces the gap this round
@@ -229,5 +232,55 @@ case "$(curl -s -m 5 "$BASE/sessions/$SID2/verdicts")" in
   *) die "the answered verdict card is still pending" ;;
 esac
 step "ok: the verdict answer survived the restart and reached the agent"
+
+# --- e: a kill AFTER the answer never runs the decided command twice ------------------
+# The record persists before the gate wakes the command, so "answered, no result" is the
+# transcript's state for the WHOLE duration of the approved work. A restart must treat that as
+# "may have run" and land the interrupted result, never the command again.
+SID3="jrn-restart-$TAG-k"
+resp=$(curl -s -X POST "$BASE/sessions" -H 'Content-Type: application/json' -d "{\"id\":\"$SID3\"}")
+case "$resp" in *"$SID3"*) ;; *) die "POST /sessions answered no id: $resp" ;; esac
+MARKER3="$HOME_DIR/answer-kill-marker.txt"
+# The command writes its marker FIRST and then sleeps, so the marker proves the answer started
+# the work while the kill still lands inside it. cmd has no sleep: a loopback ping is one
+# second per hop; unix has sleep.
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*)
+    CMD3="echo omega-answer-kill-$TAG >> $MARKER3 & ping -n 20 127.0.0.1 >nul"
+    ;;
+  *)
+    CMD3="echo omega-answer-kill-$TAG >> $MARKER3; sleep 20"
+    ;;
+esac
+printf '{"session_id":"%s","messages":[{"role":"user","content":"!tool shell.run {\\"command\\":\\"%s\\"}"}]}' \
+  "$SID3" "$CMD3" >"$NROOT/chat3.json"
+curl -s -X POST "$BASE/chat" -H 'Content-Type: application/json' -d @"$NROOT/chat3.json" --max-time 20 >/dev/null || true
+
+poll_http "$BASE/sessions/$SID3/verdicts" "omega-answer-kill-$TAG" 30 \
+  || die "no approval card appeared for the kill-after-answer run (log: $LOG)"
+CARD3_ID=$(curl -s -m 5 "$BASE/sessions/$SID3/verdicts" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+[ -n "$CARD3_ID" ] || die "the kill-after-answer card names no id"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/sessions/$SID3/verdicts" \
+  -H 'Content-Type: application/json' -d "{\"card_id\":\"$CARD3_ID\",\"option_index\":1}")
+case "$code" in 200) ;; *) die "answering the kill-after-answer card answered $code" ;; esac
+poll_grep "$MARKER3" "omega-answer-kill-$TAG" 30 \
+  || die "the approved command never started before the kill ($MARKER3)"
+serve_kill_hard
+SERVE_PID=""
+boot_lane "$PORT" 0 || die "the lane did not come back after the kill inside the command (log: $LOG)"
+
+poll_http "$BASE/sessions/$SID3/transcript" "interrupted" 30 \
+  || die "the restarted run landed no interrupted result for the decided call (log: $LOG)"
+poll_http "$BASE/sessions/$SID3/transcript" "the run resumed after a restart" 30 \
+  || die "the kill-after-answer run left no resume note"
+poll_http "$BASE/sessions/$SID3/transcript" '"running":false' 30 \
+  || die "the kill-after-answer run never finished"
+LINES3=$(grep -c "omega-answer-kill-$TAG" "$MARKER3" 2>/dev/null || true)
+assert_eq "${LINES3:-0}" "1" "the decided command ran exactly once across the kill"
+case "$(curl -s -m 5 "$BASE/sessions/$SID3/verdicts")" in
+  *'"count":0'*) ;;
+  *) die "the answered kill-after-answer card is still pending" ;;
+esac
+step "ok: an answer that landed before a hard kill did not run its command twice"
 
 step "ok: restart-question complete"

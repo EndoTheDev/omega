@@ -2,21 +2,31 @@ package api
 
 // resume.go: the runs a restart cut short.
 //
-// A run leaves two durable traces behind: the pending_calls ledger (a call that had already
-// turned into a background dispatch) and the transcript's question cards (a card that waits
-// for the human). This sweep reads them at boot and picks the run back up from the SAVED
-// WIRE: the calls the wire left unanswered execute as the resume run's first turn, and the
-// calls that already ran are not in the batch, so nothing runs twice.
+// A run leaves three durable traces behind: the pending_calls ledger (a call that had already
+// turned into a background dispatch), the transcript's question cards (a card that waits for
+// the human) and the wire itself (the last assistant message's calls that no result answered).
+// This sweep reads them at boot and picks the run back up from the SAVED WIRE: the calls the
+// wire left unanswered execute as the resume run's first turn, and the calls that already ran
+// are not in the batch, so nothing runs twice.
 //
-// A call with a question card never ran past the gate - the gate asks before the tool runs -
-// so it is safe to execute again, and its tool capsule joins the card the human already saw.
-// A question without an answer stays a question: nothing runs until the human answers, and
-// the answer arrives through the hub's OnCardAnswered report (resumeAnswered) because no
-// live Ask waiter survived the restart.
+// What the traces say about a call decides what happens to it:
+//   - a call with an UNANSWERED card ran no further than the gate (the gate asks before the
+//     tool runs), so it stays a question and nothing executes until the human answers;
+//   - a call the human already ANSWERED and no result answered back may have run - the record
+//     persists before the gate wakes and the command starts at once - so it lands the
+//     interrupted result that carries the decision, and is never run again;
+//   - a call with no card at all may have run too (an inline call the process died inside), so
+//     it lands the interrupted result as well.
+//
+// A question stays answerable across the restart through the hub's own rehydration, and its
+// answer runs the call the human was shown (resumeAnswered) because no live Ask waiter
+// survived the process.
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
@@ -30,6 +40,11 @@ const resumeNoteText = "[the run resumed after a restart]"
 // interruptedText is the result a call whose answer was lost gets. The wording is the boot
 // recovery sweep's long-standing contract - the agent is told the truth and decides.
 const interruptedText = "[interrupted: the tool result was lost to a restart - the call never reported; inspect its effects and retry if needed]"
+
+// answerNotStartedText tells the human in the chat that an answer could not be applied
+// because the session holds another run. The call stays pending, so a later boot still owns
+// the decision.
+const answerNotStartedText = "[the answer could not start the interrupted run: the chat is busy with another run - the call stays pending]"
 
 // recoverInterruptedRuns is the boot sweep. It replaces the pre-change recoverPendingCalls:
 // the ledger is still the first trace it reads, but a call that waits on a human is no
@@ -70,6 +85,19 @@ func (s *Server) recoverInterruptedRuns() {
 		}
 	}
 
+	// The wire's own trace: a session whose last assistant message asks for calls no result
+	// answered. A call the process died inside an inline tool leaves neither a ledger row nor
+	// a card, so the transcript is the only place that names it.
+	for _, sessionID := range s.unfinishedRuns() {
+		if isEphemeralID(sessionID) {
+			continue
+		}
+		if _, seen := batches[sessionID]; !seen {
+			order = append(order, sessionID)
+			batches[sessionID] = nil
+		}
+	}
+
 	for _, sessionID := range order {
 		plans := s.resumePlans(sessionID, batches[sessionID], questions)
 		if len(plans) == 0 {
@@ -85,12 +113,26 @@ func (s *Server) recoverInterruptedRuns() {
 }
 
 // resumePlans turns one session's durable traces into the resume batch, settling every ledger
-// row it consumes. A question with no answer keeps its ledger row (the wire's placeholder and
-// the answering path both read it) and contributes no plan.
+// row it consumes, in the wire's own call order. An unanswered question contributes no plan;
+// a call the human decided lands the decision as an interrupted result, never a re-run.
 func (s *Server) resumePlans(sessionID string, pending []agent.PendingCall, questions map[string]agent.DurableQuestion) []agent.ResumeCall {
 	lgr := s.Logger()
-	var plans []agent.ResumeCall
+	tailCalls := s.unansweredTail(sessionID)
+	tail := make(map[string]core.ToolCall, len(tailCalls))
+	for _, c := range tailCalls {
+		tail[c.ID] = c
+	}
+	plans := map[string]agent.ResumeCall{}
 	seen := map[string]bool{}
+	var planned []string
+	plan := func(call core.ToolCall, result *core.ToolResult) {
+		if _, dup := plans[call.ID]; dup {
+			return
+		}
+		plans[call.ID] = agent.ResumeCall{ToolCall: call, Result: result}
+		planned = append(planned, call.ID)
+	}
+
 	for _, pc := range pending {
 		call := core.ToolCall{ID: pc.CallID, Name: pc.ToolName}
 		if pc.Arguments != "" {
@@ -107,27 +149,31 @@ func (s *Server) resumePlans(sessionID string, pending []agent.PendingCall, ques
 			lgr.Errorf("boot settle %s (%s): %v", pc.ToolName, pc.CallID, err)
 		}
 		if asked {
-			// Answered in a process that died before the result landed: run the call the human
-			// decided, and the tool capsule answers with the recorded decision.
-			plans = append(plans, agent.ResumeCall{ToolCall: call})
+			// Decided in a process that died before the result landed. The record persists
+			// before the gate wakes, so the call may have run: the decision stands, and the
+			// agent is told its result was lost instead of the work running a second time.
+			if lgr != nil {
+				lgr.Printf("boot recovery: answered call %s (%s, session %s) lands the interrupted result", pc.ToolName, pc.CallID, sessionID)
+			}
+			plan(call, decidedInterruptedResult(call, *q.Answer))
 			continue
 		}
 		if lgr != nil {
 			lgr.Printf("boot recovery: pending call %s (%s, session %s) lands the interrupted result", pc.ToolName, pc.CallID, sessionID)
 		}
-		plans = append(plans, agent.ResumeCall{ToolCall: call, Result: interruptedResult(call)})
+		plan(call, interruptedResult(call))
 	}
 
 	// The questions whose call never reached the ledger: an inline call blocked in the gate
 	// when the process died. The wire is the only record of the call itself.
-	tail := s.unansweredTail(sessionID)
 	for key, q := range questions {
 		session, callID := splitQuestionKey(key)
 		if session != sessionID || callID == "" || seen[callID] {
 			continue
 		}
-		call, ok := tail[callID]
-		if !ok {
+		seen[callID] = true
+		call, onWire := tail[callID]
+		if !onWire {
 			continue
 		}
 		if q.Answer == nil {
@@ -148,9 +194,41 @@ func (s *Server) resumePlans(sessionID string, pending []agent.PendingCall, ques
 			}
 			continue
 		}
-		plans = append(plans, agent.ResumeCall{ToolCall: call})
+		if lgr != nil {
+			lgr.Printf("boot recovery: answered call %s (%s, session %s) lands the interrupted result", call.Name, call.ID, sessionID)
+		}
+		plan(call, decidedInterruptedResult(call, *q.Answer))
 	}
-	return plans
+
+	// Every other call of the wire's tail: the process died inside it. No ledger row and no
+	// card named it, so it may have run - it lands the interrupted result and never a re-run.
+	for _, call := range tailCalls {
+		if seen[call.ID] {
+			continue
+		}
+		seen[call.ID] = true
+		if lgr != nil {
+			lgr.Printf("boot recovery: %s (%s, session %s) was cut off by the restart - lands the interrupted result", call.Name, call.ID, sessionID)
+		}
+		plan(call, interruptedResult(call))
+	}
+
+	// The wire's order first (a provider wants the results in the order its calls came), then
+	// any call the wire's tail no longer carries.
+	out := make([]agent.ResumeCall, 0, len(planned))
+	for _, call := range tailCalls {
+		if p, ok := plans[call.ID]; ok {
+			out = append(out, p)
+			delete(plans, call.ID)
+		}
+	}
+	for _, callID := range planned {
+		if p, ok := plans[callID]; ok {
+			out = append(out, p)
+			delete(plans, callID)
+		}
+	}
+	return out
 }
 
 // resumeAnswered runs the work an answer releases when the asking run is gone (the hub's
@@ -182,14 +260,27 @@ func (s *Server) resumeAnswered(card core.QuestionPrompt, _ core.QuestionAnswer)
 		}
 		return
 	}
-	if err := s.yieldLedger.Settle(card.SessionID, card.CallID); err != nil && lgr != nil {
-		lgr.Errorf("answer settle %s (%s): %v", call.Name, call.ID, err)
+	if s.runs.active(card.SessionID) {
+		// A run the human started after the restart holds the session: this answer cannot
+		// start its own, so the chat says so and the call stays pending for a later boot.
+		s.steers.push(card.SessionID, queuedWake, []core.Message{core.NewUser(answerNotStartedText)})
+		if lgr != nil {
+			lgr.Printf("resume after the answer to %s: the session holds a live run - the call stays pending", call.ID)
+		}
+		return
 	}
 	s.steers.push(card.SessionID, queuedWake, []core.Message{core.NewUser(resumeNoteText)})
 	if _, err := s.launchResume(card.SessionID, []agent.ResumeCall{{ToolCall: call}}); err != nil {
+		// The decision did not start: say it in the chat and keep the ledger row, so the next
+		// boot still owns the call instead of the answer vanishing into a log line.
+		s.steers.push(card.SessionID, queuedWake, []core.Message{core.NewUser(answerNotStartedText)})
 		if lgr != nil {
 			lgr.Errorf("resume after the answer to %s: %v", call.ID, err)
 		}
+		return
+	}
+	if err := s.yieldLedger.Settle(card.SessionID, card.CallID); err != nil && lgr != nil {
+		lgr.Errorf("answer settle %s (%s): %v", call.Name, call.ID, err)
 	}
 }
 
@@ -235,9 +326,33 @@ func (s *Server) durableQuestions() map[string]agent.DurableQuestion {
 	return out
 }
 
-// unansweredTail returns the session's active-wire calls that no result answered, by call id.
-func (s *Server) unansweredTail(sessionID string) map[string]core.ToolCall {
-	out := map[string]core.ToolCall{}
+// unfinishedRuns reads the sessions whose wire ends in unanswered calls. A store that cannot
+// answer the read reports none: the pre-change behaviour, never a failed boot.
+func (s *Server) unfinishedRuns() []string {
+	store := s.Store()
+	if store == nil {
+		return nil
+	}
+	us, ok := store.(agent.UnfinishedRunStore)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	ids, err := us.UnfinishedRuns(ctx)
+	if err != nil {
+		if lgr := s.Logger(); lgr != nil {
+			lgr.Errorf("boot recovery: read the unfinished runs: %v", err)
+		}
+		return nil
+	}
+	return ids
+}
+
+// unansweredTail returns the session's active-wire calls that no result answered, in the
+// order the assistant message asked for them.
+func (s *Server) unansweredTail(sessionID string) []core.ToolCall {
+	var out []core.ToolCall
 	store := s.Store()
 	if store == nil || sessionID == "" {
 		return out
@@ -263,7 +378,7 @@ func (s *Server) unansweredTail(sessionID string) map[string]core.ToolCall {
 		if a, ok := msgs[i].(core.Assistant); ok && len(a.ToolCalls) > 0 {
 			for _, call := range a.ToolCalls {
 				if call.ID != "" && !answered[call.ID] {
-					out[call.ID] = call
+					out = append(out, call)
 				}
 			}
 			break
@@ -276,6 +391,29 @@ func (s *Server) unansweredTail(sessionID string) map[string]core.ToolCall {
 // the model inspects the effects instead of assuming the call never happened.
 func interruptedResult(call core.ToolCall) *core.ToolResult {
 	res := core.NewToolResult(interruptedText, call.ID, true)
+	return &res
+}
+
+// decidedInterruptedResult is the result of a call the human decided whose execution a restart
+// cut off. The decision stands and the command is NOT run again: the record persists before the
+// gate wakes, so the work may already have run once. The agent is told which decision it was and
+// that the outcome is unknown.
+func decidedInterruptedResult(call core.ToolCall, answer core.QuestionAnswer) *core.ToolResult {
+	decision := "the human answered"
+	switch {
+	case answer.Expired:
+		decision = "the card expired, so nothing was approved"
+	case answer.Skipped:
+		decision = "the human skipped the card"
+	case strings.TrimSpace(answer.Text) != "":
+		decision = "the human answered: " + truncate(strings.TrimSpace(answer.Text), 200)
+	case answer.Option != "":
+		decision = "the human chose " + answer.Option
+	case answer.OptionIndex > 0:
+		decision = "the human picked option " + fmt.Sprint(answer.OptionIndex)
+	}
+	text := "[interrupted: " + decision + " for " + call.Name + ", and the restart lost its result - the work may have run once; inspect its effects and do not repeat it blindly]"
+	res := core.NewToolResult(text, call.ID, true)
 	return &res
 }
 

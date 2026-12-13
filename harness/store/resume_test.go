@@ -88,3 +88,60 @@ func TestDurableQuestionsReadsTheTranscript(t *testing.T) {
 		}
 	}
 }
+
+// TestUnfinishedRunsReadsTheWireTail: the sessions a run cut short leaves behind are the ones
+// whose newest ASSISTANT row asks for calls; a turn whose results landed, or a session that
+// ended on an answer, is finished and answers nothing.
+func TestUnfinishedRunsReadsTheWireTail(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+
+	// cut: the process died inside the last call - no result landed.
+	if err := st.CreateSession(ctx, "cut", "", ""); err != nil {
+		t.Fatalf("create cut session: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "cut", core.NewUser("run it")); err != nil {
+		t.Fatalf("append user: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "cut", core.Assistant{ToolCalls: []core.ToolCall{{ID: "c1", Name: "shell.run"}}}); err != nil {
+		t.Fatalf("append assistant: %v", err)
+	}
+
+	// done: every call answered, the turn completed with a text answer.
+	if err := st.CreateSession(ctx, "done", "", ""); err != nil {
+		t.Fatalf("create done session: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "done", core.NewUser("run it")); err != nil {
+		t.Fatalf("append user: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "done", core.Assistant{ToolCalls: []core.ToolCall{{ID: "c2", Name: "shell.run"}}}); err != nil {
+		t.Fatalf("append assistant: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "done", core.NewToolResult("ok", "c2", false)); err != nil {
+		t.Fatalf("append result: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "done", core.Assistant{Content: "all finished"}); err != nil {
+		t.Fatalf("append answer: %v", err)
+	}
+
+	// idle: a user turn the process never answered - no call was ever executed, so there is
+	// no unfinished call to land.
+	if err := st.CreateSession(ctx, "idle", "", ""); err != nil {
+		t.Fatalf("create idle session: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "idle", core.NewUser("hello")); err != nil {
+		t.Fatalf("append idle user: %v", err)
+	}
+
+	ids, err := st.UnfinishedRuns(ctx)
+	if err != nil {
+		t.Fatalf("unfinished runs: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != "cut" {
+		t.Fatalf("unfinished runs = %v, want exactly the session whose wire ends in a call", ids)
+	}
+}

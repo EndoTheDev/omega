@@ -18,6 +18,37 @@ import (
 )
 
 var _ agent.QuestionStore = (*Store)(nil)
+var _ agent.UnfinishedRunStore = (*Store)(nil)
+
+// UnfinishedRuns lists this home's sessions whose saved wire ends in calls no result
+// answered: the last ASSISTANT row asks for tool calls, and a turn's results only land
+// together after its calls return, so that shape is a run the process died inside.
+// Delegated agent sessions keep their own rule (their runs are driven by a parent run and
+// are not resumed here), so a router home answers for its own chats only.
+func (s *Store) UnfinishedRuns(ctx context.Context) ([]string, error) {
+	query := `SELECT m.session_id FROM messages m
+		 WHERE m.role = 'assistant'
+		   AND m.payload LIKE '%"tool_calls"%'
+		   AND m.seq = (SELECT MAX(x.seq) FROM messages x
+		                WHERE x.session_id = m.session_id AND x.role = 'assistant')`
+	if s.identity == "" {
+		query += ` AND m.session_id IN (SELECT id FROM sessions WHERE agent = 'default')`
+	}
+	rows, err := s.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
 
 // DurableQuestions lists every card the home's transcripts hold whose tool call no result
 // answered (agent.QuestionStore). A store that is its home's main handle reports the agent
@@ -132,6 +163,7 @@ func (s *Store) durableQuestions(ctx context.Context) ([]agent.DurableQuestion, 
 					// configured timer stays the rule for a question asked in a live session.
 					TimeoutS: 0,
 					CallID:   card.CallID,
+					Kind:     card.Kind,
 					IssuedAt: parseCardTime(card.Timestamp),
 				},
 			}

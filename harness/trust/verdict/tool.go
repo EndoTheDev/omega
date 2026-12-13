@@ -82,6 +82,7 @@ func (p *verdictToolProvider) runRequest(ctx context.Context, args map[string]an
 		// The durable link: the resume run executes this same call, and the hub joins the
 		// card the human already saw instead of asking a second time.
 		CallID:    core.ToolCallIDFromContext(ctx),
+		Kind:      core.QuestionKindVerdict,
 		Title:     title,
 		Body:      body,
 		Options:   options,

@@ -171,7 +171,10 @@ func (h *Hub) hydrate() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		for _, dq := range cards {
-			if dq.SessionID == "" || dq.Prompt.ID == "" || h.byIDLocked(dq.Prompt.ID) != nil {
+			// A card with no call behind it cannot be answered into any work: an old row
+			// (written before cards carried the link) would sit pending forever and an
+			// answer to it would run nothing.
+			if dq.SessionID == "" || dq.Prompt.ID == "" || dq.Prompt.CallID == "" || h.byIDLocked(dq.Prompt.ID) != nil {
 				continue
 			}
 			state := &cardState{
@@ -262,7 +265,9 @@ func (h *Hub) Ask(ctx context.Context, card core.QuestionPrompt) (core.QuestionA
 
 	// Persist the card BEFORE the pause. The session is card.SessionID (persistAs never
 	// scans); best effort, the question itself never fails on a persistence problem.
-	h.persistAs(card.SessionID, core.NewQuestionCard(card.ID, card.CallID, card.Title, card.Body, card.Options, card.Multi, card.AllowText, card.TimeoutS))
+	row := core.NewQuestionCard(card.ID, card.CallID, card.Title, card.Body, card.Options, card.Multi, card.AllowText, card.TimeoutS)
+	row.Kind = card.Kind
+	h.persistAs(card.SessionID, row)
 
 	h.mu.Lock()
 	h.cards = append(h.cards, state)

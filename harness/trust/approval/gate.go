@@ -513,6 +513,7 @@ func (g *Gate) humanCard(ctx context.Context, command string, o Outcome) (Outcom
 		// The durable link: the resume run executes this same call, and the hub joins the
 		// card the human already saw instead of asking a second time.
 		CallID: core.ToolCallIDFromContext(ctx),
+		Kind:   core.QuestionKindApproval,
 		Title:  title,
 		Body:   approvalBodyPrefix + o.Step + ": " + o.Reason,
 		Options: []core.QuestionOption{
@@ -564,8 +565,8 @@ func (g *Gate) humanAnswer(verdict core.QuestionAnswer) (Outcome, string) {
 // recordedCard re-reads a decision the human already made for this call. The restart lane
 // re-enters a call from the saved wire; its card is settled, so the gate runs on that answer -
 // a fresh risk assessment, a reviewer or a detector must never re-decide it. Only the gate's
-// OWN card counts (approvalBodyPrefix, the body this file composes): a verdict card on the
-// same call is the model's question, and its answer is not an approval decision.
+// OWN card counts (Kind, the tag this file sets): a verdict card on the same call is the
+// model's question, and its answer is not an approval decision.
 func (g *Gate) recordedCard(ctx context.Context) (Outcome, string, bool) {
 	callID := core.ToolCallIDFromContext(ctx)
 	if callID == "" {
@@ -576,7 +577,7 @@ func (g *Gate) recordedCard(ctx context.Context) (Outcome, string, bool) {
 		return Outcome{}, "", false
 	}
 	card, verdict, ok := hub.Resolved(agent.SessionIDFromContext(ctx), callID)
-	if !ok || !strings.HasPrefix(card.Body, approvalBodyPrefix) {
+	if !ok || card.Kind != core.QuestionKindApproval {
 		return Outcome{}, "", false
 	}
 	outcome, guidance := g.humanAnswer(verdict)

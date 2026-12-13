@@ -211,6 +211,33 @@ func TestFreshAskMintsItsOwnCard(t *testing.T) {
 	t.Fatal("the fresh ask never registered a card")
 }
 
+// TestCallLessLegacyCardIsNotRehydrated: a card written before cards carried the call link
+// cannot be answered into any work, so the hub does not show it as a pending question.
+func TestCallLessLegacyCardIsNotRehydrated(t *testing.T) {
+	dq := durableCard(time.Now().Add(-time.Hour))
+	dq.Prompt.CallID = ""
+	st := &durableStore{cards: []agent.DurableQuestion{dq}}
+	h := NewHub(st, nil)
+
+	if p := h.Pending("s1"); len(p) != 0 {
+		t.Fatalf("a call-less legacy card came back as pending: %+v", p)
+	}
+}
+
+// TestDurableCardKeepsItsKind: the tag the asking capsule wrote survives the rehydration, so a
+// decision re-read after a restart still knows whose question it answered.
+func TestDurableCardKeepsItsKind(t *testing.T) {
+	dq := durableCard(time.Now().Add(-time.Hour))
+	dq.Prompt.Kind = core.QuestionKindApproval
+	st := &durableStore{cards: []agent.DurableQuestion{dq}}
+	h := NewHub(st, nil)
+
+	p := h.Pending("s1")
+	if len(p) != 1 || p[0].Kind != core.QuestionKindApproval {
+		t.Fatalf("rehydrated cards = %+v, want the approval kind", p)
+	}
+}
+
 // waitForJoin waits until the card is parked on, so the answer cannot win the race.
 func waitForJoin(t *testing.T, h *Hub, callID string) {
 	t.Helper()
