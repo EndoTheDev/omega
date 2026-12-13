@@ -1,11 +1,13 @@
 package store
 
-// capture_test.go: the capture line's one-way format. The receipt this test owes the
-// store-format door: a file holding capture lines boots, folds and reads back with the
-// conversation intact, and the capture copies come back whole.
+// capture_test.go: the records' one-way format. The receipt this test owes the
+// store-format door: a home holding records boots, folds and reads them back with the
+// conversation intact, and the record copies come back whole - the session file itself
+// never carries one.
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,7 +15,7 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-func TestCaptureLinesSurviveBootAndLeaveTheConversationAlone(t *testing.T) {
+func TestRecordsSurviveBootAndLeaveTheConversationAlone(t *testing.T) {
 	ctx := context.Background()
 	dsn := filepath.Join(t.TempDir(), "captures.db")
 	s, err := Open(dsn)
@@ -42,6 +44,11 @@ func TestCaptureLinesSurviveBootAndLeaveTheConversationAlone(t *testing.T) {
 	}
 	if err := s.AppendCapture(ctx, "s1", capture); err != nil {
 		t.Fatalf("append capture: %v", err)
+	}
+	if raw, rerr := os.ReadFile(filepath.Join(s.sessionsDir, "s1.jsonl")); rerr != nil {
+		t.Fatalf("read session file: %v", rerr)
+	} else if strings.Contains(string(raw), `"kind":"capture"`) {
+		t.Fatalf("the call still lands in the session file: %s", raw)
 	}
 	if err := s.AppendMessage(ctx, "s1", core.NewAssistant("second")); err != nil {
 		t.Fatalf("append assistant: %v", err)

@@ -70,6 +70,33 @@ func TestCapturesRoutePrefersTheSessionCopy(t *testing.T) {
 	}
 }
 
+func TestCapturesRouteSeedsTheRingFromTheChatsRecords(t *testing.T) {
+	ctx := &core.Context{}
+	store := &fakeCaptureStore{}
+	ctx.ApplyOffer("store", "store", store)
+	store.got = append(store.got, sampleCapture("cap-old-1", "s1", 24), sampleCapture("cap-old-2", "s1", 24))
+
+	ring := NewCaptureRing(0)
+	rt := newRoutes(ctx, ring, "")
+	res := httptest.NewRecorder()
+	rt.handleCaptures(res, httptest.NewRequest(http.MethodGet, "/developer/captures?session=s1&limit=1", nil))
+	got := decodeBody[capturesResponse](t, res)
+	if got.Source != "session" || len(got.Captures) != 1 || got.Captures[0].ID != "cap-old-2" {
+		t.Fatalf("scoped page = %+v, want the newest record only", got)
+	}
+	if ring.Len() != 2 {
+		t.Fatalf("ring = %d after the chat was opened, want both persisted records (the restart seed)", ring.Len())
+	}
+
+	// The unscoped read is the ring's: after a restart the seed is what makes it answer.
+	res = httptest.NewRecorder()
+	rt.handleCaptures(res, httptest.NewRequest(http.MethodGet, "/developer/captures", nil))
+	live := decodeBody[capturesResponse](t, res)
+	if live.Source != "live" || len(live.Captures) != 2 || live.Captures[0].ID != "cap-old-1" {
+		t.Fatalf("ring page = %+v, want the seeded records", live)
+	}
+}
+
 func TestRequestsRouteReadsNewestFirstWithoutTheWireText(t *testing.T) {
 	captures := NewCaptureRing(0)
 	for i := 0; i < 3; i++ {
@@ -389,13 +416,35 @@ func (f fakeSessionStore) GetSession(context.Context, string) (core.Session, err
 	return f.sess, nil
 }
 
+func TestWarmReadsTheStoreOncePerChat(t *testing.T) {
+	ctx := &core.Context{}
+	store := &fakeCaptureStore{}
+	ctx.ApplyOffer("store", "store", store)
+	store.got = append(store.got, sampleCapture("cap-1", "s1", 24))
+	ring := NewCaptureRing(0)
+	rt := newRoutes(ctx, ring, "")
+
+	rt.warm("s1")
+	if store.reads != 1 || ring.Len() != 1 {
+		t.Fatalf("first warm: %d store read(s), ring %d, want 1 and 1", store.reads, ring.Len())
+	}
+	// The ring now holds the chat, so the next wake of the same chat (the panel polls)
+	// must not read the records file again.
+	rt.warm("s1")
+	if store.reads != 1 {
+		t.Fatalf("a second warm of a chat already in the ring read the store again (%d reads)", store.reads)
+	}
+}
+
 // fakeCaptureStore is this test's store face: the session-copy read the panel's captures
 // route prefers.
 type fakeCaptureStore struct {
-	got []core.ModelCapture
+	got   []core.ModelCapture
+	reads int
 }
 
 func (f *fakeCaptureStore) Captures(_ context.Context, sessionID string, limit int) ([]core.ModelCapture, error) {
+	f.reads++
 	var out []core.ModelCapture
 	for _, c := range f.got {
 		if sessionID == "" || c.Session == sessionID {

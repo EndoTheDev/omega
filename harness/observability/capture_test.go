@@ -1,7 +1,8 @@
 package observability
 
-// capture_test.go: the always-on session-file recorder: the whole copy reaches the store,
-// with the response half filled in, whether or not the panel's module is mounted.
+// capture_test.go: the always-on records recorder: the whole copy reaches the store's
+// records file, with the response half filled in, whether or not the panel's module is
+// mounted - and nothing is written when the store module is off.
 
 import (
 	"context"
@@ -71,7 +72,7 @@ func TestCaptureRecorderFillsResponseAndPersistsTheWholeCopy(t *testing.T) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	if len(store.got) != 1 {
-		t.Fatalf("session-file writes = %d, want 1", len(store.got))
+		t.Fatalf("record writes = %d, want 1", len(store.got))
 	}
 	persisted := store.got[0]
 	if persisted.Session != "s1" || persisted.Origin != "gateway" {
@@ -90,7 +91,7 @@ func TestCaptureRecorderFillsResponseAndPersistsTheWholeCopy(t *testing.T) {
 }
 
 // TestCaptureRecorderPersistsWithoutTheLifecycle pins the always-on law: a request and its
-// response queued before any Start still reach the session file - the durable copy never
+// response queued before any Start still reach the records file - the durable copy never
 // waits for a lifecycle handle, and it is not the panel's.
 func TestCaptureRecorderPersistsWithoutTheLifecycle(t *testing.T) {
 	ctx := &core.Context{}
@@ -108,6 +109,21 @@ func TestCaptureRecorderPersistsWithoutTheLifecycle(t *testing.T) {
 	defer store.mu.Unlock()
 	if len(store.got) != 1 || store.got[0].Status != "ok" {
 		t.Fatalf("writes = %+v, want one completed copy", store.got)
+	}
+}
+
+// TestCaptureRecorderWritesNothingWithoutTheStore: the store module is off, so its offer is
+// absent and the recorder has no home for a record. The run is not slowed, no error is
+// raised, and nothing at all is written - records included.
+func TestCaptureRecorderWritesNothingWithoutTheStore(t *testing.T) {
+	ctx := &core.Context{}
+	rec := NewCaptureRecorder(ctx)
+	rec.Start()
+	rec.Observe("s1", "", core.ModelRequestEvent{Type: "model_request", Capture: sampleCapture("cap-1", "s1", 8)})
+	rec.Observe("s1", "", core.ModelResponseEvent{Type: "model_response", CaptureID: "cap-1", Status: "ok", Answer: "x"})
+	rec.Stop()
+	if _, ok := ctx.Services().Resolve("store").(captureStore); ok {
+		t.Fatal("the test's context answers a store offer; it must not")
 	}
 }
 

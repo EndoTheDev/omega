@@ -220,6 +220,11 @@ func (s *Store) deleteSessions(ctx context.Context, ids []string) error {
 				firstErr = derr
 			}
 		}
+		// The chat's records (data/records/<chat>.jsonl and its parts) are the session
+		// file's sibling in ownership: they live exactly as long as the chat does.
+		if rerr := s.removeRecords(victim); rerr != nil && firstErr == nil {
+			firstErr = rerr
+		}
 		if rerr := os.Remove(path); rerr != nil && !os.IsNotExist(rerr) {
 			if firstErr == nil {
 				firstErr = rerr

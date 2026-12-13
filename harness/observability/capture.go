@@ -1,10 +1,12 @@
 package observability
 
-// capture.go: the always-on session-file copy of each model call. The loop hands one
+// capture.go: the always-on durable copy of each model call. The loop hands one
 // core.ModelCapture to the spine before every provider call; this recorder matches the
-// response to its request and appends the whole copy to the session file. It is ALWAYS
-// ON: the panel that reads the live ring is a separate, toggleable capsule, so a model
-// call is on record whether or not that panel is mounted.
+// response to its request and appends the whole copy to the chat's records file
+// (data/records/<chat>.jsonl, the store's own layout). It is ALWAYS ON: the panel that
+// reads the live ring is a separate, toggleable capsule, so a model call is on record
+// whether or not that panel is mounted. With the store capsule off nothing is written, and
+// that includes the records.
 //
 // Only the writer needs Start (it owns a goroutine; the goroutine fence forbids starting
 // one at mount).
@@ -165,7 +167,7 @@ func (c *CaptureRecorder) writeLoop(quit <-chan struct{}) {
 }
 
 // captureStore is this capsule's own consumer face for the "store" offer: append one
-// capture line. No core-named seam type exists for it.
+// model-call record to the chat's records file. No core-named seam type exists for it.
 type captureStore interface {
 	AppendCapture(ctx context.Context, sessionID string, capture core.ModelCapture) error
 }

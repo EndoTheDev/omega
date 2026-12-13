@@ -216,6 +216,13 @@ func appendLines(path string, lines ...fileLine) (before, wrote int64, err error
 		}
 		buf.Write(b)
 	}
+	return appendBytes(path, buf.Bytes())
+}
+
+// appendBytes is the one-write append every file in the home shares (session files and
+// record files alike): one Write of whole lines, rolled back to the pre-append size on a
+// short write, so a failed append never leaves a fragment for the next one to merge into.
+func appendBytes(path string, data []byte) (before, wrote int64, err error) {
 	if info, serr := os.Stat(path); serr == nil {
 		before = info.Size()
 	}
@@ -223,7 +230,7 @@ func appendLines(path string, lines ...fileLine) (before, wrote int64, err error
 	if err != nil {
 		return before, 0, err
 	}
-	n, werr := f.Write(buf.Bytes())
+	n, werr := f.Write(data)
 	cerr := f.Close()
 	if werr == nil {
 		werr = cerr
