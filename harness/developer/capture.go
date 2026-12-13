@@ -1,8 +1,10 @@
 package developer
 
 // capture.go: the panel's read source. The spine's model-call events land in a bounded
-// ring the panel's "received" and "request log" views read; the durable session-file copy
-// is the observability capsule's, always on whether this module is mounted or not.
+// ring the panel's "received" and "request log" views read; the durable copy is the
+// observability capsule's, always on whether this module is mounted or not, and it now
+// lives in the chat's own records file. Opening a chat seeds the ring from that file, so a
+// restart does not empty the panel (Warm).
 
 import (
 	"fmt"
@@ -46,6 +48,13 @@ func (r *CaptureRing) Len() int {
 	return int(min(r.seq, uint64(len(r.buf))))
 }
 
+// appendLocked stores one bounded copy. Callers hold the mutex.
+func (r *CaptureRing) appendLocked(c core.ModelCapture) {
+	r.seq++
+	r.buf[r.next] = c
+	r.next = (r.next + 1) % len(r.buf)
+}
+
 // Append stores one capture, bounding its live text first. A full ring overwrites the
 // oldest slot: the newest calls always win.
 func (r *CaptureRing) Append(c core.ModelCapture) {
@@ -55,9 +64,35 @@ func (r *CaptureRing) Append(c core.ModelCapture) {
 	boundCapture(&c)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.seq++
-	r.buf[r.next] = c
-	r.next = (r.next + 1) % len(r.buf)
+	r.appendLocked(c)
+}
+
+// Warm seeds a chat's persisted records into the ring when the chat is opened. The ring
+// starts empty at boot, so without a seed the panel's ring-backed views would answer
+// nothing until the next call. A session already in the ring is left alone: those copies
+// are live and NEWER than any record on disk, so re-seeding would put old calls after new
+// ones. Seeded copies obey the live ceiling - the records file keeps the whole text.
+func (r *CaptureRing) Warm(session string, captures []core.ModelCapture) {
+	if session == "" || len(captures) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := int(min(r.seq, uint64(len(r.buf))))
+	start := (r.next - n + len(r.buf)) % len(r.buf)
+	for i := 0; i < n; i++ {
+		if r.buf[(start+i)%len(r.buf)].Session == session {
+			return
+		}
+	}
+	if len(captures) > len(r.buf) {
+		captures = captures[len(captures)-len(r.buf):]
+	}
+	for _, c := range captures {
+		c.Sections = append([]core.CaptureSection(nil), c.Sections...)
+		boundCapture(&c)
+		r.appendLocked(c)
+	}
 }
 
 // Apply fills the response half of the capture with the given id. A miss is a stream that

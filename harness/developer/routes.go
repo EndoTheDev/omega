@@ -50,8 +50,9 @@ func newRoutes(ctx *core.Context, captures *CaptureRing, home string) *Routes {
 }
 
 type capturesResponse struct {
-	// Source says where the copies came from: "session" is the whole persisted copy,
-	// "live" is the bounded in-memory ring.
+	// Source says where the copies came from: "session" is the chat's durable copy (its
+	// records file, or an old session file standing in as the fallback), "live" is the
+	// bounded in-memory ring.
 	Source   string              `json:"source"`
 	Captures []core.ModelCapture `json:"captures"`
 	Returned int                 `json:"returned"`
@@ -61,8 +62,10 @@ type capturesResponse struct {
 	CapacityBytes int `json:"capacity_bytes,omitempty"`
 }
 
-// handleCaptures serves GET /developer/captures. A session parameter reads the
-// untruncated session-file copies; without one the live ring answers.
+// handleCaptures serves GET /developer/captures. A session parameter reads the chat's
+// durable records (its records file, or an old session file as the fallback) and seeds the
+// ring from them - that read is the "chat opened" moment, and after a restart it is what
+// puts the newest calls back in memory; without a session the live ring answers.
 func (rt *Routes) handleCaptures(w http.ResponseWriter, r *http.Request) {
 	if !getOnly(w, r) {
 		return
@@ -77,8 +80,12 @@ func (rt *Routes) handleCaptures(w http.ResponseWriter, r *http.Request) {
 	if session != "" {
 		if rt.ctx != nil {
 			if st, ok := rt.ctx.Services().Resolve("store").(captureStore); ok {
-				persisted, err := st.Captures(context.Background(), session, limit)
+				// One read answers both jobs: the page (limit) and the ring seed (the whole
+				// window the ring can hold).
+				persisted, err := st.Captures(context.Background(), session, max(limit, CaptureRingCap))
 				if err == nil {
+					rt.captures.Warm(session, persisted)
+					persisted = newest(persisted, limit)
 					if persisted == nil {
 						persisted = []core.ModelCapture{}
 					}
@@ -105,6 +112,31 @@ func (rt *Routes) handleCaptures(w http.ResponseWriter, r *http.Request) {
 		Capacity:      rt.captures.Capacity(),
 		CapacityBytes: CaptureLiveMax,
 	})
+}
+
+// warm seeds the ring from the chat's durable records before a ring-backed read, so the
+// request log keeps answering after a restart instead of starting from an empty ring.
+func (rt *Routes) warm(session string) {
+	if session == "" || rt.captures == nil || rt.ctx == nil {
+		return
+	}
+	st, ok := rt.ctx.Services().Resolve("store").(captureStore)
+	if !ok {
+		return
+	}
+	records, err := st.Captures(context.Background(), session, CaptureRingCap)
+	if err != nil {
+		return
+	}
+	rt.captures.Warm(session, records)
+}
+
+// newest keeps the last limit copies of an oldest-first list.
+func newest(captures []core.ModelCapture, limit int) []core.ModelCapture {
+	if limit > 0 && len(captures) > limit {
+		return captures[len(captures)-limit:]
+	}
+	return captures
 }
 
 // requestRow is one model call's request log line: what was sent, what came back, and how
@@ -144,7 +176,9 @@ func (rt *Routes) handleRequests(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit := parseBounded(q.Get("limit"), captureLimitDefault, captureLimitMax)
 	rows := make([]requestRow, 0, limit)
-	captures := rt.captures.Page(strings.TrimSpace(q.Get("session")), limit)
+	scoped := strings.TrimSpace(q.Get("session"))
+	rt.warm(scoped)
+	captures := rt.captures.Page(scoped, limit)
 	// The log reads newest first: the last call is the one a reader wants.
 	for i := len(captures) - 1; i >= 0; i-- {
 		c := captures[i]

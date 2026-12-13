@@ -47,6 +47,60 @@ func TestCaptureRingKeepsTheNewestSixtyFour(t *testing.T) {
 	}
 }
 
+func TestCaptureRingWarmSeedsAReopenedChatOnce(t *testing.T) {
+	ring := NewCaptureRing(0)
+	seeded := make([]core.ModelCapture, 0, 3)
+	for i := 0; i < 3; i++ {
+		seeded = append(seeded, sampleCapture(fmt.Sprintf("old-%d", i), "chat-a", 8))
+	}
+	ring.Warm("chat-a", seeded)
+	if got := ring.Len(); got != 3 {
+		t.Fatalf("len = %d after a warm read, want the 3 persisted records", got)
+	}
+	page := ring.Page("chat-a", 0)
+	if page[0].ID != "old-0" || page[2].ID != "old-2" {
+		t.Fatalf("warm page = %s..%s, want the records oldest first", page[0].ID, page[2].ID)
+	}
+
+	// A call already in the ring is newer than anything on disk: re-seeding would put old
+	// calls after new ones, so the second read adds nothing.
+	ring.Append(sampleCapture("live-1", "chat-a", 8))
+	ring.Warm("chat-a", seeded)
+	if got := ring.Len(); got != 4 {
+		t.Fatalf("len = %d after a second warm, want 4 (the seed must not repeat)", got)
+	}
+	if last := ring.Page("chat-a", 0); last[len(last)-1].ID != "live-1" {
+		t.Fatalf("newest = %q, want the live call to stay newest", last[len(last)-1].ID)
+	}
+
+	// Another chat's records seed the ring too - the panel shows whichever chat is open.
+	other := []core.ModelCapture{sampleCapture("b-1", "chat-b", 8), sampleCapture("b-2", "chat-b", 8)}
+	ring.Warm("chat-b", other)
+	if got := ring.Page("chat-b", 0); len(got) != 2 {
+		t.Fatalf("chat-b warm = %d, want 2", len(got))
+	}
+}
+
+func TestCaptureRingWarmKeepsTheLiveCeiling(t *testing.T) {
+	ring := NewCaptureRing(0)
+	big := core.ModelCapture{
+		ID: "cap-old-big", Session: "chat-big", Model: "m",
+		Sections: []core.CaptureSection{{Name: "system", Text: strings.Repeat("z", 400<<10), Bytes: 400 << 10}},
+		Bytes:    400 << 10,
+	}
+	ring.Warm("chat-big", []core.ModelCapture{big})
+	page := ring.Page("chat-big", 0)
+	if len(page) != 1 {
+		t.Fatalf("warm page = %d, want 1", len(page))
+	}
+	if !page[0].Truncated {
+		t.Fatal("a seeded copy over the live ceiling is not marked truncated")
+	}
+	if page[0].Bytes != 400<<10 {
+		t.Fatalf("bytes = %d, want the record's own wire size", page[0].Bytes)
+	}
+}
+
 func TestCaptureRingBoundsTheLiveCopyAndMarksIt(t *testing.T) {
 	ring := NewCaptureRing(0)
 	const size = 200 << 10

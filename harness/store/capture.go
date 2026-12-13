@@ -1,12 +1,11 @@
 package store
 
-// capture.go: the developer panel's durable half. One capture line per model call, at the
-// session file's tail, appended and never rewritten - the same one-way format every other
-// line obeys.
+// capture.go: the store's face for the model-call records. The durable copy lives in the
+// chat's own records file (records.go); the session file is the old home and is still READ
+// as the fallback for a chat that predates the move.
 //
-// A capture line is observability data, not conversation: the fold ignores it, the index
-// ignores it, and it never moves the session's updated_at. The fold's byte watermark still
-// advances past it, so a catch-up replays it and keeps the file and the index in step.
+// A record is observability data, not conversation: the fold ignores it, the index ignores
+// it, and it never moves the session's updated_at.
 
 import (
 	"context"
@@ -17,16 +16,17 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-// kindCapture is one model call's capture (core.ModelCapture). Ignored by every reader
-// that serves conversation; read back only by Captures.
+// kindCapture is the capture line an OLD session file still carries (core.ModelCapture).
+// New calls never write it; Captures reads it as the fallback.
 const kindCapture = "capture"
 
 var _ interface {
 	AppendCapture(ctx context.Context, sessionID string, capture core.ModelCapture) error
 } = (*Store)(nil)
 
-// AppendCapture appends one capture line. A session that no longer exists is refused -
-// an append must never resurrect a deleted session as a file holding only captures.
+// AppendCapture appends one call's record to the chat's records file. A session that no
+// longer exists is refused - a record must never resurrect a deleted chat as a file holding
+// only records.
 func (s *Store) AppendCapture(ctx context.Context, sessionID string, capture core.ModelCapture) error {
 	if err := validSessionID(sessionID); err != nil {
 		return err
@@ -36,27 +36,42 @@ func (s *Store) AppendCapture(ctx context.Context, sessionID string, capture cor
 	if !s.sessionFileExists(sessionID) {
 		return fmt.Errorf("store: session %q does not exist", sessionID)
 	}
-	at := capture.At
-	if at == "" {
-		at = core.NowISO()
+	if capture.At == "" {
+		capture.At = core.NowISO()
 	}
-	return s.writeLine(ctx, sessionID, fileLine{
-		V:       jsonlVersion,
-		Kind:    kindCapture,
-		Session: sessionID,
-		At:      at,
-		Capture: &capture,
-	})
+	return s.appendRecord(ctx, sessionID, capture)
 }
 
-// Captures reads a session's capture lines in file order, keeping the last limit (all
-// when limit <= 0). The copies are whole: the live ring's truncation never reaches disk.
+// Captures reads a chat's newest limit records, oldest first (all when limit <= 0). The
+// copies are whole: the live ring's truncation never reaches disk. A chat with no records
+// file answers from the capture lines its session file carries, read as it always was.
 func (s *Store) Captures(ctx context.Context, sessionID string, limit int) ([]core.ModelCapture, error) {
 	if err := validSessionID(sessionID); err != nil {
 		return nil, err
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	parts, err := s.recordParts(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if len(parts) > 0 {
+		records, rerr := s.readRecordParts(parts, limit)
+		if rerr != nil {
+			return nil, rerr
+		}
+		// An empty sequence (a part created by an append that never landed) reads as "no
+		// records yet", so an old chat keeps its session-file fallback.
+		if len(records) > 0 {
+			return records, nil
+		}
+	}
+	return s.sessionFileCaptures(sessionID, limit)
+}
+
+// sessionFileCaptures is the fallback reader: the capture lines an older session file
+// carries, in file order, keeping the last limit. Callers hold writeMu.
+func (s *Store) sessionFileCaptures(sessionID string, limit int) ([]core.ModelCapture, error) {
 	path, err := s.sessionPath(sessionID)
 	if err != nil {
 		return nil, err

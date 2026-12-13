@@ -22,7 +22,7 @@ is documented in [api.md](api.md), the capsule row in
 [harness/README.md](../harness/README.md)). Disabling it removes the
 panel tab, its Settings row and its routes together, and the ring stops
 filling - the model-call recording itself is not here: the always-on
-session-file copy rides `observability`, so a call is on record with this
+records-file copy rides `observability`, so a call is on record with this
 module off.
 
 ## The always-on counterpart
@@ -32,8 +32,8 @@ on: it carries no `Toggleable` opt-in, so a host cannot disable the
 machinery that records what it did. It owns the file logger behind the
 `logger` seam, the structured run-event ring, the omega.log tail
 (`GET /observability/events`, `GET /observability/logs`) and the
-session-file capture copy of every model call. Its whole state is the
-bounded rings it owns.
+records-file copy of every model call (`data/records/<chat>.jsonl`). Its whole
+state is the bounded rings it owns.
 
 ## A module's own skills
 

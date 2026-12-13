@@ -70,6 +70,33 @@ func TestCapturesRoutePrefersTheSessionCopy(t *testing.T) {
 	}
 }
 
+func TestCapturesRouteSeedsTheRingFromTheChatsRecords(t *testing.T) {
+	ctx := &core.Context{}
+	store := &fakeCaptureStore{}
+	ctx.ApplyOffer("store", "store", store)
+	store.got = append(store.got, sampleCapture("cap-old-1", "s1", 24), sampleCapture("cap-old-2", "s1", 24))
+
+	ring := NewCaptureRing(0)
+	rt := newRoutes(ctx, ring, "")
+	res := httptest.NewRecorder()
+	rt.handleCaptures(res, httptest.NewRequest(http.MethodGet, "/developer/captures?session=s1&limit=1", nil))
+	got := decodeBody[capturesResponse](t, res)
+	if got.Source != "session" || len(got.Captures) != 1 || got.Captures[0].ID != "cap-old-2" {
+		t.Fatalf("scoped page = %+v, want the newest record only", got)
+	}
+	if ring.Len() != 2 {
+		t.Fatalf("ring = %d after the chat was opened, want both persisted records (the restart seed)", ring.Len())
+	}
+
+	// The unscoped read is the ring's: after a restart the seed is what makes it answer.
+	res = httptest.NewRecorder()
+	rt.handleCaptures(res, httptest.NewRequest(http.MethodGet, "/developer/captures", nil))
+	live := decodeBody[capturesResponse](t, res)
+	if live.Source != "live" || len(live.Captures) != 2 || live.Captures[0].ID != "cap-old-1" {
+		t.Fatalf("ring page = %+v, want the seeded records", live)
+	}
+}
+
 func TestRequestsRouteReadsNewestFirstWithoutTheWireText(t *testing.T) {
 	captures := NewCaptureRing(0)
 	for i := 0; i < 3; i++ {
