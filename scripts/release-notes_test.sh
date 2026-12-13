@@ -695,6 +695,42 @@ grep -qE '^## v0\.17\.3$' "$SHIPPED_OVERRIDES" && ok || bad "N22: the shipped fi
 grep -qF "$EM" "$SHIPPED_OVERRIDES" && bad "N22: the shipped override carries an em-dash" || ok
 grep -qF "$EN" "$SHIPPED_OVERRIDES" && bad "N22: the shipped override carries an en-dash" || ok
 
+# --- N23: a marked feat counts as a feature and posts without its prefix -----
+# The breaking-change mark sits between the scope and the colon. The class arm
+# must take the marked shape (the counts line) and the post's prefix strip must
+# drop the whole prefix, scope and mark included.
+fx=$(new_fixture) || exit 1
+c "$fx" "feat(api)!: remove the old door"
+c "$fx" "feat!: widen the door"
+run_notes "$fx"
+[ "$RC" -eq 0 ] && ok || bad "N23: exit $RC"
+grep -qF "2 features, 0 refactors, 0 fixes, 0 tunes, 0 doc updates across api" <<<"$OUT" \
+	&& ok || bad "N23: marked feats must count in their class: $(grep -m1 'features' <<<"$OUT")"
+expect_bullets "$fx" N23 "widen the door" "remove the old door"
+grep -qF "feat(api)" <<<"$(md "$fx")" && bad "N23: a scoped marked feat kept its prefix in the post" || ok
+grep -qF "feat!" <<<"$(md "$fx")" && bad "N23: a bare marked feat kept its prefix in the post" || ok
+# the record is the commit log: the full subject stays
+grep -qF "feat(api)!: remove the old door" <<<"$(body "$fx")" \
+	&& ok || bad "N23: the record must keep the marked subject verbatim"
+
+# --- N24: a marked fix counts as a fix and its bullet drops the prefix ------
+fx=$(new_fixture) || exit 1
+c "$fx" "fix(cli)!: rename the flag"
+MSG="$fx/../tagmsg-n24.txt"
+{
+	printf '%s\n\n' 'The flags round'
+	printf -- '- fix(cli)!: rename the flag\n'
+} > "$MSG"
+"${GUSER[@]}" -C "$fx" tag -a v2.0.0 -F "$MSG"
+run_notes "$fx"
+[ "$RC" -eq 0 ] && ok || bad "N24: exit $RC"
+grep -qF "0 features, 0 refactors, 1 fix, 0 tunes, 0 doc updates across cli" <<<"$OUT" \
+	&& ok || bad "N24: a marked fix must count as a fix: $(grep -m1 'features' <<<"$OUT")"
+expect_bullets "$fx" N24 "rename the flag"
+grep -qF "fix(cli)" <<<"$(md "$fx")" && bad "N24: a marked fix kept its prefix in the post" || ok
+grep -qF "fix(cli)!: rename the flag" <<<"$(body "$fx")" \
+	&& ok || bad "N24: the record must keep the marked subject verbatim"
+
 echo
 echo "release-notes_test: $pass ok, $fail fail"
 [ "$fail" -eq 0 ]

@@ -53,7 +53,7 @@ jobs:
       - name: Identity purity (scripts/identity-purity.sh --refs - every author and committer in the published graph is allowlisted)
         if: runner.os == 'Linux'
         run: scripts/identity-purity.sh --refs
-      - name: Shell scratch-repo suite (drift gate + release suggest + the blog lane hook + release notes + purity negatives + identity negatives + checksum emission + the git fence + dependency drift + the store-fixture extractor + the prod deploy leg + the desktop asset names and the darwin signature gate + the tick-pending classifier + the dispatch collision guard + the one-way door table + the tick-log append guard + the rules gate + the code-health ratchet)
+      - name: Shell scratch-repo suite (drift gate + release suggest + the blog lane hook + release notes + purity negatives + identity negatives + checksum emission + the git fence + dependency drift + the store-fixture extractor + the prod deploy leg + the desktop asset names and the darwin signature gate + the tick-pending classifier + the dispatch collision guard + the one-way door table + the tick-log append guard + the rules gate + the rule-length check + the code-health ratchet)
         if: runner.os == 'Linux'
         run: |
           bash scripts/drift-gate_test.sh
@@ -73,10 +73,14 @@ jobs:
           bash scripts/tick-pending_test.sh
           bash scripts/tick-log-append_test.sh
           bash scripts/rules-gate_test.sh
+          bash scripts/agents-rule-length_test.sh
           bash scripts/code-health_test.sh
       - name: Rules gate (advisory - the seeded rule table reports RULE OK/WARNING/SKIP and exits 0)
         if: runner.os == 'Linux'
         run: bash scripts/rules-gate.sh
+      - name: Rule length (scripts/agents-rule-length.py - one rule per line, at most 50 words per rule; a long rule fails this step)
+        if: runner.os == 'Linux'
+        run: python3 scripts/agents-rule-length.py AGENTS.md
       - name: Recipe determinism (scripts/recipe-lint.sh over scripts/journeys/recipes - no fixed sleeps, no fixed windows in front of a read)
         if: runner.os == 'Linux'
         run: bash scripts/recipe-lint_test.sh

@@ -175,8 +175,19 @@ Closing lines do not count toward the limit.
 
 ## Breaking Changes
 
-The project does not maintain backwards compatibility.
-Breaking changes are normal and are not marked with `!`.
+Avoid a breaking change when the change permits it. Mark each
+breaking change with `!` after the type:
+
+```txt
+feat(api)!: <present-tense summary>
+```
+
+The body of the commit says what breaks. Name the surface there: the
+setting, the route, the command, the flag or the session.
+
+A breaking change is a change to a setting in `config.yaml`, an HTTP
+route, a command or a flag of the command line, or a stored session.
+Names inside the code are not breaking.
 
 ---
 
@@ -234,6 +245,20 @@ and actions were entangled. Changing one broke the other.
 
 Planning and execution are now separate stages. Each
 can evolve without destabilizing the other.
+```
+
+### Breaking change (marked)
+
+```txt
+feat(server)!: rename run_timeout to turn_timeout
+
+Log entry: One name for the wait
+
+The config file carried one name for the wait, and the code carried
+another. Both were read, and only one was checked.
+
+The key is now server.turn_timeout. An old config.yaml that sets
+server.run_timeout no longer changes the wait.
 ```
 
 ---
