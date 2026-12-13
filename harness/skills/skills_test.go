@@ -413,6 +413,43 @@ func TestLoadSkillNoFrontmatter(t *testing.T) {
 	}
 }
 
+func TestLoadSkillLongLineFails(t *testing.T) {
+	long := strings.Repeat("x", 70*1024)
+	cases := map[string]string{
+		"body":        "---\ndescription: long line\n---\n" + long + "\n",
+		"first line":  long + "\nplain body\n",
+		"frontmatter": "---\ndescription: " + long + "\n---\nbody\n",
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "SKILL.md")
+			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			s, err := loadSkill(path)
+			if err == nil {
+				t.Fatalf("expected a line over 64 KB to fail the parse, got a %d-byte body", len(s.Content))
+			}
+			if !strings.Contains(err.Error(), path) {
+				t.Fatalf("expected the error to name %s, got: %v", path, err)
+			}
+		})
+	}
+}
+
+func TestParseSkillNormalUnchanged(t *testing.T) {
+	s, err := parseSkill("x/SKILL.md", "---\ndescription: A skill\nauthor: agent\n---\nline one\nline two\n")
+	if err != nil {
+		t.Fatalf("parseSkill: %v", err)
+	}
+	if s.Description != "A skill" || s.Author != "agent" {
+		t.Fatalf("expected description %q and author %q, got %q and %q", "A skill", "agent", s.Description, s.Author)
+	}
+	if s.Content != "line one\nline two" {
+		t.Fatalf("expected content %q, got %q", "line one\nline two", s.Content)
+	}
+}
+
 func TestHandleCommandEmptySkills(t *testing.T) {
 	dir := t.TempDir()
 	sp := NewSkillsProvider(dir)
