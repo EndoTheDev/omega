@@ -115,7 +115,7 @@ has "LIVE OK 491 " "the caselaw ancestry row reads OK"
 has "LIVE OK 273 " "dev equal to origin/dev reads OK"
 has "LIVE SKIP 199 no answer from" "an unserved lane port skips, never OK"
 has "LIVE SKIP 527 no answer from" "an unserved bundle path skips, never OK"
-has "LIVE SKIP 125 manual probe-port-binding:" "a manual row skips with its census shape and note"
+has "LIVE SKIP 37 manual probe-port-binding:" "a manual row skips with its census shape and note"
 
 summary="$(grep '^LIVE SUMMARY ' <<<"$out")"
 nok=$(sed -n 's/.*ok=\([0-9]*\).*/\1/p' <<<"$summary")

@@ -465,9 +465,9 @@ env-board-db	env	kanban.db	-	the board DB exists	hermes-path	kanban/boards/proje
 env-tick-log	env	factory-tick.log	-	the tick log exists	hermes-path	kanban/boards/project-omega/logs/factory-tick.log	the tick's only durable report
 env-dev-binary	env	bin/omega	-	the dev lane binary exists	dev-path	bin/omega*	the :8098 lane serves this build
 env-dev-log	env	bin/omega.log	-	the dev lane log exists	dev-path	bin/omega.log	the lane's own log
-125	factory	AGENTS.md	probe-port-binding	listen address loopback probe	-	-	default bind address live check
-132	factory	AGENTS.md	probe-registry	live tool registry merge probe	-	-	runtime merge asserted
-140	factory	AGENTS.md	probe-trust-resolution	nearest-directory trust probe	-	-	trust-unit semantics verified at runtime
+37	factory	AGENTS.md	probe-port-binding	listen address loopback probe	-	-	default bind address live check
+63	factory	AGENTS.md	probe-registry	live tool registry merge probe	-	-	runtime merge asserted
+94	factory	AGENTS.md	probe-trust-resolution	nearest-directory trust probe	-	-	trust-unit semantics verified at runtime
 160	factory	SKILL.md (omega-factory)	probe-log	tick log entry per pass	tick-fresh	kanban/boards/project-omega/logs/factory-tick.log	full-report-per-pass log check
 168	factory	SKILL.md (omega-factory)	probe-process	leaked Hermes process sweep	-	-	kill-orphaned sweep at tick bounds
 169	factory	SKILL.md (omega-factory)	probe-git-ancestry	master within dev history probe	git-ancestry	origin/master origin/dev	workflow default-branch clause config-checkable

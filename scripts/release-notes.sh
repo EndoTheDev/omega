@@ -185,12 +185,15 @@ if [ -z "$ANN_PROSE" ] && [ -n "$TAG_SUBJ" ]; then
 fi
 
 # --- one pass over the range (same parsing shape as release-suggest.sh) ----
-re_feat='^feat(\(|:| )'
-re_fix='^fix(\(|:| )'
-re_tune='^tune(\(|:| )'
-re_refactor='^refactor(\(|:| )'
-re_docs='^docs(\(|:| )'
-re_scope='^[a-z]+\(([^)]+)\):'
+# A breaking-change mark sits between the scope and the colon: `feat(api)!:` or
+# `feat!:`. Each class arm takes both forms, so a marked commit counts as its
+# class instead of vanishing from the counts.
+re_feat='^feat(!|\(|:| )'
+re_fix='^fix(!|\(|:| )'
+re_tune='^tune(!|\(|:| )'
+re_refactor='^refactor(!|\(|:| )'
+re_docs='^docs(!|\(|:| )'
+re_scope='^[a-z]+\(([^)]+)\)!?:'
 
 n_feat=0 n_refactor=0 n_fix=0 n_tune=0 n_docs=0 n_merge=0
 fc_disp=() rf_disp=() fx_disp=() tn_disp=() dc_disp=()
@@ -268,11 +271,11 @@ fi
 dash_fix() { printf '%s' "$1" | sed -e 's/—/-/g' -e 's/–/-/g'; }
 
 # A post bullet is user-facing text. The conventional-commit prefix
-# (feat(webui):, fix:, ...) is factory vocabulary: the record keeps the full
-# subject, the post drops the prefix. The body of the subject stays verbatim -
-# a regex cannot rewrite a mechanism into a behavior, and pretending it can
-# would invent claims.
-re_cc_prefix='^(feat|fix|tune|refactor|docs|test|chore)(\([^)]*\))?:[[:space:]]*'
+# (feat(webui):, fix:, feat(api)!:, ...) is factory vocabulary: the record keeps
+# the full subject, the post drops the prefix. The body of the subject stays
+# verbatim - a regex cannot rewrite a mechanism into a behavior, and pretending
+# it can would invent claims.
+re_cc_prefix='^(feat|fix|tune|refactor|docs|test|chore)(\([^)]*\))?!?:[[:space:]]*'
 user_line() {
   local s="$1"
   if [[ "${s,,}" =~ $re_cc_prefix ]]; then

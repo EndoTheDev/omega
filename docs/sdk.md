@@ -328,9 +328,11 @@ wrong, not the proof. [removing-a-module.md](removing-a-module.md) and
 
 ## 7. What is not promised
 
-- **This is a moving tree.** Breaking changes are normal; they are not marked in commit
-  messages, and the module has no compatibility shim. Identifiers on this page match a
-  commit, not a release series.
+- **This is a moving tree.** A change avoids a breaking change when it can, and marks
+  each one with `!` after the commit type; the commit body says what breaks. A setting in
+  `config.yaml`, an HTTP route, a command or a flag of the command line, or a stored session
+  counts as a breaking change. Names inside the code do not. The module has no compatibility
+  shim, and identifiers on this page match a commit, not a release series.
 - **No stability tier below the module.** `core/`, `agent/` and `harness/` are exported
   because the tree needs them to compile, not because they are frozen. Pin a commit or
   vendor the module if you need a fixed target.
