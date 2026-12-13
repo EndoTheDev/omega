@@ -7,12 +7,16 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
 )
 
@@ -282,5 +286,89 @@ func TestWithoutMemoryTools(t *testing.T) {
 	s.tools = map[string]core.Tool{"files.read": stubTool()}
 	if got := withoutMemoryTools(s.tools); got == nil {
 		t.Fatalf("withoutMemoryTools returned nil for a memory-free registry")
+	}
+}
+
+// TestBothSurfacesFoldThreeCompactionsToOneSummary pins the block law on the unsaved chat:
+// the in-run recorder's Tier-1 write is reconciled against the record's block list, exactly
+// as the store's append resolves it. Three automatic compactions over a growing chat leave
+// ONE live summary at tier 2 and a five-message wire on either surface, so the model never
+// reads the folded content twice.
+func TestBothSurfacesFoldThreeCompactionsToOneSummary(t *testing.T) {
+	s, st := newTestServerWithStore(t)
+	ctx := context.Background()
+	const (
+		savedID = "saved-fold"
+		ephID   = "eph-fold"
+	)
+	if err := st.CreateSession(ctx, savedID, "", "fold"); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	s.eph.create(ephID)
+
+	row := 0
+	grow := func(n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			msg := core.NewUser(fmt.Sprintf("row %d %s", row, strings.Repeat("x", 40)))
+			row++
+			if err := st.AppendMessage(ctx, savedID, msg); err != nil {
+				t.Fatalf("append saved row %d: %v", row-1, err)
+			}
+			s.eph.appendHistory(ephID, msg, time.Now())
+		}
+	}
+	saved := agent.CompactRecorderFromContext(agent.WithTurnSink(ctx, agent.NewStoreTurnSink(st, savedID, "")))
+	eph := agent.CompactRecorderFromContext(agent.WithTurnSink(ctx, s.turnSinkFor(chatRequest{Ephemeral: true, SessionID: ephID})))
+	if saved == nil || eph == nil {
+		t.Fatal("a run surface has no compact recorder, so the automatic arm cannot land its block")
+	}
+	compact := func(summary string) {
+		t.Helper()
+		if _, err := saved.RecordCompact(ctx, summary, 2, agent.CompactNums{Before: 900, After: 100}); err != nil {
+			t.Fatalf("saved RecordCompact(%q): %v", summary, err)
+		}
+		if _, err := eph.RecordCompact(ctx, summary, 2, agent.CompactNums{Before: 900, After: 100}); err != nil {
+			t.Fatalf("ephemeral RecordCompact(%q): %v", summary, err)
+		}
+	}
+
+	grow(4)
+	compact("summary one")
+	grow(2)
+	compact("summary two")
+	grow(2)
+	compact("summary three")
+
+	savedBlocks, err := st.ContextBlocks(ctx, savedID)
+	if err != nil {
+		t.Fatalf("saved blocks: %v", err)
+	}
+	ephPlan, ok := s.eph.EphPlan(ctx, ephID)
+	if !ok {
+		t.Fatal("the ephemeral record vanished")
+	}
+	if len(savedBlocks) != 3 || len(ephPlan.Blocks) != 3 {
+		t.Fatalf("blocks saved=%d eph=%d, want the three compacts recorded on both", len(savedBlocks), len(ephPlan.Blocks))
+	}
+	if live := core.LiveBlocks(savedBlocks); len(live) != 1 || live[0].Tier != 2 {
+		t.Fatalf("saved live blocks = %+v, want one tier-2 summary", live)
+	}
+	if live := core.LiveBlocks(ephPlan.Blocks); len(live) != 1 || live[0].Tier != 2 {
+		t.Fatalf("ephemeral live blocks = %+v, want one tier-2 summary", live)
+	}
+
+	savedWire, err := agent.SessionContext(ctx, st, savedID)
+	if err != nil {
+		t.Fatalf("saved context: %v", err)
+	}
+	ephWire := s.eph.history(ephID)
+	if len(savedWire) != 5 || len(ephWire) != 5 {
+		t.Fatalf("wire lengths saved=%d eph=%d, want 5 on both (head + carrier pair + kept tail)", len(savedWire), len(ephWire))
+	}
+	for i := range savedWire {
+		if got, want := agent.MessageText(ephWire[i]), agent.MessageText(savedWire[i]); got != want {
+			t.Fatalf("wire[%d] eph = %q, saved = %q", i, got, want)
+		}
 	}
 }

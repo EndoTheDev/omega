@@ -257,6 +257,13 @@ func (r *ephRegistry) AppendEphCompact(ctx context.Context, id string, req core.
 	if tier <= 0 {
 		tier = 1
 	}
+	sources := req.Sources
+	// A Tier-1 write leaves the level to the block structure, exactly as the store's append
+	// resolves it: two live summaries and a third compact fold the older ones into this one,
+	// so the derived wire never shows the same content twice.
+	if tier <= 1 {
+		tier, sources = core.FoldTarget(s.blocks)
+	}
 	call, result := agent.CarrierMessages(req.Summary, req.From, req.To)
 	// The done line and the folded file ride the call's arguments, exactly as the stored
 	// carrier does, so a reopened chat's block reads the same on either surface.
@@ -282,7 +289,7 @@ func (r *ephRegistry) AppendEphCompact(ctx context.Context, id string, req core.
 		Carrier: carrierID,
 		Before:  req.Before,
 		After:   req.After,
-		Sources: req.Sources,
+		Sources: sources,
 		At:      core.NowISO(),
 	}
 	s.rows = append(s.rows,
