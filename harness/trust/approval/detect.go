@@ -495,7 +495,8 @@ func insideWorkspace(root, path string) bool {
 var readCommands = set(
 	"cat", "head", "tail", "less", "more", "ls", "dir", "grep", "egrep", "fgrep", "rg",
 	"wc", "stat", "file", "du", "diff", "cmp", "cut", "uniq", "tr",
-	"md5sum", "sha1sum", "sha256sum", "sed", "pwd")
+	"md5sum", "sha1sum", "sha256sum", "sed", "pwd",
+	"type") // cmd's reader: prints the text of the file it is given
 
 // readOnlyCommand certifies a command as a read: every piece of it is on the read list
 // and nothing is redirected. Only such a command gets the own-chat-folder exemption - an
