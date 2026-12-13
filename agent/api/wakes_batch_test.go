@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 
@@ -98,13 +99,22 @@ func TestBootRecoveryBatchesOneWake(t *testing.T) {
 	if n := s.wakeLaunchCount("s1"); n != 1 {
 		t.Fatalf("boot recovery launched %d wakes, want 1 - the lost calls batch into one turn", n)
 	}
-	waitFor(t, "both interrupted rows in the one wake turn", func() bool {
+	waitFor(t, "both interrupted rows in the one resume turn", func() bool {
 		msgs, err := st.GetMessages(context.Background(), "s1")
 		if err != nil {
 			return false
 		}
-		return hasYieldResult(msgs, "cLost1", core.YieldResult{Timeout: true}) &&
-			hasYieldResult(msgs, "cLost2", core.YieldResult{Timeout: true})
+		return hasInterruptedResult(msgs, "cLost1") && hasInterruptedResult(msgs, "cLost2")
 	})
-	waitFor(t, "wake run finished", func() bool { return !s.runs.active("s1") })
+	waitFor(t, "resume run finished", func() bool { return !s.runs.active("s1") })
+}
+
+// hasInterruptedResult reports whether the wire holds the interrupted result for callID.
+func hasInterruptedResult(msgs []core.Message, callID string) bool {
+	for _, m := range msgs {
+		if r, ok := m.(core.ToolResult); ok && r.ToolCallID == callID {
+			return r.IsError && strings.Contains(r.Content, "interrupted")
+		}
+	}
+	return false
 }

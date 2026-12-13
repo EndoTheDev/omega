@@ -226,7 +226,11 @@ func (v *QuestionOption) UnmarshalJSON(b []byte) error {
 // (the model sees the tool call and result, never this row), rendered by every
 // transcript surface that wants the audit trail.
 type QuestionCard struct {
-	CardID    string           `json:"card_id"`
+	CardID string `json:"card_id"`
+	// CallID is the tool call that asked. It is the card's durable link to the call whose
+	// resolution it holds, so a restarted host rejoins the card to the call instead of
+	// asking a second time. Empty for a card with no call behind it.
+	CallID    string           `json:"call_id,omitempty"`
 	Title     string           `json:"title"`
 	Body      string           `json:"body,omitempty"`
 	Options   []QuestionOption `json:"options,omitempty"`
@@ -239,9 +243,10 @@ type QuestionCard struct {
 func (QuestionCard) isMessage() {}
 
 // NewQuestionCard creates a QuestionCard entry with timestamp set.
-func NewQuestionCard(cardID, title, body string, options []QuestionOption, multi, allowText bool, timeoutS int) QuestionCard {
+func NewQuestionCard(cardID, callID, title, body string, options []QuestionOption, multi, allowText bool, timeoutS int) QuestionCard {
 	return QuestionCard{
 		CardID:    cardID,
+		CallID:    callID,
 		Title:     title,
 		Body:      body,
 		Options:   options,

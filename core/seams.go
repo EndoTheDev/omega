@@ -371,6 +371,15 @@ type QuestionPrompt struct {
 	AllowText bool
 	TimeoutS  int
 	ExpiresAt time.Time
+	// CallID is the tool call that asked, when a tool asked: the durable link between a
+	// card and the call whose resolution it holds. A resume re-asks through the same call,
+	// so the hub joins the card by this id instead of minting a second question for one
+	// call. Empty for a card nobody can re-ask (an old row, or a hostless ask).
+	CallID string
+	// IssuedAt is the instant the question was first shown. A card rehydrated after a
+	// restart carries its ORIGINAL time, so the human decides an hours-old command with
+	// the facts.
+	IssuedAt time.Time
 }
 
 // QuestionAnswer is the recorded answer to one QuestionPrompt; exactly one of its shapes
@@ -484,6 +493,14 @@ func WithToolCall(ctx context.Context, callID, tool string) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, toolCallKey{}, toolCallScope{CallID: callID, Tool: tool})
+}
+
+// ToolCallIDFromContext returns the call a tool is executing for, or "". The question
+// capsules stamp it on their cards so a card answered after a restart can find the call
+// whose resolution it holds.
+func ToolCallIDFromContext(ctx context.Context) string {
+	call, _ := ctx.Value(toolCallKey{}).(toolCallScope)
+	return call.CallID
 }
 
 // EmitToolOutput hands one live output chunk to the run's tap. A context without one (the

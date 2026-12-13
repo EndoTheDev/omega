@@ -229,6 +229,10 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		persistTurnMessage(ctx, sink, opts.Logger, msg, "user input")
 	}
 
+	// The resume lane (agent/resume.go): calls the saved wire left unanswered. They run as
+	// this run's first turn, before the wire is re-sent.
+	resumeCalls := append([]agent.ResumeCall(nil), opts.ResumeCalls...)
+
 	for {
 		if ctx.Err() != nil {
 			end := core.AgentEnd{Type: "agent_end", Turns: turns, FinishReason: "cancelled", Error: ctx.Err().Error()}
@@ -242,6 +246,37 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			end := core.AgentEnd{Type: "agent_end", Turns: turns, FinishReason: "max_turns"}
 			opts.Events <- end
 			return nil
+		}
+
+		// A restart left the wire's last assistant message with calls no result answered. They
+		// execute here, as the first turn, before any provider call: a call that already ran is
+		// not in the batch (its result is history), so nothing runs twice; a question that
+		// waited is executed again through the same tool, whose capsule joins the card the
+		// human already saw - and if the human has not answered yet, the gate blocks exactly
+		// like the live turn did.
+		if len(resumeCalls) > 0 {
+			batch := resumeCalls
+			resumeCalls = nil
+			calls := make([]core.ToolCall, len(batch))
+			plans := make([]*core.ToolResult, len(batch))
+			for i, rc := range batch {
+				calls[i] = rc.ToolCall
+				plans[i] = rc.Result
+			}
+			turns++
+			opts.Events <- core.TurnStart{Type: "turn_start", Turn: turns}
+			if opts.Logger != nil {
+				opts.Logger.Printf("resume: landing %d unanswered call(s) from the saved wire", len(calls))
+			}
+			var landed, outstanding int
+			messages, landed, outstanding = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: calls, pre: plans}, newPhaseMeter(), messages, turns)
+			if landed == 0 && outstanding > 0 {
+				// Every call converted to a background dispatch: this run re-enters when the
+				// first result settles, exactly like a live turn whose calls all flipped.
+				opts.Events <- core.AgentEnd{Type: "agent_end", Turns: turns, FinishReason: "yielded"}
+				return nil
+			}
+			continue
 		}
 
 		if opts.CompactionProvider != nil {
@@ -407,223 +442,10 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		assistantEvent := core.AssistantMessageEvent{Type: "assistant_message", Message: assistant}
 		opts.Events <- assistantEvent
 
-		// Partition the completion's calls. Immediate-yield calls (yield=true - delegate.task,
-		// minutes by nature) END the turn (rule 1): registered in the durable pending-calls
-		// table and dispatched on their own goroutines, they never block this run again. Every
-		// other call executes INLINE under the inline budget: finishes in budget, the result
-		// lands in-turn exactly as the fast path always did, zero overhead; over budget, the
-		// RUNNING call converts to a pending dispatch (the executor keeps executing out-of-band,
-		// the turn ends, the result re-enters on settle) - the conversion never restarts or
-		// duplicates the call.
-		//
-		// The approval gate reads this turn's conversation snapshot: a detector judging CALL
-		// PROVENANCE needs the human's own words, and this is the one place that has them.
-		conversation := conversationSnapshot(messages)
-		results := make([]core.ToolResult, len(toolCalls))
-		completed := make([]time.Time, len(toolCalls))
-		lane := make([]int8, len(toolCalls))
-		var inlineExecs []*inlineExec
-		type yieldItem struct {
-			call core.ToolCall
-			tool core.Tool
-		}
-		var pending []yieldItem
-		for i, call := range toolCalls {
-			tool, ok := tools[call.Name]
-			if !ok {
-				// A gated tool names its gate module: the switch, not a typo, took it off the
-				// wire. Every other miss is the old hallucination loop-back.
-				if mod := gated[call.Name]; mod != "" {
-					results[i] = core.NewToolResult("the "+mod+" module is off: "+call.Name+" is not offered", call.ID, true)
-					lane[i] = 1
-					continue
-				}
-				// Unknown tools keep today's loop-back error-inject: a hallucinated call costs one
-				// extra completion, never a stuck conversation.
-				results[i] = core.NewToolResult("unknown tool: "+call.Name, call.ID, true)
-				lane[i] = 1
-				continue
-			}
-			if tool.Yield {
-				if !yieldReady || call.ID == "" {
-					if opts.Logger != nil {
-						if call.ID == "" {
-							opts.Logger.Printf("tool %s is yield-class but the provider minted no call id - executing loop-back (a background call needs an id to be addressable)", call.Name)
-						} else {
-							opts.Logger.Printf("tool %s is yield-class but the run has no wake harness - executing loop-back", call.Name)
-						}
-					}
-				} else {
-					pending = append(pending, yieldItem{call, tool})
-					lane[i] = 2
-					continue
-				}
-			}
-			ex := &inlineExec{
-				idx:          i,
-				call:         call,
-				tool:         tool,
-				opts:         opts,
-				sessionID:    sessionID,
-				conversation: conversation,
-				done:         make(chan bool, 1),
-			}
-			if yieldReady {
-				ex.budget = inlineToolBudget
-				ex.edge = inlineBudgetEdge
-			}
-			inlineExecs = append(inlineExecs, ex)
-		}
+		var landed, outstanding int
+		messages, landed, outstanding = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: toolCalls}, meter, messages, turns)
 
-		// Register the pending calls in the durable table BEFORE the run can end; a Register
-		// failure degrades that call back to loop-back - blocking beats a result with no home.
-		if len(pending) > 0 {
-			var registered []yieldItem
-			for _, item := range pending {
-				args, _ := json.Marshal(item.call.Arguments)
-				pc := agent.PendingCall{
-					SessionID:    sessionID,
-					CallID:       item.call.ID,
-					ToolName:     item.call.Name,
-					Arguments:    string(args),
-					DispatchedAt: core.NowISO(),
-				}
-				if err := opts.YieldLedger.Register(pc); err != nil {
-					if opts.Logger != nil {
-						opts.Logger.Errorf("pending-call table rejected %s (%s): %v - executing loop-back", item.call.Name, item.call.ID, err)
-					}
-					ex := &inlineExec{
-						idx:          indexOfToolCall(toolCalls, item.call.ID),
-						call:         item.call,
-						tool:         item.tool,
-						opts:         opts,
-						sessionID:    sessionID,
-						conversation: conversation,
-						done:         make(chan bool, 1),
-					}
-					if yieldReady {
-						ex.budget = inlineToolBudget
-						ex.edge = inlineBudgetEdge
-					}
-					inlineExecs = append(inlineExecs, ex)
-					continue
-				}
-				registered = append(registered, item)
-			}
-			pending = registered
-		}
-
-		// Execute the inline half. Without the yield harness the call blocks to completion (the
-		// documented degradation - no budget, no conversion). With it, the per-call ctx is
-		// detached from the run's cancellation and capped by the yield timeout (a converted call
-		// must outlive the run - the dispatched law), while a run stop still cancels every
-		// STILL-INLINE call through the watcher. Converted calls are dispatched law from their
-		// conversion on: a run end must not eat them.
-		var watchDone chan struct{}
-		for _, ex := range inlineExecs {
-			if yieldReady {
-				yieldTimeout := opts.YieldTimeout
-				if yieldTimeout <= 0 {
-					yieldTimeout = defaultYieldTimeout
-				}
-				ex.ctx, ex.cancel = context.WithTimeout(context.WithoutCancel(ctx), yieldTimeout)
-				ex.yieldTimeout = yieldTimeout
-				if opts.YieldBoard != nil {
-					// The navigation handle: toolcalls.cancel stops this call wherever it is,
-					// inline or converted. Released when the executor finishes.
-					ex.releaseCancel = opts.YieldBoard.RegisterCancel(sessionID, ex.call.ID, ex.cancel)
-				}
-			} else {
-				ex.ctx = ctx
-			}
-			// Call identity for the run output tap: the tool streams live output via
-			// core.EmitToolOutput, and only the loop knows which call a chunk belongs to.
-			ex.ctx = core.WithToolCall(ex.ctx, ex.call.ID, ex.call.Name)
-			if ex.cancel != nil {
-				// The user-stop latch cuts this call too, and stays registered past the run's end:
-				// an escalated call is a pending dispatch by then, and a human stop must still kill
-				// the work it started.
-				ex.offStop = opts.Stop.OnStop(ex.cancel)
-			}
-			go ex.run()
-		}
-		if yieldReady && len(inlineExecs) > 0 {
-			watchDone = make(chan struct{})
-			go func() {
-				select {
-				case <-ctx.Done():
-					for _, ex := range inlineExecs {
-						ex.stopInline()
-					}
-				case <-watchDone:
-				}
-			}()
-		}
-
-		escalated := 0
-		for _, ex := range inlineExecs {
-			if inline := <-ex.done; !inline {
-				escalated++
-				lane[ex.idx] = 2
-				continue
-			}
-			lane[ex.idx] = 1
-			results[ex.idx] = ex.result
-			completed[ex.idx] = ex.finishedAt
-		}
-		if watchDone != nil {
-			close(watchDone)
-		}
-		var loopback []int
-		for i := range toolCalls {
-			if lane[i] == 1 {
-				loopback = append(loopback, i)
-			}
-		}
-
-		executed := 0
-		// One row per call, in call order: the inline half answers with its result, the
-		// flipped half with the ack - every call gets exactly one real response.
-		// The ack is EPHEMERAL like the pending placeholder it replaces: the settled result
-		// takes its slot on re-entry and only the result persists, so a call never carries
-		// two answers in the stored transcript.
-		for i := range toolCalls {
-			switch lane[i] {
-			case 1:
-				msg := results[i]
-				// Wall-clock the tool ran: dispatch (the call event) to completion; unknown
-				// tools never ran and report none.
-				if start, ok := meter.callStart(toolCalls[i].ID); ok && !completed[i].IsZero() {
-					msg.Timing = &core.Timing{ElapsedMs: completed[i].Sub(start).Milliseconds()}
-				}
-				persistTurnMessage(ctx, sink, opts.Logger, msg, "tool result")
-				messages = append(messages, msg)
-				toolResultEvent := core.ToolResultEvent{Type: "tool_result", Message: msg}
-				opts.Events <- toolResultEvent
-				executed++
-			case 2:
-				messages = append(messages, core.NewToolResult(agent.BackgroundAckRow(toolCalls[i].ID, toolCalls[i].Name), toolCalls[i].ID, false))
-			}
-		}
-
-		// Dispatch the pending calls OUTSIDE the turn, each on its own goroutine outliving this
-		// run.
-		for _, item := range pending {
-			if item.call.ID == "" {
-				continue
-			}
-			yieldTimeout := opts.YieldTimeout
-			if yieldTimeout <= 0 {
-				yieldTimeout = defaultYieldTimeout
-			}
-			go dispatchYieldCall(ctx, item.call, item.tool, sessionID, yieldTimeout, opts, conversation)
-		}
-
-		outstanding := len(pending) + escalated
-		turnEnd := core.TurnEnd{Type: "turn_end", Turn: turns, ToolCalls: executed, PendingCalls: outstanding}
-		opts.Events <- turnEnd
-
-		if len(loopback) == 0 {
+		if landed == 0 {
 			// The turn produced no calls to re-enter on, so this is the run's natural end -
 			// unless the boundary still carries input. A steer typed while the last response
 			// streamed (or a result that settled as it finished) takes the same boundary law:
@@ -650,6 +472,251 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			return nil
 		}
 	}
+}
+
+// callBatch is one turn's tool-call batch: the calls to run, and for a resume turn the
+// results already decided (index-aligned, nil = run the call).
+type callBatch struct {
+	calls []core.ToolCall
+	pre   []*core.ToolResult
+}
+
+// executeCalls runs one turn's tool calls and lands their results. Immediate-yield calls
+// (yield=true - delegate.task, minutes by nature) END the turn: registered in the durable
+// pending-calls table and dispatched on their own goroutines, they never block this run
+// again. Every other call executes INLINE under the inline budget: finishes in budget, the
+// result lands in-turn exactly as the fast path always did, zero overhead; over budget, the
+// RUNNING call converts to a pending dispatch (the executor keeps executing out-of-band, the
+// turn ends, the result re-enters on settle) - the conversion never restarts or duplicates
+// the call. A resume batch may carry a decided result per call: that call does not run and
+// the result lands in its place.
+//
+// Returns the conversation with the results appended, how many calls landed in-turn (0 = the
+// turn re-enters on nothing) and how many are still pending (converted or dispatched). The
+// approval gate reads this turn's conversation snapshot: a detector judging CALL PROVENANCE
+// needs the human's own words, and this is the one place that has them.
+func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSink, tools map[string]core.Tool, gated map[string]string, sessionID string, yieldReady bool, batch callBatch, meter *phaseMeter, messages []core.Message, turn int) ([]core.Message, int, int) {
+	toolCalls := batch.calls
+	conversation := conversationSnapshot(messages)
+	results := make([]core.ToolResult, len(toolCalls))
+	completed := make([]time.Time, len(toolCalls))
+	lane := make([]int8, len(toolCalls))
+	var inlineExecs []*inlineExec
+	type yieldItem struct {
+		call core.ToolCall
+		tool core.Tool
+	}
+	var pending []yieldItem
+	// Partition the completion's calls. Immediate-yield calls (yield=true - delegate.task,
+	// minutes by nature) END the turn (rule 1): registered in the durable pending-calls
+	// table and dispatched on their own goroutines, they never block this run again. Every
+	// other call executes INLINE under the inline budget: finishes in budget, the result
+	// lands in-turn exactly as the fast path always did, zero overhead; over budget, the
+	// RUNNING call converts to a pending dispatch (the executor keeps executing out-of-band,
+	// the turn ends, the result re-enters on settle) - the conversion never restarts or
+	// duplicates the call.
+	//
+	// The approval gate reads this turn's conversation snapshot: a detector judging CALL
+	// PROVENANCE needs the human's own words, and this is the one place that has them.
+	for i, call := range toolCalls {
+		if i < len(batch.pre) && batch.pre[i] != nil {
+			results[i] = *batch.pre[i]
+			lane[i] = 1
+			continue
+		}
+		tool, ok := tools[call.Name]
+		if !ok {
+			// A gated tool names its gate module: the switch, not a typo, took it off the
+			// wire. Every other miss is the old hallucination loop-back.
+			if mod := gated[call.Name]; mod != "" {
+				results[i] = core.NewToolResult("the "+mod+" module is off: "+call.Name+" is not offered", call.ID, true)
+				lane[i] = 1
+				continue
+			}
+			// Unknown tools keep today's loop-back error-inject: a hallucinated call costs one
+			// extra completion, never a stuck conversation.
+			results[i] = core.NewToolResult("unknown tool: "+call.Name, call.ID, true)
+			lane[i] = 1
+			continue
+		}
+		if tool.Yield {
+			if !yieldReady || call.ID == "" {
+				if opts.Logger != nil {
+					if call.ID == "" {
+						opts.Logger.Printf("tool %s is yield-class but the provider minted no call id - executing loop-back (a background call needs an id to be addressable)", call.Name)
+					} else {
+						opts.Logger.Printf("tool %s is yield-class but the run has no wake harness - executing loop-back", call.Name)
+					}
+				}
+			} else {
+				pending = append(pending, yieldItem{call, tool})
+				lane[i] = 2
+				continue
+			}
+		}
+		ex := &inlineExec{
+			idx:          i,
+			call:         call,
+			tool:         tool,
+			opts:         opts,
+			sessionID:    sessionID,
+			conversation: conversation,
+			done:         make(chan bool, 1),
+		}
+		if yieldReady {
+			ex.budget = inlineToolBudget
+			ex.edge = inlineBudgetEdge
+		}
+		inlineExecs = append(inlineExecs, ex)
+	}
+
+	// Register the pending calls in the durable table BEFORE the run can end; a Register
+	// failure degrades that call back to loop-back - blocking beats a result with no home.
+	if len(pending) > 0 {
+		var registered []yieldItem
+		for _, item := range pending {
+			args, _ := json.Marshal(item.call.Arguments)
+			pc := agent.PendingCall{
+				SessionID:    sessionID,
+				CallID:       item.call.ID,
+				ToolName:     item.call.Name,
+				Arguments:    string(args),
+				DispatchedAt: core.NowISO(),
+			}
+			if err := opts.YieldLedger.Register(pc); err != nil {
+				if opts.Logger != nil {
+					opts.Logger.Errorf("pending-call table rejected %s (%s): %v - executing loop-back", item.call.Name, item.call.ID, err)
+				}
+				ex := &inlineExec{
+					idx:          indexOfToolCall(toolCalls, item.call.ID),
+					call:         item.call,
+					tool:         item.tool,
+					opts:         opts,
+					sessionID:    sessionID,
+					conversation: conversation,
+					done:         make(chan bool, 1),
+				}
+				if yieldReady {
+					ex.budget = inlineToolBudget
+					ex.edge = inlineBudgetEdge
+				}
+				inlineExecs = append(inlineExecs, ex)
+				continue
+			}
+			registered = append(registered, item)
+		}
+		pending = registered
+	}
+
+	// Execute the inline half. Without the yield harness the call blocks to completion (the
+	// documented degradation - no budget, no conversion). With it, the per-call ctx is
+	// detached from the run's cancellation and capped by the yield timeout (a converted call
+	// must outlive the run - the dispatched law), while a run stop still cancels every
+	// STILL-INLINE call through the watcher. Converted calls are dispatched law from their
+	// conversion on: a run end must not eat them.
+	var watchDone chan struct{}
+	for _, ex := range inlineExecs {
+		if yieldReady {
+			yieldTimeout := opts.YieldTimeout
+			if yieldTimeout <= 0 {
+				yieldTimeout = defaultYieldTimeout
+			}
+			ex.ctx, ex.cancel = context.WithTimeout(context.WithoutCancel(ctx), yieldTimeout)
+			ex.yieldTimeout = yieldTimeout
+			if opts.YieldBoard != nil {
+				// The navigation handle: toolcalls.cancel stops this call wherever it is,
+				// inline or converted. Released when the executor finishes.
+				ex.releaseCancel = opts.YieldBoard.RegisterCancel(sessionID, ex.call.ID, ex.cancel)
+			}
+		} else {
+			ex.ctx = ctx
+		}
+		// Call identity for the run output tap: the tool streams live output via
+		// core.EmitToolOutput, and only the loop knows which call a chunk belongs to.
+		ex.ctx = core.WithToolCall(ex.ctx, ex.call.ID, ex.call.Name)
+		if ex.cancel != nil {
+			// The user-stop latch cuts this call too, and stays registered past the run's end:
+			// an escalated call is a pending dispatch by then, and a human stop must still kill
+			// the work it started.
+			ex.offStop = opts.Stop.OnStop(ex.cancel)
+		}
+		go ex.run()
+	}
+	if yieldReady && len(inlineExecs) > 0 {
+		watchDone = make(chan struct{})
+		go func() {
+			select {
+			case <-ctx.Done():
+				for _, ex := range inlineExecs {
+					ex.stopInline()
+				}
+			case <-watchDone:
+			}
+		}()
+	}
+
+	escalated := 0
+	for _, ex := range inlineExecs {
+		if inline := <-ex.done; !inline {
+			escalated++
+			lane[ex.idx] = 2
+			continue
+		}
+		lane[ex.idx] = 1
+		results[ex.idx] = ex.result
+		completed[ex.idx] = ex.finishedAt
+	}
+	if watchDone != nil {
+		close(watchDone)
+	}
+	var loopback []int
+	for i := range toolCalls {
+		if lane[i] == 1 {
+			loopback = append(loopback, i)
+		}
+	}
+
+	executed := 0
+	// One row per call, in call order: the inline half answers with its result, the
+	// flipped half with the ack - every call gets exactly one real response.
+	// The ack is EPHEMERAL like the pending placeholder it replaces: the settled result
+	// takes its slot on re-entry and only the result persists, so a call never carries
+	// two answers in the stored transcript.
+	for i := range toolCalls {
+		switch lane[i] {
+		case 1:
+			msg := results[i]
+			// Wall-clock the tool ran: dispatch (the call event) to completion; unknown
+			// tools never ran and report none.
+			if start, ok := meter.callStart(toolCalls[i].ID); ok && !completed[i].IsZero() {
+				msg.Timing = &core.Timing{ElapsedMs: completed[i].Sub(start).Milliseconds()}
+			}
+			persistTurnMessage(ctx, sink, opts.Logger, msg, "tool result")
+			messages = append(messages, msg)
+			toolResultEvent := core.ToolResultEvent{Type: "tool_result", Message: msg}
+			opts.Events <- toolResultEvent
+			executed++
+		case 2:
+			messages = append(messages, core.NewToolResult(agent.BackgroundAckRow(toolCalls[i].ID, toolCalls[i].Name), toolCalls[i].ID, false))
+		}
+	}
+
+	// Dispatch the pending calls OUTSIDE the turn, each on its own goroutine outliving this
+	// run.
+	for _, item := range pending {
+		if item.call.ID == "" {
+			continue
+		}
+		yieldTimeout := opts.YieldTimeout
+		if yieldTimeout <= 0 {
+			yieldTimeout = defaultYieldTimeout
+		}
+		go dispatchYieldCall(ctx, item.call, item.tool, sessionID, yieldTimeout, opts, conversation)
+	}
+
+	outstanding := len(pending) + escalated
+	opts.Events <- core.TurnEnd{Type: "turn_end", Turn: turn, ToolCalls: executed, PendingCalls: outstanding}
+	return messages, len(loopback), outstanding
 }
 
 // deliverSteers takes everything the host queued for this live turn and folds it into the

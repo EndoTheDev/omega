@@ -45,7 +45,9 @@ func TestWakeGuardParksAt25AndResets(t *testing.T) {
 	}
 }
 
-// TestBootRecoveryInjectsTimeoutResults: the simulated restart.
+// TestBootRecoveryInjectsTimeoutResults: the simulated restart. A ledger row with no
+// question behind it cannot know whether the call ran, so the resume run lands the
+// interrupted result - the run continues from the saved wire and the agent decides.
 func TestBootRecoveryInjectsTimeoutResults(t *testing.T) {
 	st, err := store.Open(":memory:")
 	if err != nil {
@@ -69,32 +71,42 @@ func TestBootRecoveryInjectsTimeoutResults(t *testing.T) {
 	s := NewServer(a, nil, st, nil, nil, nil)
 
 	// The sweep runs synchronously inside NewServer. Both facts are read as RECORDS, never
-	// polled - the wake run's live slot measures 2-4ms, shorter than any poll interval, so
-	// a poll for s.runs.active misses the run whole whenever the test goroutine is
-	// descheduled here and the wait deadline, not the launch, would decide the verdict.
+	// polled - the resume run's live slot measures 2-4ms, shorter than any poll interval.
 	if left := s.yieldLedger.All(); len(left) != 0 {
 		t.Fatalf("boot sweep left entries: %+v", left)
 	}
 	if n := s.wakeLaunchCount("s1"); n != 1 {
-		t.Fatalf("boot recovery launched %d wake runs, want 1 - the wake launch never happened", n)
+		t.Fatalf("boot recovery launched %d resume runs, want 1 - the run never resumed", n)
 	}
-	deadline := time.Now().Add(testWaitTimeout)
-	seen := false
-	for time.Now().Before(deadline) && !seen {
+	waitFor(t, "the interrupted result persists", func() bool {
 		msgs, err := st.GetMessages(context.Background(), "s1")
-		if err == nil {
-			for _, m := range msgs {
-				if y, ok := m.(core.YieldResult); ok && y.Timeout && y.ToolCallID == "cLost" {
-					seen = true
+		if err != nil {
+			return false
+		}
+		for _, m := range msgs {
+			if r, ok := m.(core.ToolResult); ok && r.ToolCallID == "cLost" {
+				if !r.IsError || !strings.Contains(r.Content, "interrupted") {
+					t.Errorf("recovered result = %+v, want the interrupted shape (no re-attach)", r)
 				}
+				return true
 			}
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !seen {
-		t.Error("the injected timeout result never persisted")
-	}
-	waitFor(t, "wake run finished", func() bool { return !s.runs.active("s1") })
+		return false
+	})
+	waitFor(t, "the run resumes and finishes", func() bool { return !s.runs.active("s1") })
+	waitFor(t, "one resume note in the chat", func() bool {
+		msgs, err := st.GetMessages(context.Background(), "s1")
+		if err != nil {
+			return false
+		}
+		n := 0
+		for _, m := range msgs {
+			if u, ok := m.(core.User); ok && strings.Contains(u.Content, resumeNoteText) {
+				n++
+			}
+		}
+		return n == 1
+	})
 }
 
 // TestBootRecoveryDoesNotReattachPendingShell is the shell-unification probe pin. The
@@ -137,24 +149,24 @@ func TestBootRecoveryDoesNotReattachPendingShell(t *testing.T) {
 	waitFor(t, "boot sweep settles the pending shell call", func() bool {
 		return len(s.yieldLedger.All()) == 0
 	})
-	// . and what re-enters is the interrupted TIMEOUT result, not the shell's live output
-	// - the wake path cannot reach the call again.
+	// . and what re-enters is the interrupted result, not the shell's live output - the
+	// resume run never reaches the call again.
 	waitFor(t, "the interrupted result persists", func() bool {
 		msgs, err := st2.GetMessages(context.Background(), "s1")
 		if err != nil {
 			return false
 		}
 		for _, m := range msgs {
-			if y, ok := m.(core.YieldResult); ok && y.ToolCallID == "cShell" {
-				if !y.Timeout || !strings.Contains(y.Content, "interrupted") {
-					t.Errorf("recovered result = %+v, want the interrupted timeout shape (no re-attach)", y)
+			if r, ok := m.(core.ToolResult); ok && r.ToolCallID == "cShell" {
+				if !r.IsError || !strings.Contains(r.Content, "interrupted") {
+					t.Errorf("recovered result = %+v, want the interrupted shape (no re-attach)", r)
 				}
 				return true
 			}
 		}
 		return false
 	})
-	waitFor(t, "wake run finished", func() bool { return !s.runs.active("s1") })
+	waitFor(t, "resume run finished", func() bool { return !s.runs.active("s1") })
 }
 
 // TestWakeSliceEndToEnd: the scripted slice (dispatch, turn end, re-entry wake).

@@ -220,7 +220,7 @@ func NewServer(a *agent.Agent, tools map[string]core.Tool, store agent.StoreProv
 	s.registerRoutes(s.mux)
 	s.serve = http.HandlerFunc(s.serveModuleRescue)
 	if a != nil {
-		s.recoverPendingCalls()
+		s.recoverInterruptedRuns()
 	}
 	return s
 }
@@ -708,6 +708,9 @@ type chatRequest struct {
 	// runAgent is the agent that serves THIS run when the session belongs to an agent. Nil
 	// = the daemon's agent. Unexported: never part of the request wire.
 	runAgent *agent.Agent
+	// resumeCalls is the saved wire's unanswered calls (the restart lane, resume.go). A
+	// resume run executes them as its first turn. Unexported: never part of the request wire.
+	resumeCalls []agent.ResumeCall
 }
 
 // assistantRecord accumulates one response segment of an assistant turn for session.

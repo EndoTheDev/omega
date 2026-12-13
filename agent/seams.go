@@ -74,6 +74,11 @@ type LoopOptions struct {
 	// Steer drains the session's queued input at each turn boundary. Nil = no live-turn
 	// input (one-shot hosts): the run never takes mid-turn messages.
 	Steer SteerFeed
+
+	// ResumeCalls is the saved wire's unanswered calls (agent.WithResumeCalls). The loop
+	// executes them as its first turn, before any provider call, and an entry carrying a
+	// Result lands that result instead of running the call - the run a restart interrupted.
+	ResumeCalls []ResumeCall
 }
 
 // CompactionProvider compacts history when the budget is exceeded; nil means compaction is
@@ -164,6 +169,25 @@ type DelegateSessionStore interface {
 // bounds with ctx - a pooled round trip, never a full-file scan.
 type StorePinger interface {
 	Ping(ctx context.Context) error
+}
+
+// DurableQuestion is one question card a session's transcript holds, with the answer the
+// transcript recorded beside it (nil = the card still waits). Prompt carries the card's
+// ORIGINAL issued time and the CallID of the tool call that asked, so a restarted host can
+// rejoin the card to the call instead of asking a second time.
+type DurableQuestion struct {
+	SessionID string
+	Prompt    core.QuestionPrompt
+	Answer    *core.QuestionAnswer
+}
+
+// QuestionStore is the optional store upgrade the durable-question round reads: the
+// question cards a restart must still honour. A store that cannot answer serves nothing,
+// and the host degrades to the pre-change behaviour.
+type QuestionStore interface {
+	// DurableQuestions lists the cards whose call has no result row yet - an unanswered
+	// card, or one answered in a process that died before the answer's result landed.
+	DurableQuestions(ctx context.Context) ([]DurableQuestion, error)
 }
 
 type LoggerProvider interface {

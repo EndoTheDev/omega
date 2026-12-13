@@ -1,0 +1,90 @@
+package store
+
+// The durable-question read: the transcript is the only place a restart finds the cards a
+// process held in memory. This pins which rows answer as live questions and which do not.
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/EndoTheDev/omega/core"
+)
+
+func TestDurableQuestionsReadsTheTranscript(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+	if err := st.CreateSession(ctx, "s1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	issued := "2026-01-02T03:04:05Z"
+
+	// 1. an unanswered card on a call: the question a restart must keep asking
+	if err := st.AppendMessage(ctx, "s1", core.QuestionCard{
+		CardID: "c-open", CallID: "call-open", Title: "rm -rf build", Timestamp: issued,
+		Options: []core.QuestionOption{{Label: "approve"}, {Label: "deny"}}, AllowText: true,
+	}); err != nil {
+		t.Fatalf("append open card: %v", err)
+	}
+	// 2. an answered card whose result never landed (the process died between them)
+	if err := st.AppendMessage(ctx, "s1", core.QuestionCard{
+		CardID: "c-answered", CallID: "call-answered", Title: "deploy", Timestamp: issued,
+	}); err != nil {
+		t.Fatalf("append answered card: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "s1", core.NewVerdictRecord("c-answered", []int{2}, []string{"deny"}, "", false, false)); err != nil {
+		t.Fatalf("append verdict: %v", err)
+	}
+	// 3. an answered card whose result DID land: nothing to rejoin
+	if err := st.AppendMessage(ctx, "s1", core.QuestionCard{
+		CardID: "c-done", CallID: "call-done", Title: "ls", Timestamp: issued,
+	}); err != nil {
+		t.Fatalf("append done card: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "s1", core.NewVerdictRecord("c-done", []int{1}, []string{"yes"}, "", false, false)); err != nil {
+		t.Fatalf("append done verdict: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "s1", core.NewToolResult("ok", "call-done", false)); err != nil {
+		t.Fatalf("append done result: %v", err)
+	}
+
+	got, err := st.DurableQuestions(ctx)
+	if err != nil {
+		t.Fatalf("durable questions: %v", err)
+	}
+	byID := map[string]bool{}
+	for _, dq := range got {
+		byID[dq.Prompt.ID] = true
+		if dq.SessionID != "s1" {
+			t.Errorf("card %s names session %q", dq.Prompt.ID, dq.SessionID)
+		}
+		if dq.Prompt.TimeoutS != 0 {
+			t.Errorf("card %s carries a timer (%ds) - a restarted question never expires", dq.Prompt.ID, dq.Prompt.TimeoutS)
+		}
+		if dq.Prompt.IssuedAt.IsZero() {
+			t.Errorf("card %s lost its issued time", dq.Prompt.ID)
+		}
+		if dq.Answer != nil && dq.Prompt.ID == "c-answered" && dq.Answer.OptionIndex != 2 {
+			t.Errorf("answered card carries %+v, want the recorded deny", dq.Answer)
+		}
+	}
+	if !byID["c-open"] {
+		t.Error("the unanswered card is missing from the durable read")
+	}
+	if !byID["c-answered"] {
+		t.Error("the answered card with no result row is missing - its answer would be lost")
+	}
+	if byID["c-done"] {
+		t.Error("a card whose answer and result both landed came back as durable")
+	}
+	want := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, dq := range got {
+		if dq.Prompt.ID == "c-open" && !dq.Prompt.IssuedAt.Equal(want) {
+			t.Errorf("issued at = %s, want the card's own %s", dq.Prompt.IssuedAt, want)
+		}
+	}
+}

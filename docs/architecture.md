@@ -281,10 +281,14 @@ input message through the serving shell's wake path
 (`agent/api/wakes.go`): per-home FIFO, wake on each arrival, the
 runaway guard parks a home after 25 consecutive synthetic wakes (a
 user message resets); a result whose `eph-` home closed or restarted
-away is dropped, never re-queued. Boot recovery injects a synthetic
-interrupted result for every entry the restart carried (eph residue
-from a pre-split build settles and drops - its home died with the
-restart). A turn with pending calls
+away is dropped, never re-queued. Boot recovery resumes the run from the
+saved wire (`agent/api/resume.go`, `agent.ResumeCall`): the calls of
+the transcript's last assistant message that no result answered
+execute as the resume run's first turn - a call that already ran is
+not in the batch, so nothing runs twice - and a call whose question
+card the human has not answered keeps its ledger row and waits. One
+`[the run resumed after a restart]` note lands in the chat where the
+run continues. A turn with pending calls
 is never folded (the compactor's never-compact law). A host without the
 harness runs every tool loop-back: nil-safe by construction. The
 pending marker the model sees on a still-pending call is unmistakable:

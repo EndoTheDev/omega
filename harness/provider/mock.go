@@ -55,11 +55,6 @@ func (p *Provider) streamMock(ctx context.Context, events chan<- core.ProviderSt
 	if n := len(messages); n > 0 {
 		lastRole, _ = messages[n-1]["role"].(string)
 	}
-	if lastRole != "tool" && len(tools) > 0 {
-		call := mockToolCall(tools[0], seed, messages)
-		sendEvent(ctx, events, core.ToolCallEvent{Type: "tool_call", ToolCall: call})
-		return core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"}
-	}
 	user := ""
 	for i := len(messages) - 1; i >= 0; i-- {
 		if messages[i]["role"] == "user" {
@@ -67,10 +62,62 @@ func (p *Provider) streamMock(ctx context.Context, events chan<- core.ProviderSt
 			break
 		}
 	}
+	if lastRole != "tool" {
+		// A journey scripts one exact call with a "!tool <name> <json>" line. Nothing about the
+		// answer changes otherwise: the line is the request, so the stream stays deterministic
+		// and offline, and a tool the run does not offer is never called.
+		if calls := mockDirectives(user, tools); len(calls) > 0 {
+			for _, call := range calls {
+				sendEvent(ctx, events, core.ToolCallEvent{Type: "tool_call", ToolCall: call})
+			}
+			return core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"}
+		}
+	}
+	if lastRole != "tool" && len(tools) > 0 {
+		call := mockToolCall(tools[0], seed, messages)
+		sendEvent(ctx, events, core.ToolCallEvent{Type: "tool_call", ToolCall: call})
+		return core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"}
+	}
 	for _, chunk := range mockChunks(mockReply(seed, user, lastRole == "tool")) {
 		sendEvent(ctx, events, core.ResponseChunk{Type: "response_chunk", Content: chunk})
 	}
 	return core.StreamEnd{Type: "stream_end", FinishReason: "stop"}
+}
+
+// mockDirectives turns the user's "!tool <name> <json>" markers into calls, in line order. A
+// marker is looked for anywhere in its line (the day stamp prefixes the first message of the
+// day, and a journey's line may carry it); a marker naming a tool this request does not
+// offer, or carrying unparsable arguments, is skipped: the mock never invents a tool the run
+// cannot call.
+func mockDirectives(prompt string, tools []map[string]any) []core.ToolCall {
+	offered := make(map[string]bool, len(tools))
+	for _, t := range tools {
+		if name, _ := t["name"].(string); name != "" {
+			offered[name] = true
+		}
+	}
+	const marker = "!tool "
+	var out []core.ToolCall
+	for _, line := range strings.Split(prompt, "\n") {
+		idx := strings.Index(line, marker)
+		if idx < 0 {
+			continue
+		}
+		rest := line[idx+len(marker):]
+		name, raw, _ := strings.Cut(rest, " ")
+		name = strings.TrimSpace(name)
+		if name == "" || !offered[name] {
+			continue
+		}
+		args := map[string]any{}
+		if strings.TrimSpace(raw) != "" {
+			if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &args); err != nil {
+				continue
+			}
+		}
+		out = append(out, core.ToolCall{ID: fmt.Sprintf("mock_call_%d", len(out)+1), Name: name, Arguments: args})
+	}
+	return out
 }
 
 func mockToolCall(tool map[string]any, seed string, messages []map[string]any) core.ToolCall {
