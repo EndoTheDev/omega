@@ -43,6 +43,6 @@ contract or the boot. The full text is `docs/architecture.md` and
 - **Binary purity.** `core` carries zero capsule nouns and standard library imports only; `scripts/nm-purity.sh` proves a capsule leaves the binary whole. (`AGENTS.md`)
 - **Loopback by default.** The HTTP channel is unauthenticated and `/chat` reaches the shell tools; a wider bind is the `server.bind` opt-in behind the Host/Origin check, a CSRF heuristic, not authentication. (`AGENTS.md`)
 - **No secrets in the repository.** `.env` and the home `config/*.yaml` files are gitignored. (`AGENTS.md`)
-- **No backwards compatibility.** A breaking change is normal and is not marked. (`AGENTS.md`)
+- **Avoid breaking changes.** Keep a setting, an HTTP route, a command line command or flag, or a stored session stable when a change permits it. (`AGENTS.md`)
 - **One map.** A new `AGENTS.md` outside the root is a review finding; its content goes to its mapped home. (`AGENTS.md`)
 - **Read the ADR first.** Read the ADR of a settled mechanism before you remove or change it. (`AGENTS.md`)

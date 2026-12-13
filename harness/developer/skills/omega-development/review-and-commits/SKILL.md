@@ -18,7 +18,7 @@ text is `.agents/COMMIT.md`, `.agents/REVIEW.md` and `docs/release-gate.md`.
 - **Five hundred.** The body targets 500 characters or fewer; a longer body describes implementation. (`.agents/COMMIT.md`)
 - **No first person.** No "I", no "we", no "the system"; statements just are. (`.agents/COMMIT.md`)
 - **Jabs are rare.** A jab that appears in every commit stops being a jab. (`.agents/COMMIT.md`)
-- **No breaking mark.** A breaking change is normal and is not marked with `!`. (`.agents/COMMIT.md`)
+- **Mark each breaking change.** Put `!` after the commit type when a change breaks a setting, an HTTP route, a command or flag, or a stored session. The body of the commit says what breaks. (`.agents/COMMIT.md`)
 - **The quality test.** A future version can name what changed, what capability was gained, what weakness was removed and why it was correct. (`.agents/COMMIT.md`)
 
 ## The gate
