@@ -27,6 +27,14 @@ Rules for the text:
 - Do not restate the stats line - the script prints it from the commit log.
 - User-facing omega changes only (Endo 2026-11-23): factory, pipeline and internal-hygiene lines stay out of the hook and the bullets; the mechanical changelog block stays complete.
 
+## v0.19.6
+
+hook: The control round: every omega module now has one switch for its whole feature, long chats stay readable, and the interface gains stacked tabs.
+- stacked sidebar tabs: drag a tab onto another tab to stack the two, as in VS Code; the stacking is remembered, and the bottom pane gets its own tabs and a close button
+- a module switch now switches the whole feature: with the store module off a chat is not saved, with the tools module off no tool is offered, a tab whose module is off is hidden, and a settings entry whose module is off says so
+- long chats stay readable: large tool results are folded away step by step, a compaction shows in the chat as one block with a live timer, and the status bar shows how full the context is
+- the developer panel is its own module: step through what the agent received and answered, call by call, with the system prompt in parts
+- previews open beside the chat, the terminal remembers the shell you chose, and each system has one download file instead of two
 ## v0.19.5
 
 hook: The kit release: every pane of the web interface now shares one look and one type scale, right-click menus reach every surface, and the macOS build finally gets a working terminal.
