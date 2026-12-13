@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"sync"
 
 	"github.com/EndoTheDev/omega/core"
 )
@@ -44,10 +45,31 @@ type Toggleable interface {
 	Toggleable() bool
 }
 
+// retiredModuleNames maps a module name an older omega had to its name now (Endo's word
+// 2026-12-13: the update must not break an older disabled: list).
+var retiredModuleNames = map[string]string{
+	"approval":     "trust",
+	"verdict":      "trust",
+	"continuous":   "agents",
+	"http_channel": "server",
+}
+
 // warnIgnoredDisabled is the one boot line a stale always-on entry in the config.yaml
 // disabled: list gets. It is a var so a test can capture the line.
 var warnIgnoredDisabled = func(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "omega: "+format+"\n", args...)
+}
+
+// warnedRenames holds each old module name already reported in this process, so one name
+// gets one boot line however often the plugins are built.
+var warnedRenames sync.Map
+
+// warnRenamed prints the rename of an old module name once per process.
+func warnRenamed(old, renamed string) {
+	if _, dup := warnedRenames.LoadOrStore(old, true); dup {
+		return
+	}
+	warnIgnoredDisabled("disabled list: %q was renamed - omega read it as %q for this start; rename it in config.yaml", old, renamed)
 }
 
 // filterDisabled applies the config.yaml `disabled:` list to the plugin set
@@ -70,6 +92,15 @@ func filterDisabled(plugins []Plugin, disabled []string) ([]Plugin, error) {
 	off := make(map[string]bool, len(disabled))
 	for _, name := range disabled {
 		p, ok := byName[name]
+		if !ok {
+			// a name an older omega had keeps the module off; the start prints the rename
+			if renamed, had := retiredModuleNames[name]; had {
+				if p, ok = byName[renamed]; ok {
+					warnRenamed(name, renamed)
+					name = renamed
+				}
+			}
+		}
 		if !ok {
 			return nil, fmt.Errorf("disabled %q: no such module", name)
 		}

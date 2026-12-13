@@ -178,6 +178,43 @@ func TestMountAllDisabledDepRefuses(t *testing.T) {
 	}
 }
 
+// TestDisabledListFoldsRetiredNames: a disabled: list that still names a module by its
+// old name (the names omega 0.19.5 had) keeps that module off, and the start prints the
+// rename (Endo's word 2026-12-13: the update must not break an older disabled: list).
+func TestDisabledListFoldsRetiredNames(t *testing.T) {
+	var lines, mounted []string
+	old := warnIgnoredDisabled
+	warnIgnoredDisabled = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	defer func() { warnIgnoredDisabled = old }()
+	for _, name := range []string{"verdict", "continuous"} {
+		warnedRenames.Delete(name)
+	}
+	trust := testPlugin{name: "trust", provides: []string{"trust"}, toggleable: true,
+		mount: func(*Context) error { mounted = append(mounted, "trust"); return nil }}
+	agents := testPlugin{name: "agents", provides: []string{"agents"}, toggleable: true,
+		mount: func(*Context) error { mounted = append(mounted, "agents"); return nil }}
+	if _, err := MountAllAPI([]Plugin{trust, agents}, &Context{}, nil, []string{"verdict", "continuous"}); err != nil {
+		t.Fatalf("old module names in the disabled list must not stop the start: %v", err)
+	}
+	if len(mounted) != 0 {
+		t.Fatalf("both modules must stay off, mounted %q", mounted)
+	}
+	for _, want := range []struct{ gone, now string }{{"verdict", "trust"}, {"continuous", "agents"}} {
+		found := false
+		for _, l := range lines {
+			if strings.Contains(l, fmt.Sprintf("%q", want.gone)) && strings.Contains(l, fmt.Sprintf("%q", want.now)) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("the start must print the rename %s to %s, got %q", want.gone, want.now, lines)
+		}
+	}
+	if _, err := MountAllAPI([]Plugin{trust, agents}, &Context{}, nil, []string{"nosuch"}); err == nil {
+		t.Fatal("an unknown module name must still stop the start")
+	}
+}
+
 // alwaysOnPlugin is the shape the always-on tier's capsules have: a Plugin with no
 // Toggleable opt-in.
 type alwaysOnPlugin struct {

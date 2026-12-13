@@ -618,56 +618,64 @@ func TestPrintRepoHomeHint(t *testing.T) {
 	}
 }
 
-// TestLoadConfigRefusesRetiredHTTPSection pins the one name: a config that still carries
-// the old http_channel: section fails the start and the message names server:. Never a
-// silent alias, never two names alive.
-func TestLoadConfigRefusesRetiredHTTPSection(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.yaml")
-	stale := "provider:\n  model_name: test-model\nhttp_channel:\n  port: 8099\n"
-	if err := os.WriteFile(path, []byte(stale), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, err := LoadConfig(path)
-	if err == nil {
-		t.Fatal("a config with an http_channel: section started - the stale section was dropped in silence")
-	}
-	if !strings.Contains(err.Error(), "server:") {
-		t.Fatalf("the refusal must name server:, got %v", err)
-	}
-	if !strings.Contains(err.Error(), "http_channel:") {
-		t.Fatalf("the refusal must name the stale section, got %v", err)
-	}
-}
-
-// TestLoadConfigRefusesRetiredTrustSections pins the merge's one name: a config that still
-// carries the old approvals: or verdicts: section fails the start and the message names the
-// new key under trust:. Never a silent alias, never two names alive.
-func TestLoadConfigRefusesRetiredTrustSections(t *testing.T) {
+// TestLoadConfigFoldsRetiredSections: a config.yaml written for an older omega still
+// starts. Each retired top-level section moves to its new home for this start, the value
+// arrives there, and the start prints the rename (Endo's word 2026-12-13: the update must
+// not break a config built from the example file). The file itself stays as the operator
+// wrote it.
+func TestLoadConfigFoldsRetiredSections(t *testing.T) {
 	for _, tc := range []struct {
-		section string
-		want    string
+		name, stale, want string
+		check             func(Config) bool
 	}{
-		{"approvals:\n  mode: manual\n", "trust.approval"},
-		{"verdicts:\n  timeout_s: 60\n", "trust.verdict"},
-		// the module rename: the old section names the new key, never a silent alias.
-		{"continuous:\n  wake_timeout_seconds: 60\n", "\"agents:\""},
+		{"http_channel", "http_channel:\n  port: 8099\n", "\"server\"", func(c Config) bool { return c.Server.Port == 8099 }},
+		{"approvals", "approvals:\n  mode: smart\n", "\"trust.approval\"", func(c Config) bool { return c.Trust.Approval.Mode == "smart" }},
+		{"verdicts", "verdicts:\n  timeout_s: 60\n", "\"trust.verdict\"", func(c Config) bool { return c.Trust.Verdict.TimeoutS == 60 }},
+		{"continuous", "continuous:\n  wake_timeout_seconds: 60\n", "\"agents\"", func(c Config) bool {
+			return c.AgentsModule.WakeTimeoutSeconds == 60
+		}},
 	} {
-		t.Run(tc.want, func(t *testing.T) {
-			dir := t.TempDir()
-			path := filepath.Join(dir, "config.yaml")
-			stale := "provider:\n  model_name: test-model\n" + tc.section
+		t.Run(tc.name, func(t *testing.T) {
+			var lines []string
+			old := warnRetiredSection
+			warnRetiredSection = func(gone, now string) { lines = append(lines, gone+" "+now) }
+			defer func() { warnRetiredSection = old }()
+			warnedRetired.Delete(tc.name)
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			stale := "provider:\n  model_name: test-model\n" + tc.stale
 			if err := os.WriteFile(path, []byte(stale), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			_, err := LoadConfig(path)
-			if err == nil {
-				t.Fatalf("a config with the retired %q section loaded - the stale section was dropped in silence", tc.want)
+			cfg, err := LoadConfig(path)
+			if err != nil {
+				t.Fatalf("a config with the retired %s section did not start: %v", tc.name, err)
 			}
-			if !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("the refusal must name %s, got %v", tc.want, err)
+			if !tc.check(cfg) {
+				t.Fatalf("the retired %s section did not arrive at %s", tc.name, tc.want)
+			}
+			if got, _ := os.ReadFile(path); string(got) != stale {
+				t.Fatalf("the start rewrote config.yaml:\n%s", got)
+			}
+			want := strings.Trim(tc.want, `"`)
+			if len(lines) != 1 || !strings.Contains(lines[0], want) {
+				t.Fatalf("the start must print one rename line naming %s, got %q", want, lines)
 			}
 		})
+	}
+}
+
+// TestLoadConfigRefusesTwoNamesAlive: when the retired section and its new home are both
+// set, the start is refused and the message names the new home - omega cannot know which
+// one the operator means.
+func TestLoadConfigRefusesTwoNamesAlive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	both := "provider:\n  model_name: test-model\napprovals:\n  mode: smart\ntrust:\n  approval:\n    mode: manual\n"
+	if err := os.WriteFile(path, []byte(both), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadConfig(path)
+	if err == nil || !strings.Contains(err.Error(), "trust.approval") || !strings.Contains(err.Error(), "approvals.") {
+		t.Fatalf("two names alive must refuse and name both, got %v", err)
 	}
 }
 

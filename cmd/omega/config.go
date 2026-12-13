@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -56,18 +58,18 @@ type Config struct {
 	TitleModel  string `yaml:"title_model"`
 	// The four per-subsystem model slots: top-level knobs (provider.*_model), one settings
 	// home, no per-section duplicates.
-	CompactionModel string            `yaml:"compaction_model"`
-	SummarizerModel string            `yaml:"summarizer_model"`
-	SkillsModel     string            `yaml:"skills_model"`
-	ApprovalsModel  string            `yaml:"approvals_model"`
-	HTTPTimeout     int               `yaml:"http_timeout"`
-	MaxTurns        int               `yaml:"max_turns"`
-	Skills          SkillsConfig      `yaml:"skills"`
-	Sessions        SessionsConfig    `yaml:"sessions"`
-	Memory          MemoryConfig      `yaml:"memory"`
-	Logging         LoggingConfig     `yaml:"logging"`
-	Web             WebConfig         `yaml:"web"`
-	Kanban          KanbanConfig      `yaml:"kanban"`
+	CompactionModel string         `yaml:"compaction_model"`
+	SummarizerModel string         `yaml:"summarizer_model"`
+	SkillsModel     string         `yaml:"skills_model"`
+	ApprovalsModel  string         `yaml:"approvals_model"`
+	HTTPTimeout     int            `yaml:"http_timeout"`
+	MaxTurns        int            `yaml:"max_turns"`
+	Skills          SkillsConfig   `yaml:"skills"`
+	Sessions        SessionsConfig `yaml:"sessions"`
+	Memory          MemoryConfig   `yaml:"memory"`
+	Logging         LoggingConfig  `yaml:"logging"`
+	Web             WebConfig      `yaml:"web"`
+	Kanban          KanbanConfig   `yaml:"kanban"`
 	// AgentsModule is the agents module's section (agents: in config.yaml). The name keeps
 	// the word apart from DisabledNamespaces.Agents, which holds agent NAMES: one word,
 	// two meanings, and the removal scrub keys on field names.
@@ -580,31 +582,104 @@ func DefaultConfig() Config {
 	}
 }
 
-// refuseRetiredSections stops a config that still carries a retired top-level section.
-// The loader is non-strict, so without this check a stale block would be dropped in
-// silence: the operator would keep editing a section nothing reads. One name, one
-// section - never a silent alias, never two names alive.
-func refuseRetiredSections(data []byte) error {
-	var top map[string]yaml.Node
-	if err := yaml.Unmarshal(data, &top); err != nil {
-		return nil // the caller's own unmarshal reports the parse failure once
+// retiredSection names a top-level section an older omega read and where it lives now.
+// An empty parent means the new name is a top-level section; else the section folds under
+// parent.key.
+type retiredSection struct {
+	old, parent, key string
+}
+
+var retiredSections = []retiredSection{
+	{old: "http_channel", key: "server"},
+	{old: "approvals", parent: "trust", key: "approval"},
+	{old: "verdicts", parent: "trust", key: "verdict"},
+	{old: "continuous", key: "agents"},
+}
+
+func (r retiredSection) now() string {
+	if r.parent == "" {
+		return r.key
 	}
-	if _, ok := top["http_channel"]; ok {
-		return fmt.Errorf("config: the \"http_channel:\" section is retired - rename it to \"server:\" (the HTTP channel is now the server module)")
+	return r.parent + "." + r.key
+}
+
+// warnedRetired holds each retired name already reported in this process, so one name
+// gets one boot line however often the config is read.
+var warnedRetired sync.Map
+
+// warnRetiredSection prints the one boot line a moved section gets. It is a var so a test
+// can capture the lines.
+var warnRetiredSection = func(old, now string) {
+	fmt.Fprintf(os.Stderr, "omega: config: the top-level %q section is retired - omega read it as %q for this start; rename it in config.yaml\n", old+".", now)
+}
+
+// mappingKey returns the content index of key in a mapping node, or -1.
+func mappingKey(m *yaml.Node, key string) int {
+	for k := 0; k+1 < len(m.Content); k += 2 {
+		if m.Content[k].Value == key {
+			return k
+		}
 	}
-	// The trust module owns the approval guard and the verdict cards; their old top-level
-	// sections fold under ONE key each, never a silent alias and never two names alive.
-	if _, ok := top["approvals"]; ok {
-		return fmt.Errorf("config: the \"approvals:\" section is retired - move it under \"trust:\" as \"trust.approval\" (the trust module owns the approval guard)")
+	return -1
+}
+
+// foldRetiredSections moves each retired top-level section to its new home in the parsed
+// document, so a config.yaml written for an older omega still starts (Endo's word
+// 2026-12-13: the update must not break a config built from the example file). The file is
+// not written: the start reads the old name and prints the rename. When the old section
+// and its new home are both set, the config is refused: two names alive, and omega cannot
+// know which one the operator means.
+func foldRetiredSections(data []byte) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return data, nil // the caller's own unmarshal reports the parse failure once
 	}
-	if _, ok := top["verdicts"]; ok {
-		return fmt.Errorf("config: the \"verdicts:\" section is retired - move it under \"trust:\" as \"trust.verdict\" (the trust module owns the verdict cards)")
+	root := doc.Content[0]
+	if root == nil || root.Kind != yaml.MappingNode {
+		return data, nil
 	}
-	// The module rename: one name, one section - a stale block is refused, never dropped.
-	if _, ok := top["continuous"]; ok {
-		return fmt.Errorf("config: the \"continuous:\" section is retired - rename it to \"agents:\" (the continuous module is now the agents module)")
+	moved := false
+	for _, r := range retiredSections {
+		i := mappingKey(root, r.old)
+		if i < 0 {
+			continue
+		}
+		block := root.Content[i+1]
+		home := root
+		if r.parent != "" {
+			home = nil
+			if k := mappingKey(root, r.parent); k >= 0 && root.Content[k+1].Kind == yaml.MappingNode {
+				home = root.Content[k+1]
+			}
+			if home == nil {
+				root.Content = append(root.Content,
+					&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: r.parent},
+					&yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"})
+				home = root.Content[len(root.Content)-1]
+			}
+		}
+		if mappingKey(home, r.key) >= 0 {
+			return nil, fmt.Errorf("config: the top-level %q section is retired and %q is set too - keep only %q: move what the old section still says, then delete it", r.old+".", r.now(), r.now())
+		}
+		home.Content = append(home.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: r.key}, block)
+		root.Content = append(root.Content[:i], root.Content[i+2:]...)
+		// the config is read more than once at a start: one name, one line
+		if _, dup := warnedRetired.LoadOrStore(r.old, true); !dup {
+			warnRetiredSection(r.old, r.now())
+		}
+		moved = true
 	}
-	return nil
+	if !moved {
+		return data, nil
+	}
+	var out bytes.Buffer
+	enc := yaml.NewEncoder(&out)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return nil, fmt.Errorf("config: move a retired section: %w", err)
+	}
+	enc.Close()
+	return out.Bytes(), nil
 }
 
 // LoadConfig reads and validates config.yaml.
@@ -616,7 +691,8 @@ func LoadConfig(path string) (Config, error) {
 		if err != nil {
 			return Config{}, configReadError(path, err)
 		}
-		if err := refuseRetiredSections(data); err != nil {
+		data, err = foldRetiredSections(data)
+		if err != nil {
 			return Config{}, err
 		}
 		if err := yaml.Unmarshal(data, &cfg); err != nil {
@@ -645,7 +721,8 @@ func LoadConfig(path string) (Config, error) {
 		if err != nil {
 			return Config{}, configReadError(path, err)
 		}
-		if err := refuseRetiredSections(data); err != nil {
+		data, err = foldRetiredSections(data)
+		if err != nil {
 			return Config{}, err
 		}
 		if err := yaml.Unmarshal(data, &cfg); err != nil {
