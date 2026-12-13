@@ -56,8 +56,14 @@ type Runner struct {
 	// memory is the consumer-side face of the memory capsule's store (part 3). Nil-safe:
 	// no capsule, no delivery (the loop logs and continues).
 	memory memoryStore
-	ag     *agent.Agent
-	store  agent.StoreProvider
+	ag *agent.Agent
+	// store is the handle wired at Start. It is the fallback for a Runner started without
+	// a Context (tests); a started Runner reads the seam live through liveStore, because a
+	// store toggle in settings closes this handle's replacement under it.
+	store agent.StoreProvider
+	// ctx is the seam source, captured at Start. The offer behind it swaps under the
+	// Runner; the pointer to the Context never does.
+	ctx *core.Context
 	// notifier is the finished-things emitter face, resolved from the universal registry.
 	// Nil-safe: no capsule, no emission.
 	notifier finishedThings
@@ -173,6 +179,7 @@ func (r *Runner) Start(ctx context.Context, deps runnerDeps) error {
 	}
 	r.ag = deps.Agent
 	r.store = deps.Store
+	r.ctx = deps.Ctx
 	if deps.Ctx != nil {
 		r.notifier, _ = deps.Ctx.Services().Resolve("notifications").(finishedThings)
 		// The pinned-skills face: resolved live at Start like every other registry consumer.
@@ -206,6 +213,18 @@ func (r *Runner) Start(ctx context.Context, deps runnerDeps) error {
 	r.stopScheduler()
 	watcher.Wait()
 	return nil
+}
+
+// liveStore resolves the store seam at each use, never the handle captured at Start: a
+// store toggle in settings closes the old handle and offers a new one under the Runner,
+// and the next fire must see it without a restart. A Runner started without a Context
+// (tests) answers the wired handle. Nil-safe: the store module off means no transcript save.
+func (r *Runner) liveStore() agent.StoreProvider {
+	if r.ctx != nil {
+		st, _ := r.ctx.Services().Resolve("store").(agent.StoreProvider)
+		return st
+	}
+	return r.store
 }
 
 func (r *Runner) Stop() error {
@@ -442,8 +461,8 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 		return
 	}
 
-	if r.store != nil {
-		if err := r.store.CreateSession(fireCtx, sessionID, "", "cron:"+job.Name); err != nil {
+	if st := r.liveStore(); st != nil {
+		if err := st.CreateSession(fireCtx, sessionID, "", "cron:"+job.Name); err != nil {
 			r.errorf("job %s: create session: %v", job.Name, err)
 		}
 	}
@@ -600,7 +619,7 @@ func (r *Runner) agentTurn(ctx context.Context, sessionID string, job Job, promp
 	// wire), non-empty = a per-run provider derived with WithModel - the copy discipline
 	// keeps parallel fires of different jobs from racing shared provider state; the turn's
 	// model dies with the run, the serve session's model never moves.
-	ctx = agent.WithTurnSink(ctx, agent.NewStoreTurnSink(r.store, sessionID, ""))
+	ctx = agent.WithTurnSink(ctx, agent.NewStoreTurnSink(r.liveStore(), sessionID, ""))
 	ctx = agent.WithPersistInput(ctx, []core.Message{core.NewUser(prompt)})
 	promptMsgs := []core.Message{core.NewUser(prompt)}
 	var events <-chan core.Event
@@ -639,8 +658,8 @@ func (r *Runner) agentTurn(ctx context.Context, sessionID string, job Job, promp
 			}
 		}
 	}
-	if r.store != nil {
-		if err := r.store.AddSessionTokens(ctx, sessionID, promptTokens, completionTokens); err != nil {
+	if st := r.liveStore(); st != nil {
+		if err := st.AddSessionTokens(ctx, sessionID, promptTokens, completionTokens); err != nil {
 			r.errorf("job %s: persist usage: %v", job.Name, err)
 		}
 	}
@@ -998,11 +1017,16 @@ func (r *Runner) loadCronState() {
 	r.mu.Unlock()
 }
 
-// saveCronState atomically writes cronstate.json. The snapshot is taken under r.mu, which
-// is released before any file I/O, so state readers never wait on the disk. saveMu makes
-// saves in one process take turns across write-and-swap; each save writes its own temp
-// file, so a save that fails removes only its own and can never disturb a runner-up's.
+// saveCronState atomically writes cronstate.json. saveMu is taken BEFORE the snapshot, so
+// the snapshot and its write are one critical section: taken the other way round, two
+// saves snapshot in one order and write in another, the older copy lands last, and the
+// last-fire stamps a crash must see stay off disk. r.mu is released before any file I/O,
+// so state readers never wait on the disk. Lock order is saveMu, then mu; no path takes
+// them the other way. Each save writes its own temp file, so a save that fails removes
+// only its own and can never disturb a runner-up's.
 func (r *Runner) saveCronState() error {
+	r.saveMu.Lock()
+	defer r.saveMu.Unlock()
 	r.mu.Lock()
 	st := cronState{
 		Jobs: make(map[string]int64, len(r.lastFire)),
@@ -1019,13 +1043,12 @@ func (r *Runner) saveCronState() error {
 		st.Runs[k] = append([]runRecord(nil), v...)
 	}
 	r.mu.Unlock()
+	saveSnapshotHook()
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
 	}
 	path := filepath.Join(r.home, cronStateFileName)
-	r.saveMu.Lock()
-	defer r.saveMu.Unlock()
 	tmp, err := os.CreateTemp(r.home, cronStateFileName+".tmp-*")
 	if err != nil {
 		return err
@@ -1056,6 +1079,11 @@ func (r *Runner) saveCronState() error {
 // swapStateFile is the save's rename step. swapFile is the production path; a test
 // replaces it to fail one chosen save without waiting out the retry budget.
 var swapStateFile = swapFile
+
+// saveSnapshotHook is the save's test seam: it runs with saveMu held, immediately after
+// the snapshot and before the write, so a test can hold one save between those two steps
+// and prove a competing save cannot land older state last. Production leaves it inert.
+var saveSnapshotHook = func() {}
 
 const (
 	swapRetryDelay  = 20 * time.Millisecond
