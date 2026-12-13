@@ -83,6 +83,31 @@ describe("files wire carries the focused session (never a root)", () => {
     assert.equal(calls[0]!.url, "/files/browse?path=docs&session=sess-2");
   });
 
+  it("a sessionless browse names the status bar's folder (the workspace field)", async () => {
+    const calls = recordFetch(
+      () =>
+        new Response(
+          JSON.stringify({ entries: [], root: "/home/endo/mine", source: "workspace" }),
+          { status: 200 },
+        ),
+    );
+    const data = await fetchFilesBrowse("", undefined, "/home/endo/mine");
+    assert.equal(calls[0]!.url, "/files/browse?workspace=%2Fhome%2Fendo%2Fmine");
+    assert.equal(data.source, "workspace");
+  });
+
+  it("a read names the same folder a sessionless tab browsed", async () => {
+    const calls = recordFetch(
+      () =>
+        new Response(
+          JSON.stringify({ content: "x", truncated: false, binary: false }),
+          { status: 200 },
+        ),
+    );
+    await fetchFilesRead("notes.md", undefined, "/home/endo/mine");
+    assert.equal(calls[0]!.url, "/files/read?path=notes.md&workspace=%2Fhome%2Fendo%2Fmine");
+  });
+
   it("fetchFilesRead roots the preview on the focused session", async () => {
     const calls = recordFetch(
       () =>
@@ -124,8 +149,9 @@ describe("header name + visibility (pure predicates)", () => {
     assert.equal(filesRootName("C:\\Users\\endo\\proj"), "proj");
   });
 
-  it("filesHeaderVisible: session/default show, cwd hides (no dead header)", () => {
+  it("filesHeaderVisible: session/workspace/default show, cwd hides (no dead header)", () => {
     assert.equal(filesHeaderVisible("session"), true);
+    assert.equal(filesHeaderVisible("workspace"), true);
     assert.equal(filesHeaderVisible("default"), true);
     assert.equal(filesHeaderVisible("cwd"), false);
     assert.equal(filesHeaderVisible(undefined), false);
@@ -140,7 +166,7 @@ describe("the re-root contract (structural pins)", () => {
 
   it("the tab reads the focused-session seam and re-roots on change", () => {
     assert.match(tab, /inject\(FOCUSED_SESSION_KEY/);
-    assert.match(tab, /watch\(\[sessionId, rootPath\]/);
+    assert.match(tab, /watch\(\[sessionId, rootPath, draftWorkspace\]/);
     assert.match(
       tab,
       /const rootPath = computed\(\(\) => filesRootPath\(rowWorkspace\.value\)\)/,
@@ -148,11 +174,18 @@ describe("the re-root contract (structural pins)", () => {
     );
     assert.match(tab, /fetchFilesBrowse\(\s*"",\s*sessionId\.value/, "every browse carries the id");
     assert.match(tab, /sessionRow\(id\)\?\.workspace/);
+    assert.match(
+      tab,
+      /filesRequestWorkspace\(sessionId\.value, barWorkdir\?\.value\)/,
+      "a sessionless tab names the bar's folder",
+    );
   });
 
   it("the viewer reads under the SAME resolution the tab browsed under", () => {
     assert.match(viewer, /FOCUSED_SESSION_KEY/);
-    assert.match(viewer, /fetchFilesRead\(props\.viewer\.name, focusedSession\?\.value/);
+    assert.match(viewer, /FOCUSED_WORKDIR_KEY/);
+    assert.match(viewer, /fetchFilesRead\(\s*props\.viewer\.name,\s*focusedSession\?\.value/);
+    assert.match(viewer, /filesRequestWorkspace\(focusedSession\?\.value, barWorkdir\?\.value\)/);
   });
 
   it("app.vue provides the focused session (the seam has one source)", () => {

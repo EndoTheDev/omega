@@ -113,11 +113,15 @@
     sortFileEntries,
   } from "~/composables/omega";
   import { latestWins } from "~/composables/latestfetch";
-  import { filesRootPath } from "~/composables/defaultWorkspace";
+  import { filesRequestWorkspace, filesRootPath } from "~/composables/defaultWorkspace";
   import type { FileEntry, FilesBrowsePayload, SelectedNode } from "~/composables/omega";
   import { CHAT_HOST_KEY } from "~/composables/chat";
   import { useNarrow } from "~/composables/narrow";
-  import { DOCK_VIEWER_OPEN_KEY, FOCUSED_SESSION_KEY } from "~/composables/viewer";
+  import {
+    DOCK_VIEWER_OPEN_KEY,
+    FOCUSED_SESSION_KEY,
+    FOCUSED_WORKDIR_KEY,
+  } from "~/composables/viewer";
   import type { ViewerRef } from "~/composables/dockables";
   import FileTree from "./FileTree.vue";
   import TabBand from "~/components/ui/TabBand.vue";
@@ -138,10 +142,16 @@
 
   // root resolution law, client half --- the tab sends the focused chat tab's SESSION
   // ID (never a root) with every request; the server resolves session workspace ->
-  // default_workspace -> cwd. The header shows exactly what the server resolved: name =
-  // basename, hidden entirely when the cwd fallback stands.
+  // workspace -> default_workspace -> cwd. A sessionless tab (a new unsaved chat, or no
+  // chat in focus) names the folder its status bar shows instead, and the server resolves
+  // it with the session picker's own validator. The header shows exactly what the server
+  // resolved: name = basename, hidden entirely when the cwd fallback stands.
   const focusedSession = inject(FOCUSED_SESSION_KEY, null);
   const sessionId = computed(() => focusedSession?.value ?? undefined);
+  const barWorkdir = inject(FOCUSED_WORKDIR_KEY, null);
+  const draftWorkspace = computed(() =>
+    filesRequestWorkspace(sessionId.value, barWorkdir?.value),
+  );
 
   const headerRoot = ref("");
   const headerSource = ref<FilesBrowsePayload["source"]>(undefined);
@@ -166,7 +176,7 @@
     loadingRoot.value = true;
     rootError.value = "";
     try {
-      const data = await fetchFilesBrowse("", sessionId.value);
+      const data = await fetchFilesBrowse("", sessionId.value, draftWorkspace.value || undefined);
       if (!admitted()) return; // a newer root request owns the state
       rootEntries.value = sortFileEntries(data.entries ?? []);
       headerRoot.value = data.root ?? "";
@@ -187,9 +197,10 @@
   // the row is written from the server's list, never optimistically: a row flipped ahead
   // of the store spends this one read on the old root and the pane sticks. The path is the
   // status bar's own (filesRootPath): an unpinned row falls to the configured default, so
-  // a default_workspace change re-roots the listing the same way a row write does.
+  // a default_workspace change re-roots the listing the same way a row write does. A
+  // sessionless tab re-roots on the folder the bar shows (draftWorkspace).
   const rootPath = computed(() => filesRootPath(rowWorkspace.value));
-  watch([sessionId, rootPath], () => {
+  watch([sessionId, rootPath, draftWorkspace], () => {
     void refreshFiles();
   });
 
@@ -235,7 +246,7 @@
   async function onDeleteNode(path: string) {
     toolError.value = "";
     try {
-      await postFilesDelete(path, sessionId.value);
+      await postFilesDelete(path, sessionId.value, draftWorkspace.value || undefined);
     } catch (e) {
       toolError.value = e instanceof Error ? e.message : String(e);
       return;
@@ -252,7 +263,12 @@
     toolError.value = "";
     if (kind === "rename") {
       try {
-        await postFilesRename(renameTarget.value, name, sessionId.value);
+        await postFilesRename(
+          renameTarget.value,
+          name,
+          sessionId.value,
+          draftWorkspace.value || undefined,
+        );
       } catch (e) {
         toolError.value = e instanceof Error ? e.message : String(e);
         creatingBusy.value = false;
@@ -266,9 +282,9 @@
     const path = joinRelPath(createTargetDir(selected.value), name);
     try {
       if (kind === "file") {
-        await postFilesWrite(path, "", sessionId.value);
+        await postFilesWrite(path, "", sessionId.value, draftWorkspace.value || undefined);
       } else {
-        await postFilesMkdir(path, sessionId.value);
+        await postFilesMkdir(path, sessionId.value, draftWorkspace.value || undefined);
       }
     } catch (e) {
       toolError.value = e instanceof Error ? e.message : String(e);

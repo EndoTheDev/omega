@@ -443,7 +443,6 @@
       :served-bundle="healthBundle"
       :up-seconds="upSeconds"
       :workdir="barWorkdir"
-      :workdir-target="barWorkdirTarget"
       :pending="pendingCount"
       :socket="socketStatus"
       :current-origin="currentOrigin"
@@ -504,6 +503,7 @@
     persistedTelemetry,
     formatDurationMs,
     fetchSettingKnob,
+    saveSettings,
     applyThemeTokens,
     clearThemeTokens,
     DEFAULT_THEME_ID,
@@ -654,6 +654,7 @@
   import {
     DOCK_VIEWER_OPEN_KEY,
     FOCUSED_SESSION_KEY,
+    FOCUSED_WORKDIR_KEY,
     VIEWER_OPEN_EVENT,
   } from "./composables/viewer";
   import {
@@ -1423,18 +1424,42 @@
       st?.workspaceIntent,
     );
   });
-  const barWorkdirTarget = computed(() => focusedChatTab.value !== null);
 
-  // the write half: the row when bound, else the draft's intent.
+  // the bar's folder IS the Files tab's: a sessionless tab (a new unsaved chat, or no
+  // chat in focus) roots its listing on this same path.
+  provide(FOCUSED_WORKDIR_KEY, barWorkdir);
+
+  // the write half: the row when bound, else the draft's intent; with no chat in focus
+  // the picked folder becomes the DEFAULT workspace - the only home it has when no chat
+  // exists - so the next new chat starts there.
   function onBarWorkdir(v: string) {
     const loc = focusedChatTab.value;
-    if (!loc) return;
+    if (!loc) {
+      void setDefaultFromBar(v);
+      return;
+    }
     if (loc.tab.sessionRef && loc.tab.sessionRef !== EPHEMERAL_DRAFT_REF) {
       onChatWorkspace(loc.tab, v);
       return;
     }
     const st = host.states.get(loc.tab.key ?? "");
     if (st) st.workspaceIntent = v;
+  }
+
+  // the server owns the default: its answer is the value shown (symlinks resolved), and
+  // a refused folder leaves the confirmed default in place.
+  async function setDefaultFromBar(v: string) {
+    try {
+      const payload = await saveSettings({ [DEFAULT_WORKSPACE_KNOB]: v });
+      const knob = payload.groups
+        .flatMap((g) => g.knobs)
+        .find((k) => k.key === DEFAULT_WORKSPACE_KNOB);
+      if (!knob) return;
+      setDefaultWorkspace(knob.value);
+      host.seedDefaultWorkspace(defaultWorkspaceNow());
+    } catch {
+      // the server refused the folder: the bar keeps the confirmed default
+    }
   }
 
   const pendingCount = computed(() => {

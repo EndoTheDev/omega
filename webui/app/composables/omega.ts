@@ -1494,10 +1494,12 @@ export function filesRawUrl(
   path: string,
   session?: string,
   opts?: { download?: boolean },
+  workspace?: string,
 ): string {
   const q = new URLSearchParams();
   q.set("path", path);
   if (session) q.set("session", session);
+  if (workspace) q.set("workspace", workspace);
   if (opts?.download) q.set("download", "1");
   return `/files/raw?${q.toString()}`;
 }
@@ -1619,10 +1621,15 @@ async function filesQuery<T>(url: string): Promise<T> {
 }
 
 // lists one directory of the RESOLVED root; the server resolves it from the session row / default_workspace / cwd chain.
-export function fetchFilesBrowse(path = "", session?: string): Promise<FilesBrowsePayload> {
+export function fetchFilesBrowse(
+  path = "",
+  session?: string,
+  workspace?: string,
+): Promise<FilesBrowsePayload> {
   const q = new URLSearchParams();
   if (path) q.set("path", path);
   if (session) q.set("session", session);
+  if (workspace) q.set("workspace", workspace);
   const suffix = q.toString() ? `?${q.toString()}` : "";
   return filesQuery(`/files/browse${suffix}`);
 }
@@ -1633,7 +1640,7 @@ export function filesRootName(root: string): string {
 }
 
 export function filesHeaderVisible(source: string | undefined): boolean {
-  return source === "session" || source === "default";
+  return source === "session" || source === "workspace" || source === "default";
 }
 
 // the read the /files/browse jail (CWD-rooted, relative paths) cannot make.
@@ -1655,10 +1662,15 @@ export async function fetchWorkspaceFiles(path: string): Promise<FilesBrowsePayl
 }
 
 // up to 64 KiB, a truncated flag, binary=true for unrenderable bytes; mime is the server's sniff, so /files/raw can bind.
-export function fetchFilesRead(path: string, session?: string): Promise<FilesReadPayload> {
+export function fetchFilesRead(
+  path: string,
+  session?: string,
+  workspace?: string,
+): Promise<FilesReadPayload> {
   const q = new URLSearchParams();
   q.set("path", path);
   if (session) q.set("session", session);
+  if (workspace) q.set("workspace", workspace);
   return filesQuery(`/files/read?${q.toString()}`);
 }
 
@@ -1684,22 +1696,40 @@ export function postFilesWrite(
   path: string,
   content: string,
   session?: string,
+  workspace?: string,
 ): Promise<void> {
-  return filesPost("/files/write", session ? { path, content, session } : { path, content });
+  const body: Record<string, string> = { path, content };
+  if (session) body.session = session;
+  if (workspace) body.workspace = workspace;
+  return filesPost("/files/write", body);
 }
 
-export function postFilesMkdir(path: string, session?: string): Promise<void> {
-  return filesPost("/files/mkdir", session ? { path, session } : { path });
+export function postFilesMkdir(path: string, session?: string, workspace?: string): Promise<void> {
+  const body: Record<string, string> = { path };
+  if (session) body.session = session;
+  if (workspace) body.workspace = workspace;
+  return filesPost("/files/mkdir", body);
 }
 
 // postFilesRename moves one node's leaf in place (POST /files/rename {path, name}).
-export function postFilesRename(path: string, name: string, session?: string): Promise<void> {
-  return filesPost("/files/rename", session ? { path, name, session } : { path, name });
+export function postFilesRename(
+  path: string,
+  name: string,
+  session?: string,
+  workspace?: string,
+): Promise<void> {
+  const body: Record<string, string> = { path, name };
+  if (session) body.session = session;
+  if (workspace) body.workspace = workspace;
+  return filesPost("/files/rename", body);
 }
 
 // postFilesDelete removes one node (POST /files/delete {path}); the root refuses server-side.
-export function postFilesDelete(path: string, session?: string): Promise<void> {
-  return filesPost("/files/delete", session ? { path, session } : { path });
+export function postFilesDelete(path: string, session?: string, workspace?: string): Promise<void> {
+  const body: Record<string, string> = { path };
+  if (session) body.session = session;
+  if (workspace) body.workspace = workspace;
+  return filesPost("/files/delete", body);
 }
 
 export interface InsightsToolRow {

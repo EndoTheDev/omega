@@ -67,7 +67,8 @@
   } from "~/composables/filetree";
   import { fetchFilesRead, filesRawUrl, joinRelPath } from "~/composables/omega";
   import type { FileEntry } from "~/composables/omega";
-  import { FOCUSED_SESSION_KEY } from "~/composables/viewer";
+  import { FOCUSED_SESSION_KEY, FOCUSED_WORKDIR_KEY } from "~/composables/viewer";
+  import { filesRequestWorkspace } from "~/composables/defaultWorkspace";
   import { CHAT_HOST_KEY } from "~/composables/chat";
   import { CONTEXT_MENU_KEY } from "~/composables/contextMenu";
   import { copyText } from "~/composables/clipboard";
@@ -75,8 +76,13 @@
   import { fileMenuItems } from "./fileMenu";
   import Icon from "~/components/ui/Icon.vue";
 
-  // every branch expansion roots on the focused session's RESOLVED root.
+  // every branch expansion roots on the focused session's RESOLVED root - or, on a
+  // sessionless tab, on the folder the status bar shows (the same field every read names).
   const focusedSession = inject(FOCUSED_SESSION_KEY, null);
+  const barWorkdir = inject(FOCUSED_WORKDIR_KEY, null);
+  const draftWorkspace = computed(() =>
+    filesRequestWorkspace(focusedSession?.value, barWorkdir?.value),
+  );
   // the chat lanes (Add file to chat) land in the focused session's own tab.
   const chatHost = inject(CHAT_HOST_KEY, null);
   // the shell's ONE menu service (CONTEXT_MENU_KEY): the tree declares rows, never opens one
@@ -108,6 +114,7 @@
   if (!store) {
     store = createFileTreeStore({
       session: () => focusedSession?.value ?? undefined,
+      workspace: () => draftWorkspace.value || undefined,
     });
     provide("omega-filetree", store);
   }
@@ -181,7 +188,11 @@
   async function copyFile(path: string): Promise<void> {
     const name = baseName(path);
     try {
-      const data = await fetchFilesRead(path, focusedSession?.value ?? undefined);
+      const data = await fetchFilesRead(
+        path,
+        focusedSession?.value ?? undefined,
+        draftWorkspace.value || undefined,
+      );
       if (data.binary) {
         emit("notice", `copy refused: ${name} is binary`);
         return;
@@ -222,7 +233,12 @@
       // the download lane: /files/raw renders image/* and pdf only, so any other file
       // needs ?download=1 to serve its bytes at all.
       const res = await fetch(
-        filesRawUrl(path, focusedSession?.value ?? undefined, { download: true }),
+        filesRawUrl(
+          path,
+          focusedSession?.value ?? undefined,
+          { download: true },
+          draftWorkspace.value || undefined,
+        ),
       );
       if (!res.ok) throw new Error(`read: ${res.status} ${(await res.text()).trim()}`);
       const blob = await res.blob();

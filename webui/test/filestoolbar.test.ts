@@ -218,10 +218,10 @@ describe("the band contract (structural pins, no DOM)", () => {
     assert.ok(!tab.includes("window.prompt"), "no window.prompt");
     assert.match(
       tab,
-      /postFilesWrite\(path, "", sessionId\.value\)/,
+      /postFilesWrite\(path, "", sessionId\.value, draftWorkspace\.value/,
       "the toolbar creates EMPTY files under the resolved root",
     );
-    assert.match(tab, /postFilesMkdir\(path, sessionId\.value\)/);
+    assert.match(tab, /postFilesMkdir\(path, sessionId\.value, draftWorkspace\.value/);
   });
 
   it("a refusal lands in the inline error, a success refreshes + reveals", () => {

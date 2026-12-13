@@ -14,6 +14,11 @@ export const DOCK_VIEWER_OPEN_KEY: InjectionKey<(v: ViewerRef) => void> =
 export const FOCUSED_SESSION_KEY: InjectionKey<Readonly<Ref<string | null>>> =
   Symbol("omega-focused-session");
 
+/** the status bar's folder. Files injects it to root a sessionless tab (a new unsaved
+ *  chat, or no chat in focus) on the same folder the bar shows. */
+export const FOCUSED_WORKDIR_KEY: InjectionKey<Readonly<Ref<string>>> =
+  Symbol("omega-focused-workdir");
+
 export interface SkillContentPayload {
   name: string;
   description: string;

@@ -28,7 +28,6 @@
       <WorkspaceSelect
         :workspace="workdir"
         variant="bar"
-        :disabled="!workdirTarget"
         @update:workspace="$emit('update:workdir', $event)" />
     </div>
 
@@ -401,9 +400,9 @@
     servedBundle?: string;
     upSeconds: number;
     // the workdir segment's value: the focused chat's EFFECTIVE workdir (the
-    // never-blank law, composables/defaultWorkspace.ts).
+    // never-blank law, composables/defaultWorkspace.ts); with no chat in focus it is the
+    // default workspace, and picking there sets that default.
     workdir: string;
-    workdirTarget: boolean;
     pending: number;
     socket: string;
     /** the page's own origin: the saved row it matches is the current connection */

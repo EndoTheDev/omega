@@ -38,3 +38,13 @@ export function effectiveWorkdir(
 export function filesRootPath(rowWorkspace: string | null | undefined): string {
   return rowWorkspace || defaultWorkspaceNow();
 }
+
+/** the request's workspace field: a saved session names its row instead (the server
+ *  resolves the pin from the store), while a sessionless tab names the folder its status
+ *  bar shows - the draft's pick, or the default when no chat is in focus. */
+export function filesRequestWorkspace(
+  sessionId: string | null | undefined,
+  barWorkdir: string | null | undefined,
+): string {
+  return sessionId ? "" : (barWorkdir ?? "");
+}
