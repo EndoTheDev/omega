@@ -163,6 +163,7 @@ func TestWorkspaceOwnChatFolderIsReadOnlyExempt(t *testing.T) {
 		reach bool
 	}{
 		{"read a folded tool result", "cat " + filepath.Join(own, "tool-result.txt"), false},
+		{"read a folded tool result with the cmd reader", "type " + filepath.Join(own, "tool-result.txt"), false},
 		{"list the own folder", "ls -la " + own, false},
 		{"read a sibling chat", "cat " + filepath.Join(sibling, "tool-result.txt"), true},
 		{"write inside the own folder", "echo hi > " + filepath.Join(own, "out.txt"), true},
@@ -188,6 +189,59 @@ func TestWorkspaceOwnChatFolderIsReadOnlyExempt(t *testing.T) {
 	// no session folder means no exemption: the same read is an ordinary outside read
 	if got := Reaches("cat "+filepath.Join(own, "tool-result.txt"), Workspace{Root: ws}); len(got) == 0 {
 		t.Error("a read in the chat folder passed with no ReadRoot set")
+	}
+}
+
+// TestCmdReaderExemptionRequiresEveryCommand: type certifies a read of its own, but the
+// exemption stays all-or-nothing - every command in the chain must be a listed reader and
+// no piece may carry a redirect.
+func TestCmdReaderExemptionRequiresEveryCommand(t *testing.T) {
+	ws := t.TempDir()
+	home := t.TempDir()
+	own := filepath.Join(home, "data", "sessions", "sess-own")
+	fence := Workspace{Root: ws, ReadRoot: own}
+	folded := filepath.Join(own, "tool-result.txt")
+
+	pass := []string{
+		"type " + folded,
+		"type " + folded + " | head -3",
+		"type " + folded + " && wc -l " + folded,
+	}
+	for _, cmd := range pass {
+		if got := Reaches(cmd, fence); len(got) != 0 {
+			t.Errorf("reader chain not certified as a read: %q -> %+v", cmd, got)
+		}
+	}
+
+	ask := []string{
+		"type " + folded + " | tee " + filepath.Join(own, "copy.txt"),
+		"type " + folded + " > " + filepath.Join(own, "out.txt"),
+		"type " + folded + " 2>/dev/null",
+		"type " + folded + " | python -c pass",
+		"sort -o " + filepath.Join(own, "sorted.txt") + " " + folded,
+	}
+	for _, cmd := range ask {
+		if got := Reaches(cmd, fence); len(got) == 0 {
+			t.Errorf("write-shaped chain passed the read exemption: %q", cmd)
+		}
+	}
+}
+
+// TestReadCommandsIsTheClosedSet: the read list is closed. type is the one cmd reader it
+// gains beside the POSIX readers; a new name must be a deliberate edit here, not a drift.
+func TestReadCommandsIsTheClosedSet(t *testing.T) {
+	want := []string{
+		"cat", "head", "tail", "less", "more", "ls", "dir", "grep", "egrep", "fgrep", "rg",
+		"wc", "stat", "file", "du", "diff", "cmp", "cut", "uniq", "tr",
+		"md5sum", "sha1sum", "sha256sum", "sed", "pwd", "type",
+	}
+	if len(readCommands) != len(want) {
+		t.Fatalf("read list has %d entries, want %d: %v", len(readCommands), len(want), readCommands)
+	}
+	for _, name := range want {
+		if !readCommands[name] {
+			t.Errorf("%q missing from the read list", name)
+		}
 	}
 }
 
