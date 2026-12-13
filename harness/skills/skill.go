@@ -134,7 +134,10 @@ func readSkillTree(module string, root fs.FS) ([]Skill, error) {
 		if p == "." {
 			return fmt.Errorf("the skill folder itself holds a SKILL.md - point at the folder that CONTAINS the skill folders")
 		}
-		s := parseSkill(string(raw))
+		s, serr := parseSkill(path.Join(p, "SKILL.md"), string(raw))
+		if serr != nil {
+			return serr
+		}
 		s.Name = d.Name()
 		s.Module = module
 		out = append(out, s)
@@ -146,14 +149,21 @@ func readSkillTree(module string, root fs.FS) ([]Skill, error) {
 	return out, nil
 }
 
-// parseSkill reads one SKILL.md. The folder name is the skill name, so a name line in
-// the frontmatter never renames a skill; only description and author are read.
-func parseSkill(raw string) Skill {
+// parseSkill reads one SKILL.md, named by file for the error. The folder name is the
+// skill name, so a name line in the frontmatter never renames a skill; only description
+// and author are read. A line over the scanner's token ceiling stops the scan, so the
+// body would load silently short: that error names the file instead.
+func parseSkill(file, raw string) (Skill, error) {
 	var s Skill
 	scanner := bufio.NewScanner(strings.NewReader(raw))
 	if !scanner.Scan() || strings.TrimSpace(scanner.Text()) != "---" {
-		s.Content = scanner.Text() + "\n" + readRemaining(scanner)
-		return s
+		first := scanner.Text()
+		body, err := readRemaining(scanner)
+		if err != nil {
+			return Skill{}, fmt.Errorf("skills: parse %s: %w", file, err)
+		}
+		s.Content = first + "\n" + body
+		return s, nil
 	}
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -173,6 +183,10 @@ func parseSkill(raw string) Skill {
 			s.Author = val
 		}
 	}
-	s.Content = readRemaining(scanner)
-	return s
+	body, err := readRemaining(scanner)
+	if err != nil {
+		return Skill{}, fmt.Errorf("skills: parse %s: %w", file, err)
+	}
+	s.Content = body
+	return s, nil
 }

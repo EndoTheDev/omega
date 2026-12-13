@@ -704,7 +704,7 @@ func loadSkill(path string) (Skill, error) {
 	if err != nil {
 		return Skill{}, err
 	}
-	return parseSkill(string(raw)), nil
+	return parseSkill(path, string(raw))
 }
 
 func formatSkill(s Skill) string {
@@ -720,11 +720,14 @@ func formatSkill(s Skill) string {
 	return sb.String()
 }
 
-func readRemaining(scanner *bufio.Scanner) string {
+func readRemaining(scanner *bufio.Scanner) (string, error) {
 	var sb strings.Builder
 	for scanner.Scan() {
 		sb.WriteString(scanner.Text())
 		sb.WriteString("\n")
 	}
-	return strings.TrimRight(sb.String(), "\n")
+	if err := scanner.Err(); err != nil {
+		return "", err
+	}
+	return strings.TrimRight(sb.String(), "\n"), nil
 }
