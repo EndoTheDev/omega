@@ -1,13 +1,16 @@
 package cron
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/EndoTheDev/omega/agent"
 )
@@ -481,5 +484,79 @@ func TestSaveDeleteNoRunnerIs501(t *testing.T) {
 	p.handleDeleteJob(rec2, httptest.NewRequest("POST", "/", strings.NewReader(`{"name": "x"}`)))
 	if rec2.Code != http.StatusNotImplemented {
 		t.Errorf("delete without runner status = %d, want 501", rec2.Code)
+	}
+}
+
+// TestInterleavedSavesNewerStateWins pins the save's one critical section: the snapshot and
+// its write stay under saveMu, so a save holding older state cannot land after one holding
+// newer state. The hook parks the first save between snapshot and write; the state moves on
+// and a second save starts. A snapshot taken outside saveMu (the old order) leaves the mutex
+// free here and lets the parked save overwrite the newer file.
+func TestInterleavedSavesNewerStateWins(t *testing.T) {
+	r, _ := newSaveTestRunner(t, "")
+	r.lastFire = map[string]int64{"job": 1}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	saveSnapshotHook = func() {
+		if calls.Add(1) != 1 {
+			return
+		}
+		close(entered)
+		<-release
+	}
+	t.Cleanup(func() { saveSnapshotHook = func() {} })
+
+	older := make(chan error, 1)
+	go func() { older <- r.saveCronState() }()
+	select {
+	case <-entered:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("the first save never took its snapshot")
+	}
+
+	// The parked save owns saveMu only when the snapshot is inside it; a snapshot taken
+	// before the lock leaves the mutex free while this save sits between its two halves.
+	probe := make(chan bool, 1)
+	go func() {
+		free := r.saveMu.TryLock()
+		if free {
+			r.saveMu.Unlock()
+		}
+		probe <- free
+	}()
+	if free := <-probe; free {
+		t.Fatal("the snapshot ran with saveMu released: a competing save can overwrite newer state with older")
+	}
+
+	r.mu.Lock()
+	r.lastFire["job"] = 2
+	r.mu.Unlock()
+
+	newer := make(chan error, 1)
+	go func() { newer <- r.saveCronState() }()
+	close(release)
+	for _, ch := range []chan error{older, newer} {
+		select {
+		case err := <-ch:
+			if err != nil {
+				t.Fatalf("save: %v", err)
+			}
+		case <-time.After(testWaitTimeout):
+			t.Fatal("a save never finished")
+		}
+	}
+
+	data, err := os.ReadFile(filepath.Join(r.home, cronStateFileName))
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	var st cronState
+	if err := json.Unmarshal(data, &st); err != nil {
+		t.Fatalf("parse state: %v", err)
+	}
+	if got := st.Jobs["job"]; got != 2 {
+		t.Fatalf("state on disk = %d, want the newer 2: the older snapshot landed last", got)
 	}
 }

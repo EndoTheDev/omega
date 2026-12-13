@@ -364,6 +364,84 @@ func TestFirePersistsSessionAndState(t *testing.T) {
 	}
 }
 
+// fakeStore is the store seam a fire sees: it records the sessions, persisted messages and
+// token writes it is handed. The embedded StoreProvider is nil on purpose - a fire that
+// reaches past this surface panics in the test instead of passing silently.
+type fakeStore struct {
+	agent.StoreProvider
+	mu      sync.Mutex
+	created []string
+	appends int
+	tokens  int
+}
+
+func (f *fakeStore) CreateSession(_ context.Context, id, _, label string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.created = append(f.created, id+":"+label)
+	return nil
+}
+
+func (f *fakeStore) AppendMessage(_ context.Context, _ string, _ core.Message) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.appends++
+	return nil
+}
+
+func (f *fakeStore) AddSessionTokens(_ context.Context, _ string, _, _ int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tokens++
+	return nil
+}
+
+func (f *fakeStore) counts() (created, appends, tokens int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.created), f.appends, f.tokens
+}
+
+// TestFireReadsTheStoreSeamLive pins the fire-time resolve: a store toggle - off, then on
+// with a new handle - reaches the next fire without a restart. A mount-time handle would
+// keep writing to the closed first store and never see the second.
+func TestFireReadsTheStoreSeamLive(t *testing.T) {
+	r := newTestRunner(t, t.TempDir(), Job{Name: "live", Schedule: "0 8 * * *", Prompt: "hello", Deliver: "none"})
+	ctx := &core.Context{}
+	r.ctx = ctx
+
+	first := &fakeStore{}
+	ctx.ApplyOffer("store", "store", first)
+
+	prov := testutil.NewScripts[agent.Provider]("test", []core.ProviderStreamEvent{
+		core.ResponseChunk{Type: "response_chunk", Content: "answer"},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	})
+	r.ag = agent.NewAgent(prov, nil, 0)
+	r.ag.SetLoopProvider(loop.Loop{})
+
+	job := r.jobsSnapshot()[0]
+	r.fire(context.Background(), job, r.now())
+	if created, appends, tokens := first.counts(); created != 1 || appends == 0 || tokens != 1 {
+		t.Fatalf("first store saw create=%d append=%d tokens=%d, want 1/nonzero/1", created, appends, tokens)
+	}
+
+	// Store off: the fire still runs, and the dropped handle is never touched.
+	ctx.DropOffer("store", "store")
+	r.fire(context.Background(), job, r.now())
+	if created, _, _ := first.counts(); created != 1 {
+		t.Fatalf("the store-off fire wrote to the dropped handle: create=%d", created)
+	}
+
+	// Store on again, a new handle: the next fire saves its transcript there.
+	second := &fakeStore{}
+	ctx.ApplyOffer("store", "store", second)
+	r.fire(context.Background(), job, r.now())
+	if created, appends, tokens := second.counts(); created != 1 || appends == 0 || tokens != 1 {
+		t.Fatalf("the fire after the toggle did not see the live handle: create=%d append=%d tokens=%d", created, appends, tokens)
+	}
+}
+
 func TestDeliverJournalCreatesFileAndAppends(t *testing.T) {
 	home := t.TempDir()
 	r := newTestRunner(t, home, Job{Name: "daily-journal", Schedule: "0 8 * * *", Prompt: "p", Deliver: "journal"})
