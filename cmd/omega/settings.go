@@ -1540,23 +1540,9 @@ var _ core.Settings = (*omegaSettings)(nil)
 // (unknown knob, out-of-range value, a config.yaml-only door) is the seam's own
 // sentence.
 
-// settingsUsage is the verb grammar, printed on a bad verb.
-const settingsUsage = `omega settings - read and write config knobs
-
-Usage:
-  omega settings                    every knob, grouped, as key = value
-  omega settings get [<key>]        every knob, or one knob's value
-  omega settings set <key> <value>  write one knob through the settings seam
-
-Keys are the dotted yaml paths the webui settings pane uses
-(provider.model_name, server.port, compaction.enabled, ...).
-
-Values: true/false (yes/no, on/off) for a toggle, a number for a
-number, a JSON array for provider.instances, text otherwise. A write
-validates exactly like a pane save; server.bind stays config.yaml's
-door, and so does a stored instance's host and secret. A refusal
-writes nothing.
-`
+// settingsUsage is the command's own help, read from the built-in command table; it is
+// printed on a bad verb too.
+var settingsUsage = builtinHelp("settings")
 
 // cmdSettings dispatches the settings verbs.
 func cmdSettings(configPath string, rest []string) error {
@@ -1626,6 +1612,9 @@ func settingsList(configPath string) error {
 	if err != nil {
 		return err
 	}
+	if jsonAnswer {
+		return emitJSON("settings list", settingsKnobsResult{Groups: schema.Groups}, nil)
+	}
 	for i, g := range schema.Groups {
 		if i > 0 {
 			fmt.Fprintln(os.Stdout)
@@ -1636,6 +1625,18 @@ func settingsList(configPath string) error {
 		}
 	}
 	return nil
+}
+
+// settingsKnobsResult is the `--json` answer of a settings read: the knob groups, the
+// very payload the settings pane renders.
+type settingsKnobsResult struct {
+	Groups []core.SettingsGroup `json:"groups"`
+}
+
+// settingsKnobResult is the `--json` answer of one knob read or written.
+type settingsKnobResult struct {
+	Key   string `json:"key"`
+	Value any    `json:"value"`
 }
 
 // settingsGet prints one knob's value, unquoted so a script reads it straight.
@@ -1654,6 +1655,9 @@ func settingsGet(configPath, key string, w io.Writer) error {
 	knob, ok := schema.Knob(key)
 	if !ok {
 		return fmt.Errorf("unknown setting: %s", key)
+	}
+	if jsonAnswer {
+		return emitJSON("settings get", settingsKnobResult{Key: key, Value: knob.Value}, nil)
 	}
 	fmt.Fprintln(w, settingsRawText(*knob))
 	return nil
@@ -1687,6 +1691,9 @@ func settingsSet(configPath, key, raw string, w io.Writer) error {
 	applied, ok := refreshed.Knob(key)
 	if !ok {
 		return fmt.Errorf("%s: saved, but the refreshed schema does not carry the knob", key)
+	}
+	if jsonAnswer {
+		return emitJSON("settings set", settingsKnobResult{Key: key, Value: applied.Value}, nil)
 	}
 	fmt.Fprintf(w, "%s = %s\n", key, settingsValueText(*applied))
 	return nil

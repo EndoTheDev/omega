@@ -64,7 +64,7 @@ func main() {
 	bootstrapHome(home)
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "omega:", err)
-		os.Exit(1)
+		os.Exit(exitCodeOf(err))
 	}
 }
 
@@ -95,43 +95,6 @@ func printRepoHomeHint(home, exeDir string) {
 	}
 }
 
-// helpText is the global --help output's static part.
-const helpText = `omega - a Go event-stream agent (Pi/Tau port)
-
-Usage:
-  omega                 interactive CLI loop (first run: walks you through setup)
-  omega <path>          start the loop in <path> (chdir first)
-  omega setup           write the first config (provider, model, api key)
-  omega run <prompt>    run one prompt to stdout
-  omega serve           start the HTTP server (SSE streaming; serves the webui)
-  omega desktop         open the desktop window over the home's agent (starts one; windowless double-clicks land here)
-  omega export <id|label>  export a session as JSONL
-  omega insights [--days N]  show session usage analytics (default: 30 days)
-  omega agents         list agents; ` + "`omega agents create <name>`" + ` scaffolds one
-  omega tools          list wire tools; ` + "`omega tools disable <name>`" + ` takes one off the model
-  omega settings [get [<key>]]   read config knobs (all, or one dotted key)
-  omega settings set <key> <value>   write one knob (the webui's own validation)
-  omega update              report N versions behind + prompt y/N; nothing installs without an explicit y (or --yes)
-  omega update --yes        install the latest stable release without a prompt
-  omega update --nightly    check the newest -nightly.* prerelease channel instead
-  omega update --rollback   restore the store snapshot, swap omega.bak back, verify it runs
-  omega rollback            same as omega update --rollback
-  omega health          check the server at the configured port
-
-Flags:
-  --config <path>       config file (default: <home>/config.yaml, or <home>/config/config.yaml)
-  --append-system-prompt <text>   append to system prompt (repeatable)
-  --approve             trust the current project's AGENTS.md
-  --no-approve          skip the current project's AGENTS.md
-  --version, -v         print version
-  --help, -h            show this help
-
-Update flags:
-  --nightly             nightly channel: newest prerelease tag
-  --allow-downgrade     permit installing a lower version (a stale mirror must never quietly revert a box)
-  --yes                 auto-accept the install prompt (a non-tty stdin or EOF always declines a bare update)
-`
-
 // run parses the subcommand and dispatches.
 func run(args []string) error {
 	home := omegaHome()
@@ -158,56 +121,101 @@ func run(args []string) error {
 		}
 	}
 	sub, rest := splitSubcommand(args)
-	flagScope := args
-	if sub != "" && !isRootSubcommand(sub) {
-		flagScope = lead
+	// The --json switch: one switch for every command. A built-in is dispatched by the
+	// host, so the host strips it here and no handler parses a flag it does not know; a
+	// module subcommand owns its whole argv, so its capsule answers the switch itself.
+	jsonAnswer = hasFlag(args, "--json")
+	_, isBuiltin := builtinDoc(sub)
+	if sub == "" || isBuiltin {
+		args, _ = agent.SplitJSONFlag(args)
+		rest, _ = agent.SplitJSONFlag(rest)
 	}
-	for _, a := range flagScope {
-		switch a {
-		case "--help", "-h":
+	if sub == "" {
+		if helpTokenIndex(args) >= 0 {
 			printHelp(args)
 			return nil
-		case "--version", "-v":
-			fmt.Println("omega", omegaVersion)
+		}
+	} else if isRootSubcommand(sub) {
+		// A built-in whose argv the root parses: a help token anywhere in the tail is
+		// this command's own help (its verb's, when the argv names one).
+		if helpTokenIndex(args) >= 0 {
+			if !printCommandHelp(sub, rest) {
+				printHelp(args)
+			}
 			return nil
 		}
+	} else if helpTokenIndex(lead) >= 0 {
+		// A module subcommand owns its tail: only a flag BEFORE the name is the root's.
+		printHelp(args)
+		return nil
+	}
+	versionScope := args
+	if sub != "" && !isRootSubcommand(sub) {
+		versionScope = lead
+	}
+	if hasFlag(versionScope, "--version") || hasFlag(versionScope, "-v") {
+		fmt.Println("omega", omegaVersion)
+		return nil
 	}
 	appendPrompts := parseAppendPrompts(rest)
 	trust := parseTrustArgs(rest)
 	configPath := parseConfigFlag(rest)
+	return dispatchCommand(sub, args, rest, appendPrompts, trust, configPath)
+}
+
+// dispatchCommand answers the command named by sub: the built-in cases first, then
+// the capsule CLIs and the documented path form. It reads the --json state that run set.
+func dispatchCommand(sub string, args, rest, appendPrompts []string, trust trustFlags, configPath string) error {
 	switch sub {
 	case "setup":
+		if jsonAnswer {
+			// The wizard's prompts are the answer, and it blocks on stdin: under the
+			// switch it would answer a transcript nobody saw. One refusal keeps the
+			// one-object promise.
+			return emitJSON("setup", nil, errors.New("setup is interactive - run it without --json"))
+		}
 		return cmdSetup()
 	case "serve":
 		if err := requireConfig(configPath); err != nil {
+			if jsonAnswer {
+				return emitJSON("serve", nil, err)
+			}
 			return err
 		}
 		return cmdServe(parseConfigFlag(rest), appendPrompts, trust)
 	case "desktop":
+		if jsonAnswer {
+			return emitJSON("desktop", desktopRecord{
+				Mode:     "desktop",
+				Headless: hasFlag(rest, "--headless-health"),
+			}, cmdDesktop(rest))
+		}
 		return cmdDesktop(rest)
 	case "run":
-		if err := requireConfig(configPath); err != nil {
-			return err
-		}
-		return cmdRun(parseConfigFlag(rest), rest, trust)
+		return jsonGuard("run", func() error {
+			if err := requireConfig(configPath); err != nil {
+				return err
+			}
+			return cmdRun(parseConfigFlag(rest), rest, trust)
+		})
 	case "health":
-		return cmdHealth(parseConfigFlag(rest))
+		return jsonGuard("health", func() error { return cmdHealth(parseConfigFlag(rest)) })
 	case "export":
-		return cmdExport(parseConfigFlag(rest), rest)
+		return jsonGuard("export", func() error { return cmdExport(parseConfigFlag(rest), rest) })
 	case "insights":
-		return cmdInsights(parseConfigFlag(rest), rest)
+		return jsonGuard("insights", func() error { return cmdInsights(parseConfigFlag(rest), rest) })
 	case "agents":
-		return cmdAgents(rest)
+		return jsonGuard("agents", func() error { return cmdAgents(rest) })
 	case "tools":
 		// `omega tools` owns its own argv, `--help` included.
-		return cmdTools(rest)
+		return jsonGuard("tools", func() error { return cmdTools(rest) })
 	case "settings":
-		return cmdSettings(parseConfigFlag(rest), rest)
+		return jsonGuard("settings", func() error { return cmdSettings(parseConfigFlag(rest), rest) })
 	case "update":
-		return cmdUpdate(rest)
+		return jsonGuard("update", func() error { return cmdUpdate(rest) })
 	case "rollback":
-		// Alias for `omega update --rollback` — same one-generation swap back.
-		return cmdRollback(hasFlag(rest, "--force"))
+		// Alias for `omega update --rollback` - same one-generation swap back.
+		return jsonGuard("rollback", func() error { return cmdRollback(hasFlag(rest, "--force")) })
 	case "chat", "":
 		// The chat subcommand is a legacy alias for the CLI loop. A bare SHELL launch
 		// (a double-click or a file-manager open, with no parent console to attach to)
@@ -217,38 +225,61 @@ func run(args []string) error {
 		if sub == "" && len(args) == 0 && desktopForBareLaunch() {
 			return cmdDesktop(nil)
 		}
+		if jsonAnswer {
+			// The session owns stdout for as long as it runs, so a start record would be
+			// one value followed by the session's own text. One refusal instead.
+			return emitJSON("chat", nil, errors.New("the interactive loop owns stdout - run `omega run --json` for one structured answer"))
+		}
 		return cmdLoop(parseConfigFlag(rest), appendPrompts, trust)
 	default:
+		// A word that names a capsule command is a command or nothing: its capsule
+		// switched off answers "not available", never a folder of that name.
+		if isModuleCommandName(sub) {
+			return jsonGuard(sub, func() error {
+				if handled, err := dispatchModuleCLI(args, sub, rest); handled {
+					return err
+				}
+				return switchedOffCommand(sub)
+			})
+		}
+		// The documented path form: a word that names an existing directory starts the
+		// loop there.
 		if info, serr := os.Stat(sub); serr == nil && info.IsDir() {
 			if err := os.Chdir(sub); err != nil {
 				return fmt.Errorf("chdir %s: %w", sub, err)
 			}
 			return cmdLoop(parseConfigFlag(rest), appendPrompts, trust)
 		}
-		// Module-owned subcommands.
-		if handled, err := dispatchModuleCLI(args, sub, rest); handled {
-			return err
-		}
-		if err := os.Chdir(sub); err != nil {
-			return fmt.Errorf("chdir %s: %w", sub, err)
-		}
-		return cmdLoop(parseConfigFlag(rest), appendPrompts, trust)
+		// A capsule command the static name list does not know (a capsule added after
+		// this table) still dispatches.
+		return jsonGuard(sub, func() error {
+			if handled, err := dispatchModuleCLI(args, sub, rest); handled {
+				return err
+			}
+			return unknownWord(sub)
+		})
 	}
 }
 
+// desktopRecord is the `--json` answer of `omega desktop`: the mode the process took.
+type desktopRecord struct {
+	Mode     string `json:"mode"`
+	Headless bool   `json:"headless"`
+}
+
+// rootSubcommands is the built-in set whose trailing argv the root parses - the switch's
+// cases minus `tools`. The table is data so a test can hold it against the command docs;
+// `tools` is deliberately ABSENT: it carries a module subcommand's flag contract (its own
+// `--help`, its own argv parse) while living in cmd/omega, where the one config.yaml
+// writer (writeDisabled) already sits.
+var rootSubcommands = []string{
+	"setup", "serve", "desktop", "run", "health", "export", "insights",
+	"agents", "settings", "update", "rollback", "chat",
+}
+
 // isRootSubcommand reports whether sub is a built-in switch case in run.
-// The list must stay in sync with run's switch: a built-in keeps the root's flag
-// short-circuit on its trailing argv, while a module subcommand owns the whole tail.
-// `tools` is a built-in that is deliberately ABSENT here: it carries a module
-// subcommand's flag contract (its own `--help`, its own argv parse) while living in
-// cmd/omega, where the one config.yaml writer (writeDisabled) already sits.
 func isRootSubcommand(sub string) bool {
-	switch sub {
-	case "setup", "serve", "desktop", "run", "health", "export", "insights",
-		"agents", "settings", "update", "rollback", "chat":
-		return true
-	}
-	return false
+	return slices.Contains(rootSubcommands, sub)
 }
 
 // printHelp prints the static help plus the module-owned subcommand lines. The mount is
@@ -898,7 +929,10 @@ func startRuntimeWithin(cfg Config, configPath string, appendPrompts []string, t
 	rt.URL = "http://" + dialableBind(binds[0])
 	banner := serveBanner(omegaVersion, len(pctx.Channels), binds,
 		configFile, canonPath(datadir.Dir(omegaHome())), ag.ModelName())
-	fmt.Println(banner)
+	// The --json answer owns stdout: the banner would be a second value.
+	if !jsonAnswer {
+		fmt.Println(banner)
+	}
 	if logger != nil {
 		logger.Printf("%s", banner)
 	}
@@ -1045,6 +1079,13 @@ func cmdServe(configPath string, appendPrompts []string, trust trustFlags) error
 		return err
 	}
 	defer rt.shutdown()
+	if jsonAnswer {
+		// The serve keeps running: the switch answers the boot, and stdout carries no
+		// second value after it.
+		if err := emitJSON("serve", serveRecord{URL: rt.URL, Config: resolveConfigPath(configPath)}, nil); err != nil {
+			return err
+		}
+	}
 
 	select {
 	case <-rt.ctx.Done():
@@ -1174,9 +1215,16 @@ func cmdRun(configPath string, args []string, trust trustFlags) error {
 			}
 		case core.AgentEnd:
 			if e.Error != "" {
-				return fmt.Errorf("agent: %s", e.Error)
+				err := fmt.Errorf("agent: %s", e.Error)
+				if jsonAnswer {
+					return emitJSON("run", nil, err)
+				}
+				return err
 			}
 		}
+	}
+	if jsonAnswer {
+		return emitJSON("run", runRecord{Response: response.String(), Session: sessionID}, nil)
 	}
 	fmt.Print(response.String())
 	if response.Len() > 0 && !strings.HasSuffix(response.String(), "\n") {
@@ -1244,12 +1292,42 @@ func cmdHealth(configPath string) error {
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Get(url)
 	if err != nil {
-		return fmt.Errorf("server not reachable at %s: %w", url, err)
+		err = fmt.Errorf("server not reachable at %s: %w", url, err)
+		if jsonAnswer {
+			return emitJSON("health", healthRecord{URL: url, Status: "unreachable"}, err)
+		}
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("server at %s returned %s", url, resp.Status)
+		err = fmt.Errorf("server at %s returned %s", url, resp.Status)
+		if jsonAnswer {
+			return emitJSON("health", healthRecord{URL: url, Status: resp.Status}, err)
+		}
+		return err
+	}
+	if jsonAnswer {
+		return emitJSON("health", healthRecord{URL: url, Status: "ok"}, nil)
 	}
 	fmt.Printf("ok: %s\n", url)
 	return nil
+}
+
+// healthRecord is the `--json` answer of `omega health`.
+type healthRecord struct {
+	URL    string `json:"url"`
+	Status string `json:"status"`
+}
+
+// serveRecord is the `--json` answer of `omega serve`: the boot it reached.
+type serveRecord struct {
+	URL    string `json:"url"`
+	Config string `json:"config,omitempty"`
+}
+
+// runRecord is the `--json` answer of `omega run`: the assistant text and the session
+// the run persisted into (empty when it persisted nothing).
+type runRecord struct {
+	Response string `json:"response"`
+	Session  string `json:"session,omitempty"`
 }

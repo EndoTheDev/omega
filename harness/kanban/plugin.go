@@ -96,7 +96,7 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 		},
 		func() error { return api.RegisterPanelProvider(p.capsule) },
 		func() error { return p.registerCommands(api) },
-		func() error { return api.RegisterSubcommand("kanban", kanbanSummary, cmdKanban) },
+		func() error { return api.RegisterSubcommand(kanbanSubcommand()) },
 		// done transitions report to the finished-things store. The hook hands the mounted
 		// notifications seam over at mount end, nil when the module is absent (nil is legal -
 		// the emitter is nil-safe by the classic law).

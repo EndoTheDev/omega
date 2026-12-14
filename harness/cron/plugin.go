@@ -94,7 +94,7 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	// The crons subcommand: the terminal face of the same editor the Cron tab writes. The
 	// module owns its argv; every write rides SaveJob/DeleteJob above,
 	// so `omega crons add` and a tab save land byte-identically.
-	if err := api.RegisterSubcommand("crons", cronsSummary, cmdCrons(p)); err != nil {
+	if err := api.RegisterSubcommand(cronsSubcommand(p)); err != nil {
 		return err
 	}
 	// The per-job toggle route rides the mcp toggle route's reasoning. The route always

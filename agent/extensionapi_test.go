@@ -299,7 +299,8 @@ func TestCensusEnforcement(t *testing.T) {
 	}
 }
 
-// TestSubcommandRegistration pins the phase-D CLI law.
+// TestSubcommandRegistration pins the phase-D CLI law. subCapsule carries one subcommand
+// record, so the mount sees the whole doc the registry stores.
 type subCapsule struct {
 	name    string
 	summary string
@@ -314,7 +315,19 @@ func (p *subCapsule) MountWithAPI(ctx *Context, api *ExtensionAPI) error {
 	if handler == nil {
 		handler = func(argv []string) error { return nil }
 	}
-	return api.RegisterSubcommand("greet", p.summary, handler)
+	summary := p.summary
+	if summary == "" {
+		summary = "greets by name"
+	}
+	return api.RegisterSubcommand(Subcommand{
+		CommandDoc: CommandDoc{
+			Name:    "greet",
+			Summary: summary,
+			Usage:   []string{"omega greet <name>"},
+			Example: "omega greet world",
+		},
+		Handler: handler,
+	})
 }
 
 func TestSubcommandRegistration(t *testing.T) {
@@ -352,7 +365,15 @@ func TestSubcommandRegistration(t *testing.T) {
 
 	shape := func(name string) error {
 		api := &ExtensionAPI{module: "shape", ctx: &Context{}, reg: newRegistry(nil)}
-		return api.RegisterSubcommand(name, "", func(argv []string) error { return nil })
+		return api.RegisterSubcommand(Subcommand{
+			CommandDoc: CommandDoc{
+				Name:    name,
+				Summary: "a shape probe",
+				Usage:   []string{"omega probe"},
+				Example: "omega probe",
+			},
+			Handler: func(argv []string) error { return nil },
+		})
 	}
 	for _, bad := range []string{"", " spaced ", "-flag", "/slash"} {
 		if err := shape(bad); err == nil {

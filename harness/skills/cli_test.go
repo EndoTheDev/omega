@@ -219,7 +219,7 @@ func TestSkillsCLIUsageLaws(t *testing.T) {
 
 func TestSkillsCLIHelpAnswersWithoutTheNameLaws(t *testing.T) {
 	sp := NewSkillsProvider(t.TempDir())
-	for _, args := range [][]string{{"--help"}, {"read", "--help"}, {"help"}} {
+	for _, args := range [][]string{{"--help"}, {"help"}} {
 		out, err := runCLI(t, sp, args, "")
 		if err != nil {
 			t.Fatalf("%v: %v", args, err)
@@ -227,6 +227,14 @@ func TestSkillsCLIHelpAnswersWithoutTheNameLaws(t *testing.T) {
 		if !strings.Contains(out, "omega skills - the skills registry") || !strings.Contains(out, "omega skills write <name> [flags]") {
 			t.Errorf("%v: help output = %q", args, out)
 		}
+	}
+	// A verb names its own help: usage and one example, never the whole command's.
+	out, err := runCLI(t, sp, []string{"read", "--help"}, "")
+	if err != nil {
+		t.Fatalf("read --help: %v", err)
+	}
+	if !strings.Contains(out, "omega skills read - ") || !strings.Contains(out, "Example:\n  omega skills read ") {
+		t.Errorf("read --help: output = %q", out)
 	}
 }
 

@@ -93,7 +93,7 @@ func TestCronsCLIRoundTrip(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := cronsList(p, &buf); err != nil {
+	if err := cronsList(p, &buf, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"NAME", "pulse", "15m", "nightly", "0 3 * * *"} {
@@ -173,7 +173,7 @@ func TestCronsCLIRefusals(t *testing.T) {
 		{"edit unknown", []string{"edit", "ghost", "--prompt", "p"}, "no job \"ghost\""},
 		{"edit with no flags", []string{"edit", "daily-journal"}, "nothing to change"},
 		{"delete unknown", []string{"delete", "ghost"}, "no job \"ghost\""},
-		{"delete leading dash", []string{"delete", "--help"}, "the job name comes first"},
+		{"delete leading dash", []string{"delete", "--force"}, "the job name comes first"},
 		{"delete trailing junk", []string{"delete", "daily-journal", "junk"}, "only the name is positional"},
 		{"list trailing junk", []string{"list", "junk"}, "list takes none"},
 		{"unknown verb", []string{"frobnicate"}, "unknown crons subcommand"},
@@ -223,7 +223,7 @@ func TestCronsCLIHelp(t *testing.T) {
 		t.Fatalf("help: %v", err)
 	}
 	var buf bytes.Buffer
-	if err := cronsList(p, &buf); err != nil {
+	if err := cronsList(p, &buf, false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(buf.String(), "daily-journal") {

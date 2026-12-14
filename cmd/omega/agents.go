@@ -206,6 +206,8 @@ func cmdAgents(args []string) error {
 		return printAgents(home)
 	}
 	switch args[0] {
+	case "list":
+		return printAgents(home)
 	case "create":
 		if len(args) < 2 {
 			return fmt.Errorf("usage: omega agents create <name> [description]")
@@ -215,20 +217,62 @@ func cmdAgents(args []string) error {
 		if err := agent.ScaffoldAgent(home, name, description); err != nil {
 			return err
 		}
+		if jsonAnswer {
+			return emitJSON("agents create", agentScaffoldResult{Name: name, Dir: agent.AgentDir(home, name)}, nil)
+		}
 		fmt.Printf("agent %s scaffolded at %s\n", name, agent.AgentDir(home, name))
 		fmt.Println("edit config.yaml to set its model; skills/, memory.md, user.md are its own")
 		return nil
 	case "--help", "-h", "help":
-		fmt.Print("usage: omega agents [create <name> [description...]]\n\n  omega agents                 list registered agents\n  omega agents create <name>   scaffold a new agent directory\n")
+		fmt.Print(builtinHelp("agents"))
 		return nil
 	default:
 		return fmt.Errorf("unknown agents subcommand %q (want create)", args[0])
 	}
 }
 
+// agentRow is one agent in a `--json` answer.
+type agentRow struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Skills      int    `json:"skills"`
+	Memory      int    `json:"memory_bytes"`
+	Dir         string `json:"dir"`
+}
+
+// agentsListResult is the `--json` answer of `omega agents list`.
+type agentsListResult struct {
+	Agents []agentRow `json:"agents"`
+}
+
+// agentScaffoldResult is the `--json` answer of `omega agents create`.
+type agentScaffoldResult struct {
+	Name string `json:"name"`
+	Dir  string `json:"dir"`
+}
+
 // printAgents renders the CLI table.
 func printAgents(home string) error {
 	profiles := agent.LoadProfiles(home)
+	if jsonAnswer {
+		out := agentsListResult{Agents: make([]agentRow, 0, len(profiles))}
+		for _, p := range profiles {
+			model := p.ModelName
+			if model == "" && p.Name == agent.DefaultAgentName {
+				model = "(home config)"
+			}
+			out.Agents = append(out.Agents, agentRow{
+				Name:        p.Name,
+				Description: p.Description,
+				Model:       model,
+				Skills:      p.SkillCount,
+				Memory:      p.MemorySize,
+				Dir:         p.Dir,
+			})
+		}
+		return emitJSON("agents list", out, nil)
+	}
 	fmt.Printf("%-14s %-28s %-22s %6s %6s  %s\n", "AGENT", "DESCRIPTION", "MODEL", "SKILLS", "MEMORY", "DIR")
 	for _, p := range profiles {
 		model := p.ModelName

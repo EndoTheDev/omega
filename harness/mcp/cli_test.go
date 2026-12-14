@@ -62,7 +62,7 @@ func TestMCPCLIRoundTrip(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := mcpList(p, &buf); err != nil {
+	if err := mcpList(p, &buf, false); err != nil {
 		t.Fatalf("list: %v", err)
 	}
 	out := buf.String()
@@ -102,7 +102,7 @@ func TestMCPCLIRoundTrip(t *testing.T) {
 		t.Fatalf("servers after delete: %+v", cfg.Servers)
 	}
 	buf.Reset()
-	if err := mcpList(p, &buf); err != nil {
+	if err := mcpList(p, &buf, false); err != nil {
 		t.Fatalf("list after delete: %v", err)
 	}
 	if strings.Contains(buf.String(), "mock") || !strings.Contains(buf.String(), "docs") {
@@ -153,7 +153,7 @@ func TestMCPCLIHelp(t *testing.T) {
 	if !strings.Contains(mcpHelp, "omega mcp add <name> [flags]") {
 		t.Fatal("help text missing the add grammar")
 	}
-	if !strings.Contains(mcpSummary, "list, add, edit, delete") {
-		t.Fatalf("summary: %q", mcpSummary)
+	if !strings.Contains(mcpDoc.Summary, "list, add, edit, delete") {
+		t.Fatalf("summary: %q", mcpDoc.Summary)
 	}
 }

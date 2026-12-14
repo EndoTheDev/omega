@@ -7,9 +7,58 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/EndoTheDev/omega/agent"
 )
 
-const helpMaxLineWidth = 118
+const helpMaxLineWidth = helpLineWidth
+
+// TestEveryCommandHelpHoldsTheOneLineLaw renders every command's help and every verb's
+// help from the tables and holds each line to the same width: a command added to the table
+// cannot break the terminal's shape without failing here.
+func TestEveryCommandHelpHoldsTheOneLineLaw(t *testing.T) {
+	render := func(path, text string) {
+		for _, line := range strings.Split(text, "\n") {
+			if w := utf8.RuneCountInString(line); w > helpMaxLineWidth {
+				t.Errorf("%s help: line is %d cols (max %d): %q", path, w, helpMaxLineWidth, line)
+			}
+		}
+		if !strings.Contains(text, "Usage:") || !strings.Contains(text, "Example:") {
+			t.Errorf("%s help: missing Usage: or Example:", path)
+		}
+	}
+	for _, doc := range builtinCommands {
+		render("omega "+doc.Name, doc.HelpText())
+		for _, v := range doc.Verbs {
+			render("omega "+doc.Name+" "+v.Name, doc.VerbHelpText(v))
+		}
+	}
+	for _, doc := range moduleCommandDocs() {
+		render("omega "+doc.Name, doc.HelpText())
+		for _, v := range doc.Verbs {
+			render("omega "+doc.Name+" "+v.Name, doc.VerbHelpText(v))
+			for _, leaf := range v.Subs {
+				render("omega "+doc.Name+" "+v.Name+" "+leaf.Name, doc.VerbPathHelpText([]string{v.Name}, leaf))
+			}
+		}
+	}
+}
+
+// moduleCommandDocs mounts the plugin set and answers the module command records, the same
+// records the capsules registered.
+func moduleCommandDocs() []agent.CommandDoc {
+	reg, pctx, err := mountRegistry(DefaultConfig())
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = agent.DismountAll(reg, pctx) }()
+	subs := reg.Subcommands()
+	docs := make([]agent.CommandDoc, 0, len(subs))
+	for _, sub := range subs {
+		docs = append(docs, sub.CommandDoc)
+	}
+	return docs
+}
 
 func TestHelpEntriesRenderOneLineEach(t *testing.T) {
 	t.Setenv("OMEGA_HOME", t.TempDir())

@@ -14,33 +14,32 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-// toolsHelp is the module's own help: `omega tools --help` prints it.
-const toolsHelp = `omega tools - the wire tool registry (enable/disable)
-
-Usage:
-  omega tools                     every tool with its state (same as "omega tools list")
-  omega tools list                tool table: name, state, extension, description
-  omega tools enable <name>       put the tool back on the wire
-  omega tools disable <name>      take the tool off the wire (absent from the model's tool list)
-
-The state lives in config.yaml's disabled.tools fold - the same key the
-settings tab's tools toggle writes, so the terminal and the tab never
-disagree. A disabled tool keeps its listing row (that is how you find
-the name to re-enable); it never reaches the model, and the system
-prompt's tool section stops advertising it.
-`
+// toolsHelp is the command's own help, read from the built-in command table.
+var toolsHelp = builtinHelp("tools")
 
 // cmdTools is the subcommand handler.
 func cmdTools(args []string) error {
-	for _, a := range args {
-		if a == "--help" || a == "-h" {
-			fmt.Print(toolsHelp)
-			return nil
-		}
-	}
 	sub, rest := "list", args
+	named := false
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		sub, rest = args[0], args[1:]
+		named = true
+	}
+	// A verb named before the help token gets its own help; a bare --help is the
+	// command's.
+	if named && len(rest) > 0 && helpTokenIndex(rest) == 0 {
+		if doc, ok := builtinDoc("tools"); ok {
+			if v, found := doc.FindVerb(sub); found {
+				fmt.Print(doc.VerbHelpText(v))
+				return nil
+			}
+		}
+		fmt.Print(toolsHelp)
+		return nil
+	}
+	if helpTokenIndex(args) >= 0 {
+		fmt.Print(toolsHelp)
+		return nil
 	}
 	switch sub {
 	case "list":
@@ -107,6 +106,20 @@ func toolBrief(desc string) string {
 	return ""
 }
 
+// toolsListResult is the `--json` answer of `omega tools list`.
+type toolsListResult struct {
+	Tools    []toolJSONRow `json:"tools"`
+	Disabled int           `json:"disabled"`
+}
+
+// toolJSONRow is one tool in a `--json` answer.
+type toolJSONRow struct {
+	Name        string `json:"name"`
+	State       string `json:"state"`
+	Extension   string `json:"extension"`
+	Description string `json:"description,omitempty"`
+}
+
 // toolsList prints the inventory.
 func toolsList(args []string, w io.Writer) error {
 	if extra := stripConfigFlag(args); len(extra) > 0 {
@@ -124,6 +137,16 @@ func toolsList(args []string, w io.Writer) error {
 	rows := toolRows(core.StampToolDescriptions(pctx.Inventory(), pctx.ToolDescriptions), pctx.DisabledTools)
 	_ = agent.DismountAll(reg, pctx)
 
+	if jsonAnswer {
+		out := toolsListResult{Tools: make([]toolJSONRow, 0, len(rows))}
+		for _, r := range rows {
+			if r.Disabled {
+				out.Disabled++
+			}
+			out.Tools = append(out.Tools, toolJSONRow{Name: r.Name, State: r.State, Extension: r.Origin, Description: r.Brief})
+		}
+		return emitJSON("tools list", out, nil)
+	}
 	if len(rows) == 0 {
 		fmt.Fprintln(w, "[no tools registered]")
 		return nil
@@ -174,6 +197,9 @@ func toolsToggle(args []string, enabled bool, w io.Writer) error {
 		return fmt.Errorf("%s: %w", cfgPath, err)
 	}
 	if _, changed := toggleToolFold(cfg.Disabled.Tools, name, enabled); !changed {
+		if jsonAnswer {
+			return emitJSON("tools "+stateVerb(enabled), toolStateResult{Tool: name, State: stateWord(enabled), Changed: false}, nil)
+		}
 		fmt.Fprintf(w, "tool %s is already %s\n", name, stateWord(enabled))
 		return nil
 	}
@@ -191,8 +217,18 @@ func toolsToggle(args []string, enabled bool, w io.Writer) error {
 	if _, err := persistToolFold(cfgPath, cfg.Disabled, name, enabled); err != nil {
 		return err
 	}
+	if jsonAnswer {
+		return emitJSON("tools "+stateVerb(enabled), toolStateResult{Tool: name, State: stateWord(enabled), Changed: true}, nil)
+	}
 	fmt.Fprintf(w, "tool %s %s (config.yaml disabled.tools)\n", name, stateWord(enabled))
 	return nil
+}
+
+// toolStateResult is the `--json` answer of an enable or a disable.
+type toolStateResult struct {
+	Tool    string `json:"tool"`
+	State   string `json:"state"`
+	Changed bool   `json:"changed"`
 }
 
 // persistToolFold applies one fold edit through the one writer (writeDisabled).

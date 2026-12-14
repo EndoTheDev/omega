@@ -100,6 +100,10 @@ func cmdExport(configPath string, rest []string) error {
 
 	var w io.Writer
 	if outputPath == "-" {
+		if jsonAnswer {
+			// The JSONL body and the one answer object would both own stdout.
+			return fmt.Errorf("usage: omega export %s - --json: the answer object owns stdout, name an output path", sessionArg)
+		}
 		w = os.Stdout
 	} else {
 		f, err := os.Create(outputPath)
@@ -110,6 +114,15 @@ func cmdExport(configPath string, rest []string) error {
 		w = f
 	}
 
+	// The --json answer is the export record, never the JSONL body: the body is the
+	// command's written artifact, and mixing it into one answer object would break both.
+	if jsonAnswer {
+		if err := exportMessages(messages, w); err != nil {
+			return fmt.Errorf("export: %w", err)
+		}
+		return emitJSON("export", exportResult{Session: sessionID, Path: outputPath, Messages: len(messages)}, nil)
+	}
+
 	if err := exportMessages(messages, w); err != nil {
 		return fmt.Errorf("export: %w", err)
 	}
@@ -118,4 +131,11 @@ func cmdExport(configPath string, rest []string) error {
 		fmt.Printf("exported %d messages to %s\n", len(messages), outputPath)
 	}
 	return nil
+}
+
+// exportResult is the `--json` answer of `omega export`.
+type exportResult struct {
+	Session  string `json:"session"`
+	Path     string `json:"path"`
+	Messages int    `json:"messages"`
 }
