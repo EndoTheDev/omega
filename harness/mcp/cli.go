@@ -8,9 +8,14 @@ package mcp
 // positional of every write verb (Go's flag package stops at the first non-flag
 // argument, so a trailing name would swallow the flags), edit applies only the flags
 // actually passed, and a leading-dash first argument is a usage error - never a guessed
-// name.
+// name. The two read verbs are one server deep: `omega mcp <server> list` opens one
+// connection and lists that server's tools, `omega mcp call` runs one of them, both
+// through the mcpListTools / mcpCallTool pair the bridge's tool surface uses.
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -26,21 +31,28 @@ import (
 // same record.
 var mcpDoc = agent.CommandDoc{
 	Name:    "mcp",
-	Summary: "mcp servers: list, add, edit, delete (see: omega mcp --help)",
+	Summary: "mcp servers: list, add, edit, delete, one server's tools, call",
 	Usage: []string{
 		"omega mcp [list]",
+		"omega mcp <server> list",
+		"omega mcp call <server> <tool> <arg-json>",
 		"omega mcp add <name> [flags]",
 		"omega mcp edit <name> [flags]",
 		"omega mcp delete <name>",
 	},
-	Example: "omega mcp add docs --command /usr/local/bin/mcp-docs",
+	Example: "omega mcp docs list",
 	Verbs: []agent.VerbDoc{
-		{Name: "list", Summary: "server table: name, transport, state, tools, error", Usage: "omega mcp list", Example: "omega mcp list"},
+		{Name: "list", Summary: "one server's tools, or every server's state", Usage: "omega mcp list | omega mcp <server> list", Example: "omega mcp list"},
+		{Name: "call", Summary: "call one tool on one server", Usage: "omega mcp call <server> <tool> <arg-json>", Example: `omega mcp call docs echo '{"text":"hi"}'`},
 		{Name: "add", Summary: "create a server entry", Usage: "omega mcp add <name> [flags]", Example: "omega mcp add docs --command /usr/local/bin/mcp-docs"},
 		{Name: "edit", Summary: "change the named entry (only the flags you pass)", Usage: "omega mcp edit <name> [flags]", Example: "omega mcp edit docs --enabled=false"},
 		{Name: "delete", Summary: "remove an entry (its connections close on the swap)", Usage: "omega mcp delete <name>", Example: "omega mcp delete docs"},
 	},
 	Notes: []string{
+		"`omega mcp <server> list` names one configured server's tools; `omega mcp",
+		"call` runs one of them. The first word is a verb when it names one and a",
+		"server otherwise, so a bare `omega mcp list` stays the server table.",
+		"",
 		"Entry flags (add/edit):",
 		"  --command <path>     stdio transport: the MCP server executable",
 		"  --arg <value>        one stdio argument (repeat the flag; replaces the list on edit)",
@@ -86,6 +98,8 @@ func cmdMCP(p *Plugin) func([]string) error {
 				return fmt.Errorf("mcp list: unexpected argument %q (list takes none, omega mcp --help lists them)", rest[0])
 			}
 			return mcpList(p, os.Stdout, jsonMode)
+		case "call":
+			return mcpCall(p, rest, jsonMode)
 		case "add":
 			return mcpAdd(p, rest, jsonMode)
 		case "edit":
@@ -93,10 +107,182 @@ func cmdMCP(p *Plugin) func([]string) error {
 		case "delete":
 			return mcpDelete(p, rest, jsonMode)
 		default:
+			// The first word of `omega mcp <server> list` is a configured server, not a
+			// verb. A word that is neither answers one refusal naming the servers it
+			// could have meant: an unconfigured name is not a silent miss.
+			if _, ok := p.ServerEntry(sub); ok {
+				return mcpServerTools(p, sub, rest, jsonMode)
+			}
 			fmt.Fprint(os.Stderr, mcpHelp)
-			return fmt.Errorf("unknown mcp subcommand %q", sub)
+			if names := mcpConfiguredNames(p); len(names) > 0 {
+				return mcpUsage(fmt.Errorf("unknown mcp subcommand %q - configured servers: %s", sub, strings.Join(names, ", ")))
+			}
+			return mcpUsage(fmt.Errorf("unknown mcp subcommand %q - no servers configured (omega mcp add <name> ...)", sub))
 		}
 	}
+}
+
+// mcpRefusal is a usage refusal that names its own exit code, so an unknown server or a
+// switched-off entry answers 2 like the host's other usage answers without this capsule
+// importing the host.
+type mcpRefusal struct{ err error }
+
+func (e *mcpRefusal) Error() string { return e.err.Error() }
+func (e *mcpRefusal) Unwrap() error { return e.err }
+func (e *mcpRefusal) ExitCode() int { return 2 }
+
+func mcpUsage(err error) error { return &mcpRefusal{err: err} }
+
+// mcpServerOff is the not-available answer for an entry switched off in mcp.yaml: the
+// shape the host uses for a module switched off in settings, and the same exit code. A
+// switched-off server is not available, not a server that fails.
+func mcpServerOff(name string) error {
+	return mcpUsage(fmt.Errorf("%s is not available: it is switched off (enabled: false in mcp.yaml)", name))
+}
+
+// mcpConfiguredNames is the configured roster, for the refusal that names what a mistyped
+// server could have been.
+func mcpConfiguredNames(p *Plugin) []string {
+	var names []string
+	if active := p.activeBridge(); active != nil {
+		for _, s := range active.Status().Servers {
+			names = append(names, s.Name)
+		}
+	}
+	return names
+}
+
+// mcpCLIEntry resolves one configured server for a read verb. A name the config does not
+// carry and an entry switched off are both refusals with exit code 2.
+func mcpCLIEntry(p *Plugin, label, name string) (serverConfig, error) {
+	sc, ok := p.ServerEntry(name)
+	if !ok {
+		if names := mcpConfiguredNames(p); len(names) > 0 {
+			return serverConfig{}, mcpUsage(fmt.Errorf("%s: no configured server %q (configured: %s)", label, name, strings.Join(names, ", ")))
+		}
+		return serverConfig{}, mcpUsage(fmt.Errorf("%s: no configured server %q (no servers configured - omega mcp add <name> ...)", label, name))
+	}
+	if !sc.isEnabled() {
+		return serverConfig{}, mcpServerOff(name)
+	}
+	return sc, nil
+}
+
+// dialServer opens one fresh connection to a configured entry, the same two constructors
+// the bridge's connect uses. The verb closes it: a command never outlives its answer and
+// never holds a server open.
+func dialServer(sc serverConfig) (MCPConn, error) {
+	switch {
+	case sc.URL != "":
+		return newHTTPServer(sc.Name, sc.URL, sc.Headers)
+	case sc.Command != "":
+		return newStdioServer(sc.Name, sc.Command, sc.Args, sc.Env)
+	}
+	return nil, fmt.Errorf("server %q carries neither a command nor a url - fix it with `omega mcp edit %s`", sc.Name, sc.Name)
+}
+
+// mcpToolRow is one tool in the `--json` answer of a server's tool list.
+type mcpToolRow struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// mcpServerToolsResult is the `--json` answer of `omega mcp <server> list`.
+type mcpServerToolsResult struct {
+	Server string       `json:"server"`
+	Tools  []mcpToolRow `json:"tools"`
+}
+
+// mcpCallAnswer is the `--json` answer of `omega mcp call`: the tool's answer as text.
+type mcpCallAnswer struct {
+	Server string `json:"server"`
+	Tool   string `json:"tool"`
+	Text   string `json:"text"`
+}
+
+// mcpServerTools lists one configured server's tools: the name and the one-line
+// description the server reports.
+func mcpServerTools(p *Plugin, name string, rest []string, jsonMode bool) error {
+	if len(rest) != 1 || rest[0] != "list" {
+		return mcpUsage(fmt.Errorf("usage: omega mcp %s list (omega mcp --help lists every form)", name))
+	}
+	sc, err := mcpCLIEntry(p, "mcp "+name+" list", name)
+	if err != nil {
+		return err
+	}
+	conn, err := dialServer(sc)
+	if err != nil {
+		return fmt.Errorf("mcp %s list: %w", name, err)
+	}
+	defer conn.close()
+	tools, err := mcpListTools(context.Background(), conn)
+	if err != nil {
+		return fmt.Errorf("mcp %s list: %w", name, err)
+	}
+	if jsonMode {
+		rows := make([]mcpToolRow, 0, len(tools))
+		for _, t := range tools {
+			rows = append(rows, mcpToolRow{Name: t.Name, Description: t.Description})
+		}
+		return agent.AnswerJSON(os.Stdout, "mcp "+name+" list", mcpServerToolsResult{Server: name, Tools: rows}, nil)
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "TOOL	DESCRIPTION")
+	for _, t := range tools {
+		desc := t.Description
+		if desc == "" {
+			desc = "-"
+		}
+		fmt.Fprintf(tw, "%s	%s\n", t.Name, desc)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	fmt.Printf("(%d tool(s) on %s)\n", len(tools), name)
+	return nil
+}
+
+// mcpCall runs one tool on one configured server and prints the server's answer. The
+// argument is a JSON object, the shape tools/call takes on the wire; a tool that answers
+// isError is the verb's error, the same reading the bridge's tool surface takes.
+func mcpCall(p *Plugin, args []string, jsonMode bool) error {
+	const grammar = "usage: omega mcp call <server> <tool> <arg-json> (omega mcp --help)"
+	if len(args) < 3 {
+		return mcpUsage(errors.New(grammar))
+	}
+	if len(args) > 3 {
+		return mcpUsage(fmt.Errorf("mcp call: unexpected argument %q (%s)", args[3], grammar))
+	}
+	name, tool := args[0], args[1]
+	sc, err := mcpCLIEntry(p, "mcp call", name)
+	if err != nil {
+		return err
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(args[2]), &payload); err != nil {
+		return mcpUsage(fmt.Errorf("mcp call: the argument must be a JSON object: %v (%s)", err, grammar))
+	}
+	conn, err := dialServer(sc)
+	if err != nil {
+		return fmt.Errorf("mcp call %s %s: %w", name, tool, err)
+	}
+	defer conn.close()
+	text, isErr, err := mcpCallTool(context.Background(), conn, tool, payload)
+	if err != nil {
+		return fmt.Errorf("mcp call %s %s: %w", name, tool, err)
+	}
+	if isErr {
+		toolErr := errors.New(text)
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "mcp call", nil, toolErr)
+		}
+		return toolErr
+	}
+	if jsonMode {
+		return agent.AnswerJSON(os.Stdout, "mcp call", mcpCallAnswer{Server: name, Tool: tool, Text: text}, nil)
+	}
+	fmt.Println(strings.TrimRight(text, "\n"))
+	return nil
 }
 
 func mcpList(p *Plugin, w io.Writer, jsonMode bool) error {
