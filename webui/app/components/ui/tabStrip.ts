@@ -28,8 +28,3 @@ export function iconOnlyStrip(inSidebar: boolean, narrow: boolean): boolean {
 export function chipSeats(iconOnly: boolean, closable: boolean): { title: boolean; close: boolean } {
   return { title: !iconOnly, close: closable };
 }
-
-/** a narrow unpinned strip paints no band pill: its blank tail would read as an empty tab. */
-export function flatBand(narrow: boolean, pinned: boolean): boolean {
-  return narrow && !pinned;
-}

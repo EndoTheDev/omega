@@ -1269,16 +1269,13 @@ button.door-dimmed[aria-disabled="true"] {
   height: 14px;
   font-size: 11px;
 }
-/* THE EMPTY BAND: a narrow unpinned strip's band paints no pill - no raised fill, no side
-   strokes, no rounded top - so the blank tail after the '+' cannot read as a second, empty
-   tab beside the 32px chip. The chip and the trailing doors ARE the strip then. Scoped by
-   flatBand(): a wide strip keeps the pill, because there the band is the pane's own chrome. */
-.dock-pane.band-flat .dock-tabbar {
-  background: none;
-  border-left: 0;
-  border-right: 0;
-  border-radius: 0;
-  box-shadow: none;
+/* THE EMPTY TAIL: the band keeps one surface at every pane width (the base .dock-tabbar rule
+   above is the only band painter), so the blank tail after the '+' needs its own edge or it
+   reads as a second, empty tab beside the 32px chip. The hairline hangs on the last door of
+   the chip cluster - the tail starts at its right edge - and reads the band's own stroke, so
+   it is the same 1px edge at every width: no setting, no second look. */
+.dock-tab-new {
+  border-right: 1px solid var(--stroke);
 }
 /* card t_180db2cb: the notifications tab chip's unread badge - the bell
    chip's voice (count, 99+ cap, mono digits) rehomed onto the dockable's
