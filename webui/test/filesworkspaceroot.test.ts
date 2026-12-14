@@ -9,6 +9,8 @@
 // Run: node --test test/filesworkspaceroot.test.ts
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { computed, effectScope, ref, watch, type Ref } from "vue";
 
 import { switchWorkspace } from "../app/composables/chat.ts";
@@ -54,11 +56,14 @@ interface StoreOpts {
 }
 
 // the server half: /files/browse answers the root the STORE holds when the request
-// arrives, so a read's answer is a fact about ordering, not about caching.
+// arrives, so a read's answer is a fact about ordering, not about caching. A request
+// that names a workspace (a sessionless tab's bar folder) is answered by that folder -
+// the same order the server's resolveFilesRoot runs.
 function installStore(start: string, opts: StoreOpts = {}) {
   const store = {
     workspace: start,
     browsed: [] as string[],
+    requests: [] as { session?: string; workspace?: string }[],
     picked: [] as string[],
     patches: 0,
   };
@@ -69,6 +74,15 @@ function installStore(start: string, opts: StoreOpts = {}) {
     const u = String(url);
     const method = init?.method ?? "GET";
     if (u.startsWith("/files/browse")) {
+      const q = new URL(u, "http://lane").searchParams;
+      const session = q.get("session") ?? undefined;
+      const workspace = q.get("workspace") ?? undefined;
+      store.requests.push({ session, workspace });
+      if (workspace) {
+        if (opts.refuse?.(workspace)) return new Response("not a directory", { status: 400 });
+        store.browsed.push(workspace);
+        return json({ entries: [], root: workspace, source: "workspace" });
+      }
       // an unpinned row resolves the configured default (the pane's own path fallback)
       const root = store.workspace || defaultWorkspaceNow() || FALLBACK;
       store.browsed.push(root);
@@ -95,32 +109,48 @@ function installStore(start: string, opts: StoreOpts = {}) {
 interface Pane {
   root: Ref<string>;
   reads: Ref<number>;
+  error: Ref<string>;
   settle: () => Promise<void>;
 }
 
-// FilesTab.vue's loader, mirrored: the boot read at setup, then one read per row
-// change, with the latest-requested round as the only writer (latestfetch.ts).
-function mountPane(sessions: Ref<Row[]>, focused: Ref<string | undefined>): Pane {
+// FilesTab.vue's loader, mirrored: the boot read at setup, then one read per re-root
+// trigger (session focus, the row/default path, and a sessionless tab's bar folder), with
+// the latest-requested round as the only writer (latestfetch.ts).
+function mountPane(
+  sessions: Ref<Row[]>,
+  focused: Ref<string | undefined>,
+  barWorkdir?: Ref<string>,
+): Pane {
   const root = ref("");
   const reads = ref(0);
+  const error = ref("");
   const rounds = latestWins();
   const inflight: Promise<void>[] = [];
   async function loadRoot() {
     const admitted = rounds.begin();
     reads.value++;
-    const data = await fetchFilesBrowse("", focused.value);
-    if (!admitted()) return; // a newer root request owns the state
-    root.value = data.root ?? "";
+    error.value = "";
+    try {
+      const data = await fetchFilesBrowse("", focused.value, draftWorkspace.value || undefined);
+      if (!admitted()) return; // a newer root request owns the state
+      root.value = data.root ?? "";
+    } catch (e) {
+      if (!admitted()) return;
+      error.value = e instanceof Error ? e.message : String(e);
+    }
   }
   const rowWorkspace = computed(() => {
     const id = focused.value;
     return id ? (sessions.value.find((s) => s.id === id)?.workspace ?? null) : null;
   });
+  // a saved chat names its row; a sessionless tab (a draft, or no chat in focus) names
+  // the folder the status bar shows.
+  const draftWorkspace = computed(() => (focused.value ? "" : (barWorkdir?.value ?? "")));
   const rootPath = computed(() => filesRootPath(rowWorkspace.value));
   const scope = effectScope();
   scope.run(() => {
     watch(
-      [focused, rootPath],
+      [focused, rootPath, draftWorkspace],
       () => {
         inflight.push(loadRoot());
       },
@@ -132,6 +162,7 @@ function mountPane(sessions: Ref<Row[]>, focused: Ref<string | undefined>): Pane
   return {
     root,
     reads,
+    error,
     settle: async () => {
       for (let i = 0; i < 10; i++) {
         await Promise.all(inflight);
@@ -292,5 +323,112 @@ describe("selecting a workspace re-roots the pane", () => {
     assert.equal(pane.reads.value - readsBefore, 1, "one read per default change");
     assert.equal(pane.root.value, B, "the listing follows the new default");
     install.release();
+  });
+});
+
+describe("the bar's folder IS the pane's folder, in all three situations", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const appSource = readFileSync(`${root}/app/app.vue`, "utf8");
+
+  it("a saved chat: the pane follows the row (the existing law, unchanged)", async () => {
+    const { store, release } = installStore(A);
+    const { sessions, pane } = mountSession(A);
+    await pane.settle();
+    assert.equal(pane.root.value, A);
+    const readsBefore = pane.reads.value;
+
+    const switched = switchDoor(sessions, B);
+    release();
+    assert.equal(await switched, true);
+    await pane.settle();
+
+    assert.equal(pane.root.value, B);
+    assert.equal(pane.reads.value - readsBefore, 1);
+    assert.deepEqual(store.requests.at(-1), { session: SID, workspace: undefined },
+      "a saved chat still names its session, never a root");
+  });
+
+  it("a new unsaved chat: the pane lists the picked folder at once, writing no row", async () => {
+    // the store's own root stays A the whole time: only the bar's folder re-roots the
+    // pane, so a fallback would answer A and the test would red.
+    setDefaultWorkspace(A);
+    const { store } = installStore(A);
+    const sessions = ref<Row[]>([]); // the draft is not saved: no session row exists
+    const focused = ref<string | undefined>(undefined);
+    const barWorkdir = ref(A); // the status bar: the draft's intent (seeded from the default)
+    const pane = mountPane(sessions, focused, barWorkdir);
+    await pane.settle();
+    assert.equal(pane.root.value, A, "boot read: the draft already shows the bar's folder");
+    const readsBefore = pane.reads.value;
+
+    barWorkdir.value = B; // the user picks another folder
+    await pane.settle();
+
+    assert.equal(pane.reads.value - readsBefore, 1, "one read per pick");
+    assert.equal(pane.root.value, B, "the header and the list follow the bar at once");
+    assert.deepEqual(store.requests.at(-1), { session: undefined, workspace: B },
+      "the request names the picked folder, never a session");
+    assert.equal(store.patches, 0, "an unsaved chat stays unsaved - no row written");
+  });
+
+  it("no chat in focus: the pane follows the folder picked into the default", async () => {
+    setDefaultWorkspace(A);
+    const { store } = installStore("");
+    const sessions = ref<Row[]>([]);
+    const focused = ref<string | undefined>(undefined);
+    // the bar with no chat in focus: the configured default IS the work context.
+    const barWorkdir = computed(() => defaultWorkspaceNow());
+    const pane = mountPane(sessions, focused, barWorkdir);
+    await pane.settle();
+    assert.equal(pane.root.value, A, "boot: the pane shows the default the bar shows");
+    const readsBefore = pane.reads.value;
+
+    setDefaultWorkspace(B); // the pick landed as the server's default_workspace
+    await pane.settle();
+
+    assert.equal(pane.reads.value - readsBefore, 1, "one read per default pick");
+    assert.equal(pane.root.value, B, "the pane follows the bar's new folder");
+    assert.deepEqual(store.requests.at(-1), { session: undefined, workspace: B },
+      "the pick reaches the listing as the named folder");
+  });
+
+  it("no chat in focus: app.vue's pick writes the default workspace knob", () => {
+    // the door that makes the third row real: with no chat tab, the pick has no draft to
+    // live on, so it is written through the settings knob the server hot-applies.
+    assert.match(
+      appSource,
+      /if \(!loc\) \{\s*void setDefaultFromBar\(v\);\s*return;\s*\}/,
+      "the no-chat branch writes the default",
+    );
+    assert.match(
+      appSource,
+      /saveSettings\(\{ \[DEFAULT_WORKSPACE_KNOB\]: v \}\)/,
+      "through the same knob the Settings page uses",
+    );
+    assert.match(
+      appSource,
+      /setDefaultWorkspace\(knob\.value\)/,
+      "the server's answer is the value shown",
+    );
+  });
+
+  it("a refused folder shows the tab's error state, never an empty list", async () => {
+    setDefaultWorkspace(A);
+    const { store } = installStore("", { refuse: (p) => p === B });
+    const sessions = ref<Row[]>([]);
+    const focused = ref<string | undefined>(undefined);
+    const barWorkdir = ref(A);
+    const pane = mountPane(sessions, focused, barWorkdir);
+    await pane.settle();
+    const readsBefore = pane.reads.value;
+
+    barWorkdir.value = B;
+    await pane.settle();
+
+    assert.equal(pane.reads.value - readsBefore, 1);
+    assert.ok(pane.error.value, "the pane carries the root error, not a silent empty list");
+    assert.deepEqual(store.requests.at(-1), { session: undefined, workspace: B },
+      "the refused request was the one issued");
+    assert.equal(pane.root.value, A, "the refused folder never renders as the listed root");
   });
 });

@@ -146,8 +146,10 @@
   import {
     DOCK_VIEWER_OPEN_KEY,
     FOCUSED_SESSION_KEY,
+    FOCUSED_WORKDIR_KEY,
     fetchSkillContent,
   } from "../composables/viewer";
+  import { filesRequestWorkspace } from "../composables/defaultWorkspace";
   import { decorateCodeblocks } from "../composables/codeblocks";
   import { decorateTableResize } from "../composables/mdtableresize";
   import {
@@ -168,8 +170,13 @@
 
   const props = defineProps<{ viewer?: ViewerRef }>();
 
-  // the focused session rides the SAME seam FilesTab reads.
+  // the focused session rides the SAME seam FilesTab reads; a sessionless tab (a draft,
+  // or no chat in focus) reads under the folder the status bar shows instead.
   const focusedSession = inject(FOCUSED_SESSION_KEY, null);
+  const barWorkdir = inject(FOCUSED_WORKDIR_KEY, null);
+  const draftWorkspace = computed(() =>
+    filesRequestWorkspace(focusedSession?.value, barWorkdir?.value),
+  );
 
   const rootEl = ref<HTMLElement | null>(null);
   const narrow = useNarrow(rootEl);
@@ -230,10 +237,18 @@
         truncated.value = data.truncated;
         skillDesc.value = data.description;
       } else if (props.viewer.kind === "dir") {
-        const data = await fetchFilesBrowse(props.viewer.name, focusedSession?.value ?? undefined);
+        const data = await fetchFilesBrowse(
+          props.viewer.name,
+          focusedSession?.value ?? undefined,
+          draftWorkspace.value || undefined,
+        );
         dirEntries.value = sortFileEntries(data.entries ?? []);
       } else {
-        const data = await fetchFilesRead(props.viewer.name, focusedSession?.value ?? undefined);
+        const data = await fetchFilesRead(
+          props.viewer.name,
+          focusedSession?.value ?? undefined,
+          draftWorkspace.value || undefined,
+        );
         content.value = data.content;
         truncated.value = data.truncated;
         binary.value = data.binary;
@@ -310,12 +325,22 @@
   );
   const rawSrc = computed(() =>
     props.viewer && props.viewer.kind === "file"
-      ? filesRawUrl(props.viewer.name, focusedSession?.value ?? undefined)
+      ? filesRawUrl(
+          props.viewer.name,
+          focusedSession?.value ?? undefined,
+          undefined,
+          draftWorkspace.value || undefined,
+        )
       : "",
   );
   const downloadUrl = computed(() =>
     props.viewer && props.viewer.kind === "file"
-      ? filesRawUrl(props.viewer.name, focusedSession?.value ?? undefined, { download: true })
+      ? filesRawUrl(
+          props.viewer.name,
+          focusedSession?.value ?? undefined,
+          { download: true },
+          draftWorkspace.value || undefined,
+        )
       : "",
   );
   const leafName = computed(() => {

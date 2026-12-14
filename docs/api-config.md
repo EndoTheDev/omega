@@ -855,12 +855,19 @@ Disposition: attachment`), references included.
 - `GET /logs?lines=N` - tail of the omega log (default 200, clamped
   1..2000, 512 KiB read window); 404 when there is no log file
   (logging disabled).
-- `GET /files/browse` + `GET /files/read` - the process working
-  directory for the webui inspector: read-only, GET-only, 64 KiB
+- `GET /files/browse` + `GET /files/read` - the webui inspector's
+  working directory: read-only, GET-only, 64 KiB
   preview cap, and the path guard is the traversal set (absolute
   paths, empty segments and only `.` / `..` rejected - dotfiles list
   and read like everything else) plus
-  symlink-containment. `/files/read` carries `mime` for every file
+  symlink-containment. The root resolves from the `session` field's
+  store row, else the request's `workspace` (the folder of an unsaved
+  chat or of no chat in focus, validated by the same
+  absolute-and-existing-directory rule the session workspace picker
+  writes through; a refused folder is a 400, never a silent fallback),
+  else `server.default_workspace`, else the process cwd; every write
+  half accepts the same `workspace` beside `session`. `/files/read`
+  carries `mime` for every file
   (sniffed from the bytes) and `size` (the full size on disk); the
   viewer branches on the mime: `image/*` -> `<img>`,
   `application/pdf` -> the browser's native viewer in an iframe,

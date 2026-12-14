@@ -121,10 +121,16 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 // files root sources, reported on every /files/browse response so the UI knows.
 const (
-	filesSourceSession = "session"
-	filesSourceDefault = "default"
-	filesSourceCwd     = "cwd"
+	filesSourceSession   = "session"
+	filesSourceWorkspace = "workspace"
+	filesSourceDefault   = "default"
+	filesSourceCwd       = "cwd"
 )
+
+// errWorkspaceRefused marks a request whose workspace field names a folder the session
+// picker's own validator refuses (not absolute, missing, not a directory): the caller's
+// fault, so the wire answers 400 instead of a server fault.
+var errWorkspaceRefused = errors.New("workspace refused")
 
 // sessionStores is the workspace-pin face the roots chain reads - the consumer's own
 // local interface; nil-safe absence = the chain falls through to the default knob and
@@ -157,19 +163,25 @@ func newRoutes(ctx *core.Context) *Routes {
 }
 
 // resolveFilesRoot is the Files tab root resolution law, server-side
-// end to end (the client never sends an absolute root; it sends, at
-// most, which session it is focused on):
+// end to end. The client sends, at most, which session it is focused on -
+// or, when no session owns the tab (a new unsaved chat, or no chat in
+// focus), the folder its status bar shows, as the same absolute path the
+// workspace picker already produces:
 //  1. the focused session's pinned workspace (the store row), live:
 //     every request re-reads it, so a re-pin or a session switch
-//     re-roots the tab with no cache;
-//  2. else the configured default workspace;
-//  3. else the process cwd, so the tab still shows something on a
+//     re-roots the tab with no cache - a saved chat's row always
+//     outranks a folder named beside it;
+//  2. else the request's workspace, resolved by the session picker's own
+//     validator (core.ResolveWorkspaceDir): a folder that validator
+//     refuses is a loud 400, never a silent fallback to another root;
+//  3. else the configured default workspace;
+//  4. else the process cwd, so the tab still shows something on a
 //     workspace-less box.
 //
 // A session id the store does not know (a draft, an unknown id, a
 // no-store lane) simply falls through the chain - resolution never
 // fails on it.
-func (r *Routes) resolveFilesRoot(ctx context.Context, sessionID string) (root, source string, err error) {
+func (r *Routes) resolveFilesRoot(ctx context.Context, sessionID, workspace string) (root, source string, err error) {
 	if sessionID != "" {
 		sess := r.storeFn()
 		if sess != nil {
@@ -179,6 +191,13 @@ func (r *Routes) resolveFilesRoot(ctx context.Context, sessionID string) (root, 
 			}
 		}
 	}
+	if ws := strings.TrimSpace(workspace); ws != "" {
+		resolved, verr := core.ResolveWorkspaceDir(ws)
+		if verr != nil {
+			return "", "", fmt.Errorf("%w: %v", errWorkspaceRefused, verr)
+		}
+		return resolved, filesSourceWorkspace, nil
+	}
 	if ws, _ := r.defaultWorkspace.Load().(string); strings.TrimSpace(ws) != "" {
 		return ws, filesSourceDefault, nil
 	}
@@ -187,6 +206,17 @@ func (r *Routes) resolveFilesRoot(ctx context.Context, sessionID string) (root, 
 		return "", "", werr
 	}
 	return wd, filesSourceCwd, nil
+}
+
+// writeRootError renders a resolveFilesRoot fault: a workspace the picker's own
+// validator refuses is the caller's request (400), any other resolve fault is the
+// server's (500).
+func writeRootError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	if errors.Is(err, errWorkspaceRefused) {
+		status = http.StatusBadRequest
+	}
+	fileError(w, status, "resolve working directory: "+err.Error())
 }
 
 // handleFilesBrowse serves GET /files/browse?path=<rel>&session=<id>; the response
@@ -201,9 +231,9 @@ func (r *Routes) handleFilesBrowse(w http.ResponseWriter, req *http.Request) {
 		fileError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	root, source, err := r.resolveFilesRoot(req.Context(), req.URL.Query().Get("session"))
+	root, source, err := r.resolveFilesRoot(req.Context(), req.URL.Query().Get("session"), req.URL.Query().Get("workspace"))
 	if err != nil {
-		fileError(w, http.StatusInternalServerError, "resolve working directory: "+err.Error())
+		writeRootError(w, err)
 		return
 	}
 	realRoot, resolved, rerr := resolveUnderRoot(root, rel)
@@ -262,9 +292,9 @@ func (r *Routes) handleFilesRead(w http.ResponseWriter, req *http.Request) {
 		fileError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	root, _, err := r.resolveFilesRoot(req.Context(), req.URL.Query().Get("session"))
+	root, _, err := r.resolveFilesRoot(req.Context(), req.URL.Query().Get("session"), req.URL.Query().Get("workspace"))
 	if err != nil {
-		fileError(w, http.StatusInternalServerError, "resolve working directory: "+err.Error())
+		writeRootError(w, err)
 		return
 	}
 	realRoot, resolved, rerr := resolveUnderRoot(root, rel)
@@ -354,9 +384,9 @@ func (r *Routes) handleFilesRaw(w http.ResponseWriter, req *http.Request) {
 		fileError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	root, _, err := r.resolveFilesRoot(req.Context(), req.URL.Query().Get("session"))
+	root, _, err := r.resolveFilesRoot(req.Context(), req.URL.Query().Get("session"), req.URL.Query().Get("workspace"))
 	if err != nil {
-		fileError(w, http.StatusInternalServerError, "resolve working directory: "+err.Error())
+		writeRootError(w, err)
 		return
 	}
 	realRoot, resolved, rerr := resolveUnderRoot(root, rel)
@@ -469,9 +499,10 @@ func resolveForWrite(root, req string) (rel, resolved string, err error) {
 // leaf must not be a directory, and empty content is a legal empty file.
 func (r *Routes) handleFilesWrite(w http.ResponseWriter, req *http.Request) {
 	var body struct {
-		Path    string `json:"path"`
-		Content string `json:"content"`
-		Session string `json:"session,omitempty"`
+		Path      string `json:"path"`
+		Content   string `json:"content"`
+		Session   string `json:"session,omitempty"`
+		Workspace string `json:"workspace,omitempty"`
 	}
 	if !filesPostBody(w, req, &body) {
 		return
@@ -480,9 +511,9 @@ func (r *Routes) handleFilesWrite(w http.ResponseWriter, req *http.Request) {
 		fileError(w, http.StatusBadRequest, "empty path")
 		return
 	}
-	root, _, err := r.resolveFilesRoot(req.Context(), body.Session)
+	root, _, err := r.resolveFilesRoot(req.Context(), body.Session, body.Workspace)
 	if err != nil {
-		fileError(w, http.StatusInternalServerError, "resolve working directory: "+err.Error())
+		writeRootError(w, err)
 		return
 	}
 	rel, resolved, err := resolveForWrite(root, body.Path)
@@ -556,9 +587,10 @@ func validLeafName(name string) bool {
 // never overwrites), a missing source 404.
 func (r *Routes) handleFilesRename(w http.ResponseWriter, req *http.Request) {
 	var body struct {
-		Path    string `json:"path"`
-		Name    string `json:"name"`
-		Session string `json:"session,omitempty"`
+		Path      string `json:"path"`
+		Name      string `json:"name"`
+		Session   string `json:"session,omitempty"`
+		Workspace string `json:"workspace,omitempty"`
 	}
 	if !filesPostBody(w, req, &body) {
 		return
@@ -571,9 +603,9 @@ func (r *Routes) handleFilesRename(w http.ResponseWriter, req *http.Request) {
 		fileError(w, http.StatusBadRequest, "name must be one segment (no separators, no traversal)")
 		return
 	}
-	root, _, err := r.resolveFilesRoot(req.Context(), body.Session)
+	root, _, err := r.resolveFilesRoot(req.Context(), body.Session, body.Workspace)
 	if err != nil {
-		fileError(w, http.StatusInternalServerError, "resolve working directory: "+err.Error())
+		writeRootError(w, err)
 		return
 	}
 	rel, resolved, err := resolveForWrite(root, body.Path)
@@ -622,8 +654,9 @@ func (r *Routes) handleFilesRename(w http.ResponseWriter, req *http.Request) {
 // root jail before the disk is touched.
 func (r *Routes) handleFilesDelete(w http.ResponseWriter, req *http.Request) {
 	var body struct {
-		Path    string `json:"path"`
-		Session string `json:"session,omitempty"`
+		Path      string `json:"path"`
+		Session   string `json:"session,omitempty"`
+		Workspace string `json:"workspace,omitempty"`
 	}
 	if !filesPostBody(w, req, &body) {
 		return
@@ -632,9 +665,9 @@ func (r *Routes) handleFilesDelete(w http.ResponseWriter, req *http.Request) {
 		fileError(w, http.StatusBadRequest, "empty path")
 		return
 	}
-	root, _, err := r.resolveFilesRoot(req.Context(), body.Session)
+	root, _, err := r.resolveFilesRoot(req.Context(), body.Session, body.Workspace)
 	if err != nil {
-		fileError(w, http.StatusInternalServerError, "resolve working directory: "+err.Error())
+		writeRootError(w, err)
 		return
 	}
 	rel, resolved, err := resolveForWrite(root, body.Path)
@@ -667,8 +700,9 @@ func (r *Routes) handleFilesDelete(w http.ResponseWriter, req *http.Request) {
 // through a half-existing path).
 func (r *Routes) handleFilesMkdir(w http.ResponseWriter, req *http.Request) {
 	var body struct {
-		Path    string `json:"path"`
-		Session string `json:"session,omitempty"`
+		Path      string `json:"path"`
+		Session   string `json:"session,omitempty"`
+		Workspace string `json:"workspace,omitempty"`
 	}
 	if !filesPostBody(w, req, &body) {
 		return
@@ -677,9 +711,9 @@ func (r *Routes) handleFilesMkdir(w http.ResponseWriter, req *http.Request) {
 		fileError(w, http.StatusBadRequest, "empty path")
 		return
 	}
-	root, _, err := r.resolveFilesRoot(req.Context(), body.Session)
+	root, _, err := r.resolveFilesRoot(req.Context(), body.Session, body.Workspace)
 	if err != nil {
-		fileError(w, http.StatusInternalServerError, "resolve working directory: "+err.Error())
+		writeRootError(w, err)
 		return
 	}
 	rel, resolved, err := resolveForWrite(root, body.Path)

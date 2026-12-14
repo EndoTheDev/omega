@@ -88,7 +88,11 @@ describe("ViewerTab's content-class branches (t_42c8aced)", () => {
     assert.match(viewer, /binary file - no preview/, "the notice");
     assert.match(viewer, /:href="downloadUrl"/, "the download lane link");
     assert.match(viewer, /:download="leafName"/, "the browser prefills the save name");
-    assert.match(viewer, /filesRawUrl\(\s*props\.viewer\.name, focusedSession\?\.value \?\? undefined, \{ download: true \}\)/, "the download query rides the raw url");
+    assert.match(
+      viewer,
+      /filesRawUrl\(\s*props\.viewer\.name,\s*focusedSession\?\.value \?\? undefined,\s*\{ download: true \},/,
+      "the download query rides the raw url",
+    );
     assert.match(viewer, /bytesLabel\(size\.value\)/, "the size label");
   });
 

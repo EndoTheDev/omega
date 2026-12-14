@@ -44,11 +44,13 @@ const FAILURE_TOAST = {
 export function createFileTreeStore(opts?: {
   browse?: typeof fetchFilesBrowse;
   session?: () => string | undefined;
+  workspace?: () => string | undefined;
   seed?: string[];
   onError?: (path: string, message: string) => void;
 }): FileTreeStore {
   const browse = opts?.browse ?? fetchFilesBrowse;
   const session = opts?.session ?? (() => undefined);
+  const workspace = opts?.workspace ?? (() => undefined);
   const onError =
     opts?.onError ??
     (() => {
@@ -67,7 +69,7 @@ export function createFileTreeStore(opts?: {
     if (kids[path] || loading.has(path)) return;
     kids[path] ??= [];
     loading.add(path);
-    browse(path, session())
+    browse(path, session(), workspace())
       .then((data) => {
         kids[path] = sortFileEntries(data.entries ?? []);
         delete failed[path];

@@ -185,9 +185,9 @@ func (r *Routes) handleGitStatus(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	root, source, err := r.resolveFilesRoot(req.Context(), req.URL.Query().Get("session"))
+	root, source, err := r.resolveFilesRoot(req.Context(), req.URL.Query().Get("session"), req.URL.Query().Get("workspace"))
 	if err != nil {
-		fileError(w, http.StatusInternalServerError, "resolve working directory: "+err.Error())
+		writeRootError(w, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), gitCommandTimeout)
@@ -249,9 +249,9 @@ func (r *Routes) handleGitDiff(w http.ResponseWriter, req *http.Request) {
 		fileError(w, http.StatusBadRequest, "path is required")
 		return
 	}
-	root, _, err := r.resolveFilesRoot(req.Context(), req.URL.Query().Get("session"))
+	root, _, err := r.resolveFilesRoot(req.Context(), req.URL.Query().Get("session"), req.URL.Query().Get("workspace"))
 	if err != nil {
-		fileError(w, http.StatusInternalServerError, "resolve working directory: "+err.Error())
+		writeRootError(w, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), gitCommandTimeout)

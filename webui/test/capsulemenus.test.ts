@@ -267,8 +267,11 @@ describe("the registration: each capsule hands its builder to the shell", () => 
     assert.match(tab, /@create="onCreateNode"/);
     assert.match(tab, /@rename="onRenameNode"/);
     assert.match(tab, /@delete="onDeleteNode"/);
-    assert.match(tab, /postFilesRename\(renameTarget\.value, name, sessionId\.value\)/);
-    assert.match(tab, /postFilesDelete\(path, sessionId\.value\)/);
+    assert.match(
+      tab,
+      /postFilesRename\(\s*renameTarget\.value,\s*name,\s*sessionId\.value,\s*draftWorkspace\.value/,
+    );
+    assert.match(tab, /postFilesDelete\(path, sessionId\.value, draftWorkspace\.value/);
     assert.match(tab, /@notice="\(m\) => \(toolError = m\)"/);
   });
 

@@ -11,7 +11,6 @@
       type="button"
       :title="btnTitle"
       :aria-expanded="open"
-      :disabled="disabled"
       @click="toggle">
       <span
         v-if="browseLabel"
@@ -84,7 +83,6 @@
     workspace?: string;
     browseLabel?: string;
     variant?: "composer" | "bar";
-    disabled?: boolean;
   }>();
 
   const emit = defineEmits<{
@@ -101,19 +99,14 @@
   });
 
   const btnTitle = computed(() =>
-    props.disabled
-      ? props.workspace
-        ? `no open chat - a new session starts in ${props.workspace}`
-        : "no open chat - a new session starts in the server cwd"
-      : props.browseLabel
-        ? "browse for the default workspace folder"
-        : props.workspace
-          ? `workspace: ${props.workspace}`
-          : "pick the working folder",
+    props.browseLabel
+      ? "browse for the default workspace folder"
+      : props.workspace
+        ? `workspace: ${props.workspace}`
+        : "pick the working folder",
   );
 
   function toggle() {
-    if (props.disabled) return;
     open.value = !open.value;
     if (open.value) {
       go(props.workspace || "/");
