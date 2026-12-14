@@ -229,7 +229,7 @@ func cwdUnmoved(now, work, want string) bool {
 func TestSwitchedOffCommandsAreNotFolders(t *testing.T) {
 	home := t.TempDir()
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(
-		"provider:\n  model_name: test-model\ndisabled:\n  - cron\n  - kanban\n  - mcp\n  - skills\n"), 0o600); err != nil {
+		"provider:\n  model_name: test-model\ndisabled:\n  - cron\n  - kanban\n  - mcp\n  - memory\n  - skills\n"), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
 	t.Setenv("OMEGA_HOME", home)

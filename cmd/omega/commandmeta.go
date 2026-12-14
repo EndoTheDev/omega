@@ -55,12 +55,16 @@ var builtinCommands = []agent.CommandDoc{
 	},
 	{
 		Name:    "run",
-		Summary: "run one prompt to stdout",
-		Usage:   []string{"omega run <prompt> [flags]"},
-		Example: `omega run "summarize README.md"`,
+		Summary: "run one prompt to stdout, or one task as a named agent",
+		Usage:   []string{"omega run <prompt> [flags]", "omega run <task> <agent> [flags]"},
+		Example: `omega run "summarize the open cards" vera`,
 		Notes: []string{
 			"--session <id> persists the run into an existing session (the wake contract).",
 			"A run without --session persists nothing.",
+			"The last word is an agent name when it names a configured agent (`omega agents",
+			"list`); without one the whole argument list is the prompt, as before. An agent",
+			"run names the agent on stderr and keeps the tail of a long answer: its last",
+			"40 lines.",
 		},
 	},
 	{
@@ -164,7 +168,7 @@ var builtinCommands = []agent.CommandDoc{
 // TestModuleCommandNamesCoverTheRegistry holds the two together both ways. A name here
 // whose capsule is switched off answers "not available", never a folder; a capsule's
 // removal prunes its name here, and that test fails until it does.
-var moduleCommandNames = []string{"crons", "curator", "kanban", "mcp", "skills"}
+var moduleCommandNames = []string{"crons", "curator", "kanban", "mcp", "memory", "skills"}
 
 // helpHead is the part of the global help that is not a command line.
 const helpHead = `omega - a Go event-stream agent (Pi/Tau port)
