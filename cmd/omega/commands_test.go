@@ -257,26 +257,46 @@ func TestSwitchedOffCommandsAreNotFolders(t *testing.T) {
 		want = real
 	}
 
+	// Every module command is swept, bare and with the verb lines this family added:
+	// none of them may answer as a folder or as a live command.
+	sweeps := make([][]string, 0, len(moduleCommandNames)*2+12)
 	for _, name := range moduleCommandNames {
-		out, runErr := runCaptured(t, name, "list")
+		sweeps = append(sweeps, []string{name}, []string{name, "list"})
+	}
+	sweeps = append(sweeps,
+		[]string{"memory", "add"},
+		[]string{"memory", "replace"},
+		[]string{"memory", "remove"},
+		[]string{"memory", "status"},
+		[]string{"mcp", "docs", "list"},
+		[]string{"mcp", "call", "docs", "echo", "{}"},
+		[]string{"kanban", "show", "t_1a2b3c4d"},
+		[]string{"kanban", "update", "t_1a2b3c4d", "status", "done"},
+		[]string{"kanban", "comment", "t_1a2b3c4d", "verification probe"},
+		[]string{"kanban", "delete", "t_1a2b3c4d"},
+	)
+
+	for _, argv := range sweeps {
+		line := "omega " + strings.Join(argv, " ")
+		out, runErr := runCaptured(t, argv...)
 		if runErr == nil {
-			t.Fatalf("omega %s list with the module off answered no error (stdout %q)", name, out)
+			t.Fatalf("%s with the module off answered no error (stdout %q)", line, out)
 		}
 		if !strings.Contains(runErr.Error(), "is not available: it is switched off in settings") {
-			t.Errorf("omega %s list: error = %v, want the switched-off line", name, runErr)
+			t.Errorf("%s: error = %v, want the switched-off line", line, runErr)
 		}
 		if code := exitCodeOf(runErr); code != 2 {
-			t.Errorf("omega %s list: exit code = %d, want 2", name, code)
+			t.Errorf("%s: exit code = %d, want 2", line, code)
 		}
 		if out != "" {
-			t.Errorf("omega %s list: stdout = %q, want nothing", name, out)
+			t.Errorf("%s: stdout = %q, want nothing", line, out)
 		}
 		now, werr := os.Getwd()
 		if werr != nil {
 			t.Fatalf("getwd: %v", werr)
 		}
 		if !cwdUnmoved(now, work, want) {
-			t.Fatalf("omega %s list changed the working directory to %s", name, now)
+			t.Fatalf("%s changed the working directory to %s", line, now)
 		}
 	}
 
@@ -430,6 +450,10 @@ func TestJSONAnswerShapePerCommandFamily(t *testing.T) {
 		// A capsule refusal that never reached its own answer: the host answers it, so the
 		// family shape holds on every path.
 		{"crons add refusal", []string{"crons", "add", "--json"}, "crons", false},
+		// The verbs this family added: a board read answers its own object, and an mcp
+		// call that never reached a server is answered by the host.
+		{"kanban show refusal", []string{"kanban", "show", "t_ffffffff", "--json"}, "kanban show", false},
+		{"mcp call refusal", []string{"mcp", "call", "ghost", "echo", "{}", "--json"}, "mcp", false},
 	}
 	for _, c := range cases {
 		out, err := runCaptured(t, c.argv...)

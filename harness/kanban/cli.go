@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/EndoTheDev/omega/agent"
@@ -21,9 +22,13 @@ var kanbanDoc = agent.CommandDoc{
 		"omega kanban board <verb>",
 		"omega kanban list [--board <name>] [--status <status>]",
 		"omega kanban create [--board <name>] [--status <status>] <title>",
+		"omega kanban show [--board <name>] <id>",
+		"omega kanban update [--board <name>] <id> <field> <value>",
+		"omega kanban comment [--board <name>] <id> <text>",
+		"omega kanban delete [--board <name>] <id>",
 		"omega kanban done [--board <name>] <id>",
 	},
-	Example: "omega kanban list --status ready",
+	Example: "omega kanban show t_1a2b3c4d",
 	Verbs: []agent.VerbDoc{
 		{
 			Name:    "board",
@@ -41,6 +46,10 @@ var kanbanDoc = agent.CommandDoc{
 		},
 		{Name: "list", Summary: "list cards (default: current board)", Usage: "omega kanban list [--board <name>] [--status <status>]", Example: "omega kanban list --status ready"},
 		{Name: "create", Summary: "create one card", Usage: "omega kanban create [--board <name>] [--status <status>] <title>", Example: `omega kanban create "review the pricing page"`},
+		{Name: "show", Summary: "print one card: title, status, assignee, body, comments", Usage: "omega kanban show [--board <name>] <id>", Example: "omega kanban show t_1a2b3c4d"},
+		{Name: "update", Summary: "change one field of a card", Usage: "omega kanban update [--board <name>] <id> <field> <value>", Example: "omega kanban update t_1a2b3c4d assignee vera"},
+		{Name: "comment", Summary: "write a comment on a card's thread", Usage: "omega kanban comment [--board <name>] <id> <text>", Example: `omega kanban comment t_1a2b3c4d "looks right"`},
+		{Name: "delete", Summary: "remove one card from the board", Usage: "omega kanban delete [--board <name>] <id>", Example: "omega kanban delete t_1a2b3c4d"},
 		{Name: "done", Summary: "complete one card", Usage: "omega kanban done [--board <name>] <id>", Example: "omega kanban done t_1a2b3c4d"},
 	},
 	Notes: []string{
@@ -51,6 +60,11 @@ var kanbanDoc = agent.CommandDoc{
 		"                   blocked review done archived; default lists active",
 		"                   cards only - archived with --status archived,",
 		"                   everything with --status all)",
+		"",
+		"update fields: status, assignee, title, body, priority. They are the fields",
+		"the kanban.update tool patches, and its refusals are the ones a command",
+		"reports. A comment written from the shell is authored 'agent', the same",
+		"default the kanban.comment tool uses.",
 	},
 }
 
@@ -87,7 +101,7 @@ func cmdKanban(argv []string) error {
 	switch sub {
 	case "board":
 		return cmdKanbanBoard(rest, jsonMode)
-	case "list", "create", "done":
+	case "list", "create", "show", "update", "comment", "delete", "done":
 		return cmdKanbanCards(sub, rest, jsonMode)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown kanban subcommand: %s\n", sub)
@@ -142,6 +156,52 @@ type kanbanListResult struct {
 
 func cardRow(t KanbanTask) kanbanCardRow {
 	return kanbanCardRow{ID: t.ID, Status: t.Status, Title: t.Title, Assignee: t.Assignee}
+}
+
+// kanbanShowResult is the `--json` answer of `omega kanban show`: the card's own fields in
+// one object, with its comment thread beside them.
+type kanbanShowResult struct {
+	KanbanTask
+	Comments []KanbanComment `json:"comments"`
+}
+
+// kanbanCardRef is the `--json` answer of an update, comment or delete: the card the verb
+// touched, beside the family's ok flag.
+type kanbanCardRef struct {
+	ID string `json:"id"`
+}
+
+// commentAuthor is the author a shell comment carries: the kanban.comment tool's own
+// default, so the two surfaces leave the same thread.
+const commentAuthor = "agent"
+
+// cardPatch maps one `update <field> <value>` pair onto the patch the kanban.update tool
+// builds. The fields are the tool's own; the store's checks (a legal status, a valid
+// priority, a non-empty title) are the ones a refused update reports.
+func cardPatch(field, value string) (KanbanPatch, error) {
+	switch field {
+	case "status":
+		if !IsStatus(value) {
+			return KanbanPatch{}, fmt.Errorf("illegal status %q", value)
+		}
+		return KanbanPatch{Status: value}, nil
+	case "assignee":
+		v := value
+		return KanbanPatch{Assignee: &v}, nil
+	case "title":
+		v := value
+		return KanbanPatch{Title: &v}, nil
+	case "body":
+		v := value
+		return KanbanPatch{Body: &v}, nil
+	case "priority":
+		n, err := strconv.Atoi(value)
+		if err != nil {
+			return KanbanPatch{}, fmt.Errorf("update priority %q: want a number", value)
+		}
+		return KanbanPatch{Priority: &n}, nil
+	}
+	return KanbanPatch{}, fmt.Errorf("update field %q: want status, assignee, title, body or priority (omega kanban update --help)", field)
 }
 
 func cmdKanbanCards(sub string, args []string, jsonMode bool) error {
@@ -214,6 +274,14 @@ func cmdKanbanCards(sub string, args []string, jsonMode bool) error {
 		}
 		fmt.Printf("created %s [%s] %s\n", created.ID, created.Status, created.Title)
 		return nil
+	case "show":
+		return kanbanShowCard(opts.store, ctx, board, rest, jsonMode)
+	case "update":
+		return kanbanUpdateCard(opts.store, ctx, board, rest, jsonMode)
+	case "comment":
+		return kanbanCommentCard(opts.store, ctx, board, rest, jsonMode)
+	case "delete":
+		return kanbanDeleteCard(opts.store, ctx, board, rest, jsonMode)
 	case "done":
 		if len(rest) != 1 {
 			return fmt.Errorf("done needs exactly one task id")
@@ -239,6 +307,118 @@ func statusSuffix(status string) string {
 		return ""
 	}
 	return " [" + status + "]"
+}
+
+// kanbanShowCard prints one card in full: its row, its body and its thread.
+func kanbanShowCard(s *Store, ctx context.Context, board string, rest []string, jsonMode bool) error {
+	if len(rest) != 1 {
+		return fmt.Errorf("show needs exactly one task id")
+	}
+	task, err := s.GetTask(ctx, board, rest[0])
+	if err != nil {
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "kanban show", nil, err)
+		}
+		return err
+	}
+	comments, err := s.GetTaskComments(ctx, board, rest[0])
+	if err != nil {
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "kanban show", nil, err)
+		}
+		return err
+	}
+	if jsonMode {
+		return agent.AnswerJSON(os.Stdout, "kanban show", kanbanShowResult{KanbanTask: task, Comments: comments}, nil)
+	}
+	fmt.Printf("%s [%s] %s\n", task.ID, task.Status, task.Title)
+	assignee := task.Assignee
+	if assignee == "" {
+		assignee = "-"
+	}
+	fmt.Printf("assignee: %s\n", assignee)
+	if task.Body != "" {
+		fmt.Println("body:")
+		printIndented(task.Body, "  ")
+	}
+	if len(comments) == 0 {
+		fmt.Println("comments: none")
+		return nil
+	}
+	fmt.Printf("comments (%d):\n", len(comments))
+	for _, c := range comments {
+		fmt.Printf("  [%d] %s at %s\n", c.ID, c.Author, c.CreatedAt)
+		printIndented(c.Body, "    ")
+	}
+	return nil
+}
+
+// printIndented writes one block of text line by line under a prefix.
+func printIndented(text, prefix string) {
+	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+		fmt.Println(prefix + line)
+	}
+}
+
+// kanbanUpdateCard changes one field through the kanban.update tool's patch, so the store
+// keeps its own checks on a status, a title and a priority.
+func kanbanUpdateCard(s *Store, ctx context.Context, board string, rest []string, jsonMode bool) error {
+	if len(rest) < 3 {
+		return fmt.Errorf("update needs a task id, a field and a value (omega kanban update --help)")
+	}
+	patch, err := cardPatch(rest[1], strings.Join(rest[2:], " "))
+	if err != nil {
+		return err
+	}
+	updated, err := s.UpdateTask(ctx, board, rest[0], patch)
+	if err != nil {
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "kanban update", nil, err)
+		}
+		return err
+	}
+	if jsonMode {
+		return agent.AnswerJSON(os.Stdout, "kanban update", kanbanCardRef{ID: updated.ID}, nil)
+	}
+	fmt.Printf("updated %s [%s] %s\n", updated.ID, updated.Status, updated.Title)
+	return nil
+}
+
+// kanbanCommentCard writes one comment through the kanban.comment tool's store call.
+func kanbanCommentCard(s *Store, ctx context.Context, board string, rest []string, jsonMode bool) error {
+	if len(rest) < 2 {
+		return fmt.Errorf("comment needs a task id and the text")
+	}
+	c, err := s.AddComment(ctx, board, rest[0], commentAuthor, strings.Join(rest[1:], " "))
+	if err != nil {
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "kanban comment", nil, err)
+		}
+		return err
+	}
+	if jsonMode {
+		return agent.AnswerJSON(os.Stdout, "kanban comment", kanbanCardRef{ID: c.TaskID}, nil)
+	}
+	fmt.Printf("commented on %s\n", c.TaskID)
+	return nil
+}
+
+// kanbanDeleteCard removes one card through the kanban.delete tool's store call.
+func kanbanDeleteCard(s *Store, ctx context.Context, board string, rest []string, jsonMode bool) error {
+	if len(rest) != 1 {
+		return fmt.Errorf("delete needs exactly one task id")
+	}
+	if err := s.DeleteTask(ctx, board, rest[0]); err != nil {
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "kanban delete", nil, err)
+		}
+		return err
+	}
+	if jsonMode {
+		return agent.AnswerJSON(os.Stdout, "kanban delete", kanbanCardRef{ID: rest[0]}, nil)
+	}
+	fmt.Printf("deleted %s\n", rest[0])
+	return nil
 }
 
 // kanbanBoardRow is one board in a `--json` answer.

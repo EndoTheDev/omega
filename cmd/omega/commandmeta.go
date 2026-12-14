@@ -170,6 +170,34 @@ var builtinCommands = []agent.CommandDoc{
 // removal prunes its name here, and that test fails until it does.
 var moduleCommandNames = []string{"crons", "curator", "kanban", "mcp", "memory", "skills"}
 
+// appFeature is one feature of the app and the command that reaches it. The list is data
+// so more than one reader can hold the same truth: the every-feature-has-a-command test
+// today, and later the per-agent feature switch and the generated skill.
+type appFeature struct {
+	Name    string
+	Command string // empty: the feature has no command yet, and the test names why
+}
+
+// appFeatures is every feature a person reaches from the app, with the command that
+// reaches it. A feature with no Command is a named exception in feature_commands_test.go;
+// adding a line here without a command fails that test.
+var appFeatures = []appFeature{
+	{Name: "memory", Command: "memory"},
+	{Name: "mcp servers", Command: "mcp"},
+	{Name: "the board", Command: "kanban"},
+	{Name: "skills", Command: "skills"},
+	{Name: "scheduled jobs", Command: "crons"},
+	{Name: "agents", Command: "agents"},
+	{Name: "settings", Command: "settings"},
+	{Name: "run", Command: "run"},
+	{Name: "update", Command: "update"},
+	{Name: "export", Command: "export"},
+	{Name: "insights", Command: "insights"},
+	{Name: "health", Command: "health"},
+	{Name: "web"},
+	{Name: "chat search"},
+}
+
 // helpHead is the part of the global help that is not a command line.
 const helpHead = `omega - a Go event-stream agent (Pi/Tau port)
 
