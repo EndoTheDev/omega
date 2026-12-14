@@ -1126,7 +1126,8 @@ func parseRunSession(args []string) (string, []string, error) {
 }
 
 // cmdRun loads config and runs the agent once with the given prompt, printing.
-// Without --session the run persists nothing, exactly.
+// Without --session the run persists nothing, exactly. A trailing word that names a
+// configured agent runs the prompt as that agent.
 func cmdRun(configPath string, args []string, trust trustFlags) error {
 	sessionID, args, err := parseRunSession(args)
 	if err != nil {
@@ -1134,13 +1135,6 @@ func cmdRun(configPath string, args []string, trust trustFlags) error {
 	}
 	appendPrompts := parseAppendPrompts(args)
 	args = stripAppendPrompts(stripTrustArgs(stripConfigFlag(args)))
-	prompt, images, err := parseFileArgs(args)
-	if err != nil {
-		return err
-	}
-	if prompt == "" && len(images) == 0 {
-		return fmt.Errorf("run requires a prompt argument")
-	}
 
 	cfgPath := resolveConfigPath(configPath)
 	cfg, err := LoadConfig(cfgPath)
@@ -1150,17 +1144,31 @@ func cmdRun(configPath string, args []string, trust trustFlags) error {
 	if err := resolveHomePaths(&cfg); err != nil {
 		return err
 	}
-	// Delegated child running AS an agent.
+	// The agent the run is as. The delegated child's OMEGA_AGENT comes first and takes
+	// the argv verbatim - a child's prompt is never re-read for an agent name, and its
+	// answer is unchanged. Otherwise a trailing word that names a configured agent is the
+	// agent, and the answer keeps its tail a person can read.
+	agentName, namedAgent := "", false
 	if name := resolveAgentName(); name != "" {
-		if err := ApplyAgentLayer(&cfg, omegaHome(), name); err != nil {
-			return fmt.Errorf("agent layer %s: %w", name, err)
+		agentName = name
+		if err := applyAgentRunLayer(&cfg, name); err != nil {
+			return err
 		}
-		// The model override is caller intent (the wake contract. Layers apply AFTER
-		// applyEnv, so an agent layer defining provider.model would silently clobber it -
-		// re-assert the env.
-		applyModelEnvOverride(&cfg)
-		// The store pin is caller intent too (the delegate child).
-		applyDBPathEnvOverride(&cfg)
+	} else if name, rest, splitErr := splitRunAgent(&cfg, args); splitErr != nil {
+		return splitErr
+	} else if name != "" {
+		agentName, namedAgent, args = name, true, rest
+		if err := applyAgentRunLayer(&cfg, name); err != nil {
+			return err
+		}
+	}
+
+	prompt, images, err := parseFileArgs(args)
+	if err != nil {
+		return err
+	}
+	if prompt == "" && len(images) == 0 {
+		return fmt.Errorf("run requires a prompt argument")
 	}
 	llm.SetHTTPTimeout(cfg.HTTPTimeout)
 	ag, store, logger, _, _, _, _, _, _, _, err := newAgent(cfg, configPath, appendPrompts, trust)
@@ -1223,13 +1231,109 @@ func cmdRun(configPath string, args []string, trust trustFlags) error {
 			}
 		}
 	}
-	if jsonAnswer {
-		return emitJSON("run", runRecord{Response: response.String(), Session: sessionID}, nil)
+	return printRunAnswer(agentName, response.String(), sessionID, namedAgent)
+}
+
+// runTailLines is how much of a shell-named agent run's answer a terminal keeps: the end
+// of a long answer is the part a person reads, and the whole of it stays in the session.
+const runTailLines = 40
+
+// printRunAnswer prints one run's answer. Without a named agent - the prompt form, and
+// every delegated child - it prints exactly what it printed before: the text, one
+// newline, no header. A named agent's run names the agent on stderr (so stdout stays the
+// answer a pipe reads) and keeps the tail of a long answer.
+func printRunAnswer(agentName, text, sessionID string, named bool) error {
+	if !named {
+		if jsonAnswer {
+			return emitJSON("run", runRecord{Response: text, Session: sessionID}, nil)
+		}
+		fmt.Print(text)
+		if text != "" && !strings.HasSuffix(text, "\n") {
+			fmt.Println()
+		}
+		return nil
 	}
-	fmt.Print(response.String())
-	if response.Len() > 0 && !strings.HasSuffix(response.String(), "\n") {
+	tail, cut := tailCut(text)
+	if jsonAnswer {
+		return emitJSON("run", runRecord{
+			Agent: agentName, Response: tail, Session: sessionID, Cut: cut,
+		}, nil)
+	}
+	fmt.Fprintf(os.Stderr, "[omega] running as agent %s\n", agentName)
+	if cut {
+		fmt.Fprintf(os.Stderr, "[omega] result cut to its last %d lines\n", runTailLines)
+	}
+	fmt.Print(tail)
+	if tail != "" && !strings.HasSuffix(tail, "\n") {
 		fmt.Println()
 	}
+	return nil
+}
+
+// tailCut returns the last runTailLines lines of text, and whether it cut anything.
+func tailCut(text string) (string, bool) {
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	if len(lines) <= runTailLines {
+		return text, false
+	}
+	return strings.Join(lines[len(lines)-runTailLines:], "\n") + "\n", true
+}
+
+// splitRunAgent lifts a trailing agent name out of run's positional argv. The last word
+// names an agent when it is a configured profile (`omega agents list`): the rest is the
+// prompt. A word that names an agent home but no configured profile - a switched-off or
+// half-created agent - answers a usage refusal naming the configured agents, so it never
+// silently runs the prompt on the home agent. Any other last word is part of the prompt,
+// exactly as before.
+func splitRunAgent(cfg *Config, args []string) (string, []string, error) {
+	if len(args) < 2 {
+		return "", args, nil // a lone argument is the prompt, agent name or not
+	}
+	name := args[len(args)-1]
+	names := configuredAgentNames(cfg)
+	if containsString(names, name) {
+		return name, args[:len(args)-1], nil
+	}
+	if agentHomeExists(omegaHome(), name) {
+		return "", nil, usageRefusal(fmt.Errorf("run: agent %q is not configured - the agents are: %s",
+			name, strings.Join(names, ", ")))
+	}
+	return "", args, nil
+}
+
+// configuredAgentNames is the roster a run may name: every agent home with a valid
+// profile, minus the settings disabled.agents fold.
+func configuredAgentNames(cfg *Config) []string {
+	var names []string
+	for _, p := range agent.LoadProfiles(omegaHome()) {
+		if containsString(cfg.Disabled.Agents, p.Name) {
+			continue
+		}
+		names = append(names, p.Name)
+	}
+	return names
+}
+
+// agentHomeExists reports whether word names a directory under the home's agents/: the
+// shape of an agent that is switched off or badly configured, never of a prompt word.
+func agentHomeExists(home, word string) bool {
+	if word == "" || word == "." || word == ".." || strings.ContainsAny(word, `/\`) {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(home, "agents", word))
+	return err == nil && info.IsDir()
+}
+
+// applyAgentRunLayer overlays agents/<name> onto cfg exactly as the delegated-child path
+// does: the layer, then the caller-intent env re-asserts. The model override wins because
+// layers apply AFTER applyEnv, so an agent layer defining provider.model would otherwise
+// clobber it; the store pin is caller intent too (the delegate child).
+func applyAgentRunLayer(cfg *Config, name string) error {
+	if err := ApplyAgentLayer(cfg, omegaHome(), name); err != nil {
+		return fmt.Errorf("agent layer %s: %w", name, err)
+	}
+	applyModelEnvOverride(cfg)
+	applyDBPathEnvOverride(cfg)
 	return nil
 }
 
@@ -1325,9 +1429,12 @@ type serveRecord struct {
 	Config string `json:"config,omitempty"`
 }
 
-// runRecord is the `--json` answer of `omega run`: the assistant text and the session
-// the run persisted into (empty when it persisted nothing).
+// runRecord is the `--json` answer of `omega run`: the assistant text, the session the
+// run persisted into (empty when it persisted nothing), and, when the argv named the
+// agent, the agent it ran as. Cut says the text is the tail of a longer answer.
 type runRecord struct {
+	Agent    string `json:"agent,omitempty"`
 	Response string `json:"response"`
 	Session  string `json:"session,omitempty"`
+	Cut      bool   `json:"cut,omitempty"`
 }

@@ -33,6 +33,12 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	if err := api.Offer("memory", fm); err != nil {
 		return err
 	}
+	// The terminal face of the same two stores: add, replace, remove, status, and
+	// --target for the profile. It mounts with the capsule, so a switched-off memory
+	// module answers its command like every other module command.
+	if err := api.RegisterSubcommand(memorySubcommand(cfg)); err != nil {
+		return err
+	}
 	for name, tool := range (&memoryToolProvider{mem: fm}).Tools() {
 		if err := api.RegisterTool(name, tool); err != nil {
 			return err
