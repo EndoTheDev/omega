@@ -83,21 +83,21 @@ test("an unpinned narrow pane's icon chip carries the 32px shape too", () => {
   }
 });
 
-test("give-way order: the title sheds first, the close with it - never a lone close", () => {
+test("give-way order: the title sheds first, the close follows closable alone", () => {
   for (const closable of [true, false]) {
     for (const iconOnly of [true, false]) {
       const seats = chipSeats(iconOnly, closable);
       assert.equal(seats.title, !iconOnly, `title seat at iconOnly=${iconOnly}`);
-      assert.equal(seats.close, closable && !iconOnly, `close seat at iconOnly=${iconOnly}, closable=${closable}`);
-      assert.ok(!seats.close || seats.title, "a chip never renders a close it cannot caption");
+      assert.equal(seats.close, closable, `close seat at iconOnly=${iconOnly}, closable=${closable}`);
     }
   }
-  // the 330px chip is the squeezed case: the icon alone, the inline X gone
-  assert.deepEqual(chipSeats(true, true), { title: false, close: false }, "icon-only chip: no title, no X");
-  assert.deepEqual(chipSeats(false, true), { title: true, close: true }, "a text chip keeps its X");
+  // the 330px chip is the squeezed case: the icon alone, the inline X stays
+  assert.deepEqual(chipSeats(true, true), { title: false, close: true }, "icon-only chip: no title, still its X");
+  assert.deepEqual(chipSeats(true, false), { title: false, close: false }, "an icon chip that may not close: no X");
+  assert.deepEqual(chipSeats(false, true), { title: true, close: true }, "a named chip keeps its X");
 });
 
-test("the kit renders the close from the seat, so an icon chip carries no inline X", () => {
+test("the kit renders the close from the seat, so an icon chip carries its X too", () => {
   const strip = read("app/components/ui/TabStrip.vue");
   assert.match(strip, /v-if="tab\.close"\s*class="dock-tab-close"/s, "the close renders from its seat");
   assert.doesNotMatch(strip, /v-if="tab\.closable"/, "the un-sheddable close is gone");
@@ -109,7 +109,78 @@ test("the kit renders the close from the seat, so an icon chip carries no inline
   );
 });
 
-test("the close stays reachable where the inline X left: the pane menu's close row", () => {
+test("an icon chip's X shows on mouse-over only", () => {
+  const css = read("app/assets/css/main.css");
+  const base = css.match(/\n\.dock-tab-close \{[^}]*\}/);
+  assert.ok(base, "the close has its base rule");
+  assert.ok(base![0].includes("opacity: 0"), "at rest the X is away");
+  assert.match(
+    css,
+    /\.dock-tab:hover \.dock-tab-close,\n\.dock-tab-close:focus-visible \{ opacity: 1; \}/,
+    "the chip's hover brings it up (keyboard focus too)",
+  );
+  const overlay = css.match(/\.dock-tab\.ic-only \.dock-tab-close \{[^}]*\}/);
+  assert.ok(overlay, "an icon chip's X has its own seat rule");
+  assert.ok(!overlay![0].includes("opacity"), "the icon chip gains no resting reveal of its own");
+  assert.ok(overlay![0].includes("top: 1px"), "the X takes the chip's top-right corner, never the middle");
+  assert.ok(overlay![0].includes("right: 1px"), "the corner seat is the named chip's right edge, scaled to the chip");
+  assert.doesNotMatch(overlay![0], /left:|transform:/, "the X is not centered over the glyph the chip is named by");
+});
+
+test("the lone icon tab wears the dimmed X at rest, the refusal a lone named tab wears", () => {
+  const css = read("app/assets/css/main.css");
+  const locked = css.match(/\.dock-tab-close\.locked,\n\.dock-tab:hover \.dock-tab-close\.locked \{[^}]*\}/);
+  assert.ok(locked, "the locked X keeps its own rule");
+  assert.ok(locked![0].includes("opacity: 0.3"), "dimmed at rest, and hover does not brighten it");
+  assert.ok(locked![0].includes("cursor: default"), "it does not read as a live button");
+  const strip = read("app/components/ui/TabStrip.vue");
+  assert.match(strip, /:class="\{ locked: tab\.locked \}"/, "the refusal reaches the button");
+  assert.match(strip, /:aria-disabled="tab\.locked \|\| undefined"/, "assistive tech hears the refusal");
+  assert.match(strip, /:tabindex="tab\.locked \? -1 : undefined"/, "the locked X is out of the tab order");
+  const pane = read("app/components/DockPane.vue");
+  assert.match(pane, /locked: lastTabLocked\.value,/, "the pane resolves it through the dock's own predicate");
+});
+
+test("a tab that may not close gets no X, icon chip or not", () => {
+  for (const iconOnly of [true, false]) {
+    assert.equal(chipSeats(iconOnly, false).close, false, `no X at iconOnly=${iconOnly}`);
+  }
+  const strip = read("app/components/ui/TabStrip.vue");
+  assert.match(strip, /v-if="tab\.close"/, "the template renders the X from the seat alone");
+});
+
+test("a named tab keeps its title and its in-flow X - the overlay is the icon chip's alone", () => {
+  assert.deepEqual(chipSeats(false, true), { title: true, close: true }, "title and X, as before");
+  const css = read("app/assets/css/main.css");
+  const base = css.match(/\n\.dock-tab-close \{[^}]*\}/);
+  assert.ok(base, "the close has its base rule");
+  assert.ok(base![0].includes("flex: 0 0 auto"), "a named chip keeps its X in flow beside the title");
+  assert.ok(!base![0].includes("position: absolute"), "the named chip's X is never laid over the title");
+  assert.match(css, /\n\.dock-tab:hover \.dock-tab-close,\n/, "the hover reveal reaches every chip, not icon chips only");
+  assert.match(
+    css,
+    /\n\.dock-tab-title \{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/,
+    "the title keeps its ellipsis rule",
+  );
+  assert.match(css, /\.dock-tab\.ic-only \.dock-tab-close \{/, "only the icon chip overlays");
+  assert.doesNotMatch(css, /\.dock-tab-title[^{]*\{[^}]*opacity/, "no rule dims the title to make room");
+});
+
+test("the icon chip measures 32px with the X and without it", () => {
+  const css = read("app/assets/css/main.css");
+  const overlay = css.match(/\.dock-tab\.ic-only \.dock-tab-close \{[^}]*\}/);
+  assert.ok(overlay, "an icon chip's X has its own seat rule");
+  assert.ok(overlay![0].includes("position: absolute"), "out of flow: an absolute X cannot widen the chip");
+  assert.doesNotMatch(overlay![0], /width: 32px|min-width/, "the X adds no chip width of its own");
+  for (const scope of ["pinned", "narrow"]) {
+    const chip = css.match(new RegExp(`\\.dock-pane\\.${scope} \\.dock-tab\\.ic-only \\{[^}]*\\}`));
+    assert.ok(chip, `the ${scope} pane's icon chip has its shape rule`);
+    assert.ok(chip![0].includes("width: 32px"), `the ${scope} chip keeps its 32px width`);
+    assert.ok(chip![0].includes("padding: 0"), `the ${scope} chip takes no padding for the X`);
+  }
+});
+
+test("the pane menu keeps its close row beside the inline X", () => {
   const pane = read("app/components/DockPane.vue");
   assert.match(
     pane,
