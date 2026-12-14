@@ -310,9 +310,15 @@ func (s *Server) chipTap(sessionID string) core.RunOutputTap {
 // verdictIssuedEvent is the chat-topic event name a card's ISSUANCE rides.
 const verdictIssuedEvent = "verdict_issued"
 
-// verdictCardSource is the consumer-side face of the verdict capsule's issuance.
+// verdictCardSource is the consumer-side face of the verdict capsule's issuance and answers.
 type verdictCardSource interface {
 	OnCardRegistered(fn func(core.QuestionPrompt))
+}
+
+// verdictAnswerSource is the consumer-side face of a card ANSWERED with no live Ask waiter:
+// the asking run died with the process, so the host runs the work the answer releases.
+type verdictAnswerSource interface {
+	OnCardAnswered(fn func(core.QuestionPrompt, core.QuestionAnswer))
 }
 
 // verdictIssuedFrame is the issuance hint's payload: MINIMAL on purpose. The frame is a
@@ -343,6 +349,11 @@ func (s *Server) subscribeVerdictCards(ctx *core.Context) {
 		return // already subscribed to this very object (a rewire)
 	}
 	src.OnCardRegistered(s.publishVerdictIssued)
+	// The answer lane (resume.go): a card answered after its run died still runs the command
+	// the human was shown. The capsule only reports answers nobody is parked on.
+	if ans, ok := svc.(verdictAnswerSource); ok {
+		ans.OnCardAnswered(s.resumeAnswered)
+	}
 }
 
 // claimVerdictSource records the source this server subscribed to and reports whether it

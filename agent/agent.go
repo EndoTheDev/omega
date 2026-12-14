@@ -872,6 +872,8 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 			// The host's live-turn input queue (the http channel's steer rows). Absent = the
 			// run takes no mid-turn message, exactly like a one-shot host.
 			Steer: SteerFeedFromContext(ctx),
+			// The saved wire a restart left unanswered (the resume lane, agent/resume.go).
+			ResumeCalls: ResumeCallsFromContext(ctx),
 		})
 	}()
 	return events

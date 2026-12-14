@@ -326,11 +326,91 @@ func (f *fakeVerdicts) Answer(sessionID, cardID string, v core.QuestionAnswer) (
 }
 func (f *fakeVerdicts) Pending(_ string) []core.QuestionPrompt { return nil }
 
+// Resolved reports a recorded decision; the fake keeps none (a fresh ask every time).
+func (f *fakeVerdicts) Resolved(string, string) (core.QuestionPrompt, core.QuestionAnswer, bool) {
+	return core.QuestionPrompt{}, core.QuestionAnswer{}, false
+}
+
 func newTestGate(t *testing.T, mode string) *Gate {
 	t.Helper()
 	home := t.TempDir()
 	cfg := Config{Mode: mode, Model: "clef:27b", SmartPolicy: "", HTTPHost: "http://127.0.0.1:1", APIKey: "", Home: home}
 	return NewGate(cfg, func() verdictHub { return nil }, func() finishedThings { return nil }, nil)
+}
+
+// resolvedVerdicts is a hub that already holds the human's answer for one call.
+type resolvedVerdicts struct {
+	callID string
+	answer core.QuestionAnswer
+	// kind overrides the card's kind; empty means the gate's own approval card.
+	kind string
+	asks int
+}
+
+func (r *resolvedVerdicts) Ask(context.Context, core.QuestionPrompt) (core.QuestionAnswer, error) {
+	r.asks++
+	return core.QuestionAnswer{}, nil
+}
+func (r *resolvedVerdicts) Answer(_ string, _ string, v core.QuestionAnswer) (core.QuestionAnswer, error) {
+	return v, nil
+}
+func (r *resolvedVerdicts) Pending(string) []core.QuestionPrompt { return nil }
+func (r *resolvedVerdicts) Resolved(_, callID string) (core.QuestionPrompt, core.QuestionAnswer, bool) {
+	if callID != r.callID {
+		return core.QuestionPrompt{}, core.QuestionAnswer{}, false
+	}
+	kind := r.kind
+	if kind == "" {
+		kind = core.QuestionKindApproval
+	}
+	return core.QuestionPrompt{ID: "card-7", CallID: callID, Kind: kind, Body: approvalBodyPrefix + "manual_mode: flagged"}, r.answer, true
+}
+
+// TestResumeRunsTheRecordedDecision: the call the restart lane re-enters was already decided,
+// so the gate runs it on that answer - no second card, no reviewer, no detector override.
+func TestResumeRunsTheRecordedDecision(t *testing.T) {
+	cases := []struct {
+		name    string
+		answer  core.QuestionAnswer
+		wantErr bool
+	}{
+		{"approved", core.QuestionAnswer{OptionIndex: 1, Option: "approve"}, false},
+		{"denied", core.QuestionAnswer{OptionIndex: 2, Option: "deny"}, true},
+		{"follow-up guidance", core.QuestionAnswer{Text: "use the other folder"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newTestGate(t, ModeSmart)
+			hub := &resolvedVerdicts{callID: "call-7", answer: tc.answer}
+			g.verdicts = func() verdictHub { return hub }
+			ctx := core.WithToolCall(agent.WithSessionID(context.Background(), "s1"), "call-7", "shell.run")
+			_, err := g.Gate(ctx, "shell.run", map[string]any{"command": "sh -c 'rm -rf build'"})
+			if tc.wantErr && err == nil {
+				t.Fatal("a refused decision ran the command")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("an approved decision refused the command: %v", err)
+			}
+			if hub.asks != 0 {
+				t.Errorf("the gate asked the human %d time(s) for a decided call", hub.asks)
+			}
+		})
+	}
+}
+
+// TestVerdictCardIsNotAnApproval: a decision the model's verdict card recorded is not the
+// gate's decision - the gate does not run a command on it.
+func TestVerdictCardIsNotAnApproval(t *testing.T) {
+	g := newTestGate(t, ModeSmart)
+	hub := &resolvedVerdicts{callID: "call-7", kind: core.QuestionKindVerdict, answer: core.QuestionAnswer{OptionIndex: 1, Option: "approve"}}
+	g.verdicts = func() verdictHub { return hub }
+	ctx := core.WithToolCall(agent.WithSessionID(context.Background(), "s1"), "call-7", "shell.run")
+	if _, err := g.Gate(ctx, "shell.run", map[string]any{"command": "sh -c 'rm -rf build'"}); err == nil {
+		t.Fatal("a verdict card's answer ran the command")
+	}
+	if hub.asks == 0 {
+		t.Error("a verdict card on the same call satisfied the gate - the gate must ask its own question")
+	}
 }
 
 func TestManualModeRisesCardForRisky(t *testing.T) {

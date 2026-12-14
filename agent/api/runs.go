@@ -367,6 +367,8 @@ func (s *Server) launchRun(runCtx context.Context, run *activeRun, prov agent.Pr
 		// uses, written to the log and pushed to the chat as a frame.
 		ctx = agent.WithCompactNotice(ctx, s.compactNotice(run))
 		ctx = agent.WithPersistInput(ctx, req.persistInput)
+		// The restart lane: the saved wire's unanswered calls run as this turn's first batch.
+		ctx = agent.WithResumeCalls(ctx, req.resumeCalls)
 		// The live-turn input seam: the loop drains this at each batch boundary, so a steer
 		// (or a result settling mid-turn) lands at the boundary instead of a second run.
 		ctx = agent.WithSteerFeed(ctx, s.steerFeed(req.SessionID))

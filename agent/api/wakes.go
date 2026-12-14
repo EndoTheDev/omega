@@ -483,52 +483,6 @@ func (s *Server) abandonPending(sessionID string) {
 	}
 }
 
-// recoverPendingCalls is the boot recovery sweep. The lost calls of one home re-enter in
-// ONE wake run (the batch law), each row attributed by its own call id.
-func (s *Server) recoverPendingCalls() {
-	l := s.yieldLedger
-	if l == nil {
-		return
-	}
-	lgr := s.Logger()
-	batches := map[string][]core.YieldResult{}
-	var order []string
-	for _, pc := range l.All() {
-		if isEphemeralID(pc.SessionID) {
-			// Restart-loss contract: the eph lane is memory-backed, so a fresh boot holds none.
-			// Its home died with the restart (the registry is gone), so the sweep settles the
-			// row and never wakes it: a launch against the gone home would re-queue forever.
-			if lgr != nil {
-				lgr.Printf("boot recovery: pending call %s (%s) belongs to the ephemeral namespace - settled, dropped (restart ate its home)", pc.ToolName, pc.CallID)
-			}
-			if err := l.Settle(pc.SessionID, pc.CallID); err != nil && lgr != nil {
-				lgr.Errorf("boot settle %s (%s): %v", pc.ToolName, pc.CallID, err)
-			}
-			continue
-		}
-		if lgr != nil {
-			lgr.Printf("boot recovery: pending call %s (%s, session %s) injects a timeout result", pc.ToolName, pc.CallID, pc.SessionID)
-		}
-		res := core.YieldResult{
-			ToolCallID: pc.CallID,
-			ToolName:   pc.ToolName,
-			Content:    "[interrupted: the tool result was lost to a restart - the call never reported; inspect its effects and retry if needed]",
-			IsError:    true,
-			Timeout:    true,
-			Timestamp:  core.NowISO(),
-		}
-		if err := l.Settle(pc.SessionID, pc.CallID); err != nil && lgr != nil {
-			lgr.Errorf("boot settle %s (%s): %v", pc.ToolName, pc.CallID, err)
-		}
-		if _, seen := batches[pc.SessionID]; !seen {
-			order = append(order, pc.SessionID)
-		}
-		batches[pc.SessionID] = append(batches[pc.SessionID], res)
-	}
-	for _, sessionID := range order {
-		for _, res := range batches[sessionID] {
-			s.wakes.enqueue(sessionID, res)
-		}
-		s.drainWakes(sessionID)
-	}
-}
+// The boot recovery sweep lives in resume.go (recoverInterruptedRuns): it reads the durable
+// questions and the pending-calls ledger together, so a call that waits on a human keeps
+// waiting instead of being closed with an interrupted result.

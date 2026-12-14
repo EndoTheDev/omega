@@ -114,6 +114,46 @@ func TestMockFullAgentTurn(t *testing.T) {
 	}
 }
 
+// TestMockToolDirective: a "!tool <name> <json>" line asks for exactly that call, and a line
+// naming a tool the request does not offer is ignored - the journey lane's scripted call.
+func TestMockToolDirective(t *testing.T) {
+	p := newMockProvider("mock-model")
+	offered := []llm.ToolSchema{{Name: "shell.run"}, {Name: "verdict.request"}}
+
+	msgs := []core.Message{core.NewUser("!tool shell.run {\"command\":\"echo hi\"}\n!tool verdict.request {\"title\":\"go?\"}")}
+	var calls []core.ToolCall
+	for e := range p.Stream(context.Background(), msgs, offered) {
+		if tc, ok := e.(core.ToolCallEvent); ok {
+			calls = append(calls, tc.ToolCall)
+		}
+	}
+	if len(calls) != 2 {
+		t.Fatalf("directive calls = %+v, want the two named calls", calls)
+	}
+	if calls[0].Name != "shell.run" || calls[0].Arguments["command"] != "echo hi" {
+		t.Errorf("first call = %+v, want shell.run with the line's arguments", calls[0])
+	}
+	if calls[1].Name != "verdict.request" || calls[1].Arguments["title"] != "go?" {
+		t.Errorf("second call = %+v, want verdict.request with the line's arguments", calls[1])
+	}
+	if calls[0].ID == calls[1].ID {
+		t.Errorf("two calls share the id %q", calls[0].ID)
+	}
+
+	// A tool the run does not offer is never called; the line is skipped and the default
+	// behavior answers with the first offered tool.
+	bad := []core.Message{core.NewUser("!tool no.such.tool {}")}
+	var first string
+	for e := range p.Stream(context.Background(), bad, offered) {
+		if tc, ok := e.(core.ToolCallEvent); ok {
+			first = tc.ToolCall.Name
+		}
+	}
+	if first != "shell.run" {
+		t.Errorf("unoffered directive produced call %q, want the default first tool", first)
+	}
+}
+
 func TestMockModelPathsNeverDial(t *testing.T) {
 	// The baseURL below is never read by the mock paths - if the mock ever dials, the dead
 	// port fails the test.

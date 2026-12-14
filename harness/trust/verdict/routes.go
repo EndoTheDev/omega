@@ -22,6 +22,12 @@ type verdictCardWire struct {
 	AllowText bool                  `json:"allow_text,omitempty"`
 	TimeoutS  int                   `json:"timeout_s,omitempty"`
 	ExpiresAt int64                 `json:"expires_at"`
+	// IssuedAt is the instant the card was first shown, unix milliseconds (0 = unknown). A
+	// card that survived a restart carries its original time here, so the surface shows
+	// the question a human is deciding and how long it has waited.
+	IssuedAt int64 `json:"issued_at"`
+	// CallID names the tool call that asked when one did: the answer resolves that call.
+	CallID string `json:"call_id,omitempty"`
 }
 
 // verdictAnswerRequest is the POST /sessions/{id}/verdicts body. card_id is optional:
@@ -140,11 +146,7 @@ func (rt *Routes) serveVerdictAnswer(w http.ResponseWriter, r *http.Request, ses
 }
 
 func toVerdictWire(c core.QuestionPrompt) verdictCardWire {
-	exp := int64(0)
-	if !c.ExpiresAt.IsZero() {
-		exp = c.ExpiresAt.UnixMilli()
-	}
-	return verdictCardWire{
+	wire := verdictCardWire{
 		ID:        c.ID,
 		SessionID: c.SessionID,
 		Title:     c.Title,
@@ -153,8 +155,15 @@ func toVerdictWire(c core.QuestionPrompt) verdictCardWire {
 		Multi:     c.Multi,
 		AllowText: c.AllowText,
 		TimeoutS:  c.TimeoutS,
-		ExpiresAt: exp,
+		CallID:    c.CallID,
 	}
+	if !c.ExpiresAt.IsZero() {
+		wire.ExpiresAt = c.ExpiresAt.UnixMilli()
+	}
+	if !c.IssuedAt.IsZero() {
+		wire.IssuedAt = c.IssuedAt.UnixMilli()
+	}
+	return wire
 }
 
 func isAlreadySettled(err error) bool {

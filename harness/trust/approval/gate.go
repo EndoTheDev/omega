@@ -36,6 +36,10 @@ type verdictHub interface {
 	// Answer records the user's answer to one pending card; FIRST answer wins.
 	Answer(sessionID, cardID string, v core.QuestionAnswer) (core.QuestionAnswer, error)
 	Pending(sessionID string) []core.QuestionPrompt
+	// Resolved reports the settled card and its answer for one call. The restart lane re-enters
+	// a call the human decided; the gate reads the decision from here so nothing is re-checked
+	// and no detector overrides it.
+	Resolved(sessionID, callID string) (core.QuestionPrompt, core.QuestionAnswer, bool)
 }
 
 // finishedThings is the consumer-side face of the finished-things store.
@@ -94,6 +98,11 @@ const followUpReasonPrefix = "follow-up guidance: "
 
 const followUpMax = 2000
 const stampGuidanceMax = 240
+
+// approvalBodyPrefix opens every card the gate raises. It is the gate's own vocabulary - the
+// body is composed here and read here (recordedCard) - so an answer that arrives for one of
+// these cards is an approval decision, and any other card on the same call is not.
+const approvalBodyPrefix = "approval gate - "
 
 // stamp renders the transcript-facing decision record. An escalation that never resolved
 // (a background refusal) has no resolution to record - empty line, the tool error text
@@ -159,6 +168,16 @@ func (g *Gate) ApproveWrite(ctx context.Context, caller, subject, detail string)
 	session := agent.SessionIDFromContext(ctx)
 	outcome := Outcome{VerdictEscalate, explicitWriteStep,
 		fmt.Sprintf("%s asks to rewrite the description of %s to: %s", caller, subject, detail)}
+	// The restart lane: the same write, decided before the restart, runs on that decision.
+	if resolved, _, ok := g.recordedCard(ctx); ok {
+		g.audit.Append(g.row(rowInput{
+			mode: g.mode(), origin: origin, session: session, tool: caller,
+			command: subject + " " + detail, decidedBy: "human_card", fromCard: true,
+			outcome: resolved, executed: resolved.Verdict == VerdictApprove,
+			latency: time.Since(start),
+		}))
+		return outcomeError(resolved)
+	}
 	record := func(resolved Outcome, decidedBy string, fromCard bool, cardErr error) {
 		g.audit.Append(g.row(rowInput{
 			mode: g.mode(), origin: origin, session: session, tool: caller,
@@ -194,6 +213,20 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 	live := g.config()
 	origin := core.RunOriginFromContext(ctx)
 	session := agent.SessionIDFromContext(ctx)
+
+	// The restart lane: a call the human already answered runs on that answer. Nothing is
+	// re-checked - no reviewer, no detector, no new card - so the resume cannot re-decide a
+	// decision the human made while the process was down.
+	if resolved, guidance, ok := g.recordedCard(ctx); ok {
+		command, _ := args["command"].(string)
+		g.audit.Append(g.row(rowInput{
+			mode: g.mode(), origin: origin, session: session, tool: toolName,
+			command: command, decidedBy: "human_card", fromCard: true,
+			outcome: resolved, executed: resolved.Verdict == VerdictApprove,
+			latency: time.Since(start),
+		}))
+		return g.resolvedStamp(resolved, guidance), outcomeError(resolved)
+	}
 
 	// The legacy lane: shell commands only - parse plus the would-interrupt rule set. The
 	// fence is the run's own working folder, resolved ONCE here and passed down.
@@ -477,8 +510,12 @@ func (g *Gate) humanCard(ctx context.Context, command string, o Outcome) (Outcom
 	}
 	card := core.QuestionPrompt{
 		SessionID: agent.SessionIDFromContext(ctx),
-		Title:     title,
-		Body:      "approval gate - " + o.Step + ": " + o.Reason,
+		// The durable link: the resume run executes this same call, and the hub joins the
+		// card the human already saw instead of asking a second time.
+		CallID: core.ToolCallIDFromContext(ctx),
+		Kind:   core.QuestionKindApproval,
+		Title:  title,
+		Body:   approvalBodyPrefix + o.Step + ": " + o.Reason,
 		Options: []core.QuestionOption{
 			{Label: "approve", Description: "run the command"},
 			{Label: "deny", Description: "refuse; the agent is told the command did not run"},
@@ -490,27 +527,70 @@ func (g *Gate) humanCard(ctx context.Context, command string, o Outcome) (Outcom
 	if err != nil {
 		return Outcome{VerdictEscalate, "card_failure", err.Error()}, "", err
 	}
+	outcome, guidance := g.humanAnswer(verdict)
+	switch outcome.Step {
+	case "card_expired":
+		return outcome, guidance, fmt.Errorf("card expired")
+	case "card_skipped":
+		return outcome, guidance, fmt.Errorf("card skipped")
+	}
+	return outcome, guidance, nil
+}
+
+// humanAnswer maps a card's answer to the gate's outcome. Approve runs; a deny refuses; a
+// typed follow-up denies and carries the text as the resolution guidance; expiry and a skip
+// are fail-closed non-decisions (executed = false, never cached). One mapping, so a live ask
+// and a decision re-read after a restart can never disagree.
+func (g *Gate) humanAnswer(verdict core.QuestionAnswer) (Outcome, string) {
 	switch verdict.Kind() {
 	case "expired":
-		return Outcome{VerdictEscalate, "card_expired", "the approval card expired - fail-closed, nothing ran"}, "",
-			fmt.Errorf("card expired")
+		return Outcome{VerdictEscalate, "card_expired", "the approval card expired - fail-closed, nothing ran"}, ""
 	case "skip":
-		return Outcome{VerdictEscalate, "card_skipped", "the approval card was skipped - treated as non-execution"}, "",
-			fmt.Errorf("card skipped")
-	default:
-		// The card's third way: ANSWERED - typed guidance wins over any option pick and the
-		// command never runs.
-		if msg := strings.TrimSpace(verdict.Text); msg != "" {
-			if len(msg) > followUpMax {
-				msg = truncTo(msg, followUpMax)
-			}
-			return Outcome{VerdictDeny, "human_card_followup", followUpReasonPrefix + msg}, msg, nil
-		}
-		if verdict.OptionIndex == 1 && verdict.Option == "approve" {
-			return Outcome{VerdictApprove, "human_card", "the user approved"}, "", nil
-		}
-		return Outcome{VerdictDeny, "human_card", "the user refused"}, "", nil
+		return Outcome{VerdictEscalate, "card_skipped", "the approval card was skipped - treated as non-execution"}, ""
 	}
+	// The card's third way: ANSWERED - typed guidance wins over any option pick and the
+	// command never runs.
+	if msg := strings.TrimSpace(verdict.Text); msg != "" {
+		if len(msg) > followUpMax {
+			msg = truncTo(msg, followUpMax)
+		}
+		return Outcome{VerdictDeny, "human_card_followup", followUpReasonPrefix + msg}, msg
+	}
+	if verdict.OptionIndex == 1 && verdict.Option == "approve" {
+		return Outcome{VerdictApprove, "human_card", "the user approved"}, ""
+	}
+	return Outcome{VerdictDeny, "human_card", "the user refused"}, ""
+}
+
+// recordedCard re-reads a decision the human already made for this call. The restart lane
+// re-enters a call from the saved wire; its card is settled, so the gate runs on that answer -
+// a fresh risk assessment, a reviewer or a detector must never re-decide it. Only the gate's
+// OWN card counts (Kind, the tag this file sets): a verdict card on the same call is the
+// model's question, and its answer is not an approval decision.
+func (g *Gate) recordedCard(ctx context.Context) (Outcome, string, bool) {
+	callID := core.ToolCallIDFromContext(ctx)
+	if callID == "" {
+		return Outcome{}, "", false
+	}
+	hub := g.verdicts()
+	if hub == nil {
+		return Outcome{}, "", false
+	}
+	card, verdict, ok := hub.Resolved(agent.SessionIDFromContext(ctx), callID)
+	if !ok || card.Kind != core.QuestionKindApproval {
+		return Outcome{}, "", false
+	}
+	outcome, guidance := g.humanAnswer(verdict)
+	return outcome, guidance, true
+}
+
+// resolvedStamp words a recorded decision's audit line.
+func (g *Gate) resolvedStamp(o Outcome, guidance string) string {
+	stamp := g.stamp(o, true)
+	if guidance != "" && g.mode() == ModeSmart {
+		stamp = GateEscAnswered + ": " + truncTo(guidance, stampGuidanceMax)
+	}
+	return stamp
 }
 
 // notifyEscalation emits the background-run escalation. Nil-safe.

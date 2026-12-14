@@ -45,6 +45,11 @@ type Hub struct {
 	mu        sync.Mutex
 	cards     []*cardState
 	listeners []func(core.QuestionPrompt)
+	// answered are the listeners told when a card settles with NO live Ask waiter - the
+	// asking run died with the process. The host runs the work the answer releases.
+	answered []func(core.QuestionPrompt, core.QuestionAnswer)
+	// hydrateOnce marks the one-time read of the store's durable cards (the restart lane).
+	hydrateOnce sync.Once
 }
 
 // cardState is one card's identity plus its answer race: exactly one resolution.
@@ -59,6 +64,15 @@ type cardState struct {
 	optionIxs    []int
 	optionLabels []string
 	text         string
+	// resolved holds a durable card's recorded answer once it settles. A re-ask (the resume
+	// run executing the same call) reads it instead of waiting and instead of asking again.
+	resolved *core.QuestionAnswer
+	// waiting marks a live Ask parked on this card. An answer with no waiter settled a
+	// question whose asking run is gone.
+	waiting bool
+	// durable marks a card rehydrated from the store: it carries no timer, so a question
+	// that survived a restart never expires.
+	durable bool
 }
 
 func NewHub(store agent.StoreProvider, logger agent.LoggerProvider) *Hub {
@@ -110,14 +124,128 @@ func (h *Hub) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, c := range h.cards {
-		if !c.settled {
+		if !c.settled && !c.durable {
 			c.settled = true
 			close(c.answer) // waiter sees zero Verdict + closed
 		}
 	}
 }
 
+// OnCardAnswered registers the surface that runs the work an answer releases when no live
+// Ask is waiting on the card - the asking run died with the process, and a restart must not
+// turn the human's decision into a lost one. Listeners run on the answering goroutine,
+// outside the hub's lock, in registration order; keep them cheap (the host launches a run).
+func (h *Hub) OnCardAnswered(fn func(core.QuestionPrompt, core.QuestionAnswer)) {
+	if fn == nil {
+		return
+	}
+	h.mu.Lock()
+	h.answered = append(h.answered, fn)
+	h.mu.Unlock()
+}
+
+// hydrate reads the store's durable cards once. A card the transcript holds with no answer
+// becomes a pending card of this process: answerable again, with no timer, keeping its
+// original issued time. A card the transcript holds WITH an answer (the process died before
+// the answer's result landed) becomes a settled card, so the re-ask reads the decision the
+// human already made instead of asking again.
+func (h *Hub) hydrate() {
+	h.hydrateOnce.Do(func() {
+		store := h.store
+		if store == nil {
+			return
+		}
+		qs, ok := store.(agent.QuestionStore)
+		if !ok {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		cards, err := qs.DurableQuestions(ctx)
+		if err != nil {
+			if h.logger != nil {
+				h.logger.Errorf("verdict: read the durable cards: %v", err)
+			}
+			return
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, dq := range cards {
+			// A card with no call behind it cannot be answered into any work: an old row
+			// (written before cards carried the link) would sit pending forever and an
+			// answer to it would run nothing.
+			if dq.SessionID == "" || dq.Prompt.ID == "" || dq.Prompt.CallID == "" || h.byIDLocked(dq.Prompt.ID) != nil {
+				continue
+			}
+			state := &cardState{
+				prompt:  dq.Prompt,
+				answer:  make(chan core.QuestionAnswer, 1),
+				durable: true,
+			}
+			if dq.Answer != nil {
+				v := *dq.Answer
+				v.CardID = dq.Prompt.ID
+				state.settled = true
+				state.skipped = v.Skipped
+				state.expired = v.Expired
+				state.resolved = &v
+			}
+			h.cards = append(h.cards, state)
+		}
+		if len(cards) > 0 && h.logger != nil {
+			h.logger.Printf("verdict: %d durable card(s) rehydrated from the transcript", len(cards))
+		}
+	})
+}
+
+// join answers a re-ask through the card the human already saw: the resume run executes the
+// same tool call, so the hub must not mint a second question for it. A settled card answers
+// from its record (the decision stands - nothing is re-checked); a pending one blocks for the
+// answer, exactly like the live turn did.
+func (h *Hub) join(ctx context.Context, callID, sessionID string) (core.QuestionAnswer, bool, error) {
+	h.mu.Lock()
+	for _, c := range h.cards {
+		if c.prompt.CallID != callID || c.prompt.SessionID != sessionID {
+			continue
+		}
+		if c.settled {
+			v := core.QuestionAnswer{CardID: c.prompt.ID}
+			if c.resolved != nil {
+				v = *c.resolved
+			}
+			h.mu.Unlock()
+			return v, true, nil
+		}
+		c.waiting = true
+		answer := c.answer
+		h.mu.Unlock()
+		select {
+		case v, ok := <-answer:
+			if !ok {
+				return core.QuestionAnswer{}, true, fmt.Errorf("verdict cancelled: the hub closed mid-question")
+			}
+			return v, true, nil
+		case <-ctx.Done():
+			h.mu.Lock()
+			if !c.settled {
+				c.waiting = false
+			}
+			h.mu.Unlock()
+			return core.QuestionAnswer{}, true, ctx.Err()
+		}
+	}
+	h.mu.Unlock()
+	return core.QuestionAnswer{}, false, nil
+}
+
 func (h *Hub) Ask(ctx context.Context, card core.QuestionPrompt) (core.QuestionAnswer, error) {
+	h.hydrate()
+	// The restart lane: a call that already asked the human rejoins its card.
+	if card.CallID != "" && card.SessionID != "" {
+		if v, joined, err := h.join(ctx, card.CallID, card.SessionID); joined {
+			return v, err
+		}
+	}
 	if card.ID == "" {
 		id, err := agent.NewSessionID()
 		if err != nil {
@@ -125,16 +253,21 @@ func (h *Hub) Ask(ctx context.Context, card core.QuestionPrompt) (core.QuestionA
 		}
 		card.ID = id
 	}
+	if card.IssuedAt.IsZero() {
+		card.IssuedAt = time.Now()
+	}
 	timeout := h.deadlineFor(card.TimeoutS)
 	if timeout > 0 {
 		card.ExpiresAt = time.Now().Add(timeout)
 	}
 
-	state := &cardState{prompt: card, answer: make(chan core.QuestionAnswer, 1)}
+	state := &cardState{prompt: card, answer: make(chan core.QuestionAnswer, 1), waiting: true}
 
 	// Persist the card BEFORE the pause. The session is card.SessionID (persistAs never
 	// scans); best effort, the question itself never fails on a persistence problem.
-	h.persistAs(card.SessionID, core.NewQuestionCard(card.ID, card.Title, card.Body, card.Options, card.Multi, card.AllowText, card.TimeoutS))
+	row := core.NewQuestionCard(card.ID, card.CallID, card.Title, card.Body, card.Options, card.Multi, card.AllowText, card.TimeoutS)
+	row.Kind = card.Kind
+	h.persistAs(card.SessionID, row)
 
 	h.mu.Lock()
 	h.cards = append(h.cards, state)
@@ -162,6 +295,7 @@ func (h *Hub) Ask(ctx context.Context, card core.QuestionPrompt) (core.QuestionA
 	case <-ctx.Done():
 		h.mu.Lock()
 		state.settled = true
+		state.waiting = false
 		h.mu.Unlock()
 		return core.QuestionAnswer{}, ctx.Err()
 	}
@@ -178,6 +312,8 @@ func (h *Hub) expire(cardID string) {
 	}
 	c.settled = true
 	c.expired = true
+	expiredAnswer := core.QuestionAnswer{CardID: cardID, Expired: true}
+	c.resolved = &expiredAnswer
 	record := core.NewVerdictRecord(cardID, nil, nil, "", false, true)
 	h.mu.Unlock()
 
@@ -194,6 +330,7 @@ func (h *Hub) expire(cardID string) {
 // pending card (one run per session, so the common case is exactly one; ambiguous cases
 // name the count in the error and leave the choice to the caller).
 func (h *Hub) Answer(sessionID, cardID string, v core.QuestionAnswer) (core.QuestionAnswer, error) {
+	h.hydrate()
 	h.mu.Lock()
 	var c *cardState
 	if cardID == "" {
@@ -299,6 +436,10 @@ func (h *Hub) Answer(sessionID, cardID string, v core.QuestionAnswer) (core.Ques
 		labels = []string{v.Option}
 	}
 	record := core.NewVerdictRecord(cardID, ixs, labels, v.Text, v.Skipped, false)
+	resolved := v
+	c.resolved = &resolved
+	waiting := c.waiting
+	prompt := c.prompt
 	h.mu.Unlock()
 
 	// The record persists before Ask wakes (the seam contract): the first answer returns -
@@ -306,12 +447,28 @@ func (h *Hub) Answer(sessionID, cardID string, v core.QuestionAnswer) (core.Ques
 	// can never read [verdict, verdict_card].
 	h.persist(record)
 	c.answer <- v
+	if !waiting {
+		// No live Ask held this card: the asking run died with the process. The answer still
+		// has to run the command the human was shown, so the host is told to resume the call.
+		h.fireAnswered(prompt, resolved)
+	}
 	return v, nil
+}
+
+// fireAnswered tells the registered surfaces that a card settled with no live waiter.
+func (h *Hub) fireAnswered(prompt core.QuestionPrompt, v core.QuestionAnswer) {
+	h.mu.Lock()
+	fns := append([]func(core.QuestionPrompt, core.QuestionAnswer){}, h.answered...)
+	h.mu.Unlock()
+	for _, fn := range fns {
+		fn(prompt, v)
+	}
 }
 
 // Pending implements core.VerdictsProvider: unanswered, unexpired cards, the nearest
 // deadline first. A card with no timer (a zero ExpiresAt) never expires and sorts last.
 func (h *Hub) Pending(sessionID string) []core.QuestionPrompt {
+	h.hydrate()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := time.Now()
@@ -335,6 +492,27 @@ func (h *Hub) Pending(sessionID string) []core.QuestionPrompt {
 		return out[i].ExpiresAt.Before(out[j].ExpiresAt)
 	})
 	return out
+}
+
+// Resolved reports the settled card and the answer a human gave for one call, if any (the
+// restart lane's read: the gate runs a decided call on that decision instead of re-checking
+// it, and a tool that is not the gate reads it for its own re-ask).
+func (h *Hub) Resolved(sessionID, callID string) (core.QuestionPrompt, core.QuestionAnswer, bool) {
+	if callID == "" {
+		return core.QuestionPrompt{}, core.QuestionAnswer{}, false
+	}
+	h.hydrate()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, c := range h.cards {
+		if c.prompt.CallID != callID || c.prompt.SessionID != sessionID {
+			continue
+		}
+		if c.settled && c.resolved != nil {
+			return c.prompt, *c.resolved, true
+		}
+	}
+	return core.QuestionPrompt{}, core.QuestionAnswer{}, false
 }
 
 // byIDLocked finds one card by id. Callers hold h.mu.
