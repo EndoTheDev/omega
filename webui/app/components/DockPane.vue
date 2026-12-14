@@ -14,9 +14,6 @@
         // owns the takeover; the sidebars never hide (Endo: they stay as-is, still
         // self-toggled)
         'bottom-fullscreen': node.edge === 'bottom' && api.bottomFullscreen.value,
-        // a narrow strip's band paints no pill: its blank tail would read as a second,
-        // empty tab beside the 32px chip
-        'band-flat': bandFlat,
       },
     ]"
     :style="cellStyle"
@@ -245,7 +242,7 @@
   import DockSection from "./DockSection.vue";
   import TabBand from "./ui/TabBand.vue";
   import TabStrip from "./ui/TabStrip.vue";
-  import { chipSeats, flatBand, iconOnlyStrip, type TabStripEntry } from "./ui/tabStrip";
+  import { chipSeats, iconOnlyStrip, type TabStripEntry } from "./ui/tabStrip";
   import { glyphKindFor, glyphIcon } from "../../../harness/files/ui/rowicon";
   import { notificationsBadgeText } from "./shell/notificationFeed";
   import { useNarrow } from "../composables/narrow";
@@ -566,9 +563,6 @@
   // the two shapes where a label would not fit. A pinned BOTTOM pane keeps its labels: the
   // strip is full width, so hiding them spends nothing and costs the names.
   const iconTabs = computed(() => iconOnlyStrip(inSidebarZone.value, paneNarrow.value));
-  // the strip's band: a narrow unpinned pane drops the pill (flatBand), so the blank tail
-  // after the '+' stops reading as a second, empty tab
-  const bandFlat = computed(() => flatBand(paneNarrow.value, pinned.value));
   function tabIcon(tab: DockTab): string | null {
     if (tab.component === "viewer" && tab.viewer) {
       if (tab.viewer.kind === "dir") return "folder";

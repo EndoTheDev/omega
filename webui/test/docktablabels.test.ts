@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { chipSeats, flatBand, iconOnlyStrip } from "../app/components/ui/tabStrip.ts";
+import { chipSeats, iconOnlyStrip } from "../app/components/ui/tabStrip.ts";
 import { isNarrowWidth, NARROW_MAX_PX } from "../app/composables/narrow.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -196,28 +196,34 @@ test("the pane menu keeps its close row beside the inline X", () => {
   assert.match(pane, /v-for="row in menuRows"/, "the menu renders those rows");
 });
 
-test("the empty band flattens only on a narrow unpinned strip", () => {
-  assert.equal(flatBand(isNarrowWidth(330), false), true, "a 330px window: the band flattens");
-  assert.equal(flatBand(isNarrowWidth(1400), false), false, "a normal window keeps its pill");
-  assert.equal(flatBand(isNarrowWidth(330), true), false, "the pinned bottom shell keeps its pill");
+test("a narrow strip is icon-only and keeps the pane's one band", () => {
   assert.equal(iconOnlyStrip(false, isNarrowWidth(330)), true, "the same 330px strip is icon-only");
+  assert.equal(iconOnlyStrip(false, isNarrowWidth(1400)), false, "a wide strip keeps its labels");
+  const pane = read("app/components/DockPane.vue");
+  assert.doesNotMatch(pane, /band-flat/, "the pane root binds one band, never a narrow variant");
+  assert.doesNotMatch(pane, /flatBand/, "no room-driven band shape survives in the pane");
 });
 
-test("the band's flatten rule is scoped, and the pill is the base rule", () => {
+test("one band rule paints the tab row at every pane width", () => {
   const css = read("app/assets/css/main.css");
-  const flat = css.match(/\.dock-pane\.band-flat \.dock-tabbar\s*\{[^}]*\}/);
-  assert.ok(flat, "the flat band has its own rule");
-  for (const needle of ["background: none", "border-left: 0", "border-right: 0", "border-radius: 0", "box-shadow: none"]) {
-    assert.ok(flat![0].includes(needle), `the flat band carries "${needle}"`);
+  const tabbar = css.match(/\n[^{}\n]*\.dock-tabbar[^{}\n]*\{[^}]*\}/g) ?? [];
+  const base = tabbar.filter((rule) => /^\n\.dock-tabbar\s*\{/.test(rule));
+  assert.equal(base.length, 1, "the tab row has ONE base surface rule");
+  for (const needle of [
+    "background: var(--z1-raised)",
+    "border-left: 1px solid var(--stroke)",
+    "border-right: 1px solid var(--stroke)",
+    "border-radius: var(--r-pane) var(--r-pane) 0 0",
+    "box-shadow: inset 0 1px 0 var(--stroke)",
+  ]) {
+    assert.ok(base[0].includes(needle), `the tab row carries "${needle}" at every width`);
   }
-  const base = css.match(/\n\.dock-tabbar \{[^}]*\}/);
-  assert.ok(base, "the base band rule survives");
-  for (const needle of ["background: var(--z1-raised)", "border-radius: var(--r-pane) var(--r-pane) 0 0", "box-shadow: inset 0 1px 0 var(--stroke)"]) {
-    assert.ok(base![0].includes(needle), `the wide strip keeps "${needle}"`);
-  }
+  const repaints = tabbar.filter(
+    (rule) => !/^\n\.dock-tabbar\s*\{/.test(rule) && /background|-radius|box-shadow|border-left|border-right/.test(rule),
+  );
+  assert.deepEqual(repaints, [], "no narrower-pane selector repaints the tab row's surface");
   const pane = read("app/components/DockPane.vue");
-  assert.match(pane, /const bandFlat = computed\(\(\) => flatBand\(paneNarrow\.value, pinned\.value\)\);/, "the pane resolves the band from room, never from the chip count");
-  assert.match(pane, /'band-flat': bandFlat,/, "the resolved shape reaches the pane root");
+  assert.doesNotMatch(pane, /'band-flat':/, "no band class reaches the pane root");
 });
 
 test("the narrow breakpoint keeps the pane menu - it is the icon chip's close door", () => {
