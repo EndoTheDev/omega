@@ -23,9 +23,10 @@ export function iconOnlyStrip(inSidebar: boolean, narrow: boolean): boolean {
   return inSidebar || narrow;
 }
 
-/** GIVE-WAY: the title sheds first, the close leaves WITH it - never a lone X on a chip. */
+/** GIVE-WAY: the title sheds when the strip runs short of room; the close does not - it
+ *  follows `closable` alone, so an icon chip keeps the same X a named chip carries. */
 export function chipSeats(iconOnly: boolean, closable: boolean): { title: boolean; close: boolean } {
-  return { title: !iconOnly, close: closable && !iconOnly };
+  return { title: !iconOnly, close: closable };
 }
 
 /** a narrow unpinned strip paints no band pill: its blank tail would read as an empty tab. */

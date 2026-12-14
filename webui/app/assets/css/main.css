@@ -1257,6 +1257,18 @@ button.door-dimmed[aria-disabled="true"] {
   padding: 0;
   justify-content: center;
 }
+/* an icon chip carries the same inline X a named chip carries. Its fixed 32px seat
+   holds no glyph beside an 18px button, so the X takes the chip's TOP-RIGHT CORNER - beside
+   the glyph rather than over it, so the chip still reads as an icon and its middle still
+   selects the tab. It is out of flow, so the chip measures 32px whether the X shows or not. */
+.dock-tab.ic-only .dock-tab-close {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 14px;
+  height: 14px;
+  font-size: 11px;
+}
 /* THE EMPTY BAND: a narrow unpinned strip's band paints no pill - no raised fill, no side
    strokes, no rounded top - so the blank tail after the '+' cannot read as a second, empty
    tab beside the 32px chip. The chip and the trailing doors ARE the strip then. Scoped by

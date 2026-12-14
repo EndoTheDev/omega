@@ -46,8 +46,9 @@
         <span
           v-if="!tab.iconOnly"
           class="dock-tab-title">{{ tab.title }}</span>
-        <!-- the close is an INLINE seat: it leaves with the title (chipSeats), so an
-             icon-only chip never reads as a lone X - its doors are the menu and middle-click -->
+        <!-- the close is an INLINE seat on a named chip; an icon chip seats it in its
+             top-right corner (main.css), because the fixed 32px seat holds no glyph beside
+             it - the chip carries one X either way and never changes width when it shows -->
         <button
           v-if="tab.close"
           class="dock-tab-close"
