@@ -98,7 +98,7 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	// The mcp subcommand is the terminal face of the same entry CRUD: every write rides
 	// saveServerAndReload/deleteServerAndReload, so `omega mcp add` and a wire save land
 	// byte-identically.
-	if err := api.RegisterSubcommand("mcp", mcpSummary, cmdMCP(p)); err != nil {
+	if err := api.RegisterSubcommand(mcpSubcommand(p)); err != nil {
 		return err
 	}
 	// The tool provider registers even on a nil bridge: Tools follows the live bridge per

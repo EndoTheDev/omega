@@ -205,7 +205,15 @@ func (surfaceCapsule) MountWithAPI(_ *core.Context, api *agent.ExtensionAPI) err
 	if err := api.RegisterRoute("GET /surface/probe", func(http.ResponseWriter, *http.Request) {}); err != nil {
 		return err
 	}
-	return api.RegisterSubcommand("probe", "probe the surface", func([]string) error { return nil })
+	return api.RegisterSubcommand(agent.Subcommand{
+		CommandDoc: agent.CommandDoc{
+			Name:    "probe",
+			Summary: "probe the surface",
+			Usage:   []string{"omega probe"},
+			Example: "omega probe",
+		},
+		Handler: func([]string) error { return nil },
+	})
 }
 
 // surfacePanel is the capsule's panel provider.

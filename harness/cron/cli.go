@@ -17,57 +17,79 @@ import (
 	"github.com/EndoTheDev/omega/agent"
 )
 
-// cronsSummary is the one-line entry the global `omega --help` module section shows.
-const cronsSummary = "cron jobs: list, add, edit, delete (see: omega crons --help)"
+// cronsDoc is the command's whole description: the one line the global help shows, the
+// usage, ONE example and the verbs. The help renders from it and the registry carries the
+// same record, so a per-agent feature switch has one place to read.
+var cronsDoc = agent.CommandDoc{
+	Name:    "crons",
+	Summary: "cron jobs: list, add, edit, delete (see: omega crons --help)",
+	Usage: []string{
+		"omega crons [list]",
+		"omega crons add <name> [flags]",
+		"omega crons edit <name> [flags]",
+		"omega crons delete <name>",
+	},
+	Example: `omega crons add daily --schedule "0 9 * * *" --prompt "summarize the inbox"`,
+	Verbs: []agent.VerbDoc{
+		{Name: "list", Summary: "job table: name, cadence, agent, last fire, next fire", Usage: "omega crons list", Example: "omega crons list"},
+		{Name: "add", Summary: "create a job", Usage: "omega crons add <name> [flags]", Example: `omega crons add daily --schedule "0 9 * * *" --prompt "summarize the inbox"`},
+		{Name: "edit", Summary: "change the named job (only the flags you pass)", Usage: "omega crons edit <name> [flags]", Example: "omega crons edit daily --enabled=false"},
+		{Name: "delete", Summary: "remove a job", Usage: "omega crons delete <name>", Example: "omega crons delete daily"},
+	},
+	Notes: []string{
+		"Job flags (add/edit):",
+		"  --schedule <expr>    5-field cron expression (minute hour dom month dow), kind cron",
+		"  --kind <cron|interval>",
+		"  --minutes <n>        interval jobs: fire every n minutes",
+		"  --prompt <text>      the user message a fire sends (required)",
+		"  --deliver <target>   new-session | continuous-agent | append-to-file (default new-session)",
+		"  --file <path>        append-to-file target, relative to the omega home",
+		"  --agent <name>       agent the fire runs as (default: the default agent)",
+		"  --model <name>       per-job model override (default: the session model)",
+		"  --skills <a,b>       skill names pinned into the fire prompt",
+		"  --enabled[=false]    whether the scheduler fires the job (add default: true)",
+		"",
+		"Writes land in the main home's crons.yaml at the yaml.Node level (comments",
+		"and style survive); an agent home's wake job is owned by that home's own",
+		"config/crons.yaml and is refused here.",
+	},
+}
 
 // cronsHelp is the module's own help: `omega crons --help` prints it.
-const cronsHelp = `omega crons - scheduled prompts in crons.yaml
+var cronsHelp = cronsDoc.HelpText()
 
-Usage:
-  omega crons                       list every job (same as "omega crons list")
-  omega crons list                  job table: name, cadence, agent, last fire, next fire
-  omega crons add <name> [flags]    create a job
-  omega crons edit <name> [flags]   change the named job (only the flags you pass)
-  omega crons delete <name>         remove a job
-
-Job flags (add/edit):
-  --schedule <expr>    5-field cron expression (minute hour dom month dow), kind cron
-  --kind <cron|interval>
-  --minutes <n>        interval jobs: fire every n minutes
-  --prompt <text>      the user message a fire sends (required)
-  --deliver <target>   new-session | continuous-agent | append-to-file (default new-session)
-  --file <path>        append-to-file target, relative to the omega home
-  --agent <name>       agent the fire runs as (default: the default agent)
-  --model <name>       per-job model override (default: the session model)
-  --skills <a,b>       skill names pinned into the fire prompt
-  --enabled[=false]    whether the scheduler fires the job (add default: true)
-
-Writes land in the main home's crons.yaml at the yaml.Node level (comments
-and style survive); an agent home's wake job is owned by that home's own
-config/crons.yaml and is refused here.
-`
+// cronsSubcommand is the registration: one record, one handler.
+func cronsSubcommand(p *Plugin) agent.Subcommand {
+	return agent.Subcommand{CommandDoc: cronsDoc, Handler: cmdCrons(p)}
+}
 
 func cmdCrons(p *Plugin) func([]string) error {
-	return func(args []string) error {
+	return func(argv []string) error {
+		args, jsonMode := agent.SplitJSONFlag(argv)
 		if len(args) == 0 {
-			return cronsList(p, os.Stdout)
+			return cronsList(p, os.Stdout, jsonMode)
 		}
 		sub, rest := args[0], args[1:]
+		if agent.IsHelpToken(sub) {
+			fmt.Print(cronsHelp)
+			return nil
+		}
+		if v, ok := cronsDoc.FindVerb(sub); ok && len(rest) > 0 && agent.IsHelpToken(rest[0]) {
+			fmt.Print(cronsDoc.VerbHelpText(v))
+			return nil
+		}
 		switch sub {
 		case "list":
 			if len(rest) != 0 {
 				return fmt.Errorf("crons list: unexpected argument %q (list takes none, omega crons --help lists them)", rest[0])
 			}
-			return cronsList(p, os.Stdout)
+			return cronsList(p, os.Stdout, jsonMode)
 		case "add":
-			return cronsAdd(p, rest)
+			return cronsAdd(p, rest, jsonMode)
 		case "edit":
-			return cronsEdit(p, rest)
+			return cronsEdit(p, rest, jsonMode)
 		case "delete":
-			return cronsDelete(p, rest)
-		case "--help", "-h", "help":
-			fmt.Print(cronsHelp)
-			return nil
+			return cronsDelete(p, rest, jsonMode)
 		default:
 			fmt.Fprint(os.Stderr, cronsHelp)
 			return fmt.Errorf("unknown crons subcommand %q", sub)
@@ -82,12 +104,26 @@ func (p *Plugin) cliRunner() (*Runner, error) {
 	return p.runner, nil
 }
 
-func cronsList(p *Plugin, w io.Writer) error {
+// cronsListResult is the `--json` answer of `omega crons list`.
+type cronsListResult struct {
+	Jobs []JobInfo `json:"jobs"`
+}
+
+func cronsList(p *Plugin, w io.Writer, jsonMode bool) error {
 	r, err := p.cliRunner()
 	if err != nil {
+		if jsonMode {
+			return agent.AnswerJSON(w, "crons list", nil, err)
+		}
 		return err
 	}
 	jobs := r.Jobs()
+	if jsonMode {
+		if jobs == nil {
+			jobs = []JobInfo{}
+		}
+		return agent.AnswerJSON(w, "crons list", cronsListResult{Jobs: jobs}, nil)
+	}
 	if len(jobs) == 0 {
 		fmt.Fprintln(w, "[cron] no cron jobs configured")
 		return nil
@@ -164,9 +200,26 @@ func splitSkills(v string) []string {
 	return out
 }
 
-func cronsAdd(p *Plugin, args []string) error {
+// cronsSavedResult is the `--json` answer of an add or an edit: the landed row and the
+// job count the writer answered.
+type cronsSavedResult struct {
+	Job  *JobInfo `json:"job,omitempty"`
+	Name string   `json:"name"`
+	Jobs int      `json:"jobs"`
+}
+
+// cronsDeletedResult is the `--json` answer of a delete.
+type cronsDeletedResult struct {
+	Deleted string `json:"deleted"`
+	Jobs    int    `json:"jobs"`
+}
+
+func cronsAdd(p *Plugin, args []string, jsonMode bool) error {
 	r, err := p.cliRunner()
 	if err != nil {
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "crons add", nil, err)
+		}
 		return err
 	}
 	name, flagArgs, err := jobName("add", args)
@@ -199,7 +252,14 @@ func cronsAdd(p *Plugin, args []string) error {
 	}
 	jobs, err := r.SaveJob(job)
 	if err != nil {
-		return fmt.Errorf("crons add %s: %w", name, err)
+		err = fmt.Errorf("crons add %s: %w", name, err)
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "crons add", nil, err)
+		}
+		return err
+	}
+	if jsonMode {
+		return agent.AnswerJSON(os.Stdout, "crons add", savedCronResult(jobs, name), nil)
 	}
 	printCronsSaved(jobs, name)
 	return nil
@@ -208,9 +268,12 @@ func cronsAdd(p *Plugin, args []string) error {
 // cronsEdit changes the named job. The current definition is the base -
 // only flags the operator actually passed are applied, so `omega crons
 // edit daily --enabled=false` never rewrites the prompt or the schedule.
-func cronsEdit(p *Plugin, args []string) error {
+func cronsEdit(p *Plugin, args []string, jsonMode bool) error {
 	r, err := p.cliRunner()
 	if err != nil {
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "crons edit", nil, err)
+		}
 		return err
 	}
 	name, flagArgs, err := jobName("edit", args)
@@ -272,15 +335,25 @@ func cronsEdit(p *Plugin, args []string) error {
 	}
 	jobs, err := r.SaveJob(job)
 	if err != nil {
-		return fmt.Errorf("crons edit %s: %w", name, err)
+		err = fmt.Errorf("crons edit %s: %w", name, err)
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "crons edit", nil, err)
+		}
+		return err
+	}
+	if jsonMode {
+		return agent.AnswerJSON(os.Stdout, "crons edit", savedCronResult(jobs, name), nil)
 	}
 	printCronsSaved(jobs, name)
 	return nil
 }
 
-func cronsDelete(p *Plugin, args []string) error {
+func cronsDelete(p *Plugin, args []string, jsonMode bool) error {
 	r, err := p.cliRunner()
 	if err != nil {
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "crons delete", nil, err)
+		}
 		return err
 	}
 	name, rest, err := jobName("delete", args)
@@ -292,10 +365,30 @@ func cronsDelete(p *Plugin, args []string) error {
 	}
 	jobs, err := r.DeleteJob(name)
 	if err != nil {
-		return fmt.Errorf("crons delete %s: %w", name, err)
+		err = fmt.Errorf("crons delete %s: %w", name, err)
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "crons delete", nil, err)
+		}
+		return err
+	}
+	if jsonMode {
+		return agent.AnswerJSON(os.Stdout, "crons delete", cronsDeletedResult{Deleted: name, Jobs: len(jobs)}, nil)
 	}
 	fmt.Printf("deleted job %q; %d job(s) remain\n", name, len(jobs))
 	return nil
+}
+
+// savedCronResult is the add/edit answer: the landed row plus the job count.
+func savedCronResult(jobs []JobInfo, name string) cronsSavedResult {
+	res := cronsSavedResult{Name: name, Jobs: len(jobs)}
+	for _, j := range jobs {
+		if j.Name == name {
+			row := j
+			res.Job = &row
+			break
+		}
+	}
+	return res
 }
 
 // printCronsSaved reports the landed row (the same truth the HTTP route answers).

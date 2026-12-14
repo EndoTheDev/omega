@@ -1,0 +1,518 @@
+package main
+
+// commands_test.go: the command surface's contract.
+//
+//   - the walker: every command and every subcommand carries a description, a usage and
+//     ONE example, and `--help` prints them (the card's "a test walks every command and
+//     subcommand and fails when one has no example").
+//   - the sweep: with every module switched off, a module command answers "not available"
+//     with exit code 2 and is never treated as a folder; a word that is neither a command
+//     nor a directory names itself and points at `omega --help`, exit code 2.
+//   - the plain goldens: the bytes a person sees today do not change without --json.
+//   - --json: one answer object per family, and its ok flag matches the process error.
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/EndoTheDev/omega/agent"
+)
+
+// runCaptured runs one CLI invocation with stdout captured. A temp file, not a pipe: a
+// command's answer can outgrow a pipe's buffer, and a pipe is only drained after the run.
+func runCaptured(t *testing.T, argv ...string) (string, error) {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "stdout")
+	if err != nil {
+		t.Fatalf("temp stdout: %v", err)
+	}
+	old := os.Stdout
+	os.Stdout = f
+	runErr := run(argv)
+	os.Stdout = old
+	if _, err := f.Seek(0, 0); err != nil {
+		f.Close()
+		t.Fatalf("rewind stdout: %v", err)
+	}
+	body, readErr := io.ReadAll(f)
+	f.Close()
+	if readErr != nil {
+		t.Fatalf("read stdout: %v", readErr)
+	}
+	return string(body), runErr
+}
+
+// commandHome lands a fresh home with a minimal valid config and returns its path.
+func commandHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("provider:\n  model_name: test-model\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Setenv("OMEGA_HOME", home)
+	return home
+}
+
+// helpLine is the walker's per-entry assertion: the usage, the one example and the one-line
+// description all landed in the rendered help, and no line broke the width law.
+func helpLine(t *testing.T, path, out, summary, example string) {
+	t.Helper()
+	if !strings.Contains(out, "Usage:") {
+		t.Errorf("%s --help: no usage block:\n%s", path, out)
+	}
+	if !strings.Contains(out, "Example:") {
+		t.Errorf("%s --help: no example block:\n%s", path, out)
+	}
+	if !strings.Contains(out, example) {
+		t.Errorf("%s --help: example %q missing:\n%s", path, example, out)
+	}
+	if !strings.Contains(out, summary) {
+		t.Errorf("%s --help: description %q missing:\n%s", path, summary, out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if w := utf8.RuneCountInString(line); w > helpMaxLineWidth {
+			t.Errorf("%s --help: line is %d cols (max %d): %q", path, w, helpMaxLineWidth, line)
+		}
+	}
+}
+
+// TestTheWalkerFindsEveryCommand walks every built-in command, every verb they declare,
+// every registered module command and every verb those declare, and fails on the first
+// one that cannot answer its description, usage or example.
+func TestTheWalkerFindsEveryCommand(t *testing.T) {
+	commandHome(t)
+	commands, verbs := 0, 0
+
+	for _, doc := range builtinCommands {
+		if err := doc.Validate(); err != nil {
+			t.Errorf("built-in record: %v", err)
+			continue
+		}
+		out, err := runCaptured(t, doc.Name, "--help")
+		if err != nil {
+			t.Errorf("omega %s --help: %v", doc.Name, err)
+		}
+		helpLine(t, "omega "+doc.Name, out, doc.Summary, doc.Example)
+		commands++
+		for _, v := range doc.Verbs {
+			vout, verr := runCaptured(t, doc.Name, v.Name, "--help")
+			if verr != nil {
+				t.Errorf("omega %s %s --help: %v", doc.Name, v.Name, verr)
+			}
+			helpLine(t, "omega "+doc.Name+" "+v.Name, vout, v.Summary, v.Example)
+			verbs++
+		}
+	}
+
+	// The module commands, from the live registry: the same records their capsules
+	// registered, so a capsule that forgets an example fails here.
+	reg, pctx, err := mountRegistry(DefaultConfig())
+	if err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	subs := reg.Subcommands()
+	_ = agent.DismountAll(reg, pctx)
+	if len(subs) == 0 {
+		t.Fatal("the walker found no module command: the registry is empty")
+	}
+	for _, sub := range subs {
+		if err := sub.Validate(); err != nil {
+			t.Errorf("module record: %v", err)
+			continue
+		}
+		out, err := runCaptured(t, sub.Name, "--help")
+		if err != nil {
+			t.Errorf("omega %s --help: %v", sub.Name, err)
+		}
+		helpLine(t, "omega "+sub.Name, out, sub.Summary, sub.Example)
+		commands++
+		for _, v := range sub.Verbs {
+			vout, verr := runCaptured(t, sub.Name, v.Name, "--help")
+			if verr != nil {
+				t.Errorf("omega %s %s --help: %v", sub.Name, v.Name, verr)
+			}
+			helpLine(t, "omega "+sub.Name+" "+v.Name, vout, v.Summary, v.Example)
+			verbs++
+			for _, leaf := range v.Subs {
+				lout, lerr := runCaptured(t, sub.Name, v.Name, leaf.Name, "--help")
+				if lerr != nil {
+					t.Errorf("omega %s %s %s --help: %v", sub.Name, v.Name, leaf.Name, lerr)
+				}
+				helpLine(t, "omega "+sub.Name+" "+v.Name+" "+leaf.Name, lout, leaf.Summary, leaf.Example)
+				verbs++
+			}
+		}
+	}
+	if commands < len(builtinCommands) {
+		t.Errorf("the walker found %d commands, fewer than the %d built-ins", commands, len(builtinCommands))
+	}
+	t.Logf("WALKED commands=%d verbs=%d", commands, verbs)
+}
+
+// TestEveryRootSubcommandHasACommandDoc keeps the dispatch table and the command records
+// in step: a switch case without a record would print no help, and a record without a
+// case would never run.
+func TestEveryRootSubcommandHasACommandDoc(t *testing.T) {
+	for _, name := range rootSubcommands {
+		if _, ok := builtinDoc(name); !ok {
+			t.Errorf("root subcommand %q has no command record", name)
+		}
+	}
+	for _, doc := range builtinCommands {
+		if doc.Name == "tools" {
+			continue // the one built-in that owns its argv and stays out of the root set
+		}
+		if !isRootSubcommand(doc.Name) {
+			t.Errorf("command record %q is not a root subcommand", doc.Name)
+		}
+	}
+	if _, ok := builtinDoc("tools"); !ok {
+		t.Error("the tools record is missing")
+	}
+}
+
+// TestModuleCommandNamesCoverTheRegistry keeps the offline name table (the one that
+// answers "switched off", when no capsule is mounted to ask) in step with the registry,
+// both ways: a capsule that registers a name the table does not know would answer
+// "not a command"; a name whose capsule is gone would answer "switched off" forever.
+func TestModuleCommandNamesCoverTheRegistry(t *testing.T) {
+	commandHome(t)
+	reg, pctx, err := mountRegistry(DefaultConfig())
+	if err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	subs := reg.Subcommands()
+	_ = agent.DismountAll(reg, pctx)
+	registered := map[string]bool{}
+	for _, sub := range subs {
+		registered[sub.Name] = true
+		if !isModuleCommandName(sub.Name) {
+			t.Errorf("registered module command %q is missing from moduleCommandNames", sub.Name)
+		}
+	}
+	for _, name := range moduleCommandNames {
+		if !registered[name] {
+			t.Errorf("moduleCommandNames carries %q, which no mounted capsule registers", name)
+		}
+	}
+}
+
+// TestSwitchedOffCommandsAreNotFolders is the sweep: every module command answers the
+// switched-off line with code 2 from a directory that holds a folder of that name, and the
+// working directory never moves.
+func TestSwitchedOffCommandsAreNotFolders(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(
+		"provider:\n  model_name: test-model\ndisabled:\n  - cron\n  - kanban\n  - mcp\n  - skills\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Setenv("OMEGA_HOME", home)
+
+	// A folder of each command's own name sits in the working directory: the word must
+	// never be read as a path.
+	work := t.TempDir()
+	for _, name := range moduleCommandNames {
+		if err := os.MkdirAll(filepath.Join(work, name), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", name, err)
+		}
+	}
+	start, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if err := os.Chdir(work); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(start) })
+
+	for _, name := range moduleCommandNames {
+		out, runErr := runCaptured(t, name, "list")
+		if runErr == nil {
+			t.Fatalf("omega %s list with the module off answered no error (stdout %q)", name, out)
+		}
+		if !strings.Contains(runErr.Error(), "is not available: it is switched off in settings") {
+			t.Errorf("omega %s list: error = %v, want the switched-off line", name, runErr)
+		}
+		if code := exitCodeOf(runErr); code != 2 {
+			t.Errorf("omega %s list: exit code = %d, want 2", name, code)
+		}
+		if out != "" {
+			t.Errorf("omega %s list: stdout = %q, want nothing", name, out)
+		}
+		now, werr := os.Getwd()
+		if werr != nil {
+			t.Fatalf("getwd: %v", werr)
+		}
+		if now != work {
+			t.Fatalf("omega %s list changed the working directory to %s", name, now)
+		}
+	}
+
+	// A word that is no command and no directory names itself and points at the help.
+	out, runErr := runCaptured(t, "nosuchcommand")
+	if runErr == nil {
+		t.Fatalf("omega nosuchcommand answered no error (stdout %q)", out)
+	}
+	if !strings.Contains(runErr.Error(), `"nosuchcommand" is not a command or a directory`) ||
+		!strings.Contains(runErr.Error(), "omega --help") {
+		t.Errorf("omega nosuchcommand: error = %v, want the unknown-word line naming `omega --help`", runErr)
+	}
+	if code := exitCodeOf(runErr); code != 2 {
+		t.Errorf("omega nosuchcommand: exit code = %d, want 2", code)
+	}
+	if now, werr := os.Getwd(); werr == nil && now != work {
+		t.Errorf("omega nosuchcommand changed the working directory to %s", now)
+	}
+}
+
+// TestPlainOutputGoldens pins the plain path: these literals were captured from the binary
+// built at 457a3ee9 before this card, so a change to a table or a line of text shows up
+// here instead of in a person's terminal.
+func TestPlainOutputGoldens(t *testing.T) {
+	home := commandHome(t)
+	cases := []struct {
+		name string
+		argv []string
+		want string
+	}{
+		{"crons list", []string{"crons", "list"}, "[cron] no cron jobs configured\n"},
+		{"crons bare", []string{"crons"}, "[cron] no cron jobs configured\n"},
+		{"kanban list", []string{"kanban", "list"}, "no cards on main\n"},
+		{"kanban board current", []string{"kanban", "board", "current"}, "main\n"},
+		{"kanban board list", []string{"kanban", "board", "list"}, "* main                 0 card(s)\n\n* current board\n"},
+		{"mcp list", []string{"mcp", "list"}, "[mcp] no servers configured (source: none)\n"},
+		{"insights", []string{"insights"}, "No sessions in the last 30 days.\n"},
+		{"export takes a session", []string{"export"}, ""},
+		{"health with nothing listening", []string{"health"}, ""},
+	}
+	for _, c := range cases {
+		out, err := runCaptured(t, c.argv...)
+		if out != c.want {
+			t.Errorf("%s: stdout = %q, want %q", c.name, out, c.want)
+		}
+		if c.want == "" && err == nil {
+			t.Errorf("%s: expected an error with an empty answer", c.name)
+		}
+		if c.want != "" && err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+
+	// The agents table carries the home path, so the golden pins everything else.
+	out, err := runCaptured(t, "agents")
+	if err != nil {
+		t.Fatalf("agents: %v", err)
+	}
+	got := strings.ReplaceAll(out, canonPath(home), "<home>")
+	want := "AGENT          DESCRIPTION                  MODEL                  SKILLS MEMORY  DIR\n" +
+		"default                                     (home config)               0      -  <home>\n"
+	if got != want {
+		t.Errorf("agents: stdout =\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// jsonAnswer is the one family-wide shape, decoded.
+type jsonAnswerShape struct {
+	Command string          `json:"command"`
+	OK      bool            `json:"ok"`
+	Result  json.RawMessage `json:"result"`
+	Error   string          `json:"error"`
+}
+
+// decodeAnswer reads exactly one JSON value from the captured stdout.
+func decodeAnswer(t *testing.T, out string) jsonAnswerShape {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(out))
+	var ans jsonAnswerShape
+	if err := dec.Decode(&ans); err != nil {
+		t.Fatalf("stdout is not one JSON value: %v\n%q", err, out)
+	}
+	if dec.More() {
+		t.Fatalf("stdout carries more than one JSON value: %q", out)
+	}
+	return ans
+}
+
+// TestJSONAnswerShapePerCommandFamily runs one --json call per family and checks the
+// family shape: one object, the command name, and the ok flag against the error.
+func TestJSONAnswerShapePerCommandFamily(t *testing.T) {
+	home := commandHome(t)
+	cases := []struct {
+		name    string
+		argv    []string
+		command string
+		wantOK  bool
+	}{
+		{"crons list", []string{"crons", "list", "--json"}, "crons list", true},
+		{"crons bare", []string{"crons", "--json"}, "crons list", true},
+		{"kanban list", []string{"kanban", "list", "--json"}, "kanban list", true},
+		{"kanban board current", []string{"kanban", "board", "current", "--json"}, "kanban board current", true},
+		{"mcp list", []string{"mcp", "list", "--json"}, "mcp list", true},
+		{"skills list", []string{"skills", "list", "--json"}, "skills list", true},
+		{"tools list", []string{"tools", "list", "--json"}, "tools list", true},
+		{"agents list", []string{"agents", "list", "--json"}, "agents list", true},
+		{"settings get", []string{"settings", "get", "provider.model_name", "--json"}, "settings get", true},
+		{"insights", []string{"insights", "--json"}, "insights", true},
+		{"export refusal", []string{"export", "--json"}, "export", false},
+		// The two commands whose answer IS an interactive session: the switch answers a
+		// refusal instead of hiding the prompts (or the session) behind one object.
+		{"setup refusal", []string{"setup", "--json"}, "setup", false},
+		{"chat refusal", []string{"chat", "--json"}, "chat", false},
+		// A capsule refusal that never reached its own answer: the host answers it, so the
+		// family shape holds on every path.
+		{"crons add refusal", []string{"crons", "add", "--json"}, "crons", false},
+	}
+	for _, c := range cases {
+		out, err := runCaptured(t, c.argv...)
+		ans := decodeAnswer(t, out)
+		if ans.Command != c.command {
+			t.Errorf("%s: command = %q, want %q", c.name, ans.Command, c.command)
+		}
+		if ans.OK != c.wantOK {
+			t.Errorf("%s: ok = %v, want %v (err %v)", c.name, ans.OK, c.wantOK, err)
+		}
+		if ans.OK != (err == nil) {
+			t.Errorf("%s: ok = %v but err = %v", c.name, ans.OK, err)
+		}
+		if !ans.OK && ans.Error == "" {
+			t.Errorf("%s: a failed answer carries no error text", c.name)
+		}
+		if ans.OK && len(ans.Result) == 0 {
+			t.Errorf("%s: a successful answer carries no result", c.name)
+		}
+	}
+	// Nothing changed for a person who does not use the switch.
+	plain, err := runCaptured(t, "crons", "list")
+	if err != nil {
+		t.Fatalf("crons list: %v", err)
+	}
+	if strings.Contains(plain, `"ok"`) {
+		t.Errorf("the plain path printed JSON: %q", plain)
+	}
+	_ = home
+}
+
+// TestTheTwoInteractiveCommandsRefuseTheJSONSwitch pins the door for setup and chat: their
+// answer is a session on stdout, so the switch answers one refusal naming the way out
+// instead of swallowing the prompts (setup) or mixing the session's text into the answer
+// (chat). The run must not block: it returns before the wizard or the loop starts.
+func TestTheTwoInteractiveCommandsRefuseTheJSONSwitch(t *testing.T) {
+	commandHome(t)
+	cases := []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"setup", "--json"}, "run it without --json"},
+		{[]string{"chat", "--json"}, "omega run --json"},
+	}
+	for _, c := range cases {
+		out, err := runCaptured(t, c.argv...)
+		if err == nil {
+			t.Fatalf("%v: answered no refusal", c.argv)
+		}
+		if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: error %q does not name %q", c.argv, err, c.want)
+		}
+		ans := decodeAnswer(t, out)
+		if ans.OK || ans.Error == "" {
+			t.Errorf("%v: answer = %+v, want ok false with an error", c.argv, ans)
+		}
+	}
+}
+
+// TestInsightsJSONCarriesTheFamilyKeys holds the insights result to the family's key style:
+// lower case, like every other command's result.
+func TestInsightsJSONCarriesTheFamilyKeys(t *testing.T) {
+	commandHome(t)
+	out, err := runCaptured(t, "insights", "--json")
+	if err != nil {
+		t.Fatalf("insights --json: %v\n%s", err, out)
+	}
+	ans := decodeAnswer(t, out)
+	var res map[string]json.RawMessage
+	if err := json.Unmarshal(ans.Result, &res); err != nil {
+		t.Fatalf("result: %v", err)
+	}
+	for _, key := range []string{"period", "days", "sessions", "messages", "tool_calls"} {
+		if _, ok := res[key]; !ok {
+			t.Errorf("insights result has no %q key: %v", key, res)
+		}
+	}
+	for k := range res {
+		if k != strings.ToLower(k) {
+			t.Errorf("insights result key %q is not lower case", k)
+		}
+	}
+}
+
+// TestJSONHealthAnswersTheProbe runs the health family against a live probe, so the ok
+// flag is exercised on both sides.
+func TestJSONHealthAnswersTheProbe(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	}))
+	defer srv.Close()
+	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(
+		"provider:\n  model_name: test-model\nserver:\n  port: "+port+"\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Setenv("OMEGA_HOME", home)
+	t.Setenv("OMEGA_HEALTH_HOST", "127.0.0.1")
+
+	out, err := runCaptured(t, "health", "--json")
+	if err != nil {
+		t.Fatalf("health --json: %v\n%s", err, out)
+	}
+	ans := decodeAnswer(t, out)
+	if !ans.OK || ans.Command != "health" {
+		t.Fatalf("health answer = %+v", ans)
+	}
+	var res struct {
+		URL    string `json:"url"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(ans.Result, &res); err != nil {
+		t.Fatalf("result: %v", err)
+	}
+	if res.Status != "ok" || !strings.Contains(res.URL, srv.URL) {
+		t.Errorf("health result = %+v, want status ok at %s", res, srv.URL)
+	}
+
+	// The failure side: the same shape, ok false, and the error is the plain path's.
+	srv.Close()
+	out, err = runCaptured(t, "health", "--json")
+	if err == nil {
+		t.Fatal("health --json against a stopped server answered no error")
+	}
+	ans = decodeAnswer(t, out)
+	if ans.OK || ans.Error == "" {
+		t.Errorf("failed health answer = %+v", ans)
+	}
+}
+
+// TestHelpShipsOneExamplePerCommandRecord is the walker's cheap half: the record itself
+// must carry a usage and exactly one example line, before any rendering.
+func TestHelpShipsOneExamplePerCommandRecord(t *testing.T) {
+	for _, doc := range builtinCommands {
+		if len(doc.Usage) == 0 {
+			t.Errorf("%s: no usage line", doc.Name)
+		}
+		if strings.TrimSpace(doc.Example) == "" {
+			t.Errorf("%s: no example", doc.Name)
+		}
+		for _, v := range doc.Verbs {
+			if strings.TrimSpace(v.Example) == "" {
+				t.Errorf("%s %s: no example", doc.Name, v.Name)
+			}
+		}
+	}
+}

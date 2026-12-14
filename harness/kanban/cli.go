@@ -7,37 +7,60 @@ import (
 	"os"
 	"strings"
 
+	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/harness/datadir"
 )
 
-const kanbanSummary = "the task board registry (see: omega kanban --help)"
+// kanbanDoc is the command's whole description: the one line the global help shows, the
+// usage, ONE example and the verb tree. Help renders from it and the registry carries the
+// same record.
+var kanbanDoc = agent.CommandDoc{
+	Name:    "kanban",
+	Summary: "the task board registry (see: omega kanban --help)",
+	Usage: []string{
+		"omega kanban board <verb>",
+		"omega kanban list [--board <name>] [--status <status>]",
+		"omega kanban create [--board <name>] [--status <status>] <title>",
+		"omega kanban done [--board <name>] <id>",
+	},
+	Example: "omega kanban list --status ready",
+	Verbs: []agent.VerbDoc{
+		{
+			Name:    "board",
+			Summary: "the board registry (list, create, rename, delete, use, current)",
+			Usage:   "omega kanban board <verb>",
+			Example: "omega kanban board list",
+			Subs: []agent.VerbDoc{
+				{Name: "list", Summary: "all boards, task counts, current marker", Usage: "omega kanban board list", Example: "omega kanban board list"},
+				{Name: "create", Summary: "create an empty board", Usage: "omega kanban board create <name>", Example: "omega kanban board create triage"},
+				{Name: "rename", Summary: "rename a board in place", Usage: "omega kanban board rename <old> <new>", Example: "omega kanban board rename triage inbox"},
+				{Name: "delete", Summary: "delete a board (refuses while a live card is on it)", Usage: "omega kanban board delete <name>", Example: "omega kanban board delete inbox"},
+				{Name: "use", Summary: "point the home at the board", Usage: "omega kanban board use <name>", Example: "omega kanban board use main"},
+				{Name: "current", Summary: "print the current board", Usage: "omega kanban board current", Example: "omega kanban board current"},
+			},
+		},
+		{Name: "list", Summary: "list cards (default: current board)", Usage: "omega kanban list [--board <name>] [--status <status>]", Example: "omega kanban list --status ready"},
+		{Name: "create", Summary: "create one card", Usage: "omega kanban create [--board <name>] [--status <status>] <title>", Example: `omega kanban create "review the pricing page"`},
+		{Name: "done", Summary: "complete one card", Usage: "omega kanban done [--board <name>] <id>", Example: "omega kanban done t_1a2b3c4d"},
+	},
+	Notes: []string{
+		"Flags:",
+		"  --board <name>   operate on a named board (omit: the current board;",
+		"                   'main' is the default board)",
+		"  --status <s>     card list filter (triage todo scheduled ready running",
+		"                   blocked review done archived; default lists active",
+		"                   cards only - archived with --status archived,",
+		"                   everything with --status all)",
+	},
+}
 
-// kanbanHelp documents the kanban subcommand tree.
-const kanbanHelp = `omega kanban - the task board registry
+// kanbanHelp is the command's own help: `omega kanban --help` prints it.
+var kanbanHelp = kanbanDoc.HelpText()
 
-Usage:
-  omega kanban board list                  all boards, task counts, current marker
-  omega kanban board create <name>         create an empty board
-  omega kanban board rename <old> <new>    rename a board in place
-  omega kanban board delete <name>         delete a board (refuses while a
-                                           live card is on it; archived cards
-                                           ride out with it - zero boards is legal)
-  omega kanban board use <name>            point the home at the board
-  omega kanban board current               print the current board
-  omega kanban list [--board <name>] [--status <status>]
-                                           list cards (default: current board)
-  omega kanban create [--board <name>] [--status <status>] <title>
-                                           create one card
-  omega kanban done [--board <name>] <id>  complete one card
-
-Flags:
-  --board <name>   operate on a named board (omit: the current board;
-                   'main' is the default board)
-  --status <s>     card list filter (triage todo scheduled ready running
-                   blocked review done archived; default lists active
-                   cards only - archived with --status archived,
-                   everything with --status all)
-`
+// kanbanSubcommand is the registration: one record, one handler.
+func kanbanSubcommand() agent.Subcommand {
+	return agent.Subcommand{CommandDoc: kanbanDoc, Handler: cmdKanban}
+}
 
 func cliHome() (string, error) {
 	home, err := datadir.AgentHome()
@@ -50,16 +73,22 @@ func cliHome() (string, error) {
 	return home, nil
 }
 
-func cmdKanban(args []string) error {
-	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
+func cmdKanban(argv []string) error {
+	args, jsonMode := agent.SplitJSONFlag(argv)
+	if len(args) == 0 || agent.IsHelpToken(args[0]) {
 		fmt.Print(kanbanHelp)
 		return nil
 	}
-	switch sub, rest := args[0], args[1:]; sub {
+	sub, rest := args[0], args[1:]
+	if v, ok := kanbanDoc.FindVerb(sub); ok && len(rest) > 0 && agent.IsHelpToken(rest[0]) {
+		fmt.Print(kanbanDoc.VerbHelpText(v))
+		return nil
+	}
+	switch sub {
 	case "board":
-		return cmdKanbanBoard(rest)
+		return cmdKanbanBoard(rest, jsonMode)
 	case "list", "create", "done":
-		return cmdKanbanCards(sub, rest)
+		return cmdKanbanCards(sub, rest, jsonMode)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown kanban subcommand: %s\n", sub)
 		fmt.Print(kanbanHelp)
@@ -96,9 +125,31 @@ func parseCardFlags(args []string) (opts *kanbanCardOpts, rest []string, err err
 	return opts, fs.Args(), nil
 }
 
-func cmdKanbanCards(sub string, args []string) error {
+// kanbanCardRow is one card in a `--json` answer: the fields the plain listing prints.
+type kanbanCardRow struct {
+	ID       string `json:"id"`
+	Status   string `json:"status"`
+	Title    string `json:"title"`
+	Assignee string `json:"assignee,omitempty"`
+}
+
+// kanbanListResult is the `--json` answer of `omega kanban list`.
+type kanbanListResult struct {
+	Board  string          `json:"board"`
+	Status string          `json:"status,omitempty"`
+	Cards  []kanbanCardRow `json:"cards"`
+}
+
+func cardRow(t KanbanTask) kanbanCardRow {
+	return kanbanCardRow{ID: t.ID, Status: t.Status, Title: t.Title, Assignee: t.Assignee}
+}
+
+func cmdKanbanCards(sub string, args []string, jsonMode bool) error {
 	opts, rest, err := parseCardFlags(args)
 	if err != nil {
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "kanban "+sub, nil, err)
+		}
 		return err
 	}
 	defer opts.Close()
@@ -112,16 +163,29 @@ func cmdKanbanCards(sub string, args []string) error {
 		}
 		tasks, err := opts.store.ListTasks(ctx, board, opts.status)
 		if err != nil {
+			if jsonMode {
+				return agent.AnswerJSON(os.Stdout, "kanban list", nil, err)
+			}
 			return err
 		}
-		if len(tasks) == 0 {
-			name := board
-			if name == "" {
-				name, err = opts.store.CurrentBoard()
-				if err != nil {
-					return err
+		name := board
+		if name == "" {
+			name, err = opts.store.CurrentBoard()
+			if err != nil {
+				if jsonMode {
+					return agent.AnswerJSON(os.Stdout, "kanban list", nil, err)
 				}
+				return err
 			}
+		}
+		if jsonMode {
+			rows := make([]kanbanCardRow, 0, len(tasks))
+			for _, t := range tasks {
+				rows = append(rows, cardRow(t))
+			}
+			return agent.AnswerJSON(os.Stdout, "kanban list", kanbanListResult{Board: name, Status: opts.status, Cards: rows}, nil)
+		}
+		if len(tasks) == 0 {
 			fmt.Printf("no cards on %s%s\n", name, statusSuffix(opts.status))
 			return nil
 		}
@@ -140,7 +204,13 @@ func cmdKanbanCards(sub string, args []string) error {
 		}
 		created, err := opts.store.CreateTask(ctx, board, KanbanTask{Title: title, Status: opts.status})
 		if err != nil {
+			if jsonMode {
+				return agent.AnswerJSON(os.Stdout, "kanban create", nil, err)
+			}
 			return err
+		}
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "kanban create", created, nil)
 		}
 		fmt.Printf("created %s [%s] %s\n", created.ID, created.Status, created.Title)
 		return nil
@@ -150,7 +220,13 @@ func cmdKanbanCards(sub string, args []string) error {
 		}
 		done, err := opts.store.UpdateTask(ctx, board, rest[0], KanbanPatch{Status: StatusDone})
 		if err != nil {
+			if jsonMode {
+				return agent.AnswerJSON(os.Stdout, "kanban done", nil, err)
+			}
 			return err
+		}
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "kanban done", done, nil)
 		}
 		fmt.Printf("done %s: %s\n", done.ID, done.Title)
 		return nil
@@ -165,10 +241,34 @@ func statusSuffix(status string) string {
 	return " [" + status + "]"
 }
 
-func cmdKanbanBoard(args []string) error {
-	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
+// kanbanBoardRow is one board in a `--json` answer.
+type kanbanBoardRow struct {
+	Name    string `json:"name"`
+	Current bool   `json:"current"`
+	Cards   int    `json:"cards"`
+}
+
+// kanbanBoardListResult is the `--json` answer of `omega kanban board list`.
+type kanbanBoardListResult struct {
+	Boards []kanbanBoardRow `json:"boards"`
+}
+
+func cmdKanbanBoard(args []string, jsonMode bool) error {
+	if len(args) == 0 {
 		fmt.Fprint(os.Stderr, "usage: omega kanban board {list|create <name>|delete <name>|use <name>|current}\n")
 		return fmt.Errorf("missing board subcommand")
+	}
+	sub, rest := args[0], args[1:]
+	boardVerb, _ := kanbanDoc.FindVerb("board")
+	if agent.IsHelpToken(sub) {
+		fmt.Print(kanbanDoc.VerbHelpText(boardVerb))
+		return nil
+	}
+	if len(rest) > 0 && agent.IsHelpToken(rest[0]) {
+		if leaf, found := boardVerb.FindSubVerb(sub); found {
+			fmt.Print(kanbanDoc.VerbPathHelpText([]string{"board"}, leaf))
+			return nil
+		}
 	}
 	home, err := cliHome()
 	if err != nil {
@@ -181,29 +281,47 @@ func cmdKanbanBoard(args []string) error {
 	}
 	defer s.Close()
 
-	switch sub, rest := args[0], args[1:]; sub {
+	switch sub {
 	case "list":
 		boards, err := s.Boards(ctx)
 		if err != nil {
+			if jsonMode {
+				return agent.AnswerJSON(os.Stdout, "kanban board list", nil, err)
+			}
 			return err
 		}
+		rows := make([]kanbanBoardRow, 0, len(boards))
 		for _, b := range boards {
 			count := 0
 			if tasks, terr := s.ListTasks(ctx, b.Name, ""); terr == nil {
 				count = len(tasks)
 			}
+			rows = append(rows, kanbanBoardRow{Name: b.Name, Current: b.Current, Cards: count})
+		}
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "kanban board list", kanbanBoardListResult{Boards: rows}, nil)
+		}
+		for _, b := range rows {
 			marker := " "
 			if b.Current {
 				marker = "*"
 			}
-			fmt.Printf("%s %-20s %d card(s)\n", marker, b.Name, count)
+			fmt.Printf("%s %-20s %d card(s)\n", marker, b.Name, b.Cards)
 		}
 		fmt.Println("\n* current board")
 		return nil
 	case "current":
 		pointer, err := s.CurrentBoard()
 		if err != nil {
+			if jsonMode {
+				return agent.AnswerJSON(os.Stdout, "kanban board current", nil, err)
+			}
 			return err
+		}
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "kanban board current", struct {
+				Board string `json:"board"`
+			}{Board: pointer}, nil)
 		}
 		fmt.Println(pointer)
 		return nil
@@ -217,6 +335,11 @@ func cmdKanbanBoard(args []string) error {
 		if err := s.SetCurrentBoard(rest[0]); err != nil {
 			return err
 		}
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "kanban board use", struct {
+				Board string `json:"board"`
+			}{Board: rest[0]}, nil)
+		}
 		fmt.Printf("board: %s\n", rest[0])
 		return nil
 	case "create":
@@ -225,6 +348,11 @@ func cmdKanbanBoard(args []string) error {
 		}
 		if err := s.CreateBoardRow(rest[0]); err != nil {
 			return err
+		}
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "kanban board create", struct {
+				Created string `json:"created"`
+			}{Created: rest[0]}, nil)
 		}
 		fmt.Printf("created board %s\n", rest[0])
 		return nil
@@ -235,6 +363,12 @@ func cmdKanbanBoard(args []string) error {
 		if err := s.RenameBoardRow(rest[0], rest[1]); err != nil {
 			return err
 		}
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "kanban board rename", struct {
+				From string `json:"from"`
+				To   string `json:"to"`
+			}{From: rest[0], To: rest[1]}, nil)
+		}
 		fmt.Printf("renamed board %s -> %s\n", rest[0], rest[1])
 		return nil
 	case "delete":
@@ -243,6 +377,11 @@ func cmdKanbanBoard(args []string) error {
 		}
 		if err := s.DeleteBoardRow(rest[0]); err != nil {
 			return err
+		}
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "kanban board delete", struct {
+				Deleted string `json:"deleted"`
+			}{Deleted: rest[0]}, nil)
 		}
 		fmt.Printf("deleted board %s\n", rest[0])
 		return nil

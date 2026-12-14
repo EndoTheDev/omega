@@ -1,0 +1,396 @@
+package main
+
+// commandmeta.go: the built-in commands as data, the one place their help and their
+// `--json` answer come from. Each record carries the one-line description, its usage, ONE
+// example and its verbs; help renders from the record and nothing else. This table is
+// also where a later per-agent feature switch lands: one check over the record, before
+// the handler runs, instead of one check per command.
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/EndoTheDev/omega/agent"
+)
+
+// builtinCommands is the whole built-in command set. `run`'s switch, the global help and
+// `omega <command> --help` all read it, and TestEveryBuiltinSwitchCaseHasADoc keeps the
+// switch and the table from drifting apart.
+var builtinCommands = []agent.CommandDoc{
+	{
+		Name:    "setup",
+		Summary: "write the first config (provider, model, api key)",
+		Usage:   []string{"omega setup"},
+		Example: "omega setup",
+		Notes: []string{
+			"The wizard writes <home>/config/config.yaml: provider, model and api key.",
+			"It is interactive - run it at a terminal; --json answers a refusal for that",
+			"reason. An existing config is never overwritten without a y answer.",
+		},
+	},
+	{
+		Name:    "serve",
+		Summary: "start the HTTP server (SSE streaming; serves the webui)",
+		Usage:   []string{"omega serve [--config <path>]"},
+		Example: "omega serve",
+		Notes: []string{
+			"Binds loopback only by default; server.bind is the opt-in for a wider bind.",
+			"A running serve is a snapshot of its build: a rebuilt binary needs a restart.",
+		},
+	},
+	{
+		Name:    "desktop",
+		Summary: "open the desktop window over the home's agent (starts one; windowless double-clicks land here)",
+		Usage:   []string{"omega desktop", "omega desktop --headless-health"},
+		Example: "omega desktop",
+		Notes: []string{
+			"--headless-health boots the runtime, prints the /health body and exits (the",
+			"release-gate probe). A home with no config opens the setup wizard first.",
+		},
+	},
+	{
+		Name:    "run",
+		Summary: "run one prompt to stdout",
+		Usage:   []string{"omega run <prompt> [flags]"},
+		Example: `omega run "summarize README.md"`,
+		Notes: []string{
+			"--session <id> persists the run into an existing session (the wake contract).",
+			"A run without --session persists nothing.",
+		},
+	},
+	{
+		Name:    "export",
+		Summary: "export a session as JSONL",
+		Usage:   []string{"omega export <session-id-or-label> [output-path]"},
+		Example: "omega export daily-notes chat.jsonl",
+		Notes: []string{
+			"output-path '-' writes to stdout; the default is <session>.jsonl.",
+		},
+	},
+	{
+		Name:    "insights",
+		Summary: "show session usage analytics (default: 30 days)",
+		Usage:   []string{"omega insights [--days N]"},
+		Example: "omega insights --days 7",
+	},
+	{
+		Name:    "agents",
+		Summary: "list agents; `omega agents create <name>` scaffolds one",
+		Usage:   []string{"omega agents [list]", "omega agents create <name> [description]"},
+		Example: `omega agents create reviewer "reviews incoming cards"`,
+		Verbs: []agent.VerbDoc{
+			{Name: "list", Summary: "every agent home with model, skill and memory counts", Usage: "omega agents list", Example: "omega agents list"},
+			{Name: "create", Summary: "scaffold a new agent directory", Usage: "omega agents create <name> [description]", Example: `omega agents create reviewer "reviews incoming cards"`},
+		},
+	},
+	{
+		Name:    "tools",
+		Summary: "list wire tools; `omega tools disable <name>` takes one off the model",
+		Usage:   []string{"omega tools [list]", "omega tools enable <name>", "omega tools disable <name>"},
+		Example: "omega tools disable terminal.run",
+		Verbs: []agent.VerbDoc{
+			{Name: "list", Summary: "every tool with its state, extension and description", Usage: "omega tools list", Example: "omega tools list"},
+			{Name: "enable", Summary: "put the tool back on the wire", Usage: "omega tools enable <name>", Example: "omega tools enable terminal.run"},
+			{Name: "disable", Summary: "take the tool off the wire", Usage: "omega tools disable <name>", Example: "omega tools disable terminal.run"},
+		},
+		Notes: []string{
+			"The state lives in config.yaml's disabled.tools fold - the same key the",
+			"settings tab writes, so the terminal and the tab never disagree.",
+		},
+	},
+	{
+		Name:    "settings",
+		Summary: "read config knobs (all, or one dotted key)",
+		Usage:   []string{"omega settings [get [<key>]]", "omega settings set <key> <value>"},
+		Example: "omega settings get provider.model_name",
+		Verbs: []agent.VerbDoc{
+			{Name: "get", Summary: "every knob, or one knob's value", Usage: "omega settings get [<key>]", Example: "omega settings get server.port"},
+			{Name: "set", Summary: "write one knob through the settings seam", Usage: "omega settings set <key> <value>", Example: "omega settings set server.port 8099"},
+		},
+		Notes: []string{
+			"Keys are the dotted yaml paths the webui settings pane uses",
+			"(provider.model_name, server.port, compaction.enabled, ...).",
+			"Values: true/false (yes/no, on/off) for a toggle, a number for a number, a",
+			"JSON array for provider.instances, text otherwise. A write validates exactly",
+			"like a pane save; server.bind stays config.yaml's door, and so does a stored",
+			"instance's host and secret. A refusal writes nothing.",
+		},
+	},
+	{
+		Name:    "update",
+		Summary: "report N versions behind + prompt y/N; nothing installs without an explicit y (or --yes)",
+		Usage:   []string{"omega update [flags]"},
+		Example: "omega update --nightly",
+		Notes: []string{
+			"--nightly             nightly channel: newest prerelease tag",
+			"--allow-downgrade     permit installing a lower version",
+			"--yes                 auto-accept the install prompt",
+			"--rollback            same as omega rollback",
+		},
+	},
+	{
+		Name:    "rollback",
+		Summary: "same as omega update --rollback",
+		Usage:   []string{"omega rollback [--force]"},
+		Example: "omega rollback",
+		Notes:   []string{"--force skips the busy check where the swap allows it."},
+	},
+	{
+		Name:    "health",
+		Summary: "check the server at the configured port",
+		Usage:   []string{"omega health [--config <path>]"},
+		Example: "omega health",
+		Notes:   []string{"OMEGA_HEALTH_HOST names the host to probe (default localhost)."},
+	},
+	{
+		Name:    "chat",
+		Summary: "start the interactive CLI loop (the legacy alias for a bare `omega`)",
+		Usage:   []string{"omega chat [--config <path>]"},
+		Example: "omega chat",
+		Notes: []string{
+			"The bare `omega` starts the same loop. The session owns stdout, so --json",
+			"answers a refusal: use `omega run --json` for one structured answer.",
+		},
+	},
+}
+
+// moduleCommandNames is every command name a capsule may own. It is the offline half of
+// the module command set: the mounted registry is the online half, and
+// TestModuleCommandNamesCoverTheRegistry holds the two together both ways. A name here
+// whose capsule is switched off answers "not available", never a folder; a capsule's
+// removal prunes its name here, and that test fails until it does.
+var moduleCommandNames = []string{"crons", "curator", "kanban", "mcp", "skills"}
+
+// helpHead is the part of the global help that is not a command line.
+const helpHead = `omega - a Go event-stream agent (Pi/Tau port)
+
+Usage:
+  omega                 interactive CLI loop (first run: walks you through setup)
+  omega <path>          start the loop in <path> (chdir first)
+`
+
+// helpTail is the flag reference; it names no command.
+const helpTail = `
+Flags:
+  --config <path>       config file (default: <home>/config.yaml, or <home>/config/config.yaml)
+  --append-system-prompt <text>   append to system prompt (repeatable)
+  --approve             trust the current project's AGENTS.md
+  --no-approve          skip the current project's AGENTS.md
+  --json                one JSON answer instead of a table or a line of text
+  --version, -v         print version
+  --help, -h            show this help
+
+Update flags:
+  --nightly             nightly channel: newest prerelease tag
+  --allow-downgrade     permit installing a lower version (a stale mirror must never quietly revert a box)
+  --yes                 auto-accept the install prompt (a non-tty stdin or EOF always declines a bare update)
+`
+
+// helpLineWidth is the width a rendered help line may not pass. help_test pins it, and
+// the index uses it to decide when a row keeps the summary column.
+const helpLineWidth = 118
+
+// helpSummaryCol is the column the command index starts a summary at. A row whose padded
+// summary would pass the width keeps a single gap instead, which is why the longest
+// entries sit flush.
+const helpSummaryCol = 32
+
+// helpText is the global help: the fixed head, one line per built-in read from the
+// table, the flag reference, and (appended by printHelp) the mounted module commands.
+// Module names never appear here: that list is registry introspection.
+var helpText = renderGlobalHelp()
+
+// renderGlobalHelp is the global help: the fixed head, one line per built-in read from
+// the table, the flag reference, and (appended by printHelp) the mounted module commands.
+func renderGlobalHelp() string {
+	var b strings.Builder
+	b.WriteString(helpHead)
+	for _, d := range builtinCommands {
+		line := "  " + d.Usage[0]
+		gap := "  "
+		if w := utf8.RuneCountInString(line); w < helpSummaryCol {
+			gap = strings.Repeat(" ", helpSummaryCol-w)
+		}
+		if utf8.RuneCountInString(line+gap+d.Summary) > helpLineWidth {
+			gap = "  "
+		}
+		b.WriteString(line + gap + d.Summary + "\n")
+	}
+	b.WriteString(helpTail)
+	return b.String()
+}
+
+// builtinDoc returns the record of a built-in command.
+func builtinDoc(name string) (agent.CommandDoc, bool) {
+	for _, d := range builtinCommands {
+		if d.Name == name {
+			return d, true
+		}
+	}
+	return agent.CommandDoc{}, false
+}
+
+// builtinHelp is the rendered help of a built-in command. A name that is absent renders
+// nothing: TestTheWalkerFindsEveryCommand keeps the table honest, and a helper shared by
+// four commands must not panic a terminal over a table edit.
+func builtinHelp(name string) string {
+	if doc, ok := builtinDoc(name); ok {
+		return doc.HelpText()
+	}
+	return ""
+}
+
+// helpTokenIndex returns the index of a help token in args, or -1. The token is a flag
+// only: `help` is a verb of the capsule CLIs and of settings/agents, never a root word,
+// so a prompt that reads "help" is still a prompt.
+func helpTokenIndex(args []string) int {
+	for i, a := range args {
+		if a == "--help" || a == "-h" {
+			return i
+		}
+	}
+	return -1
+}
+
+// printCommandHelp answers the help request in argv for a built-in command: the verb's
+// help when the argv names one, the command's own help otherwise. It reports whether it
+// answered, so run can fall through to the dispatch.
+func printCommandHelp(sub string, rest []string) bool {
+	doc, ok := builtinDoc(sub)
+	if !ok {
+		return false
+	}
+	for _, a := range rest {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if v, found := doc.FindVerb(a); found {
+			fmt.Print(doc.VerbHelpText(v))
+			return true
+		}
+		break
+	}
+	fmt.Print(doc.HelpText())
+	return true
+}
+
+// isModuleCommandName reports whether word names a capsule command.
+func isModuleCommandName(word string) bool {
+	for _, n := range moduleCommandNames {
+		if n == word {
+			return true
+		}
+	}
+	return false
+}
+
+// exitCodeError is an error that names the process exit code it must produce. main reads
+// it, so a usage refusal answers 2 while a failed command stays 1.
+type exitCodeError struct {
+	err  error
+	code int
+}
+
+func (e *exitCodeError) Error() string { return e.err.Error() }
+func (e *exitCodeError) Unwrap() error { return e.err }
+func (e *exitCodeError) ExitCode() int { return e.code }
+
+// usageRefusal wraps err as a code-2 answer.
+func usageRefusal(err error) error { return &exitCodeError{err: err, code: 2} }
+
+// exitCodeOf answers the process exit code an error demands.
+func exitCodeOf(err error) int {
+	var coded interface{ ExitCode() int }
+	if errors.As(err, &coded) {
+		return coded.ExitCode()
+	}
+	return 1
+}
+
+// switchedOffCommand is the answer for a command whose capsule is disabled in settings:
+// one line, code 2, and never a folder.
+func switchedOffCommand(name string) error {
+	return usageRefusal(fmt.Errorf("%s is not available: it is switched off in settings (disabled.modules)", name))
+}
+
+// unknownWord is the answer for a word that is neither a command nor a directory.
+func unknownWord(word string) error {
+	return usageRefusal(fmt.Errorf("%q is not a command or a directory - run `omega --help` for every command", word))
+}
+
+// jsonAnswer is this process's --json switch. run sets it once from the argv; a command
+// reads it at the point where it would print, so the plain path stays byte-identical.
+// It is process state for the same reason omegaVersion is: one CLI invocation prints
+// exactly one answer.
+var jsonAnswer bool
+
+// emitJSON prints the one `--json` answer and hands err back unchanged, so the exit code
+// stays the one the plain path would give.
+func emitJSON(command string, result any, err error) error {
+	return agent.AnswerJSON(os.Stdout, command, result, err)
+}
+
+// jsonGuard runs one command under the `--json` promise: exactly one answer object on
+// stdout. A handler (or a capsule) that printed the answer itself keeps it; a handler that
+// refused before reaching one gets the host's answer, ok false with the error; a handler
+// with no record answer answers its captured text, so the family shape holds without
+// inventing fields.
+func jsonGuard(command string, fn func() error) error {
+	if !jsonAnswer {
+		return fn()
+	}
+	out, err := captureAnswerText(fn)
+	if isAnswerObject(out) {
+		fmt.Print(out)
+		return err
+	}
+	if err != nil {
+		return emitJSON(command, nil, err)
+	}
+	return emitJSON(command, struct {
+		Text string `json:"text"`
+	}{Text: out}, nil)
+}
+
+// isAnswerObject reports whether out already carries the one answer: a JSON object that
+// names its command.
+func isAnswerObject(out string) bool {
+	var probe struct {
+		Command *string `json:"command"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &probe); err != nil {
+		return false
+	}
+	return probe.Command != nil
+}
+
+// captureAnswerText runs fn with stdout diverted to a temp file and returns what it wrote.
+// A file, not a pipe: an answer can outgrow a pipe's buffer, and a pipe is only drained
+// after the run.
+func captureAnswerText(fn func() error) (string, error) {
+	f, err := os.CreateTemp("", "omega-answer-")
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	old := os.Stdout
+	os.Stdout = f
+	runErr := fn()
+	os.Stdout = old
+	if _, err := f.Seek(0, 0); err != nil {
+		f.Close()
+		return "", err
+	}
+	body, readErr := io.ReadAll(f)
+	f.Close()
+	if readErr != nil {
+		return "", readErr
+	}
+	return string(body), runErr
+}

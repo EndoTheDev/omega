@@ -124,11 +124,13 @@ func (r *Registry) Routes() []Route {
 
 // Subcommand is one module-owned CLI subcommand: the binary routes `omega <name>` to the
 // handler with the untouched argv after the name; the module parses its own argv (core
-// never grows a flag framework) and prints its own help.
+// never grows a flag framework) and prints its own help. The embedded CommandDoc is the
+// command's whole description - summary, usage, one example, verbs - so the help and the
+// later per-agent feature switch read one record, and the registry sees the same record
+// the module's own `--help` renders.
 type Subcommand struct {
+	CommandDoc
 	Module  string
-	Name    string
-	Summary string // the one-line list entry `omega --help` shows
 	Handler func(argv []string) error
 }
 
@@ -566,33 +568,39 @@ func (api *ExtensionAPI) RegisterRoute(pattern string, h func(http.ResponseWrite
 	return nil
 }
 
-// RegisterSubcommand registers the capsule's CLI subcommand.
-func (api *ExtensionAPI) RegisterSubcommand(name, summary string, handler func(argv []string) error) error {
+// RegisterSubcommand registers the capsule's CLI subcommand. The spec carries the whole
+// documentation (summary, usage, one example, verbs) and the handler that owns the argv;
+// a spec without a description or an example never reaches the registry.
+func (api *ExtensionAPI) RegisterSubcommand(spec Subcommand) error {
+	name := spec.Name
 	if name == "" || name != strings.TrimSpace(name) {
 		return fmt.Errorf("subcommand %q: a registration carries its bare-word name", name)
 	}
 	if strings.HasPrefix(name, "-") || strings.HasPrefix(name, "/") {
 		return fmt.Errorf("subcommand %q: a CLI subcommand is a bare word - flags are the module's own argv, a leading / names the loop command seam", name)
 	}
-	if handler == nil {
+	if spec.Handler == nil {
 		return fmt.Errorf("subcommand %q: a registration carries its handler", name)
+	}
+	if err := spec.Validate(); err != nil {
+		return fmt.Errorf("subcommand %q: %w", name, err)
 	}
 	module := api.module
 	if err := api.reg.claimSlot("cli:"+name, api.module); err != nil {
 		return err
 	}
+	entry := Subcommand{CommandDoc: spec.CommandDoc, Module: module, Handler: spec.Handler}
 	api.reg.mu.Lock()
 	replaced := false
 	for i, s := range api.reg.subcmds {
 		if s.Name == name && s.Module == module {
-			api.reg.subcmds[i].Summary = summary // same tenant re-registers = replace
-			api.reg.subcmds[i].Handler = handler
+			api.reg.subcmds[i] = entry // same tenant re-registers = replace
 			replaced = true
 			break
 		}
 	}
 	if !replaced {
-		api.reg.subcmds = append(api.reg.subcmds, Subcommand{Module: module, Name: name, Summary: summary, Handler: handler})
+		api.reg.subcmds = append(api.reg.subcmds, entry)
 	}
 	api.reg.mu.Unlock()
 	api.j.add(contribution{

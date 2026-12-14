@@ -24,76 +24,123 @@ import (
 	"github.com/EndoTheDev/omega/agent"
 )
 
-const curatorHelp = `omega curator - the weekly skills curator pass
-
-Usage:
-  omega curator                one full pass (same as "run")
-  omega curator run            one full pass
-  omega curator stale          list the stale skills
-  omega curator ledger         list the curator ledger
-  omega curator rollback <id>  roll back one ledger entry
-`
-
-const skillsSummary = "the skills registry: list, read, write, delete (see: omega skills --help)"
-
-const skillsHelp = `omega skills - the skills registry (SKILL.md folders)
-
-Usage:
-  omega skills                        list every skill (same as "omega skills list")
-  omega skills list                   NAME / DESCRIPTION table (the /skills table)
-  omega skills read <name>            print one skill's SKILL.md body
-  omega skills write <name> [flags]   create a skill, or rewrite an existing one
-  omega skills delete <name>          back the skill up, then remove it
-
-Write flags:
-  --description <line>  the one-line frontmatter description (required on
-                        create; an update keeps the current one when omitted)
-  --file <path>         read the markdown body from a file ("-" = stdin)
-  --content <text>      the markdown body inline (exclusive with --file)
-  With neither --file nor --content the body is read from stdin.
-
-Writes ride the same provider faces the webui skills tab calls: an
-editor save and an "omega skills write" compose the identical
-SKILL.md, and a delete backs the folder up into .curator/backups with
-a ledger row before removing it. A name present in both the shared
-and the agent's own directory resolves to the shared copy - the same
-winner the tab edits.
-`
-
-func (p *Plugin) registerCuratorCLI(api *agent.ExtensionAPI, sp *SkillsProvider) error {
-	return api.RegisterSubcommand("curator", "run the weekly skills curator pass (verbs: run | stale | ledger | rollback <id>)",
-		func(argv []string) error {
-			if len(argv) > 0 && (argv[0] == "--help" || argv[0] == "-h") {
-				fmt.Print(curatorHelp)
-				return nil
-			}
-			if _, err := resolveSkillsDirs(sp); err != nil {
-				return fmt.Errorf("curator: %w", err)
-			}
-			if _, err := os.Stat(sp.Dir); err != nil {
-				return fmt.Errorf("curator: skills directory %s: %w", sp.Dir, err)
-			}
-			args := stripCLIConfigFlag(argv)
-			verb := "run"
-			if len(args) > 0 {
-				verb = args[0]
-				args = args[1:]
-			}
-			out, err := sp.HandleCommand(context.Background(), "/curator", strings.TrimSpace(verb+" "+strings.Join(args, " ")))
-			if out != "" {
-				fmt.Println(out)
-			}
-			return err
-		})
+// curatorDoc is the command's whole description: the one line the global help shows, the
+// usage, ONE example and the verbs. Help renders from it and the registry carries the
+// same record.
+var curatorDoc = agent.CommandDoc{
+	Name:    "curator",
+	Summary: "the weekly skills curator pass (verbs: run | stale | ledger | rollback <id>)",
+	Usage: []string{
+		"omega curator [run]",
+		"omega curator stale",
+		"omega curator ledger",
+		"omega curator rollback <id>",
+	},
+	Example: "omega curator stale",
+	Verbs: []agent.VerbDoc{
+		{Name: "run", Summary: "one full curator pass (the default with no verb)", Usage: "omega curator run", Example: "omega curator run"},
+		{Name: "stale", Summary: "list the stale skills", Usage: "omega curator stale", Example: "omega curator stale"},
+		{Name: "ledger", Summary: "list the curator ledger", Usage: "omega curator ledger", Example: "omega curator ledger"},
+		{Name: "rollback", Summary: "roll back one ledger entry", Usage: "omega curator rollback <id>", Example: "omega curator rollback 12"},
+	},
 }
 
-func (p *Plugin) registerSkillsCLI(api *agent.ExtensionAPI, sp *SkillsProvider) error {
-	return api.RegisterSubcommand("skills", skillsSummary, func(argv []string) error {
+// curatorHelp is the command's own help: `omega curator --help` prints it.
+var curatorHelp = curatorDoc.HelpText()
+
+// curatorResult is the `--json` answer of `omega curator`: the verb and the text the
+// curator's own command renderer answered.
+type curatorResult struct {
+	Verb   string `json:"verb"`
+	Output string `json:"output"`
+}
+
+// skillsDoc is the command's whole description: the one line the global help shows, the
+// usage, ONE example and the verbs.
+var skillsDoc = agent.CommandDoc{
+	Name:    "skills",
+	Summary: "the skills registry: list, read, write, delete (see: omega skills --help)",
+	Usage: []string{
+		"omega skills [list]",
+		"omega skills read <name>",
+		"omega skills write <name> [flags]",
+		"omega skills delete <name>",
+	},
+	Example: `omega skills write my-skill --description "what it does" --file body.md`,
+	Verbs: []agent.VerbDoc{
+		{Name: "list", Summary: "NAME / DESCRIPTION table (the /skills table)", Usage: "omega skills list", Example: "omega skills list"},
+		{Name: "read", Summary: "print one skill's SKILL.md body", Usage: "omega skills read <name>", Example: "omega skills read my-skill"},
+		{Name: "write", Summary: "create a skill, or rewrite an existing one", Usage: "omega skills write <name> [flags]", Example: `omega skills write my-skill --description "what it does" --file body.md`},
+		{Name: "delete", Summary: "back the skill up, then remove it", Usage: "omega skills delete <name>", Example: "omega skills delete my-skill"},
+	},
+	Notes: []string{
+		"Write flags:",
+		"  --description <line>  the one-line frontmatter description (required on",
+		"                        create; an update keeps the current one when omitted)",
+		"  --file <path>         read the markdown body from a file (\"-\" = stdin)",
+		"  --content <text>      the markdown body inline (exclusive with --file)",
+		"  With neither --file nor --content the body is read from stdin.",
+		"",
+		"Writes ride the same provider faces the webui skills tab calls: an",
+		"editor save and an \"omega skills write\" compose the identical",
+		"SKILL.md, and a delete backs the folder up into .curator/backups with",
+		"a ledger row before removing it. A name present in both the shared",
+		"and the agent's own directory resolves to the shared copy - the same",
+		"winner the tab edits.",
+	},
+}
+
+// skillsHelp is the command's own help: `omega skills --help` prints it.
+var skillsHelp = skillsDoc.HelpText()
+
+// skillsSubcommand is the registration: one record, one handler.
+func (p *Plugin) skillsSubcommand(sp *SkillsProvider) agent.Subcommand {
+	return agent.Subcommand{CommandDoc: skillsDoc, Handler: func(argv []string) error {
 		if _, err := resolveSkillsDirs(sp); err != nil {
 			return err
 		}
 		return runSkillsCLI(sp, stripCLIConfigFlag(argv), os.Stdout, os.Stdin)
-	})
+	}}
+}
+
+func (p *Plugin) registerCuratorCLI(api *agent.ExtensionAPI, sp *SkillsProvider) error {
+	return api.RegisterSubcommand(agent.Subcommand{CommandDoc: curatorDoc, Handler: func(argv []string) error {
+		args, jsonMode := agent.SplitJSONFlag(argv)
+		if len(args) > 0 && agent.IsHelpToken(args[0]) {
+			fmt.Print(curatorHelp)
+			return nil
+		}
+		if len(args) > 1 && agent.IsHelpToken(args[1]) {
+			if v, ok := curatorDoc.FindVerb(args[0]); ok {
+				fmt.Print(curatorDoc.VerbHelpText(v))
+				return nil
+			}
+		}
+		if _, err := resolveSkillsDirs(sp); err != nil {
+			return fmt.Errorf("curator: %w", err)
+		}
+		if _, err := os.Stat(sp.Dir); err != nil {
+			return fmt.Errorf("curator: skills directory %s: %w", sp.Dir, err)
+		}
+		args = stripCLIConfigFlag(args)
+		verb := "run"
+		if len(args) > 0 {
+			verb = args[0]
+			args = args[1:]
+		}
+		out, err := sp.HandleCommand(context.Background(), "/curator", strings.TrimSpace(verb+" "+strings.Join(args, " ")))
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "curator "+verb, curatorResult{Verb: verb, Output: out}, err)
+		}
+		if out != "" {
+			fmt.Println(out)
+		}
+		return err
+	}})
+}
+
+func (p *Plugin) registerSkillsCLI(api *agent.ExtensionAPI, sp *SkillsProvider) error {
+	return api.RegisterSubcommand(p.skillsSubcommand(sp))
 }
 
 // resolveSkillsDirs re-roots the provider's home-relative directories against. The CLI
@@ -135,8 +182,9 @@ func stripCLIConfigFlag(argv []string) []string {
 
 // runSkillsCLI is the argv dispatch (name-first grammar, the crons CLI's shape).
 func runSkillsCLI(sp *SkillsProvider, args []string, stdout io.Writer, stdin io.Reader) error {
+	args, jsonMode := agent.SplitJSONFlag(args)
 	if len(args) == 0 {
-		return skillsList(sp, stdout)
+		return skillsList(sp, stdout, jsonMode)
 	}
 	sub, rest := args[0], args[1:]
 	if isHelpToken(sub) {
@@ -150,6 +198,10 @@ func runSkillsCLI(sp *SkillsProvider, args []string, stdout io.Writer, stdin io.
 		if len(rest) > 1 {
 			return fmt.Errorf("skills %s --help: unexpected argument %q (help takes none)", sub, rest[1])
 		}
+		if v, ok := skillsDoc.FindVerb(sub); ok {
+			fmt.Fprint(stdout, skillsDoc.VerbHelpText(v))
+			return nil
+		}
 		fmt.Fprint(stdout, skillsHelp)
 		return nil
 	}
@@ -158,13 +210,13 @@ func runSkillsCLI(sp *SkillsProvider, args []string, stdout io.Writer, stdin io.
 		if len(rest) != 0 {
 			return fmt.Errorf("skills list: unexpected argument %q (list takes none, omega skills --help lists the verbs)", rest[0])
 		}
-		return skillsList(sp, stdout)
+		return skillsList(sp, stdout, jsonMode)
 	case "read":
-		return skillsRead(sp, stdout, rest)
+		return skillsRead(sp, stdout, rest, jsonMode)
 	case "write":
-		return skillsWrite(sp, stdout, stdin, rest)
+		return skillsWrite(sp, stdout, stdin, rest, jsonMode)
 	case "delete":
-		return skillsDelete(sp, stdout, rest)
+		return skillsDelete(sp, stdout, rest, jsonMode)
 	default:
 		fmt.Fprint(os.Stderr, skillsHelp)
 		return fmt.Errorf("unknown skills subcommand %q", sub)
@@ -195,7 +247,18 @@ func skillName(verb string, args []string) (string, []string, error) {
 }
 
 // skillsList renders the inventory with the /skills command's own renderer.
-func skillsList(sp *SkillsProvider, stdout io.Writer) error {
+func skillsList(sp *SkillsProvider, stdout io.Writer, jsonMode bool) error {
+	if jsonMode {
+		list, err := sp.ListSkills()
+		if err != nil {
+			return agent.AnswerJSON(stdout, "skills list", nil, err)
+		}
+		rows := make([]skillsRow, 0, len(list))
+		for _, s := range list {
+			rows = append(rows, skillsRow{Name: s.Name, Description: s.Description, Author: s.Author, Module: s.Module})
+		}
+		return agent.AnswerJSON(stdout, "skills list", skillsListResult{Skills: rows}, nil)
+	}
 	out, err := sp.handleSkillsCommand()
 	if err != nil {
 		return err
@@ -207,9 +270,22 @@ func skillsList(sp *SkillsProvider, stdout io.Writer) error {
 	return nil
 }
 
+// skillsRow is one skill in a `--json` answer.
+type skillsRow struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Author      string `json:"author,omitempty"`
+	Module      string `json:"module,omitempty"`
+}
+
+// skillsListResult is the `--json` answer of `omega skills list`.
+type skillsListResult struct {
+	Skills []skillsRow `json:"skills"`
+}
+
 // skillsRead prints one skill's markdown body - the viewer tab's read
 // (the body under the frontmatter fence, never the frontmatter).
-func skillsRead(sp *SkillsProvider, stdout io.Writer, args []string) error {
+func skillsRead(sp *SkillsProvider, stdout io.Writer, args []string, jsonMode bool) error {
 	name, rest, err := skillName("read", args)
 	if err != nil {
 		return err
@@ -219,7 +295,16 @@ func skillsRead(sp *SkillsProvider, stdout io.Writer, args []string) error {
 	}
 	s, err := sp.ReadSkill(name)
 	if err != nil {
+		if jsonMode {
+			return agent.AnswerJSON(stdout, "skills read", nil, err)
+		}
 		return err
+	}
+	if jsonMode {
+		return agent.AnswerJSON(stdout, "skills read", struct {
+			Name    string `json:"name"`
+			Content string `json:"content"`
+		}{Name: s.Name, Content: s.Content}, nil)
 	}
 	fmt.Fprint(stdout, s.Content)
 	if s.Content != "" && !strings.HasSuffix(s.Content, "\n") {
@@ -252,7 +337,7 @@ func parseSkillsWriteArgs(args []string) (*skillsWriteFlags, []string, error) {
 // skillsWrite is the upsert: a new name creates the skill folder, an existing name
 // rewrites the body and (when --description is passed) the description line, leaving
 // every other frontmatter key byte-true.
-func skillsWrite(sp *SkillsProvider, stdout io.Writer, stdin io.Reader, args []string) error {
+func skillsWrite(sp *SkillsProvider, stdout io.Writer, stdin io.Reader, args []string, jsonMode bool) error {
 	name, flagArgs, err := skillName("write", args)
 	if err != nil {
 		return err
@@ -281,10 +366,24 @@ func skillsWrite(sp *SkillsProvider, stdout io.Writer, stdin io.Reader, args []s
 	}
 	list, err := sp.SaveSkill(name, description, body)
 	if err != nil {
-		return fmt.Errorf("skills write %s: %w", name, err)
+		err = fmt.Errorf("skills write %s: %w", name, err)
+		if jsonMode {
+			return agent.AnswerJSON(stdout, "skills write", nil, err)
+		}
+		return err
+	}
+	if jsonMode {
+		return agent.AnswerJSON(stdout, "skills write", skillsSavedResult{Name: name, Action: verb, Count: len(list)}, nil)
 	}
 	fmt.Fprintf(stdout, "saved skill %q (%s): %d skill(s)\n", name, verb, len(list))
 	return nil
+}
+
+// skillsSavedResult is the `--json` answer of a write.
+type skillsSavedResult struct {
+	Name   string `json:"name"`
+	Action string `json:"action"`
+	Count  int    `json:"skills"`
 }
 
 func skillBody(f *skillsWriteFlags, stdin io.Reader) (string, error) {
@@ -309,7 +408,7 @@ func skillBody(f *skillsWriteFlags, stdin io.Reader) (string, error) {
 }
 
 // skillsDelete removes one skill through the tab's own removal law.
-func skillsDelete(sp *SkillsProvider, stdout io.Writer, args []string) error {
+func skillsDelete(sp *SkillsProvider, stdout io.Writer, args []string, jsonMode bool) error {
 	name, rest, err := skillName("delete", args)
 	if err != nil {
 		return err
@@ -319,7 +418,17 @@ func skillsDelete(sp *SkillsProvider, stdout io.Writer, args []string) error {
 	}
 	list, err := sp.DeleteSkillAs(name, ActorCLI, "removed from the CLI")
 	if err != nil {
-		return fmt.Errorf("skills delete %s: %w", name, err)
+		err = fmt.Errorf("skills delete %s: %w", name, err)
+		if jsonMode {
+			return agent.AnswerJSON(stdout, "skills delete", nil, err)
+		}
+		return err
+	}
+	if jsonMode {
+		return agent.AnswerJSON(stdout, "skills delete", struct {
+			Deleted   string `json:"deleted"`
+			Remaining int    `json:"skills"`
+		}{Deleted: name, Remaining: len(list)}, nil)
 	}
 	fmt.Fprintf(stdout, "deleted skill %q; %d skill(s) remain\n", name, len(list))
 	return nil

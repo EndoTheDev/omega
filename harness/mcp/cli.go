@@ -17,55 +17,81 @@ import (
 	"os"
 	"strings"
 	"text/tabwriter"
+
+	"github.com/EndoTheDev/omega/agent"
 )
 
-const mcpSummary = "mcp servers: list, add, edit, delete (see: omega mcp --help)"
+// mcpDoc is the command's whole description: the one line the global help shows, the
+// usage, ONE example and the verbs. Help renders from it and the registry carries the
+// same record.
+var mcpDoc = agent.CommandDoc{
+	Name:    "mcp",
+	Summary: "mcp servers: list, add, edit, delete (see: omega mcp --help)",
+	Usage: []string{
+		"omega mcp [list]",
+		"omega mcp add <name> [flags]",
+		"omega mcp edit <name> [flags]",
+		"omega mcp delete <name>",
+	},
+	Example: "omega mcp add docs --command /usr/local/bin/mcp-docs",
+	Verbs: []agent.VerbDoc{
+		{Name: "list", Summary: "server table: name, transport, state, tools, error", Usage: "omega mcp list", Example: "omega mcp list"},
+		{Name: "add", Summary: "create a server entry", Usage: "omega mcp add <name> [flags]", Example: "omega mcp add docs --command /usr/local/bin/mcp-docs"},
+		{Name: "edit", Summary: "change the named entry (only the flags you pass)", Usage: "omega mcp edit <name> [flags]", Example: "omega mcp edit docs --enabled=false"},
+		{Name: "delete", Summary: "remove an entry (its connections close on the swap)", Usage: "omega mcp delete <name>", Example: "omega mcp delete docs"},
+	},
+	Notes: []string{
+		"Entry flags (add/edit):",
+		"  --command <path>     stdio transport: the MCP server executable",
+		"  --arg <value>        one stdio argument (repeat the flag; replaces the list on edit)",
+		"  --env <KEY=VALUE>    one stdio env var (repeat; edit merges key by key)",
+		"  --url <url>          http transport: the Streamable HTTP endpoint (http/https)",
+		"  --header <K:V>       one http header (repeat; edit merges key by key)",
+		"  --enabled[=false]    whether the bridge connects this server (add default: true)",
+		"",
+		"A command entry and a url entry are exclusive; args/env belong to stdio,",
+		"headers to http. Writes land in the mcp.yaml the loader reads under the",
+		"canonical layout (block style, fixed field order, comments only above the",
+		"top-level keys), atomically, then the live bridge swaps - no",
+		"restart. Adding on a home with no mcp.yaml creates <home>/config/mcp.yaml.",
+	},
+}
 
-const mcpHelp = `omega mcp - Model Context Protocol server entries in mcp.yaml
+// mcpHelp is the command's own help: `omega mcp --help` prints it.
+var mcpHelp = mcpDoc.HelpText()
 
-Usage:
-  omega mcp                          list every server (same as "omega mcp list")
-  omega mcp list                     server table: name, transport, state, tools, error
-  omega mcp add <name> [flags]       create a server entry
-  omega mcp edit <name> [flags]      change the named entry (only the flags you pass)
-  omega mcp delete <name>            remove an entry (its connections close on the swap)
-
-Entry flags (add/edit):
-  --command <path>     stdio transport: the MCP server executable
-  --arg <value>        one stdio argument (repeat the flag; replaces the list on edit)
-  --env <KEY=VALUE>    one stdio env var (repeat; edit merges key by key)
-  --url <url>          http transport: the Streamable HTTP endpoint (http/https)
-  --header <K:V>       one http header (repeat; edit merges key by key)
-  --enabled[=false]    whether the bridge connects this server (add default: true)
-
-A command entry and a url entry are exclusive; args/env belong to stdio,
-headers to http. Writes land in the mcp.yaml the loader reads under the
-canonical layout (block style, fixed field order, comments only above the
-top-level keys), atomically, then the live bridge swaps - no
-restart. Adding on a home with no mcp.yaml creates <home>/config/mcp.yaml.
-`
+// mcpSubcommand is the registration: one record, one handler.
+func mcpSubcommand(p *Plugin) agent.Subcommand {
+	return agent.Subcommand{CommandDoc: mcpDoc, Handler: cmdMCP(p)}
+}
 
 func cmdMCP(p *Plugin) func([]string) error {
-	return func(args []string) error {
+	return func(argv []string) error {
+		args, jsonMode := agent.SplitJSONFlag(argv)
 		if len(args) == 0 {
-			return mcpList(p, os.Stdout)
+			return mcpList(p, os.Stdout, jsonMode)
 		}
 		sub, rest := args[0], args[1:]
+		if agent.IsHelpToken(sub) {
+			fmt.Print(mcpHelp)
+			return nil
+		}
+		if v, ok := mcpDoc.FindVerb(sub); ok && len(rest) > 0 && agent.IsHelpToken(rest[0]) {
+			fmt.Print(mcpDoc.VerbHelpText(v))
+			return nil
+		}
 		switch sub {
 		case "list":
 			if len(rest) != 0 {
 				return fmt.Errorf("mcp list: unexpected argument %q (list takes none, omega mcp --help lists them)", rest[0])
 			}
-			return mcpList(p, os.Stdout)
+			return mcpList(p, os.Stdout, jsonMode)
 		case "add":
-			return mcpAdd(p, rest)
+			return mcpAdd(p, rest, jsonMode)
 		case "edit":
-			return mcpEdit(p, rest)
+			return mcpEdit(p, rest, jsonMode)
 		case "delete":
-			return mcpDelete(p, rest)
-		case "--help", "-h", "help":
-			fmt.Print(mcpHelp)
-			return nil
+			return mcpDelete(p, rest, jsonMode)
 		default:
 			fmt.Fprint(os.Stderr, mcpHelp)
 			return fmt.Errorf("unknown mcp subcommand %q", sub)
@@ -73,10 +99,13 @@ func cmdMCP(p *Plugin) func([]string) error {
 	}
 }
 
-func mcpList(p *Plugin, w io.Writer) error {
+func mcpList(p *Plugin, w io.Writer, jsonMode bool) error {
 	rep := StatusReport{Source: "none", Servers: []ServerStatus{}}
 	if active := p.activeBridge(); active != nil {
 		rep = active.Status()
+	}
+	if jsonMode {
+		return agent.AnswerJSON(w, "mcp list", rep, nil)
 	}
 	if len(rep.Servers) == 0 {
 		fmt.Fprintf(w, "[mcp] no servers configured (source: %s)\n", rep.Source)
@@ -172,7 +201,7 @@ func splitPairs(flagName, sep string, values []string) (map[string]string, error
 	return out, nil
 }
 
-func mcpAdd(p *Plugin, args []string) error {
+func mcpAdd(p *Plugin, args []string, jsonMode bool) error {
 	name, flagArgs, err := serverName("add", args)
 	if err != nil {
 		return err
@@ -204,10 +233,21 @@ func mcpAdd(p *Plugin, args []string) error {
 	}
 	rep, writeErr, reloadErr := p.saveServerAndReload(sc)
 	if writeErr != nil {
-		return fmt.Errorf("mcp add %s: %w", name, writeErr)
+		err := fmt.Errorf("mcp add %s: %w", name, writeErr)
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "mcp add", nil, err)
+		}
+		return err
 	}
 	if reloadErr != nil {
-		return fmt.Errorf("mcp add %s: reload: %w", name, reloadErr)
+		err := fmt.Errorf("mcp add %s: reload: %w", name, reloadErr)
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "mcp add", nil, err)
+		}
+		return err
+	}
+	if jsonMode {
+		return agent.AnswerJSON(os.Stdout, "mcp add", mcpSavedResult(rep, name), nil)
 	}
 	printMCPSaved(rep, name)
 	return nil
@@ -216,7 +256,7 @@ func mcpAdd(p *Plugin, args []string) error {
 // mcpEdit changes the named entry. The current definition is the base - only flags the
 // operator actually passed are applied, so `omega mcp edit docs --enabled=false` never
 // rewrites the command or the args.
-func mcpEdit(p *Plugin, args []string) error {
+func mcpEdit(p *Plugin, args []string, jsonMode bool) error {
 	name, flagArgs, err := serverName("edit", args)
 	if err != nil {
 		return err
@@ -285,16 +325,27 @@ func mcpEdit(p *Plugin, args []string) error {
 	}
 	rep, writeErr, reloadErr := p.saveServerAndReload(sc)
 	if writeErr != nil {
-		return fmt.Errorf("mcp edit %s: %w", name, writeErr)
+		err := fmt.Errorf("mcp edit %s: %w", name, writeErr)
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "mcp edit", nil, err)
+		}
+		return err
 	}
 	if reloadErr != nil {
-		return fmt.Errorf("mcp edit %s: reload: %w", name, reloadErr)
+		err := fmt.Errorf("mcp edit %s: reload: %w", name, reloadErr)
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "mcp edit", nil, err)
+		}
+		return err
+	}
+	if jsonMode {
+		return agent.AnswerJSON(os.Stdout, "mcp edit", mcpSavedResult(rep, name), nil)
 	}
 	printMCPSaved(rep, name)
 	return nil
 }
 
-func mcpDelete(p *Plugin, args []string) error {
+func mcpDelete(p *Plugin, args []string, jsonMode bool) error {
 	name, rest, err := serverName("delete", args)
 	if err != nil {
 		return err
@@ -304,13 +355,49 @@ func mcpDelete(p *Plugin, args []string) error {
 	}
 	rep, writeErr, reloadErr := p.deleteServerAndReload(name)
 	if writeErr != nil {
-		return fmt.Errorf("mcp delete %s: %w", name, writeErr)
+		err := fmt.Errorf("mcp delete %s: %w", name, writeErr)
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "mcp delete", nil, err)
+		}
+		return err
 	}
 	if reloadErr != nil {
-		return fmt.Errorf("mcp delete %s: reload: %w", name, reloadErr)
+		err := fmt.Errorf("mcp delete %s: reload: %w", name, reloadErr)
+		if jsonMode {
+			return agent.AnswerJSON(os.Stdout, "mcp delete", nil, err)
+		}
+		return err
+	}
+	if jsonMode {
+		return agent.AnswerJSON(os.Stdout, "mcp delete", mcpDeletedResult{Deleted: name, Remaining: len(rep.Servers)}, nil)
 	}
 	fmt.Printf("deleted server %q; %d server(s) remain\n", name, len(rep.Servers))
 	return nil
+}
+
+// savedMCPResult is the add/edit answer: the landed row plus the server count.
+type savedMCPResult struct {
+	Server *ServerStatus `json:"server,omitempty"`
+	Name   string        `json:"name"`
+	Count  int           `json:"servers"`
+}
+
+// mcpDeletedResult is the delete answer.
+type mcpDeletedResult struct {
+	Deleted   string `json:"deleted"`
+	Remaining int    `json:"servers"`
+}
+
+func mcpSavedResult(rep StatusReport, name string) savedMCPResult {
+	res := savedMCPResult{Name: name, Count: len(rep.Servers)}
+	for _, s := range rep.Servers {
+		if s.Name == name {
+			row := s
+			res.Server = &row
+			break
+		}
+	}
+	return res
 }
 
 // printMCPSaved reports the landed row (the same truth the HTTP route answers).
