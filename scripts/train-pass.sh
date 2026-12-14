@@ -1316,8 +1316,6 @@ CARD_RC=0
 for entry in "${BATCH[@]}"; do
   tid="${entry%%|*}"; bra="${entry#*|}"
   title="$(task_field "$tid" "title" || true)"
-  who="$(task_field "$tid" "assignee" || true)"
-  [ -n "$who" ] || who="?"
   # Heal the row, not only this pass: a landing that leaves branch_name NULL is
   # the same stale row a human repaired by hand before it could queue.
   if [ -z "$(task_field "$tid" branch_name || true)" ]; then
@@ -1375,7 +1373,7 @@ for entry in "${BATCH[@]}"; do
     drop_card 4
     continue
   fi
-  if ! git merge --no-ff -q -m "Merge card $tid: $(cut -c1-60 <<<"$title") (work by $who)" "$bra" 2>/dev/null; then
+  if ! git merge --no-ff -q -m "Merge card $tid: $(cut -c1-60 <<<"$title")" "$bra" 2>/dev/null; then
     note "conflict at the merge stage (post-rebase) for $tid"
     conflict_step "$tid" "$bra" "$pre"
     drop_card "$CARD_RC"
@@ -1508,7 +1506,7 @@ Bisect log: ${bisect_log:-<none>}"
       continue
     fi
     git checkout -q "$BASE"
-    if ! git merge --no-ff -q -m "Merge card $id: $(cut -c1-60 <<<"$(task_field "$id" title || true)") (work by $(task_field "$id" assignee || true))" "$bra" 2>/dev/null; then
+    if ! git merge --no-ff -q -m "Merge card $id: $(cut -c1-60 <<<"$(task_field "$id" title || true)")" "$bra" 2>/dev/null; then
       git merge --abort 2>/dev/null || true
       git checkout -q -f "$BASE" 2>/dev/null || true
       git reset -q --hard "$newpre"
