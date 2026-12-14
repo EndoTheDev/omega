@@ -738,7 +738,7 @@ for i in 1 2 3; do
   git -C "$REPO" add -A
   git -C "$REPO" commit -qm "feat(card): landing $i"
   git -C "$REPO" checkout -q dev
-  git -C "$REPO" merge --no-ff -q -m "Merge card t_l$i: landing $i (work by cody)" "wt/t_l$i"
+  git -C "$REPO" merge --no-ff -q -m "Merge card t_l$i: landing $i" "wt/t_l$i"
   git -C "$REPO" update-ref "refs/train/$(printf '%04d' "$i")-t_l$i" HEAD
 done
 TIP="$(git -C "$REPO" rev-parse dev)"
@@ -792,6 +792,15 @@ git -C "$REPO" rev-parse --verify -q refs/train/0002-t_cardB >/dev/null || badf 
 bisect_run --list
 seqs="$(grep -oE '^000[0-9]' "$HARNESS/run.out" | tr -d '\n')"
 [ "$seqs" = "00010002" ] || badf "S6: --list chain wrong (got $seqs)"
+# The batch merge subject ends at the title: the builder is not signed into
+# the history, and nothing follows the id and the title.
+subjects="$(git -C "$REPO" log --merges --format=%s dev)"
+grep -qF 'work by' <<<"$subjects" &&
+  badf "S6: a merge subject still signs its builder: $subjects"
+grep -qxF "Merge card t_cardA: Test card t_cardA" <<<"$subjects" ||
+  badf "S6: the batch subject must be the id plus its title: $subjects"
+grep -qxF "Merge card t_cardB: Test card t_cardB" <<<"$subjects" ||
+  badf "S6: the second batch subject must be the id plus its title: $subjects"
 
 echo "== S6b: zero-replay (patch already on dev) is LOUD, never a silent empty landing"
 ok
@@ -1234,6 +1243,11 @@ git -C "$REPO" add -A
 git -C "$REPO" commit -qm "feat(card): t_bi2 poison"
 git -C "$REPO" checkout -q dev
 card_branch t_bi3 30
+# A title past the 60-char cut: the re-land subject proves the cut is unchanged
+# by the message repair. The cut must land inside a word - git's message
+# cleanup strips a trailing space, so a cut on one compares unequal.
+long_title="Test card t_bi1 with a title long enough to reach the sixtieth character"
+sqlite3 "$KANBAN_DB" "UPDATE tasks SET title='$long_title' WHERE id='t_bi1';"
 # The discriminating gate: green on any tree without the poison, red on the
 # poisoned one - so the walk can name a landing and the anchors can pass.
 export TRAIN_GATES_CMD="pwd >>'$HARNESS/battery.log'; test ! -f bug.txt"
@@ -1264,6 +1278,15 @@ git -C "$REPO" rev-parse --verify -q refs/train/0003-t_bi3 >/dev/null && badf "S
 sqlite3 "$KANBAN_DB" "SELECT body FROM task_comments WHERE task_id='t_bi2';" |
   grep -q 'train-bisect names this card' ||
   badf "S15: the culprit must carry the attribution evidence"
+# The subject ends at the title, in the re-land path too: no builder ending,
+# and nothing after the cut title.
+subjects="$(git -C "$REPO" log --merges --format=%s dev)"
+grep -qF 'work by' <<<"$subjects" &&
+  badf "S15: a merge subject still signs its builder: $subjects"
+grep -qxF "Merge card t_bi1: $(cut -c1-60 <<<"$long_title")" <<<"$subjects" ||
+  badf "S15: the re-land subject must be the id plus its cut title: $subjects"
+grep -qxF "Merge card t_bi3: Test card t_bi3" <<<"$subjects" ||
+  badf "S15: the re-landed card's subject must be the id plus its title: $subjects"
 
 echo "== S16: a retried batch after an unattributed red lands every card (no false replay anomaly)"
 ok
