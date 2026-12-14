@@ -204,6 +204,25 @@ func TestModuleCommandNamesCoverTheRegistry(t *testing.T) {
 	}
 }
 
+// cwdUnmoved reports whether now is still the directory spelled work. One directory has
+// several spellings: os.Getwd answers the kernel's real path, while t.TempDir keeps the
+// env's spelling (on macOS /var/folders, a symlink to /private/var/folders), and a ".."
+// segment names the same place without being the same string. SameFile is the last word.
+func cwdUnmoved(now, work, want string) bool {
+	if now == work || now == want {
+		return true
+	}
+	nowInfo, err := os.Stat(now)
+	if err != nil {
+		return false
+	}
+	workInfo, err := os.Stat(work)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(nowInfo, workInfo)
+}
+
 // TestSwitchedOffCommandsAreNotFolders is the sweep: every module command answers the
 // switched-off line with code 2 from a directory that holds a folder of that name, and the
 // working directory never moves.
@@ -231,6 +250,12 @@ func TestSwitchedOffCommandsAreNotFolders(t *testing.T) {
 		t.Fatalf("chdir: %v", err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(start) })
+	// The expected spelling, resolved once: os.Getwd answers the real path (on macOS
+	// /private/var/... against t.TempDir's /var/... symlink spelling).
+	want := work
+	if real, err := filepath.EvalSymlinks(work); err == nil {
+		want = real
+	}
 
 	for _, name := range moduleCommandNames {
 		out, runErr := runCaptured(t, name, "list")
@@ -250,7 +275,7 @@ func TestSwitchedOffCommandsAreNotFolders(t *testing.T) {
 		if werr != nil {
 			t.Fatalf("getwd: %v", werr)
 		}
-		if now != work {
+		if !cwdUnmoved(now, work, want) {
 			t.Fatalf("omega %s list changed the working directory to %s", name, now)
 		}
 	}
@@ -267,8 +292,45 @@ func TestSwitchedOffCommandsAreNotFolders(t *testing.T) {
 	if code := exitCodeOf(runErr); code != 2 {
 		t.Errorf("omega nosuchcommand: exit code = %d, want 2", code)
 	}
-	if now, werr := os.Getwd(); werr == nil && now != work {
+	if now, werr := os.Getwd(); werr == nil && !cwdUnmoved(now, work, want) {
 		t.Errorf("omega nosuchcommand changed the working directory to %s", now)
+	}
+}
+
+// TestCwdUnmovedIgnoresPathSpelling is the comparison's own proof, on any platform: the
+// same directory spelled two ways counts as unmoved, a different directory does not.
+func TestCwdUnmovedIgnoresPathSpelling(t *testing.T) {
+	work := t.TempDir()
+	real, err := filepath.EvalSymlinks(work)
+	if err != nil {
+		t.Fatalf("EvalSymlinks: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(work, "hop"), 0o755); err != nil {
+		t.Fatalf("mkdir hop: %v", err)
+	}
+	// filepath.Join cleans ".." away, so the spelling is built by hand.
+	dotdot := filepath.Join(work, "hop") + string(os.PathSeparator) + ".."
+	other := t.TempDir()
+
+	cases := []struct {
+		name string
+		now  string
+		want bool
+	}{
+		{"identical spelling", work, true},
+		{"resolved symlink", real, true},
+		{"dot-dot segment", dotdot, true},
+		{"another directory", other, false},
+	}
+	for _, c := range cases {
+		if got := cwdUnmoved(c.now, work, real); got != c.want {
+			t.Errorf("%s: cwdUnmoved(%q, %q) = %v, want %v", c.name, c.now, work, got, c.want)
+		}
+	}
+	// The raw string compare this replaced reds on the dot-dot spelling; the cure is not
+	// cosmetic.
+	if dotdot == work {
+		t.Fatalf("the dot-dot spelling collapsed to %q, the case proves nothing", work)
 	}
 }
 
