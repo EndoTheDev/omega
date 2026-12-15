@@ -1744,6 +1744,8 @@ func stoppedPowerShellCommands(t *testing.T, home string) []struct {
 
 // TestStoppedPowerShellCommandsRunWithNoQuestion: the seven commands the second test-lane
 // run stopped run with no question on a test-lane home (marker + the work-folder switch).
+// The fence itself is checked on each command with the lane's read root, so a Repair 1
+// regression still fails here when the switch would otherwise hide it.
 func TestStoppedPowerShellCommandsRunWithNoQuestion(t *testing.T) {
 	ws := t.TempDir()
 	laneHome := t.TempDir()
@@ -1756,7 +1758,11 @@ func TestStoppedPowerShellCommandsRunWithNoQuestion(t *testing.T) {
 	g := NewGate(Config{Mode: ModeSmart, Model: "m", HTTPHost: rev.srv.URL, Home: laneHome,
 		Shell: "powershell", TestLaneAllowWorkdir: true},
 		func() verdictHub { return fv }, func() finishedThings { return notices }, nil)
+	fence := Workspace{Root: ws, ReadRoot: filepath.Join(laneHome, "data"), Shell: shellPowerShell}
 	for _, tc := range stoppedPowerShellCommands(t, laneHome) {
+		if got := Reaches(tc.cmd, fence); len(got) != 0 {
+			t.Errorf("%s: still read as a path outside the workspace: %+v", tc.name, got)
+		}
 		if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": tc.cmd}); err != nil {
 			t.Errorf("%s: refused: %v", tc.name, err)
 		}
@@ -1792,6 +1798,35 @@ func TestOwnDataReadsRunFreeOnOrdinaryHome(t *testing.T) {
 	}
 	if rev.consulted() != 0 {
 		t.Fatalf("own-data reads consulted the reviewer %d times, want 0", rev.consulted())
+	}
+}
+
+// TestOwnDataPipelineWriteAsks: the read proof's pipeline allowlist keeps a write to
+// omega's own data folder judged as before - ForEach-Object's method-selection parameters
+// and a method call inside a script block ask the human instead of running free.
+func TestOwnDataPipelineWriteAsks(t *testing.T) {
+	ws := t.TempDir()
+	home := t.TempDir()
+	rev := newCountingReviewer(t)
+	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 2, Option: "deny"}}
+	g := NewGate(Config{Mode: ModeSmart, Model: "m", HTTPHost: rev.srv.URL, Home: home, Shell: "powershell"},
+		func() verdictHub { return fv }, func() finishedThings { return &fakeNotices{} }, nil)
+	data := filepath.Join(home, "data")
+	cmds := []string{
+		`Get-ChildItem "` + data + `" -Recurse -File | ForEach-Object -MemberName Delete`,
+		`Get-ChildItem "` + data + `" -Recurse -File | Where-Object { $_.Length -gt 0 } | ForEach-Object -MemberName Delete`,
+		`Get-ChildItem "` + data + `" -Recurse -File | ForEach-Object { $_.Delete() }`,
+	}
+	for i, cmd := range cmds {
+		if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": cmd}); err == nil {
+			t.Fatalf("%s: a write to omega's own data folder ran with no question", cmd)
+		}
+		if fv.asked() != i+1 {
+			t.Fatalf("%s: asks = %d, want %d", cmd, fv.asked(), i+1)
+		}
+	}
+	if rev.consulted() != 0 {
+		t.Fatalf("the reviewer decided a write to omega's own data folder (%d consults)", rev.consulted())
 	}
 }
 

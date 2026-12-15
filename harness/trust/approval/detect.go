@@ -585,8 +585,8 @@ var readCommands = set(
 // psReadCommands are the PowerShell readers: the cmdlets and aliases that only read a
 // file or a listing. They join the read proof only when the host shell is PowerShell.
 // The pipeline object cmdlets (select-object, foreach-object, where-object, sort-object)
-// pass objects through; their arguments are checked by readOnlyPipelineArgs so a script
-// block that writes or runs a command still fails the proof.
+// pass objects through; their arguments are checked against an allowlist by
+// readOnlyPipelineArgs so a script block that writes or runs a command fails the proof.
 var psReadCommands = set(
 	"get-content", "gc", "select-string", "sls", "get-childitem", "gci",
 	"get-item", "gi", "get-location", "gl", "get-filehash", "measure-object",
@@ -595,6 +595,22 @@ var psReadCommands = set(
 
 // psPipelineCmds are the PowerShell cmdlets whose arguments can carry a script block.
 var psPipelineCmds = set("select-object", "foreach-object", "where-object", "sort-object")
+
+// psPipelineParams are the parameters a pipeline cmdlet may take in the read proof:
+// paging, property selection and ordering. Any other parameter fails the proof, which is
+// what keeps ForEach-Object's -MemberName and -ArgumentList (any method on the piped
+// object, Delete included) and every prefix abbreviation of them out.
+var psPipelineParams = set(
+	"property", "expandproperty", "excludeproperty", "inputobject", "value",
+	"first", "last", "skip", "skiplast", "unique", "index",
+	"descending", "casesensitive", "caseinsensitive", "stable", "top", "bottom")
+
+// psCompareOps are the comparison and logical operators a Where-Object script block may
+// carry. Their c- and i- prefixed variants are accepted beside the bare form.
+var psCompareOps = set(
+	"eq", "ne", "gt", "ge", "lt", "le", "like", "notlike", "match", "notmatch",
+	"contains", "notcontains", "in", "notin", "replace", "split", "is", "isnot",
+	"and", "or", "xor", "not")
 
 // readOnlyCommand certifies a command as a read: every piece of it is on the read list
 // and nothing is redirected. Only such a command gets the omega-data read exemption - an
@@ -619,12 +635,12 @@ func readOnlyCommand(command, shell string) bool {
 
 // readOnlySegment proves one command piece: no redirect, and the command word is a known
 // reader. sed with an in-place flag rewrites its file, so it fails the proof. A PowerShell
-// pipeline cmdlet's arguments are checked for a command word or redirect hidden in a
-// script block: ForEach-Object { Remove-Item x } is not a read.
-func readOnlySegment(toks []string, shell string) bool {
+// pipeline cmdlet's arguments are held to the read-proof allowlist: a script block that
+// runs a command or a method fails it.
+func readOnlySegment(toks []rawToken, shell string) bool {
 	for _, tok := range toks {
-		if _, _, isRedirect := redirectWrite(tok); isRedirect {
-			if windowsNullRedirect(tok, shell) {
+		if _, _, isRedirect := redirectWrite(tok.text); isRedirect {
+			if windowsNullRedirect(tok.text, shell) {
 				continue
 			}
 			return false
@@ -632,7 +648,7 @@ func readOnlySegment(toks []string, shell string) bool {
 	}
 	i := 0
 	for i < len(toks) {
-		if eq := strings.Index(toks[i], "="); eq > 0 && assignmentName(toks[i][:eq]) {
+		if eq := strings.Index(toks[i].text, "="); eq > 0 && assignmentName(toks[i].text[:eq]) {
 			i++ // FOO=bar before the command word
 			continue
 		}
@@ -641,7 +657,7 @@ func readOnlySegment(toks []string, shell string) bool {
 	if i == len(toks) {
 		return true // a bare assignment runs no command
 	}
-	name := strings.ToLower(baseWord(toks[i]))
+	name := strings.ToLower(baseWord(toks[i].text))
 	if !readCommands[name] && !(shell == shellPowerShell && psReadCommands[name]) {
 		return false
 	}
@@ -649,7 +665,8 @@ func readOnlySegment(toks []string, shell string) bool {
 		return false
 	}
 	if name == "sed" {
-		for _, a := range toks[i+1:] {
+		for _, tok := range toks[i+1:] {
+			a := tok.text
 			// -i, -i.bak, -ni (an in-place flag glued onto others), --in-place
 			glued := strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") &&
 				strings.ContainsRune(a[1:], 'i')
@@ -661,74 +678,215 @@ func readOnlySegment(toks []string, shell string) bool {
 	return true
 }
 
-// readOnlyPipelineArgs checks the arguments of a PowerShell pipeline cmdlet: no redirect
-// and no command word from the rule vocabularies or interpreter sets, so a script block
-// that runs anything with an effect fails the read proof while a member access such as
-// { $_.Line } passes.
-func readOnlyPipelineArgs(args []string) bool {
+// readOnlyPipelineArgs checks a PowerShell pipeline cmdlet's arguments against an
+// allowlist: safe parameters, plain values, and script blocks whose tokens are only
+// member access, comparison operators and literals. A method call, a .NET type literal,
+// a nested command or a redirect each needs a character or a token outside that list, so
+// it fails the read proof and the command is judged as before. A script block split by a
+// separator arrives with unbalanced braces and fails the same way.
+func readOnlyPipelineArgs(args []rawToken) bool {
+	depth := 0
 	for _, a := range args {
-		if _, _, isRedirect := redirectWrite(a); isRedirect {
+		if _, _, isRedirect := redirectWrite(a.text); isRedirect {
 			return false
 		}
-		for _, piece := range commandPieces(a) {
-			if forbiddenPipelineWord(piece) {
-				return false
+		if !psPipelineArg(a, &depth) {
+			return false
+		}
+	}
+	return depth == 0
+}
+
+// psPipelineArg checks one argument token of a pipeline cmdlet, tracking whether it sits
+// inside a script block. A quoted token is a literal; braces in unquoted tokens open and
+// close a block.
+func psPipelineArg(tok rawToken, depth *int) bool {
+	if tok.quoted {
+		if *depth == 0 {
+			return psPlainArgRunes(tok.text)
+		}
+		return psScriptRunes(tok.text)
+	}
+	rs := []rune(tok.text)
+	if *depth == 0 && !strings.ContainsAny(tok.text, "{}") {
+		return psPlainArgToken(tok)
+	}
+	for len(rs) > 0 {
+		if *depth == 0 {
+			if rs[0] != '{' {
+				return false // a brace glued to a plain argument
 			}
+			*depth = 1
+			rs = rs[1:]
+			continue
+		}
+		if rs[0] == '}' {
+			*depth = 0
+			rs = rs[1:]
+			continue
+		}
+		end := -1
+		for i, r := range rs {
+			if r == '{' || r == '}' {
+				end = i
+				break
+			}
+		}
+		piece := rs
+		if end >= 0 {
+			piece = rs[:end]
+			if rs[end] == '{' {
+				return false // a nested block never belongs to a safe read
+			}
+			rs = rs[end:]
+		} else {
+			rs = nil
+		}
+		if !psScriptToken(rawToken{text: string(piece)}) {
+			return false
 		}
 	}
 	return true
 }
 
-// commandPieces splits one argument token into identifier pieces (a script block's
-// Remove-Item arrives glued to braces and punctuation).
-func commandPieces(tok string) []string {
-	var out []string
-	var cur strings.Builder
-	flush := func() {
-		if cur.Len() > 0 {
-			out = append(out, strings.ToLower(strings.Trim(cur.String(), "-")))
-			cur.Reset()
+// psPlainArgToken checks a pipeline cmdlet argument outside a script block: a parameter
+// from the allowlist (with an optional glued value) or a plain value.
+func psPlainArgToken(tok rawToken) bool {
+	if strings.HasPrefix(tok.text, "-") {
+		name, val, glued := strings.Cut(strings.ToLower(tok.text), ":")
+		if !psPipelineParams[strings.TrimPrefix(name, "-")] && !psOperatorWord(name) {
+			return false
 		}
+		return !glued || psPlainArgRunes(val)
 	}
-	for _, r := range tok {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
-			cur.WriteRune(r)
-			continue
-		}
-		flush()
-	}
-	flush()
-	return out
+	return psPlainArgRunes(tok.text)
 }
 
-// forbiddenPipelineWord reports a word that gives a pipeline cmdlet's argument an effect:
-// any command word from the plain, PowerShell or cmd rules, an interpreter, or a package
-// manager tool and its action words.
-func forbiddenPipelineWord(w string) bool {
-	if w == "" {
-		return false
+// psScriptToken checks one word inside a script block: a member access, a comparison or
+// logical operator, or a number. A bare command word fails the proof.
+func psScriptToken(tok rawToken) bool {
+	if tok.quoted {
+		return psScriptRunes(tok.text)
 	}
-	for _, rules := range [][]plainRule{plainRules, psPlainRules, cmdPlainRules} {
-		for _, r := range rules {
-			if r.words[w] {
-				return true
-			}
-		}
-	}
-	if interpreters[w] || windowsInterpreters[w] {
+	if tok.text == "" {
 		return true
 	}
-	for _, r := range actionRules {
-		if _, ok := r.tool[w]; ok {
+	if strings.HasPrefix(tok.text, "$") {
+		return psMemberAccess(tok.text)
+	}
+	if strings.HasPrefix(tok.text, "-") {
+		if psNumberLiteral(tok.text) {
 			return true
 		}
-		for _, acts := range r.tool {
-			if acts[w] {
-				return true
-			}
+		return psOperatorWord(tok.text)
+	}
+	return psNumberLiteral(tok.text)
+}
+
+// psMemberAccess reports a variable or member chain: $_ , $_.Line , $_.FullName .
+func psMemberAccess(tok string) bool {
+	if len(tok) < 2 || tok[0] != '$' {
+		return false
+	}
+	prevDot := false
+	for _, r := range tok[1:] {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_':
+			prevDot = false
+		case r == '.' && !prevDot:
+			prevDot = true
+		default:
+			return false
 		}
 	}
+	return !prevDot
+}
+
+// psNumberLiteral reports a PowerShell number literal: 0, 12, 1.5, -1.
+func psNumberLiteral(s string) bool {
+	s = strings.TrimPrefix(s, "-")
+	if s == "" {
+		return false
+	}
+	dot := false
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+		case r == '.' && !dot:
+			dot = true
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// psOperatorWord reports a PowerShell comparison or logical operator word, with or
+// without its leading dash, including the c- and i- case-sensitive variants.
+func psOperatorWord(w string) bool {
+	w = strings.ToLower(strings.TrimPrefix(w, "-"))
+	if psCompareOps[w] {
+		return true
+	}
+	if len(w) > 1 && (w[0] == 'c' || w[0] == 'i') && psCompareOps[w[1:]] {
+		switch w[1:] {
+		case "and", "or", "xor", "not":
+			return false
+		}
+		return true
+	}
 	return false
+}
+
+// psPlainArgRunes is the character allowlist for a plain pipeline argument value: a
+// property name, a number, a path or a word. Anything carrying code punctuation fails.
+func psPlainArgRunes(s string) bool {
+	if s == "" {
+		return false
+	}
+	prevColon := false
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9':
+		case r == '_' || r == '-' || r == '.' || r == ',' || r == '/' || r == '\\' ||
+			r == '*' || r == '?' || r == '+' || r == '=' || r == '@' || r == '%' || r == '~':
+		case r == ':':
+			if prevColon {
+				return false
+			}
+			prevColon = true
+			continue
+		default:
+			return false
+		}
+		prevColon = false
+	}
+	return true
+}
+
+// psScriptRunes is the character allowlist for a quoted literal inside a script block.
+// Parentheses, brackets, commas, redirects, statement separators and :: each carry a
+// method call, an index, a pipeline or a type literal, so they fail the proof.
+func psScriptRunes(s string) bool {
+	prevColon := false
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9':
+		case r == '_' || r == '$' || r == '.' || r == '-' || r == '/' || r == '\\' ||
+			r == '*' || r == '?' || r == '+' || r == '=' || r == '!' || r == ' ' || r == '	' ||
+			r == '\'' || r == '"' || r == '{' || r == '}':
+		case r == ':':
+			if prevColon {
+				return false
+			}
+			prevColon = true
+			continue
+		default:
+			return false
+		}
+		prevColon = false
+	}
+	return true
 }
 
 // rawSegments splits a command into its command pieces at the shell operators that start
@@ -736,15 +894,17 @@ func forbiddenPipelineWord(w string) bool {
 // characters inside the token, so 2>out.txt stays one word. Parse's tokeniser eats
 // backslashes (a windows path arrives as fragments), so the read proof reads the text
 // itself.
-func rawSegments(command string) [][]string {
-	var segs [][]string
-	var seg []string
+func rawSegments(command string) [][]rawToken {
+	var segs [][]rawToken
+	var seg []rawToken
 	var cur strings.Builder
 	var quote rune
+	quoted := false
 	flushWord := func() {
 		if cur.Len() > 0 {
-			seg = append(seg, cur.String())
+			seg = append(seg, rawToken{text: cur.String(), quoted: quoted})
 			cur.Reset()
+			quoted = false
 		}
 	}
 	flushSeg := func() {
@@ -765,6 +925,9 @@ func rawSegments(command string) [][]string {
 				cur.WriteRune(r)
 			}
 		case r == '\'' || r == '"':
+			if cur.Len() == 0 {
+				quoted = true
+			}
 			quote = r
 		case r == ' ' || r == '	' || r == '\r':
 			flushWord()

@@ -210,6 +210,7 @@ func TestPowerShellPipelineReadCertifiesOwnData(t *testing.T) {
 		"Get-Content \"" + result + "\" | Select-Object -Skip 80",
 		"Select-String -Path '" + result + "' -Pattern 'help|golden' | ForEach-Object { $_.Line } | Select-Object -First 60",
 		"Get-ChildItem -Recurse -File | Where-Object { $_.FullName -notmatch '\\\\.git\\\\' } | Sort-Object FullName",
+		"Get-Content \"" + result + "\" | Where-Object { $_.Length -gt 0 } | Select-Object FullName",
 	}
 	for _, cmd := range pass {
 		if got := Reaches(cmd, fence); len(got) != 0 {
@@ -219,6 +220,11 @@ func TestPowerShellPipelineReadCertifiesOwnData(t *testing.T) {
 	ask := []string{
 		"Get-Content \"" + result + "\" | ForEach-Object { Remove-Item '" + filepath.Join(own, "out.txt") + "' }",
 		"Select-String -Path '" + result + "' -Pattern 'x' | Where-Object { Set-Content '" + filepath.Join(own, "x.txt") + "' 'y' }",
+		`Get-ChildItem "` + data + `" -Recurse -File | ForEach-Object -MemberName Delete`,
+		`Get-ChildItem "` + data + `" -Recurse -File | Where-Object { $_.Length -gt 0 } | ForEach-Object -MemberName Delete`,
+		`Get-Content "` + result + `" | ForEach-Object -MemberName Delete`,
+		`Get-Content "` + result + `" | ForEach-Object -ArgumentList 'Delete' Delete`,
+		`Get-Content "` + result + `" | ForEach-Object { $_.Delete() }`,
 	}
 	for _, cmd := range ask {
 		if got := Reaches(cmd, fence); len(got) == 0 {

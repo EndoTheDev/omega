@@ -468,9 +468,10 @@ func (tz *tokenizer) runWindows(input string, ps bool) error {
 
 // psHereString reads one PowerShell here-string starting at rs[i] (`@'` or `@"` at the
 // end of a line). The literal body runs to a line that starts with the matching quote and
-// '@'. Nothing inside the body is code: quotes, newlines and comment slashes stay text.
-// An unterminated here-string consumes the rest of the input and reports closed=false so
-// the tokeniser fails visible instead of flipping into a quote state the body opened.
+// '@' and holds nothing else, as PowerShell's terminator rule requires. Nothing inside
+// the body is code: quotes, newlines and comment slashes stay text. An unterminated
+// here-string consumes the rest of the input and reports closed=false so the tokeniser
+// fails visible instead of flipping into a quote state the body opened.
 func psHereString(rs []rune, i int) (body string, end int, ok, closed bool) {
 	if i+2 >= len(rs) || rs[i] != '@' || (rs[i+1] != '\'' && rs[i+1] != '"') {
 		return "", 0, false, false
@@ -484,7 +485,8 @@ func psHereString(rs []rune, i int) (body string, end int, ok, closed bool) {
 		start++
 	}
 	for k := start; k < len(rs); {
-		if k+1 < len(rs) && rs[k] == quote && rs[k+1] == '@' {
+		atLineStart := k == start || rs[k-1] == '\n'
+		if atLineStart && k+1 < len(rs) && rs[k] == quote && rs[k+1] == '@' && blankRestOfLine(rs, k+2) {
 			return string(rs[start:k]), k + 2, true, true
 		}
 		for k < len(rs) && rs[k] != '\n' {
@@ -495,6 +497,17 @@ func psHereString(rs []rune, i int) (body string, end int, ok, closed bool) {
 		}
 	}
 	return string(rs[start:]), len(rs), true, false
+}
+
+// blankRestOfLine reports whether only spaces, tabs or a carriage return follow a
+// here-string terminator before the line ends.
+func blankRestOfLine(rs []rune, k int) bool {
+	for ; k < len(rs) && rs[k] != '\n'; k++ {
+		if rs[k] != ' ' && rs[k] != '	' && rs[k] != '\r' {
+			return false
+		}
+	}
+	return true
 }
 
 // psHereStringPlaceholder replaces a here-string body in the text-level checks: one word
