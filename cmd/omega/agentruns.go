@@ -68,6 +68,59 @@ func (c *agentRuns) agent(_ context.Context, name string) (*agent.Agent, error) 
 	return ag, nil
 }
 
+// runInterruptedText is the result an unanswered call of a saved wire lands when a helper
+// follow-up resumes it: the same wording the chat's boot sweep gives a result a restart
+// lost.
+const runInterruptedText = "[interrupted: the tool result was lost to a restart - the call never reported; inspect its effects and retry if needed]"
+
+// createHelperSession records a helper's chat in the store the named agent opens. The
+// session is the agent's own listed chat (the same door the agent roster's new chat uses):
+// the store binds it to the agent name when it carries that surface.
+func createHelperSession(ctx context.Context, st agent.StoreProvider, id, agentName string) error {
+	if as, ok := st.(agent.AgentSessionStore); ok {
+		if err := as.CreateAgentSession(ctx, id, "", "", agentName); err != nil {
+			return fmt.Errorf("run: create helper session: %w", err)
+		}
+		return nil
+	}
+	if err := st.CreateSession(ctx, id, "", ""); err != nil {
+		return fmt.Errorf("run: create helper session: %w", err)
+	}
+	return nil
+}
+
+// unfinishedResumeCalls is the helper's resume route: the saved wire's last assistant
+// message asks for calls no result answered (the run that made them died mid-turn). Each
+// call lands the interrupted result the chat's boot sweep gives a lost call, so the
+// follow-up continues the same turn instead of handing the provider an unanswered call.
+func unfinishedResumeCalls(history []core.Message) []agent.ResumeCall {
+	answered := map[string]bool{}
+	for _, msg := range history {
+		switch m := msg.(type) {
+		case core.ToolResult:
+			answered[m.ToolCallID] = true
+		case core.YieldResult:
+			answered[m.ToolCallID] = true
+		}
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		a, ok := history[i].(core.Assistant)
+		if !ok || len(a.ToolCalls) == 0 {
+			continue
+		}
+		var out []agent.ResumeCall
+		for _, call := range a.ToolCalls {
+			if call.ID == "" || answered[call.ID] {
+				continue
+			}
+			res := core.NewToolResult(runInterruptedText, call.ID, true)
+			out = append(out, agent.ResumeCall{ToolCall: call, Result: &res})
+		}
+		return out
+	}
+	return nil
+}
+
 // close dismounts every home this cache built - the store handles, the
 // module registrations and the goroutine fence go back to the unmounted
 // census. Only a caller that owns a process-lifetime boundary needs it

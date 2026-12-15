@@ -266,6 +266,33 @@ func TestPrintRunAnswerAgentFormNamesTheAgent(t *testing.T) {
 	}
 }
 
+// TestPrintRunAnswerNamesTheHelperSession is the plain answer's session half: a named
+// agent's run names its saved chat on stderr with the agent line, while stdout stays the
+// answer; a delegated child (named false) prints no session line.
+func TestPrintRunAnswerNamesTheHelperSession(t *testing.T) {
+	jsonAnswer = false
+	defer func() { jsonAnswer = false }()
+
+	out, errOut, err := captureRunIO(t, func() error { return printRunAnswer("scout", "the answer\n", "sess-helper", true) })
+	if err != nil {
+		t.Fatalf("print: %v", err)
+	}
+	if out != "the answer\n" {
+		t.Errorf("stdout = %q, want the answer alone", out)
+	}
+	if !strings.Contains(errOut, "[omega] session sess-helper") {
+		t.Errorf("stderr = %q, want the session line", errOut)
+	}
+
+	_, errOut, err = captureRunIO(t, func() error { return printRunAnswer("scout", "done\n", "sess-1", false) })
+	if err != nil {
+		t.Fatalf("print delegated: %v", err)
+	}
+	if strings.Contains(errOut, "session") {
+		t.Errorf("a non-helper answer printed a session line: %q", errOut)
+	}
+}
+
 // TestPrintRunAnswerDelegatedChildIsUnchanged pins the wake contract: a child runs as the
 // agent OMEGA_AGENT names, not as a word of its argv, so its answer stays exactly what it
 // was - the whole text, no header, no cut.

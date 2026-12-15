@@ -13,6 +13,7 @@ omega <path>          start the loop in <path> (chdir first)
 omega chat            explicit alias for the CLI loop
 omega setup           the first-run wizard: provider, model, api key; writes config.yaml
 omega run <prompt>    run one prompt to stdout
+omega run <task> <agent> [<id>]     run one task as a named agent; the helper chat id continues it
 omega run --session <id> <prompt>   run bound to an existing session (the wake contract)
 omega serve           start the HTTP server (SSE streaming)
 omega export <id|label> [output]   export a session as JSONL
@@ -188,6 +189,44 @@ omega run fix this @docs/cli.md    # file args ride along as context/images
 
 Exit code is 1 and `omega: agent: <error>` prints to stderr when the
 run ends with an error event.
+
+#### Helper runs: `omega run <task> <agent> [<id>]`
+
+A trailing word that names a configured agent (`omega agents list`) runs the
+prompt as that agent. An agent run is a helper: it is a saved chat, and the
+answer returns that chat's session id.
+
+The first run, `omega run <task> <agent>`, creates a session for the helper in
+the agent's own store (`agents/<name>/data/omega.db`, bound to the agent and
+listed in its chat list) and persists every finished message through a
+TurnSink - its steps included - like any saved chat. The answer carries the
+session id: `[omega] session <id>` on stderr beside the
+`[omega] running as agent <agent>` line, and the `session` field of the
+`--json` record. stdout stays the answer alone.
+
+```bash
+omega run "summarize the open cards" scout                # a new helper chat; prints its id
+omega run "what did you find in card 12?" scout 9f2c...   # follow up on that chat
+omega run --json "summarize the open cards" scout         # {"session": "<id>", ...}
+```
+
+A follow-up puts the session id after the agent: `omega run <task> <agent>
+<id>`. The run loads the saved chat (its compact blocks included), answers
+with everything the helper knew before, and appends the new turn to the same
+session. The id may point at any existing session the agent's store holds; a
+typo'd id errors rather than starting a new chat. The agent of the id form is
+read before the id, so a word behind a named agent is that id - never prompt
+text run on the home agent. `--session <id>` keeps its own contract: it binds
+an existing session and persists the run, without loading the chat's history.
+
+A helper is kept until its chat is deleted: there is no helper timer. The
+session survives a restart, and an unfinished helper run (the process died
+mid tool call) continues on the next follow-up: the call the saved wire left
+unanswered lands the interrupted result the chat's boot sweep uses, and the
+turn carries on.
+
+The store module is the helper's chat. With the store module switched off,
+`omega run <task> <agent>` refuses before anything runs and names the switch.
 
 `--session <id>` binds the run to an EXISTING session: the run persists
 every finished message through a TurnSink - input included, provider-
