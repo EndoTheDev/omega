@@ -97,11 +97,14 @@ func set(words ...string) wordSet {
 	return m
 }
 
-// Plain vocabulary rules: any of these words anywhere in a segment's parsed words.
-var plainRules = []struct {
+// plainRule is one vocabulary rule: the rule's name and the command words that fire it.
+type plainRule struct {
 	name  string
 	words wordSet
-}{
+}
+
+// Plain vocabulary rules: any of these words anywhere in a segment's parsed words.
+var plainRules = []plainRule{
 	{"system-control", set(
 		"systemctl", "service", "sv", "rc-service", "rc-update", "reboot",
 		"shutdown", "poweroff", "halt", "timedatectl", "hostnamectl",
@@ -133,6 +136,26 @@ var interpreters = set(
 	"bash", "sh", "zsh", "bash5", "dash", "ksh", "ash", "source", "node",
 	"deno", "python", "python2", "python3", "pypy", "pypy3", "perl",
 	"ruby", "php", "lua", "npx", "uvx", "bun", "javac")
+
+// windowsInterpreters are the Windows shells and scripting hosts: a command that hands
+// code to one of them is judged as a POSIX interpreter invocation is, but only when the
+// host shell is a Windows one (`cmd` is also a common placeholder word in POSIX tests).
+var windowsInterpreters = set("powershell", "pwsh", "cmd", "cscript", "mshta")
+
+// interpreterWord is the command word for interpreter matching: the bare name,
+// lowercased (Windows command names are case-insensitive) with a .exe suffix dropped.
+func interpreterWord(w string) string {
+	return strings.TrimSuffix(strings.ToLower(baseWord(w)), ".exe")
+}
+
+// isInterpreterWord reports an interpreter for the host shell's language.
+func isInterpreterWord(w, shell string) bool {
+	b := interpreterWord(w)
+	if interpreters[b] {
+		return true
+	}
+	return (shell == shellPowerShell || shell == shellCmd) && windowsInterpreters[b]
+}
 
 // interpreterInerts are interpreter args that execute nothing.
 var interpreterInerts = set(
@@ -738,11 +761,11 @@ func assessSegment(seg Segment, shell string) []string {
 	// interpreter invocation (any interpreter, any position): flag when the segment would
 	// run code the reviewer cannot certify - a bare REPL, a code-carrying flag, or an
 	// unvetted arg.
-	if segHitsInterpreter(seg) {
+	if segHitsInterpreter(seg, shell) {
 		invoked, work := false, 0
 		for _, w := range seg.Words {
-			b := baseWord(w)
-			if interpreters[b] {
+			b := interpreterWord(w)
+			if isInterpreterWord(w, shell) {
 				invoked = true
 				continue
 			}
@@ -770,28 +793,12 @@ func assessSegment(seg Segment, shell string) []string {
 			break
 		}
 	}
-	for _, r := range plainRules {
-		for _, w := range seg.Words {
-			b := baseWord(w)
-			if b == "" || r.words[b] {
-				if b == "" {
-					continue
-				}
-				fired[r.name] = true
-				break
-			}
-		}
-	}
-	if shell == shellPowerShell {
-		for _, r := range psPlainRules {
-			for _, w := range seg.Words {
-				b := strings.ToLower(baseWord(w))
-				if b != "" && r.words[b] {
-					fired[r.name] = true
-					break
-				}
-			}
-		}
+	hitPlainRules(seg, plainRules, false, fired)
+	switch shell {
+	case shellPowerShell:
+		hitPlainRules(seg, psPlainRules, true, fired)
+	case shellCmd:
+		hitPlainRules(seg, cmdPlainRules, true, fired)
 	}
 	for _, r := range actionRules {
 		if actionsHit(seg, r.tool) {
@@ -814,6 +821,23 @@ func assessSegment(seg Segment, shell string) []string {
 		out = append(out, r)
 	}
 	return out
+}
+
+// hitPlainRules fires each rule whose word set names a word of the segment. Windows
+// shells match command names case-insensitively; POSIX shells do not.
+func hitPlainRules(seg Segment, rules []plainRule, fold bool, fired map[string]bool) {
+	for _, r := range rules {
+		for _, w := range seg.Words {
+			b := baseWord(w)
+			if fold {
+				b = strings.ToLower(b)
+			}
+			if b != "" && r.words[b] {
+				fired[r.name] = true
+				break
+			}
+		}
+	}
 }
 
 // actionsHit walks forward from every tool word.
@@ -853,9 +877,9 @@ func gitHardFlagsHit(seg Segment) bool {
 	return false
 }
 
-func segHitsInterpreter(seg Segment) bool {
+func segHitsInterpreter(seg Segment, shell string) bool {
 	for _, w := range seg.Words {
-		if interpreters[baseWord(w)] {
+		if isInterpreterWord(w, shell) {
 			return true
 		}
 	}
@@ -927,10 +951,7 @@ func secretMaterialHit(seg Segment) bool {
 
 // psPlainRules are the PowerShell cmdlets whose effect matches a plain rule: a removal
 // or write is judged exactly as its POSIX names are; command names match case-insensitively.
-var psPlainRules = []struct {
-	name  string
-	words wordSet
-}{
+var psPlainRules = []plainRule{
 	{"process-control", set("stop-process", "spps", "taskkill")},
 	{"system-control", set(
 		"restart-computer", "stop-computer", "set-service", "stop-service",
@@ -942,6 +963,17 @@ var psPlainRules = []struct {
 		"rni", "set-item", "si")},
 	{"network-egress", set("invoke-webrequest", "iwr", "invoke-restmethod", "irm")},
 	{"dynamic-exec", set("invoke-expression", "iex")},
+}
+
+// cmdPlainRules are the cmd.exe commands whose effect matches a plain rule. The host's
+// default shell on Windows is cmd, so a cmd removal, service change or format is judged
+// there exactly as the PowerShell name is judged in PowerShell.
+var cmdPlainRules = []plainRule{
+	{"process-control", set("taskkill")},
+	{"system-control", set("shutdown", "reg", "net", "sc", "format")},
+	{"file-writes", set(
+		"del", "erase", "rd", "rmdir", "move", "copy", "xcopy", "robocopy",
+		"ren", "rename")},
 }
 
 // windowsNullRedirect reports a Windows shell discard redirect: PowerShell's `>$null`

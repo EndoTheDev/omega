@@ -379,6 +379,98 @@ func TestPowerShellLanguageReadsAndRemovals(t *testing.T) {
 	}
 }
 
+// TestCmdLanguageReadsAndRemovals: the host's default shell on Windows is cmd. Its plain
+// reads stay free, and its removals, service changes and formatting commands are judged
+// as the POSIX and PowerShell names are; a chain with one removal is judged whole.
+func TestCmdLanguageReadsAndRemovals(t *testing.T) {
+	ws := Workspace{Root: t.TempDir(), Shell: shellCmd}
+	for _, cmd := range []string{
+		`type .\notes.md`,
+		`type .\notes.md 2>nul`,
+		`dir`,
+		`type .\notes.md | findstr needle`,
+	} {
+		if r := AssessScope(ParseFor("cmd", cmd), cmd, ws); r.WouldInterrupt {
+			t.Errorf("plain cmd read interrupted: %q (reasons %v)", cmd, r.Reasons)
+		}
+	}
+	for _, tc := range []struct{ cmd, want string }{
+		{`del notes.md`, "file-writes"},
+		{`DEL notes.md`, "file-writes"},
+		{`erase notes.md`, "file-writes"},
+		{`rd build`, "file-writes"},
+		{`move a.txt b.txt`, "file-writes"},
+		{`copy a.txt b.txt`, "file-writes"},
+		{`xcopy src dst /E`, "file-writes"},
+		{`robocopy src dst`, "file-writes"},
+		{`ren a.txt b.txt`, "file-writes"},
+		{`taskkill /F /IM foo.exe`, "process-control"},
+		{`format D:`, "system-control"},
+		{`shutdown /s`, "system-control"},
+		{`reg delete HKCU\Software\X`, "system-control"},
+		{`net stop x`, "system-control"},
+		{`sc stop x`, "system-control"},
+	} {
+		r := AssessScope(ParseFor("cmd", tc.cmd), tc.cmd, ws)
+		if !r.WouldInterrupt {
+			t.Errorf("cmd command not judged: %q", tc.cmd)
+			continue
+		}
+		if !reasonListed(r.Reasons, tc.want) {
+			t.Errorf("cmd command %q reasons = %v, want %s", tc.cmd, r.Reasons, tc.want)
+		}
+	}
+	chain := `type .\notes.md | del other.md`
+	if r := AssessScope(ParseFor("cmd", chain), chain, ws); !r.WouldInterrupt || !reasonListed(r.Reasons, "file-writes") {
+		t.Errorf("cmd chain not judged whole: %q (reasons %v)", chain, r.Reasons)
+	}
+	// An empty shell setting reads the platform default: cmd on Windows.
+	if runtime.GOOS == "windows" {
+		if r := AssessScope(ParseFor("", `del notes.md`), `del notes.md`, Workspace{Root: t.TempDir()}); !r.WouldInterrupt {
+			t.Error("default Windows shell removal not judged")
+		}
+	}
+}
+
+// TestWindowsInterpretersJudged: a command that hands code to a Windows shell or scripting
+// host is judged as the POSIX interpreter invocation is, in a Windows shell's language.
+func TestWindowsInterpretersJudged(t *testing.T) {
+	psWS := Workspace{Root: t.TempDir(), Shell: shellPowerShell}
+	for _, cmd := range []string{
+		`powershell -c "Remove-Item .\notes.md"`,
+		`pwsh -c "Remove-Item .\notes.md"`,
+		`PowerShell.exe -Command del .\notes.md`,
+		`cscript //nologo x.vbs`,
+		`mshta x.hta`,
+	} {
+		if r := AssessScope(ParseFor("powershell", cmd), cmd, psWS); !r.WouldInterrupt {
+			t.Errorf("PowerShell interpreter call not judged: %q", cmd)
+		}
+	}
+	cmdWS := Workspace{Root: t.TempDir(), Shell: shellCmd}
+	for _, cmd := range []string{
+		`cmd /c del notes.md`,
+		`powershell -c "Remove-Item notes.md"`,
+	} {
+		if r := AssessScope(ParseFor("cmd", cmd), cmd, cmdWS); !r.WouldInterrupt {
+			t.Errorf("cmd interpreter call not judged: %q", cmd)
+		}
+	}
+	// A POSIX shell keeps treating `cmd` as an ordinary word: no interpreter rule there.
+	if r := AssessScope(Parse("cmd 2>&1"), "cmd 2>&1", Workspace{}); r.WouldInterrupt {
+		t.Errorf("POSIX placeholder judged: reasons %v", r.Reasons)
+	}
+}
+
+func reasonListed(reasons []string, want string) bool {
+	for _, r := range reasons {
+		if r == want {
+			return true
+		}
+	}
+	return false
+}
+
 func TestFDRedirectAssess(t *testing.T) {
 	for _, cmd := range []string{
 		"echo hi 2> f.txt", "echo hi 2>> f.txt", "echo hi &> f.txt",

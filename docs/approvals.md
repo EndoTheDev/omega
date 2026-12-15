@@ -175,7 +175,10 @@ On Windows that covers PowerShell (`Get-Content`, `type`,
 and cmd; elsewhere the POSIX shell. The backslash is a Windows path
 separator, never an escape. A plain read inside the work folder runs
 with no question in that language; a PowerShell removal (`Remove-Item`,
-`ri`, `del`, ...) is judged as the POSIX removal is.
+`ri`, `del`, ...) and its cmd form (`del`, `erase`, `rd`, `move`, `copy`,
+`format`, ...) are judged as the POSIX removal is, and a command handed
+to a Windows interpreter (`powershell -c`, `pwsh -c`, `cmd /c`) is judged
+as `bash -c` is.
 
 ## The test-lane switch
 

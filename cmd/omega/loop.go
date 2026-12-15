@@ -152,16 +152,28 @@ func cmdLoop(configPath string, appendPrompts []string, trust trustFlags) error 
 	return lo.run()
 }
 
+// isCharDevice reports whether f is attached to a terminal rather than a pipe or a file.
+func isCharDevice(f *os.File) bool {
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+// terminalAttached reports whether this loop has a keyboard and a screen: the fact the
+// approval gate uses to ask a person a question here. A piped stdin or a redirected
+// stdout means no terminal, so no question can be put to a person on this run.
+func terminalAttached(in, out *os.File) bool {
+	return isCharDevice(in) && isCharDevice(out)
+}
+
 // loopColor decides the ANSI question once.
 func loopColor() bool {
 	if os.Getenv("NO_COLOR") != "" {
 		return false
 	}
-	fi, err := os.Stdout.Stat()
-	if err != nil {
-		return false
-	}
-	return fi.Mode()&os.ModeCharDevice != 0
+	return isCharDevice(os.Stdout)
 }
 
 func (lo *cliLoop) banner() {
@@ -529,8 +541,11 @@ func (lo *cliLoop) send(text string, lines <-chan string) error {
 	defer cancel()
 	runCtx = agent.WithSessionID(runCtx, lo.sessionID)
 	runCtx = core.WithRunOrigin(runCtx, "interactive")
-	// A command typed in this terminal: the terminal fact, never inferred from silence.
-	runCtx = core.WithRunTerminal(runCtx)
+	// The terminal fact only when a terminal is really attached: a piped stdin or a
+	// redirected stdout has no person to answer, so the gate refuses instead of asking.
+	if terminalAttached(os.Stdin, os.Stdout) {
+		runCtx = core.WithRunTerminal(runCtx)
+	}
 	runCtx = agent.WithTurnSink(runCtx, agent.NewStoreTurnSink(lo.store, lo.sessionID, ""))
 	runCtx = agent.WithPersistInput(runCtx, []core.Message{userMsg})
 	// The automatic compact speaks on this surface too: the terminal prints the same line
@@ -653,6 +668,9 @@ func (lo *cliLoop) watchApprovalCards() {
 		select {
 		case lo.cards <- card:
 		default:
+			if lo.logger != nil {
+				lo.logger.Warnf("approval card dropped: terminal card queue full: %s", card.Title)
+			}
 		}
 	})
 }

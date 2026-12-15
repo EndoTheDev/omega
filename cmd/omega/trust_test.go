@@ -1,6 +1,15 @@
 package main
 
-import "testing"
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/EndoTheDev/omega/core"
+)
 
 func TestParseTrustArgs(t *testing.T) {
 	tests := []struct {
@@ -114,6 +123,57 @@ func TestApprovalSectionCarriesShellAndTestLaneSwitch(t *testing.T) {
 			if k.Key == "trust.approval.test_lane_allow_workdir" {
 				t.Fatal("the test-lane switch must not be an app settings row")
 			}
+		}
+	}
+}
+
+// TestTerminalFactRequiresCharDevice: a piped stdin or a redirected stdout is a run with
+// no terminal, so the loop records no terminal fact and the gate refuses instead of
+// asking a person (approval's terminal-attached test holds the refusal side).
+func TestTerminalFactRequiresCharDevice(t *testing.T) {
+	in, inW, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	defer in.Close()
+	defer inW.Close()
+	outR, out, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	defer outR.Close()
+	defer out.Close()
+	if terminalAttached(in, out) {
+		t.Fatal("a pipe pair must not count as an attached terminal")
+	}
+	f, err := os.CreateTemp(t.TempDir(), "redirect")
+	if err != nil {
+		t.Fatalf("temp file: %v", err)
+	}
+	defer f.Close()
+	if terminalAttached(f, f) {
+		t.Fatal("a regular file must not count as an attached terminal")
+	}
+	ctx := core.WithRunOrigin(context.Background(), "interactive")
+	if core.RunTerminalAttached(ctx) {
+		t.Fatal("the terminal fact must not be present without the stamp")
+	}
+}
+
+// TestPrintApprovalCard: the approval question appears in the terminal with the command,
+// the reason and the two answers the person types.
+func TestPrintApprovalCard(t *testing.T) {
+	var buf bytes.Buffer
+	lo := &cliLoop{out: bufio.NewWriter(&buf)}
+	lo.printApprovalCard(core.QuestionPrompt{
+		Kind:  core.QuestionKindApproval,
+		Title: "approve shell.run",
+		Body:  "reason: file removal outside the work folder",
+	})
+	got := buf.String()
+	for _, want := range []string{"approval needed", "approve shell.run", "file removal outside the work folder", "to approve", "to deny"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("approval card output missing %q: %q", want, got)
 		}
 	}
 }
