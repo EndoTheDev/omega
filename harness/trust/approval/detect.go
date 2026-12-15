@@ -661,7 +661,7 @@ func readOnlySegment(toks []rawToken, shell string) bool {
 	if !readCommands[name] && !(shell == shellPowerShell && psReadCommands[name]) {
 		return false
 	}
-	if shell == shellPowerShell && psPipelineCmds[name] && !readOnlyPipelineArgs(toks[i+1:]) {
+	if shell == shellPowerShell && psPipelineCmds[name] && !readOnlyPipelineArgs(name, toks[i+1:]) {
 		return false
 	}
 	if name == "sed" {
@@ -683,14 +683,16 @@ func readOnlySegment(toks []rawToken, shell string) bool {
 // member access, comparison operators and literals. A method call, a .NET type literal,
 // a nested command or a redirect each needs a character or a token outside that list, so
 // it fails the read proof and the command is judged as before. A script block split by a
-// separator arrives with unbalanced braces and fails the same way.
-func readOnlyPipelineArgs(args []rawToken) bool {
+// separator arrives with unbalanced braces and fails the same way. A bare value binds to
+// the cmdlet's position 0 parameter: -MemberName on ForEach-Object (a method on every
+// piped object), -FilterScript on Where-Object. Neither takes a bare value in the proof.
+func readOnlyPipelineArgs(cmdlet string, args []rawToken) bool {
 	depth := 0
 	for _, a := range args {
 		if _, _, isRedirect := redirectWrite(a.text); isRedirect {
 			return false
 		}
-		if !psPipelineArg(a, &depth) {
+		if !psPipelineArg(cmdlet, a, &depth) {
 			return false
 		}
 	}
@@ -700,16 +702,19 @@ func readOnlyPipelineArgs(args []rawToken) bool {
 // psPipelineArg checks one argument token of a pipeline cmdlet, tracking whether it sits
 // inside a script block. A quoted token is a literal; braces in unquoted tokens open and
 // close a block.
-func psPipelineArg(tok rawToken, depth *int) bool {
+func psPipelineArg(cmdlet string, tok rawToken, depth *int) bool {
 	if tok.quoted {
 		if *depth == 0 {
+			if !psAllowsBareValue(cmdlet) {
+				return false
+			}
 			return psPlainArgRunes(tok.text)
 		}
 		return psScriptRunes(tok.text)
 	}
 	rs := []rune(tok.text)
 	if *depth == 0 && !strings.ContainsAny(tok.text, "{}") {
-		return psPlainArgToken(tok)
+		return psPlainArgToken(cmdlet, tok)
 	}
 	for len(rs) > 0 {
 		if *depth == 0 {
@@ -749,15 +754,26 @@ func psPipelineArg(tok rawToken, depth *int) bool {
 	return true
 }
 
+// psAllowsBareValue reports whether a pipeline cmdlet may take a bare positional value in
+// the read proof. Select-Object and Sort-Object bind it to a property name; ForEach-Object
+// binds it to -MemberName and Where-Object to -FilterScript, so those two refuse it.
+func psAllowsBareValue(cmdlet string) bool {
+	return cmdlet == "select-object" || cmdlet == "sort-object"
+}
+
 // psPlainArgToken checks a pipeline cmdlet argument outside a script block: a parameter
-// from the allowlist (with an optional glued value) or a plain value.
-func psPlainArgToken(tok rawToken) bool {
+// from the allowlist (with an optional glued value) or a plain value when the cmdlet
+// binds one positionally as a property name.
+func psPlainArgToken(cmdlet string, tok rawToken) bool {
 	if strings.HasPrefix(tok.text, "-") {
 		name, val, glued := strings.Cut(strings.ToLower(tok.text), ":")
 		if !psPipelineParams[strings.TrimPrefix(name, "-")] && !psOperatorWord(name) {
 			return false
 		}
 		return !glued || psPlainArgRunes(val)
+	}
+	if !psAllowsBareValue(cmdlet) {
+		return false
 	}
 	return psPlainArgRunes(tok.text)
 }
