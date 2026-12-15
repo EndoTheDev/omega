@@ -3,10 +3,64 @@ package agent
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/EndoTheDev/omega/core"
 )
+
+// The tool-side run seams. The loop stamps them on the per-call context before the tool
+// runs, so a tool that outlives its turn can hand its result back to the chat that
+// started it and can tell that the loop flipped it to a background dispatch.
+type yieldWakeKey struct{}
+
+// WithYieldWake stamps the run's wake injector on the tool context. A tool that starts
+// work which outlives the call reads it and delivers its settled result through the same
+// injector a settled background tool call uses.
+func WithYieldWake(ctx context.Context, wake func(sessionID string, res core.YieldResult)) context.Context {
+	if wake == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, yieldWakeKey{}, wake)
+}
+
+// YieldWakeFromContext returns the run's wake injector, or nil.
+func YieldWakeFromContext(ctx context.Context) func(sessionID string, res core.YieldResult) {
+	wake, _ := ctx.Value(yieldWakeKey{}).(func(sessionID string, res core.YieldResult))
+	return wake
+}
+
+// ToolBackground is the one-way flip from an inline call to a background dispatch: the
+// loop marks it when the call converts at the inline budget (or is dispatched at once), so
+// the tool can shape its eventual result as a background result rather than an inline one.
+type ToolBackground struct {
+	on atomic.Bool
+}
+
+// Flip marks the call background. Safe to call more than once.
+func (b *ToolBackground) Flip() {
+	if b != nil {
+		b.on.Store(true)
+	}
+}
+
+// On reports whether the call was flipped to background.
+func (b *ToolBackground) On() bool { return b != nil && b.on.Load() }
+
+type toolBackgroundKey struct{}
+
+// WithToolBackground installs the call's background flag on its context and returns the
+// flag the loop flips on conversion.
+func WithToolBackground(ctx context.Context) (context.Context, *ToolBackground) {
+	bg := &ToolBackground{}
+	return context.WithValue(ctx, toolBackgroundKey{}, bg), bg
+}
+
+// ToolIsBackground reports whether the running call outlived its inline window.
+func ToolIsBackground(ctx context.Context) bool {
+	bg, _ := ctx.Value(toolBackgroundKey{}).(*ToolBackground)
+	return bg.On()
+}
 
 // The agent's need declarations. In Go the interface belongs to the CONSUMER: each
 // describes what the loop machinery needs, never what a supplier is. Capsules satisfy them

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/datadir"
 )
@@ -239,6 +240,9 @@ func (p *ShellProvider) RunShell(ctx context.Context, args map[string]any) (stri
 	if err != nil {
 		return "", err
 	}
+	// The call no longer waits when this returns: if the shell is still running, the
+	// registry's reaper wakes the chat when it ends.
+	defer reg.Release(e)
 	// Live tail for the push channel. The log is the child's own file descriptor, so the
 	// tap reads it rather than owning a pipe (a pipe dies with omega and takes the shell
 	// with it - the detachment contract forbids that).
@@ -261,6 +265,11 @@ func (p *ShellProvider) RunShell(ctx context.Context, args map[string]any) (stri
 		return shellOutput(out, total, e.ID), fmt.Errorf(
 			"shell %s is still running (pid %d): the call was interrupted (%v) - the shell outlives it; shell.read id=%s tails it, shell.kill id=%s stops it",
 			e.ID, e.PID, ctx.Err(), e.ID, e.ID)
+	}
+	if agent.ToolIsBackground(ctx) {
+		// A call that converted at the inline budget wakes with the background summary:
+		// the last 20 log lines, the exit code and the log path.
+		return backgroundShellResult(p.reg, e.ID)
 	}
 	out, total, err := readLogHead(e.LogPath)
 	if err != nil {
@@ -363,6 +372,26 @@ func shellOutput(out string, total int64, id string) string {
 			len(out), total, id)
 	}
 	return out
+}
+
+// shellExitError carries the background summary as the error text: the tool result keeps
+// IsError while its content shows the tail, the exit code and the log path.
+type shellExitError struct{ text string }
+
+func (e shellExitError) Error() string { return e.text }
+
+// backgroundShellResult is the settled result of a shell.run call that outlived its
+// inline window: the same summary the reaper wakes a cancelled call's chat with.
+func backgroundShellResult(reg *Registry, id string) (string, error) {
+	e, ok := reg.Find(id)
+	if !ok {
+		return "", fmt.Errorf("no shell with id %q (see shell.list)", id)
+	}
+	text := shellEndText(e, readTailLines(e.LogPath, shellWakeLines))
+	if e.ExitCode != nil && *e.ExitCode != 0 {
+		return text, shellExitError{text: text}
+	}
+	return text, nil
 }
 
 func age(startedAt int64) string {

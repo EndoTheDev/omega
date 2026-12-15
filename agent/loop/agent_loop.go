@@ -215,6 +215,9 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 	// blocking beats a result with nowhere to go.
 	sessionID := agent.SessionIDFromContext(ctx)
 	yieldReady := opts.YieldLedger != nil && opts.YieldWake != nil && sessionID != ""
+	if opts.YieldWake != nil && sessionID != "" {
+		ctx = agent.WithYieldWake(ctx, opts.YieldWake)
+	}
 
 	// The day's first user message carries the date: the stamp lands on the arriving
 	// message before persistence, so the fold keeps it byte-identically and the system
@@ -634,6 +637,7 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 		// Call identity for the run output tap: the tool streams live output via
 		// core.EmitToolOutput, and only the loop knows which call a chunk belongs to.
 		ex.ctx = core.WithToolCall(ex.ctx, ex.call.ID, ex.call.Name)
+		ex.ctx, ex.bg = agent.WithToolBackground(ex.ctx)
 		if ex.cancel != nil {
 			// The user-stop latch cuts this call too, and stays registered past the run's end:
 			// an escalated call is a pending dispatch by then, and a human stop must still kill
@@ -845,6 +849,7 @@ type inlineExec struct {
 	tool         core.Tool
 	opts         agent.LoopOptions
 	sessionID    string
+	bg           *agent.ToolBackground
 	budget       time.Duration // 0 = degraded run: block to completion, no conversion
 	edge         budgetEdgeFn  // arms this call's budget edge; read in the run goroutine
 	yieldTimeout time.Duration // the converted call's wall-clock cap
@@ -993,6 +998,7 @@ func (ex *inlineExec) convert() {
 		return
 	}
 	ex.converted = true
+	ex.bg.Flip()
 	ex.mu.Unlock()
 	if ex.opts.Logger != nil {
 		ex.opts.Logger.Printf("tool %s (%s) ran past the inline budget - converted to a pending dispatch", ex.call.Name, ex.call.ID)
@@ -1112,6 +1118,8 @@ func dispatchYieldCall(runCtx context.Context, call core.ToolCall, tool core.Too
 	ctx, cancel := context.WithTimeout(callCtx, timeout)
 	defer cancel()
 	ctx = core.WithToolCall(ctx, call.ID, call.Name)
+	ctx, bg := agent.WithToolBackground(ctx)
+	bg.Flip()
 	if opts.YieldBoard != nil {
 		// toolcalls.cancel's handle for a dispatched call: a distinct cause, so the call
 		// ends without the user-stop latch's semantics.

@@ -413,20 +413,27 @@ A forever-server is just a call that never settles - permanently
 pending, listed, readable, killable. Anything that finishes in the
 inline window returns inline with zero overhead.
 
-State: `<home>/data/process.json`; log: one `<id>.log` per shell at
-`<home>/logs/process/` (both names are historical - the files carry the
-pre-unification spelling so logs and state survive the change); a pid
-gone at boot = exited.
+State: `<home>/data/process.json`; log: one readable log file per shell
+at `<home>/logs/process/`, named from the command and the start time
+(`<date>_<time>.<ms>-<command-slug>-<seq>.log`); the shell `id` stays
+the addressing key. The state keeps its historical name; a pid gone at
+boot = exited.
 
 Log retention (stated loud): the log SURVIVES the
 shell - `shell.read` works after the kill or the exit (the post-mortem
 path, the main reason to read a log). A finished log is trimmed to
 `process.log_max_bytes` once at exit (the TAIL is kept - read serves
-the tail). Re-using an exited id rotates its log to `<id>.log.1` (one
-generation back) and starts a fresh file. An exited entry and its logs
-are dropped automatically a week after the shell finished - that sweep
-is the registry's only GC (there is no removal verb; deleting a cron is
-not vocabulary a tool needs).
+the tail). Re-using an exited id rotates the old log to
+`<old-log>.log.1` (one generation back) and starts a fresh file. An
+exited entry and its logs are dropped automatically a week after the
+shell finished; the sweep runs at most once a day on tool use (no
+background goroutine at mount) - it is the registry's only GC (there is
+no removal verb; deleting a cron is not vocabulary a tool needs).
+
+A background command wakes its chat when it ends: a command whose
+`shell.run` call outlived its turn (or was cut short while the command
+kept running) re-enters its chat as one wake message carrying the last
+20 lines of its log, its exit code and the log path.
 
 Two config.yaml knobs (absent section = the defaults; `0` or unset
 means the DEFAULT, never "disabled" - the same zero semantics as

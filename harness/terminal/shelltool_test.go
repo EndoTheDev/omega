@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/agent/loop"
+	"github.com/EndoTheDev/omega/agent/testutil"
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/datadir"
 )
@@ -434,5 +437,67 @@ func TestShellRunReturnsOutputAndStatus(t *testing.T) {
 	_, err = p.RunShell(context.Background(), map[string]any{"command": fail})
 	if err == nil || !strings.Contains(err.Error(), "exit status 3") {
 		t.Fatalf("a failing command must report its status: %v", err)
+	}
+}
+
+// terminalToolProvider is the capsule tool provider shape the agent's module cut reads.
+type terminalToolProvider struct{ tools map[string]core.Tool }
+
+func (p terminalToolProvider) Tools() map[string]core.Tool { return p.tools }
+func (p terminalToolProvider) Module() string              { return "terminal" }
+
+// TestUnavailableShellCommandAnswersAndDoesNothing: with the trust module off the shell
+// verbs are unavailable - not offered, a clear refusal, and no process spawned.
+func TestUnavailableShellCommandAnswersAndDoesNothing(t *testing.T) {
+	p := testShellProvider(t)
+	prov := testutil.NewScripts[agent.Provider]("fake",
+		[]core.ProviderStreamEvent{
+			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{
+				ID: "c1", Name: "shell.run",
+				Arguments: map[string]any{"command": "echo should-not-run"},
+			}},
+			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "understood"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+	)
+	a := agent.NewAgent(prov, nil, 0)
+	a.SetLoopProvider(loop.Loop{})
+	a.SetToolProviders([]core.ToolProvider{terminalToolProvider{tools: p.Tools()}})
+	a.SetModuleStateSource(func(name string) (bool, bool) {
+		switch name {
+		case "terminal":
+			return true, true
+		case "trust":
+			return false, true
+		}
+		return true, false
+	})
+	var result string
+	var isErr bool
+	var finish string
+	for e := range a.Run(context.Background(), []core.Message{core.NewUser("run it")}, nil) {
+		switch ev := e.(type) {
+		case core.ToolResultEvent:
+			result, isErr = ev.Message.Content, ev.Message.IsError
+		case core.AgentEnd:
+			finish = ev.FinishReason
+		}
+	}
+	if !isErr || !strings.Contains(result, "the trust module is off: shell.run is not offered") {
+		t.Fatalf("tool result = %q err=%v, want the named module refusal", result, isErr)
+	}
+	if finish != "stop" {
+		t.Fatalf("finish = %q, want stop", finish)
+	}
+	for _, schema := range prov.LastTools {
+		if strings.HasPrefix(schema.Name, "shell.") {
+			t.Fatalf("provider was offered %q with the trust module off", schema.Name)
+		}
+	}
+	if entries := p.reg.List(); len(entries) != 0 {
+		t.Fatalf("an unavailable command spawned %d shell(s): %+v", len(entries), entries)
 	}
 }

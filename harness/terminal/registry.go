@@ -1,8 +1,8 @@
 // The shell registry: every shell.run call starts its command DETACHED. Detachment is
 // the design: the child is never tied to omega's lifetime. The log retention contract:
 // the log SURVIVES the shell - post-mortem reads are the point of a log, so a finished
-// log stays at <id>.log (readable through shell.read), trimmed to at most log_max_bytes
-// (the tail is kept - read serves the tail).
+// log stays at its readable name (readable through shell.read), trimmed to at most
+// log_max_bytes (the tail is kept - read serves the tail).
 package terminal
 
 import (
@@ -34,9 +34,18 @@ const DefaultKillGraceSeconds = 10
 const termSettle = 2 * time.Second
 
 // retainExited is how long an exited entry (and its log generations) survive after the
-// process finished: one week, then the load sweep drops them - the registry GC, so
+// process finished: one week, then the daily sweep drops them - the registry GC, so
 // shell.list must not accumulate every command the instance ever spawned.
 const retainExited = 7 * 24 * time.Hour
+
+// sweepEvery is how often the retention sweep runs while omega stays up. The sweep rides
+// tool use (the registry's own calls) rather than a background goroutine, so mounting the
+// capsule still starts no work.
+const sweepEvery = 24 * time.Hour
+
+// shellWakeLines is how many trailing log lines a finished background command's wake
+// carries.
+const shellWakeLines = 20
 
 // MaxTailLines caps a single read regardless of the requested count -
 // the context-cost law: the agent reads the tail, never the whole log.
@@ -49,8 +58,8 @@ const maxTailBytes = 128 * 1024
 const idMaxLen = 64
 
 type RegistryConfig struct {
-	Home string
-	LogMaxBytes int64
+	Home             string
+	LogMaxBytes      int64
 	KillGraceSeconds int
 }
 
@@ -75,6 +84,10 @@ type Entry struct {
 	FinishedAt int64  `json:"finished_at"` // unix seconds, 0 while running
 	LogPath    string `json:"log_path"`
 	Exited     bool   `json:"exited"`
+	// SessionID is the chat that started the command. Runtime wake eligibility is not
+	// serialized: an entry loaded from disk belongs to a previous omega and can never
+	// wake.
+	SessionID string `json:"session_id,omitempty"`
 	// ExitCode is nil for an exited-unknown shell.
 	ExitCode *int `json:"exit_code"`
 
@@ -82,6 +95,15 @@ type Entry struct {
 	// entry loaded from disk belongs to a previous omega, so nobody here can wait for it
 	// (liveness is the pid recheck).
 	done chan struct{}
+
+	// The wake hand-off, runtime-only. waiting is true while the shell.run call that
+	// spawned the entry is still blocked on it; Release clears it when the call returns.
+	// A call that returns while the shell still runs leaves the wake armed for the reaper.
+	// A loaded entry carries no wake function, so it never wakes.
+	callID       string
+	wake         func(sessionID string, res core.YieldResult)
+	waiting      bool
+	wakeConsumed bool
 }
 
 type reaper struct {
@@ -90,11 +112,21 @@ type reaper struct {
 }
 
 type Registry struct {
-	cfg     RegistryConfig
-	mu      sync.Mutex
-	entries map[string]*Entry
-	reapers map[int]*reaper
-	loaded  bool
+	cfg       RegistryConfig
+	mu        sync.Mutex
+	entries   map[string]*Entry
+	reapers   map[int]*reaper
+	loaded    bool
+	lastSweep time.Time
+	// now is the clock the daily sweep reads; nil = time.Now. A test seam only.
+	now func() time.Time
+}
+
+func (r *Registry) clock() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
 }
 
 // NewRegistry builds a registry for cfg. The state file is read lazily on the first
@@ -139,14 +171,25 @@ func (r *Registry) load() {
 		}
 		r.entries[entries[i].ID] = &entries[i]
 	}
+	r.sweepDueLocked()
+}
+
+// sweepDueLocked runs the retention sweep when a day has passed since the last one (or on
+// the first call of this registry lifetime). Callers hold mu; every tool-facing operation
+// calls it, so a long-lived omega drops aged logs without a background goroutine.
+func (r *Registry) sweepDueLocked() {
+	now := r.clock()
+	if !r.lastSweep.IsZero() && now.Sub(r.lastSweep) < sweepEvery {
+		return
+	}
+	r.lastSweep = now
 	r.sweepLocked()
 }
 
 // sweepLocked drops exited entries older than the retention window, log generations.
-// Callers hold mu; only load calls it - once per registry lifetime, the same laziness
-// as the load itself.
+// Callers hold mu; sweepDueLocked says when it is due.
 func (r *Registry) sweepLocked() {
-	cutoff := time.Now().Add(-retainExited).Unix()
+	cutoff := r.clock().Add(-retainExited).Unix()
 	changed := false
 	for name, e := range r.entries {
 		if e.Exited && e.FinishedAt > 0 && e.FinishedAt < cutoff {
@@ -284,6 +327,43 @@ func trimLogTail(path string, keep int64) error {
 // concurrently), and a colliding id would be refused as "already in use".
 var shellSeq atomic.Uint64
 
+// logSeq keeps two commands started in the same millisecond from sharing a log name.
+var logSeq atomic.Uint64
+
+// logName builds a readable log file name from the command and the start time. The entry
+// id stays the addressing key (shell.list/read/kill); this name is for a person looking
+// at the log directory. Shape: <date>_<time>.<ms>-<command-slug>-<seq>.log.
+func logName(command string, at time.Time, seq uint64) string {
+	return fmt.Sprintf("%s-%s-%d.log", at.Format("2006-01-02_15-04-05.000"), commandSlug(command), seq)
+}
+
+// commandSlug reduces a command to a short filename-safe fragment. Letters, digits, dots
+// and underscores survive; every other run becomes one hyphen; the result is capped so a
+// long command cannot blow the path length.
+func commandSlug(command string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.TrimSpace(command) {
+		keep := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '.' || r == '_'
+		if keep {
+			b.WriteRune(r)
+			dash = false
+		} else if !dash && b.Len() > 0 {
+			b.WriteByte('-')
+			dash = true
+		}
+		if b.Len() >= 48 {
+			break
+		}
+	}
+	slug := strings.Trim(b.String(), "-_.")
+	if slug == "" {
+		return "command"
+	}
+	return slug
+}
+
 func shellID(id string) string {
 	var clean strings.Builder
 	for _, ch := range strings.TrimSpace(id) {
@@ -311,6 +391,7 @@ func (r *Registry) Spawn(ctx context.Context, command, id, dir string) (*Entry, 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.load()
+	r.sweepDueLocked()
 	id = shellID(id)
 	if e, ok := r.entries[id]; ok {
 		r.reconcileLocked(e)
@@ -320,7 +401,8 @@ func (r *Registry) Spawn(ctx context.Context, command, id, dir string) (*Entry, 
 		rotateExited(e)
 	}
 
-	logPath := filepath.Join(r.logsDir(), id+".log")
+	now := time.Now()
+	logPath := filepath.Join(r.logsDir(), logName(command, now, logSeq.Add(1)))
 	if err := os.MkdirAll(r.logsDir(), 0o755); err != nil {
 		return nil, fmt.Errorf("create log dir: %w", err)
 	}
@@ -360,9 +442,15 @@ func (r *Registry) Spawn(ctx context.Context, command, id, dir string) (*Entry, 
 		ID:        id,
 		Command:   command,
 		PID:       cmd.Process.Pid,
-		StartedAt: time.Now().Unix(),
+		StartedAt: now.Unix(),
 		LogPath:   logPath,
+		SessionID: agent.SessionIDFromContext(ctx),
 		done:      make(chan struct{}),
+		waiting:   true,
+		callID:    core.ToolCallIDFromContext(ctx),
+	}
+	if e.SessionID != "" {
+		e.wake = agent.YieldWakeFromContext(ctx)
 	}
 	watcher := &reaper{done: e.done, tree: tree}
 	r.reapers[e.PID] = watcher
@@ -378,6 +466,7 @@ func (r *Registry) Spawn(ctx context.Context, command, id, dir string) (*Entry, 
 		// close (windows) kills the grandchildren the shell left
 		// behind, so the log trim below never races a live handle.
 		tree.close()
+		var fire func()
 		r.mu.Lock()
 		live, ok := r.entries[id]
 		if ok && live == e {
@@ -387,12 +476,127 @@ func (r *Registry) Spawn(ctx context.Context, command, id, dir string) (*Entry, 
 			e.FinishedAt = time.Now().Unix()
 			r.capExited(e)
 			r.saveNote()
+			// A shell that outlived its call wakes the chat once, when it settles. A
+			// shell whose call is still waiting delivers its result through the call
+			// itself instead (one wake, never two).
+			if !e.wakeConsumed && !e.waiting && e.wake != nil && e.SessionID != "" {
+				e.wakeConsumed = true
+				snap := *e
+				wake := e.wake
+				fire = func() { wake(snap.SessionID, shellEndWake(snap)) }
+			}
 		}
-		close(watcher.done)
 		delete(r.reapers, e.PID)
+		if fire == nil {
+			close(watcher.done)
+			r.mu.Unlock()
+			return
+		}
 		r.mu.Unlock()
+		fire()
+		close(watcher.done)
 	}()
 	return e, nil
+}
+
+// Release marks the shell.run call that spawned e as returned (or gone). If the entry is
+// still running, the wake stays armed for the reaper; if it already exited, the call
+// delivered the result itself and the reaper keeps quiet.
+func (r *Registry) Release(e *Entry) {
+	if e == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.entries[e.ID] != e {
+		return
+	}
+	e.waiting = false
+	if e.Exited {
+		e.wakeConsumed = true
+	}
+}
+
+// shellEndWake is the one message a finished background command wakes with: its last
+// shellWakeLines log lines, its exit code and where the log lies.
+func shellEndWake(e Entry) core.YieldResult {
+	tail := readTailLines(e.LogPath, shellWakeLines)
+	callID := e.callID
+	if callID == "" {
+		callID = e.ID
+	}
+	return core.YieldResult{
+		ToolCallID: callID,
+		ToolName:   "shell.run",
+		Content:    shellEndText(e, tail),
+		IsError:    e.ExitCode != nil && *e.ExitCode != 0,
+		Timestamp:  core.NowISO(),
+	}
+}
+
+// shellEndText is the wake wording shared by the reaper's wake and a background call's
+// own settled result.
+func shellEndText(e Entry, tail string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "shell %s ended: ", e.ID)
+	switch {
+	case e.ExitCode == nil:
+		b.WriteString("exit code unknown (omega was down at its exit)")
+	case *e.ExitCode == 0:
+		b.WriteString("exit code 0 (succeeded)")
+	case *e.ExitCode > 0:
+		fmt.Fprintf(&b, "exit code %d (failed)", *e.ExitCode)
+	default:
+		b.WriteString("exit code unknown (killed by signal)")
+	}
+	fmt.Fprintf(&b, "\nlog: %s\n", e.LogPath)
+	if tail == "" {
+		b.WriteString("last 20 lines: (the log is empty)")
+		return b.String()
+	}
+	b.WriteString("last 20 lines:\n")
+	b.WriteString(tail)
+	return b.String()
+}
+
+// readTailLines returns the last n lines of path, reading at most maxTailBytes from the
+// end. A missing or unreadable log is empty output, never an error.
+func readTailLines(path string, n int) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return ""
+	}
+	size := info.Size()
+	start := size - maxTailBytes
+	if start < 0 {
+		start = 0
+	}
+	buf := make([]byte, size-start)
+	if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
+		return ""
+	}
+	text := strings.TrimRight(strings.ReplaceAll(string(buf), "\r\n", "\n"), "\n")
+	if start > 0 {
+		if i := strings.IndexByte(text, '\n'); i >= 0 {
+			text = text[i+1:]
+		} else {
+			return ""
+		}
+	}
+	lines := strings.Split(text, "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	out := strings.Join(lines, "\n")
+	if len(out) > maxTailBytes {
+		out = out[len(out)-maxTailBytes:]
+	}
+	return out
 }
 
 // Close is the test-visible shutdown fence: it kills every child this registry still
@@ -424,6 +628,7 @@ func (r *Registry) List() []Entry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.load()
+	r.sweepDueLocked()
 	ids := make([]string, 0, len(r.entries))
 	for id := range r.entries {
 		ids = append(ids, id)
@@ -442,6 +647,7 @@ func (r *Registry) Find(id string) (Entry, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.load()
+	r.sweepDueLocked()
 	e, ok := r.entries[id]
 	if !ok {
 		return Entry{}, false
@@ -497,6 +703,7 @@ func (r *Registry) Read(id string, lines int) (string, int64, bool, error) {
 func (r *Registry) Kill(id string) (string, error) {
 	r.mu.Lock()
 	r.load()
+	r.sweepDueLocked()
 	e, ok := r.entries[id]
 	if !ok {
 		r.mu.Unlock()
