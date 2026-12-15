@@ -81,8 +81,12 @@ func isTestLaneHome(home string) bool {
 // always, and a command with a terminal attached (the CLI loop records that fact on the
 // run context). Every other caller - a scheduled run, a board worker, a sub-agent, any
 // run with no terminal attached - never reaches a person. Cron and delegate never ask,
-// whatever else rides the context.
-func mayAskHuman(ctx context.Context) bool {
+// whatever else rides the context. On a test-lane home (the marker in the home root)
+// nobody is asked: every caller refuses at once with its reason.
+func mayAskHuman(ctx context.Context, home string) bool {
+	if isTestLaneHome(home) {
+		return false
+	}
 	origin := core.RunOriginFromContext(ctx)
 	if origin == originScheduled || origin == originSubagent {
 		return false
@@ -238,7 +242,7 @@ func (g *Gate) ApproveWrite(ctx context.Context, caller, subject, detail string)
 			latency: time.Since(start),
 		}))
 	}
-	if !mayAskHuman(ctx) {
+	if !mayAskHuman(ctx, g.config().Home) {
 		// workers never block on a human: the refusal rides the tool error, the operator is told
 		g.notifyEscalation(session, origin, subject, outcome)
 		record(outcome, "", false, nil)
@@ -337,7 +341,7 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 		sanitized, redacted = sanitize(command)
 	}
 	key := g.cache.Key(sanitized, targets, live.SmartPolicy)
-	background := !mayAskHuman(ctx)
+	background := !mayAskHuman(ctx, live.Home)
 
 	if rec, ok := g.cache.Lookup(key); ok {
 		// a recorded APPROVE/DENY replays with zero cloud calls. Settlements never store
@@ -445,8 +449,8 @@ const WorkspaceEscapeStep = "workspace_escape"
 // directory the same way (harness/terminal/shelltool.go, dirOverride): keep the two in
 // step, or this fence judges relative paths against a folder the command never ran in.
 //
-// The run's own chat folder rides along as the read exemption (ReadRoot): the loop reads
-// folded tool results from there, so a read there must not ask.
+// The omega home's own data folder rides along as the read exemption (ReadRoot): the loop
+// reads folded tool results and sessions from there, so a read there must not ask.
 func workspaceFor(ctx context.Context, args map[string]any, home string) Workspace {
 	ws := Workspace{Root: core.RunWorkspace(ctx)}
 	if d, _ := args["dir"].(string); strings.TrimSpace(d) != "" {
@@ -458,20 +462,18 @@ func workspaceFor(ctx context.Context, args map[string]any, home string) Workspa
 			ws.CWD = filepath.Join(ws.Root, d)
 		}
 	}
-	ws.ReadRoot = ownChatFolder(ctx, home)
+	ws.ReadRoot = ownDataFolder(home)
 	return ws
 }
 
-// ownChatFolder is the run's own chat folder: <omega home>/data/sessions/<session id>/,
-// the sibling of the session's jsonl file and the place the fold writes tool results.
-// Empty means no exemption: no home, no session id, or an id that is not a plain name
-// (the store refuses `.` and `..`, and so does this).
-func ownChatFolder(ctx context.Context, home string) string {
-	id := agent.SessionIDFromContext(ctx)
-	if home == "" || id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) {
+// ownDataFolder is this omega home's own data folder: <omega home>/data, where omega
+// writes sessions, folded tool results and its stores. A read of a file under it is a
+// read inside the boundary; a write there stays a reach. Empty home means no exemption.
+func ownDataFolder(home string) string {
+	if strings.TrimSpace(home) == "" {
 		return ""
 	}
-	return filepath.Join(home, "data", "sessions", id)
+	return filepath.Join(home, "data")
 }
 
 // escapeFindings returns the reach-outside hits in a risk.
@@ -519,7 +521,7 @@ func (g *Gate) escapeLane(ctx context.Context, command string, risk Risk, escape
 			latency: time.Since(start),
 		}))
 	}
-	if !mayAskHuman(ctx) {
+	if !mayAskHuman(ctx, g.config().Home) {
 		g.notifyEscalation(session, origin, sanitized, outcome)
 		record(outcome, "escape", false, nil)
 		return "", refusalError(outcome, sanitized)
@@ -685,7 +687,7 @@ func (g *Gate) detectorLane(ctx context.Context, live Config, prov Provenance, c
 	origin := core.RunOriginFromContext(ctx)
 	session := agent.SessionIDFromContext(ctx)
 	sanitized, redacted := sanitize(callText(call))
-	background := !mayAskHuman(ctx)
+	background := !mayAskHuman(ctx, live.Home)
 
 	var (
 		outcome    Outcome

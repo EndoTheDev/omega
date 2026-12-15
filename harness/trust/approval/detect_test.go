@@ -147,15 +147,17 @@ func TestPhase1EscapeProbes(t *testing.T) {
 	}
 }
 
-// TestWorkspaceOwnChatFolderIsReadOnlyExempt pins the read exemption: the run's own chat
-// folder never asks for a READ, while a write there and a read of any other chat still do.
-// With no ReadRoot there is no exemption at all.
+// TestWorkspaceOwnChatFolderIsReadOnlyExempt pins the read exemption: a read under this
+// omega home's own data folder never asks, while a write there and a read of another
+// home's data folder still do. With no ReadRoot there is no exemption at all.
 func TestWorkspaceOwnChatFolderIsReadOnlyExempt(t *testing.T) {
 	ws := t.TempDir()
 	home := t.TempDir()
-	own := filepath.Join(home, "data", "sessions", "sess-own")
-	sibling := filepath.Join(home, "data", "sessions", "sess-other")
-	fence := Workspace{Root: ws, ReadRoot: own}
+	data := filepath.Join(home, "data")
+	own := filepath.Join(data, "sessions", "sess-own")
+	sibling := filepath.Join(data, "sessions", "sess-other")
+	otherHome := t.TempDir()
+	fence := Workspace{Root: ws, ReadRoot: data}
 
 	cases := []struct {
 		name  string
@@ -165,7 +167,8 @@ func TestWorkspaceOwnChatFolderIsReadOnlyExempt(t *testing.T) {
 		{"read a folded tool result", "cat " + filepath.Join(own, "tool-result.txt"), false},
 		{"read a folded tool result with the cmd reader", "type " + filepath.Join(own, "tool-result.txt"), false},
 		{"list the own folder", "ls -la " + own, false},
-		{"read a sibling chat", "cat " + filepath.Join(sibling, "tool-result.txt"), true},
+		{"read a sibling chat in the same home", "cat " + filepath.Join(sibling, "tool-result.txt"), false},
+		{"read another home's data", "cat " + filepath.Join(otherHome, "data", "sessions", "x", "tool-result.txt"), true},
 		{"write inside the own folder", "echo hi > " + filepath.Join(own, "out.txt"), true},
 		{"glued redirect inside the own folder", "echo hi 2>" + filepath.Join(own, "err.txt"), true},
 		{"remove inside the own folder", "rm " + filepath.Join(own, "tool-result.txt"), true},
@@ -186,9 +189,41 @@ func TestWorkspaceOwnChatFolderIsReadOnlyExempt(t *testing.T) {
 			t.Errorf("%s: reach=%v, want %v (%q -> %+v)", tc.name, len(got) > 0, tc.reach, tc.cmd, got)
 		}
 	}
-	// no session folder means no exemption: the same read is an ordinary outside read
+	// no home means no exemption: the same read is an ordinary outside read
 	if got := Reaches("cat "+filepath.Join(own, "tool-result.txt"), Workspace{Root: ws}); len(got) == 0 {
 		t.Error("a read in the chat folder passed with no ReadRoot set")
+	}
+}
+
+// TestPowerShellPipelineReadCertifiesOwnData: the PowerShell pipelines that read a folded
+// tool result (Select-Object, ForEach-Object) pass the read proof; a pipeline member that
+// writes inside a script block fails it.
+func TestPowerShellPipelineReadCertifiesOwnData(t *testing.T) {
+	ws := t.TempDir()
+	home := t.TempDir()
+	data := filepath.Join(home, "data")
+	own := filepath.Join(data, "sessions", "sess-own")
+	fence := Workspace{Root: ws, ReadRoot: data, Shell: shellPowerShell}
+	result := filepath.Join(own, "result-1.txt")
+
+	pass := []string{
+		"Get-Content \"" + result + "\" | Select-Object -Skip 80",
+		"Select-String -Path '" + result + "' -Pattern 'help|golden' | ForEach-Object { $_.Line } | Select-Object -First 60",
+		"Get-ChildItem -Recurse -File | Where-Object { $_.FullName -notmatch '\\\\.git\\\\' } | Sort-Object FullName",
+	}
+	for _, cmd := range pass {
+		if got := Reaches(cmd, fence); len(got) != 0 {
+			t.Errorf("pipeline read flagged: %q -> %+v", cmd, got)
+		}
+	}
+	ask := []string{
+		"Get-Content \"" + result + "\" | ForEach-Object { Remove-Item '" + filepath.Join(own, "out.txt") + "' }",
+		"Select-String -Path '" + result + "' -Pattern 'x' | Where-Object { Set-Content '" + filepath.Join(own, "x.txt") + "' 'y' }",
+	}
+	for _, cmd := range ask {
+		if got := Reaches(cmd, fence); len(got) == 0 {
+			t.Errorf("write in a pipeline script block passed the read proof: %q", cmd)
+		}
 	}
 }
 
@@ -376,6 +411,57 @@ func TestPowerShellLanguageReadsAndRemovals(t *testing.T) {
 	// A PowerShell subexpression runs code: it is a risk like POSIX command substitution.
 	if r := AssessScope(ParseFor("powershell", `Get-Content $(Remove-Item x)`), `Get-Content $(Remove-Item x)`, ws); !r.WouldInterrupt {
 		t.Error("a PowerShell $(...) subexpression was not judged")
+	}
+}
+
+// TestPowerShellShapesJudgeRealPathsOnly: the three PowerShell shapes the gate misread
+// as paths - a Go comment inside a here-string, a numeric range, and a quoted backslash
+// pattern after -notmatch - leave the fence quiet when every real path is inside the
+// work folder, and a real path outside is still judged.
+func TestPowerShellShapesJudgeRealPathsOnly(t *testing.T) {
+	ws := t.TempDir()
+	outside := t.TempDir()
+	fence := Workspace{Root: ws, Shell: shellPowerShell}
+
+	hereString := "$enc = New-Object System.Text.UTF8Encoding($false)\n$src = @'\npackage task2\n\n// retryAfterSecondsCap is the largest second count a duration holds.\nconst retryAfterSecondsCap = 1\n'@\n[System.IO.File]::WriteAllText((Join-Path (Get-Location) \"seed/task2/retryafter.go\"), $src, $enc)"
+	rangeCmd := `$p='seed/task4/helpers.go'; $b=[IO.File]::ReadAllBytes($p); Write-Output ('len=' + $b.Length); Write-Output ('tail: ' + (($b[($b.Length-12)..($b.Length-1)] | ForEach-Object { $_.ToString('X2') }) -join ' ')); Write-Output ('head: ' + (($b[0..3] | ForEach-Object { $_.ToString('X2') }) -join ' '))`
+	filterCmd := `Get-Content go.mod | Select-Object -First 10; Write-Output "--- grep workspace ---"; Get-ChildItem -Recurse -File | Where-Object { $_.FullName -notmatch '\\.git\\' } | Select-String -Pattern "loadBackoff" -SimpleMatch | ForEach-Object { "$($_.Path):$($_.LineNumber): $($_.Line)" }`
+	vendorCmd := `Get-ChildItem -Recurse -Filter *.go -File | Where-Object { $_.FullName -notmatch '\\vendor\\' } | Select-Object -First 100 -ExpandProperty FullName`
+
+	inside := []struct {
+		name string
+		cmd  string
+	}{
+		{"here-string comment", hereString},
+		{"numeric range", rangeCmd},
+		{"quoted backslash filter", filterCmd},
+		{"quoted vendor filter", vendorCmd},
+	}
+	for _, tc := range inside {
+		p := ParseFor("powershell", tc.cmd)
+		if p.ParseErr != nil {
+			t.Errorf("%s: parse error: %v", tc.name, p.ParseErr)
+		}
+		if got := Reaches(tc.cmd, fence); len(got) != 0 {
+			t.Errorf("%s: false reach: %q -> %+v", tc.name, tc.cmd, got)
+		}
+	}
+
+	// A real path outside the work folder in each shape is still a reach.
+	outsideFile := filepath.Join(outside, "notes.txt")
+	outsideCases := []struct {
+		name string
+		cmd  string
+	}{
+		{"here-string plus an outside read", hereString + "\nGet-Content \"" + outsideFile + "\""},
+		{"range plus an outside read", rangeCmd + "; Get-Content \"" + outsideFile + "\""},
+		{"filter plus an outside read", filterCmd + "; Get-Content \"" + outsideFile + "\""},
+		{"a real parent folder", "Get-ChildItem .."},
+	}
+	for _, tc := range outsideCases {
+		if got := Reaches(tc.cmd, fence); len(got) == 0 {
+			t.Errorf("%s: real outside path not judged: %q", tc.name, tc.cmd)
+		}
 	}
 }
 

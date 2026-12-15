@@ -152,11 +152,13 @@ terminal attached, the CLI loop) asks the user in that terminal: the
 question names the command and the reason and the person answers `y` or
 `n`. Everything else, a scheduled job, a board worker, a sub-agent and
 any run with no terminal attached, never reaches a person: an unsure
-judgement is refused at once, with no card, no timer and no wait. The
-caller fact is the terminal attached, recorded on the run context by the
-surface that starts the run; it is never inferred from silence. Cron and
-delegate runs always refuse, whatever else rides the context. A refusal
-is never cached.
+judgement is refused at once, with no card, no timer and no wait. On a
+test-lane home (the `.test-lane` marker in the home root) nobody is
+asked, whatever the caller: a chat in the app is refused at once with
+its reason, nothing waits for a timer. The caller fact is the terminal
+attached, recorded on the run context by the surface that starts the
+run; it is never inferred from silence. Cron and delegate runs always
+refuse, whatever else rides the context. A refusal is never cached.
 
 ## The refusal step
 
@@ -180,6 +182,23 @@ with no question in that language; a PowerShell removal (`Remove-Item`,
 to a Windows interpreter (`powershell -c`, `pwsh -c`, `cmd /c`) is judged
 as `bash -c` is.
 
+In PowerShell, a here-string body (`@' ... '@` or `@" ... "@`) is text:
+quotes, newlines and comment slashes inside it are never treated as a
+path or a quote. The range operator (`$b[0..3]`, `($b.Length-12)..($b.Length-1)`)
+is a range, not a parent folder. A quoted backslash pattern after a
+match or like operator (`-notmatch '\\vendor\\'`, `-match`) is a pattern,
+not a path. Every real path a command names is still checked against the
+work folder.
+
+## Omega's own data
+
+A read of a file under this omega home's own data folder
+(`<home>/data`, which holds the session folders and folded tool
+results) is a read inside the boundary: it needs no question, on every
+lane, including the run's own offloaded result files. A write to that
+folder stays judged as before, and a read of another home's data folder
+on the same machine stays outside the boundary.
+
 ## The test-lane switch
 
 `trust.approval.test_lane_allow_workdir` in a test lane's own settings
@@ -188,7 +207,8 @@ asking. It is honoured only when the omega home carries the test-lane
 marker (`.test-lane` in the home root); an ordinary omega home ignores
 the key even when it is written into its `config.yaml`. The switch is
 not an app settings row and never covers a command that reaches outside
-the work folder.
+the work folder. On a test-lane home nobody is ever asked: an escalation
+that would raise a question is refused at once with its reason.
 
 ## Escalation
 

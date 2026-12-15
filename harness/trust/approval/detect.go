@@ -220,11 +220,11 @@ type Workspace struct {
 	// CWD is where the command actually runs (shell.run's `dir`), when it differs from
 	// Root. Relative paths resolve here; a CWD outside Root is itself a reach.
 	CWD string
-	// ReadRoot is the run's OWN chat folder (<omega home>/data/sessions/<session id>/).
-	// The loop reads folded tool results and folded sections from there by design, so a
-	// read the fence certifies (readOnlyCommand) never asks. A WRITE there and a read of
-	// any OTHER chat stay reaches. Empty means no exemption (no home, no session id): the
-	// fence behaves as before.
+	// ReadRoot is this omega home's own data folder (<omega home>/data), where omega
+	// writes sessions, folded tool results and stores. A read the fence certifies
+	// (readOnlyCommand) under it never asks: the tool reads omega's own files by design,
+	// on every lane. A WRITE there and a read of any other home's data stay reaches.
+	// Empty means no exemption (no home): the fence behaves as before.
 	ReadRoot string
 	// Shell is the language the host's shell uses (shellPosix, shellCmd,
 	// shellPowerShell). Empty means POSIX: the shell-specific null target and reader set
@@ -265,14 +265,15 @@ func Reaches(command string, ws Workspace) []Reach {
 	seen := map[string]bool{}
 	// the command's own working folder is a reach when it sits outside: every relative
 	// path in the command then lands outside the workspace too. A read-only command run
-	// from the run's own chat folder is the one exemption.
+	// from omega's own data folder is the one exemption.
 	if !insideWorkspace(root, base) && !(readOnly && insideWorkspace(ws.ReadRoot, base)) {
 		out = append(out, Reach{Resolved: base})
 		seen[base] = true
 	}
 	prev := ""
-	for _, w := range rawWords(command) {
-		if !cmdDriveFlag(prev, w) {
+	for _, tok := range rawTokens(command, ws.Shell) {
+		w := tok.text
+		if !cmdDriveFlag(prev, w) && !psPatternArg(ws.Shell, prev, tok) {
 			if r, ok := reachWord(root, base, w); ok && !seen[r.Resolved] &&
 				!(readOnly && insideWorkspace(ws.ReadRoot, r.Resolved)) {
 				seen[r.Resolved] = true
@@ -295,19 +296,40 @@ func cmdDriveFlag(prev, word string) bool {
 	return len(w) == 2 && w[0] == '/' && w[1] >= 'a' && w[1] <= 'z'
 }
 
-// rawWords splits a command into the words a human sees: unquoted whitespace and shell
-// control operators separate, quoted text stays whole.
-func rawWords(command string) []string {
-	var out []string
+// rawToken is one word of the raw command text. quoted marks a word that wore a quote
+// pair: a quoted backslash pattern after a match operator is a pattern, not a path.
+type rawToken struct {
+	text   string
+	quoted bool
+}
+
+// rawTokens splits a command into the words a human sees: unquoted whitespace and shell
+// control operators separate, quoted text stays whole. In PowerShell a here-string body
+// is masked (text, never code), a `a..b` range operator is not a word, and a quoted
+// argument of a match/like operator is marked so the fence can read it as a pattern.
+func rawTokens(command, shell string) []rawToken {
+	if shell == shellPowerShell {
+		command = maskPSHereStrings(command)
+	}
+	var out []rawToken
 	var cur strings.Builder
 	var quote rune
+	quoted := false
 	flush := func() {
 		if cur.Len() > 0 {
-			out = append(out, cur.String())
+			out = append(out, rawToken{text: cur.String(), quoted: quoted})
 			cur.Reset()
+			quoted = false
 		}
 	}
-	for _, r := range command {
+	rs := []rune(command)
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		if shell == shellPowerShell && r == '.' && i+1 < len(rs) && rs[i+1] == '.' && psRangeContext(rs, i) {
+			flush()
+			i++
+			continue
+		}
 		switch {
 		case quote != 0:
 			if r == quote {
@@ -317,6 +339,7 @@ func rawWords(command string) []string {
 			}
 		case r == '\'' || r == '"':
 			quote = r
+			quoted = true
 		case r == ' ' || r == '	' || r == '\r' || r == '\n',
 			r == ';' || r == '|' || r == '&' || r == '(' || r == ')',
 			r == '<' || r == '>':
@@ -327,6 +350,40 @@ func rawWords(command string) []string {
 	}
 	flush()
 	return out
+}
+
+// psRangeContext reports the PowerShell range operator `a..b`: the two dots sit directly
+// against an expression on both sides (`$b[0..3]`, `($b.Length-12)..($b.Length-1)`). A
+// standalone `..` (a parent folder) has a separator or the text end beside it.
+func psRangeContext(rs []rune, i int) bool {
+	if i == 0 || i+2 >= len(rs) {
+		return false
+	}
+	return rangeOperandEnd(rs[i-1]) && rangeOperandStart(rs[i+2])
+}
+
+func rangeOperandEnd(r rune) bool {
+	return r == ')' || r == ']' || r == '}' || r == '\'' || r == '"' ||
+		r == '$' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+}
+
+func rangeOperandStart(r rune) bool {
+	return r == '(' || r == '[' || r == '{' || r == '\'' || r == '"' ||
+		r == '$' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+}
+
+// psPatternArg reports a quoted argument of a PowerShell match/like/replace operator: it
+// is a regex or wildcard pattern, never a path the command opens.
+func psPatternArg(shell, prev string, tok rawToken) bool {
+	if shell != shellPowerShell || !tok.quoted {
+		return false
+	}
+	switch strings.ToLower(prev) {
+	case "-match", "-notmatch", "-imatch", "-cmatch",
+		"-like", "-notlike", "-ilike", "-clike", "-replace", "-split":
+		return true
+	}
+	return false
 }
 
 // reachWord judges one command word. ok=false covers "no path here" and "inside".
@@ -527,17 +584,27 @@ var readCommands = set(
 
 // psReadCommands are the PowerShell readers: the cmdlets and aliases that only read a
 // file or a listing. They join the read proof only when the host shell is PowerShell.
+// The pipeline object cmdlets (select-object, foreach-object, where-object, sort-object)
+// pass objects through; their arguments are checked by readOnlyPipelineArgs so a script
+// block that writes or runs a command still fails the proof.
 var psReadCommands = set(
 	"get-content", "gc", "select-string", "sls", "get-childitem", "gci",
 	"get-item", "gi", "get-location", "gl", "get-filehash", "measure-object",
-	"measure", "compare-object", "diff", "write-output", "echo", "findstr", "where")
+	"measure", "compare-object", "diff", "write-output", "echo", "findstr", "where",
+	"select-object", "foreach-object", "where-object", "sort-object")
+
+// psPipelineCmds are the PowerShell cmdlets whose arguments can carry a script block.
+var psPipelineCmds = set("select-object", "foreach-object", "where-object", "sort-object")
 
 // readOnlyCommand certifies a command as a read: every piece of it is on the read list
-// and nothing is redirected. Only such a command gets the own-chat-folder exemption - an
+// and nothing is redirected. Only such a command gets the omega-data read exemption - an
 // output flag (curl -o, sort -o, go build -o), an interpreter (python -c) or any command
 // the list does not know is treated as a write and asks. The check is text-level like the
 // rest of the fence: a write hidden inside a script body is not seen.
 func readOnlyCommand(command, shell string) bool {
+	if shell == shellPowerShell {
+		command = maskPSHereStrings(command)
+	}
 	segs := rawSegments(command)
 	if len(segs) == 0 {
 		return false
@@ -551,7 +618,9 @@ func readOnlyCommand(command, shell string) bool {
 }
 
 // readOnlySegment proves one command piece: no redirect, and the command word is a known
-// reader. sed with an in-place flag rewrites its file, so it fails the proof.
+// reader. sed with an in-place flag rewrites its file, so it fails the proof. A PowerShell
+// pipeline cmdlet's arguments are checked for a command word or redirect hidden in a
+// script block: ForEach-Object { Remove-Item x } is not a read.
 func readOnlySegment(toks []string, shell string) bool {
 	for _, tok := range toks {
 		if _, _, isRedirect := redirectWrite(tok); isRedirect {
@@ -576,6 +645,9 @@ func readOnlySegment(toks []string, shell string) bool {
 	if !readCommands[name] && !(shell == shellPowerShell && psReadCommands[name]) {
 		return false
 	}
+	if shell == shellPowerShell && psPipelineCmds[name] && !readOnlyPipelineArgs(toks[i+1:]) {
+		return false
+	}
 	if name == "sed" {
 		for _, a := range toks[i+1:] {
 			// -i, -i.bak, -ni (an in-place flag glued onto others), --in-place
@@ -587,6 +659,76 @@ func readOnlySegment(toks []string, shell string) bool {
 		}
 	}
 	return true
+}
+
+// readOnlyPipelineArgs checks the arguments of a PowerShell pipeline cmdlet: no redirect
+// and no command word from the rule vocabularies or interpreter sets, so a script block
+// that runs anything with an effect fails the read proof while a member access such as
+// { $_.Line } passes.
+func readOnlyPipelineArgs(args []string) bool {
+	for _, a := range args {
+		if _, _, isRedirect := redirectWrite(a); isRedirect {
+			return false
+		}
+		for _, piece := range commandPieces(a) {
+			if forbiddenPipelineWord(piece) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// commandPieces splits one argument token into identifier pieces (a script block's
+// Remove-Item arrives glued to braces and punctuation).
+func commandPieces(tok string) []string {
+	var out []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, strings.ToLower(strings.Trim(cur.String(), "-")))
+			cur.Reset()
+		}
+	}
+	for _, r := range tok {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
+			cur.WriteRune(r)
+			continue
+		}
+		flush()
+	}
+	flush()
+	return out
+}
+
+// forbiddenPipelineWord reports a word that gives a pipeline cmdlet's argument an effect:
+// any command word from the plain, PowerShell or cmd rules, an interpreter, or a package
+// manager tool and its action words.
+func forbiddenPipelineWord(w string) bool {
+	if w == "" {
+		return false
+	}
+	for _, rules := range [][]plainRule{plainRules, psPlainRules, cmdPlainRules} {
+		for _, r := range rules {
+			if r.words[w] {
+				return true
+			}
+		}
+	}
+	if interpreters[w] || windowsInterpreters[w] {
+		return true
+	}
+	for _, r := range actionRules {
+		if _, ok := r.tool[w]; ok {
+			return true
+		}
+		for _, acts := range r.tool {
+			if acts[w] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // rawSegments splits a command into its command pieces at the shell operators that start

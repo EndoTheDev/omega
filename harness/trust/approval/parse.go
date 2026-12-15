@@ -388,6 +388,16 @@ func (tz *tokenizer) runWindows(input string, ps bool) error {
 	for i := 0; i < len(rs); i++ {
 		r := rs[i]
 		switch {
+		case ps && mode == modeNormal && r == '@':
+			if body, end, ok, closed := psHereString(rs, i); ok {
+				if !closed {
+					return fmt.Errorf("unterminated here-string")
+				}
+				cur.text += body
+				i = end - 1
+				continue
+			}
+			cur.text += "@"
 		case r == escape && mode != modeSingle && i+1 < len(rs):
 			cur.text += string(rs[i+1])
 			i++
@@ -454,6 +464,58 @@ func (tz *tokenizer) runWindows(input string, ps bool) error {
 	consumeWord()
 	tz.out = append(tz.out, words...)
 	return nil
+}
+
+// psHereString reads one PowerShell here-string starting at rs[i] (`@'` or `@"` at the
+// end of a line). The literal body runs to a line that starts with the matching quote and
+// '@'. Nothing inside the body is code: quotes, newlines and comment slashes stay text.
+// An unterminated here-string consumes the rest of the input and reports closed=false so
+// the tokeniser fails visible instead of flipping into a quote state the body opened.
+func psHereString(rs []rune, i int) (body string, end int, ok, closed bool) {
+	if i+2 >= len(rs) || rs[i] != '@' || (rs[i+1] != '\'' && rs[i+1] != '"') {
+		return "", 0, false, false
+	}
+	if rs[i+2] != '\n' && rs[i+2] != '\r' {
+		return "", 0, false, false
+	}
+	quote := rs[i+1]
+	start := i + 3
+	if rs[i+2] == '\r' && start < len(rs) && rs[start] == '\n' {
+		start++
+	}
+	for k := start; k < len(rs); {
+		if k+1 < len(rs) && rs[k] == quote && rs[k+1] == '@' {
+			return string(rs[start:k]), k + 2, true, true
+		}
+		for k < len(rs) && rs[k] != '\n' {
+			k++
+		}
+		if k < len(rs) {
+			k++
+		}
+	}
+	return string(rs[start:]), len(rs), true, false
+}
+
+// psHereStringPlaceholder replaces a here-string body in the text-level checks: one word
+// with no separator, so the fence and the read proof see the argument and not its text.
+const psHereStringPlaceholder = "herestring"
+
+// maskPSHereStrings replaces every PowerShell here-string with an opaque word so the
+// text-level fence and the read proof never read its body as code.
+func maskPSHereStrings(command string) string {
+	rs := []rune(command)
+	var b strings.Builder
+	for i := 0; i < len(rs); {
+		if _, end, ok, _ := psHereString(rs, i); ok {
+			b.WriteString(psHereStringPlaceholder)
+			i = end
+			continue
+		}
+		b.WriteRune(rs[i])
+		i++
+	}
+	return b.String()
 }
 
 func isRedirectOpForm(w string) bool {
