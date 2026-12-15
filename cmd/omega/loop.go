@@ -65,6 +65,9 @@ type cliLoop struct {
 	history   []core.Message
 	queued    []string
 	sig       <-chan os.Signal
+	// cards receives the verdict hub's issued approval cards so the question appears in
+	// this terminal (the person answers with y/n on the same busy-time line).
+	cards chan core.QuestionPrompt
 	// logger is the observability seam the interactive loop writes its compact lines to:
 	// the same file the serving host writes, so both surfaces log the same four lines.
 	logger agent.LoggerProvider
@@ -139,7 +142,9 @@ func cmdLoop(configPath string, appendPrompts []string, trust trustFlags) error 
 		ansi:     loopColor(),
 		sig:      sig,
 		logger:   logger,
+		cards:    make(chan core.QuestionPrompt, 8),
 	}
+	lo.watchApprovalCards()
 	// One-shot mode blocks waiting for late subagent results; the loop is interactive and
 	// never blocks, so carry the flag.
 	ag.SetUserInput(make(chan string, 1))
@@ -147,16 +152,28 @@ func cmdLoop(configPath string, appendPrompts []string, trust trustFlags) error 
 	return lo.run()
 }
 
+// isCharDevice reports whether f is attached to a terminal rather than a pipe or a file.
+func isCharDevice(f *os.File) bool {
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+// terminalAttached reports whether this loop has a keyboard and a screen: the fact the
+// approval gate uses to ask a person a question here. A piped stdin or a redirected
+// stdout means no terminal, so no question can be put to a person on this run.
+func terminalAttached(in, out *os.File) bool {
+	return isCharDevice(in) && isCharDevice(out)
+}
+
 // loopColor decides the ANSI question once.
 func loopColor() bool {
 	if os.Getenv("NO_COLOR") != "" {
 		return false
 	}
-	fi, err := os.Stdout.Stat()
-	if err != nil {
-		return false
-	}
-	return fi.Mode()&os.ModeCharDevice != 0
+	return isCharDevice(os.Stdout)
 }
 
 func (lo *cliLoop) banner() {
@@ -524,6 +541,11 @@ func (lo *cliLoop) send(text string, lines <-chan string) error {
 	defer cancel()
 	runCtx = agent.WithSessionID(runCtx, lo.sessionID)
 	runCtx = core.WithRunOrigin(runCtx, "interactive")
+	// The terminal fact only when a terminal is really attached: a piped stdin or a
+	// redirected stdout has no person to answer, so the gate refuses instead of asking.
+	if terminalAttached(os.Stdin, os.Stdout) {
+		runCtx = core.WithRunTerminal(runCtx)
+	}
 	runCtx = agent.WithTurnSink(runCtx, agent.NewStoreTurnSink(lo.store, lo.sessionID, ""))
 	runCtx = agent.WithPersistInput(runCtx, []core.Message{userMsg})
 	// The automatic compact speaks on this surface too: the terminal prints the same line
@@ -551,6 +573,8 @@ func (lo *cliLoop) send(text string, lines <-chan string) error {
 				lo.queued = append(lo.queued, line)
 				lo.printf("%s(queued: %s)%s\n", lo.s(ansiDim), line, lo.s(ansiReset))
 			}
+		case card := <-lo.cards:
+			lo.printApprovalCard(card)
 		case <-lo.sig:
 			cancel()
 			lo.printf("%s(cancelled)%s\n", lo.s(ansiDim), lo.s(ansiReset))
@@ -619,6 +643,46 @@ func (lo *cliLoop) startStdinReader(ctx context.Context) chan string {
 type verdictSink interface {
 	Pending(sessionID string) []core.QuestionPrompt
 	Answer(sessionID, cardID string, v core.QuestionAnswer) (core.QuestionAnswer, error)
+}
+
+// cardIssuer is the verdicts capsule's issuance notification, the loop's local face.
+type cardIssuer interface {
+	OnCardRegistered(fn func(core.QuestionPrompt))
+}
+
+// watchApprovalCards registers the terminal's card listener once: an approval question
+// is handed to the send loop and printed there, in this terminal, with its command and
+// reason. A non-approval card is another surface's business.
+func (lo *cliLoop) watchApprovalCards() {
+	if lo.pctx == nil || lo.cards == nil {
+		return
+	}
+	hub, ok := lo.pctx.Services().Resolve("verdicts").(cardIssuer)
+	if !ok {
+		return
+	}
+	hub.OnCardRegistered(func(card core.QuestionPrompt) {
+		if card.Kind != core.QuestionKindApproval {
+			return
+		}
+		select {
+		case lo.cards <- card:
+		default:
+			if lo.logger != nil {
+				lo.logger.Warnf("approval card dropped: terminal card queue full: %s", card.Title)
+			}
+		}
+	})
+}
+
+// printApprovalCard puts one approval question in the terminal: the command, the reason
+// and the two answers the person types.
+func (lo *cliLoop) printApprovalCard(card core.QuestionPrompt) {
+	lo.printf("\n%sapproval needed%s: %s\n%s%s%s\n%sanswer %sy%s to approve or %sn%s to deny%s\n> ",
+		lo.s(ansiYellow), lo.s(ansiReset), card.Title,
+		lo.s(ansiDim), card.Body, lo.s(ansiReset),
+		lo.s(ansiBold), lo.s(ansiGreen), lo.s(ansiReset), lo.s(ansiRed), lo.s(ansiReset), lo.s(ansiReset))
+	lo.out.Flush()
 }
 
 // answerPendingVerdict hands one busy-time line to the verdict module's inline. The

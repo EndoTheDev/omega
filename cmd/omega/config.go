@@ -482,6 +482,10 @@ type ApprovalConfig struct {
 	// JudgeFailClosed flips the evidence-only judge's failure law: false (the default)
 	// fails open - the human still decides; true refuses the call.
 	JudgeFailClosed bool `yaml:"judge_fail_closed"`
+	// TestLaneAllowWorkdir lets flagged shell commands that stay inside the work folder run
+	// without asking. Honoured only when the omega home carries the test-lane marker
+	// (.test-lane in the home root); an ordinary home ignores the key. No settings row.
+	TestLaneAllowWorkdir bool `yaml:"test_lane_allow_workdir"`
 }
 
 // VerdictsConfig is the trust module's verdict part: the auto-verdict timer.
@@ -1249,14 +1253,16 @@ func pickOrEmpty(resolved bool, name string) string {
 func approvalSection(c Config) approval.Config {
 	host, key, model := approvalSlot(c)
 	return approval.Config{
-		Mode:            c.Trust.Approval.Mode,
-		Model:           model,
-		SmartPolicy:     c.Trust.Approval.SmartPolicy,
-		Monitor:         c.Trust.Approval.Monitor,
-		JudgeFailClosed: c.Trust.Approval.JudgeFailClosed,
-		HTTPHost:        host,
-		APIKey:          key,
-		Home:            omegaHome(),
+		Mode:                 c.Trust.Approval.Mode,
+		Model:                model,
+		SmartPolicy:          c.Trust.Approval.SmartPolicy,
+		Monitor:              c.Trust.Approval.Monitor,
+		JudgeFailClosed:      c.Trust.Approval.JudgeFailClosed,
+		TestLaneAllowWorkdir: c.Trust.Approval.TestLaneAllowWorkdir,
+		HTTPHost:             host,
+		APIKey:               key,
+		Home:                 omegaHome(),
+		Shell:                c.Shell,
 	}
 }
 

@@ -420,7 +420,7 @@ func (v QuestionAnswer) Kind() string {
 }
 
 // WithRunOrigin stamps the surface that started the run. The vocabulary is closed at the
-// writers: "interactive" (a terminal conversation), "gateway" (the HTTP channel), "cron"
+// writers: "interactive" (a terminal conversation), "gateway" (the app chat), "cron"
 // (the scheduler) and "delegate" (a subagent). Read by the approval gate, the verdict
 // tool and the observability ring.
 func WithRunOrigin(ctx context.Context, origin string) context.Context {
@@ -436,6 +436,21 @@ func RunOriginFromContext(ctx context.Context) string {
 }
 
 type runOriginKey struct{}
+
+// WithRunTerminal records that the run's surface has a terminal attached: the person is
+// at the keyboard on this run. The approval gate puts a question to a person only on a
+// run carrying this fact (a typed command) or on the app chat's gateway origin; a run
+// without it is refused at once. Never inferred from silence.
+func WithRunTerminal(ctx context.Context) context.Context {
+	return context.WithValue(ctx, runTerminalKey{}, true)
+}
+
+func RunTerminalAttached(ctx context.Context) bool {
+	attached, _ := ctx.Value(runTerminalKey{}).(bool)
+	return attached
+}
+
+type runTerminalKey struct{}
 
 type runScope struct {
 	CWD           string
