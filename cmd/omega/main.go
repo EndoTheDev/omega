@@ -662,7 +662,19 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 	// not name into ALWAYS OFF (`store` among them, a scaffold names no toggles), and the
 	// supply is the only thing that opens a wake child's own agents/<name>/data/omega.db.
 	if st2 == nil && !slices.Contains(cfg.Disabled.Modules, "store") {
-		st2, err = openDefaultSupply(ctx, logger)
+		// The supply opens the store the run's config resolves: the home's own
+		// data/omega.db normally, an agent home's own under an agent layer. A raw
+		// unresolved default keeps the datadir resolution so an absolute path never rides
+		// the process cwd.
+		supplyDSN := cfg.Store.DBPath
+		if supplyDSN == "" || supplyDSN == "omega.db" {
+			supplyDSN = store.DefaultSupplyPath()
+		}
+		if supplyDSN == store.DefaultSupplyPath() {
+			st2, err = openDefaultSupply(ctx, logger)
+		} else {
+			st2, err = openStoreSupply(ctx, logger, supplyDSN)
+		}
 		if err != nil {
 			return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, err
 		}
@@ -748,7 +760,13 @@ func memorySupply() (agent.StoreProvider, error) {
 // "store"/"host": the chat floor reads it exactly like a capsule-opened store, and the
 // owner ledger records which side answered.
 func openDefaultSupply(pctx *agent.Context, logger agent.LoggerProvider) (agent.StoreProvider, error) {
-	dsn := store.DefaultSupplyPath()
+	return openStoreSupply(pctx, logger, store.DefaultSupplyPath())
+}
+
+// openStoreSupply opens the substrate store supply at dsn. A host that runs a named agent
+// without the store capsule reaches the agent's own data/omega.db through the config's
+// store path; a wake child without one falls back to the datadir resolution.
+func openStoreSupply(pctx *agent.Context, logger agent.LoggerProvider, dsn string) (agent.StoreProvider, error) {
 	if logger != nil {
 		logger.Printf("omega: no store capsule loaded - serving the default supply (%s)", dsn)
 	}
@@ -1125,9 +1143,10 @@ func parseRunSession(args []string) (string, []string, error) {
 	return sessionID, clean, nil
 }
 
-// cmdRun loads config and runs the agent once with the given prompt, printing.
-// Without --session the run persists nothing, exactly. A trailing word that names a
-// configured agent runs the prompt as that agent.
+// cmdRun loads config and runs the agent once with the given prompt, printing. Without a
+// named agent or --session the run persists nothing, exactly. A trailing word that names
+// a configured agent runs the prompt as that agent and makes the run a helper: its chat
+// is a saved session, created on the first run and continued by the id after the agent.
 func cmdRun(configPath string, args []string, trust trustFlags) error {
 	sessionID, args, err := parseRunSession(args)
 	if err != nil {
@@ -1147,19 +1166,30 @@ func cmdRun(configPath string, args []string, trust trustFlags) error {
 	// The agent the run is as. The delegated child's OMEGA_AGENT comes first and takes
 	// the argv verbatim - a child's prompt is never re-read for an agent name, and its
 	// answer is unchanged. Otherwise a trailing word that names a configured agent is the
-	// agent, and the answer keeps its tail a person can read.
+	// agent, an id after it continues that helper chat, and the answer keeps its tail a
+	// person can read.
 	agentName, namedAgent := "", false
 	if name := resolveAgentName(); name != "" {
 		agentName = name
 		if err := applyAgentRunLayer(&cfg, name); err != nil {
 			return err
 		}
-	} else if name, rest, splitErr := splitRunAgent(&cfg, args); splitErr != nil {
-		return splitErr
-	} else if name != "" {
-		agentName, namedAgent, args = name, true, rest
-		if err := applyAgentRunLayer(&cfg, name); err != nil {
-			return err
+	} else {
+		name, id, rest, splitErr := splitRunHelper(&cfg, args)
+		if splitErr != nil {
+			return splitErr
+		}
+		if name != "" {
+			agentName, namedAgent, args = name, true, rest
+			if id != "" {
+				if sessionID != "" {
+					return fmt.Errorf("run: --session %s and the session id %s both bind a session", sessionID, id)
+				}
+				sessionID = id
+			}
+			if err := applyAgentRunLayer(&cfg, name); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -1171,9 +1201,14 @@ func cmdRun(configPath string, args []string, trust trustFlags) error {
 		return fmt.Errorf("run requires a prompt argument")
 	}
 	llm.SetHTTPTimeout(cfg.HTTPTimeout)
-	ag, store, logger, _, _, _, _, _, _, _, err := newAgent(cfg, configPath, appendPrompts, trust)
+	ag, store, logger, pctx, reg, _, _, _, _, _, err := newAgent(cfg, configPath, appendPrompts, trust)
 	if err != nil {
 		return err
+	}
+	// The mount is borrowed for this one run: the capsules' handles (notifications,
+	// kanban, the store) close on the way out, or a one-shot run leaves their files locked.
+	if reg != nil && pctx != nil {
+		defer func() { _ = agent.DismountAll(reg, pctx) }()
 	}
 	if store != nil {
 		defer store.Close()
@@ -1194,22 +1229,64 @@ func cmdRun(configPath string, args []string, trust trustFlags) error {
 		ctx = core.WithRunOrigin(ctx, "interactive")
 	}
 
-	var userMsg core.Message
-	if len(images) > 0 {
-		userMsg = core.NewUserWithImages(prompt, images)
-	} else {
-		userMsg = core.NewUser(prompt)
-	}
-	messages := []core.Message{userMsg}
-	// session <id>: persist the run into the existing session (the wake contract). The
-	// session must exist - a typo'd id must fail loud, not fork a new one.
-	if sessionID != "" {
+	// A helper run (the argv named the agent) is a saved chat. The first run creates the
+	// session; a follow-up loads the session's saved context so the helper answers with
+	// everything it knew before. --session without a named agent keeps the wake contract:
+	// persist into an existing session, nothing loaded.
+	var history []core.Message
+	if namedAgent {
+		if store == nil {
+			return fmt.Errorf("run: agent %s: the store module is off in %s - a helper run saves its chat; enable the store module to run it", agentName, cfgPath)
+		}
+		if sessionID == "" {
+			id, idErr := agent.NewSessionID()
+			if idErr != nil {
+				return fmt.Errorf("run: create helper session: %w", idErr)
+			}
+			if err := createHelperSession(ctx, store, id, agentName); err != nil {
+				return err
+			}
+			sessionID = id
+		} else {
+			if _, err := store.GetSession(ctx, sessionID); err != nil {
+				return fmt.Errorf("run: session %s: %w", sessionID, err)
+			}
+			msgs, herr := agent.SessionContext(ctx, store, sessionID)
+			if herr != nil {
+				return fmt.Errorf("run: session %s: %w", sessionID, herr)
+			}
+			history = msgs
+		}
+	} else if sessionID != "" {
+		// session <id>: persist the run into the existing session (the wake contract). The
+		// session must exist - a typo'd id must fail loud, not fork a new one.
 		if store == nil {
 			return fmt.Errorf("run: --session %s: the store module is off in %s - enable it to persist a run", sessionID, cfgPath)
 		}
 		if _, err := store.GetSession(context.Background(), sessionID); err != nil {
 			return fmt.Errorf("run: --session %s: %w", sessionID, err)
 		}
+	}
+
+	var userMsg core.Message
+	if len(images) > 0 {
+		userMsg = core.NewUserWithImages(prompt, images)
+	} else {
+		userMsg = core.NewUser(prompt)
+	}
+	messages := make([]core.Message, 0, len(history)+1)
+	if len(history) > 0 {
+		// A saved wire an interrupted run left with an unanswered call resumes in this run:
+		// the call lands the interrupted result the chat's boot sweep gives a lost result,
+		// so the follow-up continues the turn instead of sending a dangling wire.
+		if resumed := unfinishedResumeCalls(history); len(resumed) > 0 {
+			ctx = agent.WithResumeCalls(ctx, resumed)
+		}
+		messages = append(messages, history...)
+	}
+	messages = append(messages, userMsg)
+	if sessionID != "" {
+		ctx = agent.WithSessionID(ctx, sessionID)
 		ctx = agent.WithTurnSink(ctx, agent.NewStoreTurnSink(store, sessionID, ""))
 		ctx = agent.WithTurnSink(ctx, agents.WrapWakeSink(agent.RunTurnSink(ctx)))
 		ctx = agent.WithPersistInput(ctx, []core.Message{userMsg})
@@ -1240,8 +1317,8 @@ const runTailLines = 40
 
 // printRunAnswer prints one run's answer. Without a named agent - the prompt form, and
 // every delegated child - it prints exactly what it printed before: the text, one
-// newline, no header. A named agent's run names the agent on stderr (so stdout stays the
-// answer a pipe reads) and keeps the tail of a long answer.
+// newline, no header. A named agent's run names the agent and its saved session on stderr
+// (so stdout stays the answer a pipe reads) and keeps the tail of a long answer.
 func printRunAnswer(agentName, text, sessionID string, named bool) error {
 	if !named {
 		if jsonAnswer {
@@ -1260,6 +1337,9 @@ func printRunAnswer(agentName, text, sessionID string, named bool) error {
 		}, nil)
 	}
 	fmt.Fprintf(os.Stderr, "[omega] running as agent %s\n", agentName)
+	if sessionID != "" {
+		fmt.Fprintf(os.Stderr, "[omega] session %s\n", sessionID)
+	}
 	if cut {
 		fmt.Fprintf(os.Stderr, "[omega] result cut to its last %d lines\n", runTailLines)
 	}
@@ -1299,6 +1379,35 @@ func splitRunAgent(cfg *Config, args []string) (string, []string, error) {
 			name, strings.Join(names, ", ")))
 	}
 	return "", args, nil
+}
+
+// splitRunHelper reads a helper run's agent and session id out of the positional argv:
+//
+//	omega run <task...> <agent>        the first run: the agent only
+//	omega run <task...> <agent> <id>   a follow-up: the agent and the chat it continues
+//
+// The trailing word is read by splitRunAgent's rule first (a configured agent, or the
+// switched-off-agent usage refusal). When the last word names no agent, the word before
+// it is read as the agent of the id form, so `<agent> <typo'd id>` fails loud as an
+// unknown session instead of running the prompt on the home agent. A word there that
+// names an agent home but no configured profile answers the same usage refusal.
+func splitRunHelper(cfg *Config, args []string) (name, id string, rest []string, err error) {
+	if agentName, r, splitErr := splitRunAgent(cfg, args); splitErr != nil {
+		return "", "", nil, splitErr
+	} else if agentName != "" {
+		return agentName, "", r, nil
+	}
+	if len(args) >= 2 {
+		word := args[len(args)-2]
+		if containsString(configuredAgentNames(cfg), word) {
+			return word, strings.TrimSpace(args[len(args)-1]), args[:len(args)-2], nil
+		}
+		if agentHomeExists(omegaHome(), word) {
+			return "", "", nil, usageRefusal(fmt.Errorf("run: agent %q is not configured - the agents are: %s",
+				word, strings.Join(configuredAgentNames(cfg), ", ")))
+		}
+	}
+	return "", "", args, nil
 }
 
 // configuredAgentNames is the roster a run may name: every agent home with a valid
@@ -1430,8 +1539,9 @@ type serveRecord struct {
 }
 
 // runRecord is the `--json` answer of `omega run`: the assistant text, the session the
-// run persisted into (empty when it persisted nothing), and, when the argv named the
-// agent, the agent it ran as. Cut says the text is the tail of a longer answer.
+// run persisted into (the --session id, the helper chat it created or continued, or empty
+// when it persisted nothing), and, when the argv named the agent, the agent it ran as.
+// Cut says the text is the tail of a longer answer.
 type runRecord struct {
 	Agent    string `json:"agent,omitempty"`
 	Response string `json:"response"`

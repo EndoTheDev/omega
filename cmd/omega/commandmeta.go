@@ -56,15 +56,17 @@ var builtinCommands = []agent.CommandDoc{
 	{
 		Name:    "run",
 		Summary: "run one prompt to stdout, or one task as a named agent",
-		Usage:   []string{"omega run <prompt> [flags]", "omega run <task> <agent> [flags]"},
+		Usage:   []string{"omega run <prompt> [flags]", "omega run <task> <agent> [<id>] [flags]"},
 		Example: `omega run "summarize the open cards" vera`,
 		Notes: []string{
 			"--session <id> persists the run into an existing session (the wake contract).",
-			"A run without --session persists nothing.",
+			"A run without --session or a named agent persists nothing.",
 			"The last word is an agent name when it names a configured agent (`omega agents",
 			"list`); without one the whole argument list is the prompt, as before. An agent",
-			"run names the agent on stderr and keeps the tail of a long answer: its last",
-			"40 lines.",
+			"run is a helper: its chat is saved, its session id rides the answer (stderr in",
+			"the plain answer, the session field with --json), and a word after the agent",
+			"is the id a follow-up continues. An agent run names the agent on stderr and",
+			"keeps the tail of a long answer: its last 40 lines.",
 		},
 	},
 	{
