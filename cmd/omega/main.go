@@ -670,7 +670,11 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 		if supplyDSN == "" || supplyDSN == "omega.db" {
 			supplyDSN = store.DefaultSupplyPath()
 		}
-		st2, err = openStoreSupply(ctx, logger, supplyDSN)
+		if supplyDSN == store.DefaultSupplyPath() {
+			st2, err = openDefaultSupply(ctx, logger)
+		} else {
+			st2, err = openStoreSupply(ctx, logger, supplyDSN)
+		}
 		if err != nil {
 			return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, err
 		}
