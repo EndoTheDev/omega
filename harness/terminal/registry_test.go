@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -329,10 +330,11 @@ func TestReplaceExitedRotatesLog(t *testing.T) {
 		e, ok := r.Find("rot")
 		return ok && e.Exited
 	})
+	oldLog := stateEntry(t, r, "rot").LogPath
 	if _, err := r.Spawn(context.Background(), "echo gen-two; sleep 0.3", "rot", ""); err != nil {
 		t.Fatalf("re-spawn: %v", err)
 	}
-	gen1, err := os.ReadFile(r.logsDir() + "/rot.log.1")
+	gen1, err := os.ReadFile(oldLog + ".1")
 	if err != nil || !strings.Contains(string(gen1), "gen-one") {
 		t.Fatalf("rotated log: %v content=%q", err, string(gen1))
 	}
@@ -660,5 +662,148 @@ func TestRetainSweepGC(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh.LogPath); err != nil {
 		t.Fatalf("the surviving entry's log vanished: %v", err)
+	}
+}
+
+// TestDailySweepRunsOnceADayKeepsRetention: the retention stays a week and the sweep
+// runs on tool use once a day instead of only when omega starts.
+func TestDailySweepRunsOnceADayKeepsRetention(t *testing.T) {
+	home := t.TempDir()
+	r := NewRegistry(RegistryConfig{Home: home, KillGraceSeconds: 1, LogMaxBytes: DefaultLogMaxBytes})
+	base := time.Now()
+	now := base
+	r.now = func() time.Time { return now }
+	week := 7 * 24 * time.Hour
+	mk := func(name string, finished time.Time) Entry {
+		code := 0
+		return Entry{
+			ID: name, Command: "echo " + name, PID: 1,
+			StartedAt:  finished.Add(-time.Minute).Unix(),
+			FinishedAt: finished.Unix(),
+			Exited:     true, ExitCode: &code,
+			LogPath: filepath.Join(r.logsDir(), name+".log"),
+		}
+	}
+	tooOld := mk("too-old", base.Add(-week-24*time.Hour))
+	midday := mk("midday", base.Add(-week+11*time.Hour))
+	recent := mk("recent", base.Add(-5*24*time.Hour))
+	if err := os.MkdirAll(r.logsDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seeded := []Entry{tooOld, midday, recent}
+	for i := range seeded {
+		if err := os.WriteFile(seeded[i].LogPath, []byte("log-"+seeded[i].ID), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedState(t, r.statePath(), seeded)
+
+	// Run 1 (first use of this omega): the 8-day entry is dropped; the 6.5-day and
+	// 5-day entries stay inside the week.
+	list := r.List()
+	if _, ok := findByName(list, "too-old"); ok {
+		t.Fatal("first sweep kept an entry beyond the week")
+	}
+	if _, ok := findByName(list, "midday"); !ok {
+		t.Fatal("first sweep dropped a 6.5-day entry inside the week")
+	}
+	if _, ok := findByName(list, "recent"); !ok {
+		t.Fatal("first sweep dropped a 5-day entry")
+	}
+	if _, err := os.Stat(tooOld.LogPath); !os.IsNotExist(err) {
+		t.Fatal("the swept log survived the sweep")
+	}
+	t.Logf("run1 at base: kept=[midday recent] dropped=[too-old]")
+
+	// Run 2 (12h later): midday is past the week now, but a day has not passed since the
+	// last sweep, so the sweep is not due and the entry and its log stay.
+	now = base.Add(12 * time.Hour)
+	list = r.List()
+	if _, ok := findByName(list, "midday"); !ok {
+		t.Fatal("the sweep ran before a day had passed (daily cadence broken)")
+	}
+	if _, err := os.Stat(midday.LogPath); err != nil {
+		t.Fatalf("a log dropped before the daily sweep: %v", err)
+	}
+	t.Logf("run2 at +12h: kept=[midday recent] (sweep not due even though midday is past the week)")
+
+	// Run 3 (a day and a minute later): the daily sweep fires; midday is dropped and the
+	// 6-day entry stays inside the week.
+	now = base.Add(24*time.Hour + time.Minute)
+	list = r.List()
+	if _, ok := findByName(list, "midday"); ok {
+		t.Fatal("the daily sweep did not drop the now-stale entry")
+	}
+	if _, ok := findByName(list, "recent"); !ok {
+		t.Fatal("the daily sweep changed the retention window")
+	}
+	if _, err := os.Stat(midday.LogPath); !os.IsNotExist(err) {
+		t.Fatal("the stale log survived the daily sweep")
+	}
+	if _, err := os.Stat(recent.LogPath); err != nil {
+		t.Fatalf("the recent log vanished: %v", err)
+	}
+	t.Logf("run3 at +24h1m: kept=[recent] dropped=[midday] (daily sweep fired, 7-day retention kept)")
+}
+
+// TestTwoCommandsGetReadableDistinctLogNames: every background command gets its own log
+// file named from the command and the time; the id stays the addressing key.
+func TestTwoCommandsGetReadableDistinctLogNames(t *testing.T) {
+	r := testRegistry(t)
+	cmds := []string{"echo alpha-one; sleep 0.4", "echo beta-two; sleep 0.4"}
+	entries := make([]Entry, 0, len(cmds))
+	for _, cmd := range cmds {
+		e, err := r.Spawn(context.Background(), cmd, "", "")
+		if err != nil {
+			t.Fatalf("spawn %q: %v", cmd, err)
+		}
+		entries = append(entries, *e)
+	}
+	if entries[0].ID == entries[1].ID {
+		t.Fatalf("two commands shared the addressing id %q", entries[0].ID)
+	}
+	if entries[0].LogPath == entries[1].LogPath {
+		t.Fatalf("two commands shared the log path %q", entries[0].LogPath)
+	}
+	t.Logf("log files: %s | %s", filepath.Base(entries[0].LogPath), filepath.Base(entries[1].LogPath))
+	nameRE := regexp.MustCompile(`^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.\d{3}-[A-Za-z0-9._-]+-\d+\.log$`)
+	words := []string{"alpha", "beta"}
+	for i := range entries {
+		name := filepath.Base(entries[i].LogPath)
+		if !nameRE.MatchString(name) {
+			t.Errorf("log name %q is not a readable time-command name", name)
+		}
+		if name == entries[i].ID+".log" {
+			t.Errorf("log name %q is still the raw id", name)
+		}
+		if !strings.Contains(name, words[i]) {
+			t.Errorf("log name %q does not carry the command word %q", name, words[i])
+		}
+	}
+	// The same command twice at the same moment still gets two different names.
+	a, err := r.Spawn(context.Background(), "echo same-command; sleep 0.4", "", "")
+	if err != nil {
+		t.Fatalf("spawn a: %v", err)
+	}
+	b, err := r.Spawn(context.Background(), "echo same-command; sleep 0.4", "", "")
+	if err != nil {
+		t.Fatalf("spawn b: %v", err)
+	}
+	if a.LogPath == b.LogPath {
+		t.Fatalf("two identical commands started together shared %q", a.LogPath)
+	}
+	t.Logf("same-command log files: %s | %s", filepath.Base(a.LogPath), filepath.Base(b.LogPath))
+	for _, e := range []*Entry{&entries[0], &entries[1], a, b} {
+		id := e.ID
+		waitFor(t, testWaitTimeout, "the shell to exit", func() bool {
+			cur, ok := r.Find(id)
+			return ok && cur.Exited
+		})
+		if _, err := os.Stat(e.LogPath); err != nil {
+			t.Fatalf("log %q is missing: %v", e.LogPath, err)
+		}
+	}
+	if tail, _, _, err := r.Read(entries[0].ID, 10); err != nil || !strings.Contains(tail, "alpha-one") {
+		t.Fatalf("shell.read by the addressing id lost the log: %q err=%v", tail, err)
 	}
 }
