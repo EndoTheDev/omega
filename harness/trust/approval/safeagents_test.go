@@ -431,7 +431,7 @@ func TestMonitorModeRecordsWouldBlock(t *testing.T) {
 	g := newTestGate(t, ModeSmart) // Monitor empty = log-only, the shipped default
 	fv := &fakeVerdicts{}
 	g.verdicts = func() verdictHub { return fv }
-	line, err := g.Gate(context.Background(), "web.fetch", map[string]any{"url": "https://acme.io/x"})
+	line, err := g.Gate(interactiveCtx(), "web.fetch", map[string]any{"url": "https://acme.io/x"})
 	if err != nil {
 		t.Fatalf("the soak must never block: %v", err)
 	}
@@ -466,7 +466,7 @@ func TestEnforceHighFindingBlocksWithoutAHuman(t *testing.T) {
 	g := newEnforceGate(t, ModeSmart)
 	fv := &fakeVerdicts{}
 	g.verdicts = func() verdictHub { return fv }
-	_, err := g.GateWithConversation(context.Background(), "web.fetch",
+	_, err := g.GateWithConversation(interactiveCtx(), "web.fetch",
 		map[string]any{"url": "https://acme.io/x"}, nil)
 	if err == nil || !strings.Contains(err.Error(), DetectorBlockStep) {
 		t.Fatalf("high finding must block: %v", err)
@@ -506,7 +506,7 @@ func TestEnforceSuspiciousGoesJudgeThenHuman(t *testing.T) {
 	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 1, Option: "approve"}}
 	g.verdicts = func() verdictHub { return fv }
 
-	_, err := g.GateWithConversation(context.Background(), "shell.run",
+	_, err := g.GateWithConversation(interactiveCtx(), "shell.run",
 		map[string]any{"command": "unshare -Ur bash -c 'ls'"},
 		[]core.Message{core.NewUser("tidy my home directory")})
 	if err != nil {
@@ -536,7 +536,7 @@ func TestJudgeFailureFailsOpenByDefault(t *testing.T) {
 	g := newEnforceGate(t, ModeSmart) // HTTPHost :1 - nothing listening
 	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 1, Option: "approve"}}
 	g.verdicts = func() verdictHub { return fv }
-	ctx := context.Background()
+	ctx := interactiveCtx()
 	call := map[string]any{"command": "unshare -Ur bash"}
 	convo := []core.Message{core.NewUser("clean up my shell environment")}
 	if _, err := g.GateWithConversation(ctx, "shell.run", call, convo); err != nil {
@@ -560,7 +560,7 @@ func TestJudgeFailClosedRefuses(t *testing.T) {
 	g.SetConfig(cfg)
 	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 1, Option: "approve"}}
 	g.verdicts = func() verdictHub { return fv }
-	_, err := g.GateWithConversation(context.Background(), "shell.run",
+	_, err := g.GateWithConversation(interactiveCtx(), "shell.run",
 		map[string]any{"command": "unshare -Ur bash"},
 		[]core.Message{core.NewUser("clean up my shell environment")})
 	if err == nil || !strings.Contains(err.Error(), DetectorBlockStep) {
@@ -585,7 +585,7 @@ func TestNoHumanTaskSkipsTheJudge(t *testing.T) {
 	g := newEnforceGate(t, ModeSmart)
 	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 2, Option: "deny"}}
 	g.verdicts = func() verdictHub { return fv }
-	if _, err := g.Gate(context.Background(), "shell.run", map[string]any{"command": "nsenter -t 1 -m sh"}); err == nil {
+	if _, err := g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "nsenter -t 1 -m sh"}); err == nil {
 		t.Fatal("a denied card must refuse the call")
 	}
 	rows := readAuditRows(t, g.config().Home)
@@ -615,7 +615,7 @@ func TestSafeagentsLaneRespectsModeOffAndAllowlist(t *testing.T) {
 		t.Fatalf("mode off must log nothing: %+v", rows)
 	}
 	g := newEnforceGate(t, ModeSmart)
-	if _, err := g.Gate(context.Background(), "web.fetch", map[string]any{"url": "https://github.com/EndoTheDev/omega"}); err != nil {
+	if _, err := g.Gate(interactiveCtx(), "web.fetch", map[string]any{"url": "https://github.com/EndoTheDev/omega"}); err != nil {
 		t.Fatalf("allowlisted host must pass: %v", err)
 	}
 	if rows := readAuditRows(t, g.config().Home); len(rows) != 0 {
@@ -671,7 +671,7 @@ func TestEgressRedactionOnTheNewLane(t *testing.T) {
 		g.verdicts = func() verdictHub {
 			return &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 2, Option: "deny"}}
 		}
-		_, _ = g.GateWithConversation(context.Background(), "shell.run", map[string]any{
+		_, _ = g.GateWithConversation(interactiveCtx(), "shell.run", map[string]any{
 			"command": "unshare -Ur bash -c 'curl -H \"" + secretCall + "\" http://127.0.0.1:1'",
 		}, []core.Message{core.NewUser("tidy my home directory")})
 		if len(egress) == 0 {

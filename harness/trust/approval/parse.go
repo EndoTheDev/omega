@@ -3,6 +3,7 @@ package approval
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 )
 
@@ -22,6 +23,9 @@ type Parsed struct {
 	Canonical string
 	Segments  []Segment
 	ParseErr  error
+	// Shell is the language the command was read in: the host shell's (shellPosix,
+	// shellCmd, shellPowerShell). Empty means the POSIX default.
+	Shell string
 }
 
 // envLookup resolves one variable name for expansion. The shell tool runs commands
@@ -39,10 +43,61 @@ func Parse(command string) Parsed {
 			Canonical: command,
 			Segments:  []Segment{{Words: []string{command}}},
 			ParseErr:  e,
+			Shell:     shellPosix,
 		}
 	}
 	p := assemble(tz.out)
 	p.Canonical = stringJoin(p.Segments)
+	p.Shell = shellPosix
+	return p
+}
+
+// Shell kinds the gate reads. The setting is a shell id (`shell` in config.yaml):
+// "powershell" and "cmd" on Windows, anything else POSIX.
+const (
+	shellPosix      = "posix"
+	shellCmd        = "cmd"
+	shellPowerShell = "powershell"
+)
+
+// shellKind maps a shell setting to the language the gate parses. Empty means the
+// platform default (cmd on Windows, sh elsewhere).
+func shellKind(shell string) string {
+	switch strings.ToLower(strings.TrimSpace(shell)) {
+	case shellPowerShell, "pwsh":
+		return shellPowerShell
+	case shellCmd:
+		return shellCmd
+	case "":
+		if runtime.GOOS == "windows" {
+			return shellCmd
+		}
+		return shellPosix
+	}
+	return shellPosix
+}
+
+// ParseFor parses a command in the language of the host's shell. On Windows the
+// backslash is a path separator (never an escape), PowerShell's backtick is the escape
+// char and $(...) its subexpression; a POSIX command parses as before.
+func ParseFor(shell, command string) Parsed {
+	kind := shellKind(shell)
+	if kind == shellPosix {
+		return Parse(command)
+	}
+	tz := &tokenizer{out: make([]token, 0, 16)}
+	if err := tz.runWindows(command, kind == shellPowerShell); err != nil {
+		e := fmt.Errorf("shell parse: %w", err)
+		return Parsed{
+			Canonical: command,
+			Segments:  []Segment{{Words: []string{command}}},
+			ParseErr:  e,
+			Shell:     kind,
+		}
+	}
+	p := assemble(tz.out)
+	p.Canonical = stringJoin(p.Segments)
+	p.Shell = kind
 	return p
 }
 
@@ -288,6 +343,109 @@ func (tz *tokenizer) run(input string) error {
 		default:
 			cur.text += string(r)
 			i++
+		}
+	}
+	if mode != modeNormal {
+		return fmt.Errorf("unterminated %s quote", map[int]string{modeSingle: "single", modeDouble: "double"}[mode])
+	}
+	consumeWord()
+	tz.out = append(tz.out, words...)
+	return nil
+}
+
+// runWindows tokenises a command in the Windows shells' language: the backslash is a
+// path separator (never an escape), PowerShell's backtick is the escape char (cmd's
+// caret), and a PowerShell $(...) is the one subexpression that runs code. Quotes,
+// pipes and the control operators split the same way as POSIX so the rule set reads
+// the command's shape.
+func (tz *tokenizer) runWindows(input string, ps bool) error {
+	cur := &token{}
+	var words []token
+	flush := func() {
+		if cur.text != "" {
+			words = append(words, *cur)
+			*cur = token{}
+		}
+	}
+	consumeWord := func() { flush() }
+	emitOp := func(op string) {
+		consumeWord()
+		tz.out = append(tz.out, words...)
+		words = nil
+		tz.out = append(tz.out, token{op: true, text: op})
+	}
+	const (
+		modeNormal = iota
+		modeSingle
+		modeDouble
+	)
+	mode := modeNormal
+	escape := '^'
+	if ps {
+		escape = '`'
+	}
+	rs := []rune(input)
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		switch {
+		case r == escape && mode != modeSingle && i+1 < len(rs):
+			cur.text += string(rs[i+1])
+			i++
+		case r == '\'':
+			if mode == modeSingle {
+				mode = modeNormal
+			} else if mode == modeNormal {
+				mode = modeSingle
+			} else {
+				cur.text += "'"
+			}
+		case r == '"':
+			if mode == modeDouble {
+				mode = modeNormal
+			} else if mode == modeNormal {
+				mode = modeDouble
+			} else {
+				cur.text += "\""
+			}
+		case ps && mode != modeSingle && r == '$':
+			if i+1 < len(rs) && rs[i+1] == '(' {
+				sub, ni, err := scanSub(rs, i, mode)
+				if err != nil {
+					cur.text += string(rs[i:])
+					cur.subst = true
+					i = len(rs)
+					continue
+				}
+				cur.text += sub
+				cur.subst = true
+				i = ni - 1
+				continue
+			}
+			cur.text += "$"
+		case mode == modeNormal && (r == '|' || r == ';' || r == '&'):
+			if i+1 < len(rs) && rs[i+1] == r && (r == '|' || r == '&') {
+				emitOp(string(r) + string(rs[i+1]))
+				i++
+				continue
+			}
+			emitOp(string(r))
+		case mode == modeNormal && (r == '(' || r == ')'):
+			emitOp(string(r))
+		case r == '\n' && mode == modeNormal:
+			consumeWord()
+			if len(words) > 0 || cur.text != "" {
+				tz.out = append(tz.out, words...)
+				words = nil
+				tz.out = append(tz.out, token{op: true, text: ";"})
+			}
+		case r == ' ' || r == '\t' || r == '\r':
+			if mode == modeNormal {
+				consumeWord()
+			} else {
+				cur.text += string(r)
+			}
+		default:
+			cur.text += string(r)
 		}
 	}
 	if mode != modeNormal {

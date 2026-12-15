@@ -14,10 +14,17 @@ type Config struct {
 	// OPEN - an unreachable judge adds nothing and the human still decides; true fails
 	// CLOSED - the call is refused.
 	JudgeFailClosed bool `yaml:"judge_fail_closed"`
+	// TestLaneAllowWorkdir lets a flagged shell command that stays inside the work folder
+	// run without asking. It is honoured only when the omega home carries the test-lane
+	// marker (TestLaneMarker in the home root); an ordinary home ignores the key.
+	TestLaneAllowWorkdir bool `yaml:"test_lane_allow_workdir"`
 
 	HTTPHost string `yaml:"-"`
 	APIKey   string `yaml:"-"`
 	Home     string `yaml:"-"`
+	// Shell is the home's configured shell id (`shell` in config.yaml); the gate reads a
+	// command in that shell's language. Empty = the platform default.
+	Shell string `yaml:"-"`
 }
 
 const (

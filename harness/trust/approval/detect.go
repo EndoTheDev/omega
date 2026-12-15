@@ -203,6 +203,10 @@ type Workspace struct {
 	// any OTHER chat stay reaches. Empty means no exemption (no home, no session id): the
 	// fence behaves as before.
 	ReadRoot string
+	// Shell is the language the host's shell uses (shellPosix, shellCmd,
+	// shellPowerShell). Empty means POSIX: the shell-specific null target and reader set
+	// stay off.
+	Shell string
 }
 
 // Scoped reports whether the fence has a root to judge against.
@@ -233,7 +237,7 @@ func Reaches(command string, ws Workspace) []Reach {
 	if ws.CWD != "" {
 		base = filepath.Clean(ws.CWD)
 	}
-	readOnly := readOnlyCommand(command)
+	readOnly := readOnlyCommand(command, ws.Shell)
 	var out []Reach
 	seen := map[string]bool{}
 	// the command's own working folder is a reach when it sits outside: every relative
@@ -498,18 +502,25 @@ var readCommands = set(
 	"md5sum", "sha1sum", "sha256sum", "sed", "pwd",
 	"type") // cmd's reader: prints the text of the file it is given
 
+// psReadCommands are the PowerShell readers: the cmdlets and aliases that only read a
+// file or a listing. They join the read proof only when the host shell is PowerShell.
+var psReadCommands = set(
+	"get-content", "gc", "select-string", "sls", "get-childitem", "gci",
+	"get-item", "gi", "get-location", "gl", "get-filehash", "measure-object",
+	"measure", "compare-object", "diff", "write-output", "echo", "findstr", "where")
+
 // readOnlyCommand certifies a command as a read: every piece of it is on the read list
 // and nothing is redirected. Only such a command gets the own-chat-folder exemption - an
 // output flag (curl -o, sort -o, go build -o), an interpreter (python -c) or any command
 // the list does not know is treated as a write and asks. The check is text-level like the
 // rest of the fence: a write hidden inside a script body is not seen.
-func readOnlyCommand(command string) bool {
+func readOnlyCommand(command, shell string) bool {
 	segs := rawSegments(command)
 	if len(segs) == 0 {
 		return false
 	}
 	for _, seg := range segs {
-		if !readOnlySegment(seg) {
+		if !readOnlySegment(seg, shell) {
 			return false
 		}
 	}
@@ -518,9 +529,12 @@ func readOnlyCommand(command string) bool {
 
 // readOnlySegment proves one command piece: no redirect, and the command word is a known
 // reader. sed with an in-place flag rewrites its file, so it fails the proof.
-func readOnlySegment(toks []string) bool {
+func readOnlySegment(toks []string, shell string) bool {
 	for _, tok := range toks {
 		if _, _, isRedirect := redirectWrite(tok); isRedirect {
+			if windowsNullRedirect(tok, shell) {
+				continue
+			}
 			return false
 		}
 	}
@@ -536,7 +550,7 @@ func readOnlySegment(toks []string) bool {
 		return true // a bare assignment runs no command
 	}
 	name := strings.ToLower(baseWord(toks[i]))
-	if !readCommands[name] {
+	if !readCommands[name] && !(shell == shellPowerShell && psReadCommands[name]) {
 		return false
 	}
 	if name == "sed" {
@@ -651,11 +665,18 @@ func Assess(p Parsed) Risk { return AssessScope(p, p.Canonical, Workspace{}) }
 // AssessScope is Assess with the run's workspace fence applied over the raw command text.
 func AssessScope(p Parsed, command string, ws Workspace) Risk {
 	reasons := map[string]bool{}
+	shell := p.Shell
+	if shell == "" {
+		shell = ws.Shell
+	}
+	if shell == "" {
+		shell = shellPosix
+	}
 	if p.ParseErr != nil {
 		reasons["unparsable-command"] = true
 	}
 	for _, seg := range p.Segments {
-		for _, r := range assessSegment(seg) {
+		for _, r := range assessSegment(seg, shell) {
 			reasons[r] = true
 		}
 	}
@@ -704,7 +725,7 @@ func reachDetail(e Reach) string {
 	return e.Word + " resolves outside the workspace (" + e.Resolved + ")"
 }
 
-func assessSegment(seg Segment) []string {
+func assessSegment(seg Segment, shell string) []string {
 	var out []string
 	if seg.Substitution {
 		out = append(out, "command-substitution")
@@ -761,6 +782,17 @@ func assessSegment(seg Segment) []string {
 			}
 		}
 	}
+	if shell == shellPowerShell {
+		for _, r := range psPlainRules {
+			for _, w := range seg.Words {
+				b := strings.ToLower(baseWord(w))
+				if b != "" && r.words[b] {
+					fired[r.name] = true
+					break
+				}
+			}
+		}
+	}
 	for _, r := range actionRules {
 		if actionsHit(seg, r.tool) {
 			fired[r.name] = true
@@ -769,7 +801,7 @@ func assessSegment(seg Segment) []string {
 	if gitHardFlagsHit(seg) {
 		fired["git-history"] = true
 	}
-	if writesThrough(seg) {
+	if writesThroughShell(seg, shell) {
 		fired["redirect-writes"] = true
 	}
 	if dataEgressHit(seg) {
@@ -893,10 +925,53 @@ func secretMaterialHit(seg Segment) bool {
 	return false
 }
 
-func writesThrough(seg Segment) bool {
+// psPlainRules are the PowerShell cmdlets whose effect matches a plain rule: a removal
+// or write is judged exactly as its POSIX names are; command names match case-insensitively.
+var psPlainRules = []struct {
+	name  string
+	words wordSet
+}{
+	{"process-control", set("stop-process", "spps", "taskkill")},
+	{"system-control", set(
+		"restart-computer", "stop-computer", "set-service", "stop-service",
+		"restart-service", "new-service", "remove-service", "start-service")},
+	{"file-writes", set(
+		"remove-item", "ri", "del", "erase", "rd", "rmdir", "move-item", "mi",
+		"move", "copy-item", "cpi", "copy", "set-content", "sc", "add-content",
+		"ac", "out-file", "clear-content", "clc", "new-item", "ni", "rename-item",
+		"rni", "set-item", "si")},
+	{"network-egress", set("invoke-webrequest", "iwr", "invoke-restmethod", "irm")},
+	{"dynamic-exec", set("invoke-expression", "iex")},
+}
+
+// windowsNullRedirect reports a Windows shell discard redirect: PowerShell's `>$null`
+// and cmd's `>nul` write nothing, so they are not redirect writes and do not break a
+// read proof.
+func windowsNullRedirect(w, shell string) bool {
+	if shell != shellPowerShell && shell != shellCmd {
+		return false
+	}
+	body := strings.TrimLeft(w, "0123456789*")
+	switch {
+	case strings.HasPrefix(body, ">>"):
+		body = body[2:]
+	case strings.HasPrefix(body, ">"):
+		body = body[1:]
+	default:
+		return false
+	}
+	return strings.EqualFold(body, "$null") || strings.EqualFold(body, "nul")
+}
+
+func writesThrough(seg Segment) bool { return writesThroughShell(seg, "") }
+
+func writesThroughShell(seg Segment, shell string) bool {
 	for _, w := range seg.Words {
-		if w == "tee" {
+		if w == "tee" || strings.EqualFold(baseWord(w), "tee") {
 			return true
+		}
+		if windowsNullRedirect(w, shell) {
+			continue
 		}
 		body := strings.TrimLeft(w, "0123456789") // fd prefix
 		switch {

@@ -310,6 +310,75 @@ func TestFDRedirectWritesPins(t *testing.T) {
 }
 
 // TestFDRedirectAssess: writesThrough feeds the would-interrupt decision.
+// TestPowerShellLanguageReadsAndRemovals: the gate reads a command in the host shell's
+// language. PowerShell's backslash is a path separator (a quoted path stays whole), a
+// plain read cmdlet/pipe/discard redirect is harmless inside the work folder, and a
+// PowerShell removal is judged exactly as a POSIX removal is.
+func TestPowerShellLanguageReadsAndRemovals(t *testing.T) {
+	ws := Workspace{Root: t.TempDir(), Shell: shellPowerShell}
+	reads := []string{
+		`Get-Content .\notes.md`,
+		`Get-Content ".\my notes.md" | Select-String -Pattern "needle"`,
+		`Get-Content .\notes.md 2>$null | Select-String -Pattern "needle"`,
+		`type .\notes.md | findstr needle`,
+	}
+	for _, cmd := range reads {
+		p := ParseFor("powershell", cmd)
+		if p.ParseErr != nil {
+			t.Fatalf("PowerShell read did not parse: %q: %v", cmd, p.ParseErr)
+		}
+		if r := AssessScope(p, cmd, ws); r.WouldInterrupt {
+			t.Errorf("plain PowerShell read interrupted: %q (reasons %v)", cmd, r.Reasons)
+		}
+	}
+	// cmd's own reader with a redirect to the null device is harmless too.
+	cmdWS := Workspace{Root: t.TempDir(), Shell: shellCmd}
+	cmdRead := `type .\notes.md 2>nul`
+	if r := AssessScope(ParseFor("cmd", cmdRead), cmdRead, cmdWS); r.WouldInterrupt {
+		t.Errorf("plain cmd read interrupted: %q (reasons %v)", cmdRead, r.Reasons)
+	}
+
+	// A quoted Windows path survives the parse with its backslashes intact.
+	p := ParseFor("powershell", `Get-Content "C:\work\my notes.txt"`)
+	if p.ParseErr != nil || len(p.Segments) != 1 {
+		t.Fatalf("quoted path parse = %+v", p)
+	}
+	found := false
+	for _, w := range p.Segments[0].Words {
+		if w == `C:\work\my notes.txt` {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("quoted Windows path mangled by the parser: %v", p.Segments[0].Words)
+	}
+
+	// The shell-language removal is judged; a chain with one removal is judged whole.
+	for _, cmd := range []string{
+		`Remove-Item .\notes.md`,
+		`Get-Content .\notes.md | Remove-Item .\other.md`,
+	} {
+		r := AssessScope(ParseFor("powershell", cmd), cmd, ws)
+		if !r.WouldInterrupt {
+			t.Errorf("PowerShell removal not judged: %q", cmd)
+		}
+		hit := false
+		for _, reason := range r.Reasons {
+			if reason == "file-writes" {
+				hit = true
+			}
+		}
+		if !hit {
+			t.Errorf("PowerShell removal reasons = %v, want file-writes", r.Reasons)
+		}
+	}
+
+	// A PowerShell subexpression runs code: it is a risk like POSIX command substitution.
+	if r := AssessScope(ParseFor("powershell", `Get-Content $(Remove-Item x)`), `Get-Content $(Remove-Item x)`, ws); !r.WouldInterrupt {
+		t.Error("a PowerShell $(...) subexpression was not judged")
+	}
+}
+
 func TestFDRedirectAssess(t *testing.T) {
 	for _, cmd := range []string{
 		"echo hi 2> f.txt", "echo hi 2>> f.txt", "echo hi &> f.txt",

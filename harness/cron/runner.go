@@ -56,7 +56,7 @@ type Runner struct {
 	// memory is the consumer-side face of the memory capsule's store (part 3). Nil-safe:
 	// no capsule, no delivery (the loop logs and continues).
 	memory memoryStore
-	ag *agent.Agent
+	ag     *agent.Agent
 	// store is the handle wired at Start. It is the fallback for a Runner started without
 	// a Context (tests); a started Runner reads the seam live through liveStore, because a
 	// store toggle in settings closes this handle's replacement under it.
@@ -568,7 +568,7 @@ type wakeTickPayload struct {
 	Agent  string `json:"agent"`
 	Job    string `json:"job"`
 	Prompt string `json:"prompt"`
-	Model string `json:"model,omitempty"`
+	Model  string `json:"model,omitempty"`
 }
 
 // fireAgentWake is the agent-wake fire body. The error return feeds the fire's
@@ -636,6 +636,7 @@ func (r *Runner) agentTurn(ctx context.Context, sessionID string, job Job, promp
 	var promptTokens, completionTokens int
 	var final string
 	var runErr error
+	personNeeded := false
 	for event := range events {
 		// every event the turn reports is progress: the quiet window measures the gap
 		// between them, so a wedged tool call or a stalled provider reads stale.
@@ -643,6 +644,12 @@ func (r *Runner) agentTurn(ctx context.Context, sessionID string, job Job, promp
 		switch e := event.(type) {
 		case core.AssistantMessageEvent:
 			final = e.Message.Content
+		case core.ToolResultEvent:
+			// The approval gate's refusal is a normal step: the report carries that a
+			// person was needed for a command the turn could not run.
+			if e.Message.IsError && strings.Contains(strings.ToLower(e.Message.Content), personNeededMarker) {
+				personNeeded = true
+			}
 		case core.StreamEvent:
 			if end, ok := e.Event.(core.StreamEnd); ok {
 				if end.PromptEvalCount != nil {
@@ -663,7 +670,24 @@ func (r *Runner) agentTurn(ctx context.Context, sessionID string, job Job, promp
 			r.errorf("job %s: persist usage: %v", job.Name, err)
 		}
 	}
+	if personNeeded {
+		final = personNeededReport(final)
+	}
 	return final, runErr
+}
+
+// personNeededMarker is the approval gate's refusal wording the report echoes.
+const personNeededMarker = "a person was needed"
+
+// personNeededReport adds the one line a scheduled job's delivered report owes when a
+// command was refused because it needed a person: the agent's own report ends with it.
+func personNeededReport(final string) string {
+	const line = "A person was needed to approve a command; it was not executed."
+	final = strings.TrimRight(final, "\n")
+	if final == "" {
+		return line
+	}
+	return final + "\n\n" + line
 }
 
 func (r *Runner) recordFire(job Job, when time.Time) {

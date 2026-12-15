@@ -137,6 +137,56 @@ The model advises, Go decides. The ladder (`ladder.go`), in order:
 6. otherwise the model verdict stands - but a model DENY never
    blocks on its own; it escalates to the human.
 
+## The order of a decision
+
+Every caller follows the same order:
+
+1. **Harmless by rule** runs with no question.
+2. **The judge model decides** the risky command (outside the work
+   folder, network, secrets, destructive commands, installing software).
+3. **The user decides only when the judge is unsure.**
+
+Only the last step changes by caller. A real chat in the app asks the
+user and waits, as before. A command typed in a terminal (a run with a
+terminal attached, the CLI loop) asks the user in that terminal: the
+question names the command and the reason and the person answers `y` or
+`n`. Everything else, a scheduled job, a board worker, a sub-agent and
+any run with no terminal attached, never reaches a person: an unsure
+judgement is refused at once, with no card, no timer and no wait. The
+caller fact is the terminal attached, recorded on the run context by the
+surface that starts the run; it is never inferred from silence. Cron and
+delegate runs always refuse, whatever else rides the context. A refusal
+is never cached.
+
+## The refusal step
+
+A refusal is a normal step in the chat: the tool error names the command,
+the step and the reason a person was needed. The same refusal lands in
+the inbox (the notifications store) with a title that says a person was
+needed, and a scheduled job's delivered report ends with the line that a
+person was needed and the command did not run.
+
+## The shell's language
+
+The gate reads a command in the language of the shell omega uses on this
+computer: the `shell` setting, or the platform default when it is empty.
+On Windows that covers PowerShell (`Get-Content`, `type`,
+`Select-String`, quoted paths, pipes and the `$null` discard redirect)
+and cmd; elsewhere the POSIX shell. The backslash is a Windows path
+separator, never an escape. A plain read inside the work folder runs
+with no question in that language; a PowerShell removal (`Remove-Item`,
+`ri`, `del`, ...) is judged as the POSIX removal is.
+
+## The test-lane switch
+
+`trust.approval.test_lane_allow_workdir` in a test lane's own settings
+file lets flagged commands that stay inside the work folder run without
+asking. It is honoured only when the omega home carries the test-lane
+marker (`.test-lane` in the home root); an ordinary omega home ignores
+the key even when it is written into its `config.yaml`. The switch is
+not an app settings row and never covers a command that reaches outside
+the work folder.
+
 ## Escalation
 
 - Interactive: an approve/deny/follow-up verdict card (title = the
@@ -144,20 +194,21 @@ The model advises, Go decides. The ladder (`ladder.go`), in order:
   runs it, deny skips it, follow-up prompt denies it AND carries the
   typed guidance to the agent (its tool error reads
   "follow-up guidance: <text>"). A typed answer never runs the
-  command and is never cached (situational, not a standing verdict);
-  the smart-mode stamp is `escalated -> answered` with the text
-  attached. Expiry (the verdict timer, 20 minutes by default) is
-  fail-closed - nothing ran; with `trust.verdict.timeout_s: 0` the card
-  simply waits for a human.
-- Answerable from two surfaces: the chat transcript (full
-  three-option card at the escalated tool call row) and the
-  notifications tab (approve/deny only; the row click still jumps to
-  the session). Both answer the SAME pending card through the SAME
-  verdict endpoint; first resolution wins, every other surface
-  collapses.
-- Cron/delegate: the command is NOT executed; the worker gets a clean
-  "escalated" tool error it routes around, and a notification surfaces
-  to the operator. Workers never block on a human.
+  command and is never cached (situational, not a standing verdict); the
+  smart-mode stamp is `escalated -> answered` with the text attached.
+  Expiry (the verdict timer, 20 minutes by default) is fail-closed -
+  nothing ran; with `trust.verdict.timeout_s: 0` the card simply waits
+  for a human.
+- Answerable from two surfaces: the chat transcript (full three-option
+  card at the escalated tool call row) and the notifications tab
+  (approve/deny only; the row click still jumps to the session). Both
+  answer the SAME pending card through the SAME verdict endpoint; first
+  resolution wins, every other surface collapses. A run with a terminal
+  attached also shows the question in that terminal.
+- Cron/delegate and every run with no terminal attached: the command is
+  NOT executed; the run gets the refusal step at once, a notification
+  surfaces in the inbox naming that a person was needed, and a scheduled
+  job's delivered report says so. Such callers never block on a human.
 
 ## Cache
 
@@ -202,6 +253,8 @@ trust:
       # detector set's rollout: soak first, then enforce
     judge_fail_closed: false # the evidence-only judge unreachable:
       # false = fail open, the human still decides
+    test_lane_allow_workdir: false # test lane only, and only with the
+      # .test-lane marker in the omega home root; ignored elsewhere
 ```
 
 The section is `trust.approval`: the approval guard is one part of the

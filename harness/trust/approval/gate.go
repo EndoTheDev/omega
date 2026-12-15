@@ -3,6 +3,7 @@ package approval
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -50,7 +51,58 @@ type finishedThings interface {
 const (
 	originScheduled = "cron"
 	originSubagent  = "delegate"
+	originGateway   = "gateway"
 )
+
+// testLaneAllows reports whether the test-lane switch lets this flagged command run with
+// no question: the setting is on, the omega home carries the test-lane marker, the run's
+// workspace fence is scoped, and the command reached nothing outside (escapes were already
+// routed to the escape lane before this check). An ordinary home ignores the key.
+func testLaneAllows(live Config, ws Workspace, risk Risk) bool {
+	if !live.TestLaneAllowWorkdir || !risk.WouldInterrupt || !ws.Scoped() {
+		return false
+	}
+	if len(escapeFindings(risk.Findings)) > 0 {
+		return false
+	}
+	return isTestLaneHome(live.Home)
+}
+
+// isTestLaneHome reports the marker file in the omega home root.
+func isTestLaneHome(home string) bool {
+	if strings.TrimSpace(home) == "" {
+		return false
+	}
+	st, err := os.Stat(filepath.Join(home, TestLaneMarker))
+	return err == nil && !st.IsDir()
+}
+
+// mayAskHuman settles who may reach a person: a chat in the app (the gateway origin)
+// always, and a command with a terminal attached (the CLI loop records that fact on the
+// run context). Every other caller - a scheduled run, a board worker, a sub-agent, any
+// run with no terminal attached - never reaches a person. Cron and delegate never ask,
+// whatever else rides the context.
+func mayAskHuman(ctx context.Context) bool {
+	origin := core.RunOriginFromContext(ctx)
+	if origin == originScheduled || origin == originSubagent {
+		return false
+	}
+	if origin == originGateway {
+		return true
+	}
+	return core.RunTerminalAttached(ctx)
+}
+
+// TestLaneMarker is the file in an omega home root that marks a test lane. The
+// test-lane work-folder switch is honoured only when this marker exists in the home.
+const TestLaneMarker = ".test-lane"
+
+// refusalError is the tool error a refusal carries: a normal chat step that names the
+// command and the reason a person was needed. No card, no timer, no wait.
+func refusalError(o Outcome, command string) error {
+	return fmt.Errorf("approval escalated, command not executed - a person was needed (%s): %s; command: %s",
+		o.Step, o.Reason, truncTo(command, 200))
+}
 
 // NewGate builds the gate. verdicts and notifications are closures over the live Context
 // (a seam rewire is visible at ask time); the logger may be nil. Smart mode without a
@@ -186,11 +238,11 @@ func (g *Gate) ApproveWrite(ctx context.Context, caller, subject, detail string)
 			latency: time.Since(start),
 		}))
 	}
-	if origin == originScheduled || origin == originSubagent {
+	if !mayAskHuman(ctx) {
 		// workers never block on a human: the refusal rides the tool error, the operator is told
 		g.notifyEscalation(session, origin, subject, outcome)
 		record(outcome, "", false, nil)
-		return fmt.Errorf("approval escalated, command not executed (%s): %s", outcome.Step, outcome.Reason)
+		return refusalError(outcome, subject+" "+detail)
 	}
 	resolved, _, cardErr := g.humanCard(ctx, subject, outcome)
 	if cardErr != nil {
@@ -235,9 +287,11 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 		p    Parsed
 		risk Risk
 	)
+	ws := workspaceFor(ctx, args, live.Home)
 	if toolName == "shell.run" && strings.TrimSpace(command) != "" {
-		p = Parse(command)
-		risk = AssessScope(p, command, workspaceFor(ctx, args, live.Home))
+		p = ParseFor(live.Shell, command)
+		ws.Shell = p.Shell
+		risk = AssessScope(p, command, ws)
 	}
 
 	// The safeagents lane: request-only detectors over EVERY tool call. In the log-only
@@ -272,13 +326,18 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 	if escapes := escapeFindings(risk.Findings); len(escapes) > 0 {
 		return g.escapeLane(ctx, command, risk, escapes, start)
 	}
+	// The test-lane switch: a flagged command that stays inside the work folder runs
+	// without asking only in a test lane's own home (TestLaneMarker in the root).
+	if testLaneAllows(live, ws, risk) {
+		return "", nil
+	}
 	sanitized, redacted := sanitize(p.Canonical)
 	targets := TargetContentHash(p.Segments)
 	if p.ParseErr != nil {
 		sanitized, redacted = sanitize(command)
 	}
 	key := g.cache.Key(sanitized, targets, live.SmartPolicy)
-	background := origin == originScheduled || origin == originSubagent
+	background := !mayAskHuman(ctx)
 
 	if rec, ok := g.cache.Lookup(key); ok {
 		// a recorded APPROVE/DENY replays with zero cloud calls. Settlements never store
@@ -333,10 +392,7 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 				redacted: redacted, recErr: reviewErr,
 				latency: time.Since(start),
 			}))
-			if reviewErr != nil {
-				return "", fmt.Errorf("approval escalated, command not executed (reviewer unreachable: %v)", reviewErr)
-			}
-			return "", fmt.Errorf("approval escalated, command not executed (%s): %s", outcome.Step, outcome.Reason)
+			return "", refusalError(outcome, sanitized)
 		}
 		// the interactive escalation rides the EXISTING verdict card machinery.
 		var cardErr error
@@ -463,10 +519,10 @@ func (g *Gate) escapeLane(ctx context.Context, command string, risk Risk, escape
 			latency: time.Since(start),
 		}))
 	}
-	if origin == originScheduled || origin == originSubagent {
+	if !mayAskHuman(ctx) {
 		g.notifyEscalation(session, origin, sanitized, outcome)
 		record(outcome, "escape", false, nil)
-		return "", fmt.Errorf("approval escalated, command not executed (%s): %s", outcome.Step, outcome.Reason)
+		return "", refusalError(outcome, sanitized)
 	}
 	resolved, followUp, cardErr := g.humanCard(ctx, sanitized, outcome)
 	record(resolved, "human_card", true, cardErr)
@@ -606,7 +662,7 @@ func (g *Gate) notifyEscalation(session, origin, command string, o Outcome) {
 	_, _ = prov.Emit(core.Notice{
 		Kind:     kind,
 		SourceID: session,
-		Title:    "approval escalated (" + o.Step + "): " + truncTo(command, 80),
+		Title:    "a person was needed (" + o.Step + "): " + truncTo(command, 80),
 	})
 }
 
@@ -629,7 +685,7 @@ func (g *Gate) detectorLane(ctx context.Context, live Config, prov Provenance, c
 	origin := core.RunOriginFromContext(ctx)
 	session := agent.SessionIDFromContext(ctx)
 	sanitized, redacted := sanitize(callText(call))
-	background := origin == originScheduled || origin == originSubagent
+	background := !mayAskHuman(ctx)
 
 	var (
 		outcome    Outcome
@@ -712,7 +768,7 @@ func (g *Gate) detectorLane(ctx context.Context, live Config, prov Provenance, c
 			outcome: outcome, redacted: redacted, decidedBy: "detector",
 			latency: time.Since(start),
 		}))
-		return "", fmt.Errorf("approval escalated, command not executed (%s): %s", outcome.Step, outcome.Reason)
+		return "", refusalError(outcome, sanitized)
 	}
 	resolved, followUp, cardErr := g.humanCard(ctx, sanitized, outcome)
 	if cardErr != nil {

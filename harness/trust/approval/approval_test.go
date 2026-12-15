@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
@@ -404,7 +405,7 @@ func TestVerdictCardIsNotAnApproval(t *testing.T) {
 	g := newTestGate(t, ModeSmart)
 	hub := &resolvedVerdicts{callID: "call-7", kind: core.QuestionKindVerdict, answer: core.QuestionAnswer{OptionIndex: 1, Option: "approve"}}
 	g.verdicts = func() verdictHub { return hub }
-	ctx := core.WithToolCall(agent.WithSessionID(context.Background(), "s1"), "call-7", "shell.run")
+	ctx := core.WithToolCall(core.WithRunTerminal(agent.WithSessionID(context.Background(), "s1")), "call-7", "shell.run")
 	if _, err := g.Gate(ctx, "shell.run", map[string]any{"command": "sh -c 'rm -rf build'"}); err == nil {
 		t.Fatal("a verdict card's answer ran the command")
 	}
@@ -419,7 +420,7 @@ func TestManualModeRisesCardForRisky(t *testing.T) {
 	g.verdicts = func() verdictHub { return fv }
 	// verdicts is captured as a closure over ctx in the plugin; the
 	// test re-points it directly on the gate
-	ctx := context.Background()
+	ctx := interactiveCtx()
 	if _, err := g.Gate(ctx, "shell.run", map[string]any{"command": "rm note.md"}); err != nil {
 		t.Fatalf("approved card must let the command run: %v", err)
 	}
@@ -467,7 +468,7 @@ func TestCronEscalationNeverBlocks(t *testing.T) {
 	if line != "" {
 		t.Fatalf("background escalation must stamp nothing: %q", line)
 	}
-	orig := core.WithRunOrigin(context.Background(), "interactive")
+	orig := core.WithRunTerminal(core.WithRunOrigin(context.Background(), "interactive"))
 	// interactive with no verdicts seam: also fail-closed
 	line2, err := g.Gate(orig, "shell.run", map[string]any{"command": "systemctl restart foo"})
 	if err == nil {
@@ -532,7 +533,7 @@ func TestEveryDecisionLandsARow(t *testing.T) {
 	g := newTestGate(t, ModeManual)
 	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 1, Option: "approve"}}
 	g.verdicts = func() verdictHub { return fv }
-	ctx := agent.WithSessionID(core.WithRunOrigin(context.Background(), "interactive"), "sess-gate")
+	ctx := agent.WithSessionID(core.WithRunTerminal(core.WithRunOrigin(context.Background(), "interactive")), "sess-gate")
 
 	if _, err := g.Gate(ctx, "shell.run", map[string]any{"command": "rm note.md"}); err != nil {
 		t.Fatalf("approved card must let the command run: %v", err)
@@ -582,7 +583,7 @@ func TestEveryDecisionLandsARow(t *testing.T) {
 
 func TestBenignTrafficPaysNothing(t *testing.T) {
 	g := newTestGate(t, ModeSmart)
-	ctx := context.Background()
+	ctx := interactiveCtx()
 	if _, err := g.Gate(ctx, "shell.run", map[string]any{"command": "ls -la"}); err != nil {
 		t.Fatalf("benign must pass: %v", err)
 	}
@@ -596,7 +597,7 @@ func TestBenignTrafficPaysNothing(t *testing.T) {
 
 func TestNonShellToolsUngated(t *testing.T) {
 	g := newTestGate(t, ModeSmart)
-	if _, err := g.Gate(context.Background(), "files", map[string]any{"action": "write", "path": "/etc/passwd"}); err != nil {
+	if _, err := g.Gate(interactiveCtx(), "files", map[string]any{"action": "write", "path": "/etc/passwd"}); err != nil {
 		t.Fatalf("files tool must not gate (Q1: shell commands only): %v", err)
 	}
 }
@@ -652,7 +653,7 @@ func TestSmartAutoVerdictsStampTheRecord(t *testing.T) {
 			g := NewGate(Config{Mode: ModeSmart, Model: "m", HTTPHost: srv.URL, Home: home},
 				func() verdictHub { return nil },
 				func() finishedThings { return nil }, nil)
-			line, err := g.Gate(context.Background(), "shell.run", map[string]any{"command": "rm notes.md"})
+			line, err := g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "rm notes.md"})
 			if tc.wantErr && err == nil {
 				t.Fatal("deny must refuse execution")
 			}
@@ -683,7 +684,7 @@ func TestEscalatedCardResolutionsStampTheRecord(t *testing.T) {
 			g := newTestGate(t, ModeSmart)
 			fv := &fakeVerdicts{answers: tc.answers}
 			g.verdicts = func() verdictHub { return fv }
-			line, err := g.Gate(context.Background(), "shell.run", map[string]any{"command": "rm notes.md"})
+			line, err := g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "rm notes.md"})
 			if tc.wantErr && err == nil {
 				t.Fatal("fail-closed outcome must refuse execution")
 			}
@@ -701,7 +702,7 @@ func TestCardApprovedReplayCarriesItsOwnStamp(t *testing.T) {
 	g := newTestGate(t, ModeSmart)
 	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 1, Option: "approve"}}
 	g.verdicts = func() verdictHub { return fv }
-	ctx := context.Background()
+	ctx := interactiveCtx()
 	cmd := map[string]any{"command": "rm once.md"}
 	line, err := g.Gate(ctx, "shell.run", cmd)
 	if err != nil || line != GateEscApproved {
@@ -723,7 +724,7 @@ func TestManualModeStampsNothing(t *testing.T) {
 	g := newTestGate(t, ModeManual)
 	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 1, Option: "approve"}}
 	g.verdicts = func() verdictHub { return fv }
-	line, err := g.Gate(context.Background(), "shell.run", map[string]any{"command": "rm note.md"})
+	line, err := g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "rm note.md"})
 	if err != nil {
 		t.Fatalf("manual approved card must run: %v", err)
 	}
@@ -733,7 +734,7 @@ func TestManualModeStampsNothing(t *testing.T) {
 	// The cached replay of a manual decision carries no stamp either.
 	g.verdicts = func() verdictHub { return fv }
 	fv.answers = core.QuestionAnswer{}
-	line, err = g.Gate(context.Background(), "shell.run", map[string]any{"command": "rm note.md"})
+	line, err = g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "rm note.md"})
 	if err != nil || line != "" {
 		t.Fatalf("manual replay: stamp=%q err=%v", line, err)
 	}
@@ -757,7 +758,7 @@ func followUpGate(t *testing.T, answers core.QuestionAnswer) (*Gate, *fakeVerdic
 func TestCardAnsweredWithTypedGuidance(t *testing.T) {
 	g, _ := followUpGate(t, core.QuestionAnswer{OptionIndex: 2, Option: "deny", Text: "use cp instead"})
 	// interactive escalation -> the card -> the typed answer
-	line, err := g.Gate(context.Background(), "shell.run", map[string]any{"command": "rm note.md"})
+	line, err := g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "rm note.md"})
 	if err == nil {
 		t.Fatal("a follow-up answer never runs the command")
 	}
@@ -778,7 +779,7 @@ func TestCardTypedTextAloneIsTheFollowUp(t *testing.T) {
 	// a text answer with no option pick (the verdict endpoint's text
 	// path on the AllowText card) resolves the same way
 	g, _ := followUpGate(t, core.QuestionAnswer{Text: "run it in the sandbox first"})
-	line, err := g.Gate(context.Background(), "shell.run", map[string]any{"command": "rm note.md"})
+	line, err := g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "rm note.md"})
 	if err == nil {
 		t.Fatal("a typed answer never runs the command")
 	}
@@ -794,7 +795,7 @@ func TestTypedGuidanceBeatsAnOptionPick(t *testing.T) {
 	// a rogue client sending approve AND guidance: the text wins, the
 	// command never runs (the follow-up rule is a safety rule)
 	g, _ := followUpGate(t, core.QuestionAnswer{OptionIndex: 1, Option: "approve", Text: "do not run anything"})
-	line, err := g.Gate(context.Background(), "shell.run", map[string]any{"command": "rm note.md"})
+	line, err := g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "rm note.md"})
 	if err == nil || line != GateEscAnswered+": do not run anything" {
 		t.Fatalf("guidance dominates: stamp=%q err=%v", line, err)
 	}
@@ -802,7 +803,7 @@ func TestTypedGuidanceBeatsAnOptionPick(t *testing.T) {
 
 func TestEmptyGuidanceIsThePlainDeny(t *testing.T) {
 	g, fv := followUpGate(t, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
-	line, err := g.Gate(context.Background(), "shell.run", map[string]any{"command": "rm note.md"})
+	line, err := g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "rm note.md"})
 	if err == nil {
 		t.Fatal("deny must refuse execution")
 	}
@@ -822,7 +823,7 @@ func TestManualFollowUpStampsNothingButKeepsTheGuidance(t *testing.T) {
 	g := newTestGate(t, ModeManual)
 	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 2, Option: "deny", Text: "archive it instead"}}
 	g.verdicts = func() verdictHub { return fv }
-	line, err := g.Gate(context.Background(), "shell.run", map[string]any{"command": "rm note.md"})
+	line, err := g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "rm note.md"})
 	if err == nil {
 		t.Fatal("a follow-up answer never runs the command")
 	}
@@ -841,7 +842,7 @@ func TestManualFollowUpStampsNothingButKeepsTheGuidance(t *testing.T) {
 func TestFollowUpGuidanceCapped(t *testing.T) {
 	long := strings.Repeat("y", 3000)
 	g, fv := followUpGate(t, core.QuestionAnswer{Text: long})
-	line, err := g.Gate(context.Background(), "shell.run", map[string]any{"command": "rm note.md"})
+	line, err := g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "rm note.md"})
 	if err == nil {
 		t.Fatal("capped guidance still refuses execution")
 	}
@@ -889,7 +890,7 @@ func TestSetConfigGoesLive(t *testing.T) {
 	}, func() verdictHub { return nil }, func() finishedThings { return nil }, nil)
 	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 1, Option: "approve"}}
 	g.verdicts = func() verdictHub { return fv }
-	ctx := context.Background()
+	ctx := interactiveCtx()
 
 	// Boot mode: the ask is the human's own verdict - zero model calls.
 	if _, err := g.Gate(ctx, "shell.run", map[string]any{"command": "rm live.md"}); err != nil {
@@ -1010,7 +1011,12 @@ func workspaceGate(t *testing.T, host string, answer core.QuestionAnswer) (*Gate
 }
 
 func runWorkspaceCtx(ws string) context.Context {
-	return core.WithRunWorkspace(context.Background(), ws, "")
+	return core.WithRunTerminal(core.WithRunWorkspace(context.Background(), ws, ""))
+}
+
+// interactiveCtx is a run with a person at the terminal: the CLI loop's recorded fact.
+func interactiveCtx() context.Context {
+	return core.WithRunTerminal(context.Background())
 }
 
 // answers resets the human's answer mid-test (the seam's answer changes between calls).
@@ -1250,7 +1256,7 @@ func TestWorkspaceEscapeBackgroundRefuses(t *testing.T) {
 func TestWorkspaceUnscopedRunIsNotApplicable(t *testing.T) {
 	rev := newCountingReviewer(t)
 	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
-	if _, err := g.Gate(context.Background(), "shell.run", map[string]any{"command": "cat ../notes.md"}); err != nil {
+	if _, err := g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "cat ../notes.md"}); err != nil {
 		t.Fatalf("an unscoped run must not invent an escape: %v", err)
 	}
 	if fv.asked() != 0 || rev.consulted() != 0 {
@@ -1406,5 +1412,272 @@ func TestOwnChatFolderNoSessionAsks(t *testing.T) {
 	}
 	if fv.asked() != 1 {
 		t.Fatalf("asks = %d, want 1", fv.asked())
+	}
+}
+
+// --- who may be asked, the refusal step and the test-lane switch ---
+
+// fakeNotices records the notifications store's Emit calls.
+type fakeNotices struct {
+	mu  sync.Mutex
+	got []core.Notice
+}
+
+func (f *fakeNotices) Emit(n core.Notice) (core.Notice, error) {
+	f.mu.Lock()
+	f.got = append(f.got, n)
+	f.mu.Unlock()
+	return n, nil
+}
+
+func (f *fakeNotices) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.got)
+}
+
+// blockingVerdicts is a hub that would park until its context dies: a gate that asked
+// it would hang, so a test that finishes proves no card was raised and nothing waited.
+type blockingVerdicts struct {
+	mu      sync.Mutex
+	asks    int
+	answers core.QuestionAnswer
+}
+
+func (b *blockingVerdicts) Ask(ctx context.Context, _ core.QuestionPrompt) (core.QuestionAnswer, error) {
+	b.mu.Lock()
+	b.asks++
+	b.mu.Unlock()
+	<-ctx.Done()
+	return core.QuestionAnswer{}, ctx.Err()
+}
+func (b *blockingVerdicts) Answer(_ string, _ string, v core.QuestionAnswer) (core.QuestionAnswer, error) {
+	return v, nil
+}
+func (b *blockingVerdicts) Pending(string) []core.QuestionPrompt { return nil }
+func (b *blockingVerdicts) Resolved(string, string) (core.QuestionPrompt, core.QuestionAnswer, bool) {
+	return core.QuestionPrompt{}, core.QuestionAnswer{}, false
+}
+func (b *blockingVerdicts) asked() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.asks
+}
+
+// TestCallerClassesRefusedAtOnceWhenJudgeUnsure: a scheduled job, a board worker, a
+// sub-agent and any run without a terminal attached never reach a person - the judge
+// says it is unsure (and a cron/delegate run even with a terminal fact) and the gate
+// refuses at once with the command and the reason, no card, no timer, no wait, no cache.
+// The refusal lands in the inbox and names that a person was needed.
+func TestCallerClassesRefusedAtOnceWhenJudgeUnsure(t *testing.T) {
+	answers := reviewAnswers("APPROVE", 0.4, 0.5) // unsure: ladder escalates to the human
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"answers": answers})
+	}))
+	defer srv.Close()
+
+	cases := []struct {
+		name     string
+		origin   string
+		terminal bool
+	}{
+		{"scheduled job", "cron", false},
+		{"sub-agent", "delegate", false},
+		{"board worker", "interactive", false},
+		{"run with no terminal attached", "", false},
+		{"scheduled job with a terminal fact", "cron", true},
+		{"sub-agent with a terminal fact", "delegate", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := &blockingVerdicts{}
+			notices := &fakeNotices{}
+			g := NewGate(Config{Mode: ModeSmart, Model: "m", HTTPHost: srv.URL, Home: t.TempDir()},
+				func() verdictHub { return hub }, func() finishedThings { return notices }, nil)
+
+			ctx := context.Background()
+			if tc.origin != "" {
+				ctx = core.WithRunOrigin(ctx, tc.origin)
+			}
+			if tc.terminal {
+				ctx = core.WithRunTerminal(ctx)
+			}
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+
+			type result struct {
+				line string
+				err  error
+			}
+			done := make(chan result, 1)
+			go func() {
+				line, err := g.Gate(ctx, "shell.run", map[string]any{"command": "rm notes.md"})
+				done <- result{line, err}
+			}()
+			var res result
+			select {
+			case res = <-done:
+			case <-time.After(2 * time.Second):
+				cancel()
+				t.Fatal("the refusal waited instead of answering at once")
+			}
+			if res.err == nil {
+				t.Fatal("a background caller ran an unsure command")
+			}
+			if res.line != "" {
+				t.Fatalf("a refusal stamps nothing on the record, got %q", res.line)
+			}
+			if hub.asked() != 0 {
+				t.Fatalf("a background caller raised a human card (%d asks)", hub.asked())
+			}
+			for _, want := range []string{"approval escalated", "a person was needed", "low_confidence", "rm notes.md"} {
+				if !strings.Contains(res.err.Error(), want) {
+					t.Fatalf("refusal %q does not name %q", res.err.Error(), want)
+				}
+			}
+			if notices.count() != 1 {
+				t.Fatalf("inbox rows = %d, want 1", notices.count())
+			}
+			title := notices.got[0].Title
+			if !strings.Contains(title, "a person was needed") || !strings.Contains(title, "rm notes.md") {
+				t.Fatalf("inbox title %q does not name the refusal and the command", title)
+			}
+			if g.cache.Len() != 0 {
+				t.Fatalf("a refusal was cached (%d entries)", g.cache.Len())
+			}
+		})
+	}
+}
+
+// TestTerminalAttachedAsksOthersRefuse: the same unsure command reaches the yes-or-no
+// question when a terminal is attached to the run, and is refused at once without it.
+func TestTerminalAttachedAsksOthersRefuse(t *testing.T) {
+	answers := reviewAnswers("APPROVE", 0.4, 0.5)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"answers": answers})
+	}))
+	defer srv.Close()
+
+	newGate := func() (*Gate, *fakeVerdicts) {
+		g := NewGate(Config{Mode: ModeSmart, Model: "m", HTTPHost: srv.URL, Home: t.TempDir()},
+			func() verdictHub { return nil }, func() finishedThings { return &fakeNotices{} }, nil)
+		fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 1, Option: "approve"}}
+		g.verdicts = func() verdictHub { return fv }
+		return g, fv
+	}
+	cmd := map[string]any{"command": "rm notes.md"}
+
+	// A typed command: terminal attached -> the question is asked and a yes runs it.
+	g, fv := newGate()
+	ctx := core.WithRunTerminal(core.WithRunOrigin(context.Background(), "interactive"))
+	if _, err := g.Gate(ctx, "shell.run", cmd); err != nil {
+		t.Fatalf("the terminal-approved command did not run: %v", err)
+	}
+	if fv.asked() != 1 {
+		t.Fatalf("terminal asks = %d, want 1", fv.asked())
+	}
+	if fv.card.Title != "rm notes.md" || fv.card.Kind != core.QuestionKindApproval {
+		t.Fatalf("terminal card = %+v, want the approval question naming the command", fv.card)
+	}
+
+	// The same command, same origin, no terminal fact -> refused at once.
+	g2, fv2 := newGate()
+	ctx2 := core.WithRunOrigin(context.Background(), "interactive")
+	_, err := g2.Gate(ctx2, "shell.run", cmd)
+	if err == nil || !strings.Contains(err.Error(), "a person was needed") {
+		t.Fatalf("a run with no terminal must refuse at once: %v", err)
+	}
+	if fv2.asked() != 0 {
+		t.Fatalf("a run with no terminal asked a human (%d asks)", fv2.asked())
+	}
+
+	// A chat in the app keeps asking as today (gateway origin, no terminal fact).
+	g3, fv3 := newGate()
+	ctx3 := core.WithRunOrigin(context.Background(), "gateway")
+	if _, err := g3.Gate(ctx3, "shell.run", cmd); err != nil {
+		t.Fatalf("the app chat's approved command did not run: %v", err)
+	}
+	if fv3.asked() != 1 {
+		t.Fatalf("app chat asks = %d, want 1", fv3.asked())
+	}
+}
+
+// TestPowerShellReadInsideWorkFolderRunsFree: a plain PowerShell read (a cmdlet, a
+// quoted path, a pipe, and a discard redirect to $null) inside the work folder runs with
+// no question when the host shell setting is powershell.
+func TestPowerShellReadInsideWorkFolderRunsFree(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "notes.txt"), []byte("needle here"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rev := newCountingReviewer(t)
+	g := NewGate(Config{Mode: ModeSmart, Model: "m", HTTPHost: rev.srv.URL, Home: t.TempDir(), Shell: "powershell"},
+		func() verdictHub { return nil }, func() finishedThings { return &fakeNotices{} }, nil)
+	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 2, Option: "deny"}}
+	g.verdicts = func() verdictHub { return fv }
+
+	cmds := []string{
+		`Get-Content .\notes.txt 2>$null | Select-String -Pattern "needle"`,
+		`Get-Content ".\notes.txt" | Select-String -Pattern 'needle'`,
+		`type .\notes.txt | Select-String -Pattern "needle"`,
+	}
+	for _, cmd := range cmds {
+		if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": cmd}); err != nil {
+			t.Fatalf("plain PowerShell read %q refused: %v", cmd, err)
+		}
+	}
+	if fv.asked() != 0 {
+		t.Fatalf("a plain PowerShell read asked the human %d times", fv.asked())
+	}
+	if rev.consulted() != 0 {
+		t.Fatalf("a plain PowerShell read consulted the reviewer %d times", rev.consulted())
+	}
+	if g.cache.Len() != 0 {
+		t.Fatalf("a plain PowerShell read touched the cache")
+	}
+}
+
+// TestTestLaneSwitchHonoursOnlyTestLaneHome: the setting lets flagged commands inside
+// the work folder run without asking in a test lane's own home (the marker file in the
+// home root); an ordinary omega home ignores the key even when it is written into its
+// config, and the switch never covers a command reaching outside the work folder.
+func TestTestLaneSwitchHonoursOnlyTestLaneHome(t *testing.T) {
+	ws := t.TempDir()
+	cmd := map[string]any{"command": "rm notes.md"}
+
+	laneHome := t.TempDir()
+	if err := os.WriteFile(filepath.Join(laneHome, TestLaneMarker), []byte("test lane\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gLane := NewGate(Config{Mode: ModeManual, Home: laneHome, TestLaneAllowWorkdir: true, HTTPHost: "http://127.0.0.1:1"},
+		func() verdictHub { return nil }, func() finishedThings { return &fakeNotices{} }, nil)
+	fvLane := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 2, Option: "deny"}}
+	gLane.verdicts = func() verdictHub { return fvLane }
+
+	if _, err := gLane.Gate(runWorkspaceCtx(ws), "shell.run", cmd); err != nil {
+		t.Fatalf("the test-lane switch did not let an inside command run: %v", err)
+	}
+	if fvLane.asked() != 0 {
+		t.Fatalf("test-lane switch still asked the human (%d asks)", fvLane.asked())
+	}
+	// outside the work folder: the switch does not cover an escape
+	if _, err := gLane.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": "cat ../notes.md"}); err == nil {
+		t.Fatal("the test-lane switch let an outside reach run")
+	}
+	if fvLane.asked() != 1 {
+		t.Fatalf("outside reach asks = %d, want 1", fvLane.asked())
+	}
+
+	// an ordinary omega home: the same key in config is ignored
+	ordinaryHome := t.TempDir()
+	gOrd := NewGate(Config{Mode: ModeManual, Home: ordinaryHome, TestLaneAllowWorkdir: true, HTTPHost: "http://127.0.0.1:1"},
+		func() verdictHub { return nil }, func() finishedThings { return &fakeNotices{} }, nil)
+	fvOrd := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 2, Option: "deny"}}
+	gOrd.verdicts = func() verdictHub { return fvOrd }
+	if _, err := gOrd.Gate(runWorkspaceCtx(ws), "shell.run", cmd); err == nil {
+		t.Fatal("an ordinary home honoured the test-lane switch")
+	}
+	if fvOrd.asked() != 1 {
+		t.Fatalf("ordinary home asks = %d, want 1 (the switch is refused there)", fvOrd.asked())
 	}
 }

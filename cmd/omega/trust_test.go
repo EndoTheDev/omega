@@ -85,3 +85,35 @@ func TestSplitSubcommandTrailingFlagsBeforeSub(t *testing.T) {
 		t.Fatalf("rest lost the run prompt: %v", rest)
 	}
 }
+
+// TestApprovalSectionCarriesShellAndTestLaneSwitch: the loader reads the `shell` key and
+// the trust.approval.test_lane_allow_workdir key into the approval section, and the
+// test-lane switch is not an app settings row (it lives only in a test lane's settings
+// file).
+func TestApprovalSectionCarriesShellAndTestLaneSwitch(t *testing.T) {
+	path := writeTestConfig(t, "provider:\n  model_name: test-model\nshell: powershell\ntrust:\n  approval:\n    mode: smart\n    test_lane_allow_workdir: true\n")
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if cfg.Shell != "powershell" {
+		t.Fatalf("shell = %q, want powershell", cfg.Shell)
+	}
+	if !cfg.Trust.Approval.TestLaneAllowWorkdir {
+		t.Fatal("trust.approval.test_lane_allow_workdir did not load")
+	}
+	sec := approvalSection(cfg)
+	if sec.Shell != "powershell" {
+		t.Fatalf("approval shell = %q, want powershell", sec.Shell)
+	}
+	if !sec.TestLaneAllowWorkdir {
+		t.Fatal("approvalSection dropped the test-lane switch")
+	}
+	for _, g := range settingGroups(&cfg) {
+		for _, k := range g.Knobs {
+			if k.Key == "trust.approval.test_lane_allow_workdir" {
+				t.Fatal("the test-lane switch must not be an app settings row")
+			}
+		}
+	}
+}
