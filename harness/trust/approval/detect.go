@@ -995,8 +995,6 @@ func windowsNullRedirect(w, shell string) bool {
 	return strings.EqualFold(body, "$null") || strings.EqualFold(body, "nul")
 }
 
-func writesThrough(seg Segment) bool { return writesThroughShell(seg, "") }
-
 func writesThroughShell(seg Segment, shell string) bool {
 	for _, w := range seg.Words {
 		if w == "tee" || strings.EqualFold(baseWord(w), "tee") {

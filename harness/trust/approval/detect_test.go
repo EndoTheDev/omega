@@ -299,7 +299,7 @@ func TestFDRedirectWritesPins(t *testing.T) {
 		p := Parse(tc.in)
 		wrote := false
 		for _, seg := range p.Segments {
-			if writesThrough(seg) {
+			if writesThroughShell(seg, "") {
 				wrote = true
 			}
 		}
