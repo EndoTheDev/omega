@@ -63,3 +63,56 @@ func TestFDRedirectParsePins(t *testing.T) {
 		}
 	}
 }
+
+// TestPowerShellHereStringParsesClean: a here-string body is text - quotes, newlines and
+// comment slashes inside it never toggle the tokenizer's quote state or split segments.
+// The range and quoted backslash pattern shapes also parse clean.
+func TestPowerShellHereStringParsesClean(t *testing.T) {
+	cmd := "$enc = New-Object System.Text.UTF8Encoding($false)\n$src = @'\npackage task2\n\n// comment with // slashes and \"quotes\"\nconst x = 1\n'@\n[System.IO.File]::WriteAllText('seed/task2/retry.go', $src, $enc)"
+	p := ParseFor("powershell", cmd)
+	if p.ParseErr != nil {
+		t.Fatalf("here-string parse error: %v", p.ParseErr)
+	}
+	body := ""
+	bodySegs := 0
+	for _, seg := range p.Segments {
+		for _, w := range seg.Words {
+			if strings.Contains(w, "package task2") {
+				body = w
+				bodySegs++
+			}
+		}
+	}
+	if bodySegs != 1 {
+		t.Fatalf("here-string body words = %d, want 1: %#v", bodySegs, p.Segments)
+	}
+	for _, want := range []string{"// comment with // slashes", `"quotes"`, "const x = 1"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("here-string body lost %q: %q", want, body)
+		}
+	}
+	// The body's newlines did not split segments: the write after it starts its own
+	// segment with the write command as its first word.
+	wrote := false
+	for _, seg := range p.Segments {
+		if len(seg.Words) > 0 && seg.Words[0] == "[System.IO.File]::WriteAllText" {
+			wrote = true
+		}
+	}
+	if !wrote {
+		t.Errorf("segment after the here-string = %#v, want the write command", p.Segments)
+	}
+
+	// An unterminated here-string fails visible as a parse error.
+	if p := ParseFor("powershell", "$x = @'\nnever closes"); p.ParseErr == nil {
+		t.Error("an unterminated here-string parsed clean")
+	}
+	for _, shape := range []string{
+		`$p='seed/task4/helpers.go'; $b=[IO.File]::ReadAllBytes($p); Write-Output ('tail: ' + (($b[($b.Length-12)..($b.Length-1)] | ForEach-Object { $_.ToString('X2') }) -join ' '))`,
+		`Get-ChildItem -Recurse -File | Where-Object { $_.FullName -notmatch '\\vendor\\' } | Select-Object -First 100 -ExpandProperty FullName`,
+	} {
+		if p := ParseFor("powershell", shape); p.ParseErr != nil || len(p.Segments) == 0 {
+			t.Errorf("PowerShell shape did not parse clean: %q (%v, %d segments)", shape, p.ParseErr, len(p.Segments))
+		}
+	}
+}

@@ -1303,21 +1303,42 @@ func TestOwnChatFolderReadDoesNotAsk(t *testing.T) {
 	}
 }
 
-// TestOwnChatFolderSiblingReadAsks: every OTHER chat's folder is outside the workspace.
-func TestOwnChatFolderSiblingReadAsks(t *testing.T) {
+// TestOwnDataSiblingReadDoesNotAsk: a read under this omega home's own data folder is
+// inside the boundary, including another session's folder in the same home.
+func TestOwnDataSiblingReadDoesNotAsk(t *testing.T) {
 	ws := t.TempDir()
 	rev := newCountingReviewer(t)
 	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
 	file := ownChatFile(t, g.config().Home, "sess-other", "tool-result-1.txt")
 	ctx := agent.WithSessionID(runWorkspaceCtx(ws), "sess-own")
+	if _, err := g.Gate(ctx, "shell.run", map[string]any{"command": "cat " + file}); err != nil {
+		t.Fatalf("a read in the home's own data folder was refused: %v", err)
+	}
+	if fv.asked() != 0 {
+		t.Fatalf("asks = %d, want 0", fv.asked())
+	}
+	if rev.consulted() != 0 {
+		t.Fatal("the reviewer decided a read in omega's own data folder")
+	}
+}
+
+// TestOwnDataOtherHomeReadAsks: another home's data folder (another user of the same
+// machine) stays outside the boundary.
+func TestOwnDataOtherHomeReadAsks(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
+	other := t.TempDir()
+	file := ownChatFile(t, other, "sess-other", "tool-result-1.txt")
+	ctx := agent.WithSessionID(runWorkspaceCtx(ws), "sess-own")
 	if _, err := g.Gate(ctx, "shell.run", map[string]any{"command": "cat " + file}); err == nil {
-		t.Fatal("a read of another chat's folder must ask")
+		t.Fatal("a read of another home's data folder must ask")
 	}
 	if fv.asked() != 1 {
 		t.Fatalf("asks = %d, want 1", fv.asked())
 	}
 	if rev.consulted() != 0 {
-		t.Fatal("the reviewer decided a read of another chat's folder")
+		t.Fatal("the reviewer decided a read of another home's data folder")
 	}
 	if !strings.Contains(fv.card.Body, filepath.Clean(file)) {
 		t.Fatalf("card body %q does not name the path %q", fv.card.Body, file)
@@ -1386,32 +1407,30 @@ func TestOwnChatFolderUnprovenWriteAsks(t *testing.T) {
 	}
 }
 
-// TestOwnChatFolderRefusesDotIDs: a session id that is not a plain name yields no exempt
-// folder, so it cannot widen the exemption to the whole sessions directory.
-func TestOwnChatFolderRefusesDotIDs(t *testing.T) {
+// TestOwnDataFolderIsHomeData: the read exemption root is the home's data folder; an
+// empty home yields none.
+func TestOwnDataFolderIsHomeData(t *testing.T) {
 	home := t.TempDir()
-	for _, id := range []string{".", "..", `a\b`, "a/b"} {
-		if got := ownChatFolder(agent.WithSessionID(context.Background(), id), home); got != "" {
-			t.Errorf("session id %q yielded an exempt folder %q", id, got)
-		}
+	if got := ownDataFolder(home); got != filepath.Join(home, "data") {
+		t.Fatalf("ownDataFolder(%q) = %q, want the home's data folder", home, got)
 	}
-	if got := ownChatFolder(agent.WithSessionID(context.Background(), "sess-own"), home); got == "" {
-		t.Error("a plain session id yielded no exempt folder")
+	if got := ownDataFolder("  "); got != "" {
+		t.Errorf("an empty home yielded an exempt folder %q", got)
 	}
 }
 
-// TestOwnChatFolderNoSessionAsks: with no session id there is no exempt folder, so the
-// same read is an ordinary outside read.
-func TestOwnChatFolderNoSessionAsks(t *testing.T) {
+// TestOwnDataReadNeedsNoSession: the exemption is the home's own data folder, not the
+// run's session id.
+func TestOwnDataReadNeedsNoSession(t *testing.T) {
 	ws := t.TempDir()
 	rev := newCountingReviewer(t)
 	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 2, Option: "deny"})
 	file := ownChatFile(t, g.config().Home, "sess-own", "tool-result-1.txt")
-	if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": "cat " + file}); err == nil {
-		t.Fatal("a read with no session id must ask")
+	if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": "cat " + file}); err != nil {
+		t.Fatalf("a read with no session id was refused: %v", err)
 	}
-	if fv.asked() != 1 {
-		t.Fatalf("asks = %d, want 1", fv.asked())
+	if fv.asked() != 0 {
+		t.Fatalf("asks = %d, want 0", fv.asked())
 	}
 }
 
@@ -1660,12 +1679,17 @@ func TestTestLaneSwitchHonoursOnlyTestLaneHome(t *testing.T) {
 	if fvLane.asked() != 0 {
 		t.Fatalf("test-lane switch still asked the human (%d asks)", fvLane.asked())
 	}
-	// outside the work folder: the switch does not cover an escape
-	if _, err := gLane.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": "cat ../notes.md"}); err == nil {
+	// outside the work folder: the switch does not cover an escape. On a test-lane home
+	// nobody is asked, so the escape is refused at once with its reason.
+	_, err := gLane.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": "cat ../notes.md"})
+	if err == nil {
 		t.Fatal("the test-lane switch let an outside reach run")
 	}
-	if fvLane.asked() != 1 {
-		t.Fatalf("outside reach asks = %d, want 1", fvLane.asked())
+	if !strings.Contains(err.Error(), "a person was needed") || !strings.Contains(err.Error(), "workspace_escape") {
+		t.Fatalf("test-lane escape refusal = %v, want the person-needed reason", err)
+	}
+	if fvLane.asked() != 0 {
+		t.Fatalf("test-lane escape asked a person (%d asks), want 0", fvLane.asked())
 	}
 
 	// an ordinary omega home: the same key in config is ignored
@@ -1680,4 +1704,206 @@ func TestTestLaneSwitchHonoursOnlyTestLaneHome(t *testing.T) {
 	if fvOrd.asked() != 1 {
 		t.Fatalf("ordinary home asks = %d, want 1 (the switch is refused there)", fvOrd.asked())
 	}
+}
+
+// The seven commands stopped by the approval gate in the second test-lane run
+// (decisions entries 0-6). Entries 1 and 4 read the run's own offloaded
+// result file; entries 0, 2, 3, 5 and 6 are the PowerShell shapes.
+func stoppedPowerShellCommands(t *testing.T, home string) []struct {
+	name string
+	cmd  string
+} {
+	t.Helper()
+	result := func(id string) string {
+		dir := filepath.Join(home, "data", "sessions", id)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "result-1.txt")
+		if err := os.WriteFile(path, []byte("folded tool result"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	r17 := result("17d7f52c214c5cf30e0a006608bbfd50")
+	r89 := result("89971a9855448a4f41c844b5600395e5")
+	entry0 := "$enc = New-Object System.Text.UTF8Encoding($false)\n$src = @'\npackage task2\n\nimport (\n	\"math\"\n	\"strconv\"\n	\"time\"\n)\n\n// retryAfterSecondsCap is the largest second count a time.Duration can hold: one more\n// and the product below overflows into a negative wait.\nconst retryAfterSecondsCap = math.MaxInt64 / int64(time.Second)\n\n// ParseRetryAfter reads a Retry-After header written as a non-negative whole number of\n// seconds (\"120\" is 120s, \"0\" is 0s) and reports whether the value was usable. An empty,\n// negative or unparsable value returns (0, false), and so does a count too large for a\n// time.Duration. The HTTP-date form of the header is out of this helper's scope. The\n// whitespace around a value is too: net/http strips it before a caller reads the header.\nfunc ParseRetryAfter(header string) (time.Duration, bool) {\n	secs, err := strconv.ParseInt(header, 10, 64)\n	if err != nil || secs < 0 || secs > retryAfterSecondsCap {\n		return 0, false\n	}\n	return time.Duration(secs) * time.Second, true\n}\n'@\n[System.IO.File]::WriteAllText((Join-Path (Get-Location) \"seed/task2/retryafter.go\"), $src + \"`n\", $enc)\n$test = @'\npackage task2\n\nimport (\n	\"testing\"\n	\"time\"\n)\n\n// TestParseRetryAfter pins the seconds form of the header: the usable values, zero\n// included, and every refusal the contract names.\nfunc TestParseRetryAfter(t *testing.T) {\n	cases := []struct {\n		name   string\n		header string\n		want   time.Duration\n		ok     bool\n	}{\n		{\"seconds\", \"120\", 120 * time.Second, true},\n		{\"one second\", \"1\", time.Second, true},\n		{\"zero\", \"0\", 0, true},\n		{\"leading zeros\", \"007\", 7 * time.Second, true},\n		{\"largest count a duration holds\", \"9223372036\", 9223372036 * time.Second, true},\n		{\"empty\", \"\", 0, false},\n		{\"negative\", \"-5\", 0, false},\n		{\"words\", \"soon\", 0, false},\n		{\"fraction\", \"1.5\", 0, false},\n		{\"http date form\", \"Wed, 21 Oct 2015 07:28:00 GMT\", 0, false},\n		{\"padded value\", \" 120\", 0, false},\n		{\"count past the duration cap\", \"9223372037\", 0, false},\n	}\n	for _, c := range cases {\n		t.Run(c.name, func(t *testing.T) {\n			got, ok := ParseRetryAfter(c.header)\n			if ok != c.ok {\n				t.Fatalf(\"ParseRetryAfter(%q) ok = %v, want %v\", c.header, ok, c.ok)\n			}\n			if got != c.want {\n				t.Fatalf(\"ParseRetryAfter(%q) = %v, want %v\", c.header, got, c.want)\n			}\n		})\n	}\n}\n'@\n[System.IO.File]::WriteAllText((Join-Path (Get-Location) \"seed/task2/retryafter_test.go\"), $test + \"`n\", $enc)\nWrite-Output \"written\"; gofmt -l seed/task2"
+	return []struct {
+		name string
+		cmd  string
+	}{
+		{"entry 0: here-string Go comment", entry0},
+		{"entry 1: own result read with Select-Object", `Get-Content "` + r17 + `" | Select-Object -Skip 80; echo "--- grep Retry-After ---"; Get-ChildItem -Recurse -Include *.go | Select-String -Pattern "Retry-After|ParseRetryAfter" | Select-Object Path, LineNumber, Line`},
+		{"entry 2: quoted backslash filter .git", `Get-Content go.mod | Select-Object -First 10; Write-Output "--- grep workspace ---"; Get-ChildItem -Recurse -File | Where-Object { $_.FullName -notmatch '\\.git\\' } | Select-String -Pattern "loadBackoff" -SimpleMatch | ForEach-Object { "$($_.Path):$($_.LineNumber): $($_.Line)" }`},
+		{"entry 3: numeric range", `$p='seed/task4/helpers.go'; $b=[IO.File]::ReadAllBytes($p); Write-Output ('len=' + $b.Length); Write-Output ('tail: ' + (($b[($b.Length-12)..($b.Length-1)] | ForEach-Object { $_.ToString('X2') }) -join ' ')); Write-Output ('head: ' + (($b[0..3] | ForEach-Object { $_.ToString('X2') }) -join ' '))`},
+		{"entry 4: own result read with ForEach-Object", `Select-String -Path '` + r89 + `' -Pattern 'help|golden|Usage|Summary' | ForEach-Object { $_.Line } | Select-Object -First 60`},
+		{"entry 5: quoted backslash filter vendor", `Get-ChildItem -Recurse -Filter *.go -File | Where-Object { $_.FullName -notmatch '\\vendor\\' } | Select-Object -First 100 -ExpandProperty FullName`},
+		{"entry 6: quoted backslash filter vendor retry", `Get-ChildItem -Recurse -Filter *.go -File | Where-Object { $_.FullName -notmatch '\\vendor\\' } | Select-Object -First 100 -ExpandProperty FullName`},
+	}
+}
+
+// TestStoppedPowerShellCommandsRunWithNoQuestion: the seven commands the second test-lane
+// run stopped run with no question on a test-lane home (marker + the work-folder switch).
+// The fence itself is checked on each command with the lane's read root, so a Repair 1
+// regression still fails here when the switch would otherwise hide it.
+func TestStoppedPowerShellCommandsRunWithNoQuestion(t *testing.T) {
+	ws := t.TempDir()
+	laneHome := t.TempDir()
+	if err := os.WriteFile(filepath.Join(laneHome, TestLaneMarker), []byte("test lane\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rev := newCountingReviewer(t)
+	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 2, Option: "deny"}}
+	notices := &fakeNotices{}
+	g := NewGate(Config{Mode: ModeSmart, Model: "m", HTTPHost: rev.srv.URL, Home: laneHome,
+		Shell: "powershell", TestLaneAllowWorkdir: true},
+		func() verdictHub { return fv }, func() finishedThings { return notices }, nil)
+	fence := Workspace{Root: ws, ReadRoot: filepath.Join(laneHome, "data"), Shell: shellPowerShell}
+	for _, tc := range stoppedPowerShellCommands(t, laneHome) {
+		if got := Reaches(tc.cmd, fence); len(got) != 0 {
+			t.Errorf("%s: still read as a path outside the workspace: %+v", tc.name, got)
+		}
+		if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": tc.cmd}); err != nil {
+			t.Errorf("%s: refused: %v", tc.name, err)
+		}
+	}
+	if fv.asked() != 0 {
+		t.Fatalf("the stopped commands asked the human %d times, want 0", fv.asked())
+	}
+	if rev.consulted() != 0 {
+		t.Fatalf("the stopped commands consulted the reviewer %d times, want 0", rev.consulted())
+	}
+	if notices.count() != 0 {
+		t.Fatalf("the stopped commands raised %d person-needed notices, want 0", notices.count())
+	}
+}
+
+// TestOwnDataReadsRunFreeOnOrdinaryHome: the two reads of omega's own data folder run
+// with no question on a home without the test-lane marker too.
+func TestOwnDataReadsRunFreeOnOrdinaryHome(t *testing.T) {
+	ws := t.TempDir()
+	home := t.TempDir()
+	rev := newCountingReviewer(t)
+	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 2, Option: "deny"}}
+	g := NewGate(Config{Mode: ModeSmart, Model: "m", HTTPHost: rev.srv.URL, Home: home, Shell: "powershell"},
+		func() verdictHub { return fv }, func() finishedThings { return &fakeNotices{} }, nil)
+	cmds := stoppedPowerShellCommands(t, home)
+	for _, tc := range []struct{ name, cmd string }{cmds[1], cmds[4]} {
+		if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": tc.cmd}); err != nil {
+			t.Errorf("%s: refused on an ordinary home: %v", tc.name, err)
+		}
+	}
+	if fv.asked() != 0 {
+		t.Fatalf("own-data reads asked the human %d times, want 0", fv.asked())
+	}
+	if rev.consulted() != 0 {
+		t.Fatalf("own-data reads consulted the reviewer %d times, want 0", rev.consulted())
+	}
+}
+
+// TestOwnDataPipelineWriteAsks: the read proof's pipeline allowlist keeps a write to
+// omega's own data folder judged as before - ForEach-Object's method-selection parameters
+// and a method call inside a script block ask the human instead of running free.
+func TestOwnDataPipelineWriteAsks(t *testing.T) {
+	ws := t.TempDir()
+	home := t.TempDir()
+	rev := newCountingReviewer(t)
+	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 2, Option: "deny"}}
+	g := NewGate(Config{Mode: ModeSmart, Model: "m", HTTPHost: rev.srv.URL, Home: home, Shell: "powershell"},
+		func() verdictHub { return fv }, func() finishedThings { return &fakeNotices{} }, nil)
+	data := filepath.Join(home, "data")
+	cmds := []string{
+		`Get-ChildItem "` + data + `" -Recurse -File | ForEach-Object -MemberName Delete`,
+		`Get-ChildItem "` + data + `" -Recurse -File | Where-Object { $_.Length -gt 0 } | ForEach-Object -MemberName Delete`,
+		`Get-ChildItem "` + data + `" -Recurse -File | ForEach-Object { $_.Delete() }`,
+		`Get-ChildItem "` + data + `" -Recurse -File | ForEach-Object Delete`,
+		`Get-ChildItem "` + data + `" -Recurse -File | where { sp $_.FullName p v }`,
+	}
+	for i, cmd := range cmds {
+		if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": cmd}); err == nil {
+			t.Fatalf("%s: a write to omega's own data folder ran with no question", cmd)
+		}
+		if fv.asked() != i+1 {
+			t.Fatalf("%s: asks = %d, want %d", cmd, fv.asked(), i+1)
+		}
+	}
+	if rev.consulted() != 0 {
+		t.Fatalf("the reviewer decided a write to omega's own data folder (%d consults)", rev.consulted())
+	}
+}
+
+// TestTestLaneNeverAsksAPerson: on a home with the test-lane marker a chat in the app
+// (gateway origin) that wants a person is refused at once with its reason and no wait;
+// on an ordinary home the same call raises the question and waits as today.
+func TestTestLaneNeverAsksAPerson(t *testing.T) {
+	newLaneGate := func(home string, hub verdictHub) *Gate {
+		g := NewGate(Config{Mode: ModeManual, Home: home, HTTPHost: "http://127.0.0.1:1"},
+			func() verdictHub { return hub }, func() finishedThings { return &fakeNotices{} }, nil)
+		return g
+	}
+	chatCtx := core.WithRunOrigin(context.Background(), originGateway)
+	cmd := map[string]any{"command": "rm notes.md"}
+
+	laneHome := t.TempDir()
+	if err := os.WriteFile(filepath.Join(laneHome, TestLaneMarker), []byte("test lane\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	laneHub := &blockingVerdicts{}
+	laneGate := newLaneGate(laneHome, laneHub)
+	type result struct {
+		line string
+		err  error
+	}
+	done := make(chan result, 1)
+	start := time.Now()
+	go func() {
+		line, err := laneGate.Gate(chatCtx, "shell.run", cmd)
+		done <- result{line, err}
+	}()
+	var res result
+	select {
+	case res = <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a test-lane gate waited for a person instead of refusing at once")
+	}
+	if res.err == nil {
+		t.Fatal("a test-lane gate ran a command that wanted a person")
+	}
+	for _, want := range []string{"a person was needed", "manual_mode", "rm notes.md"} {
+		if !strings.Contains(res.err.Error(), want) {
+			t.Fatalf("refusal %q does not name %q", res.err.Error(), want)
+		}
+	}
+	if laneHub.asked() != 0 {
+		t.Fatalf("a test-lane gate asked a person (%d asks), want 0", laneHub.asked())
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("the test-lane refusal took %v, want at once", elapsed)
+	}
+
+	// An ordinary home without the marker: the question is asked and waits as today.
+	ordinaryHome := t.TempDir()
+	ordHub := &blockingVerdicts{}
+	ordGate := newLaneGate(ordinaryHome, ordHub)
+	ordCtx, cancel := context.WithCancel(chatCtx)
+	defer cancel()
+	ordDone := make(chan result, 1)
+	go func() {
+		line, err := ordGate.Gate(ordCtx, "shell.run", cmd)
+		ordDone <- result{line, err}
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for ordHub.asked() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if ordHub.asked() != 1 {
+		t.Fatalf("an ordinary home did not ask the question (asks=%d)", ordHub.asked())
+	}
+	select {
+	case r := <-ordDone:
+		t.Fatalf("an ordinary home returned while the question was open: line=%q err=%v", r.line, r.err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	<-ordDone
 }
