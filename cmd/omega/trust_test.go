@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/core"
+	"github.com/EndoTheDev/omega/harness/terminal"
 )
 
 func TestParseTrustArgs(t *testing.T) {
@@ -100,20 +101,30 @@ func TestSplitSubcommandTrailingFlagsBeforeSub(t *testing.T) {
 // test-lane switch is not an app settings row (it lives only in a test lane's settings
 // file).
 func TestApprovalSectionCarriesShellAndTestLaneSwitch(t *testing.T) {
-	path := writeTestConfig(t, "provider:\n  model_name: test-model\nshell: powershell\ntrust:\n  approval:\n    mode: smart\n    test_lane_allow_workdir: true\n")
+	choices := terminal.ShellChoices()
+	t.Logf("host shell choices: %v (default %q)", choices, terminal.DefaultShellChoice())
+	shellID := terminal.DefaultShellChoice()
+	if len(choices) > 0 {
+		shellID = choices[0].ID
+	}
+	if shellID == "" {
+		t.Fatal("host offers no shell id")
+	}
+	t.Logf("shell id used by the test: %q", shellID)
+	path := writeTestConfig(t, "provider:\n  model_name: test-model\nshell: "+shellID+"\ntrust:\n  approval:\n    mode: smart\n    test_lane_allow_workdir: true\n")
 	cfg, err := LoadConfig(path)
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	if cfg.Shell != "powershell" {
-		t.Fatalf("shell = %q, want powershell", cfg.Shell)
+	if cfg.Shell != shellID {
+		t.Fatalf("shell = %q, want %q", cfg.Shell, shellID)
 	}
 	if !cfg.Trust.Approval.TestLaneAllowWorkdir {
 		t.Fatal("trust.approval.test_lane_allow_workdir did not load")
 	}
 	sec := approvalSection(cfg)
-	if sec.Shell != "powershell" {
-		t.Fatalf("approval shell = %q, want powershell", sec.Shell)
+	if sec.Shell != shellID {
+		t.Fatalf("approval shell = %q, want %q", sec.Shell, shellID)
 	}
 	if !sec.TestLaneAllowWorkdir {
 		t.Fatal("approvalSection dropped the test-lane switch")
