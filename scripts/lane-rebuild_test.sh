@@ -14,9 +14,9 @@ set -uo pipefail
 #    `done` with no real kill and no scheduled task.
 # K2 a build without the GUI setting: the run stops at the check, replaces nothing,
 #    names the reason, and restarts the lane it stopped on the old binary.
-# K3 only the lane is stopped: a second serve on another port, a console twin and a
-#    bare window image stay running - the listener on the port under bin/ is the only
-#    one named.
+# K3 a foreign listener on the lane port: a process that is not the lane image stops
+#    the run before any build, names the holder, replaces nothing, and starts no task.
+#    Two ways: a foreign row in the fixture table, and a live python socket.
 # K4 a health answer with another version than the checkout is a stop with a reason.
 # K5 a port with no listener is not a failure: the run proceeds and ends `done`.
 
@@ -56,6 +56,7 @@ stub_path="$(cygpath -u "$work")/stub"
 health_pid=""
 cleanup() {
 	[ -n "$health_pid" ] && kill "$health_pid" 2>/dev/null
+	[ -n "$foreign_pid" ] && kill "$foreign_pid" 2>/dev/null
 	if [ "${KEEP_WORK:-0}" = "1" ] || [ "$fail" -ne 0 ]; then
 		echo "lane-rebuild_test: work dir kept: $work"
 		return
@@ -222,6 +223,36 @@ stop_health() {
 	health_pid=""
 }
 
+# A live listener that is not omega-named at all: the probe must still see it.
+foreign_pid=""
+foreign_port=""
+start_foreign_listener() {
+	foreign_port="$("$py" -c 'import socket
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+print(s.getsockname()[1])
+s.close()')" || return 1
+	"$py" -c 'import socket, sys, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1])))
+s.listen(1)
+time.sleep(300)' "$foreign_port" &
+	foreign_pid=$!
+	local n=0
+	while [ "$n" -lt 100 ]; do
+		MSYS_NO_PATHCONV=1 netstat -ano 2>/dev/null |
+			grep -q ":$foreign_port .*LISTENING" && return 0
+		sleep 0.1
+		n=$((n + 1))
+	done
+	return 1
+}
+stop_foreign_listener() {
+	[ -n "$foreign_pid" ] && kill "$foreign_pid" 2>/dev/null
+	foreign_pid=""
+}
+
 write_table() { # write_table <file> <bin-dir> <lane-port-line|"">
 	local file=$1 where lane=$3
 	where="$(cygpath -m "$2" 2>/dev/null || printf '%s\n' "$2")"
@@ -297,6 +328,59 @@ chk "K2: the stopped lane is restarted on the old binary" has "$work/k2.out" \
 	"restart (fixture): schtasks /run /tn omega-dev-lane"
 chk "K2: nothing past the check ran" bash -c '! grep -qE "^5/7 " "$1"' _ "$work/k2.out"
 chk "K2: no process was stopped for real" hasnt "$FIXTURE_TRIP" "taskkill"
+
+# --- K3: a foreign listener on the lane port stops the run -------------------
+#
+# Table first: a python row holds the lane port. Live second: a python socket on a
+# throwaway port, read from the real process table. Neither may build or replace.
+
+bin3="$work/bin-three"
+seed_bin "$bin3"
+where3="$(cygpath -m "$bin3")"
+{
+	echo "# pid|name|cmdline|cwd|ports"
+	echo "5150|python.exe|python.exe -m http.server|C:/tools|8098"
+	echo "2696|omega.exe|omega.exe|$where3|"
+	echo "777|omega.com|omega.com run --agent reviewer|C:/wt/wt_1|"
+} >"$work/table-three.txt"
+run_lane "$bin3" "$work/table-three.txt" "http://127.0.0.1:1/health" >"$work/k3.out" 2>&1
+k3_rc=$?
+
+chk "K3: a foreign row on the lane port stops the run" test "$k3_rc" -ne 0
+chk "K3: step 1 names the foreign holder" has "$work/k3.out" \
+	"stop: port :8098 is held by pid 5150, which is not the lane image under"
+chk "K3: nothing was built" bash -c '! grep -qE "^(2|3|5|6)/7 " "$1"' _ "$work/k3.out"
+chk "K3: bin/omega.exe was not replaced" has "$bin3/omega.exe" "old window"
+chk "K3: bin/omega.com was not replaced" has "$bin3/omega.com" "old console"
+chk "K3: no process was stopped for real" hasnt "$FIXTURE_TRIP" "taskkill"
+chk "K3: no scheduled task was started" hasnt "$FIXTURE_TRIP" "schtasks"
+
+# The live probe reads the real process table, so the foreign pid is not in any
+# fixture row: only a listener read from netstat can name it.
+bin3live="$work/bin-three-live"
+seed_bin "$bin3live"
+start_foreign_listener || bad "K3 live: the foreign listener did not start"
+live_port=$foreign_port
+env PATH="$stub_path:$PATH" bash "$script" --bin "$bin3live" --port "$live_port" \
+	--staging "$work/stage-bin-three-live" \
+	--health-url "http://127.0.0.1:$live_port/health" --health-wait 10 \
+	>"$work/k3-live.out" 2>&1
+k3live_rc=$?
+# The socket's owner is the pid netstat names; a launcher shim can differ from $!.
+live_seen="$(MSYS_NO_PATHCONV=1 netstat -ano 2>/dev/null |
+	awk -v want=":$live_port" '$1 == "TCP" && $2 ~ (want "$") && $4 == "LISTENING" { print $5; exit }')"
+stop_foreign_listener
+
+chk "K3 live: the foreign listener stops the run" test "$k3live_rc" -ne 0
+chk "K3 live: netstat named the listener" bash -c 'case "$1" in ""|*[!0-9]*) exit 1 ;; esac' _ "$live_seen"
+chk "K3 live: step 1 names the live holder" has "$work/k3-live.out" \
+	"stop: port :$live_port is held by pid $live_seen"
+chk "K3 live: the holder's image is named" has "$work/k3-live.out" "python"
+chk "K3 live: nothing was built" bash -c '! grep -qE "^(2|3|5|6)/7 " "$1"' _ "$work/k3-live.out"
+chk "K3 live: bin/omega.exe was not replaced" has "$bin3live/omega.exe" "old window"
+chk "K3 live: bin/omega.com was not replaced" has "$bin3live/omega.com" "old console"
+chk "K3 live: no process was stopped for real" hasnt "$FIXTURE_TRIP" "taskkill"
+chk "K3 live: no scheduled task was started" hasnt "$FIXTURE_TRIP" "schtasks"
 
 # --- K4: a health answer at another version is a stop -----------------------
 

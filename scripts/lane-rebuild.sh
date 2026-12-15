@@ -358,13 +358,17 @@ def read_netstat(path):
   return ports
 
 
-def live_rows(netstat):
+def live_rows(netstat, port=0):
   snapshot, identity = win32()
   ports = read_netstat(netstat)
+  snap = snapshot()
+  names = {pid: (name or "") for pid, _ppid, name in snap}
   rows = []
-  for pid, _ppid, name in snapshot():
+  seen = set()
+  for pid, _ppid, name in snap:
     if (name or "").lower() not in OMEGA_NAMES:
       continue
+    seen.add(pid)
     cmdline, cwd, err = identity(pid)
     if err:
       cmdline = ""
@@ -375,6 +379,23 @@ def live_rows(netstat):
         "cmdline": cmdline,
         "cwd": cwd,
         "ports": ports.get(pid, []),
+        "omega": True,
+      }
+    )
+  # A listener on the port that is not an omega image is still a listener. Drop it,
+  # and the caller would read "no listener" and start a second serve onto a held port.
+  for pid in sorted(ports):
+    if pid in seen or port not in ports[pid]:
+      continue
+    cmdline, cwd, err = identity(pid)
+    rows.append(
+      {
+        "pid": pid,
+        "name": names.get(pid, ""),
+        "cmdline": "" if err else cmdline,
+        "cwd": "" if err else cwd,
+        "ports": ports[pid],
+        "omega": False,
       }
     )
   return rows
@@ -395,10 +416,13 @@ def main(argv):
     if not sys.platform.startswith("win"):
       sys.stderr.write("lane-rebuild: live enumeration is a Windows probe\n")
       return 1
-    rows = live_rows(ns.netstat)
+    rows = live_rows(ns.netstat, ns.port)
 
   if ns.list:
     for row in sorted(rows, key=lambda r: r["pid"]):
+      # The list is the omega process proof; a foreign listener is not one of them.
+      if not row.get("omega", True):
+        continue
       print("PROC\t%d\t%s\t%s" % (row["pid"], row["name"], row["cmdline"]))
     return 0
 
@@ -593,9 +617,9 @@ replace_one() { # replace_one <new> <dst>
 }
 
 replace_one "$staged_window" "$bin/omega.exe" ||
-  stop "$bin/omega.exe could not be replaced (is another process holding it?)"
+  stop "$bin/omega.exe could not be replaced (is another process holding it?); the lane is down"
 replace_one "$staged_twin" "$bin/omega.com" ||
-  stop "$bin/omega.com could not be replaced (is another process holding it?)"
+  stop "$bin/omega.com could not be replaced (is another process holding it?); the lane is down"
 say 5 "replace: $bin/omega.exe, $bin/omega.com"
 
 # --- 6: the scheduled task starts the lane -----------------------------------
