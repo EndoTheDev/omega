@@ -596,6 +596,20 @@ var psReadCommands = set(
 // psPipelineCmds are the PowerShell cmdlets whose arguments can carry a script block.
 var psPipelineCmds = set("select-object", "foreach-object", "where-object", "sort-object")
 
+// psPipelineCmdlet resolves a PowerShell command word to the allowlisted pipeline cmdlet
+// whose argument rules it follows. `where` is the alias of Where-Object in PowerShell,
+// so it carries a script block and is held to the same allowlist; the other reader
+// aliases a script-block cmdlet has (`%`, `?`) are not readers here and fail the proof.
+func psPipelineCmdlet(name string) (string, bool) {
+	if name == "where" {
+		return "where-object", true
+	}
+	if psPipelineCmds[name] {
+		return name, true
+	}
+	return "", false
+}
+
 // psPipelineParams are the parameters a pipeline cmdlet may take in the read proof:
 // paging, property selection and ordering. Any other parameter fails the proof, which is
 // what keeps ForEach-Object's -MemberName and -ArgumentList (any method on the piped
@@ -661,8 +675,10 @@ func readOnlySegment(toks []rawToken, shell string) bool {
 	if !readCommands[name] && !(shell == shellPowerShell && psReadCommands[name]) {
 		return false
 	}
-	if shell == shellPowerShell && psPipelineCmds[name] && !readOnlyPipelineArgs(name, toks[i+1:]) {
-		return false
+	if shell == shellPowerShell {
+		if cmdlet, ok := psPipelineCmdlet(name); ok && !readOnlyPipelineArgs(cmdlet, toks[i+1:]) {
+			return false
+		}
 	}
 	if name == "sed" {
 		for _, tok := range toks[i+1:] {

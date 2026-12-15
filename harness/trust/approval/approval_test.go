@@ -1817,6 +1817,7 @@ func TestOwnDataPipelineWriteAsks(t *testing.T) {
 		`Get-ChildItem "` + data + `" -Recurse -File | Where-Object { $_.Length -gt 0 } | ForEach-Object -MemberName Delete`,
 		`Get-ChildItem "` + data + `" -Recurse -File | ForEach-Object { $_.Delete() }`,
 		`Get-ChildItem "` + data + `" -Recurse -File | ForEach-Object Delete`,
+		`Get-ChildItem "` + data + `" -Recurse -File | where { sp $_.FullName p v }`,
 	}
 	for i, cmd := range cmds {
 		if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": cmd}); err == nil {

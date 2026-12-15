@@ -211,6 +211,7 @@ func TestPowerShellPipelineReadCertifiesOwnData(t *testing.T) {
 		"Select-String -Path '" + result + "' -Pattern 'help|golden' | ForEach-Object { $_.Line } | Select-Object -First 60",
 		"Get-ChildItem -Recurse -File | Where-Object { $_.FullName -notmatch '\\\\.git\\\\' } | Sort-Object FullName",
 		"Get-Content \"" + result + "\" | Where-Object { $_.Length -gt 0 } | Select-Object FullName",
+		`Get-Content "` + result + `" | where { $_.Length -gt 0 } | Select-Object FullName`,
 		"Get-ChildItem \"" + data + "\" -Recurse -File | Select-Object Delete",
 		"Get-ChildItem \"" + data + "\" -Recurse -File | Sort-Object FullName",
 	}
@@ -229,6 +230,8 @@ func TestPowerShellPipelineReadCertifiesOwnData(t *testing.T) {
 		`Get-Content "` + result + `" | ForEach-Object { $_.Delete() }`,
 		`Get-ChildItem "` + data + `" -Recurse -File | ForEach-Object Delete`,
 		`Get-ChildItem "` + data + `" -Recurse -File | ForEach-Object Encrypt`,
+		`Get-ChildItem "` + data + `" -Recurse -File | where { sp $_.FullName p v }`,
+		`Get-ChildItem "` + data + `" -Recurse -File | where { Set-ItemProperty $_.FullName IsReadOnly 1 }`,
 	}
 	for _, cmd := range ask {
 		if got := Reaches(cmd, fence); len(got) == 0 {
