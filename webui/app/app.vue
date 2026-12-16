@@ -2086,12 +2086,16 @@
     dock.openFormPane("agentform", { name });
   }
   // a create closes its own pane so the roster is what stands again; an edit keeps the
-  // pane open with its saved line.
+  // pane open with its saved line. A pane whose only tab is the form closes whole - a
+  // pane's last tab never closeTab's.
   function onAgentFormCloseEvent(e: Event) {
     const detail = (e as CustomEvent).detail as { name?: unknown } | undefined;
     const name = typeof detail?.name === "string" ? detail.name : "";
     const found = findFormTab(rawDock.tree.value, "agentform", name);
-    if (found) rawDock.closeTab(found.paneId, found.index);
+    if (!found) return;
+    const pane = findPane(rawDock.tree.value, found.paneId);
+    if (pane && pane.tabs.length <= 1) rawDock.remove(found.paneId);
+    else rawDock.closeTab(found.paneId, found.index);
   }
   window.addEventListener(AGENT_FORM_OPEN_EVENT, onAgentFormOpenEvent);
   window.addEventListener(AGENT_FORM_CLOSE_EVENT, onAgentFormCloseEvent);

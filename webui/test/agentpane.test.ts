@@ -290,6 +290,11 @@ describe("the door and the pane's wiring", () => {
       "the shell opens the pane through the dock's opener",
     );
     assert.match(app, /window\.addEventListener\(AGENT_FORM_CLOSE_EVENT, onAgentFormCloseEvent\)/);
+    assert.match(
+      app,
+      /if \(pane && pane\.tabs\.length <= 1\) rawDock\.remove\(found\.paneId\);/,
+      "a lone form pane closes whole - a pane's last tab never closeTab's",
+    );
   });
 
   it("app.vue mounts the pane in its own dock outlet, fed by the tab's form payload", () => {
