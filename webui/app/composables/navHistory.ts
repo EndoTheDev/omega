@@ -17,6 +17,7 @@ export const NAV_HISTORY_CAP = 100;
 export function navTabId(tab: DockTab): string {
   if (tab.key) return tab.key;
   if (tab.viewer) return `viewer:${tab.viewer.kind}:${tab.viewer.name}`;
+  if (tab.form) return `form:${tab.component}:${tab.form.name ?? ""}`;
   return tab.component;
 }
 

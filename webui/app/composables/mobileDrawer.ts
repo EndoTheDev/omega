@@ -96,6 +96,9 @@ export const DRAWER_UNBRANCHED: readonly DockComponentName[] = [
   "crondoc",
   // the resolved-state surface is a main member too: same law, no drawer branch
   "state",
+  // the agent form opens in the main area beside the list, which the narrow viewport never
+  // collapses - no drawer has a branch to give it
+  "agentform",
 ];
 
 /**

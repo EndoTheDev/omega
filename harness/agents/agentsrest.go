@@ -231,9 +231,12 @@ func (ar *agentRoutes) handleAgents(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, rosterRows(profiles, last))
 	case http.MethodPost:
 		var req struct {
-			Name        string `json:"name"`
-			Description string `json:"description"`
-			InheritFrom string `json:"inherit_from"`
+			Name        string           `json:"name"`
+			Description string           `json:"description"`
+			ModelName   *string          `json:"model_name"`
+			Mode        *string          `json:"mode"`
+			Switches    *map[string]bool `json:"switches"`
+			InheritFrom string           `json:"inherit_from"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			httpError(w, http.StatusBadRequest, "invalid request: %v", err)
@@ -241,6 +244,12 @@ func (ar *agentRoutes) handleAgents(w http.ResponseWriter, r *http.Request) {
 		}
 		name := strings.TrimSpace(req.Name)
 		from := strings.TrimSpace(req.InheritFrom)
+		// The definition fields are refused BEFORE the home exists: a bad mode or an
+		// unknown feature leaves nothing on disk.
+		if err := newAgentSettingsRefusal(req.Mode, req.Switches); err != nil {
+			httpError(w, http.StatusBadRequest, "invalid request: %v", err)
+			return
+		}
 		if from != "" {
 			if err := ar.cloneAgent(from, name, req.Description); err != nil {
 				status := http.StatusConflict
@@ -254,6 +263,19 @@ func (ar *agentRoutes) handleAgents(w http.ResponseWriter, r *http.Request) {
 			httpError(w, http.StatusConflict, "scaffold agent: %v", err)
 			return
 		}
+		if req.ModelName != nil || req.Mode != nil || req.Switches != nil {
+			updates := agent.AgentConfigUpdates{
+				ModelName: req.ModelName,
+				Mode:      req.Mode,
+				Switches:  req.Switches,
+			}
+			if err := agent.UpdateAgentConfigLayer(ar.home, name, updates); err != nil {
+				// A failed save changes nothing: the half-built home goes with the error.
+				_ = os.RemoveAll(agent.AgentDir(ar.home, name))
+				httpError(w, http.StatusConflict, "create agent: %v", err)
+				return
+			}
+		}
 		p, err := agent.LoadProfile(ar.home, name)
 		if err != nil {
 			httpError(w, http.StatusInternalServerError, "load agent: %v", err)
@@ -263,6 +285,23 @@ func (ar *agentRoutes) handleAgents(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
+}
+
+// newAgentSettingsRefusal checks the create-time definition fields (mode, feature
+// switches) before the home is scaffolded: the PUT lane's own vocabulary, one message
+// shape, refused before anything is written.
+func newAgentSettingsRefusal(mode *string, switches *map[string]bool) error {
+	if mode != nil && !agent.ValidMode(strings.TrimSpace(*mode)) {
+		return fmt.Errorf("mode %q is not a mode (want %q or %q)", *mode, agent.ModeNormal, agent.ModeOneTool)
+	}
+	if switches != nil {
+		for feature := range *switches {
+			if !agent.KnownFeature(feature) {
+				return fmt.Errorf("switches names unknown feature %q (want one of: %s)", feature, strings.Join(agent.KnownFeatures, ", "))
+			}
+		}
+	}
+	return nil
 }
 
 // errCloneStoreTag marks a clone whose copy landed but whose store re-tag failed. The

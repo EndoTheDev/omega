@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 
 import {
   AGENT_INHERIT_KINDS,
+  editDraftFrom,
   editRequest,
   fieldChips,
+  offSwitches,
+  switchesFrom,
   type AgentEditDraft,
   type OmegaAgent,
   type SettingsScope,
@@ -50,6 +53,8 @@ function draft(over: Partial<AgentEditDraft> = {}): AgentEditDraft {
     toggles: [],
     skills_allow: [],
     inherit,
+    mode: "normal",
+    switches: {},
     ...over,
   };
 }
@@ -101,4 +106,60 @@ test("the inherit flags travel as one block when any kind flips", () => {
   const body = editRequest(d, saved, chips);
   assert.deepEqual(body, { inherit: { skills: true, soul: false, user: false, memory: false } });
   assert.equal(editRequest(d, { ...saved, inherits: ["skills"] }, chips), null);
+});
+
+// the mode and the per-feature switches on the edit wire (one-tool mode card 2) --
+
+test("the mode rides the PUT only when it changed, and the reopen reads it back", () => {
+  // the pane pre-fills from the roster row: one-tool + one off feature
+  const savedRow: OmegaAgent = {
+    ...saved,
+    mode: "one-tool",
+    switches: { "the board": false },
+    features: ["memory", "the board", "skills"],
+  };
+  const seeded = editDraftFrom(savedRow, chips);
+  assert.equal(seeded.mode, "one-tool", "the reopened pane keeps the mode");
+  assert.equal(seeded.switches["the board"], false, "the off feature is off");
+  assert.equal(seeded.switches.memory, true, "an absent switch reads on");
+  assert.equal(seeded.switches.skills, true);
+  assert.equal(editRequest(seeded, savedRow, chips), null, "an untouched reopened draft writes nothing");
+
+  // flipping the mode back to normal sends the mode alone
+  assert.deepEqual(editRequest({ ...seeded, mode: "normal" }, savedRow, chips), { mode: "normal" });
+});
+
+test("the switch map travels as the OFF set only, and turning one on drops it", () => {
+  const savedRow: OmegaAgent = {
+    ...saved,
+    mode: "normal",
+    switches: { "the board": false },
+    features: ["memory", "the board"],
+  };
+  const seeded = editDraftFrom(savedRow, chips);
+  // turning skills off (a new off feature) sends the whole off map
+  const body = editRequest({ ...seeded, switches: { memory: true, "the board": false, skills: false } }, savedRow, chips);
+  assert.deepEqual(body, { switches: { skills: false, "the board": false } });
+  // turning the board back on leaves an empty map: the layer drops the block, every feature on
+  assert.deepEqual(
+    editRequest({ ...seeded, switches: { memory: true, "the board": true } }, savedRow, chips),
+    { switches: {} },
+  );
+  // the same set in another insertion order is NOT a change
+  assert.equal(
+    editRequest({ ...seeded, switches: { "the board": false, memory: true } }, savedRow, chips),
+    null,
+  );
+});
+
+test("switchesFrom seeds every served feature and offSwitches keeps only the false ones", () => {
+  const row: OmegaAgent = {
+    ...saved,
+    switches: { "the board": false, web: false },
+    features: ["memory", "the board", "web"],
+  };
+  assert.deepEqual(switchesFrom(row), { memory: true, "the board": false, web: false });
+  assert.deepEqual(offSwitches(switchesFrom(row)), { web: false, "the board": false });
+  assert.deepEqual(offSwitches({ memory: true }), {});
+  assert.deepEqual(switchesFrom({ ...saved }), {}, "no served features, no switches");
 });

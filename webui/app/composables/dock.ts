@@ -47,10 +47,12 @@ import {
   isLockedTab,
   moduleGated,
   seatAllowsIn,
+  validFormRef,
   validViewerRef,
   zonesOf,
   type DockArea,
   type DockComponentName,
+  type FormRef,
   type ModuleGate,
   type ViewerRef,
 } from "./dockables.ts";
@@ -60,7 +62,7 @@ export {
   PRIMARY_TAB_COMPONENTS,
   dockableMinPx,
 };
-export type { DockComponentName, ViewerRef } from "./dockables.ts";
+export type { DockComponentName, FormRef, ViewerRef } from "./dockables.ts";
 export { PANE_OPEN_MIN };
 
 export const DOCK_LAYOUT_KEY = "omega.dock-layout";
@@ -125,8 +127,10 @@ export interface DockTab {
   component: DockComponentName;
   sessionRef?: string;
   key?: string;
-/** WHAT a viewer tab shows; a viewer tab without one is unreachable and dropped. */
+  /** WHAT a viewer tab shows; a viewer tab without one is unreachable and dropped. */
   viewer?: ViewerRef;
+  /** WHAT a form pane edits (the agent form, later cron jobs); absent name = create. */
+  form?: FormRef;
   /** THE STACK: the views dragged INTO this tab's container, in section order. Absent = a
    *  one-view container (the merged shape, the band title IS the view's title). One level
    *  only - a join flattens the arriving container's own members into this list. */
@@ -149,7 +153,7 @@ export function containerViews(tab: DockTab): DockTab[] {
 /** a section's stable identity inside its container: the view plus the instance it shows.
  *  The record keys its collapsed set with these, so a reload restores the same sections. */
 export function sectionKeyOf(tab: DockTab): string {
-  return tab.component + "\u0000" + (tab.key ?? tab.viewer?.name ?? "");
+  return tab.component + "\u0000" + (tab.key ?? tab.viewer?.name ?? tab.form?.name ?? "");
 }
 
 /** drop collapsed keys and member weights the container no longer renders (a view left, the
@@ -1802,6 +1806,83 @@ export function openViewerBeside(
   return { tree: opened, paneId: fallback.paneId, index: 0, action: "created" };
 }
 
+// the form pane opener's pure half: a form tab's identity is its component plus the
+// target name, so the same target focuses wherever it lives and another target stacks.
+export function findFormTab(
+  tree: DockNode,
+  component: DockComponentName,
+  name: string,
+): ComponentTabLocation | null {
+  for (const n of allNodes(tree)) {
+    if (!isPane(n)) continue;
+    const index = n.tabs.findIndex(
+      (t) => t.component === component && (t.form?.name ?? "") === name,
+    );
+    if (index >= 0) return { paneId: n.id, index, tab: n.tabs[index]! };
+  }
+  return null;
+}
+
+/** the sibling pane that already hosts a tab of this form component - ONE form pane per
+ *  source pane, the viewer's own adjacency law. */
+export function formPaneBeside(
+  tree: DockNode,
+  sourcePaneId: string,
+  component: DockComponentName,
+): string | null {
+  const parent = parentSplitOf(tree, sourcePaneId);
+  if (!parent) return null;
+  for (const c of parent.children) {
+    if (!isPane(c) || c.id === sourcePaneId) continue;
+    if (c.tabs.some((t) => t.component === component)) return c.id;
+  }
+  return null;
+}
+
+/** the form pane's seat rule, the viewer's law: focus a tab already editing the same
+ *  target; else stack a tab in the form pane beside the source pane; else SPLIT a fresh
+ *  main pane in beside it. A sidebar is never a candidate. */
+export function openFormBeside(
+  tree: DockNode,
+  component: DockComponentName,
+  form: FormRef,
+  sourcePaneId: string,
+): { tree: DockNode; paneId: string; index: number; action: "focused" | "created" | "tabbed" } {
+  const name = form.name ?? "";
+  const found = findFormTab(tree, component, name);
+  if (found) {
+    return {
+      tree: focusTab(tree, found.paneId, found.index),
+      paneId: found.paneId,
+      index: found.index,
+      action: "focused",
+    };
+  }
+  const tab: DockTab = { component, form: { name } };
+  const beside = formPaneBeside(tree, sourcePaneId, component);
+  if (beside) {
+    const next = openTab(tree, beside, tab);
+    const pane = findPane(next, beside);
+    return {
+      tree: next,
+      paneId: beside,
+      index: pane ? pane.tabs.length - 1 : 0,
+      action: "tabbed",
+    };
+  }
+  if (splitLawRefusal(tree, sourcePaneId, "row") === null) {
+    const fresh = makePane(null);
+    const next = insertPane(tree, sourcePaneId, "row", "after", fresh);
+    if (next !== tree) {
+      const opened = openTab(next, fresh.id, tab);
+      return { tree: opened, paneId: fresh.id, index: 0, action: "created" };
+    }
+  }
+  const fallback = insertMainPane(tree);
+  const opened = openTab(fallback.tree, fallback.paneId, tab);
+  return { tree: opened, paneId: fallback.paneId, index: 0, action: "created" };
+}
+
 export interface ChatTabLocation {
   paneId: string;
   index: number;
@@ -2505,18 +2586,20 @@ function strictTab(raw: unknown, depth: number): DockTab | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const t = raw as {
     component?: unknown; sessionRef?: unknown; key?: unknown;
-    viewer?: unknown; members?: unknown; collapsed?: unknown; sizes?: unknown;
+    viewer?: unknown; form?: unknown; members?: unknown; collapsed?: unknown; sizes?: unknown;
   };
   const component = tabComponent(t.component);
   if (!component) return null;
   // an unreadable viewer payload rejects the record: writer bug or hand corruption
   if (t.viewer !== undefined && !validViewerRef(t.viewer)) return null;
+  if (t.form !== undefined && !validFormRef(t.form)) return null;
   const tab: DockTab =
     typeof t.sessionRef === "string" && t.sessionRef
       ? { component, sessionRef: t.sessionRef }
       : { component };
   if (typeof t.key === "string" && t.key) tab.key = t.key;
   if (validViewerRef(t.viewer)) tab.viewer = t.viewer;
+  if (validFormRef(t.form)) tab.form = t.form;
   if (t.members !== undefined) {
     if (depth >= MAX_STACK_DEPTH || !Array.isArray(t.members)) return null;
     const members: DockTab[] = [];
@@ -2562,7 +2645,7 @@ function tolerantTab(raw: unknown, repairs: string[], depth: number): DockTab | 
   }
   const t = raw as {
     component?: unknown; sessionRef?: unknown; key?: unknown;
-    viewer?: unknown; members?: unknown; collapsed?: unknown; sizes?: unknown;
+    viewer?: unknown; form?: unknown; members?: unknown; collapsed?: unknown; sizes?: unknown;
   };
   const component = tabComponent(t.component);
   if (!component) {
@@ -2578,6 +2661,11 @@ function tolerantTab(raw: unknown, repairs: string[], depth: number): DockTab | 
   else if (t.viewer !== undefined) {
     repairs.push("a viewer tab's unreadable payload dropped the tab");
     if ((component as string) === "viewer") return null;
+  }
+  if (validFormRef(t.form)) tab.form = t.form;
+  else if (t.form !== undefined) {
+    repairs.push("a form tab's unreadable target dropped the tab");
+    if ((component as string) === "agentform") return null;
   }
   if (t.members !== undefined) {
     if (Array.isArray(t.members)) {
@@ -3100,6 +3188,10 @@ export interface DockApi {
  *  never duplicated; otherwise it opens BESIDE the chat pane that asked - a tab in that pane's
  *  viewer neighbour, else a fresh pane split in next to it. A sidebar is never a seat. */
   openViewer: (v: ViewerRef) => void;
+  /** open (or FOCUS) a form pane for `component` with `form`: the viewer's seat rule - focus
+   *  the same target anywhere, else a tab in the form pane beside the source, else split a
+   *  fresh main pane beside it. A sidebar is never a seat. */
+  openFormPane: (component: DockComponentName, form: FormRef) => void;
 /** the pane a gesture landed in: the viewer opener's adjacency source. */
   notePaneFocus: (paneId: string) => void;
   findChatTab: (key: string) => ChatTabLocation | null;
@@ -3464,6 +3556,13 @@ export function createDock(store: Storage): DockApi {
     const before = tree.value;
     applyLayout(before, openViewerBeside(before, v, source).tree);
   };
+  /** the form pane's opener: the same source pane the viewer uses, so a form opens in the
+   *  second main pane beside the chat the same way files and skills do. */
+  const openFormPane = (component: DockComponentName, form: FormRef) => {
+    const source = viewerSourcePane();
+    const before = tree.value;
+    applyLayout(before, openFormBeside(before, component, form, source).tree);
+  };
   /** the chat pane a preview opens beside: the pane the gesture landed in when it hosts chat,
    *  else the first chat pane, else the ensured main pane - never a pinned shell. */
   const viewerSourcePane = (): string => {
@@ -3657,7 +3756,7 @@ export function createDock(store: Storage): DockApi {
     setSectionCollapsed: setSectionCollapsedIn,
     dockDropToZone: dockDropToZoneIn, seatOk, zoneOf, sessionPane,
     openSingleton: openSingletonIn,
-    setSessionRef, closeSession, openViewer, notePaneFocus,
+    setSessionRef, closeSession, openViewer, openFormPane, notePaneFocus,
     findChatTab: (key: string) => findChatTab(tree.value, key),
     firstChatTab: (sessionRef?: string) => firstChatTab(tree.value, sessionRef),
     firstDraftChatTab: () => firstDraftChatTab(tree.value),

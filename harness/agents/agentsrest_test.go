@@ -994,3 +994,68 @@ func TestAgentUpdateEndpointModeAndSwitches(t *testing.T) {
 		t.Errorf("a refused PUT changed the layer:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
 }
+
+// TestAgentCreateEndpointCarriesModeAndSwitches pins the create-time definition fields on
+// POST /agents: a create writes mode, feature switches and model through the same layer
+// PUT writes; an invalid mode or an unknown feature is refused before a home exists; and
+// the old create body (name + description only) still works unchanged.
+func TestAgentCreateEndpointCarriesModeAndSwitches(t *testing.T) {
+	srv, _, home := newAgentsFixture(t)
+	seedHostProviders(t, home)
+
+	if code, err := postAny(t, srv.URL+"/agents", map[string]any{
+		"name":        "pilot",
+		"description": "one tool",
+		"model_name":  "glm-5.3",
+		"mode":        "one-tool",
+		"switches":    map[string]bool{"the board": false},
+	}); code != http.StatusCreated {
+		t.Fatalf("create with mode status = %d (%v)", code, err)
+	}
+	p, err := agent.LoadProfile(home, "pilot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Mode != agent.ModeOneTool {
+		t.Errorf("created mode = %q, want one-tool", p.Mode)
+	}
+	if p.ModelName != "glm-5.3" {
+		t.Errorf("created model_name = %q", p.ModelName)
+	}
+	if on, ok := p.Switches["the board"]; !ok || on {
+		t.Errorf("created switches = %v, want the board off", p.Switches)
+	}
+	if p.Description != "one tool" {
+		t.Errorf("created description = %q", p.Description)
+	}
+
+	// The old body still creates an agent that reads normal with every feature on.
+	if code, err := postAny(t, srv.URL+"/agents", map[string]any{"name": "plain", "description": "compat"}); code != http.StatusCreated {
+		t.Fatalf("plain create status = %d (%v)", code, err)
+	}
+	plain, err := agent.LoadProfile(home, "plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Mode != agent.ModeNormal || len(plain.Switches) != 0 {
+		t.Errorf("plain create = mode %q switches %v, want normal and none", plain.Mode, plain.Switches)
+	}
+
+	// A refused create leaves no home behind.
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"bogus-mode", map[string]any{"name": "badmode", "mode": "bogus"}},
+		{"unknown-feature", map[string]any{"name": "badfeat", "switches": map[string]bool{"no such feature": false}}},
+	} {
+		if code, err := postAny(t, srv.URL+"/agents", tc.body); code != http.StatusBadRequest {
+			t.Errorf("%s status = %d (%v), want 400", tc.name, code, err)
+		}
+	}
+	for _, name := range []string{"badmode", "badfeat"} {
+		if _, err := os.Stat(agent.AgentDir(home, name)); err == nil {
+			t.Errorf("a refused create left the %s home on disk", name)
+		}
+	}
+}
