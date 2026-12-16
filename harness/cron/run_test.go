@@ -214,6 +214,7 @@ func TestLiveFiresListAndStopByKey(t *testing.T) {
 // TestStopRequestFromAnotherOmegaReachesTheOwner pins the cross-process stop: a runner
 // that does not own the fire queues a stop request on the shared home, the owning
 // runner's poll drains it and cancels the live turn, and the request is gone afterwards.
+// A request addressed to a different live owner is left alone by other runners.
 func TestStopRequestFromAnotherOmegaReachesTheOwner(t *testing.T) {
 	owner, _, started, canceled := blockingRunner(t)
 	if err := owner.RunNow("pulse"); err != nil {
@@ -229,7 +230,22 @@ func TestStopRequestFromAnotherOmegaReachesTheOwner(t *testing.T) {
 	if fires := other.Live(); len(fires) != 1 || fires[0].Key != "pulse" {
 		t.Fatalf("the other omega did not list the fire: %+v", fires)
 	}
-	if err := other.writeStopRequest("pulse"); err != nil {
+	// A request addressed to another live owner must survive a foreign drain untouched
+	// and leave the fire running.
+	if err := other.writeStopRequest("pulse", os.Getppid()); err != nil {
+		t.Fatalf("writeStopRequest (other owner): %v", err)
+	}
+	other.applyStopRequests()
+	select {
+	case <-canceled:
+		t.Fatal("a foreign owner's stop request cancelled the fire")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if entries, err := os.ReadDir(other.stopRequestDir()); err != nil || len(entries) != 1 {
+		t.Fatalf("a foreign owner's stop request was dropped (err %v, entries %v)", err, entries)
+	}
+
+	if err := other.writeStopRequest("pulse", os.Getpid()); err != nil {
 		t.Fatalf("writeStopRequest: %v", err)
 	}
 	owner.applyStopRequests()

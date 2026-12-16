@@ -36,23 +36,110 @@ type psRow struct {
 	Log  string `json:"log"`
 }
 
+// The list's own shapes: ps.go names no capsule type in its signatures, so a module's
+// removal takes its adapter and leaves the list compiling with that face nil.
+type psShellItem struct {
+	ID        string
+	StartedAt int64
+	LogPath   string
+	Exited    bool
+}
+
+type psHelperItem struct {
+	ID        string
+	StartedAt int64
+}
+
+type psJobItem struct {
+	Key       string
+	StartedAt int64
+}
+
 // psShellFace is the terminal capsule face ps and stop read.
 type psShellFace interface {
-	List() []terminal.Entry
-	Kill(id string) (string, error)
+	psShells() []psShellItem
+	psKillShell(id string) (string, error)
 }
 
 // psHelperFace is the delegate capsule face ps and stop read.
 type psHelperFace interface {
-	Running() []delegate.RunningTask
-	Stop(id string) error
+	psHelpers() []psHelperItem
+	psStopHelper(id string) error
 }
 
-// psCronFace is the cron capsule face ps and stop read: Live lists the fires in flight
-// (not the schedule) and StopFire ends one.
-type psCronFace interface {
-	Live() []cron.LiveFire
-	StopFire(key string) error
+// psJobFace is the cron capsule face ps and stop read: psFires lists the fires in flight
+// (not the schedule) and psStopFire ends one.
+type psJobFace interface {
+	psFires() []psJobItem
+	psStopFire(key string) error
+}
+
+// psShellFuncs, psHelperFuncs and psJobFuncs carry the adapters' closures onto the
+// interfaces above.
+type psShellFuncs struct {
+	list func() []psShellItem
+	kill func(id string) (string, error)
+}
+
+func (f psShellFuncs) psShells() []psShellItem               { return f.list() }
+func (f psShellFuncs) psKillShell(id string) (string, error) { return f.kill(id) }
+
+type psHelperFuncs struct {
+	running func() []psHelperItem
+	stop    func(id string) error
+}
+
+func (f psHelperFuncs) psHelpers() []psHelperItem    { return f.running() }
+func (f psHelperFuncs) psStopHelper(id string) error { return f.stop(id) }
+
+type psJobFuncs struct {
+	live func() []psJobItem
+	stop func(key string) error
+}
+
+func (f psJobFuncs) psFires() []psJobItem        { return f.live() }
+func (f psJobFuncs) psStopFire(key string) error { return f.stop(key) }
+
+func psShellFaceOf(r *terminal.Registry) psShellFace {
+	return psShellFuncs{
+		list: func() []psShellItem {
+			entries := r.List()
+			out := make([]psShellItem, 0, len(entries))
+			for _, e := range entries {
+				out = append(out, psShellItem{ID: e.ID, StartedAt: e.StartedAt, LogPath: e.LogPath, Exited: e.Exited})
+			}
+			return out
+		},
+		kill: r.Kill,
+	}
+}
+
+func psHelperFaceOf(d *delegate.Delegate) psHelperFace {
+	return psHelperFuncs{
+		running: func() []psHelperItem {
+			tasks := d.Running()
+			out := make([]psHelperItem, 0, len(tasks))
+			for _, t := range tasks {
+				out = append(out, psHelperItem{ID: t.ID, StartedAt: t.StartedAt})
+			}
+			return out
+		},
+		stop: d.Stop,
+	}
+}
+
+func psJobFaceOf(r *cron.Runner) psJobFace {
+	return psJobFuncs{
+		live: func() []psJobItem {
+			fires := r.Live()
+			out := make([]psJobItem, 0, len(fires))
+			for _, f := range fires {
+				out = append(out, psJobItem{Key: f.Key, StartedAt: f.StartedAt})
+			}
+			return out
+		},
+		stop: r.StopFire,
+	}
 }
 
 // psSources are the live-item faces of the capsules that own running work. A capsule
@@ -60,7 +147,7 @@ type psCronFace interface {
 type psSources struct {
 	shells  psShellFace
 	helpers psHelperFace
-	jobs    psCronFace
+	jobs    psJobFace
 }
 
 // mountPSSources mounts the capsule set for cfg and answers the live-item faces, with
@@ -86,17 +173,17 @@ func mountPSSources(cfg Config) (psSources, func(), error) {
 	for _, p := range plugins {
 		if pl, ok := p.(*terminal.Plugin); ok {
 			if r := pl.Registry(); r != nil {
-				src.shells = r
+				src.shells = psShellFaceOf(r)
 			}
 		}
 		if pl, ok := p.(*delegate.Plugin); ok {
 			if d := pl.Delegate(); d != nil {
-				src.helpers = d
+				src.helpers = psHelperFaceOf(d)
 			}
 		}
 		if pl, ok := p.(*cron.Plugin); ok {
 			if r := pl.Runner(); r != nil {
-				src.jobs = r
+				src.jobs = psJobFaceOf(r)
 			}
 		}
 	}
@@ -135,7 +222,7 @@ func psAge(started, now time.Time) string {
 func psRows(src psSources, now time.Time) []psRow {
 	rows := []psRow{}
 	if src.shells != nil {
-		for _, e := range src.shells.List() {
+		for _, e := range src.shells.psShells() {
 			if e.Exited {
 				continue
 			}
@@ -148,7 +235,7 @@ func psRows(src psSources, now time.Time) []psRow {
 		}
 	}
 	if src.helpers != nil {
-		for _, t := range src.helpers.Running() {
+		for _, t := range src.helpers.psHelpers() {
 			rows = append(rows, psRow{
 				ID:   t.ID,
 				Kind: psKindHelper,
@@ -157,7 +244,7 @@ func psRows(src psSources, now time.Time) []psRow {
 		}
 	}
 	if src.jobs != nil {
-		for _, f := range src.jobs.Live() {
+		for _, f := range src.jobs.psFires() {
 			rows = append(rows, psRow{
 				ID:   f.Key,
 				Kind: psKindCron,
@@ -216,24 +303,13 @@ type psStopResult struct {
 	Message string `json:"message"`
 }
 
-// psConfig resolves the config for ps and stop: a missing or unreadable config falls
-// back to the defaults, so the two commands answer on any home (they are not a feature
-// and never need the provider config).
-func psConfig(configPath string) Config {
-	cfg, err := LoadConfig(resolveConfigPath(configPath))
-	if err != nil {
-		return DefaultConfig()
-	}
-	return cfg
-}
-
 // cmdPS handles `omega ps`: everything omega runs, as a table or with --json.
-func cmdPS(configPath string, args []string) error {
+func cmdPS(_ string, args []string) error {
 	rest := stripConfigFlag(stripTrustArgs(args))
 	if len(rest) > 0 {
 		return usageRefusal(fmt.Errorf("ps takes no arguments (got %q)", rest[0]))
 	}
-	src, cleanup, err := mountPSSources(psConfig(configPath))
+	src, cleanup, err := mountPSSources(configForCLI(args))
 	if err != nil {
 		return err
 	}
@@ -247,7 +323,7 @@ func cmdPS(configPath string, args []string) error {
 }
 
 // cmdStop handles `omega stop <id>`: stop one running item by the id omega ps prints.
-func cmdStop(configPath string, args []string) error {
+func cmdStop(_ string, args []string) error {
 	rest := stripConfigFlag(stripTrustArgs(args))
 	var id string
 	var extra []string
@@ -267,7 +343,7 @@ func cmdStop(configPath string, args []string) error {
 	if len(extra) > 0 {
 		return usageRefusal(fmt.Errorf("stop takes one id (got %q after %q)", extra[0], id))
 	}
-	src, cleanup, err := mountPSSources(psConfig(configPath))
+	src, cleanup, err := mountPSSources(configForCLI(args))
 	if err != nil {
 		return err
 	}
@@ -293,18 +369,18 @@ func stopItem(src psSources, id string, now time.Time) (kind, message string, er
 		}
 		switch row.Kind {
 		case psKindShell:
-			msg, kerr := src.shells.Kill(id)
+			msg, kerr := src.shells.psKillShell(id)
 			if kerr != nil {
 				return "", "", kerr
 			}
 			return row.Kind, msg, nil
 		case psKindHelper:
-			if derr := src.helpers.Stop(id); derr != nil {
+			if derr := src.helpers.psStopHelper(id); derr != nil {
 				return "", "", derr
 			}
 			return row.Kind, fmt.Sprintf("helper %q stopped", id), nil
 		case psKindCron:
-			if cerr := src.jobs.StopFire(id); cerr != nil {
+			if cerr := src.jobs.psStopFire(id); cerr != nil {
 				return "", "", cerr
 			}
 			return row.Kind, fmt.Sprintf("cron job %q stopped: the fire in flight was cancelled, the schedule stays", id), nil

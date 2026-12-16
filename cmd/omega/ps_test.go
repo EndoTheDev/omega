@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/harness/delegate"
 	"github.com/EndoTheDev/omega/harness/terminal"
 )
@@ -289,23 +290,51 @@ func TestPSModuleOffHidesItemsAndStopRefuses(t *testing.T) {
 	}
 }
 
+// mountPSDelegate mounts the capsule set on the current OMEGA_HOME and answers the
+// delegate capsule's own face plus its dismount handle. It is the mount ps.go's sources
+// adapters wrap, kept raw here so the test can spawn through the capsule.
+func mountPSDelegate(t *testing.T) (*delegate.Delegate, func()) {
+	t.Helper()
+	cfg := configForCLI(nil)
+	plugins, err := buildPlugins(cfg)
+	if err != nil {
+		t.Fatalf("build plugins: %v", err)
+	}
+	pctx := &agent.Context{
+		CWD:              cwd(),
+		Configs:          agent.RouteConfigs(plugins, cfg),
+		DisabledTools:    cfg.Disabled.Tools,
+		AgentMode:        cfg.Mode,
+		ToolDescriptions: cfg.ToolDescriptions,
+	}
+	reg, err := agent.MountAllAPI(plugins, pctx, nil, cfg.Disabled.Modules)
+	if err != nil {
+		t.Fatalf("mount extensions: %v", err)
+	}
+	cleanup := func() { _ = agent.DismountAll(reg, pctx) }
+	for _, p := range plugins {
+		if pl, ok := p.(*delegate.Plugin); ok {
+			if d := pl.Delegate(); d != nil {
+				return d, cleanup
+			}
+		}
+	}
+	cleanup()
+	t.Fatal("the mount produced no delegate capsule")
+	return nil, nil
+}
+
 // TestPSListsAndStopsAHelperAgent is the card's second check for helpers: a helper a
-// mounted delegate capsule spawned appears in omega ps (own process) with kind helper and
-// its id, --json carries its row with an empty log, and omega stop ends it by id.
+// mounted delegate capsule spawned appears in omega ps (a fresh mount reading the home's
+// live record) with kind helper and its id, --json carries its row with an empty log, and
+// omega stop ends it by id.
 func TestPSListsAndStopsAHelperAgent(t *testing.T) {
 	commandHome(t)
 	t.Setenv("OMEGA_BIN", psSleepStub(t))
 
 	// The helper is spawned by a mounted delegate capsule - the serving omega's shape.
-	src, cleanup, err := mountPSSources(psConfig(""))
-	if err != nil {
-		t.Fatalf("mount ps sources: %v", err)
-	}
+	d, cleanup := mountPSDelegate(t)
 	defer cleanup()
-	d, ok := src.helpers.(*delegate.Delegate)
-	if !ok {
-		t.Fatal("the mount produced no delegate face")
-	}
 	settled := make(chan error, 1)
 	go func() {
 		_, rerr := d.Tools()["delegate.task"].Run(context.Background(), map[string]any{
@@ -451,5 +480,108 @@ func TestPSListsAScheduledJobFire(t *testing.T) {
 	}
 	if after, err := runCaptured(t, "ps"); err != nil || strings.Contains(after, "nightly") {
 		t.Errorf("the stopped cron fire is still listed (err %v):\n%s", err, after)
+	}
+}
+
+// TestPSCollidingHelperIDsStayDistinct pins the helper id rule across capsules: two
+// delegate capsules on one home both name their first helper task-1 (the task counter is
+// per capsule), yet each helper gets its own live record, its own omega ps row and its
+// own stop target. Stopping one leaves the other listed and running.
+func TestPSCollidingHelperIDsStayDistinct(t *testing.T) {
+	home := commandHome(t)
+	t.Setenv("OMEGA_BIN", psSleepStub(t))
+
+	type mounted struct {
+		cleanup func()
+		helper  *delegate.Delegate
+		settled chan error
+	}
+	mountOne := func() mounted {
+		d, cleanup := mountPSDelegate(t)
+		m := mounted{cleanup: cleanup, helper: d, settled: make(chan error, 1)}
+		go func() {
+			_, rerr := d.Tools()["delegate.task"].Run(context.Background(), map[string]any{
+				"prompt":  "slow helper",
+				"timeout": 120,
+			})
+			m.settled <- rerr
+		}()
+		return m
+	}
+	first := mountOne()
+	defer first.cleanup()
+	second := mountOne()
+	defer second.cleanup()
+
+	deadline := time.Now().Add(testWaitTimeout)
+	var ids []string
+	for {
+		all := first.helper.Running()
+		if len(all) == 2 {
+			for _, h := range all {
+				ids = append(ids, h.ID)
+			}
+			break
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("expected two helper records in the home within %s, got %+v", testWaitTimeout, all)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if ids[0] == ids[1] {
+		t.Fatalf("two helpers share one id: %v", ids)
+	}
+	for _, id := range ids {
+		if !strings.HasSuffix(id, "-task-1") {
+			t.Errorf("helper id = %q, want the capsule's first task (task-1) prefixed by its owner", id)
+		}
+	}
+	records, err := os.ReadDir(filepath.Join(home, "data", "helpers"))
+	if err != nil || len(records) != 2 {
+		t.Fatalf("helper records on disk = %v (err %v), want two", records, err)
+	}
+
+	rows := decodePSRows(t, mustCapture(t, "ps", "--json"))
+	helperRows := map[string]bool{}
+	for _, row := range rows {
+		if row["kind"] == psKindHelper {
+			helperRows[row["id"]] = true
+		}
+	}
+	if len(helperRows) != 2 || !helperRows[ids[0]] || !helperRows[ids[1]] {
+		t.Fatalf("ps --json helper rows = %v, want both ids %v", helperRows, ids)
+	}
+
+	if _, err := runCaptured(t, "stop", ids[0]); err != nil {
+		t.Fatalf("omega stop %s: %v", ids[0], err)
+	}
+	select {
+	case <-first.settled:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("the first stopped helper never settled")
+	}
+	select {
+	case <-second.settled:
+		t.Fatal("stopping one helper ended the other")
+	default:
+	}
+	after := mustCapture(t, "ps")
+	if strings.Contains(after, ids[0]) {
+		t.Errorf("the stopped helper is still listed:\n%s", after)
+	}
+	if !strings.Contains(after, ids[1]) {
+		t.Errorf("stopping one helper dropped the other from omega ps:\n%s", after)
+	}
+
+	if _, err := runCaptured(t, "stop", ids[1]); err != nil {
+		t.Fatalf("omega stop %s: %v", ids[1], err)
+	}
+	select {
+	case <-second.settled:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("the second stopped helper never settled")
+	}
+	if final, err := runCaptured(t, "ps"); err != nil || final != "no running items\n" {
+		t.Errorf("omega ps after both stops = %q (err %v), want the empty list", final, err)
 	}
 }

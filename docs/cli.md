@@ -617,13 +617,15 @@ do not appear, and a stop naming an id from such a module refuses like any
 unknown id. The live state is shared across omega processes through the home
 (the shell registry's state file, a live record per running helper child, and a
 live record per running job), so `omega ps` run as a shell command sees what a
-serving omega runs.
+serving omega runs. A helper's id carries its owning omega's pid before the
+task id (`<pid>-<instance>-task-N`), so two omega processes on one home that
+both name their first helper `task-1` still list and stop as two items.
 
 ```bash
 omega ps
 omega ps --json
 omega stop sh-1734300000-1
-omega stop task-1
+omega stop 4020-1-task-1
 ```
 
 ### `omega mcp` (MCP server entries)

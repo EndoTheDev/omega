@@ -1407,34 +1407,18 @@ func (r *Runner) fireListed(key string) bool {
 	return ok
 }
 
-// cancelByKey cancels the fire this process runs for key and reports whether one was
-// in flight. The cancel handle is taken out under the lock, so a second stop reads "not
-// running" the moment the first lands.
-func (r *Runner) cancelByKey(key string) bool {
-	r.mu.Lock()
-	cancel, ok := r.cancels[key]
-	if ok {
-		delete(r.cancels, key)
-	}
-	r.mu.Unlock()
-	if ok {
-		cancel()
-	}
-	return ok
-}
-
 // StopFire stops the fire in flight for key: cancels it here when this process owns it,
 // otherwise queues a stop request the owning omega's runner applies on its next poll
 // tick and waits for the fire to leave the live list.
 func (r *Runner) StopFire(key string) error {
-	if r.cancelByKey(key) {
+	if r.StopRun(key) == nil {
 		return nil
 	}
 	owner, listed := r.fireOwner(key)
 	if !listed || owner == os.Getpid() {
 		return ErrJobNotRunning
 	}
-	if err := r.writeStopRequest(key); err != nil {
+	if err := r.writeStopRequest(key, owner); err != nil {
 		return fmt.Errorf("cron job %q runs in omega pid %d: %w", key, owner, err)
 	}
 	if waitBound(func() bool { return !r.fireListed(key) }, stopFireWait) {
@@ -1444,8 +1428,10 @@ func (r *Runner) StopFire(key string) error {
 		key, owner, stopFireWait)
 }
 
-// writeStopRequest queues one stop for the owning runner.
-func (r *Runner) writeStopRequest(key string) error {
+// writeStopRequest queues one stop for the owning runner. The owner pid rides the record
+// so a request the owner never drains cannot cancel a later fire of the same job in
+// another omega.
+func (r *Runner) writeStopRequest(key string, ownerPID int) error {
 	dir := r.stopRequestDir()
 	if dir == "" {
 		return fmt.Errorf("this home has no stop-request directory")
@@ -1454,17 +1440,19 @@ func (r *Runner) writeStopRequest(key string) error {
 		return err
 	}
 	data, err := json.Marshal(struct {
-		Key string `json:"key"`
-	}{Key: key})
+		Key      string `json:"key"`
+		OwnerPID int    `json:"owner_pid"`
+	}{Key: key, OwnerPID: ownerPID})
 	if err != nil {
 		return err
 	}
 	return agent.WriteFileAtomic(filepath.Join(dir, keyToken(key)+".json"), data, 0o644)
 }
 
-// applyStopRequests drains the queued stops: one request cancels the fire in flight for
-// its key, and the request is removed either way (a request with no local fire is
-// already answered). The watcher calls this every poll tick.
+// applyStopRequests drains the queued stops addressed to this process: one request
+// cancels the local fire in flight for its key, and the request is removed. A request
+// for another live omega is left for its owner; one whose owner is gone is stale and
+// dropped. The watcher calls this every poll tick.
 func (r *Runner) applyStopRequests() {
 	dir := r.stopRequestDir()
 	if dir == "" {
@@ -1474,6 +1462,7 @@ func (r *Runner) applyStopRequests() {
 	if err != nil {
 		return
 	}
+	myPID := os.Getpid()
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
@@ -1484,11 +1473,21 @@ func (r *Runner) applyStopRequests() {
 			continue
 		}
 		var req struct {
-			Key string `json:"key"`
+			Key      string `json:"key"`
+			OwnerPID int    `json:"owner_pid"`
 		}
-		if json.Unmarshal(data, &req) == nil && req.Key != "" {
-			r.cancelByKey(req.Key)
+		if json.Unmarshal(data, &req) != nil || req.Key == "" {
+			_ = os.Remove(path)
+			continue
 		}
+		if req.OwnerPID != 0 && req.OwnerPID != myPID {
+			if pidAlive(req.OwnerPID) {
+				continue
+			}
+			_ = os.Remove(path)
+			continue
+		}
+		_ = r.StopRun(req.Key)
 		_ = os.Remove(path)
 	}
 }

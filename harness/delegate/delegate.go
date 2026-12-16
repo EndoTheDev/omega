@@ -51,7 +51,15 @@ type Delegate struct {
 	// home is the omega home the live-helper records live under. "" (a bare test
 	// Delegate, or an unmounted capsule) keeps the state in the tasks map only.
 	home string
+	// ownerTag scopes this capsule's live records: the owner pid plus an instance
+	// counter, so two omega processes on one home (or two Delegates in one process)
+	// never write two helpers to the same record.
+	ownerTag string
 }
+
+// helperOwnerSeq distinguishes delegate instances inside one process; the pid already
+// separates processes.
+var helperOwnerSeq int64
 
 type delegateTask struct {
 	id      string
@@ -70,10 +78,13 @@ type delegateTask struct {
 }
 
 // RunningTask is one helper in flight: the record omega ps lists and omega stop
-// addresses by id. The child carries no log file of its own (its answer lives in the
-// task), so nothing here names one.
+// addresses by id. ID is unique on the home: the owner tag (owner pid and capsule
+// instance) prefixes the delegate task id, so two omega processes that both name their
+// first helper task-1 still list two rows. The child carries no log file of its own (its
+// answer lives in the task), so nothing here names one.
 type RunningTask struct {
 	ID        string `json:"id"`
+	OwnerPID  int    `json:"owner_pid"`
 	PID       int    `json:"pid"`
 	Session   string `json:"session,omitempty"`
 	StartedAt int64  `json:"started_at"`
@@ -88,6 +99,7 @@ func NewDelegate() *Delegate {
 	return &Delegate{
 		tasks:     make(map[string]*delegateTask),
 		spawnable: os.Getenv("OMEGA_SUBAGENT") == "",
+		ownerTag:  fmt.Sprintf("%d-%d", os.Getpid(), atomic.AddInt64(&helperOwnerSeq, 1)),
 	}
 }
 
@@ -315,7 +327,9 @@ func (d *Delegate) runDelegateTask(ctx context.Context, args map[string]any) (st
 	if startErr := cmd.Start(); startErr != nil {
 		runErr = startErr
 	} else {
+		task.mu.Lock()
 		task.pid = cmd.Process.Pid
+		task.mu.Unlock()
 		d.writeLive(task)
 		runErr = cmd.Wait()
 		d.removeLive(taskID)
@@ -456,8 +470,16 @@ func (d *Delegate) liveDir() string {
 	return datadir.DBPath(d.home, "helpers")
 }
 
-// livePath answers the live record file for one helper id ("" when there is no home to
-// write under, or the id is not a filename).
+// liveID is the ps-facing id of one helper on this home: the capsule's owner tag (pid
+// and instance counter) prefixes the delegate task id, so two omega processes, or two
+// Delegates in one process, that both name their first helper task-1 still list and stop
+// as two items.
+func (d *Delegate) liveID(taskID string) string {
+	return d.ownerTag + "-" + taskID
+}
+
+// livePath answers the live record file for one ps-facing helper id ("" when there is no
+// home to write under, or the id is not a filename).
 func (d *Delegate) livePath(id string) string {
 	dir := d.liveDir()
 	if dir == "" || id == "" || strings.ContainsAny(id, `/\`) {
@@ -469,11 +491,15 @@ func (d *Delegate) livePath(id string) string {
 // writeLive lands the running task's record so another omega process can list it and
 // stop its pid. Best effort: a failed write costs cross-process visibility, never the task.
 func (d *Delegate) writeLive(t *delegateTask) {
-	path := d.livePath(t.id)
+	scoped := d.liveID(t.id)
+	path := d.livePath(scoped)
 	if path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(RunningTask{ID: t.id, PID: t.pid, Session: t.session, StartedAt: t.started}, "", "  ")
+	t.mu.Lock()
+	pid := t.pid
+	t.mu.Unlock()
+	data, err := json.MarshalIndent(RunningTask{ID: scoped, OwnerPID: os.Getpid(), PID: pid, Session: t.session, StartedAt: t.started}, "", "  ")
 	if err != nil {
 		return
 	}
@@ -487,8 +513,8 @@ func (d *Delegate) writeLive(t *delegateTask) {
 }
 
 // removeLive drops one helper's live record; the task that wrote it owns the removal.
-func (d *Delegate) removeLive(id string) {
-	if path := d.livePath(id); path != "" {
+func (d *Delegate) removeLive(taskID string) {
+	if path := d.livePath(d.liveID(taskID)); path != "" {
 		_ = os.Remove(path)
 	}
 }
@@ -520,17 +546,19 @@ func (d *Delegate) Running() []RunningTask {
 		}
 	}
 	d.mu.Lock()
+	myPID := os.Getpid()
 	for id, t := range d.tasks {
 		t.mu.Lock()
-		done := t.done
+		done, pid := t.done, t.pid
 		t.mu.Unlock()
 		if done {
 			continue
 		}
-		if _, ok := byID[id]; ok {
+		scoped := d.liveID(id)
+		if _, ok := byID[scoped]; ok {
 			continue
 		}
-		byID[id] = RunningTask{ID: id, PID: t.pid, Session: t.session, StartedAt: t.started}
+		byID[scoped] = RunningTask{ID: scoped, OwnerPID: myPID, PID: pid, Session: t.session, StartedAt: t.started}
 	}
 	d.mu.Unlock()
 	out := make([]RunningTask, 0, len(byID))
@@ -541,28 +569,34 @@ func (d *Delegate) Running() []RunningTask {
 	return out
 }
 
-// Stop stops one running helper by id: a task this process owns is cancelled (its
-// context kill ends the child and its process group), and a helper another omega process
-// spawned is killed by the pid its live record names. The task's live record and the
-// child go together.
+// Stop stops one running helper by its ps-facing id: a task this process owns is
+// cancelled (its context kill ends the child and its process group), and a helper another
+// omega process spawned is killed by the pid its live record names. The task's live
+// record and the child go together.
 func (d *Delegate) Stop(id string) error {
 	d.mu.Lock()
-	t, ok := d.tasks[id]
+	var owned *delegateTask
+	for taskID, t := range d.tasks {
+		if d.liveID(taskID) == id {
+			owned = t
+			break
+		}
+	}
 	d.mu.Unlock()
-	if ok {
-		t.mu.Lock()
-		done := t.done
-		t.mu.Unlock()
+	if owned != nil {
+		owned.mu.Lock()
+		done := owned.done
+		owned.mu.Unlock()
 		if done {
 			return fmt.Errorf("helper %q already finished", id)
 		}
-		if t.cancel != nil {
-			t.cancel()
-		} else if t.cmd != nil && t.cmd.Process != nil {
-			_ = t.cmd.Process.Kill()
+		if owned.cancel != nil {
+			owned.cancel()
+		} else if owned.cmd != nil && owned.cmd.Process != nil {
+			_ = owned.cmd.Process.Kill()
 		}
-		waitUntil(t.isDone, helperStopWait)
-		d.removeLive(id)
+		waitUntil(owned.isDone, helperStopWait)
+		d.removeLive(owned.id)
 		return nil
 	}
 	path := d.livePath(id)
