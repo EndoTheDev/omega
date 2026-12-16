@@ -117,6 +117,7 @@ func (ar *agentRoutes) writeAgentSession(ctx context.Context, name, id string) e
 		return err
 	}
 	defer ast.Close()
+	ast.SetHome(ar.home)
 	cctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
 	return ast.CreateAgentSession(cctx, id, "", "", name)
@@ -340,8 +341,10 @@ func (ar *agentRoutes) handleAgentUpdate(w http.ResponseWriter, r *http.Request)
 		ModelName        *string             `json:"model_name"`
 		SystemPrompt     *string             `json:"system_prompt"`
 		MaxTurns         *int                `json:"max_turns"`
+		Mode             *string             `json:"mode"`
 		Toggles          *[]string           `json:"toggles"`
 		SkillsAllow      *[]string           `json:"skills_allow"`
+		Switches         *map[string]bool    `json:"switches"`
 		Inherit          *agent.AgentInherit `json:"inherit"`
 		ToolDescriptions *map[string]string  `json:"tool_descriptions"`
 		Unset            []string            `json:"unset"`
@@ -361,8 +364,10 @@ func (ar *agentRoutes) handleAgentUpdate(w http.ResponseWriter, r *http.Request)
 		ModelName:        req.ModelName,
 		SystemPrompt:     req.SystemPrompt,
 		MaxTurns:         req.MaxTurns,
+		Mode:             req.Mode,
 		Toggles:          req.Toggles,
 		SkillsAllow:      req.SkillsAllow,
+		Switches:         req.Switches,
 		Inherit:          req.Inherit,
 		ToolDescriptions: req.ToolDescriptions,
 		Unset:            req.Unset,

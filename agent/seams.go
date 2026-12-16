@@ -90,7 +90,10 @@ type LoopOptions struct {
 	GateOff func(module string) bool
 	// ToolDescriptions is the agent config's tool_descriptions map, applied to the merged set
 	// before the manifest is computed; unmapped names keep their registered description.
-	ToolDescriptions   map[string]string
+	ToolDescriptions map[string]string
+	// Mode is the run's agent mode (normal or one-tool). One-tool cuts the finished
+	// tool set to the shell family after the deny and gate cuts.
+	Mode               string
 	CompactionProvider CompactionProvider
 	PromptBuilder      PromptBuilder
 	ExtensionInfos     []core.ExtensionInfo
@@ -195,8 +198,15 @@ type AgentSessionStore interface {
 	ListAgentSessions(ctx context.Context, agentName string) ([]core.Session, error)
 }
 
+// SessionOwnerStore answers which agent home owns a session id.
 type SessionOwnerStore interface {
 	SessionOwner(sessionID string) string
+}
+
+// SessionModeStore is the optional chat-mode read: the mode a session recorded at
+// creation. A store without this face leaves runs on the agent's current mode.
+type SessionModeStore interface {
+	SessionMode(ctx context.Context, sessionID string) (string, error)
 }
 
 // AgentHomeForgetter is the optional release surface the roster's DELETE verb asks.

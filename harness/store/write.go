@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
 )
 
@@ -55,10 +56,27 @@ func (s *Store) createSessionFile(ctx context.Context, id, parentID, delegatePar
 		CreatedAt:      now,
 		UpdatedAt:      now,
 		Agent:          agentName,
+		Mode:           s.creationMode(agentName),
 		Listed:         &listed,
 		LastReadAt:     now,
 	}
 	return s.writeLine(ctx, id, line)
+}
+
+// creationMode is the mode a new chat records: the agent's mode at creation. A home
+// that cannot name the agent records none, and the run falls back to the agent's mode.
+func (s *Store) creationMode(agentName string) string {
+	if s.home == "" {
+		return ""
+	}
+	if agentName == "" {
+		agentName = agent.DefaultAgentName
+	}
+	p, err := agent.LoadProfile(s.home, agentName)
+	if err != nil {
+		return ""
+	}
+	return p.Mode
 }
 
 // appendMeta writes one metadata change and folds it into the index. An unknown session

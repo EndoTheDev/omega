@@ -4,11 +4,17 @@ import (
 	"context"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/EndoTheDev/omega/core"
 )
+
+// OneToolTools is the exact tool family a one-tool run offers: the terminal capsule's
+// shell tools (harness/terminal/shelltool.go). The view tool joins this list when it
+// lands in the terminal-less view capsule.
+var OneToolTools = []string{"shell.run", "shell.list", "shell.read", "shell.kill"}
 
 // Agent runs the multi-turn conversation loop between a provider and a set of tools.
 // The loop is not set by default — the host must wire one (e.g. via the agent-loop
@@ -25,6 +31,8 @@ type Agent struct {
 	moduleState      func(name string) (mounted, known bool) // live mount truth (tpMu-guarded); nil = every module reads as mounted
 	disabledTools    map[string]bool
 	toolDescriptions map[string]string // the agent config's tool_descriptions overrides (tpMu-guarded)
+	mode             string            // the agent mode: normal or one-tool (tpMu-guarded)
+	store            StoreProvider     // session store for the chat's recorded mode (tpMu-guarded)
 	approvals        ApprovalProvider  // smart-approval seam snapshot (tpMu-guarded)
 	maxTurns         int
 	compactor        CompactionProvider
@@ -246,6 +254,72 @@ func (a *Agent) ToolsWithDisabled() (tools map[string]core.Tool, disabled map[st
 		}
 	}
 	return tools, out
+}
+
+// SetMode installs the agent's mode (normal or one-tool). An empty value is normal.
+func (a *Agent) SetMode(mode string) {
+	a.tpMu.Lock()
+	defer a.tpMu.Unlock()
+	a.mode = ModeOrDefault(mode)
+}
+
+// Mode returns the agent's current mode.
+func (a *Agent) Mode() string {
+	a.tpMu.RLock()
+	defer a.tpMu.RUnlock()
+	if a.mode == "" {
+		return ModeNormal
+	}
+	return a.mode
+}
+
+// SetSessionStore installs the store a run reads its session's recorded mode from.
+func (a *Agent) SetSessionStore(st StoreProvider) {
+	a.tpMu.Lock()
+	defer a.tpMu.Unlock()
+	a.store = st
+}
+
+// runMode resolves the mode for one run: a session's recorded mode wins, and a run
+// with no session (or one recorded before modes existed) uses the agent's current mode.
+func (a *Agent) runMode(ctx context.Context) string {
+	mode := a.Mode()
+	id := SessionIDFromContext(ctx)
+	if id == "" {
+		return mode
+	}
+	if recorded := a.sessionMode(ctx, id); recorded != "" {
+		return recorded
+	}
+	return mode
+}
+
+// sessionMode reads the mode one session recorded at creation, empty when absent.
+func (a *Agent) sessionMode(ctx context.Context, sessionID string) string {
+	a.tpMu.RLock()
+	st := a.store
+	a.tpMu.RUnlock()
+	if st == nil {
+		if sink, ok := RunTurnSink(ctx).(*storeTurnSink); ok && sink != nil {
+			st = sink.store
+		}
+	}
+	if st == nil {
+		return ""
+	}
+	reader, ok := st.(SessionModeStore)
+	if !ok {
+		return ""
+	}
+	mode, err := reader.SessionMode(ctx, sessionID)
+	if err != nil {
+		return ""
+	}
+	mode = strings.TrimSpace(mode)
+	if !ValidMode(mode) {
+		return ""
+	}
+	return mode
 }
 
 // SetDisabledTools installs the config.yaml disabled.tools opt-out.
@@ -603,6 +677,7 @@ type AgentOptions struct {
 // NewFromContext creates a fully-wired Agent from a mounted Context.
 func NewFromContext(ctx *Context, opts AgentOptions) *Agent {
 	ag := NewAgent(bindNeed[Provider](ctx, "provider"), nil, opts.MaxTurns)
+	ag.SetMode(ModeOrDefault(ctx.AgentMode))
 	ag.SetToolProviders(ctx.ToolProviders)
 	ag.SetDisabledTools(ctx.DisabledTools)
 	ag.SetToolDescriptions(ctx.ToolDescriptions)
@@ -620,6 +695,7 @@ func NewFromContext(ctx *Context, opts AgentOptions) *Agent {
 	// The per-chat folder is the store's truth: a chat with no stored session answers
 	// empty, and the loop then keeps its shortened result in the chat.
 	if st := bindNeed[StoreProvider](ctx, "store"); st != nil {
+		ag.SetSessionStore(st)
 		if r, ok := st.(ChatFilesResolver); ok {
 			ag.SetChatFilesResolver(r)
 		}
@@ -725,6 +801,7 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 	if !a.ToolsOffered() {
 		ctx = WithToolless(ctx)
 	}
+	mode := a.runMode(ctx)
 	// The event spine: a snapshot of the registered observers forwards every event.
 	// Inline, never buffered: a slow observer slows the run (the contract says cheap), but
 	// an event can NEVER be delivered to the host before the observers saw it. The
@@ -844,6 +921,7 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 			Provider:           provider,
 			Messages:           messages,
 			Tools:              runTools,
+			Mode:               mode,
 			ToolProviders:      toolProviders,
 			DisabledTools:      disabledList,
 			GatedTools:         gatedTools,

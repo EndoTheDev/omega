@@ -7,12 +7,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 
-	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/agent/testutil"
+	"github.com/EndoTheDev/omega/core"
 )
 
 var (
@@ -256,7 +257,6 @@ func TestPluginMountWithConfig(t *testing.T) {
 		t.Fatalf("api mount with nil config: %v", err)
 	}
 }
-
 
 func TestRunReadDirNotConfigured(t *testing.T) {
 	sp := &SkillsProvider{Dir: ""}
@@ -565,7 +565,6 @@ func TestSkillsProviderImplementsPromptSectioner(t *testing.T) {
 	var _ core.PromptSectioner = (*SkillsProvider)(nil)
 }
 
-
 func TestListSkillsSortedAndLive(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"bb", "aa"} {
@@ -601,7 +600,6 @@ func TestSkillsProviderImplementsSkillsLister(t *testing.T) {
 		SkillsEntries() (index map[string]string, contents map[string]string, err error)
 	} = (*SkillsProvider)(nil)
 }
-
 
 func TestToolsWriteCreatesSkill(t *testing.T) {
 	dir := t.TempDir()
@@ -848,3 +846,84 @@ func (s stubProviderPlugin) MountWithAPI(ctx *core.Context, api *agent.Extension
 // Mount is a deliberate no-op: the stub never registers and is never dispatched
 // (the API mount wins).
 func (s stubProvides) Mount(ctx *core.Context) error { return nil }
+
+// writeTestSkill writes one SKILL.md folder under root.
+func writeTestSkill(t *testing.T, root, name, frontmatter string) {
+	t.Helper()
+	dir := filepath.Join(root, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "---\ndescription: " + name + " skill\n" + frontmatter + "---\nbody of " + name + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func skillNames(list []Skill) []string {
+	out := make([]string, 0, len(list))
+	for _, s := range list {
+		out = append(out, s.Name)
+	}
+	return out
+}
+
+// TestCommandLineSkillsFollowTheMode pins the author: generated marker and the mode
+// rule around it: one-tool turns the command-line skills on even when the allowlist is
+// empty or does not name them; normal turns them off; a skill without the marker keeps
+// following the normal allowlist rules in both modes.
+func TestCommandLineSkillsFollowTheMode(t *testing.T) {
+	dir := t.TempDir()
+	writeTestSkill(t, dir, "plain", "author: agent\n")
+	writeTestSkill(t, dir, "omega-cli", "author: generated\n")
+
+	sp := NewSkillsProvider(dir)
+	sp.AllowSet = true
+	sp.Allow = nil // empty allowlist: no ordinary skills
+	sp.SetMode(agent.ModeOneTool)
+	loaded, err := sp.LoadSkills("")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got := skillNames(loaded); len(got) != 1 || got[0] != "omega-cli" {
+		t.Fatalf("one-tool, empty allowlist: skills = %v, want [omega-cli]", got)
+	}
+	if _, err := sp.ReadSkill("omega-cli"); err != nil {
+		t.Errorf("one-tool: ReadSkill(omega-cli) = %v, want the command-line skill readable", err)
+	}
+
+	sp.SetMode(agent.ModeNormal)
+	loaded, err = sp.LoadSkills("")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got := skillNames(loaded); len(got) != 0 {
+		t.Fatalf("normal, empty allowlist: skills = %v, want none (command-line skills off)", got)
+	}
+	if _, err := sp.ReadSkill("omega-cli"); err == nil {
+		t.Error("normal: ReadSkill(omega-cli) succeeded, want the command-line skill refused")
+	}
+
+	// A non-marked skill follows the allowlist in both modes, unaffected by the mode.
+	sp.Allow = []string{"plain"}
+	for _, mode := range []string{agent.ModeOneTool, agent.ModeNormal} {
+		sp.SetMode(mode)
+		loaded, err = sp.LoadSkills("")
+		if err != nil {
+			t.Fatalf("load %s: %v", mode, err)
+		}
+		got := skillNames(loaded)
+		want := []string{"plain"}
+		if mode == agent.ModeOneTool {
+			want = []string{"omega-cli", "plain"}
+		}
+		sort.Strings(got)
+		sort.Strings(want)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("mode %s with allow=[plain]: skills = %v, want %v", mode, got, want)
+		}
+		if _, err := sp.ReadSkill("plain"); err != nil {
+			t.Errorf("mode %s: plain skill unreadable: %v", mode, err)
+		}
+	}
+}

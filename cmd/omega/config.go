@@ -86,6 +86,13 @@ type Config struct {
 	Desktop  DesktopConfig      `yaml:"desktop"`
 	Disabled DisabledNamespaces `yaml:"disabled"`
 
+	// Mode is the agent mode (normal or one-tool): the home config is the main agent's
+	// definition layer, and ApplyAgentLayer overlays a secondary agent's mode here.
+	Mode string `yaml:"mode"`
+	// Switches is the per-feature switches block (feature name -> on/off). Absent means
+	// on unless a stronger level says off.
+	Switches map[string]bool `yaml:"switches,omitempty"`
+
 	// ToolDescriptions is the per-agent manifest edit: tool name -> description text. A tool
 	// the map does not name keeps the description its capsule registered, and a name the run
 	// never carries is dropped. It rides the agent layer like every sibling field, so a
@@ -99,6 +106,8 @@ type Config struct {
 	agentToggles        []string
 	agentSkillsAllow    []string
 	agentSkillsAllowSet bool
+	agentSwitches       map[string]bool
+	agentSwitchesSet    bool
 }
 
 // UnmarshalYAML decodes the document over whatever value the caller already holds.
@@ -146,6 +155,7 @@ type DisabledNamespaces struct {
 	SkillNames []string `yaml:"skills"`
 	Tools      []string `yaml:"tools"`
 	Agents     []string `yaml:"agents"`
+	Features   []string `yaml:"features"`
 }
 
 // empty reports whether every namespace is nil. The skills namespace guards
@@ -155,7 +165,7 @@ func (d DisabledNamespaces) empty() bool {
 	if len(d.SkillNames) > 0 {
 		return false
 	}
-	return len(d.Modules) == 0 && len(d.Tools) == 0 && len(d.Agents) == 0
+	return len(d.Modules) == 0 && len(d.Tools) == 0 && len(d.Agents) == 0 && len(d.Features) == 0
 }
 
 // UnmarshalYAML accepts both shapes the config.yaml `disabled:` key has ever carried.
@@ -222,6 +232,7 @@ func cleanNamespaces(d DisabledNamespaces) DisabledNamespaces {
 		SkillNames: sortedCopy(d.SkillNames),
 		Tools:      sortedCopy(d.Tools),
 		Agents:     sortedCopy(d.Agents),
+		Features:   sortedCopy(d.Features),
 	}
 }
 
@@ -886,6 +897,7 @@ func writeDisabled(path string, fold DisabledNamespaces) error {
 			{"skills", fold.SkillNames},
 			{"tools", fold.Tools},
 			{"agents", fold.Agents},
+			{"features", fold.Features},
 		} {
 			if len(ns.names) == 0 {
 				continue
@@ -1143,6 +1155,14 @@ func (c Config) Validate() error {
 	if _, err := core.NormalizeInstances(c.Desktop.Instances); err != nil {
 		return fmt.Errorf("config: desktop.instances: %v", err)
 	}
+	if strings.TrimSpace(c.Mode) != "" && !agent.ValidMode(strings.TrimSpace(c.Mode)) {
+		return fmt.Errorf("config: mode must be %q or %q, got %q", agent.ModeNormal, agent.ModeOneTool, c.Mode)
+	}
+	for feature := range c.Switches {
+		if !agent.KnownFeature(feature) {
+			return fmt.Errorf("config: switches names unknown feature %q (want one of: %s)", feature, strings.Join(agent.KnownFeatures, ", "))
+		}
+	}
 	return nil
 }
 
@@ -1276,7 +1296,7 @@ func sessionsSection(c Config) store.HygieneConfig {
 
 func skillsSection(c Config) skills.Config {
 	return skills.Config{Dir: c.Skills.Dir, SharedDir: c.Skills.SharedDir, Disabled: slices.Clone(c.Disabled.SkillNames), CuratorModel: c.SkillsModel,
-		Allow: slices.Clone(c.agentSkillsAllow), AllowSet: c.agentSkillsAllowSet}
+		Allow: slices.Clone(c.agentSkillsAllow), AllowSet: c.agentSkillsAllowSet, Mode: agent.ModeOrDefault(c.Mode)}
 }
 
 func webBaseURL(baseURL, providerHost string) string {

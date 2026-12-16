@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 	summary TEXT NOT NULL DEFAULT '',
 	listed    INTEGER NOT NULL DEFAULT 1,
 	context_start   TEXT NOT NULL DEFAULT '',
-	context_summary TEXT NOT NULL DEFAULT ''
+	context_summary TEXT NOT NULL DEFAULT '',
+	mode TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS messages (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -358,10 +359,10 @@ func applyLine(ctx context.Context, exec execer, line fileLine) error {
 			agentName = "default"
 		}
 		_, err := exec.ExecContext(ctx,
-			`INSERT INTO sessions (id, parent_id, delegate_parent, label, created_at, updated_at, last_read_at, agent, listed)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+			`INSERT INTO sessions (id, parent_id, delegate_parent, label, created_at, updated_at, last_read_at, agent, mode, listed)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
 			line.Session, nullIfEmpty(line.ParentID), nullIfEmpty(line.DelegateParent), line.Label,
-			line.CreatedAt, line.UpdatedAt, line.LastReadAt, agentName, listed)
+			line.CreatedAt, line.UpdatedAt, line.LastReadAt, agentName, line.Mode, listed)
 		return err
 	case kindMessage:
 		if _, err := exec.ExecContext(ctx,

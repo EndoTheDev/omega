@@ -392,11 +392,16 @@ func (r *recordingProvider) Stream(ctx context.Context, messages []core.Message,
 // real path (agent_loop.go's turn loop -> Provider.Stream):
 //
 // every turn of a multi-turn run hands the provider byte-identical
-//     tools[] JSON (the prefix a cache can reuse),
+//
+//	tools[] JSON (the prefix a cache can reuse),
+//
 // every turn hands it the SAME backing array - the schema list is
-//     computed once per Run, not re-derived per turn,
+//
+//	computed once per Run, not re-derived per turn,
+//
 // a second run over the same tool map produces the same bytes again
-//     (determinism does not depend on run-time state).
+//
+//	(determinism does not depend on run-time state).
 func TestLoopToolsBlockStableAcrossTurns(t *testing.T) {
 	tools := fixedToolSet()
 
@@ -771,5 +776,90 @@ func TestRunContextCarriesResultLimitAndChatFolder(t *testing.T) {
 	}
 	if files.id != "chat-9" {
 		t.Errorf("resolver asked for session %q, want chat-9", files.id)
+	}
+}
+
+// shellProviders is the mounted tool set the mode tests run over: the terminal
+// capsule's four shell tools beside skills.read and files.read.
+func shellProviders() []core.ToolProvider {
+	shell := moduleTools{module: "terminal", tools: map[string]core.Tool{
+		"shell.run":  {Description: "run", Run: func(context.Context, map[string]any) (string, error) { return "", nil }},
+		"shell.list": {Description: "list", Run: func(context.Context, map[string]any) (string, error) { return "", nil }},
+		"shell.read": {Description: "read", Run: func(context.Context, map[string]any) (string, error) { return "", nil }},
+		"shell.kill": {Description: "kill", Run: func(context.Context, map[string]any) (string, error) { return "", nil }},
+	}}
+	return append([]core.ToolProvider{shell}, capsuleProviders()...)
+}
+
+// runModeSchemaNames runs one turn in mode and returns the sorted tool names the
+// provider was offered plus the prompt builder's fold.
+func runModeSchemaNames(t *testing.T, mode string) ([]string, []string) {
+	t.Helper()
+	provider := testutil.New[agent.Provider]("fake", core.StreamEnd{Type: "stream_end", FinishReason: "stop"})
+	pb := &mockPromptBuilder{prompt: "system"}
+	infos := []core.ExtensionInfo{{Name: "tools", ToolList: []core.ToolInfo{
+		{Name: "shell.run"}, {Name: "shell.list"}, {Name: "shell.read"}, {Name: "shell.kill"},
+		{Name: "skills.read"}, {Name: "files.read"},
+	}}}
+	events := make(chan core.Event, 64)
+	go func() {
+		defer close(events)
+		Loop{}.Run(context.Background(), agent.LoopOptions{
+			Provider:       provider,
+			Messages:       []core.Message{core.NewUser("hi")},
+			ToolProviders:  shellProviders(),
+			ExtensionInfos: infos,
+			PromptBuilder:  pb,
+			Mode:           mode,
+			Events:         events,
+		})
+	}()
+	drainEvents(t, events)
+	names := make([]string, 0, len(provider.LastTools))
+	for _, schema := range provider.LastTools {
+		names = append(names, schema.Name)
+	}
+	sort.Strings(names)
+	return names, pb.lastOpts.DisabledTools
+}
+
+// TestLoopOneToolModeOffersOnlyShellTools pins the one-tool cut on the FINISHED set: the
+// run offers exactly the shell family (agent.OneToolTools), the other tools vanish from
+// the wire, and the same names ride the prompt fold.
+func TestLoopOneToolModeOffersOnlyShellTools(t *testing.T) {
+	names, fold := runModeSchemaNames(t, agent.ModeOneTool)
+	want := append([]string(nil), agent.OneToolTools...)
+	sort.Strings(want)
+	if !reflect.DeepEqual(names, want) {
+		t.Fatalf("one-tool schemas = %v, want exactly %v", names, want)
+	}
+	folded := map[string]bool{}
+	for _, name := range fold {
+		folded[name] = true
+	}
+	for _, cut := range []string{"skills.read", "files.read"} {
+		if !folded[cut] {
+			t.Errorf("prompt fold = %v, want %s marked disabled", fold, cut)
+		}
+	}
+	for _, kept := range want {
+		if folded[kept] {
+			t.Errorf("prompt fold = %v, must not fold the kept shell tool %s", fold, kept)
+		}
+	}
+}
+
+// TestLoopNormalModeKeepsTheSelectedTools pins that normal mode (and an absent mode)
+// leaves the tool list exactly as the deny fold and gate cut left it.
+func TestLoopNormalModeKeepsTheSelectedTools(t *testing.T) {
+	want := []string{"files.read", "shell.kill", "shell.list", "shell.read", "shell.run", "skills.read"}
+	for _, mode := range []string{agent.ModeNormal, ""} {
+		names, fold := runModeSchemaNames(t, mode)
+		if !reflect.DeepEqual(names, want) {
+			t.Errorf("mode %q: schemas = %v, want %v", mode, names, want)
+		}
+		if len(fold) != 0 {
+			t.Errorf("mode %q: prompt fold = %v, want none", mode, fold)
+		}
 	}
 }

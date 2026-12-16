@@ -28,6 +28,21 @@ func (s *Store) CreateAgentSession(ctx context.Context, id, parentID, label, age
 	return s.createSessionFile(ctx, id, parentID, "", label, agentName, true)
 }
 
+// SessionMode answers the mode a chat recorded at creation (empty when the chat
+// predates modes or the home could not name its agent).
+func (s *Store) SessionMode(ctx context.Context, sessionID string) (string, error) {
+	if o := s.owner(ctx, sessionID); o != nil {
+		return o.SessionMode(ctx, sessionID)
+	}
+	sess, err := s.GetSession(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	return sess.Mode, nil
+}
+
+var _ agent.SessionModeStore = (*Store)(nil)
+
 // ListAgentSessions returns the sessions bound to the given agent, ordered.
 func (s *Store) ListAgentSessions(ctx context.Context, agentName string) ([]core.Session, error) {
 	rows, err := s.db.QueryContext(ctx,

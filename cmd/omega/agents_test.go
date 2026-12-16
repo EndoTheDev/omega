@@ -3,12 +3,17 @@ package main
 // agents_test.go: the agent layering + CLI
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
+	"github.com/EndoTheDev/omega/harness/store"
+	"github.com/EndoTheDev/omega/harness/terminal"
 )
 
 func agentLayerBase() Config {
@@ -484,5 +489,193 @@ func TestApplyAgentLayerDefinitionLaws(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal lost %q: %v", want, err)
 		}
+	}
+}
+
+// TestApplyAgentLayerModeAndSwitches pins the layer's mode and feature switches landing
+// on the run config, the skills section reading the mode, and the wake refusing an
+// invalid value.
+func TestApplyAgentLayerModeAndSwitches(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	if err := agent.ScaffoldAgent(home, "scout", ""); err != nil {
+		t.Fatal(err)
+	}
+	layer := "mode: one-tool\nswitches:\n  the board: false\n"
+	if err := os.WriteFile(agent.AgentConfigPath(home, "scout"), []byte(layer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := agentLayerBase()
+	if err := ApplyAgentLayer(&cfg, home, "scout"); err != nil {
+		t.Fatalf("apply layer: %v", err)
+	}
+	if cfg.Mode != agent.ModeOneTool {
+		t.Errorf("cfg.Mode = %q, want one-tool", cfg.Mode)
+	}
+	if on, ok := cfg.agentSwitches["the board"]; !ok || on {
+		t.Errorf("cfg.agentSwitches = %v, want the board off", cfg.agentSwitches)
+	}
+	if got := skillsSection(cfg).Mode; got != agent.ModeOneTool {
+		t.Errorf("skills section mode = %q, want one-tool", got)
+	}
+
+	// A secondary agent without a mode never inherits a host mode: absent is normal.
+	mainCfg := agentLayerBase()
+	mainCfg.Mode = agent.ModeOneTool
+	if err := agent.ScaffoldAgent(home, "plain", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyAgentLayer(&mainCfg, home, "plain"); err != nil {
+		t.Fatalf("apply layer plain: %v", err)
+	}
+	if mainCfg.Mode != "" || agent.ModeOrDefault(mainCfg.Mode) != agent.ModeNormal {
+		t.Errorf("secondary agent absent mode = %q, want the normal default (not main's)", mainCfg.Mode)
+	}
+
+	bad := "mode: bogus\n"
+	if err := os.WriteFile(agent.AgentConfigPath(home, "scout"), []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyAgentLayer(&cfg, home, "scout"); err == nil {
+		t.Error("invalid mode in the layer was accepted")
+	}
+	unknown := "switches:\n  no such feature: true\n"
+	if err := os.WriteFile(agent.AgentConfigPath(home, "scout"), []byte(unknown), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyAgentLayer(&cfg, home, "scout"); err == nil {
+		t.Error("unknown feature in the switches block was accepted")
+	}
+}
+
+// TestOneToolShellToolsMatchTheRegisteredNames pins agent.OneToolTools to the terminal
+// capsule's registered shell tool names - the mode cut names no guessed tool.
+func TestOneToolShellToolsMatchTheRegisteredNames(t *testing.T) {
+	registered := make([]string, 0, len(agent.OneToolTools))
+	for name := range terminal.NewShellProvider(nil, nil).Tools() {
+		registered = append(registered, name)
+	}
+	sort.Strings(registered)
+	want := append([]string(nil), agent.OneToolTools...)
+	sort.Strings(want)
+	if strings.Join(registered, ",") != strings.Join(want, ",") {
+		t.Fatalf("registered shell tools = %v, want agent.OneToolTools %v", registered, want)
+	}
+}
+
+// TestChatRecordsItsModeAtCreation pins the chat snapshot: a new chat records its
+// agent's mode at creation, changing the agent's mode later leaves the chat's recorded
+// mode unchanged, and a new chat takes the new mode.
+func TestChatRecordsItsModeAtCreation(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	if err := agent.ScaffoldAgent(home, "scout", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.UpdateAgentConfigLayer(home, "scout", agent.AgentConfigUpdates{Mode: strPtr(agent.ModeOneTool)}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	st.SetHome(home)
+	ctx := context.Background()
+	if err := st.CreateAgentSession(ctx, "s-one", "", "", "scout"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := st.GetSession(ctx, "s-one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Mode != agent.ModeOneTool {
+		t.Fatalf("new chat mode = %q, want the agent's one-tool", first.Mode)
+	}
+
+	if err := agent.UpdateAgentConfigLayer(home, "scout", agent.AgentConfigUpdates{Mode: strPtr(agent.ModeNormal)}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := st.GetSession(ctx, "s-one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Mode != agent.ModeOneTool {
+		t.Errorf("existing chat mode after the agent flip = %q, want its recorded one-tool", again.Mode)
+	}
+	if err := st.CreateAgentSession(ctx, "s-two", "", "", "scout"); err != nil {
+		t.Fatal(err)
+	}
+	second, err := st.GetSession(ctx, "s-two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Mode != agent.ModeNormal {
+		t.Errorf("new chat after the flip = %q, want the new normal mode", second.Mode)
+	}
+}
+
+// modeCaptureLoop records the mode one run was offered.
+type modeCaptureLoop struct{ mode string }
+
+func (l *modeCaptureLoop) Run(_ context.Context, opts agent.LoopOptions) error {
+	l.mode = opts.Mode
+	opts.Events <- core.AgentStart{Type: "agent_start"}
+	opts.Events <- core.AgentEnd{Type: "agent_end", FinishReason: "stop"}
+	return nil
+}
+
+func strPtr(s string) *string { return &s }
+
+// TestRunUsesTheChatRecordedMode pins the run side of the chat snapshot: a run against
+// an existing session uses the mode the chat recorded at creation, never the agent's
+// later mode.
+func TestRunUsesTheChatRecordedMode(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	if err := agent.ScaffoldAgent(home, "scout", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.UpdateAgentConfigLayer(home, "scout", agent.AgentConfigUpdates{Mode: strPtr(agent.ModeOneTool)}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	st.SetHome(home)
+	ctx := context.Background()
+	if err := st.CreateAgentSession(ctx, "s-one", "", "", "scout"); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.UpdateAgentConfigLayer(home, "scout", agent.AgentConfigUpdates{Mode: strPtr(agent.ModeNormal)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateAgentSession(ctx, "s-two", "", "", "scout"); err != nil {
+		t.Fatal(err)
+	}
+
+	ag := agent.NewAgent(nil, nil, 0)
+	loop := &modeCaptureLoop{}
+	ag.SetLoopProvider(loop)
+	ag.SetSessionStore(st)
+	ag.SetMode(agent.ModeNormal)
+
+	drain := func(runCtx context.Context) {
+		for range ag.Run(runCtx, []core.Message{core.NewUser("hi")}, nil) {
+		}
+	}
+	drain(agent.WithSessionID(ctx, "s-one"))
+	if loop.mode != agent.ModeOneTool {
+		t.Errorf("run on the old chat = mode %q, want its recorded one-tool", loop.mode)
+	}
+	drain(agent.WithSessionID(ctx, "s-two"))
+	if loop.mode != agent.ModeNormal {
+		t.Errorf("run on the new chat = mode %q, want its recorded normal", loop.mode)
+	}
+	drain(ctx)
+	if loop.mode != agent.ModeNormal {
+		t.Errorf("one-shot run = mode %q, want the agent's normal", loop.mode)
 	}
 }

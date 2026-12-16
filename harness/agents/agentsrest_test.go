@@ -915,3 +915,82 @@ func TestAgentsDeleteReleasesTheHomeHandle(t *testing.T) {
 		t.Fatalf("the agent home survived the DELETE (stat err = %v)", err)
 	}
 }
+
+// TestAgentUpdateEndpointModeAndSwitches pins the mode and per-feature switches on the
+// agents API: PUT writes them, the roster row carries them with the feature names, and
+// an invalid mode or unknown feature is refused without touching the layer.
+func TestAgentUpdateEndpointModeAndSwitches(t *testing.T) {
+	srv, _, home := newAgentsFixture(t)
+	seedHostProviders(t, home)
+
+	if res, body := putAny(t, srv.URL+"/agents/scout", map[string]any{
+		"mode":     "one-tool",
+		"switches": map[string]bool{"the board": false},
+	}); res != http.StatusOK {
+		t.Fatalf("mode/switches update status = %d (%s)", res, body)
+	}
+	code, body := getJSON(t, srv.URL+"/agents/scout")
+	if code != http.StatusOK {
+		t.Fatalf("re-read status %d: %s", code, body)
+	}
+	var p agent.Profile
+	if err := json.Unmarshal(body, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Mode != "one-tool" {
+		t.Errorf("profile mode = %q, want one-tool", p.Mode)
+	}
+	if on, ok := p.Switches["the board"]; !ok || on {
+		t.Errorf("profile switches = %v, want the board off", p.Switches)
+	}
+	hasFeatures := false
+	for _, name := range p.Features {
+		if name == "the board" {
+			hasFeatures = true
+		}
+	}
+	if !hasFeatures {
+		t.Errorf("roster row features = %v, want the board listed", p.Features)
+	}
+
+	// The roster list carries the same data.
+	code, listBody := getJSON(t, srv.URL+"/agents")
+	if code != http.StatusOK {
+		t.Fatalf("roster status %d: %s", code, listBody)
+	}
+	var rows []agent.Profile
+	if err := json.Unmarshal(listBody, &rows); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range rows {
+		if row.Name != "scout" {
+			continue
+		}
+		found = true
+		if row.Mode != "one-tool" || row.Switches["the board"] {
+			t.Errorf("roster row = mode %q switches %v", row.Mode, row.Switches)
+		}
+	}
+	if !found {
+		t.Fatal("roster list has no scout row")
+	}
+
+	before, err := os.ReadFile(agent.AgentConfigPath(home, "scout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, body := putAny(t, srv.URL+"/agents/scout", map[string]any{"mode": "bogus"}); res != http.StatusBadRequest {
+		t.Errorf("invalid mode status = %d (%s), want 400", res, body)
+	}
+	if res, body := putAny(t, srv.URL+"/agents/scout", map[string]any{"switches": map[string]bool{"no such feature": true}}); res != http.StatusBadRequest {
+		t.Errorf("unknown feature status = %d (%s), want 400", res, body)
+	}
+	after, err := os.ReadFile(agent.AgentConfigPath(home, "scout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Errorf("a refused PUT changed the layer:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
