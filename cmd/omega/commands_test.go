@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf8"
 
@@ -847,5 +848,131 @@ func TestKnownFeaturesMatchTheCommandTable(t *testing.T) {
 		if _, ok := featureByName(name); !ok {
 			t.Errorf("featureTools names %q, which is not an appFeatures entry", name)
 		}
+	}
+}
+
+// mountFeatureToggle mounts the full plugin set behind the module toggle adapter, with
+// the feature gates applied as newAgent applies them at boot.
+func mountFeatureToggle(t *testing.T, cfg Config) (*omegaModules, *agent.Context) {
+	t.Helper()
+	plugins := fullPlugins(t)
+	ctx := &agent.Context{CWD: cwd(), Configs: agent.RouteConfigs(plugins, DefaultConfig())}
+	reg, err := agent.MountAllAPI(plugins, ctx, nil, nil)
+	if err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	dismountCleanup(t, reg, ctx)
+	gateModuleRoutes(cfg, ctx)
+	gateModuleCommands(cfg, ctx)
+	// The mounted HTTP channel carries no server until Start, so the toggle's re-wire
+	// walk has nothing it can snapshot here; the gate assertions below read the Context
+	// directly.
+	ctx.Channels = nil
+	m := &omegaModules{
+		pctx:       ctx,
+		reg:        reg,
+		fold:       &DisabledNamespaces{Features: cfg.Disabled.Features},
+		mu:         &sync.Mutex{},
+		configPath: filepath.Join(t.TempDir(), "config.yaml"),
+	}
+	m.setConfig(cfg)
+	return m, ctx
+}
+
+// TestModuleToggleOffFeatureRefuses pins the runtime toggle door: a feature switched off
+// in the settings file cannot be switched on by PUT /modules/{name}, and the capsule's
+// command stays out of the loop context.
+func TestModuleToggleOffFeatureRefuses(t *testing.T) {
+	t.Setenv("OMEGA_HOME", t.TempDir())
+	cfg := DefaultConfig()
+	cfg.Disabled.Features = []string{"scheduled jobs"}
+	m, ctx := mountFeatureToggle(t, cfg)
+
+	err := m.Toggle(context.Background(), "cron", true)
+	if err == nil {
+		t.Fatal("module cron enabled although the scheduled jobs feature is switched off")
+	}
+	if !strings.Contains(err.Error(), "cron") || !strings.Contains(err.Error(), `"scheduled jobs"`) {
+		t.Errorf("toggle refusal = %v, want the module and the feature named", err)
+	}
+	for _, c := range ctx.Commands {
+		if c.Name == "/cron" {
+			t.Fatal("/cron came back into the loop context after a refused toggle")
+		}
+	}
+	res, herr := ctx.CommandHandler(context.Background(), "/cron", "")
+	if herr == nil {
+		t.Fatalf("handler chain answered /cron with %q after a refused toggle", res.Text)
+	}
+	if !strings.Contains(herr.Error(), `"scheduled jobs"`) {
+		t.Errorf("handler refusal = %v, want the feature named", herr)
+	}
+}
+
+// TestUnrelatedToggleKeepsOffFeatureRefused pins the gate re-apply: a capsule toggle
+// restores the pre-gate handler chain, so the gates run again before the channel
+// re-wire and an off feature's command stays withdrawn and refused.
+func TestUnrelatedToggleKeepsOffFeatureRefused(t *testing.T) {
+	t.Setenv("OMEGA_HOME", t.TempDir())
+	cfg := DefaultConfig()
+	cfg.Disabled.Features = []string{"scheduled jobs"}
+	m, ctx := mountFeatureToggle(t, cfg)
+
+	if err := m.Toggle(context.Background(), "skills", false); err != nil {
+		t.Fatalf("disable skills: %v", err)
+	}
+	if err := m.Toggle(context.Background(), "skills", true); err != nil {
+		t.Fatalf("enable skills: %v", err)
+	}
+	for _, c := range ctx.Commands {
+		if c.Name == "/cron" {
+			t.Fatal("/cron returned to the loop context after an unrelated capsule toggle")
+		}
+	}
+	res, err := ctx.CommandHandler(context.Background(), "/cron", "")
+	if err == nil {
+		t.Fatalf("handler chain answered /cron with %q after an unrelated toggle", res.Text)
+	}
+	if !strings.Contains(err.Error(), `"scheduled jobs"`) {
+		t.Errorf("handler refusal = %v, want the feature named (not a dropped chain)", err)
+	}
+	cronRoutes := 0
+	for _, rt := range ctx.ModuleRoutes {
+		if rt.Module != "cron" {
+			continue
+		}
+		cronRoutes++
+		rec := httptest.NewRecorder()
+		rt.Handler(rec, httptest.NewRequest(http.MethodGet, "/cron/runs?job=probe", nil))
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("cron route %s after an unrelated toggle = %d, want 403 (body %q)", rt.Pattern, rec.Code, rec.Body.String())
+		}
+	}
+	if cronRoutes == 0 {
+		t.Error("no cron module route registered to check")
+	}
+}
+
+// TestModuleToggleOnStaysPossibleWhenFeatureIsOn pins the other side: the toggle IS the
+// settings-file door for disabled.modules, so disabling a capsule and enabling it again
+// still works while its feature is on.
+func TestModuleToggleOnStaysPossibleWhenFeatureIsOn(t *testing.T) {
+	t.Setenv("OMEGA_HOME", t.TempDir())
+	m, ctx := mountFeatureToggle(t, DefaultConfig())
+
+	if err := m.Toggle(context.Background(), "cron", false); err != nil {
+		t.Fatalf("disable cron: %v", err)
+	}
+	if err := m.Toggle(context.Background(), "cron", true); err != nil {
+		t.Fatalf("re-enable cron with its feature on: %v", err)
+	}
+	found := false
+	for _, c := range ctx.Commands {
+		if c.Name == "/cron" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("/cron missing from the loop context after re-enabling cron with its feature on")
 	}
 }

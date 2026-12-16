@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 
@@ -13,9 +14,9 @@ import (
 
 // omegaModules implements core.ModuleToggles for the serve host.
 type omegaModules struct {
-	pctx *agent.Context
-	reg  *agent.Registry
-	deps core.StartDeps
+	pctx       *agent.Context
+	reg        *agent.Registry
+	deps       core.StartDeps
 	configPath string
 	// fold is the live disabled: fold - the namespaces the module toggle doesn't
 	// own (skills/tools/agents) must survive the module namespace's rewrite, so the write
@@ -28,6 +29,50 @@ type omegaModules struct {
 	mu *sync.Mutex
 	// logger records every applied toggle; nil logs nothing.
 	logger agent.LoggerProvider
+	// cfg is the live host config the feature gate resolves against, handed over by
+	// setConfig at boot and on every config reload. cfgSet false (a bare test
+	// adapter) skips the gate.
+	cfg    Config
+	cfgSet bool
+}
+
+// setConfig hands the feature gate the live host config: at serve boot and on every
+// config file reload, so a hand edit of disabled.features reaches the toggle.
+func (m *omegaModules) setConfig(cfg Config) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cfg = cfg
+	m.cfgSet = true
+}
+
+// gateConfig is the feature gate's view of the config: the host config with the live
+// disabled folds laid over it. disabled.modules and disabled.tools are mutated in
+// memory by the toggle surfaces before the watcher re-reads the file, so the fold is
+// the fresher truth. The caller holds mu.
+func (m *omegaModules) gateConfig() Config {
+	cfg := m.cfg
+	cfg.Disabled.Modules = slices.Clone(m.fold.Modules)
+	cfg.Disabled.Tools = slices.Clone(m.fold.Tools)
+	return cfg
+}
+
+// refuseOffFeature refuses enabling a capsule whose feature is switched off at a level
+// stronger than the module toggle. Enabling writes the module out of disabled.modules,
+// so that list is dropped before the lookup: the toggle IS the settings-file door for
+// the module list, and keeping the entry would make a disabled module impossible to
+// re-enable. Every other level (disabled.features, the agent's switches, the single
+// tools) still refuses.
+func (m *omegaModules) refuseOffFeature(name string) error {
+	feature, ok := featureForModule(name)
+	if !ok {
+		return nil
+	}
+	cfg := m.gateConfig()
+	cfg.Disabled.Modules = slices.DeleteFunc(slices.Clone(cfg.Disabled.Modules), func(n string) bool { return n == name })
+	if featureSwitches(cfg).Enabled(feature.Name) {
+		return nil
+	}
+	return fmt.Errorf("module %s cannot be enabled: the %q feature is switched off for this agent", name, feature.Name)
 }
 
 // Compile-time assertion that omegaModules implements the seam.
@@ -49,8 +94,23 @@ func (m *omegaModules) Toggle(ctx context.Context, name string, enabled bool) er
 	// half-mutated registry and the last full-fold write overwrites the earlier toggles.
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if enabled && m.cfgSet {
+		if err := m.refuseOffFeature(name); err != nil {
+			return err
+		}
+	}
 	if err := m.reg.Toggle(m.pctx, name, enabled, m.deps); err != nil {
 		return err
+	}
+	off := disabledNow(m.reg)
+	m.fold.Modules = off // registry truth at write time; siblings keep their namespaces
+	if m.cfgSet {
+		// A re-mount hands back the pre-gate handler chain and re-registers the capsule's
+		// commands and routes ungated, and the channel's re-wire snapshots both: re-apply
+		// the feature gates before the re-wire runs.
+		gcfg := m.gateConfig()
+		gateModuleRoutes(gcfg, m.pctx)
+		gateModuleCommands(gcfg, m.pctx)
 	}
 	for _, ch := range m.pctx.Channels {
 		rewire, ok := ch.(core.LiveSeams)
@@ -66,8 +126,6 @@ func (m *omegaModules) Toggle(ctx context.Context, name string, enabled bool) er
 			return err
 		}
 	}
-	off := disabledNow(m.reg)
-	m.fold.Modules = off // registry truth at write time; siblings keep their namespaces
 	if err := writeDisabled(m.configPath, *m.fold); err != nil {
 		// The toggle applied but the write failed: loud, not silent -
 		// the next boot would silently resurrect the module.

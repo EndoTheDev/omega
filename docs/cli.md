@@ -635,9 +635,11 @@ file, the agent's `switches` block, or the single tools) is not available: `omeg
 and `omega --help` omits the command (module commands included). `OMEGA_AGENT`
 selects the agent whose switches apply. The chat loop follows the same gate: a
 capsule slash command for an off feature is withdrawn from `/help` and refused
-on dispatch. The same predicate drives the generated command skill. The safety
-boundary stays the workspace boundary and trust; a mode or a feature switch only
-hides a feature.
+on dispatch. The same predicate drives the generated command skill. A runtime
+module toggle cannot switch an off feature back on: `PUT /modules/{name}` refuses
+to enable a capsule whose feature is off, and a successful toggle re-applies the
+gates before the channel re-wires. The safety boundary stays the workspace
+boundary and trust; a mode or a feature switch only hides a feature.
 
 ## Home resolution
 

@@ -916,6 +916,7 @@ func startRuntimeWithin(cfg Config, configPath string, appendPrompts []string, t
 		configPath: configFile,
 		logger:     logger,
 	}
+	mods.setConfig(cfg)
 	registries := &omegaRegistries{
 		pctx:       pctx,
 		reg:        reg,
@@ -930,6 +931,7 @@ func startRuntimeWithin(cfg Config, configPath string, appendPrompts []string, t
 	WatchConfig(configFile, func(newCfg Config) {
 		hotApply(newCfg, watchWorkspace, pctx, setFilesWorkspace, setChannelWorkspace, setTerminalWorkspace, setAgentConfig)
 		watchWorkspace = newCfg.Server.DefaultWorkspace
+		mods.setConfig(newCfg)           // the feature gate follows a hand edit
 		registries.Sync(newCfg.Disabled) // hand edits follow the toggle path
 	})
 	if setAgentConfig != nil {
