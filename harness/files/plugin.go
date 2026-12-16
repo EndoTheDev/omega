@@ -18,7 +18,7 @@ type Plugin struct {
 func (p *Plugin) Name() string { return "files" }
 
 func (p *Plugin) Description() string {
-	return "Files: the consolidated file tool (read/write/edit/batch, the grep/glob search pair) and the webui's file explorer"
+	return "Files: the consolidated file tool (read/write/edit/batch, the grep/glob search pair), the view tool (images, PDF, video for the model) and the webui's file explorer"
 }
 
 func (p *Plugin) ConfigKey() string { return "files" }
@@ -66,6 +66,10 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 			}
 			return nil
 		},
+		// The view tool's name is builtin vocabulary ("view", no module prefix): the
+		// one-tool mode offers it beside the shell family, so it rides the built-in
+		// vocabulary rail like the shell.* names.
+		func() error { return api.RegisterBuiltinTool(agent.ViewToolName, provider.ViewTool()) },
 		func() error { return api.RegisterRoute("/files/browse", p.routes.handleFilesBrowse) },
 		func() error { return api.RegisterRoute("/files/read", p.routes.handleFilesRead) },
 		func() error { return api.RegisterRoute("/files/raw", p.routes.handleFilesRaw) },

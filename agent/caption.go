@@ -8,8 +8,13 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-// visionCapability is the registry flag a model carries when it accepts image input.
-const visionCapability = "vision"
+// Capability flags a model registry entry carries for an input kind the view tool can
+// open: still images, video and documents (PDF).
+const (
+	visionCapability   = "vision"
+	videoCapability    = "video"
+	documentCapability = "document"
+)
 
 // captionSwitch is the consumer-owned face a captioner MAY satisfy to report whether
 // captioning is enabled.
@@ -32,8 +37,8 @@ func captionerActive(c core.Captioner) bool {
 	return true
 }
 
-// modelSeesImages reports whether the run's SELECTED model declares the vision.
-func modelSeesImages(p Provider) bool {
+// modelHasCapability reports whether the run's SELECTED model declares capability.
+func modelHasCapability(p Provider, capability string) bool {
 	lp, ok := p.(ModelCapabilitiesProvider)
 	if !ok {
 		return false
@@ -48,7 +53,7 @@ func modelSeesImages(p Provider) bool {
 			continue
 		}
 		for _, c := range e.Capabilities {
-			if c == visionCapability {
+			if c == capability {
 				return true
 			}
 		}
@@ -56,6 +61,16 @@ func modelSeesImages(p Provider) bool {
 	}
 	return false
 }
+
+// ModelSeesImages reports whether the selected model declares vision input: the
+// captioner's question and the view tool's.
+func ModelSeesImages(p Provider) bool { return modelHasCapability(p, visionCapability) }
+
+// ModelSeesVideo reports whether the selected model declares video input.
+func ModelSeesVideo(p Provider) bool { return modelHasCapability(p, videoCapability) }
+
+// ModelTakesDocuments reports whether the selected model takes a PDF as a document.
+func ModelTakesDocuments(p Provider) bool { return modelHasCapability(p, documentCapability) }
 
 // captionProviderKey is the context key carrying the provider the run itself streams.
 // An auxiliary lane stored under the "default" sentinel reads it per call, so the
@@ -75,6 +90,68 @@ func WithCaptionProvider(ctx context.Context, provider Provider) context.Context
 func CaptionProvider(ctx context.Context) Provider {
 	provider, _ := ctx.Value(captionProviderKey{}).(Provider)
 	return provider
+}
+
+// WithRunProvider stamps the run's provider on a tool call context so the tool can ask
+// the selected model's capabilities. It fills the same slot the captioner reads.
+func WithRunProvider(ctx context.Context, provider Provider) context.Context {
+	return WithCaptionProvider(ctx, provider)
+}
+
+// RunProvider returns the provider the run stamped on ctx, or nil outside a loop.
+func RunProvider(ctx context.Context) Provider { return CaptionProvider(ctx) }
+
+// runCaptionerKey is the context key carrying the run's image captioner for tools.
+type runCaptionerKey struct{}
+
+// WithRunCaptioner stamps the run's captioner on a tool call context, so a tool can ask
+// whether a blind model can still receive an image through it.
+func WithRunCaptioner(ctx context.Context, c core.Captioner) context.Context {
+	if c == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, runCaptionerKey{}, c)
+}
+
+// RunHasCaptioner reports whether the run that stamped ctx carries a captioner that is
+// switched on right now.
+func RunHasCaptioner(ctx context.Context) bool {
+	c, _ := ctx.Value(runCaptionerKey{}).(core.Captioner)
+	return captionerActive(c)
+}
+
+// ModelCanReceiveImages reports whether image content can reach the run's selected
+// model: the model declares vision, or an active captioner describes the image on its
+// way to a blind model.
+func ModelCanReceiveImages(ctx context.Context) bool {
+	return ModelSeesImages(RunProvider(ctx)) || RunHasCaptioner(ctx)
+}
+
+// CaptionUser rewrites one image-carrying user message for the MAIN model when a
+// captioner is active and the model is blind: each image is described once (the
+// Captioner owns the cache) and the copy carries the caption as a text block with the
+// binary stripped. A nil or off captioner, a message with no images, or a model the
+// registry marks vision-capable leaves the message untouched.
+func CaptionUser(ctx context.Context, c core.Captioner, provider Provider, u core.User) (core.User, error) {
+	if !captionerActive(c) || len(u.Images) == 0 || ModelSeesImages(provider) {
+		return u, nil
+	}
+	ctx = WithCaptionProvider(ctx, provider)
+	blocks := make([]string, 0, len(u.Images)+1)
+	if text := strings.TrimRight(u.Content, "\n"); text != "" {
+		blocks = append(blocks, text)
+	}
+	for _, img := range u.Images {
+		caption, err := c.Caption(ctx, img)
+		if err != nil {
+			return core.User{}, fmt.Errorf("image captioner: %w", err)
+		}
+		blocks = append(blocks, "[image: "+caption+"]")
+	}
+	captioned := u
+	captioned.Content = strings.Join(blocks, "\n")
+	captioned.Images = nil
+	return captioned, nil
 }
 
 // applyCaptions rewrites image-carrying user messages for the MAIN model: each image is
@@ -100,7 +177,7 @@ func (a *Agent) applyCaptions(ctx context.Context, provider Provider, messages [
 	// The aux hop exists for a BLIND main model. When the selected model declares vision
 	// in its registry, the pixels go to it directly: captioning would duplicate the image
 	// work (two provider calls, two image passes) for a model that can already see.
-	if modelSeesImages(provider) {
+	if ModelSeesImages(provider) {
 		if a.logger != nil {
 			a.logger.Printf("captioner: %s sees images - auxiliary vision hop skipped", provider.ModelName())
 		}
@@ -114,20 +191,10 @@ func (a *Agent) applyCaptions(ctx context.Context, provider Provider, messages [
 		if !ok || len(u.Images) == 0 {
 			continue
 		}
-		blocks := make([]string, 0, len(u.Images)+1)
-		if text := strings.TrimRight(u.Content, "\n"); text != "" {
-			blocks = append(blocks, text)
+		captioned, err := CaptionUser(ctx, a.captioner, provider, u)
+		if err != nil {
+			return nil, err
 		}
-		for _, img := range u.Images {
-			caption, err := a.captioner.Caption(ctx, img)
-			if err != nil {
-				return nil, fmt.Errorf("image captioner: %w", err)
-			}
-			blocks = append(blocks, "[image: "+caption+"]")
-		}
-		captioned := u
-		captioned.Content = strings.Join(blocks, "\n")
-		captioned.Images = nil
 		out[i] = captioned
 	}
 	return out, nil

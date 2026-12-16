@@ -823,9 +823,9 @@ func runModeSchemaNames(t *testing.T, mode string) ([]string, []string) {
 	return names, pb.lastOpts.DisabledTools
 }
 
-// TestLoopOneToolModeOffersOnlyShellTools pins the one-tool cut on the FINISHED set: the
-// run offers exactly the shell family (agent.OneToolTools), the other tools vanish from
-// the wire, and the same names ride the prompt fold.
+// TestLoopOneToolModeOffersOnlyShellTools pins the one-tool cut on the FINISHED set: with
+// no view tool registered the run offers exactly the shell family (agent.OneToolTools),
+// the other tools vanish from the wire, and the same names ride the prompt fold.
 func TestLoopOneToolModeOffersOnlyShellTools(t *testing.T) {
 	names, fold := runModeSchemaNames(t, agent.ModeOneTool)
 	want := append([]string(nil), agent.OneToolTools...)
@@ -846,6 +846,37 @@ func TestLoopOneToolModeOffersOnlyShellTools(t *testing.T) {
 		if folded[kept] {
 			t.Errorf("prompt fold = %v, must not fold the kept shell tool %s", fold, kept)
 		}
+	}
+}
+
+// TestLoopOneToolModeOffersShellAndView: with the view tool registered the one-tool cut
+// keeps it beside the shell family and folds every other selected tool.
+func TestLoopOneToolModeOffersShellAndView(t *testing.T) {
+	provider := testutil.New[agent.Provider]("fake", core.StreamEnd{Type: "stream_end", FinishReason: "stop"})
+	view := moduleTools{module: "files", tools: map[string]core.Tool{
+		agent.ViewToolName: {Description: "view", Run: func(context.Context, map[string]any) (string, error) { return "", nil }},
+	}}
+	events := make(chan core.Event, 64)
+	go func() {
+		defer close(events)
+		Loop{}.Run(context.Background(), agent.LoopOptions{
+			Provider:      provider,
+			Messages:      []core.Message{core.NewUser("hi")},
+			ToolProviders: append([]core.ToolProvider{view}, shellProviders()...),
+			Mode:          agent.ModeOneTool,
+			Events:        events,
+		})
+	}()
+	drainEvents(t, events)
+	names := make([]string, 0, len(provider.LastTools))
+	for _, schema := range provider.LastTools {
+		names = append(names, schema.Name)
+	}
+	sort.Strings(names)
+	want := append(append([]string(nil), agent.OneToolTools...), agent.ViewToolName)
+	sort.Strings(want)
+	if !reflect.DeepEqual(names, want) {
+		t.Fatalf("one-tool schemas = %v, want exactly %v", names, want)
 	}
 }
 

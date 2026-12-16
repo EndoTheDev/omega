@@ -216,9 +216,11 @@ for a secondary agent):
 - `normal` (the default when the field is absent): the run's tool list is the one
   the agent's tool selection produces today.
 - `one-tool`: the run offers exactly the shell tool family (`shell.run`,
-  `shell.list`, `shell.read`, `shell.kill`), whatever the agent's tool selection
-  says. The mode cut happens on the finished tool set after the deny and gate cuts,
-  so the prompt and the wire see the same list.
+  `shell.list`, `shell.read`, `shell.kill`) plus the `view` tool, whatever the agent's
+  tool selection says. The mode cut happens on the finished tool set after the deny and
+  gate cuts, so the prompt and the wire see the same list. `view` opens an image, a PDF
+  or a video for the model and answers one line when the selected model cannot take the
+  file's kind.
 
 The mode is snapshotted per chat: a new session records the mode its agent had at
 creation, a run against an existing session uses the chat's recorded mode, and a

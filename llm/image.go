@@ -1,11 +1,11 @@
 package llm
 
 import (
+	"bytes"
 	"encoding/base64"
 	"fmt"
 	"github.com/EndoTheDev/omega/core"
 	"os"
-	"strings"
 )
 
 // imageMagic holds magic-byte signatures for supported image formats.
@@ -46,23 +46,7 @@ func DetectImageBytes(data []byte) (*core.ImageContent, error) {
 		return nil, fmt.Errorf("image too large (%d bytes, max %d)", len(data), MaxImageBytes)
 	}
 
-	mediaType := ""
-	for _, sig := range imageMagic {
-		if len(data) < len(sig.prefix) {
-			continue
-		}
-		if !strings.HasPrefix(string(data[:len(sig.prefix)]), string(sig.prefix)) {
-			continue
-		}
-		// WebP needs a secondary check: bytes 8-12 are "WEBP".
-		if sig.MediaType == "image/webp" {
-			if len(data) < 12 || string(data[8:12]) != "WEBP" {
-				continue
-			}
-		}
-		mediaType = sig.MediaType
-		break
-	}
+	mediaType := ImageMediaType(data)
 	if mediaType == "" {
 		return nil, nil // not an image
 	}
@@ -71,4 +55,26 @@ func DetectImageBytes(data []byte) (*core.ImageContent, error) {
 		MediaType: mediaType,
 		Base64:    base64.StdEncoding.EncodeToString(data),
 	}, nil
+}
+
+// ImageMediaType returns the media type of raw image bytes, or "" when the leading
+// bytes carry no supported image signature. A caller holding only a file header can
+// sniff it before paying for the whole file.
+func ImageMediaType(data []byte) string {
+	for _, sig := range imageMagic {
+		if len(data) < len(sig.prefix) {
+			continue
+		}
+		if !bytes.HasPrefix(data, sig.prefix) {
+			continue
+		}
+		// WebP needs a secondary check: bytes 8-12 are "WEBP".
+		if sig.MediaType == "image/webp" {
+			if len(data) < 12 || string(data[8:12]) != "WEBP" {
+				continue
+			}
+		}
+		return sig.MediaType
+	}
+	return ""
 }
