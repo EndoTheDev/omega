@@ -362,6 +362,18 @@ seconds. Disabling an unknown name is refused loudly and writes
 nothing; re-enabling never validates, so a name whose tool has left the
 registry can still be cleaned out of the fold.
 
+`view` is registered by the files capsule and named in the same
+registry. It opens one file for the model's vision: an image (png,
+jpeg, gif, webp, bmp) rides the model's context as image content, and
+a PDF or a video rides it as a path reference when the selected model
+declares that input. The capability question goes to the provider's
+model registry, never a fixed model list. When the selected model
+cannot take the file's kind (no vision, no video, no documents), the
+tool answers one line and the run continues. The path passes the
+workspace boundary and the approval gate like any file read. In the
+agent's `one-tool` mode the offered tools are the shell family plus
+`view`.
+
 ```bash
 omega tools                            # tool table, name-sorted
 omega tools disable files.write        # off the wire; absent from the model's tool list

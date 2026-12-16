@@ -44,6 +44,8 @@ always did until a compact lands, which replaces it with a carrier.
 
 **tool call** - one invocation of a tool by the agent. A tool call is either synchronous (blocks its turn) or background: it outlives its turn, and while it runs the turn preamble counts it ("2 tool calls running, 1 settled since last turn"). A background call is addressed by its own id through one domain - `toolcalls.list` (what runs), `toolcalls.get` (one call's state or result), `toolcalls.wait` (the settled subset, up to a timeout), `toolcalls.cancel` (stop it; a settled id is refused, never dropped).
 
+**view tool** - (`view`) the file tool that opens a file for the model's vision: an image, a PDF or a video. The image rides the injected user message as image content; a video or a PDF rides it as a path reference when the selected model's registry declares that input. A model that cannot take the file's kind answers one line and the run continues. The one-tool mode offers it beside the shell family.
+
 **verdict** - a human judgment record on a run (approve/reject plus note). Not a gate result: gates are deterministic; verdicts are taste.
 
 **capsule** - a self-contained module under `harness/` owning its tools, commands, UI and storage; registers into the shell; the deletability bar: removing the folder removes the feature from source and binary. The words capsule and module are not interchangeable: module is the registry row, capsule is the code unit.

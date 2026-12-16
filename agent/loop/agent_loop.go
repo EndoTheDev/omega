@@ -98,13 +98,15 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		tools = cut
 	}
 
-	// The mode cut on the FINISHED set: a one-tool run offers exactly the shell family,
-	// whatever the deny fold, the gate or the tool selection left. Names cut here join
-	// the prompt fold below, so a tool the model cannot call is never advertised.
+	// The mode cut on the FINISHED set: a one-tool run offers exactly the shell family
+	// plus the view tool, whatever the deny fold, the gate or the tool selection left.
+	// Names cut here join the prompt fold below, so a tool the model cannot call is
+	// never advertised.
 	var modeFold []string
 	if opts.Mode == agent.ModeOneTool {
-		kept := make(map[string]core.Tool, len(agent.OneToolTools))
-		for _, name := range agent.OneToolTools {
+		keep := append(append([]string(nil), agent.OneToolTools...), agent.ViewToolName)
+		kept := make(map[string]core.Tool, len(keep))
+		for _, name := range keep {
 			if t, ok := tools[name]; ok {
 				kept[name] = t
 			}
@@ -595,6 +597,7 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 			opts:         opts,
 			sessionID:    sessionID,
 			conversation: conversation,
+			view:         &agent.ViewBox{},
 			done:         make(chan bool, 1),
 		}
 		if yieldReady {
@@ -628,6 +631,7 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 					opts:         opts,
 					sessionID:    sessionID,
 					conversation: conversation,
+					view:         &agent.ViewBox{},
 					done:         make(chan bool, 1),
 				}
 				if yieldReady {
@@ -669,6 +673,10 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 		// core.EmitToolOutput, and only the loop knows which call a chunk belongs to.
 		ex.ctx = core.WithToolCall(ex.ctx, ex.call.ID, ex.call.Name)
 		ex.ctx, ex.bg = agent.WithToolBackground(ex.ctx)
+		// The call's provider and view collector: a tool asks the selected model's
+		// capabilities through the one and stages media for the model on the other.
+		ex.ctx = agent.WithRunProvider(ex.ctx, opts.Provider)
+		ex.ctx = agent.WithViewBox(ex.ctx, ex.view)
 		if ex.cancel != nil {
 			// The user-stop latch cuts this call too, and stays registered past the run's end:
 			// an escalated call is a pending dispatch by then, and a human stop must still kill
@@ -691,6 +699,7 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 	}
 
 	escalated := 0
+	viewUsers := make([]*core.User, len(toolCalls))
 	for _, ex := range inlineExecs {
 		if inline := <-ex.done; !inline {
 			escalated++
@@ -700,6 +709,8 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 		lane[ex.idx] = 1
 		results[ex.idx] = ex.result
 		completed[ex.idx] = ex.finishedAt
+		ex.takeViewUser()
+		viewUsers[ex.idx] = ex.viewUser
 	}
 	if watchDone != nil {
 		close(watchDone)
@@ -730,6 +741,10 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 			messages = append(messages, msg)
 			toolResultEvent := core.ToolResultEvent{Type: "tool_result", Message: msg}
 			opts.Events <- toolResultEvent
+			// The view media rides as an injected user message right after the tool
+			// result: core.User.Images is the shape the provider wire turns into image
+			// blocks. Wire-only - the tool result row is the durable record.
+			messages = appendViewUser(messages, viewUsers[i])
 			executed++
 		case 2:
 			messages = append(messages, core.NewToolResult(agent.BackgroundAckRow(toolCalls[i].ID, toolCalls[i].Name), toolCalls[i].ID, false))
@@ -898,6 +913,11 @@ type inlineExec struct {
 	// copied before the execs start so a later turn's append can never race the gate's read.
 	conversation []core.Message
 
+	// view gathers the media the call stages for the model (the view tool). The loop
+	// drains it after an inline result and appends it as an injected user message.
+	view     *agent.ViewBox
+	viewUser *core.User
+
 	// done receives exactly one resolution: true = inline result, false = converted to a
 	// pending dispatch (the wake carries the result later).
 	done chan bool
@@ -1037,6 +1057,23 @@ func (ex *inlineExec) convert() {
 	ex.done <- false
 }
 
+// takeViewUser drains the call's view box into the injected user message, when the tool
+// staged media for the model.
+func (ex *inlineExec) takeViewUser() {
+	if user, ok := agent.ViewMessage(ex.view.Take()); ok {
+		ex.viewUser = &user
+	}
+}
+
+// appendViewUser appends one call's injected view message after its tool result. Nil
+// (no view media staged) leaves the conversation unchanged.
+func appendViewUser(messages []core.Message, user *core.User) []core.Message {
+	if user == nil {
+		return messages
+	}
+	return append(messages, *user)
+}
+
 // settleOut delivers a converted call's completion through the dispatched executor's
 // settle-then-inject path (no second executor): the ledger row the conversion registered
 // leaves FIRST, then the wake injects the result - a crash between the two loses one
@@ -1149,6 +1186,7 @@ func dispatchYieldCall(runCtx context.Context, call core.ToolCall, tool core.Too
 	ctx, cancel := context.WithTimeout(callCtx, timeout)
 	defer cancel()
 	ctx = core.WithToolCall(ctx, call.ID, call.Name)
+	ctx = agent.WithRunProvider(ctx, opts.Provider)
 	ctx, bg := agent.WithToolBackground(ctx)
 	bg.Flip()
 	if opts.YieldBoard != nil {

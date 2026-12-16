@@ -21,10 +21,10 @@ func TestRegistryMountRegistersTheFileToolSet(t *testing.T) {
 		t.Fatalf("ToolProviders len = %d, want 1 (one provider per module)", len(ctx.ToolProviders))
 	}
 	tools := ctx.ToolProviders[0].Tools()
-	if len(tools) != 6 {
-		t.Fatalf("capsule ships %d tools, want 6 (read/write/edit/batch + glob + grep)", len(tools))
+	if len(tools) != 7 {
+		t.Fatalf("capsule ships %d tools, want 7 (read/write/edit/batch + glob + grep + view)", len(tools))
 	}
-	for _, name := range []string{"files.read", "files.write", "files.edit", "files.batch", "files.glob", "files.grep"} {
+	for _, name := range []string{"files.read", "files.write", "files.edit", "files.batch", "files.glob", "files.grep", "view"} {
 		if tools[name].Run == nil {
 			t.Fatalf("tool %q missing from the mounted registry", name)
 		}

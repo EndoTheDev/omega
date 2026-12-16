@@ -8,8 +8,13 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-// visionCapability is the registry flag a model carries when it accepts image input.
-const visionCapability = "vision"
+// Capability flags a model registry entry carries for an input kind the view tool can
+// open: still images, video and documents (PDF).
+const (
+	visionCapability   = "vision"
+	videoCapability    = "video"
+	documentCapability = "document"
+)
 
 // captionSwitch is the consumer-owned face a captioner MAY satisfy to report whether
 // captioning is enabled.
@@ -32,8 +37,8 @@ func captionerActive(c core.Captioner) bool {
 	return true
 }
 
-// modelSeesImages reports whether the run's SELECTED model declares the vision.
-func modelSeesImages(p Provider) bool {
+// modelHasCapability reports whether the run's SELECTED model declares capability.
+func modelHasCapability(p Provider, capability string) bool {
 	lp, ok := p.(ModelCapabilitiesProvider)
 	if !ok {
 		return false
@@ -48,7 +53,7 @@ func modelSeesImages(p Provider) bool {
 			continue
 		}
 		for _, c := range e.Capabilities {
-			if c == visionCapability {
+			if c == capability {
 				return true
 			}
 		}
@@ -56,6 +61,16 @@ func modelSeesImages(p Provider) bool {
 	}
 	return false
 }
+
+// ModelSeesImages reports whether the selected model declares vision input: the
+// captioner's question and the view tool's.
+func ModelSeesImages(p Provider) bool { return modelHasCapability(p, visionCapability) }
+
+// ModelSeesVideo reports whether the selected model declares video input.
+func ModelSeesVideo(p Provider) bool { return modelHasCapability(p, videoCapability) }
+
+// ModelTakesDocuments reports whether the selected model takes a PDF as a document.
+func ModelTakesDocuments(p Provider) bool { return modelHasCapability(p, documentCapability) }
 
 // captionProviderKey is the context key carrying the provider the run itself streams.
 // An auxiliary lane stored under the "default" sentinel reads it per call, so the
@@ -76,6 +91,15 @@ func CaptionProvider(ctx context.Context) Provider {
 	provider, _ := ctx.Value(captionProviderKey{}).(Provider)
 	return provider
 }
+
+// WithRunProvider stamps the run's provider on a tool call context so the tool can ask
+// the selected model's capabilities. It fills the same slot the captioner reads.
+func WithRunProvider(ctx context.Context, provider Provider) context.Context {
+	return WithCaptionProvider(ctx, provider)
+}
+
+// RunProvider returns the provider the run stamped on ctx, or nil outside a loop.
+func RunProvider(ctx context.Context) Provider { return CaptionProvider(ctx) }
 
 // applyCaptions rewrites image-carrying user messages for the MAIN model: each image is
 // described once (the Captioner owns the cache) and the loop-visible copy carries the
@@ -100,7 +124,7 @@ func (a *Agent) applyCaptions(ctx context.Context, provider Provider, messages [
 	// The aux hop exists for a BLIND main model. When the selected model declares vision
 	// in its registry, the pixels go to it directly: captioning would duplicate the image
 	// work (two provider calls, two image passes) for a model that can already see.
-	if modelSeesImages(provider) {
+	if ModelSeesImages(provider) {
 		if a.logger != nil {
 			a.logger.Printf("captioner: %s sees images - auxiliary vision hop skipped", provider.ModelName())
 		}
