@@ -3,9 +3,11 @@ package skills
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/agent/testutil"
 	"github.com/EndoTheDev/omega/core"
+	"github.com/EndoTheDev/omega/harness/terminal"
 )
 
 var (
@@ -489,8 +492,8 @@ func TestPluginMountWithDirConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSkills: %v", err)
 	}
-	if len(skills) != 1 {
-		t.Fatalf("expected 1 skill from configured dir, got %d", len(skills))
+	if got := skillNames(skills); len(got) != 2 || !strings.Contains(strings.Join(got, ","), "test-skill") || !strings.Contains(strings.Join(got, ","), "chat-search") {
+		t.Fatalf("LoadSkills(dir) = %v, want the configured skill beside the shipped chat-search skill", got)
 	}
 }
 
@@ -925,5 +928,141 @@ func TestCommandLineSkillsFollowTheMode(t *testing.T) {
 		if _, err := sp.ReadSkill("plain"); err != nil {
 			t.Errorf("mode %s: plain skill unreadable: %v", mode, err)
 		}
+	}
+}
+
+// mountSkillsPlugin mounts the real skills capsule over dir and returns its provider.
+func mountSkillsPlugin(t *testing.T, dir string) *SkillsProvider {
+	t.Helper()
+	ctx := &core.Context{Configs: map[string]any{"skills": Config{Dir: dir}}}
+	ctx.ApplyOffer("logger", "logging", &captureLogger{})
+	if _, err := agent.MountAllAPI([]agent.Plugin{stubProvides{seam: "logger"}, stubProviderPlugin{}, NewPlugin()}, ctx, nil, nil); err != nil {
+		t.Fatalf("api mount: %v", err)
+	}
+	sp, ok := ctx.Services().Resolve("skills").(*SkillsProvider)
+	if !ok {
+		t.Fatal("the skills offer has the wrong shape")
+	}
+	return sp
+}
+
+// TestChatSearchSkillIsDiscoverableInTheRegistry: the skills capsule ships chat-search at
+// mount, and the skill is an ordinary skill: it names itself in the registry and follows
+// the agent's skills allowlist instead of the command-line marker.
+func TestChatSearchSkillIsDiscoverableInTheRegistry(t *testing.T) {
+	sp := mountSkillsPlugin(t, t.TempDir())
+
+	list, err := sp.LoadSkills("")
+	if err != nil {
+		t.Fatalf("LoadSkills: %v", err)
+	}
+	var found *Skill
+	for i := range list {
+		if list[i].Name == "chat-search" {
+			found = &list[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("chat-search missing from the registry: %v", skillNames(list))
+	}
+	if strings.TrimSpace(found.Description) == "" {
+		t.Error("chat-search carries no description")
+	}
+	if found.Module != "skills" {
+		t.Errorf("chat-search module = %q, want %q", found.Module, "skills")
+	}
+	if found.CommandLine() {
+		t.Error("chat-search is a hand-written skill and must not carry the command-line marker")
+	}
+	if !strings.Contains(found.Content, "shell tool") {
+		t.Error("chat-search body does not name the shell tool")
+	}
+	for _, other := range []string{"skills.", "files.", "store.", "web.", "process.", "view"} {
+		if strings.Contains(found.Content, other) {
+			t.Errorf("chat-search body names another tool (%q); it may name only the shell tool", other)
+		}
+	}
+
+	// A normal skill: an allowlist that does not name it hides it; one that names it keeps it.
+	sp.Allow, sp.AllowSet = []string{"something-else"}, true
+	if got, err := sp.LoadSkills(""); err != nil || strings.Contains(strings.Join(skillNames(got), ","), "chat-search") {
+		t.Fatalf("with an allowlist that omits chat-search: skills = %v, err = %v", skillNames(got), err)
+	}
+	sp.Allow = []string{"chat-search"}
+	if got, err := sp.LoadSkills(""); err != nil || !strings.Contains(strings.Join(skillNames(got), ","), "chat-search") {
+		t.Fatalf("with an allowlist naming chat-search: skills = %v, err = %v", skillNames(got), err)
+	}
+}
+
+var chatSearchGrepLine = regexp.MustCompile(`(?m)^grep -rn .*$`)
+
+// chatSearchCommand returns the search command line out of the shipped SKILL.md, so the
+// shell test runs exactly the command the skill tells the agent to run.
+func chatSearchCommand(t *testing.T) string {
+	t.Helper()
+	raw, err := fs.ReadFile(chatSearchSkillFS, "chat-search/SKILL.md")
+	if err != nil {
+		t.Fatalf("read shipped SKILL.md: %v", err)
+	}
+	body := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	lines := chatSearchGrepLine.FindAllString(body, -1)
+	if len(lines) != 1 {
+		t.Fatalf("SKILL.md holds %d grep -rn lines, want one search command", len(lines))
+	}
+	if !strings.Contains(lines[0], "WORD") {
+		t.Fatalf("SKILL.md search command %q has no WORD placeholder", lines[0])
+	}
+	return lines[0]
+}
+
+// TestChatSearchSkillCommandFindsAWordThroughTheShell: a small JSONL session file in a
+// test home, searched through the shell tool with the skill's own command, finds the
+// word and names the chat file.
+func TestChatSearchSkillCommandFindsAWordThroughTheShell(t *testing.T) {
+	home := t.TempDir()
+	sessions := filepath.Join(home, "data", "sessions")
+	if err := os.MkdirAll(sessions, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSessionFile(t, sessions, "chat-a", []string{
+		`{"v":1,"kind":"session","session":"chat-a","created_at":"2026-12-01T00:00:00Z"}`,
+		`{"v":1,"kind":"message","session":"chat-a","id":1,"role":"user","payload":{"role":"user","content":"remember the pineapple"},"at":"2026-12-01T00:00:01Z"}`,
+	})
+	writeSessionFile(t, sessions, "chat-b", []string{
+		`{"v":1,"kind":"session","session":"chat-b","created_at":"2026-12-01T00:00:00Z"}`,
+		`{"v":1,"kind":"message","session":"chat-b","id":1,"role":"assistant","payload":{"role":"assistant","content":"nothing to see here"},"at":"2026-12-01T00:00:02Z"}`,
+	})
+	t.Setenv("OMEGA_HOME", home)
+
+	if runtime.GOOS == "windows" {
+		// The skill's search command is POSIX sh; the shell tool's Windows default is cmd.
+		t.Cleanup(func() { _ = terminal.SetShell("") })
+		if err := terminal.SetShell("git-bash"); err != nil {
+			t.Skipf("chat-search command needs a POSIX shell: %v", err)
+		}
+	}
+	command := strings.Replace(chatSearchCommand(t), "WORD", "pineapple", 1)
+	reg := terminal.NewRegistry(terminal.RegistryConfig{Home: t.TempDir(), KillGraceSeconds: 1})
+	t.Cleanup(reg.Close)
+	out, err := terminal.NewShellProvider(nil, reg).RunShell(context.Background(), map[string]any{"command": command})
+	if err != nil {
+		t.Fatalf("shell.run %q: %v (output %q)", command, err, out)
+	}
+	if !strings.Contains(out, "pineapple") {
+		t.Fatalf("search output %q does not carry the matching line", out)
+	}
+	if !strings.Contains(out, "chat-a.jsonl") {
+		t.Fatalf("search output %q does not name the chat file chat-a.jsonl", out)
+	}
+	if strings.Contains(out, "chat-b.jsonl") {
+		t.Fatalf("search output %q names chat-b.jsonl, which holds no match", out)
+	}
+}
+
+func writeSessionFile(t *testing.T, dir, id string, lines []string) {
+	t.Helper()
+	path := filepath.Join(dir, id+".jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
