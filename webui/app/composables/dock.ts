@@ -2665,7 +2665,7 @@ function tolerantTab(raw: unknown, repairs: string[], depth: number): DockTab | 
   if (validFormRef(t.form)) tab.form = t.form;
   else if (t.form !== undefined) {
     repairs.push("a form tab's unreadable target dropped the tab");
-    if ((component as string) === "agentform") return null;
+    if ((component as string) === "agentform" || (component as string) === "cronform") return null;
   }
   if (t.members !== undefined) {
     if (Array.isArray(t.members)) {

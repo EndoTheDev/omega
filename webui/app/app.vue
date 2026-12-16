@@ -108,6 +108,14 @@
             class="pane"
             :form-agent="tab.form?.name ?? ''" />
         </template>
+        <!-- the cron form pane: the Crons tab's "+" and a row's edit action open it in the
+             second split pane beside the chat, the same seat files and skills take -->
+        <template #pane-cronform="{ tab }">
+          <CronJobs
+            :key="tab.form?.name || 'new'"
+            class="pane"
+            :form-job="tab.form?.name ?? ''" />
+        </template>
         <!-- the config documents: one whole yaml file in the shared editor, opened by the
              configDocument door (never minted from a menu) -->
         <template #pane-mcpdoc>
@@ -479,6 +487,7 @@
   import AppSidebar from "../../harness/store/ui/AppSidebar.vue";
   import InsightsTab from "../../harness/store/ui/InsightsTab.vue";
   import AgentsPanel from "../../harness/agents/ui/AgentsPanel.vue";
+  import CronJobs from "../../harness/cron/ui/CronJobs.vue";
   // the developer panel is a SHELL-mounted view too: its tab body is a capsule import
   import DeveloperPanel from "../../harness/developer/ui/developer/DeveloperPanel.vue";
   import {
@@ -670,6 +679,7 @@
     validViewerRef,
     viewerTabTitle,
     agentFormTabTitle,
+    cronFormTabTitle,
     type ViewerRef,
   } from "./composables/dockables";
   import {
@@ -683,6 +693,10 @@
   // literal matches harness/agents/ui/agentsRows.ts AGENT_FORM_OPEN_EVENT)
   const AGENT_FORM_OPEN_EVENT = "omega:open-agent-form";
   const AGENT_FORM_CLOSE_EVENT = "omega:close-agent-form";
+  // the Crons tab's door to the cron form pane (the literal matches
+  // harness/cron/ui/edit.ts CRON_FORM_OPEN_EVENT / CRON_FORM_CLOSE_EVENT)
+  const CRON_FORM_OPEN_EVENT = "omega:open-cron-form";
+  const CRON_FORM_CLOSE_EVENT = "omega:close-cron-form";
   const healthy = ref(false);
 
   // the tab capsules' views are static manifest lookups, not imports. A capsule whose ui/
@@ -1316,6 +1330,10 @@
     // the agent form's chip: the agent it edits, or the create voice
     if (tab.component === "agentform") {
       return agentFormTabTitle(tab.form);
+    }
+    // the cron form's chip: the job it edits, or the create voice
+    if (tab.component === "cronform") {
+      return cronFormTabTitle(tab.form);
     }
     const panel = modulePanels.find((p) => p.module === tab.component);
     return panel?.dockable?.title ?? null;
@@ -2101,6 +2119,31 @@
   onUnmounted(() => {
     window.removeEventListener(AGENT_FORM_OPEN_EVENT, onAgentFormOpenEvent);
     window.removeEventListener(AGENT_FORM_CLOSE_EVENT, onAgentFormCloseEvent);
+  });
+
+  // the cron form's door: the empty name is the create form, a name edits that job in the
+  // same pane, pre-filled. The pane opens beside the chat, never inside the list pane.
+  function onCronFormOpenEvent(e: Event) {
+    const detail = (e as CustomEvent).detail as { name?: unknown } | undefined;
+    const name = typeof detail?.name === "string" ? detail.name : "";
+    dock.openFormPane("cronform", { name });
+  }
+  // a save, a delete or a cancel closes its own pane so the list is what stands again. A
+  // pane whose only tab is the form closes whole - a pane's last tab never closeTab's.
+  function onCronFormCloseEvent(e: Event) {
+    const detail = (e as CustomEvent).detail as { name?: unknown } | undefined;
+    const name = typeof detail?.name === "string" ? detail.name : "";
+    const found = findFormTab(rawDock.tree.value, "cronform", name);
+    if (!found) return;
+    const pane = findPane(rawDock.tree.value, found.paneId);
+    if (pane && pane.tabs.length <= 1) rawDock.remove(found.paneId);
+    else rawDock.closeTab(found.paneId, found.index);
+  }
+  window.addEventListener(CRON_FORM_OPEN_EVENT, onCronFormOpenEvent);
+  window.addEventListener(CRON_FORM_CLOSE_EVENT, onCronFormCloseEvent);
+  onUnmounted(() => {
+    window.removeEventListener(CRON_FORM_OPEN_EVENT, onCronFormOpenEvent);
+    window.removeEventListener(CRON_FORM_CLOSE_EVENT, onCronFormCloseEvent);
   });
 
   function openRecentSessionTab() {

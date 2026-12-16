@@ -3,6 +3,15 @@
 
 import type { CronJobWire } from "./toggle";
 
+// the cron form pane's door: the tab's "+" and a row's edit action dispatch the open event
+// (empty name = create); the pane closes itself through the close event. Module UI imports
+// no shell code, so webui/app/app.vue copies the literals (pinned equal by cronpane.test.ts).
+export const CRON_FORM_OPEN_EVENT = "omega:open-cron-form";
+export const CRON_FORM_CLOSE_EVENT = "omega:close-cron-form";
+// a saved or deleted job asks a mounted Crons list to reload: the list and the form are two
+// instances of one component, so the seam is the window event, never shared state.
+export const CRONS_CHANGED_EVENT = "omega:crons-changed";
+
 export interface CronJobWireFull extends CronJobWire {
   kind?: string; // cron | interval (cron when absent)
   minutes?: number; // interval cadence
