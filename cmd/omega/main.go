@@ -365,6 +365,11 @@ func mountRegistry(cfg Config) (*agent.Registry, *agent.Context, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("mount extensions: %w", err)
 	}
+	// The generated command skill follows the mounted command table; a failed write is a
+	// warning here, never a failed help or dispatch (the next mount retries).
+	if _, serr := refreshCommandSkill(cfg, reg.Subcommands(), pctx); serr != nil {
+		fmt.Fprintf(os.Stderr, "omega: command skill: %v\n", serr)
+	}
 	return reg, pctx, nil
 }
 
@@ -651,6 +656,11 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 	gateModuleRoutes(cfg, ctx)
 	// The same switch withdraws the capsule's slash commands from the loop's context.
 	gateModuleCommands(cfg, ctx)
+	// The generated command skill is rebuilt on every runtime boot from the same table
+	// help renders; a failed write warns and never blocks the boot.
+	if _, serr := refreshCommandSkill(cfg, reg.Subcommands(), ctx); serr != nil {
+		fmt.Fprintf(os.Stderr, "omega: command skill: %v\n", serr)
+	}
 	// The registry-toggle adapter needs the one agents plugin instance the mount. The
 	// hook threads as a func, never as the capsule's type - the nm-purity scrub deletes
 	// the whole strand when the capsule leaves, and the host keeps a nil hook (nm-purity
