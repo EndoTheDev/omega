@@ -253,6 +253,16 @@ export function emptyCreateDraft(): AgentCreateDraft {
   };
 }
 
+/** a clone starts from its source's mode and feature switches; the draft defaults fit a fresh scaffold. */
+export function seedCloneFromSource(
+  d: AgentCreateDraft,
+  row: Pick<OmegaAgent, "mode" | "features" | "switches">,
+): AgentCreateDraft {
+  d.mode = row.mode === "one-tool" ? "one-tool" : "normal";
+  d.switches = switchesFrom(row);
+  return d;
+}
+
 export function kindNeedsWake(kind: AgentKind): boolean {
   return kind === "wake";
 }

@@ -4,10 +4,13 @@ import assert from "node:assert/strict";
 
 import {
   AGENT_INHERIT_KINDS,
+  createRequest,
   editDraftFrom,
   editRequest,
+  emptyCreateDraft,
   fieldChips,
   offSwitches,
+  seedCloneFromSource,
   switchesFrom,
   type AgentEditDraft,
   type OmegaAgent,
@@ -162,4 +165,30 @@ test("switchesFrom seeds every served feature and offSwitches keeps only the fal
   assert.deepEqual(offSwitches(switchesFrom(row)), { web: false, "the board": false });
   assert.deepEqual(offSwitches({ memory: true }), {});
   assert.deepEqual(switchesFrom({ ...saved }), {}, "no served features, no switches");
+});
+
+test("a clone source seeds the create draft's mode and switches", () => {
+  const row: OmegaAgent = {
+    ...saved,
+    mode: "one-tool",
+    switches: { "the board": false },
+    features: ["memory", "the board"],
+  };
+  const draft = seedCloneFromSource(emptyCreateDraft(), row);
+  assert.equal(draft.mode, "one-tool", "the clone keeps its source's mode");
+  assert.deepEqual(draft.switches, { memory: true, "the board": false });
+  assert.deepEqual(createRequest({ ...draft, kind: "clone", name: "copy", inherit_from: "scout" }), {
+    path: "/agents",
+    body: {
+      name: "copy",
+      mode: "one-tool",
+      switches: { "the board": false },
+      description: "",
+      inherit_from: "scout",
+    },
+  });
+  // absent mode reads normal; every served feature defaults on
+  const plain = seedCloneFromSource(emptyCreateDraft(), { ...saved, features: ["memory"] });
+  assert.equal(plain.mode, "normal");
+  assert.deepEqual(plain.switches, { memory: true });
 });

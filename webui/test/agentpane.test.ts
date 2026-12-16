@@ -306,6 +306,12 @@ describe("the door and the pane's wiring", () => {
     assert.match(app, /return agentFormTabTitle\(tab\.form\)/, "the chip names the target");
   });
 
+  it("the outlet has no isMobile gate - a narrow viewport gets the same pane as the viewer", () => {
+    const block = app.match(/<template #pane-agentform="\{ tab \}">[\s\S]*?<\/template>/)?.[0] ?? "";
+    assert.ok(block.includes("<AgentsPanel"), "the outlet still mounts the form");
+    assert.ok(!block.includes("isMobile"), "no viewport guard: the + and edit doors work below 360px");
+  });
+
   it("the plus button and the row's edit action both ride the one door", () => {
     assert.match(panel, /@click="openAgentForm\(\)"/, "the plus opens the create form pane");
     assert.match(panel, /@click="openAgentForm\(row\.name\)"/, "the row's edit opens the pane pre-filled");

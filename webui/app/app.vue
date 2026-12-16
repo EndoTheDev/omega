@@ -104,7 +104,6 @@
              the second split pane beside the chat, the same seat files and skills take -->
         <template #pane-agentform="{ tab }">
           <AgentsPanel
-            v-if="!isMobile"
             :key="tab.form?.name || 'new'"
             class="pane"
             :form-agent="tab.form?.name ?? ''" />

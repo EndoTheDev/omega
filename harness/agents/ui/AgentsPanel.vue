@@ -554,7 +554,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import {
   AGENT_FORM_CLOSE_EVENT,
   AGENT_FORM_OPEN_EVENT,
@@ -586,6 +586,7 @@ import {
   fieldChips,
   kindNeedsWake,
   mergedRowDetail,
+  seedCloneFromSource,
   skillOptions,
   toggleChoices,
   toggleOptions,
@@ -667,6 +668,16 @@ function openAgentForm(name = ""): void {
  */
 const cloneCandidates = computed<OmegaAgent[]>(() =>
   cloneSources(profiles.value, create.name),
+);
+
+// picking a clone source seeds the draft's mode and switches from that row
+watch(
+  () => [create.kind, create.inherit_from] as const,
+  ([kind, from]) => {
+    if (kind !== "clone" || !from) return;
+    const row = profiles.value.find((p) => p.name === from);
+    if (row) seedCloneFromSource(create, row);
+  },
 );
 
 /** routes the ONE form by its KIND (createRequest): scaffold and clone POST /agents, wake POST /agents/wake. */
