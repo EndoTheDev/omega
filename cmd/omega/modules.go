@@ -111,6 +111,11 @@ func (m *omegaModules) Toggle(ctx context.Context, name string, enabled bool) er
 		gcfg := m.gateConfig()
 		gateModuleRoutes(gcfg, m.pctx)
 		gateModuleCommands(gcfg, m.pctx)
+		// The command table changed with the toggle: rebuild the generated command skill
+		// and hand the fresh set to the remounted skills service.
+		if _, serr := refreshCommandSkill(gcfg, m.reg.Subcommands(), m.pctx); serr != nil && m.logger != nil {
+			m.logger.Errorf("omega: command skill: %v", serr)
+		}
 	}
 	for _, ch := range m.pctx.Channels {
 		rewire, ok := ch.(core.LiveSeams)
