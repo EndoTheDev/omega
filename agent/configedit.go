@@ -420,14 +420,6 @@ type AgentConfigLayer struct {
 // SecretFree reports whether the file honors the secret-free provider law.
 func (l AgentConfigLayer) SecretFree() bool { return len(l.LegacySecrets) == 0 }
 
-// EffectiveMode is the layer's mode with the absent-field default applied.
-func (l AgentConfigLayer) EffectiveMode() string {
-	if !l.Mode.Set {
-		return ModeNormal
-	}
-	return ModeOrDefault(l.Mode.Value)
-}
-
 // agentLayerFile is the presence-aware decode of one agent layer file. Pointers carry
 // presence: nil = the key is absent, a pointer to "" = the file explicitly set the knob
 // empty. MaxTurns is decoded loosely on purpose: a hand-quoted "42" must not make the
@@ -561,6 +553,25 @@ func normalizeNames(in []string) []string {
 	return out
 }
 
+// validateAgentModeAndSwitches refuses a bad mode value and an unknown feature name
+// in the switches block.
+func validateAgentModeAndSwitches(u AgentConfigUpdates) error {
+	if u.Mode != nil {
+		mode := strings.TrimSpace(*u.Mode)
+		if !ValidMode(mode) {
+			return &AgentConfigScaffoldError{Message: fmt.Sprintf("mode %q is not a mode (want %q or %q)", *u.Mode, ModeNormal, ModeOneTool)}
+		}
+	}
+	if u.Switches != nil {
+		for name := range *u.Switches {
+			if !KnownFeature(name) {
+				return &AgentConfigScaffoldError{Message: fmt.Sprintf("switches names unknown feature %q (want one of: %s)", name, strings.Join(KnownFeatures, ", "))}
+			}
+		}
+	}
+	return nil
+}
+
 // validateAgentUpdates is the refusal lane: every caller's-mistake field answers
 // AgentConfigScaffoldError (the endpoint's 400), never a half write. host is the
 // settings truth the request must respect; visible is the skill registry the agent can
@@ -597,18 +608,8 @@ func validateAgentUpdates(u AgentConfigUpdates, host HostDefinition, visible []s
 	if u.MaxTurns != nil && *u.MaxTurns < 0 {
 		return &AgentConfigScaffoldError{Message: fmt.Sprintf("max_turns %d is negative (want >= 0; 0 means no cap, omit the knob to inherit)", *u.MaxTurns)}
 	}
-	if u.Mode != nil {
-		mode := strings.TrimSpace(*u.Mode)
-		if !ValidMode(mode) {
-			return &AgentConfigScaffoldError{Message: fmt.Sprintf("mode %q is not a mode (want %q or %q)", *u.Mode, ModeNormal, ModeOneTool)}
-		}
-	}
-	if u.Switches != nil {
-		for name := range *u.Switches {
-			if !KnownFeature(name) {
-				return &AgentConfigScaffoldError{Message: fmt.Sprintf("switches names unknown feature %q (want one of: %s)", name, strings.Join(KnownFeatures, ", "))}
-			}
-		}
+	if err := validateAgentModeAndSwitches(u); err != nil {
+		return err
 	}
 	if u.Toggles != nil {
 		for _, name := range *u.Toggles {

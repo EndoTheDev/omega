@@ -520,8 +520,8 @@ func TestUpdateAgentConfigLayerModeAndSwitches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !lay.Mode.Set || lay.Mode.Value != ModeOneTool || lay.EffectiveMode() != ModeOneTool {
-		t.Errorf("layer mode = %+v (effective %q), want one-tool", lay.Mode, lay.EffectiveMode())
+	if !lay.Mode.Set || lay.Mode.Value != ModeOneTool || ModeOrDefault(lay.Mode.Value) != ModeOneTool {
+		t.Errorf("layer mode = %+v (effective %q), want one-tool", lay.Mode, ModeOrDefault(lay.Mode.Value))
 	}
 	if !lay.SwitchesSet || lay.Switches["the board"] || !lay.Switches["memory"] {
 		t.Errorf("layer switches = %v (set %v)", lay.Switches, lay.SwitchesSet)
@@ -550,8 +550,8 @@ func TestUpdateAgentConfigLayerModeAndSwitches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lay.Mode.Set || lay.EffectiveMode() != ModeNormal {
-		t.Errorf("mode after unset = %+v (effective %q), want absent/normal", lay.Mode, lay.EffectiveMode())
+	if lay.Mode.Set || ModeOrDefault(lay.Mode.Value) != ModeNormal {
+		t.Errorf("mode after unset = %+v (effective %q), want absent/normal", lay.Mode, ModeOrDefault(lay.Mode.Value))
 	}
 	if _, ok := lay.Switches["the board"]; ok {
 		t.Errorf("switches after unset still holds the board: %v", lay.Switches)
