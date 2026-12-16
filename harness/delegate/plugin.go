@@ -1,6 +1,8 @@
 package delegate
 
 import (
+	"os"
+
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
 )
@@ -16,6 +18,11 @@ func NewPlugin() *Plugin {
 }
 
 func (p *Plugin) Name() string { return "delegate" }
+
+// Delegate answers the capsule's delegate instance - the running-helper face omega ps and
+// omega stop read and stop through. A capsule that never mounted stays silent: its
+// delegate has no home and no tasks, so it lists nothing and stops nothing.
+func (p *Plugin) Delegate() *Delegate { return p.delegate }
 
 // Description implements agent.Describer.
 func (p *Plugin) Description() string {
@@ -34,6 +41,9 @@ func (p *Plugin) Requires() []string { return []string{"logger"} }
 // MountWithAPI implements agent.APIPlugin.
 func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error {
 	p.delegate.logger = seam[agent.LoggerProvider](ctx, "logger")
+	// The live-helper records sit under the omega home this process booted on: omega ps
+	// and omega stop in another process read and stop them through these files.
+	p.delegate.home = os.Getenv("OMEGA_HOME")
 	// the store seam is an opportunistic capture, NOT a Requires edge. Nil-safe.
 	p.delegate.store = seam[agent.StoreProvider](ctx, "store")
 	// The child is spawned AS an agent, and the agent layer points an unset store at the

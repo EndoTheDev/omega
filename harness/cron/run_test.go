@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -170,5 +171,76 @@ func TestCronRunRoutesRoundtrip(t *testing.T) {
 	(&Plugin{}).handleRun(unmounted, httptest.NewRequest(http.MethodPost, "/cron/run", bytes.NewBufferString(`{"key":"pulse"}`)))
 	if unmounted.Code != http.StatusNotImplemented {
 		t.Fatalf("unmounted run = %d, want 501", unmounted.Code)
+	}
+}
+
+// TestLiveFiresListAndStopByKey pins the omega ps/stop face of the runner: a fire in
+// flight is listed with its key and owning pid, StopFire cancels it here, and the live
+// list is empty once the fire has ended.
+func TestLiveFiresListAndStopByKey(t *testing.T) {
+	r, _, started, canceled := blockingRunner(t)
+	if len(r.Live()) != 0 {
+		t.Fatalf("idle runner listed live fires: %+v", r.Live())
+	}
+	if err := r.RunNow("pulse"); err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("RunNow never started a fire")
+	}
+	fires := r.Live()
+	if len(fires) != 1 || fires[0].Key != "pulse" || fires[0].OwnerPID != os.Getpid() || fires[0].StartedAt == 0 {
+		t.Fatalf("Live() = %+v, want the pulse fire owned by this process", fires)
+	}
+	if err := r.StopFire("pulse"); err != nil {
+		t.Fatalf("StopFire: %v", err)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("StopFire never cancelled the live turn")
+	}
+	waitUntil(t, func() bool { return len(r.Live()) == 0 })
+	if err := r.StopFire("pulse"); !errors.Is(err, ErrJobNotRunning) {
+		t.Fatalf("StopFire on an idle job = %v, want ErrJobNotRunning", err)
+	}
+	if err := r.StopFire("ghost"); !errors.Is(err, ErrJobNotRunning) {
+		t.Fatalf("StopFire on an unknown key = %v, want ErrJobNotRunning", err)
+	}
+}
+
+// TestStopRequestFromAnotherOmegaReachesTheOwner pins the cross-process stop: a runner
+// that does not own the fire queues a stop request on the shared home, the owning
+// runner's poll drains it and cancels the live turn, and the request is gone afterwards.
+func TestStopRequestFromAnotherOmegaReachesTheOwner(t *testing.T) {
+	owner, _, started, canceled := blockingRunner(t)
+	if err := owner.RunNow("pulse"); err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("RunNow never started a fire")
+	}
+
+	other := NewRunner(&Config{Jobs: []Job{{Name: "pulse", Schedule: "0 8 * * *", Prompt: "p"}}}, owner.home)
+	if fires := other.Live(); len(fires) != 1 || fires[0].Key != "pulse" {
+		t.Fatalf("the other omega did not list the fire: %+v", fires)
+	}
+	if err := other.writeStopRequest("pulse"); err != nil {
+		t.Fatalf("writeStopRequest: %v", err)
+	}
+	owner.applyStopRequests()
+	select {
+	case <-canceled:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("the owner never cancelled on the queued stop request")
+	}
+	waitUntil(t, func() bool { return len(other.Live()) == 0 })
+	entries, err := os.ReadDir(other.stopRequestDir())
+	if err == nil && len(entries) != 0 {
+		t.Fatalf("the queued stop request survived the drain: %v", entries)
 	}
 }

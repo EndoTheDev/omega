@@ -69,6 +69,15 @@ func NewPluginWithStore(store *Store) *Plugin {
 
 func (p *Plugin) Store() *Store { return p.store }
 
+// Registry answers the shell registry the mount built: the live background shells omega
+// ps lists and omega stop kills. Nil before mount, or when the capsule is off.
+func (p *Plugin) Registry() *Registry {
+	if p.provider == nil {
+		return nil
+	}
+	return p.provider.reg
+}
+
 func (p *Plugin) Name() string { return "terminal" }
 
 func (p *Plugin) Description() string {

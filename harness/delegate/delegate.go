@@ -3,18 +3,24 @@ package delegate
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
+	"github.com/EndoTheDev/omega/harness/datadir"
 )
 
 // finishedThings is the consumer-side face of the finished-things store.
@@ -42,6 +48,9 @@ type Delegate struct {
 	// trusted reports whether the trust module is mounted, resolved per call. Nil = no live
 	// source (tests): the spawn is never gated.
 	trusted func() bool
+	// home is the omega home the live-helper records live under. "" (a bare test
+	// Delegate, or an unmounted capsule) keeps the state in the tasks map only.
+	home string
 }
 
 type delegateTask struct {
@@ -49,12 +58,30 @@ type delegateTask struct {
 	prompt  string
 	session string // child --session id ("" when no store seam) - the stored, searchable surface
 	cmd     *exec.Cmd
-	out     strings.Builder // child stdout only: the final answer, never stderr noise
-	errOut  strings.Builder // child stderr, kept on the task for status depth
-	mu      sync.Mutex
-	done    bool
-	result  string // the report render (renderResult) a done task keeps for delegate.status
+	pid     int
+	started int64 // unix seconds the child started
+	// cancel ends the child and its process group (the spawn's context cancel).
+	cancel context.CancelFunc
+	out    strings.Builder // child stdout only: the final answer, never stderr noise
+	errOut strings.Builder // child stderr, kept on the task for status depth
+	mu     sync.Mutex
+	done   bool
+	result string // the report render (renderResult) a done task keeps for delegate.status
 }
+
+// RunningTask is one helper in flight: the record omega ps lists and omega stop
+// addresses by id. The child carries no log file of its own (its answer lives in the
+// task), so nothing here names one.
+type RunningTask struct {
+	ID        string `json:"id"`
+	PID       int    `json:"pid"`
+	Session   string `json:"session,omitempty"`
+	StartedAt int64  `json:"started_at"`
+}
+
+// helperStopWait bounds how long Stop waits for a helper that was just signalled to
+// settle before it answers.
+const helperStopWait = 5 * time.Second
 
 // NewDelegate creates a Delegate ready to mount.
 func NewDelegate() *Delegate {
@@ -274,7 +301,7 @@ func (d *Delegate) runDelegateTask(ctx context.Context, args map[string]any) (st
 	cmd.Env = append(cmd.Env, workerStamp(taskID, omegaBin)...)
 	agent.SetupProcessGroupKill(cmd)
 
-	task := &delegateTask{id: taskID, prompt: prompt, session: session, cmd: cmd}
+	task := &delegateTask{id: taskID, prompt: prompt, session: session, cmd: cmd, cancel: cancel, started: time.Now().Unix()}
 	cmd.Stdout = &task.out
 	cmd.Stderr = &task.errOut
 
@@ -282,7 +309,17 @@ func (d *Delegate) runDelegateTask(ctx context.Context, args map[string]any) (st
 	d.tasks[taskID] = task
 	d.mu.Unlock()
 
-	runErr := cmd.Run()
+	// Start + Wait, not Run: the live record needs the child's pid while it runs so
+	// omega ps in another process lists it and omega stop can reach it.
+	var runErr error
+	if startErr := cmd.Start(); startErr != nil {
+		runErr = startErr
+	} else {
+		task.pid = cmd.Process.Pid
+		d.writeLive(task)
+		runErr = cmd.Wait()
+		d.removeLive(taskID)
+	}
 	task.mu.Lock()
 	task.done = true
 	task.result = task.renderResult(runErr)
@@ -408,6 +445,192 @@ func taskSummary(prompt string) string {
 		return string(runes[:statusSummaryClip]) + "..."
 	}
 	return line
+}
+
+// liveDir is the per-task live record directory: <home>/data/helpers. The record of one
+// task is its own file, so two omega processes never rewrite each other's rows.
+func (d *Delegate) liveDir() string {
+	if d.home == "" {
+		return ""
+	}
+	return datadir.DBPath(d.home, "helpers")
+}
+
+// livePath answers the live record file for one helper id ("" when there is no home to
+// write under, or the id is not a filename).
+func (d *Delegate) livePath(id string) string {
+	dir := d.liveDir()
+	if dir == "" || id == "" || strings.ContainsAny(id, `/\`) {
+		return ""
+	}
+	return filepath.Join(dir, id+".json")
+}
+
+// writeLive lands the running task's record so another omega process can list it and
+// stop its pid. Best effort: a failed write costs cross-process visibility, never the task.
+func (d *Delegate) writeLive(t *delegateTask) {
+	path := d.livePath(t.id)
+	if path == "" {
+		return
+	}
+	data, err := json.MarshalIndent(RunningTask{ID: t.id, PID: t.pid, Session: t.session, StartedAt: t.started}, "", "  ")
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		fmt.Fprintf(os.Stderr, "omega delegate: live record dir: %v\n", err)
+		return
+	}
+	if err := agent.WriteFileAtomic(path, data, 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "omega delegate: live record %s: %v\n", path, err)
+	}
+}
+
+// removeLive drops one helper's live record; the task that wrote it owns the removal.
+func (d *Delegate) removeLive(id string) {
+	if path := d.livePath(id); path != "" {
+		_ = os.Remove(path)
+	}
+}
+
+// Running answers the helpers in flight: this process's live tasks plus the records
+// other omega processes wrote into the home. A record whose child pid is gone is stale
+// (the owner died mid-wait) and is dropped.
+func (d *Delegate) Running() []RunningTask {
+	byID := map[string]RunningTask{}
+	if dir := d.liveDir(); dir != "" {
+		entries, err := os.ReadDir(dir)
+		if err == nil {
+			for _, e := range entries {
+				if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+					continue
+				}
+				path := filepath.Join(dir, e.Name())
+				data, rerr := os.ReadFile(path)
+				var rec RunningTask
+				if rerr != nil || json.Unmarshal(data, &rec) != nil || rec.ID == "" {
+					continue
+				}
+				if !pidAlive(rec.PID) {
+					_ = os.Remove(path)
+					continue
+				}
+				byID[rec.ID] = rec
+			}
+		}
+	}
+	d.mu.Lock()
+	for id, t := range d.tasks {
+		t.mu.Lock()
+		done := t.done
+		t.mu.Unlock()
+		if done {
+			continue
+		}
+		if _, ok := byID[id]; ok {
+			continue
+		}
+		byID[id] = RunningTask{ID: id, PID: t.pid, Session: t.session, StartedAt: t.started}
+	}
+	d.mu.Unlock()
+	out := make([]RunningTask, 0, len(byID))
+	for _, rec := range byID {
+		out = append(out, rec)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// Stop stops one running helper by id: a task this process owns is cancelled (its
+// context kill ends the child and its process group), and a helper another omega process
+// spawned is killed by the pid its live record names. The task's live record and the
+// child go together.
+func (d *Delegate) Stop(id string) error {
+	d.mu.Lock()
+	t, ok := d.tasks[id]
+	d.mu.Unlock()
+	if ok {
+		t.mu.Lock()
+		done := t.done
+		t.mu.Unlock()
+		if done {
+			return fmt.Errorf("helper %q already finished", id)
+		}
+		if t.cancel != nil {
+			t.cancel()
+		} else if t.cmd != nil && t.cmd.Process != nil {
+			_ = t.cmd.Process.Kill()
+		}
+		waitUntil(t.isDone, helperStopWait)
+		d.removeLive(id)
+		return nil
+	}
+	path := d.livePath(id)
+	if path == "" {
+		return fmt.Errorf("no running helper with id %q", id)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("no running helper with id %q", id)
+	}
+	var rec RunningTask
+	if err := json.Unmarshal(data, &rec); err != nil || rec.ID != id || !pidAlive(rec.PID) {
+		_ = os.Remove(path)
+		return fmt.Errorf("no running helper with id %q", id)
+	}
+	proc, err := os.FindProcess(rec.PID)
+	if err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("no running helper with id %q (pid %d is gone)", id, rec.PID)
+	}
+	if kerr := proc.Kill(); kerr != nil && !errors.Is(kerr, os.ErrProcessDone) {
+		return fmt.Errorf("stop helper %q (pid %d): %w", id, rec.PID, kerr)
+	}
+	// The kill is the stop: the record goes at once so the next omega ps never lists the
+	// helper the stop was asked for. The owning process's own task end clears its side.
+	_ = os.Remove(path)
+	return nil
+}
+
+func (t *delegateTask) isDone() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.done
+}
+
+// waitUntil polls cond until it holds or the bound passes. The wait finds a hang; the
+// caller decides the outcome either way.
+func waitUntil(cond func() bool, bound time.Duration) bool {
+	deadline := time.Now().Add(bound)
+	for {
+		if cond() {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// pidAlive reports whether pid names a live process. Unix answers with signal 0; on
+// windows FindProcess's OpenProcess already proved the pid exists (a non-Kill signal is
+// unsupported there, so its error carries no liveness).
+func pidAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	if err := p.Signal(syscall.Signal(0)); err != nil {
+		return errors.Is(err, syscall.EPERM)
+	}
+	return true
 }
 
 func (d *Delegate) findOmegaBinary() string {

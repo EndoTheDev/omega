@@ -148,3 +148,7 @@ func homeFile(home string) string {
 
 // Toggleable marks this capsule as a module capsule.
 func (p *Plugin) Toggleable() bool { return true }
+
+// Runner answers the mounted scheduler: the live fires omega ps lists and omega stop
+// stops. Nil before mount, or when the capsule is off.
+func (p *Plugin) Runner() *Runner { return p.runner }

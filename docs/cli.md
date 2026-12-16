@@ -27,6 +27,8 @@ omega update --yes        install the latest stable without a prompt
 omega update --rollback   restore the store snapshot, swap back to omega.bak + health-verify
 omega rollback            alias for omega update --rollback
 omega health          check the server at the configured port
+omega ps              list everything omega runs: background shells, helper agents, scheduled jobs
+omega stop <id>       stop one running item by id (omega ps lists the ids)
 omega kanban          the task board registry (see: omega kanban --help)
 omega crons           scheduled prompts: list, add, edit, delete (see: omega crons --help)
 omega skills          the skills registry: list, read, write, delete (see: omega skills --help)
@@ -591,6 +593,37 @@ whatever is on 8098.
 
 ```bash
 OMEGA_HEALTH_HOST=127.0.0.1 omega health
+```
+
+### `omega ps` and `omega stop`
+
+`omega ps` lists everything omega is running right now: background shell commands
+(`shell.run`), helper agents (`delegate.task`), and scheduled jobs with a fire in
+flight. Each row carries the id, the kind (`shell`, `helper` or `cron`), the age
+and the log file - the shell's log path; a helper or a cron fire has no log of
+its own, and the row prints `(no log)` rather than invent a path. `--json`
+answers the same rows in one object (`rows`, each row `id`, `kind`, `age`, `log`).
+Nothing running prints `no running items`.
+
+`omega stop <id>` stops the listed item that carries the id: a background shell
+through the terminal registry's kill (TERM, then KILL after the grace), a helper
+agent through the delegate capsule (its child is ended), and a scheduled job
+through the cron capsule - the fire in flight is cancelled, the schedule stays
+and the next scheduled time still fires. An unknown id refuses with exit code 2.
+
+Both commands exist in every configuration and need no feature switch: a module
+switched off in settings (`disabled.modules`) owns no items, so its rows simply
+do not appear, and a stop naming an id from such a module refuses like any
+unknown id. The live state is shared across omega processes through the home
+(the shell registry's state file, a live record per running helper child, and a
+live record per running job), so `omega ps` run as a shell command sees what a
+serving omega runs.
+
+```bash
+omega ps
+omega ps --json
+omega stop sh-1734300000-1
+omega stop task-1
 ```
 
 ### `omega mcp` (MCP server entries)
