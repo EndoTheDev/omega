@@ -12,6 +12,9 @@ package main
 //   - --json: one answer object per family, and its ok flag matches the process error.
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -765,6 +768,72 @@ func TestFeatureOffServerRouteRefuses(t *testing.T) {
 	onCtx.ModuleRoutes[0].Handler(rec, httptest.NewRequest(http.MethodGet, "/kanban/cards", nil))
 	if rec.Code != http.StatusOK || !called {
 		t.Errorf("on feature route = status %d called %v, want 200 and the handler run", rec.Code, called)
+	}
+}
+
+// TestLoopFeatureOffCommandRefuses pins the loop's own surface: a feature switched off
+// withdraws its capsule command from the loop context, so /help omits it, the loop's
+// dispatch refuses it before any handler runs, and the handler chain names the feature.
+func TestLoopFeatureOffCommandRefuses(t *testing.T) {
+	t.Setenv("OMEGA_HOME", t.TempDir())
+	ctx := mountCommandChain(t, fullPlugins(t))
+	cfg := DefaultConfig()
+	cfg.Disabled.Features = []string{"scheduled jobs"}
+	gateModuleCommands(cfg, ctx)
+
+	for _, c := range ctx.Commands {
+		if c.Name == "/cron" {
+			t.Fatal("/cron stayed in the loop context with its feature switched off")
+		}
+	}
+	buf := &bytes.Buffer{}
+	lo := &cliLoop{
+		ag:   agent.NewAgent(nil, nil, 8),
+		pctx: ctx,
+		out:  bufio.NewWriter(buf),
+	}
+	lo.printHelp()
+	lo.out.Flush()
+	if strings.Contains(buf.String(), "/cron") {
+		t.Errorf("loop /help still lists /cron with scheduled jobs off:\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "/verdict") {
+		t.Errorf("loop /help dropped an on command:\n%s", buf.String())
+	}
+
+	buf.Reset()
+	if err := lo.commandExtension("/cron", ""); err == nil {
+		t.Fatal("/cron ran in the loop with its feature switched off")
+	}
+	lo.out.Flush()
+	if buf.Len() != 0 {
+		t.Errorf("/cron printed %q, want no handler output", buf.String())
+	}
+
+	// The handler chain refuses the name and names the feature; the cron capsule never
+	// answers.
+	res, err := ctx.CommandHandler(context.Background(), "/cron", "")
+	if err == nil {
+		t.Fatalf("handler chain answered /cron with %q, want the feature refusal", res.Text)
+	}
+	if !strings.Contains(err.Error(), `"scheduled jobs"`) {
+		t.Errorf("handler refusal = %v, want the feature named", err)
+	}
+	if strings.Contains(res.Text, "[cron]") {
+		t.Errorf("the cron handler ran for the off feature: %q", res.Text)
+	}
+
+	// A feature that is still on keeps its command in the loop.
+	onCtx := mountCommandChain(t, fullPlugins(t))
+	gateModuleCommands(DefaultConfig(), onCtx)
+	found := false
+	for _, c := range onCtx.Commands {
+		if c.Name == "/cron" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("gateModuleCommands dropped /cron with scheduled jobs on")
 	}
 }
 

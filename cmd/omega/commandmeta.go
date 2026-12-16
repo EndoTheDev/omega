@@ -7,6 +7,7 @@ package main
 // the handler runs, instead of one check per command.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -390,6 +391,49 @@ func gateModuleRoutes(cfg Config, ctx *core.Context) {
 			w.WriteHeader(http.StatusForbidden)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 		}
+	}
+}
+
+// gateModuleCommands withdraws every capsule slash command whose feature is off for this
+// config and refuses the handler call for it. The loop's dispatch and its /help listing
+// read ctx.Commands, so an off feature's command is unavailable there too, not only on
+// the command line.
+func gateModuleCommands(cfg Config, ctx *core.Context) {
+	if ctx == nil {
+		return
+	}
+	switches := featureSwitches(cfg)
+	off := map[string]string{}
+	for _, info := range ctx.Inventory() {
+		f, ok := featureForModule(info.Name)
+		if !ok || switches.Enabled(f.Name) {
+			continue
+		}
+		for _, name := range info.CommandNames {
+			off[name] = f.Name
+		}
+	}
+	if len(off) == 0 {
+		return
+	}
+	kept := make([]core.ExtensionCommand, 0, len(ctx.Commands))
+	for _, c := range ctx.Commands {
+		if _, isOff := off[c.Name]; isOff {
+			continue
+		}
+		kept = append(kept, c)
+	}
+	ctx.Commands = kept
+	prev := ctx.CommandHandler
+	ctx.CommandHandler = func(c context.Context, name, args string) (core.CommandResult, error) {
+		if feature, isOff := off[name]; isOff {
+			return core.CommandResult{}, fmt.Errorf("%s is not available: the %q feature is switched off for this agent",
+				strings.TrimPrefix(name, "/"), feature)
+		}
+		if prev == nil {
+			return core.CommandResult{}, core.CommandMiss(name)
+		}
+		return prev(c, name, args)
 	}
 }
 

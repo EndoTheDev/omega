@@ -649,6 +649,8 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 	// The per-feature switch refuses a capsule's server routes when its feature is off
 	// for this agent, not only hiding its surface.
 	gateModuleRoutes(cfg, ctx)
+	// The same switch withdraws the capsule's slash commands from the loop's context.
+	gateModuleCommands(cfg, ctx)
 	// The registry-toggle adapter needs the one agents plugin instance the mount. The
 	// hook threads as a func, never as the capsule's type - the nm-purity scrub deletes
 	// the whole strand when the capsule leaves, and the host keeps a nil hook (nm-purity

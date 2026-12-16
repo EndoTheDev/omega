@@ -633,9 +633,11 @@ A command whose feature is switched off for the running agent (by the settings
 file, the agent's `switches` block, or the single tools) is not available: `omega
 <command>` refuses with a clear message and exit code 2 before the handler runs,
 and `omega --help` omits the command (module commands included). `OMEGA_AGENT`
-selects the agent whose switches apply. The same predicate drives the generated
-command skill. The safety boundary stays the workspace boundary and trust; a mode
-or a feature switch only hides a feature.
+selects the agent whose switches apply. The chat loop follows the same gate: a
+capsule slash command for an off feature is withdrawn from `/help` and refused
+on dispatch. The same predicate drives the generated command skill. The safety
+boundary stays the workspace boundary and trust; a mode or a feature switch only
+hides a feature.
 
 ## Home resolution
 
