@@ -16,6 +16,10 @@ type Context struct {
 
 	DisabledTools []string
 
+	// AgentMode is the serving agent's mode (normal or one-tool). The host sets it
+	// from the agent layer so every agent built off this Context runs in the same mode.
+	AgentMode string
+
 	// ToolDescriptions is the agent config's tool_descriptions map: name -> description
 	// overrides applied where the manifest is materialised, so unmapped tools keep the text
 	// their capsule registered. Empty = every tool speaks its registered text.

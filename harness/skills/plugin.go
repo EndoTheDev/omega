@@ -48,6 +48,7 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	sp.SharedDir = cfg.SharedDir
 	sp.SetDisabled(cfg.Disabled)
 	sp.Allow, sp.AllowSet = cfg.Allow, cfg.AllowSet
+	sp.SetMode(cfg.Mode)
 	// The curator reads the provider seam LIVE at consult time.
 	sp.SetProviderFn(func() agent.Provider { return seam[agent.Provider](ctx, "provider") })
 	sp.SetCuratorModel(cfg.CuratorModel)

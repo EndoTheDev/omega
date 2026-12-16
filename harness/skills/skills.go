@@ -24,6 +24,8 @@ type SkillsProvider struct {
 
 	Allow    []string
 	AllowSet bool
+	// Mode is the agent mode (normal or one-tool), guarded by disableMu.
+	Mode string
 
 	providerFn   func() agent.Provider
 	curatorModel string
@@ -56,6 +58,41 @@ func (sp *SkillsProvider) SetDisabled(names []string) {
 }
 
 func (sp *SkillsProvider) SetProviderFn(fn func() agent.Provider) { sp.providerFn = fn }
+
+// SetMode installs the agent mode that decides whether command-line skills load.
+func (sp *SkillsProvider) SetMode(mode string) {
+	sp.disableMu.Lock()
+	defer sp.disableMu.Unlock()
+	sp.Mode = mode
+}
+
+// mode returns the live agent mode snapshot.
+func (sp *SkillsProvider) mode() string {
+	sp.disableMu.RLock()
+	defer sp.disableMu.RUnlock()
+	return sp.Mode
+}
+
+// skillVisible applies the allowlist and the mode's command-line rule to one skill.
+// A command-line skill is visible only in one-tool mode, whatever the allowlist says; a
+// skill without the marker follows the normal allowlist rules and ignores the mode.
+func (sp *SkillsProvider) skillVisible(s Skill) bool {
+	if s.CommandLine() {
+		return sp.mode() == agent.ModeOneTool
+	}
+	if sp.AllowSet {
+		return sp.allowed(s.Name)
+	}
+	return true
+}
+
+// visibilityError names why one skill is not visible to this run.
+func (sp *SkillsProvider) visibilityError(name string, s Skill) error {
+	if s.CommandLine() {
+		return fmt.Errorf("skill %q is a command-line skill and is off outside one-tool mode", name)
+	}
+	return fmt.Errorf("skill %q is not enabled for this agent (its allowlist names %s)", name, sp.allowList())
+}
 
 // provider returns the consult provider for one pass, nil-safe.
 func (sp *SkillsProvider) provider() agent.Provider {
@@ -112,20 +149,25 @@ func (sp *SkillsProvider) LoadSkills(dir string) ([]Skill, error) {
 		seen[s.Name] = true
 		out = append(out, s)
 	}
-	if sp.AllowSet {
-		allowed := make(map[string]bool, len(sp.Allow))
-		for _, name := range sp.Allow {
-			allowed[name] = true
-		}
-		var keep []Skill
-		for _, s := range out {
-			if allowed[s.Name] {
+	oneTool := sp.mode() == agent.ModeOneTool
+	allowed := make(map[string]bool, len(sp.Allow))
+	for _, name := range sp.Allow {
+		allowed[name] = true
+	}
+	var keep []Skill
+	for _, s := range out {
+		if s.CommandLine() {
+			if oneTool {
 				keep = append(keep, s)
 			}
+			continue
 		}
-		return keep, nil
+		if sp.AllowSet && !allowed[s.Name] {
+			continue
+		}
+		keep = append(keep, s)
 	}
-	return out, nil
+	return keep, nil
 }
 
 // ListSkills is the read-only inspector snapshot: a fresh scan of the configured
@@ -420,14 +462,13 @@ func (sp *SkillsProvider) writePatched(path, content string) (string, error) {
 
 // ReadSkill is the single-content read seam.
 func (sp *SkillsProvider) ReadSkill(name string) (Skill, error) {
-	// The explicit allowlist is the agent's whole registry.
-	if sp.AllowSet && !sp.allowed(name) {
-		return Skill{}, fmt.Errorf("skill %q is not enabled for this agent (its allowlist names %s)", name, sp.allowList())
-	}
 	skillFile, err := sp.resolveSkillFile(name)
 	if err != nil {
 		// A user file wins the name; only when none answers does a module's set.
 		if s, _, ok := sp.moduleSkill(name); ok {
+			if !sp.skillVisible(s) {
+				return Skill{}, sp.visibilityError(name, s)
+			}
 			return s, nil
 		}
 		return Skill{}, err
@@ -438,6 +479,9 @@ func (sp *SkillsProvider) ReadSkill(name string) (Skill, error) {
 	}
 	s.Name = name
 	s.Dir = filepath.Dir(skillFile)
+	if !sp.skillVisible(s) {
+		return Skill{}, sp.visibilityError(name, s)
+	}
 	return s, nil
 }
 
@@ -499,6 +543,9 @@ func (sp *SkillsProvider) runRead(ctx context.Context, args map[string]any) (str
 		}
 		s.Name = name
 		s.Dir = filepath.Join(dir, name)
+		if !sp.skillVisible(s) {
+			return "", sp.visibilityError(name, s)
+		}
 		TouchUsage(dir, name, "read", s.Author)
 		return formatSkill(s), nil
 	}
@@ -506,6 +553,9 @@ func (sp *SkillsProvider) runRead(ctx context.Context, args map[string]any) (str
 	// Only an absent name falls through - a corrupt user file is read as its error.
 	if lastIsNotExist || len(dirs) == 0 {
 		if s, _, ok := sp.moduleSkill(name); ok {
+			if !sp.skillVisible(s) {
+				return "", sp.visibilityError(name, s)
+			}
 			return formatSkill(s), nil
 		}
 	}

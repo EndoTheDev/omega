@@ -98,6 +98,36 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		tools = cut
 	}
 
+	// The mode cut on the FINISHED set: a one-tool run offers exactly the shell family,
+	// whatever the deny fold, the gate or the tool selection left. Names cut here join
+	// the prompt fold below, so a tool the model cannot call is never advertised.
+	var modeFold []string
+	if opts.Mode == agent.ModeOneTool {
+		kept := make(map[string]core.Tool, len(agent.OneToolTools))
+		for _, name := range agent.OneToolTools {
+			if t, ok := tools[name]; ok {
+				kept[name] = t
+			}
+		}
+		seen := make(map[string]bool, len(tools))
+		for name := range tools {
+			seen[name] = true
+			if _, ok := kept[name]; !ok {
+				modeFold = append(modeFold, name)
+			}
+		}
+		for _, name := range core.ToolNames(opts.ExtensionInfos) {
+			if !seen[name] {
+				seen[name] = true
+				if _, ok := kept[name]; !ok {
+					modeFold = append(modeFold, name)
+				}
+			}
+		}
+		sort.Strings(modeFold)
+		tools = kept
+	}
+
 	// Description overrides ride the FINISHED set: an override can rename a built-in, a
 	// capsule tool or a provider-supplied one without any of them re-registering. The
 	// helper copies, so the caller's registry stays untouched.
@@ -135,13 +165,14 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		fold := opts.DisabledTools
 		if agent.Toolless(ctx) {
 			fold = core.ToolNames(opts.ExtensionInfos)
-		} else if len(gated) > 0 {
-			// The gate cut rides the prompt fold too: a provider-landed tool the gate took
-			// off the wire must not render as offered in the Tools section.
+		} else if len(gated) > 0 || len(modeFold) > 0 {
+			// The gate cut and the mode cut ride the prompt fold too: a tool the run
+			// cannot call must not render as offered in the Tools section.
 			fold = append([]string{}, fold...)
 			for name := range gated {
 				fold = append(fold, name)
 			}
+			fold = append(fold, modeFold...)
 		}
 		build := core.PromptBuildOptions{
 			CWD:            opts.CWD,

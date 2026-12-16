@@ -20,6 +20,14 @@ type Skill struct {
 	Module string
 }
 
+// AuthorGenerated marks a command-line skill: a skill whose SKILL.md frontmatter carries
+// `author: generated`. The one-tool mode switches this class on; normal mode switches it
+// off. That marker is the only thing that makes a skill a command-line skill.
+const AuthorGenerated = "generated"
+
+// CommandLine reports whether the skill belongs to the command-line class.
+func (s Skill) CommandLine() bool { return s.Author == AuthorGenerated }
+
 // ContributeSkills registers one module's skill tree: root is walked for folders that
 // hold a SKILL.md, and each is one skill named by its folder (the main folder first,
 // then its parts, both in walk order). The content is read once, here - the set is a

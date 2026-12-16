@@ -7,15 +7,19 @@ package main
 // the handler runs, instead of one check per command.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
 )
 
 // builtinCommands is the whole built-in command set. `run`'s switch, the global help and
@@ -200,6 +204,239 @@ var appFeatures = []appFeature{
 	{Name: "chat search"},
 }
 
+func init() {
+	agent.SetKnownFeatures(featureNames())
+}
+
+// featureNames lists the feature names of appFeatures in table order.
+func featureNames() []string {
+	out := make([]string, 0, len(appFeatures))
+	for _, f := range appFeatures {
+		out = append(out, f.Name)
+	}
+	return out
+}
+
+// featureForCommand answers the feature whose command is command.
+func featureForCommand(command string) (appFeature, bool) {
+	for _, f := range appFeatures {
+		if f.Command != "" && f.Command == command {
+			return f, true
+		}
+	}
+	return appFeature{}, false
+}
+
+// featureForModule answers the feature that owns a capsule's module name. The cron
+// capsule's module is "cron" while its command is "crons"; the rest match by command.
+func featureForModule(module string) (appFeature, bool) {
+	if module == "" {
+		return appFeature{}, false
+	}
+	for _, f := range appFeatures {
+		if f.Command == module || (f.Name == module && f.Command != "") {
+			return f, true
+		}
+	}
+	if module == "cron" {
+		return featureForCommand("crons")
+	}
+	if f, ok := featureByName("web"); ok && module == "web" {
+		return f, true
+	}
+	return appFeature{}, false
+}
+
+// featureByName answers one feature by its list name.
+func featureByName(name string) (appFeature, bool) {
+	for _, f := range appFeatures {
+		if f.Name == name {
+			return f, true
+		}
+	}
+	return appFeature{}, false
+}
+
+// featureTools maps each tool-backed feature to the built-in tool names that belong to
+// it. The weak level of the switch reads this map: the feature is off when every one of
+// its tools is disabled in settings.
+var featureTools = map[string][]string{
+	"memory":    {"memory.add", "memory.replace", "memory.remove", "memory.batch"},
+	"the board": {"kanban.list", "kanban.create", "kanban.update", "kanban.complete", "kanban.comment", "kanban.delete", "kanban.batch"},
+	"skills":    {"skills.read", "skills.write", "skills.update", "skills.curate"},
+	"web":       {"web.search", "web.fetch"},
+}
+
+// featureModuleName answers the capsule module that backs a feature's command.
+func featureModuleName(f appFeature) string {
+	if f.Command == "crons" {
+		return "cron"
+	}
+	if f.Command != "" {
+		return f.Command
+	}
+	if f.Name == "web" {
+		return "web"
+	}
+	return ""
+}
+
+// featureSwitches resolves the three switch levels for one config: the settings file,
+// the agent's own switches, and the single tools.
+func featureSwitches(cfg Config) agent.FeatureSwitches {
+	host := map[string]bool{}
+	for _, name := range cfg.Disabled.Features {
+		host[name] = false
+	}
+	for _, f := range appFeatures {
+		module := featureModuleName(f)
+		if module != "" && slices.Contains(cfg.Disabled.Modules, module) {
+			host[f.Name] = false
+		}
+	}
+	agentLevel := map[string]bool{}
+	source := cfg.Switches
+	if cfg.agentName != "" {
+		source = cfg.agentSwitches
+	}
+	for feature, on := range source {
+		agentLevel[feature] = on
+	}
+	toolsLevel := map[string]bool{}
+	for feature, names := range featureTools {
+		if len(names) == 0 {
+			continue
+		}
+		allOff := true
+		for _, name := range names {
+			if !slices.Contains(cfg.Disabled.Tools, name) {
+				allOff = false
+				break
+			}
+		}
+		toolsLevel[feature] = !allOff
+	}
+	return agent.FeatureSwitches{Host: host, Agent: agentLevel, Tools: toolsLevel}
+}
+
+// commandEnabled reports whether a command is available for the running agent: the one
+// predicate the CLI gate, the help renderer and the generated command skill read. A
+// command that names no feature is always available.
+func commandEnabled(cfg Config, command string) bool {
+	f, ok := featureForCommand(command)
+	if !ok {
+		return true
+	}
+	return featureSwitches(cfg).Enabled(f.Name)
+}
+
+// featureOffRefusal is the clear refusal for a command whose feature is off.
+func featureOffRefusal(command string) error {
+	f, ok := featureForCommand(command)
+	if ok {
+		return usageRefusal(fmt.Errorf("%s is not available: the %q feature is switched off for this agent", command, f.Name))
+	}
+	return usageRefusal(fmt.Errorf("%s is not available", command))
+}
+
+// gateCommand refuses a command whose feature is off before its handler runs. A
+// capsule command switched off in settings keeps the settings message.
+func gateCommand(cfg Config, command string) error {
+	if commandEnabled(cfg, command) {
+		return nil
+	}
+	f, _ := featureForCommand(command)
+	if slices.Contains(cfg.Disabled.Modules, featureModuleName(f)) && isModuleCommandName(command) {
+		return switchedOffCommand(command)
+	}
+	return featureOffRefusal(command)
+}
+
+// gateCommandFromArgs resolves the config for this invocation and gates the command.
+func gateCommandFromArgs(args []string, command string) error {
+	if _, ok := featureForCommand(command); !ok {
+		return nil
+	}
+	cfg, err := LoadConfig(resolveConfigPath(parseConfigFlag(args)))
+	if err != nil {
+		return nil // a config that does not load fails later, with its own error
+	}
+	if err := resolveHomePaths(&cfg); err != nil {
+		return nil
+	}
+	if name := resolveAgentName(); name != "" {
+		if err := ApplyAgentLayer(&cfg, omegaHome(), name); err != nil {
+			return nil // a broken layer fails on the command's own path, with its own error
+		}
+	}
+	return gateCommand(cfg, command)
+}
+
+// gateModuleRoutes wraps every capsule route whose feature is off for this config: the
+// request is refused before the capsule handler runs.
+func gateModuleRoutes(cfg Config, ctx *core.Context) {
+	if ctx == nil {
+		return
+	}
+	switches := featureSwitches(cfg)
+	for i := range ctx.ModuleRoutes {
+		rt := &ctx.ModuleRoutes[i]
+		f, ok := featureForModule(rt.Module)
+		if !ok || switches.Enabled(f.Name) {
+			continue
+		}
+		message := fmt.Sprintf("the %q feature is switched off for this agent", f.Name)
+		rt.Handler = func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
+		}
+	}
+}
+
+// gateModuleCommands withdraws every capsule slash command whose feature is off for this
+// config and refuses the handler call for it. The loop's dispatch and its /help listing
+// read ctx.Commands, so an off feature's command is unavailable there too, not only on
+// the command line.
+func gateModuleCommands(cfg Config, ctx *core.Context) {
+	if ctx == nil {
+		return
+	}
+	switches := featureSwitches(cfg)
+	off := map[string]string{}
+	for _, info := range ctx.Inventory() {
+		f, ok := featureForModule(info.Name)
+		if !ok || switches.Enabled(f.Name) {
+			continue
+		}
+		for _, name := range info.CommandNames {
+			off[name] = f.Name
+		}
+	}
+	if len(off) == 0 {
+		return
+	}
+	kept := make([]core.ExtensionCommand, 0, len(ctx.Commands))
+	for _, c := range ctx.Commands {
+		if _, isOff := off[c.Name]; isOff {
+			continue
+		}
+		kept = append(kept, c)
+	}
+	ctx.Commands = kept
+	prev := ctx.CommandHandler
+	ctx.CommandHandler = func(c context.Context, name, args string) (core.CommandResult, error) {
+		if feature, isOff := off[name]; isOff {
+			return core.CommandResult{}, fmt.Errorf("%s is not available: the %q feature is switched off for this agent",
+				strings.TrimPrefix(name, "/"), feature)
+		}
+		if prev == nil {
+			return core.CommandResult{}, core.CommandMiss(name)
+		}
+		return prev(c, name, args)
+	}
+}
+
 // helpHead is the part of the global help that is not a command line.
 const helpHead = `omega - a Go event-stream agent (Pi/Tau port)
 
@@ -242,9 +479,18 @@ var helpText = renderGlobalHelp()
 // renderGlobalHelp is the global help: the fixed head, one line per built-in read from
 // the table, the flag reference, and (appended by printHelp) the mounted module commands.
 func renderGlobalHelp() string {
+	return renderGlobalHelpFor(DefaultConfig())
+}
+
+// renderGlobalHelpFor renders the global help with the commands whose feature is off
+// omitted: a command that is unavailable is not listed.
+func renderGlobalHelpFor(cfg Config) string {
 	var b strings.Builder
 	b.WriteString(helpHead)
 	for _, d := range builtinCommands {
+		if !commandEnabled(cfg, d.Name) {
+			continue
+		}
 		line := "  " + d.Usage[0]
 		gap := "  "
 		if w := utf8.RuneCountInString(line); w < helpSummaryCol {

@@ -17,13 +17,13 @@ const CompressToolName = "compress"
 // are the context's tier structure, never retired by their timestamp; the wire is derived
 // from them.
 type ContextBlock struct {
-	ID      string   `json:"id"`
-	Tier    int      `json:"tier"`
-	From    int64    `json:"from"`
-	To      int64    `json:"to"`
-	Keep    int64    `json:"keep,omitempty"`
-	Call    int64    `json:"call,omitempty"`
-	Carrier int64    `json:"carrier,omitempty"`
+	ID      string `json:"id"`
+	Tier    int    `json:"tier"`
+	From    int64  `json:"from"`
+	To      int64  `json:"to"`
+	Keep    int64  `json:"keep,omitempty"`
+	Call    int64  `json:"call,omitempty"`
+	Carrier int64  `json:"carrier,omitempty"`
 	// Before and After are the compact's token numbers on one scale: Before is the
 	// conversation's count when the compact started (the number the start line logs),
 	// After is that count minus what the summarizer read plus what its summary costs.
@@ -93,7 +93,7 @@ func FoldTarget(blocks []ContextBlock) (tier int, sources []string) {
 }
 
 type Session struct {
-	ID string `json:"id"`
+	ID       string `json:"id"`
 	ParentID string `json:"parent_id,omitempty"`
 	// DelegateParent is the DELEGATE lineage - metadata for lineage display only; a delegate
 	// child never inherits its parent's history.
@@ -119,7 +119,7 @@ type Session struct {
 	ContextStart string `json:"context_start,omitempty"`
 
 	ContextSummary string `json:"context_summary,omitempty"`
-	LastReadAt string `json:"last_read_at,omitempty"`
+	LastReadAt     string `json:"last_read_at,omitempty"`
 
 	// TitleState tracks generated-title maturity: rows that already carried a label were
 	// migrated straight to 2, because a manual label is never retitled.
@@ -128,6 +128,10 @@ type Session struct {
 	// Agent is the profile this session is bound to, fixed at creation: a session never
 	// switches agents mid-conversation.
 	Agent string `json:"agent,omitempty"`
+
+	// Mode is the agent mode this chat was created under, fixed at creation: changing
+	// the agent's mode later never rewrites an existing chat.
+	Mode string `json:"mode,omitempty"`
 
 	// LastRun is the status bar's run telemetry, computed at run end from reported usage; nil
 	// until such a run completes, so a fresh session never carries phantom rates.
@@ -189,6 +193,6 @@ type SearchResult struct {
 	// be ambiguous.
 	Matches []SearchMatch `json:"matches,omitempty"`
 
-	Title bool `json:"title"`
+	Title   bool `json:"title"`
 	Summary bool `json:"summary"`
 }

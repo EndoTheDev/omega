@@ -57,18 +57,21 @@ const SoulFileName = "soul.md"
 // memory.md (0 = no memory written yet - the file is only ever created by an actual
 // memory write, never seeded); SoulSize is the same for soul.md.
 type Profile struct {
-	Name             string   `json:"name"`
-	Dir              string   `json:"dir"`
-	Description      string   `json:"description,omitempty"`
-	ProviderInstance string   `json:"provider_instance,omitempty"`
-	ModelName        string   `json:"model_name,omitempty"`
-	Toggles          []string `json:"toggles,omitempty"`
-	SkillsAllow      []string `json:"skills_allow,omitempty"`
-	Inherits         []string `json:"inherits,omitempty"`
-	SkillCount       int      `json:"skill_count"`
-	Skills           []string `json:"skills,omitempty"`
-	MemorySize       int      `json:"memory_size"`
-	SoulSize         int      `json:"soul_size"`
+	Name             string          `json:"name"`
+	Dir              string          `json:"dir"`
+	Description      string          `json:"description,omitempty"`
+	ProviderInstance string          `json:"provider_instance,omitempty"`
+	ModelName        string          `json:"model_name,omitempty"`
+	Mode             string          `json:"mode"`
+	Switches         map[string]bool `json:"switches,omitempty"`
+	Features         []string        `json:"features,omitempty"`
+	Toggles          []string        `json:"toggles,omitempty"`
+	SkillsAllow      []string        `json:"skills_allow,omitempty"`
+	Inherits         []string        `json:"inherits,omitempty"`
+	SkillCount       int             `json:"skill_count"`
+	Skills           []string        `json:"skills,omitempty"`
+	MemorySize       int             `json:"memory_size"`
+	SoulSize         int             `json:"soul_size"`
 	// Filled by store-holding callers (never LoadProfiles):
 	SessionCount int    `json:"session_count"`
 	LastActivity string `json:"last_activity,omitempty"`
@@ -82,12 +85,14 @@ type Profile struct {
 // agentConfig is the subset of an agent's config/config.yaml this package parses.
 type agentConfig struct {
 	Description string `yaml:"description"`
+	Mode        string `yaml:"mode"`
 	Provider    struct {
 		Instance  string `yaml:"instance"`
 		ModelName string `yaml:"model_name"`
 	} `yaml:"provider"`
-	Toggles []string `yaml:"toggles"`
-	Skills  *struct {
+	Switches map[string]bool `yaml:"switches"`
+	Toggles  []string        `yaml:"toggles"`
+	Skills   *struct {
 		Allow []string `yaml:"allow"`
 	} `yaml:"skills"`
 	Inherit *AgentInherit `yaml:"inherit"`
@@ -316,6 +321,17 @@ const defaultAgentConfigTemplate = `# omega agent: %s
 #     soul: false
 #     user: false
 #     memory: false
+#
+# MODE: normal (many tools) or one-tool (the shell alone plus the generated
+# command-line skills). Absent means normal.
+#
+#   mode: normal
+#
+# FEATURE SWITCHES: one entry per feature name; absent means on unless the
+# host settings switch it off.
+#
+#   switches:
+#     the board: false
 description: %q
 `
 
@@ -483,17 +499,20 @@ func CloneAgent(home, src, dst, description string) error {
 // names is a COPY, never a link:
 //
 // config/ the whole directory - the definition layer AND the
-//	             hand-owned files beside it (crons.yaml schedules; per
-//	             the cron law the agent has no tool that can rewrite
-//	             them). Main's config.yaml is the one exclusion: it is
-//	             the host definition and carries the provider secret.
+//
+//	hand-owned files beside it (crons.yaml schedules; per
+//	the cron law the agent has no tool that can rewrite
+//	them). Main's config.yaml is the one exclusion: it is
+//	the host definition and carries the provider secret.
+//
 // skills/ the source's own skill tree
 // personas memory.md, user.md, soul.md
 // data/*.db every store the agent owns, snapshotted through SQLite:
-//	             omega.db (sessions), notifications.db, kanban.db and
-//	             ledger.db. The -wal/-shm sidecars are NOT copied; the
-//	             snapshot carries the wal's committed frames into the
-//	             destination file.
+//
+//	omega.db (sessions), notifications.db, kanban.db and
+//	ledger.db. The -wal/-shm sidecars are NOT copied; the
+//	snapshot carries the wal's committed frames into the
+//	destination file.
 //
 // A store copied here is the CLONE's own from that instant - main's
 // included: cloning main copies main's stores, which are the host's
@@ -709,7 +728,21 @@ func LoadProfile(home, name string) (Profile, error) {
 // home-root memory.md; a pre-migration home that still holds agents/default also counts
 // its copy so the panel never shows a phantom zero between boots.
 func mainProfile(home string) Profile {
-	p := Profile{Name: DefaultAgentName, Dir: home}
+	p := Profile{Name: DefaultAgentName, Dir: home, Mode: ModeNormal, Features: append([]string(nil), KnownFeatures...)}
+	if data, err := os.ReadFile(AgentConfigPath(home, DefaultAgentName)); err == nil {
+		var cfg agentConfig
+		if yaml.Unmarshal(data, &cfg) == nil {
+			if ValidMode(strings.TrimSpace(cfg.Mode)) {
+				p.Mode = strings.TrimSpace(cfg.Mode)
+			}
+			if len(cfg.Switches) > 0 {
+				p.Switches = make(map[string]bool, len(cfg.Switches))
+				for name, on := range cfg.Switches {
+					p.Switches[name] = on
+				}
+			}
+		}
+	}
 	for _, mem := range []string{filepath.Join(home, "memory.md"), filepath.Join(home, "agents", "default", "memory.md")} {
 		if fi, err := os.Stat(mem); err == nil && fi.Size() > 0 {
 			p.MemorySize = int(fi.Size())
@@ -726,7 +759,7 @@ func mainProfile(home string) Profile {
 
 // loadProfile parses one existing agent home.
 func loadProfile(home, name string) Profile {
-	p := Profile{Name: name, Dir: AgentDir(home, name), Wake: true}
+	p := Profile{Name: name, Dir: AgentDir(home, name), Wake: true, Mode: ModeNormal, Features: append([]string(nil), KnownFeatures...)}
 	var inherit AgentInherit
 	if data, err := os.ReadFile(AgentConfigPath(home, name)); err == nil {
 		var cfg agentConfig
@@ -734,6 +767,15 @@ func loadProfile(home, name string) Profile {
 			p.Description = strings.TrimSpace(cfg.Description)
 			p.ProviderInstance = strings.TrimSpace(cfg.Provider.Instance)
 			p.ModelName = strings.TrimSpace(cfg.Provider.ModelName)
+			if ValidMode(strings.TrimSpace(cfg.Mode)) {
+				p.Mode = strings.TrimSpace(cfg.Mode)
+			}
+			if len(cfg.Switches) > 0 {
+				p.Switches = make(map[string]bool, len(cfg.Switches))
+				for feature, on := range cfg.Switches {
+					p.Switches[feature] = on
+				}
+			}
 			p.Toggles = normalizeNames(cfg.Toggles)
 			if cfg.Skills != nil {
 				p.SkillsAllow = normalizeNames(cfg.Skills.Allow)

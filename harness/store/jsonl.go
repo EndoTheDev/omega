@@ -93,6 +93,7 @@ type fileLine struct {
 	CreatedAt      string `json:"created_at,omitempty"`
 	UpdatedAt      string `json:"updated_at,omitempty"`
 	Agent          string `json:"agent,omitempty"`
+	Mode           string `json:"mode,omitempty"`
 	Listed         *bool  `json:"listed,omitempty"`
 	LastReadAt     string `json:"last_read_at,omitempty"`
 
@@ -377,6 +378,7 @@ func foldReader(r io.Reader) (folded, error) {
 				CreatedAt:      line.CreatedAt,
 				UpdatedAt:      line.UpdatedAt,
 				Agent:          line.Agent,
+				Mode:           line.Mode,
 				LastReadAt:     line.LastReadAt,
 				MachineOwned:   line.Listed != nil && !*line.Listed,
 			}

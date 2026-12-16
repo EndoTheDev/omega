@@ -104,6 +104,24 @@ func ApplyAgentLayer(cfg *Config, home, name string) error {
 	if !lay.SecretFree() {
 		return fmt.Errorf("agent config %s carries %s - agent configs are secret-free: type, host and api_key are defined once in settings; reference an instance with provider.instance, and scrub the legacy keys with unset: [\"provider.api_key\"] etc.", name, strings.Join(lay.LegacySecrets, ", "))
 	}
+	// MODE: a secondary agent never inherits main's mode - absent is the normal default.
+	if lay.Mode.Set && !agent.ValidMode(lay.Mode.Value) {
+		return fmt.Errorf("agent config %s: mode %q is not a mode (want %q or %q)", name, lay.Mode.Value, agent.ModeNormal, agent.ModeOneTool)
+	}
+	cfg.Mode = ""
+	if lay.Mode.Set {
+		cfg.Mode = lay.Mode.Value
+	}
+	for feature := range lay.Switches {
+		if !agent.KnownFeature(feature) {
+			return fmt.Errorf("agent config %s: switches names unknown feature %q (want one of: %s)", name, feature, strings.Join(agent.KnownFeatures, ", "))
+		}
+	}
+	cfg.agentSwitches = make(map[string]bool, len(lay.Switches))
+	for feature, on := range lay.Switches {
+		cfg.agentSwitches[feature] = on
+	}
+	cfg.agentSwitchesSet = lay.SwitchesSet
 	// PROVIDER = A REFERENCED INSTANCE.
 	if lay.ProviderInstance.Set {
 		inst := lay.ProviderInstance.Value

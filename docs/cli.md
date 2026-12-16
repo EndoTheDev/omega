@@ -627,6 +627,20 @@ Accepted before or after the subcommand:
 `--config=<p>` forms work. No subcommand has its own `--help` -
 flags are per-subcommand documented here.
 
+## Feature gate
+
+A command whose feature is switched off for the running agent (by the settings
+file, the agent's `switches` block, or the single tools) is not available: `omega
+<command>` refuses with a clear message and exit code 2 before the handler runs,
+and `omega --help` omits the command (module commands included). `OMEGA_AGENT`
+selects the agent whose switches apply. The chat loop follows the same gate: a
+capsule slash command for an off feature is withdrawn from `/help` and refused
+on dispatch. The same predicate drives the generated command skill. A runtime
+module toggle cannot switch an off feature back on: `PUT /modules/{name}` refuses
+to enable a capsule whose feature is off, and a successful toggle re-applies the
+gates before the channel re-wires. The safety boundary stays the workspace
+boundary and trust; a mode or a feature switch only hides a feature.
+
 ## Home resolution
 
 omega runs everything out of one **home** directory (config, databases,

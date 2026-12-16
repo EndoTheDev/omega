@@ -903,7 +903,7 @@ func (p *modelRecorder) SetThinkingLevel(string) {}
 func (p *modelRecorder) WithThinkingLevel(string) Provider {
 	return p
 }
-func (p *modelRecorder) ListModels() ([]string, error)    { return nil, nil }
+func (p *modelRecorder) ListModels() ([]string, error)     { return nil, nil }
 func (p *modelRecorder) ModelInfo() (llm.ModelInfo, error) { return llm.ModelInfo{}, nil }
 
 func (p *modelRecorder) WithModel(model string) Provider {
@@ -959,5 +959,88 @@ func TestRunNonNilWhileRunActive(t *testing.T) {
 
 	if got := len(sink.snapshot()); got != 2 {
 		t.Fatalf("provider calls = %d, want 2", got)
+	}
+}
+
+// modeCaptureLoop records the mode and tool list a run was offered.
+type modeCaptureLoop struct {
+	mode  string
+	tools map[string]core.Tool
+}
+
+func (l *modeCaptureLoop) Run(_ context.Context, opts LoopOptions) error {
+	l.mode = opts.Mode
+	l.tools = opts.Tools
+	opts.Events <- core.AgentStart{Type: "agent_start"}
+	opts.Events <- core.AgentEnd{Type: "agent_end", FinishReason: "stop"}
+	return nil
+}
+
+// sessionModeStore answers SessionMode from a fixed mode table; the rest of the store
+// interface is unused by the mode read.
+type sessionModeStore struct {
+	StoreProvider
+	modes map[string]string
+}
+
+func (s sessionModeStore) SessionMode(_ context.Context, id string) (string, error) {
+	return s.modes[id], nil
+}
+
+// TestRunModeFollowsTheAgentAndItsSession pins the mode contract on the agent: a run
+// with no session uses the agent's current mode, a run against a session uses the mode
+// that chat recorded at creation, and changing the agent's mode never rewrites an
+// existing chat's mode.
+func TestRunModeFollowsTheAgentAndItsSession(t *testing.T) {
+	provider := NewFakeProvider("fake")
+	store := sessionModeStore{modes: map[string]string{"s-old": ModeOneTool, "s-new": ModeNormal}}
+	ag := NewAgent(provider, nil, 0)
+	loop := &modeCaptureLoop{}
+	ag.SetLoopProvider(loop)
+	ag.SetSessionStore(store)
+	ag.SetMode(ModeNormal)
+
+	collect(t, ag.Run(context.Background(), []core.Message{core.NewUser("hi")}, nil))
+	if loop.mode != ModeNormal {
+		t.Fatalf("one-shot run mode = %q, want the agent's normal", loop.mode)
+	}
+	oldCtx := WithSessionID(context.Background(), "s-old")
+	collect(t, ag.Run(oldCtx, []core.Message{core.NewUser("hi")}, nil))
+	if loop.mode != ModeOneTool {
+		t.Fatalf("old chat run mode = %q, want its recorded one-tool", loop.mode)
+	}
+	newCtx := WithSessionID(context.Background(), "s-new")
+	collect(t, ag.Run(newCtx, []core.Message{core.NewUser("hi")}, nil))
+	if loop.mode != ModeNormal {
+		t.Fatalf("new chat run mode = %q, want its recorded normal", loop.mode)
+	}
+
+	// Changing the agent's mode leaves both chats on their recorded modes; a
+	// sessionless run follows the new agent mode.
+	ag.SetMode(ModeOneTool)
+	collect(t, ag.Run(oldCtx, []core.Message{core.NewUser("hi")}, nil))
+	if loop.mode != ModeOneTool {
+		t.Fatalf("old chat after agent flip = %q, want one-tool", loop.mode)
+	}
+	collect(t, ag.Run(newCtx, []core.Message{core.NewUser("hi")}, nil))
+	if loop.mode != ModeNormal {
+		t.Fatalf("new chat after agent flip = %q, want its recorded normal", loop.mode)
+	}
+	collect(t, ag.Run(context.Background(), []core.Message{core.NewUser("hi")}, nil))
+	if loop.mode != ModeOneTool {
+		t.Fatalf("one-shot after agent flip = %q, want one-tool", loop.mode)
+	}
+}
+
+// TestNewFromContextCarriesTheAgentMode pins the mode ride: the host stamps the mode on
+// the Context so a serving channel's own agent runs in the same mode as the host agent.
+func TestNewFromContextCarriesTheAgentMode(t *testing.T) {
+	one := NewFromContext(&Context{AgentMode: ModeOneTool}, AgentOptions{})
+	if one.Mode() != ModeOneTool {
+		t.Errorf("Context AgentMode one-tool -> agent mode %q, want one-tool", one.Mode())
+	}
+	absent := NewFromContext(&Context{}, AgentOptions{})
+	if absent.Mode() != ModeNormal {
+		t.Errorf("absent Context AgentMode -> agent mode %q, want normal", absent.Mode())
 	}
 }

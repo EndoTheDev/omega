@@ -25,9 +25,9 @@ import (
 	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/api"
 	"github.com/EndoTheDev/omega/core"
+	"github.com/EndoTheDev/omega/harness/agents"
 	browserModule "github.com/EndoTheDev/omega/harness/browser"
 	"github.com/EndoTheDev/omega/harness/compactor"
-	"github.com/EndoTheDev/omega/harness/agents"
 	"github.com/EndoTheDev/omega/harness/cron"
 	"github.com/EndoTheDev/omega/harness/datadir"
 	"github.com/EndoTheDev/omega/harness/delegate"
@@ -126,9 +126,17 @@ func run(args []string) error {
 	// module subcommand owns its whole argv, so its capsule answers the switch itself.
 	jsonAnswer = hasFlag(args, "--json")
 	_, isBuiltin := builtinDoc(sub)
-	if sub == "" || isBuiltin {
-		args, _ = agent.SplitJSONFlag(args)
+	args, _ = agent.SplitJSONFlag(args)
+	if sub != "" && isBuiltin {
 		rest, _ = agent.SplitJSONFlag(rest)
+	}
+	if sub != "" {
+		if err := gateCommandFromArgs(args, sub); err != nil {
+			if jsonAnswer {
+				return emitJSON(sub, nil, err)
+			}
+			return err
+		}
 	}
 	if sub == "" {
 		if helpTokenIndex(args) >= 0 {
@@ -286,13 +294,33 @@ func isRootSubcommand(sub string) bool {
 // best effort: help never fails, a broken home just loses the module section (the
 // static part always prints first).
 func printHelp(args []string) {
-	fmt.Print(helpText)
+	cfg := configForCLI(args)
+	if err := resolveHomePaths(&cfg); err == nil {
+		if name := resolveAgentName(); name != "" {
+			if err := ApplyAgentLayer(&cfg, omegaHome(), name); err != nil {
+				cfg = configForCLI(args)
+			}
+		}
+	}
+	fmt.Print(renderGlobalHelpFor(cfg))
 	subs := []agent.Subcommand{}
 	if reg, pctx, err := mountRegistry(configForCLI(args)); err == nil {
 		defer agent.DismountAll(reg, pctx)
 		subs = reg.Subcommands()
 	}
-	printModuleSubcommands(subs, os.Stdout)
+	printModuleSubcommands(filterModuleSubcommands(subs, cfg), os.Stdout)
+}
+
+// filterModuleSubcommands drops the capsule commands whose feature is off for this agent.
+func filterModuleSubcommands(subs []agent.Subcommand, cfg Config) []agent.Subcommand {
+	out := make([]agent.Subcommand, 0, len(subs))
+	for _, s := range subs {
+		if !commandEnabled(cfg, s.Name) {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // printModuleSubcommands renders the module section of the global help - one line per
@@ -328,6 +356,7 @@ func mountRegistry(cfg Config) (*agent.Registry, *agent.Context, error) {
 		Configs: agent.RouteConfigs(plugins, cfg),
 		// The disabled.tools fold rides the borrowed mount exactly as it rides the serve.
 		DisabledTools: cfg.Disabled.Tools,
+		AgentMode:     cfg.Mode,
 		// The description overrides ride the same mount: the loop applies them to the
 		// manifest it materialises for this process's agent.
 		ToolDescriptions: cfg.ToolDescriptions,
@@ -592,6 +621,7 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 		CWD:           cwd(),
 		Configs:       agent.RouteConfigs(plugins, cfg),
 		DisabledTools: cfg.Disabled.Tools,
+		AgentMode:     cfg.Mode,
 		// The same per-agent manifest edit the CLI dispatch carries.
 		ToolDescriptions: cfg.ToolDescriptions,
 		// The prompt's environment line names the shell shell.run actually spawns: the
@@ -616,6 +646,11 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 	if err != nil {
 		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("mount extensions: %w", err)
 	}
+	// The per-feature switch refuses a capsule's server routes when its feature is off
+	// for this agent, not only hiding its surface.
+	gateModuleRoutes(cfg, ctx)
+	// The same switch withdraws the capsule's slash commands from the loop's context.
+	gateModuleCommands(cfg, ctx)
 	// The registry-toggle adapter needs the one agents plugin instance the mount. The
 	// hook threads as a func, never as the capsule's type - the nm-purity scrub deletes
 	// the whole strand when the capsule leaves, and the host keeps a nil hook (nm-purity
@@ -692,6 +727,7 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 	// The module master cuts (the tools switch first) read the live mount truth: a module
 	// toggled off in the running process offers nothing on the next run.
 	ag.SetModuleStateSource(reg.MountState)
+	ag.SetMode(agent.ModeOrDefault(cfg.Mode))
 
 	// setAgentConfig is the runtime-knob hot hook: ONE closure covers BOTH agents a
 	// settings save of system_prompt / max_turns must reach - the host-owned agent here
@@ -774,6 +810,7 @@ func openStoreSupply(pctx *agent.Context, logger agent.LoggerProvider, dsn strin
 	if err != nil {
 		return nil, fmt.Errorf("open default supply (%s): %w", dsn, err)
 	}
+	s.SetHome(omegaHome())
 	pctx.ApplyOffer("store", "host", s)
 	return s, nil
 }
@@ -866,6 +903,7 @@ func startRuntimeWithin(cfg Config, configPath string, appendPrompts []string, t
 		SkillNames: cfg.Disabled.SkillNames,
 		Tools:      cfg.Disabled.Tools,
 		Agents:     cfg.Disabled.Agents,
+		Features:   cfg.Disabled.Features,
 	}
 	// one mutex for BOTH toggle surfaces.
 	foldMu := &sync.Mutex{}
@@ -878,6 +916,7 @@ func startRuntimeWithin(cfg Config, configPath string, appendPrompts []string, t
 		configPath: configFile,
 		logger:     logger,
 	}
+	mods.setConfig(cfg)
 	registries := &omegaRegistries{
 		pctx:       pctx,
 		reg:        reg,
@@ -892,6 +931,7 @@ func startRuntimeWithin(cfg Config, configPath string, appendPrompts []string, t
 	WatchConfig(configFile, func(newCfg Config) {
 		hotApply(newCfg, watchWorkspace, pctx, setFilesWorkspace, setChannelWorkspace, setTerminalWorkspace, setAgentConfig)
 		watchWorkspace = newCfg.Server.DefaultWorkspace
+		mods.setConfig(newCfg)           // the feature gate follows a hand edit
 		registries.Sync(newCfg.Disabled) // hand edits follow the toggle path
 	})
 	if setAgentConfig != nil {

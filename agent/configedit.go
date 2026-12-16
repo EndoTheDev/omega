@@ -6,10 +6,13 @@ package agent
 //
 //  1. FIELD SET - name (the directory, identity set at create),
 //     description, system prompt, provider, model name, max turns,
-//     toggles, skills, tool_descriptions. Nothing else is agent state.
-//     tool_descriptions is a map of tool name -> replacement text: the
-//     manifest edit. A name the run does not carry is dropped, so a typo
-//     can never invent a tool row.
+//     toggles, skills, tool_descriptions, mode, switches. Nothing else
+//     is agent state. tool_descriptions is a map of tool name ->
+//     replacement text: the manifest edit. A name the run does not
+//     carry is dropped, so a typo can never invent a tool row. mode is
+//     the agent mode (normal or one-tool, absent means normal).
+//     switches is the per-feature switch block keyed by feature name
+//     (absent means on unless a stronger level says off).
 //  2. SECRET-FREE PROVIDER - an agent names a provider INSTANCE that
 //     settings already defines (type, host and api_key live there,
 //     once). provider.instance is the only provider reference an agent
@@ -56,6 +59,59 @@ import (
 
 	"gopkg.in/yaml.v3"
 )
+
+// The two agent modes.
+const (
+	ModeNormal  = "normal"
+	ModeOneTool = "one-tool"
+)
+
+// ValidMode reports whether value names an agent mode.
+func ValidMode(value string) bool { return value == ModeNormal || value == ModeOneTool }
+
+// ModeOrDefault maps an absent or empty mode to the normal default.
+func ModeOrDefault(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return ModeNormal
+	}
+	return strings.TrimSpace(value)
+}
+
+// KnownFeatures is the closed feature-name vocabulary the switches block accepts. The
+// host command table (cmd/omega appFeatures) is the source and assigns this list at
+// boot; the default mirrors it so the layer validates on its own.
+var KnownFeatures = []string{
+	"memory", "mcp servers", "the board", "skills", "scheduled jobs", "agents",
+	"settings", "run", "update", "export", "insights", "health", "web", "chat search",
+}
+
+// KnownFeature reports whether name is a feature on the list.
+func KnownFeature(name string) bool { return slices.Contains(KnownFeatures, name) }
+
+// SetKnownFeatures installs the host command table's feature names.
+func SetKnownFeatures(names []string) {
+	KnownFeatures = append([]string(nil), names...)
+}
+
+// FeatureSwitches is the three-level feature switch state for one agent, strongest
+// level first: the settings file, the agent's own switches, the single tools. The
+// strongest level that names a feature decides, so a lower level never overrides a
+// higher one.
+type FeatureSwitches struct {
+	Host  map[string]bool
+	Agent map[string]bool
+	Tools map[string]bool
+}
+
+// Enabled resolves one feature. An absent entry at every level leaves the feature on.
+func (f FeatureSwitches) Enabled(name string) bool {
+	for _, level := range []map[string]bool{f.Host, f.Agent, f.Tools} {
+		if on, set := level[name]; set {
+			return on
+		}
+	}
+	return true
+}
 
 // ErrAgentConfigLocked marks the DEFAULT agent's read-only config: the layer file is
 // the home config itself (the daemon's brain), so the agents surface must never write
@@ -122,8 +178,10 @@ type AgentConfigUpdates struct {
 	ProviderInstance *string
 	ModelName        *string
 	MaxTurns         *int
+	Mode             *string
 	Toggles          *[]string
 	SkillsAllow      *[]string
+	Switches         *map[string]bool
 	Inherit          *AgentInherit
 	// ToolDescriptions REPLACES the layer's tool_descriptions map (name -> text); an empty
 	// map clears it. A tool the map does not name keeps the description its capsule
@@ -147,8 +205,10 @@ var ScaffoldUnsetKeys = []string{
 	"provider.host",
 	"provider.api_key",
 	"max_turns",
+	"mode",
 	"toggles",
 	"skills.allow",
+	"switches",
 	"inherit",
 	"tool_descriptions",
 }
@@ -174,10 +234,14 @@ func updatesSetKey(u AgentConfigUpdates, key string) bool {
 		return u.APIKey != nil
 	case "max_turns":
 		return u.MaxTurns != nil
+	case "mode":
+		return u.Mode != nil
 	case "toggles":
 		return u.Toggles != nil
 	case "skills.allow":
 		return u.SkillsAllow != nil
+	case "switches":
+		return u.Switches != nil
 	case "inherit":
 		return u.Inherit != nil
 	case "tool_descriptions":
@@ -185,6 +249,9 @@ func updatesSetKey(u AgentConfigUpdates, key string) bool {
 	}
 	if strings.HasPrefix(key, "tool_descriptions.") {
 		return u.ToolDescriptions != nil
+	}
+	if strings.HasPrefix(key, "switches.") {
+		return u.Switches != nil
 	}
 	return false
 }
@@ -198,6 +265,7 @@ type HostDefinition struct {
 	DisabledSkills    []string
 	DisabledTools     []string
 	DisabledAgents    []string
+	DisabledFeatures  []string
 }
 
 // HostEnabledModule is the subset law's single predicate.
@@ -279,43 +347,45 @@ func LoadHostDefinition(home string) (HostDefinition, error) {
 	slices.Sort(host.ProviderInstances)
 	// The disabled: fold carries two legal shapes (cmd/omega's DisabledNamespaces).
 	if raw.Disabled.Kind != 0 {
-		modules, skills, tools, agents, err := parseDisabledFold(&raw.Disabled)
+		modules, skills, tools, agents, features, err := parseDisabledFold(&raw.Disabled)
 		if err != nil {
 			return host, fmt.Errorf("host config %s: %w", path, err)
 		}
 		host.DisabledModules, host.DisabledSkills, host.DisabledTools, host.DisabledAgents = modules, skills, tools, agents
+		host.DisabledFeatures = features
 	}
 	return host, nil
 }
 
 // disabledFold is the namespaced shape of the host config's disabled: fold.
 type disabledFold struct {
-	Modules []string `yaml:"modules"`
-	Skills  []string `yaml:"skills"`
-	Tools   []string `yaml:"tools"`
-	Agents  []string `yaml:"agents"`
+	Modules  []string `yaml:"modules"`
+	Skills   []string `yaml:"skills"`
+	Tools    []string `yaml:"tools"`
+	Agents   []string `yaml:"agents"`
+	Features []string `yaml:"features"`
 }
 
 // parseDisabledFold decodes one disabled: node in either shape. A node of neither
 // shape, or one that will not decode, is an ERROR: a fold that silently reads as
 // "nothing disabled" would validate agent writes against a phantom everything-enabled
 // host - the wrong direction for a law that refuses what the host has switched off.
-func parseDisabledFold(node *yaml.Node) (modules, skills, tools, agents []string, err error) {
+func parseDisabledFold(node *yaml.Node) (modules, skills, tools, agents, features []string, err error) {
 	if node.Kind == yaml.SequenceNode {
 		var flat []string
 		if err := node.Decode(&flat); err != nil {
-			return nil, nil, nil, nil, fmt.Errorf("disabled fold: %w", err)
+			return nil, nil, nil, nil, nil, fmt.Errorf("disabled fold: %w", err)
 		}
-		return flat, nil, nil, nil, nil
+		return flat, nil, nil, nil, nil, nil
 	}
 	if node.Kind != yaml.MappingNode {
-		return nil, nil, nil, nil, fmt.Errorf("disabled fold: node kind %d is neither a mapping nor a sequence", node.Kind)
+		return nil, nil, nil, nil, nil, fmt.Errorf("disabled fold: node kind %d is neither a mapping nor a sequence", node.Kind)
 	}
 	var fold disabledFold
 	if err := node.Decode(&fold); err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("disabled fold: %w", err)
+		return nil, nil, nil, nil, nil, fmt.Errorf("disabled fold: %w", err)
 	}
-	return fold.Modules, fold.Skills, fold.Tools, fold.Agents, nil
+	return fold.Modules, fold.Skills, fold.Tools, fold.Agents, fold.Features, nil
 }
 
 // LayerValue is one string knob as the layer file gives it.
@@ -330,6 +400,7 @@ type AgentConfigLayer struct {
 	SystemPrompt     LayerValue
 	ProviderInstance LayerValue
 	ModelName        LayerValue
+	Mode             LayerValue
 	MaxTurns         *int
 	// Toggles is the ENABLED capsule set. Empty (or absent) is the
 	// always-off default, never "inherit main's set".
@@ -337,6 +408,8 @@ type AgentConfigLayer struct {
 	TogglesSet     bool
 	SkillsAllow    []string
 	SkillsAllowSet bool
+	Switches       map[string]bool
+	SwitchesSet    bool
 	Inherit        AgentInherit
 	InheritSet     bool
 	// LegacySecrets names the secret keys this file still carries. The VALUES never leave
@@ -356,10 +429,12 @@ func (l AgentConfigLayer) SecretFree() bool { return len(l.LegacySecrets) == 0 }
 type agentLayerFile struct {
 	Description  *string                  `yaml:"description"`
 	SystemPrompt *string                  `yaml:"system_prompt"`
+	Mode         *string                  `yaml:"mode"`
 	MaxTurns     any                      `yaml:"max_turns"`
 	Provider     *agentLayerProviderBlock `yaml:"provider"`
 	Toggles      *[]string                `yaml:"toggles"`
 	Skills       *agentLayerSkillsBlock   `yaml:"skills"`
+	Switches     map[string]bool          `yaml:"switches"`
 	Inherit      *AgentInherit            `yaml:"inherit"`
 }
 
@@ -409,6 +484,7 @@ func ReadAgentConfigLayer(home, name string) (AgentConfigLayer, error) {
 	}
 	set(&lay.Description, raw.Description)
 	set(&lay.SystemPrompt, raw.SystemPrompt)
+	set(&lay.Mode, raw.Mode)
 	if raw.Provider != nil {
 		set(&lay.ProviderInstance, raw.Provider.Instance)
 		set(&lay.ModelName, raw.Provider.ModelName)
@@ -429,6 +505,13 @@ func ReadAgentConfigLayer(home, name string) (AgentConfigLayer, error) {
 	}
 	if raw.Skills != nil && raw.Skills.Allow != nil {
 		lay.SkillsAllow, lay.SkillsAllowSet = normalizeNames(*raw.Skills.Allow), true
+	}
+	if raw.Switches != nil {
+		lay.Switches = make(map[string]bool, len(raw.Switches))
+		for name, on := range raw.Switches {
+			lay.Switches[name] = on
+		}
+		lay.SwitchesSet = true
 	}
 	if raw.Inherit != nil {
 		lay.Inherit, lay.InheritSet = *raw.Inherit, true
@@ -470,6 +553,25 @@ func normalizeNames(in []string) []string {
 	return out
 }
 
+// validateAgentModeAndSwitches refuses a bad mode value and an unknown feature name
+// in the switches block.
+func validateAgentModeAndSwitches(u AgentConfigUpdates) error {
+	if u.Mode != nil {
+		mode := strings.TrimSpace(*u.Mode)
+		if !ValidMode(mode) {
+			return &AgentConfigScaffoldError{Message: fmt.Sprintf("mode %q is not a mode (want %q or %q)", *u.Mode, ModeNormal, ModeOneTool)}
+		}
+	}
+	if u.Switches != nil {
+		for name := range *u.Switches {
+			if !KnownFeature(name) {
+				return &AgentConfigScaffoldError{Message: fmt.Sprintf("switches names unknown feature %q (want one of: %s)", name, strings.Join(KnownFeatures, ", "))}
+			}
+		}
+	}
+	return nil
+}
+
 // validateAgentUpdates is the refusal lane: every caller's-mistake field answers
 // AgentConfigScaffoldError (the endpoint's 400), never a half write. host is the
 // settings truth the request must respect; visible is the skill registry the agent can
@@ -505,6 +607,9 @@ func validateAgentUpdates(u AgentConfigUpdates, host HostDefinition, visible []s
 	}
 	if u.MaxTurns != nil && *u.MaxTurns < 0 {
 		return &AgentConfigScaffoldError{Message: fmt.Sprintf("max_turns %d is negative (want >= 0; 0 means no cap, omit the knob to inherit)", *u.MaxTurns)}
+	}
+	if err := validateAgentModeAndSwitches(u); err != nil {
+		return err
 	}
 	if u.Toggles != nil {
 		for _, name := range *u.Toggles {
@@ -562,6 +667,11 @@ func validateAgentUpdates(u AgentConfigUpdates, host HostDefinition, visible []s
 		case strings.HasPrefix(key, "tool_descriptions."):
 			if strings.TrimSpace(strings.TrimPrefix(key, "tool_descriptions.")) == "" {
 				return &AgentConfigScaffoldError{Message: "tool_descriptions. names no tool - want tool_descriptions.<tool name> (or tool_descriptions to clear the whole map)"}
+			}
+		case strings.HasPrefix(key, "switches."):
+			name := strings.TrimSpace(strings.TrimPrefix(key, "switches."))
+			if !KnownFeature(name) {
+				return &AgentConfigScaffoldError{Message: fmt.Sprintf("unset %q names unknown feature %q (want one of: %s)", key, name, strings.Join(KnownFeatures, ", "))}
 			}
 		default:
 			if !slices.Contains(ScaffoldUnsetKeys, key) {
@@ -635,8 +745,14 @@ func UpdateAgentConfigLayer(home, name string, u AgentConfigUpdates) error {
 		// An INT node, never a string.
 		upsertInt(mapping, "max_turns", *u.MaxTurns)
 	}
+	if u.Mode != nil {
+		upsertScalar(mapping, "mode", strings.TrimSpace(*u.Mode))
+	}
 	if u.Toggles != nil {
 		upsertSequence(mapping, "toggles", normalizeNames(*u.Toggles))
+	}
+	if u.Switches != nil {
+		upsertSwitches(mapping, *u.Switches)
 	}
 	if u.SkillsAllow != nil {
 		skillsMap := ensureMapping(mapping, "skills")
@@ -668,6 +784,26 @@ func UpdateAgentConfigLayer(home, name string, u AgentConfigUpdates) error {
 		return err
 	}
 	return MaterializeInheritance(home, name, final)
+}
+
+// upsertSwitches replaces the layer's switches block wholesale, keys sorted so two
+// writes of the same map render byte-identically. An empty map removes the block:
+// absent means every feature stays on.
+func upsertSwitches(mapping *yaml.Node, values map[string]bool) {
+	if len(values) == 0 {
+		deleteKey(mapping, "switches")
+		return
+	}
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	block := ensureMapping(mapping, "switches")
+	block.Content = nil
+	for _, name := range names {
+		upsertBool(block, name, values[name])
+	}
 }
 
 // upsertToolDescriptions replaces the layer's tool_descriptions map wholesale, keys sorted so

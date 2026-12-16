@@ -12,17 +12,23 @@ package main
 //   - --json: one answer object per family, and its ok flag matches the process error.
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
 )
 
 // runCaptured runs one CLI invocation with stdout captured. A temp file, not a pipe: a
@@ -600,5 +606,373 @@ func TestHelpShipsOneExamplePerCommandRecord(t *testing.T) {
 				t.Errorf("%s %s: no example", doc.Name, v.Name)
 			}
 		}
+	}
+}
+
+// TestFeatureOffCommandRefusesAndHelpOmitsIt pins the command gate: a feature switched
+// off in the settings file refuses its command before the handler runs (exit 2), the
+// global help omits it, and a module command's feature refusal is the same gate.
+func TestFeatureOffCommandRefusesAndHelpOmitsIt(t *testing.T) {
+	home := t.TempDir()
+	body := "provider:\n  model_name: test-model\ndisabled:\n  features:\n    - insights\n    - the board\n"
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OMEGA_HOME", home)
+
+	out, err := runCaptured(t, "insights")
+	if err == nil {
+		t.Fatalf("omega insights ran with the feature off (stdout %q)", out)
+	}
+	if !strings.Contains(err.Error(), "is not available") || !strings.Contains(err.Error(), `"insights"`) {
+		t.Errorf("refusal = %v, want a clear not-available message naming the feature", err)
+	}
+	if code := exitCodeOf(err); code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if out != "" {
+		t.Errorf("refused command printed %q, want nothing", out)
+	}
+
+	out, err = runCaptured(t, "kanban", "list")
+	if err == nil {
+		t.Fatalf("omega kanban list ran with the board off (stdout %q)", out)
+	}
+	if !strings.Contains(err.Error(), `"the board"`) || exitCodeOf(err) != 2 {
+		t.Errorf("module command refusal = %v (code %d), want the board feature refusal", err, exitCodeOf(err))
+	}
+
+	helpOut, herr := runCaptured(t, "--help")
+	if herr != nil {
+		t.Fatalf("omega --help: %v", herr)
+	}
+	if strings.Contains(helpOut, "omega insights") {
+		t.Errorf("omega --help still lists the off insights command:\n%s", helpOut)
+	}
+	if strings.Contains(helpOut, "omega kanban") {
+		t.Errorf("omega --help still lists the off kanban module command:\n%s", helpOut)
+	}
+	if !strings.Contains(helpOut, "omega health") {
+		t.Errorf("omega --help dropped an on command:\n%s", helpOut)
+	}
+}
+
+// TestAgentFeatureSwitchStrongerLevelWins pins the ordered levels at the command gate:
+// the agent's own switch turns a feature off for that agent, and the settings file's
+// switch off cannot be overridden by the agent's on.
+func TestAgentFeatureSwitchStrongerLevelWins(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("provider:\n  model_name: test-model\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OMEGA_HOME", home)
+	if err := agent.ScaffoldAgent(home, "scout", ""); err != nil {
+		t.Fatal(err)
+	}
+	layer := "switches:\n  insights: false\n"
+	if err := os.WriteFile(agent.AgentConfigPath(home, "scout"), []byte(layer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OMEGA_AGENT", "scout")
+	defer t.Setenv("OMEGA_AGENT", "")
+
+	out, err := runCaptured(t, "insights")
+	if err == nil {
+		t.Fatalf("omega insights ran under an agent with the feature switched off (stdout %q)", out)
+	}
+	if !strings.Contains(err.Error(), `"insights"`) || exitCodeOf(err) != 2 {
+		t.Errorf("agent-switch refusal = %v, want the insights feature refusal", err)
+	}
+	helpOut, herr := runCaptured(t, "--help")
+	if herr != nil {
+		t.Fatalf("omega --help: %v", herr)
+	}
+	if strings.Contains(helpOut, "omega insights") {
+		t.Errorf("omega --help lists insights under an agent that switched it off:\n%s", helpOut)
+	}
+
+	// Host stronger: the settings file switches insights off and the agent says on.
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(
+		"provider:\n  model_name: test-model\ndisabled:\n  features:\n    - insights\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agent.AgentConfigPath(home, "scout"), []byte("switches:\n  insights: true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCaptured(t, "insights"); err == nil {
+		t.Fatal("omega insights ran although the settings file switched the feature off")
+	}
+}
+
+// TestFeatureToolsLevelIsTheWeakest pins the single-tools level: a feature is off only
+// when every tool it owns is disabled, one disabled tool leaves it on, and the level
+// never overrides the agent's own switch.
+func TestFeatureToolsLevelIsTheWeakest(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Disabled.Tools = []string{"memory.add"}
+	if !commandEnabled(cfg, "memory") {
+		t.Error("memory switched off with only one of its tools disabled")
+	}
+	cfg.Disabled.Tools = []string{"memory.add", "memory.replace", "memory.remove", "memory.batch"}
+	if commandEnabled(cfg, "memory") {
+		t.Error("memory stayed on with every tool disabled")
+	}
+	cfg.Switches = map[string]bool{"memory": true}
+	if !commandEnabled(cfg, "memory") {
+		t.Error("the agent's on switch did not win over the weak tools level")
+	}
+	cfg.Switches = map[string]bool{"memory": false}
+	cfg.Disabled.Tools = nil
+	if commandEnabled(cfg, "memory") {
+		t.Error("the agent's off switch did not switch memory off")
+	}
+	cfg.Disabled.Features = []string{"memory"}
+	if commandEnabled(cfg, "memory") {
+		t.Error("the settings file's off switch did not win over the agent's off switch")
+	}
+}
+
+// TestFeatureOffServerRouteRefuses pins the server side: a capsule's route whose
+// feature is off answers the server's refusal and never reaches the capsule handler.
+func TestFeatureOffServerRouteRefuses(t *testing.T) {
+	called := false
+	route := core.ModuleRoute{
+		Module:  "kanban",
+		Pattern: "GET /kanban/cards",
+		Handler: func(w http.ResponseWriter, r *http.Request) {
+			called = true
+			w.WriteHeader(http.StatusOK)
+		},
+	}
+	ctx := &core.Context{ModuleRoutes: []core.ModuleRoute{route}}
+	cfg := DefaultConfig()
+	cfg.Disabled.Features = []string{"the board"}
+	gateModuleRoutes(cfg, ctx)
+
+	rec := httptest.NewRecorder()
+	ctx.ModuleRoutes[0].Handler(rec, httptest.NewRequest(http.MethodGet, "/kanban/cards", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("off feature route status = %d, want 403", rec.Code)
+	}
+	if called {
+		t.Error("the capsule handler ran for an off feature")
+	}
+	if !strings.Contains(rec.Body.String(), "the board") {
+		t.Errorf("refusal body = %q, want the feature named", rec.Body.String())
+	}
+
+	// The same route with the feature on reaches its handler untouched.
+	called = false
+	onCtx := &core.Context{ModuleRoutes: []core.ModuleRoute{route}}
+	gateModuleRoutes(DefaultConfig(), onCtx)
+	rec = httptest.NewRecorder()
+	onCtx.ModuleRoutes[0].Handler(rec, httptest.NewRequest(http.MethodGet, "/kanban/cards", nil))
+	if rec.Code != http.StatusOK || !called {
+		t.Errorf("on feature route = status %d called %v, want 200 and the handler run", rec.Code, called)
+	}
+}
+
+// TestLoopFeatureOffCommandRefuses pins the loop's own surface: a feature switched off
+// withdraws its capsule command from the loop context, so /help omits it, the loop's
+// dispatch refuses it before any handler runs, and the handler chain names the feature.
+func TestLoopFeatureOffCommandRefuses(t *testing.T) {
+	t.Setenv("OMEGA_HOME", t.TempDir())
+	ctx := mountCommandChain(t, fullPlugins(t))
+	cfg := DefaultConfig()
+	cfg.Disabled.Features = []string{"scheduled jobs"}
+	gateModuleCommands(cfg, ctx)
+
+	for _, c := range ctx.Commands {
+		if c.Name == "/cron" {
+			t.Fatal("/cron stayed in the loop context with its feature switched off")
+		}
+	}
+	buf := &bytes.Buffer{}
+	lo := &cliLoop{
+		ag:   agent.NewAgent(nil, nil, 8),
+		pctx: ctx,
+		out:  bufio.NewWriter(buf),
+	}
+	lo.printHelp()
+	lo.out.Flush()
+	if strings.Contains(buf.String(), "/cron") {
+		t.Errorf("loop /help still lists /cron with scheduled jobs off:\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "/verdict") {
+		t.Errorf("loop /help dropped an on command:\n%s", buf.String())
+	}
+
+	buf.Reset()
+	if err := lo.commandExtension("/cron", ""); err == nil {
+		t.Fatal("/cron ran in the loop with its feature switched off")
+	}
+	lo.out.Flush()
+	if buf.Len() != 0 {
+		t.Errorf("/cron printed %q, want no handler output", buf.String())
+	}
+
+	// The handler chain refuses the name and names the feature; the cron capsule never
+	// answers.
+	res, err := ctx.CommandHandler(context.Background(), "/cron", "")
+	if err == nil {
+		t.Fatalf("handler chain answered /cron with %q, want the feature refusal", res.Text)
+	}
+	if !strings.Contains(err.Error(), `"scheduled jobs"`) {
+		t.Errorf("handler refusal = %v, want the feature named", err)
+	}
+	if strings.Contains(res.Text, "[cron]") {
+		t.Errorf("the cron handler ran for the off feature: %q", res.Text)
+	}
+
+	// A feature that is still on keeps its command in the loop.
+	onCtx := mountCommandChain(t, fullPlugins(t))
+	gateModuleCommands(DefaultConfig(), onCtx)
+	found := false
+	for _, c := range onCtx.Commands {
+		if c.Name == "/cron" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("gateModuleCommands dropped /cron with scheduled jobs on")
+	}
+}
+
+// TestKnownFeaturesMatchTheCommandTable pins the agent layer's feature vocabulary to
+// the appFeatures list the command gate reads.
+func TestKnownFeaturesMatchTheCommandTable(t *testing.T) {
+	if !slices.Equal(agent.KnownFeatures, featureNames()) {
+		t.Fatalf("agent.KnownFeatures = %v, want the appFeatures names %v", agent.KnownFeatures, featureNames())
+	}
+	for name := range featureTools {
+		if _, ok := featureByName(name); !ok {
+			t.Errorf("featureTools names %q, which is not an appFeatures entry", name)
+		}
+	}
+}
+
+// mountFeatureToggle mounts the full plugin set behind the module toggle adapter, with
+// the feature gates applied as newAgent applies them at boot.
+func mountFeatureToggle(t *testing.T, cfg Config) (*omegaModules, *agent.Context) {
+	t.Helper()
+	plugins := fullPlugins(t)
+	ctx := &agent.Context{CWD: cwd(), Configs: agent.RouteConfigs(plugins, DefaultConfig())}
+	reg, err := agent.MountAllAPI(plugins, ctx, nil, nil)
+	if err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	dismountCleanup(t, reg, ctx)
+	gateModuleRoutes(cfg, ctx)
+	gateModuleCommands(cfg, ctx)
+	// The mounted HTTP channel carries no server until Start, so the toggle's re-wire
+	// walk has nothing it can snapshot here; the gate assertions below read the Context
+	// directly.
+	ctx.Channels = nil
+	m := &omegaModules{
+		pctx:       ctx,
+		reg:        reg,
+		fold:       &DisabledNamespaces{Features: cfg.Disabled.Features},
+		mu:         &sync.Mutex{},
+		configPath: filepath.Join(t.TempDir(), "config.yaml"),
+	}
+	m.setConfig(cfg)
+	return m, ctx
+}
+
+// TestModuleToggleOffFeatureRefuses pins the runtime toggle door: a feature switched off
+// in the settings file cannot be switched on by PUT /modules/{name}, and the capsule's
+// command stays out of the loop context.
+func TestModuleToggleOffFeatureRefuses(t *testing.T) {
+	t.Setenv("OMEGA_HOME", t.TempDir())
+	cfg := DefaultConfig()
+	cfg.Disabled.Features = []string{"scheduled jobs"}
+	m, ctx := mountFeatureToggle(t, cfg)
+
+	err := m.Toggle(context.Background(), "cron", true)
+	if err == nil {
+		t.Fatal("module cron enabled although the scheduled jobs feature is switched off")
+	}
+	if !strings.Contains(err.Error(), "cron") || !strings.Contains(err.Error(), `"scheduled jobs"`) {
+		t.Errorf("toggle refusal = %v, want the module and the feature named", err)
+	}
+	for _, c := range ctx.Commands {
+		if c.Name == "/cron" {
+			t.Fatal("/cron came back into the loop context after a refused toggle")
+		}
+	}
+	res, herr := ctx.CommandHandler(context.Background(), "/cron", "")
+	if herr == nil {
+		t.Fatalf("handler chain answered /cron with %q after a refused toggle", res.Text)
+	}
+	if !strings.Contains(herr.Error(), `"scheduled jobs"`) {
+		t.Errorf("handler refusal = %v, want the feature named", herr)
+	}
+}
+
+// TestUnrelatedToggleKeepsOffFeatureRefused pins the gate re-apply: a capsule toggle
+// restores the pre-gate handler chain, so the gates run again before the channel
+// re-wire and an off feature's command stays withdrawn and refused.
+func TestUnrelatedToggleKeepsOffFeatureRefused(t *testing.T) {
+	t.Setenv("OMEGA_HOME", t.TempDir())
+	cfg := DefaultConfig()
+	cfg.Disabled.Features = []string{"scheduled jobs"}
+	m, ctx := mountFeatureToggle(t, cfg)
+
+	if err := m.Toggle(context.Background(), "skills", false); err != nil {
+		t.Fatalf("disable skills: %v", err)
+	}
+	if err := m.Toggle(context.Background(), "skills", true); err != nil {
+		t.Fatalf("enable skills: %v", err)
+	}
+	for _, c := range ctx.Commands {
+		if c.Name == "/cron" {
+			t.Fatal("/cron returned to the loop context after an unrelated capsule toggle")
+		}
+	}
+	res, err := ctx.CommandHandler(context.Background(), "/cron", "")
+	if err == nil {
+		t.Fatalf("handler chain answered /cron with %q after an unrelated toggle", res.Text)
+	}
+	if !strings.Contains(err.Error(), `"scheduled jobs"`) {
+		t.Errorf("handler refusal = %v, want the feature named (not a dropped chain)", err)
+	}
+	cronRoutes := 0
+	for _, rt := range ctx.ModuleRoutes {
+		if rt.Module != "cron" {
+			continue
+		}
+		cronRoutes++
+		rec := httptest.NewRecorder()
+		rt.Handler(rec, httptest.NewRequest(http.MethodGet, "/cron/runs?job=probe", nil))
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("cron route %s after an unrelated toggle = %d, want 403 (body %q)", rt.Pattern, rec.Code, rec.Body.String())
+		}
+	}
+	if cronRoutes == 0 {
+		t.Error("no cron module route registered to check")
+	}
+}
+
+// TestModuleToggleOnStaysPossibleWhenFeatureIsOn pins the other side: the toggle IS the
+// settings-file door for disabled.modules, so disabling a capsule and enabling it again
+// still works while its feature is on.
+func TestModuleToggleOnStaysPossibleWhenFeatureIsOn(t *testing.T) {
+	t.Setenv("OMEGA_HOME", t.TempDir())
+	m, ctx := mountFeatureToggle(t, DefaultConfig())
+
+	if err := m.Toggle(context.Background(), "cron", false); err != nil {
+		t.Fatalf("disable cron: %v", err)
+	}
+	if err := m.Toggle(context.Background(), "cron", true); err != nil {
+		t.Fatalf("re-enable cron with its feature on: %v", err)
+	}
+	found := false
+	for _, c := range ctx.Commands {
+		if c.Name == "/cron" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("/cron missing from the loop context after re-enabling cron with its feature on")
 	}
 }

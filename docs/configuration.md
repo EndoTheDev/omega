@@ -168,6 +168,8 @@ desktop launched from that home reads at its next launch.
 | `approvals_model`                 | -                                                 | -                                                       | Decision model the smart approval gate consults (settings key `provider.approvals_model`; full story in [approvals.md](approvals.md)). Empty = fail-closed (every gated command escalates). Applies live. NO `default` entry: an approval decision is a deliberate choice, not an inherited one                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `disabled`                        | -                                                 | (empty)                                                 | Toggleable capsules to keep off (e.g. `- kanban`). The webui MODULES pane writes the same key; an unknown name fails the boot. Legacy `omega.json` sidecars fold into this key on first boot and are deleted                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `tool_descriptions`               | -                                                 | (empty)                                                 | Per-tool description overrides for this agent's manifest: tool name -> replacement text. Unmapped tools keep the text their capsule registered, and a name the run never carries is dropped. Rides the agent definition layer like every sibling field, so a secondary agent's `config/config.yaml` shapes that agent only; `PUT /agents/{name}` writes the same key. See [Tool description overrides](#tool-description-overrides)                                                                                                                                                                                                                                                                    |
+| `mode`                            | -                                                 | `normal`                                                | The agent mode: `normal` (many tools) or `one-tool` (the shell tool family alone, plus the generated command-line skills). The field lives on the agent definition layer; an agent without it is normal. See [Agent modes and feature switches](#agent-modes-and-feature-switches)                                                                                                                                                                                                                                                                                                                                                                                            |
+| `switches`                        | -                                                 | (empty)                                                 | Per-feature switches block: feature name -> `true`/`false`. Absent means on unless a stronger level (the settings file's `disabled.features` / `disabled.modules`) says off. One entry per name in `appFeatures`; an unknown feature name is refused on write. See [Agent modes and feature switches](#agent-modes-and-feature-switches)                                                                                                                                                                                                                                                                                                                                   |
 | `agents.wake_turn_budget`         | -                                                 | `0`                                                     | Per-wake turn budget a wake agent's spawned loop gets (mapped onto `OMEGA_MAX_TURNS` in the child). 0 = the config's own `max_turns` (ruling 17: the ONLY budget - no daily cap, no wallet)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `agents.wake_timeout_seconds`     | -                                                 | `1800`                                                  | Wall-clock fence per wake subprocess: a wedged wake is killed, never queued (crash isolation ruling 9)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `sessions.retention_days`         | -                                                 | `90`                                                    | The hygiene job deletes sessions inactive longer than this many days (pinned sessions are exempt). 0 = never prune. Applies live - the section rides the same hot-apply push as `summarizer_model`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -204,6 +206,48 @@ tool_descriptions:
   the running turn keeps the text it started with).
   For the default agent the edit lands in the home `config/config.yaml`; the agents
   surface keeps that file read-only, so a webui edit there is the hand-edit door only.
+
+## Agent modes and feature switches
+
+An agent runs in one of two modes, set by `mode` in the agent definition layer
+(the home `config/config.yaml` for the default agent, `agents/<name>/config/config.yaml`
+for a secondary agent):
+
+- `normal` (the default when the field is absent): the run's tool list is the one
+  the agent's tool selection produces today.
+- `one-tool`: the run offers exactly the shell tool family (`shell.run`,
+  `shell.list`, `shell.read`, `shell.kill`), whatever the agent's tool selection
+  says. The mode cut happens on the finished tool set after the deny and gate cuts,
+  so the prompt and the wire see the same list.
+
+The mode is snapshotted per chat: a new session records the mode its agent had at
+creation, a run against an existing session uses the chat's recorded mode, and a
+run with no session uses the agent's current mode. Changing the agent's mode later
+never rewrites an existing chat.
+
+Skills marked `author: generated` in their SKILL.md frontmatter are command-line
+skills. In `one-tool` mode they load even when the agent's skills allowlist is
+empty or does not name them; in `normal` mode they are off for the run. Ordinary
+skills keep following the allowlist rules in both modes.
+
+### Feature switches
+
+Each agent can switch features on or off one by one in the `switches` block (one
+entry per name in the command table's feature list). Three levels resolve a
+feature from strongest to weakest:
+
+1. the settings file: `disabled.features` (or `disabled.modules` for a capsule
+   feature) switches the feature off for every agent;
+2. the agent's own `switches` block;
+3. the single tools: `disabled.tools` switches a feature off when every tool it
+   owns is disabled.
+
+The strongest level that names the feature decides, so a lower level never
+overrides a higher one. A feature that is off has no available command: `omega
+<command>` refuses before the handler runs with a non-zero exit, `omega --help`
+omits it, and a capsule whose feature is off refuses its server routes. A mode or
+a feature switch only hides a feature; the safety boundary stays the workspace
+boundary and trust.
 
 ## The system prompt
 

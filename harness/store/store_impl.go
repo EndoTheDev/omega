@@ -52,7 +52,7 @@ type Store struct {
 	// identity is the store's own agent binding. Empty = main; every session row the store
 	// filters must be.
 	identity string
-	dbPath  string
+	dbPath   string
 	// sessionsDir is where the session files live (beside the index database).
 	sessionsDir string
 	// memDir marks a :memory: store, whose session files live in a temp directory that
@@ -233,13 +233,11 @@ func cmpErr(first, second error) error {
 	return second
 }
 
-
 // DBPath reports the dsn this store opened with - the session database file a child
 // process must open to see the rows this store wrote.
 func (s *Store) DBPath() string {
 	return s.dbPath
 }
-
 
 func (s *Store) CreateSession(ctx context.Context, id, parentID, label string) error {
 	return s.createSessionFile(ctx, id, parentID, "", label, "", true)
@@ -259,7 +257,7 @@ func scanSession(scanner interface{ Scan(...any) error }) (core.Session, error) 
 	if err := scanner.Scan(&sess.ID, &parent, &delegate, &sess.Label, &sess.CreatedAt, &sess.UpdatedAt,
 		&sess.PromptTokens, &sess.CompletionTokens, &pinned, &archived,
 		&sess.TitleState, &sess.LastReadAt, &sess.Agent, &lastRun, &sess.Model, &sess.ProviderName, &sess.Workspace,
-		&sess.Summary, &listed, &sess.ContextStart, &sess.ContextSummary); err != nil {
+		&sess.Summary, &listed, &sess.ContextStart, &sess.ContextSummary, &sess.Mode); err != nil {
 		return core.Session{}, err
 	}
 	sess.ParentID = parent.String
@@ -285,7 +283,7 @@ func scanSession(scanner interface{ Scan(...any) error }) (core.Session, error) 
 }
 
 // sessionColumns is the projection shared by GetSession and ListSessions.
-const sessionColumns = "id, parent_id, delegate_parent, label, created_at, updated_at, prompt_tokens, completion_tokens, pinned, archived, title_state, last_read_at, agent, last_run, model, provider, workspace, summary, listed, context_start, context_summary"
+const sessionColumns = "id, parent_id, delegate_parent, label, created_at, updated_at, prompt_tokens, completion_tokens, pinned, archived, title_state, last_read_at, agent, last_run, model, provider, workspace, summary, listed, context_start, context_summary, mode"
 
 // SetSessionLastRun writes the last-run stats block (JSON) on the session's row, or
 // clears it when stats is nil.
@@ -693,7 +691,7 @@ func (s *Store) SearchMessages(ctx context.Context, query string) ([]core.Search
 const (
 	ftsMatchOpen  = "\x01"
 	ftsMatchClose = "\x02"
-	ftsSentinels = ftsMatchOpen + ftsMatchClose
+	ftsSentinels  = ftsMatchOpen + ftsMatchClose
 )
 
 // snippetCols builds the SELECT pair for one FTS column. The plain copy is the

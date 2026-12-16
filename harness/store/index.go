@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 	summary TEXT NOT NULL DEFAULT '',
 	listed    INTEGER NOT NULL DEFAULT 1,
 	context_start   TEXT NOT NULL DEFAULT '',
-	context_summary TEXT NOT NULL DEFAULT ''
+	context_summary TEXT NOT NULL DEFAULT '',
+	mode TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS messages (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -135,11 +136,16 @@ CREATE TABLE IF NOT EXISTS pending_calls (
 );
 `
 
-// ensureIndexSchema creates the derived index tables. Every one of them is rebuildable
-// from the session files, so the schema carries no migration ladder: a database from a
-// previous shape is either a legacy STORE (migrated to files, then archived) or absent.
+// ensureIndexSchema creates the derived index tables and brings an index from the
+// previous column shape up to the current one. The session fold is rebuildable from the
+// files, but the index also holds rows no file carries (captions, pending calls), so an
+// additive column is added in place instead of dropping the database. A pre-JSONL
+// database is a legacy STORE (migrated to files, then archived) and never reaches here.
 func (s *Store) ensureIndexSchema() error {
 	if _, err := s.db.Exec(indexSchema); err != nil {
+		return err
+	}
+	if err := s.ensureSessionModeColumn(); err != nil {
 		return err
 	}
 	// Standalone FTS tables have no 'rebuild': repopulate the label/summary index from
@@ -149,6 +155,39 @@ func (s *Store) ensureIndexSchema() error {
 	if _, err := s.db.Exec(`DELETE FROM sessions_fts;
 INSERT INTO sessions_fts(session_id, label, summary) SELECT id, label, summary FROM sessions;`); err != nil {
 		return fmt.Errorf("store: repopulate label index: %w", err)
+	}
+	return nil
+}
+
+// ensureSessionModeColumn adds sessions.mode to an index the previous binary built.
+// CREATE TABLE IF NOT EXISTS never touches such a file, and every session read selects
+// mode, so the open would otherwise fail with "no such column: mode".
+func (s *Store) ensureSessionModeColumn() error {
+	rows, err := s.db.Query(`SELECT name FROM pragma_table_info('sessions')`)
+	if err != nil {
+		return fmt.Errorf("store: inspect sessions columns: %w", err)
+	}
+	present := false
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return fmt.Errorf("store: inspect sessions columns: %w", err)
+		}
+		if name == "mode" {
+			present = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("store: inspect sessions columns: %w", err)
+	}
+	rows.Close()
+	if present {
+		return nil
+	}
+	if _, err := s.db.Exec(`ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT ''`); err != nil {
+		return fmt.Errorf("store: add sessions.mode: %w", err)
 	}
 	return nil
 }
@@ -358,10 +397,10 @@ func applyLine(ctx context.Context, exec execer, line fileLine) error {
 			agentName = "default"
 		}
 		_, err := exec.ExecContext(ctx,
-			`INSERT INTO sessions (id, parent_id, delegate_parent, label, created_at, updated_at, last_read_at, agent, listed)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+			`INSERT INTO sessions (id, parent_id, delegate_parent, label, created_at, updated_at, last_read_at, agent, mode, listed)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
 			line.Session, nullIfEmpty(line.ParentID), nullIfEmpty(line.DelegateParent), line.Label,
-			line.CreatedAt, line.UpdatedAt, line.LastReadAt, agentName, listed)
+			line.CreatedAt, line.UpdatedAt, line.LastReadAt, agentName, line.Mode, listed)
 		return err
 	case kindMessage:
 		if _, err := exec.ExecContext(ctx,

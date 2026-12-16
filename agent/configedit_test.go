@@ -499,3 +499,150 @@ func TestDeleteAgentHomeRefusals(t *testing.T) {
 		t.Fatalf("a refused delete took the surviving home: %v", err)
 	}
 }
+
+// TestUpdateAgentConfigLayerModeAndSwitches pins the mode and switches fields on the
+// definition layer: both round-trip through the read/write lanes, land on the roster
+// row, and unset cleanly.
+func TestUpdateAgentConfigLayerModeAndSwitches(t *testing.T) {
+	home := t.TempDir()
+	homeConfig(t, home)
+	if err := ScaffoldAgent(home, "scout", ""); err != nil {
+		t.Fatal(err)
+	}
+	switches := map[string]bool{"the board": false, "memory": true}
+	if err := UpdateAgentConfigLayer(home, "scout", AgentConfigUpdates{
+		Mode:     strPtr(ModeOneTool),
+		Switches: &switches,
+	}); err != nil {
+		t.Fatalf("write mode/switches: %v", err)
+	}
+	lay, err := ReadAgentConfigLayer(home, "scout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !lay.Mode.Set || lay.Mode.Value != ModeOneTool || ModeOrDefault(lay.Mode.Value) != ModeOneTool {
+		t.Errorf("layer mode = %+v (effective %q), want one-tool", lay.Mode, ModeOrDefault(lay.Mode.Value))
+	}
+	if !lay.SwitchesSet || lay.Switches["the board"] || !lay.Switches["memory"] {
+		t.Errorf("layer switches = %v (set %v)", lay.Switches, lay.SwitchesSet)
+	}
+	p, err := LoadProfile(home, "scout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Mode != ModeOneTool || p.Switches["the board"] || !p.Switches["memory"] {
+		t.Errorf("roster row = mode %q switches %v", p.Mode, p.Switches)
+	}
+	if len(p.Features) != len(KnownFeatures) {
+		t.Errorf("roster row features = %v, want every known feature", p.Features)
+	}
+	// An agent without the field reads normal.
+	if q, _ := LoadProfile(home, DefaultAgentName); q.Mode != ModeNormal {
+		t.Errorf("default agent mode with no field = %q, want normal", q.Mode)
+	}
+
+	if err := UpdateAgentConfigLayer(home, "scout", AgentConfigUpdates{
+		Unset: []string{"mode", "switches.the board"},
+	}); err != nil {
+		t.Fatalf("unset: %v", err)
+	}
+	lay, err = ReadAgentConfigLayer(home, "scout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lay.Mode.Set || ModeOrDefault(lay.Mode.Value) != ModeNormal {
+		t.Errorf("mode after unset = %+v (effective %q), want absent/normal", lay.Mode, ModeOrDefault(lay.Mode.Value))
+	}
+	if _, ok := lay.Switches["the board"]; ok {
+		t.Errorf("switches after unset still holds the board: %v", lay.Switches)
+	}
+	if !lay.Switches["memory"] {
+		t.Errorf("unsetting one switch dropped another: %v", lay.Switches)
+	}
+	if err := UpdateAgentConfigLayer(home, "scout", AgentConfigUpdates{Unset: []string{"switches"}}); err != nil {
+		t.Fatalf("unset switches: %v", err)
+	}
+	lay, err = ReadAgentConfigLayer(home, "scout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lay.SwitchesSet || len(lay.Switches) != 0 {
+		t.Errorf("switches block survived the unset: %v (set %v)", lay.Switches, lay.SwitchesSet)
+	}
+}
+
+// TestUpdateAgentConfigLayerRefusesInvalidModeAndUnknownFeature pins the refusal lane:
+// an invalid mode or an unknown feature name is an AgentConfigScaffoldError and nothing
+// reaches the file.
+func TestUpdateAgentConfigLayerRefusesInvalidModeAndUnknownFeature(t *testing.T) {
+	home := t.TempDir()
+	homeConfig(t, home)
+	if err := ScaffoldAgent(home, "scout", ""); err != nil {
+		t.Fatal(err)
+	}
+	before := readConfigBody(t, home, "scout")
+
+	var refusal *AgentConfigScaffoldError
+	if err := UpdateAgentConfigLayer(home, "scout", AgentConfigUpdates{Mode: strPtr("bogus")}); !errors.As(err, &refusal) {
+		t.Fatalf("invalid mode error = %v, want AgentConfigScaffoldError", err)
+	}
+	bad := map[string]bool{"no such feature": false}
+	if err := UpdateAgentConfigLayer(home, "scout", AgentConfigUpdates{Switches: &bad}); !errors.As(err, &refusal) {
+		t.Fatalf("unknown feature error = %v, want AgentConfigScaffoldError", err)
+	}
+	if err := UpdateAgentConfigLayer(home, "scout", AgentConfigUpdates{Unset: []string{"switches.no such feature"}}); !errors.As(err, &refusal) {
+		t.Fatalf("unknown unset feature error = %v, want AgentConfigScaffoldError", err)
+	}
+	if after := readConfigBody(t, home, "scout"); after != before {
+		t.Errorf("a refused write changed the layer:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	lay, err := ReadAgentConfigLayer(home, "scout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lay.Mode.Set || lay.SwitchesSet {
+		t.Errorf("a refused write stored mode=%+v switches=%v", lay.Mode, lay.Switches)
+	}
+}
+
+// TestFeatureSwitchesResolveInOrder pins the three-level resolver: the strongest level
+// that names a feature decides, and a weaker level can never override a stronger one.
+func TestFeatureSwitchesResolveInOrder(t *testing.T) {
+	cases := []struct {
+		name string
+		sw   FeatureSwitches
+		want bool
+	}{
+		{"all absent is on", FeatureSwitches{}, true},
+		{
+			"host off, agent and tools say on",
+			FeatureSwitches{Host: map[string]bool{"memory": false}, Agent: map[string]bool{"memory": true}, Tools: map[string]bool{"memory": true}},
+			false,
+		},
+		{
+			"host on, agent says off",
+			FeatureSwitches{Host: map[string]bool{"memory": true}, Agent: map[string]bool{"memory": false}},
+			true,
+		},
+		{
+			"agent off, tools say on",
+			FeatureSwitches{Agent: map[string]bool{"memory": false}, Tools: map[string]bool{"memory": true}},
+			false,
+		},
+		{
+			"agent on, tools say off",
+			FeatureSwitches{Agent: map[string]bool{"memory": true}, Tools: map[string]bool{"memory": false}},
+			true,
+		},
+		{
+			"tools alone say off",
+			FeatureSwitches{Tools: map[string]bool{"memory": false}},
+			false,
+		},
+	}
+	for _, tc := range cases {
+		if got := tc.sw.Enabled("memory"); got != tc.want {
+			t.Errorf("%s: Enabled(memory) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

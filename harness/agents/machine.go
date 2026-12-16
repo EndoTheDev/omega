@@ -193,6 +193,7 @@ func (m *Machine) createCanonical(name, id string) error {
 		return err
 	}
 	defer ast.Close()
+	ast.SetHome(m.home)
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
 	w, ok := agent.StoreProvider(ast).(canonicalChatWriter)
@@ -247,6 +248,7 @@ func (m *Machine) CreateHome(name, directive, schedule string) error {
 		return fmt.Errorf("open %s store: %w", name, err)
 	}
 	defer st.Close()
+	st.SetHome(m.home)
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
 	if err := st.CreateCanonicalChat(ctx, CanonicalSessionIDFor(name), name); err != nil {
