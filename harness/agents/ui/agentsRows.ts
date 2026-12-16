@@ -8,6 +8,12 @@ export interface OmegaAgent {
   description?: string;
   provider_instance?: string;
   model_name?: string;
+  /** normal or one-tool - the run's tool list; absent reads normal. */
+  mode?: string;
+  /** per-feature overrides: absent (or a feature absent) means on. */
+  switches?: Record<string, boolean>;
+  /** the closed feature-name vocabulary the host serves on every row. */
+  features?: readonly string[];
   toggles?: readonly string[];
   skills_allow?: readonly string[];
   inherits?: readonly string[];
@@ -165,11 +171,69 @@ export function wakeIndex(
 export const AGENT_KINDS = ["scaffold", "wake", "clone"] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 
+// the two agent modes (agent/configedit.go): normal runs the selected tools, one-tool
+// offers the shell family alone.
+export const AGENT_MODES = ["normal", "one-tool"] as const;
+export type AgentMode = (typeof AGENT_MODES)[number];
+
+export function agentModeLabel(mode: AgentMode): string {
+  return mode === "one-tool" ? "one-tool (the shell only)" : "normal (the selected tools)";
+}
+
+export function agentModeOf(a: Pick<OmegaAgent, "mode">): AgentMode {
+  return a.mode === "one-tool" ? "one-tool" : "normal";
+}
+
+/** the feature list a switch renders: the roster row's features, deduped in order. */
+export function agentFeatures(a: Pick<OmegaAgent, "features">): string[] {
+  return [...new Set(a.features ?? [])];
+}
+
+/** a draft's switch map seeded from the row: absent means on, so only a named false flips. */
+export function switchesFrom(
+  a: Pick<OmegaAgent, "features" | "switches">,
+): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const feature of agentFeatures(a)) out[feature] = a.switches?.[feature] !== false;
+  return out;
+}
+
+/** the wire map: only the features switched OFF travel - absent means on. */
+export function offSwitches(switches: Record<string, boolean>): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const name of Object.keys(switches).sort()) {
+    if (switches[name] === false) out[name] = false;
+  }
+  return out;
+}
+
+function sameSwitches(a: Record<string, boolean>, b: Record<string, boolean>): boolean {
+  const ao = offSwitches(a);
+  const bo = offSwitches(b);
+  const ak = Object.keys(ao);
+  const bk = Object.keys(bo);
+  return ak.length === bk.length && ak.every((k, i) => k === bk[i]);
+}
+
+// the module -> shell door: the Agents tab's "+" and a row's edit action ask the shell for
+// the agent form pane in the second split pane (the empty name = create). Module UI
+// imports no shell code, so the literal is copied in app.vue and pinned equal.
+export const AGENT_FORM_OPEN_EVENT = "omega:open-agent-form";
+
+/** the pane -> list seam: a saved form asks a mounted roster to reload its rows. */
+export const AGENTS_CHANGED_EVENT = "omega:agents-changed";
+
+/** the pane -> shell seam after a create: close the agent form pane the shell opened. */
+export const AGENT_FORM_CLOSE_EVENT = "omega:close-agent-form";
+
 /** the routing reads only the fields its kind owns - an unused field is never sent. */
 export interface AgentCreateDraft {
   name: string;
   kind: AgentKind;
   description: string;
+  model_name: string;
+  mode: AgentMode;
+  switches: Record<string, boolean>;
   directive: string;
   schedule: string;
   inherit_from: string;
@@ -180,10 +244,23 @@ export function emptyCreateDraft(): AgentCreateDraft {
     name: "",
     kind: "scaffold",
     description: "",
+    model_name: "",
+    mode: "normal",
+    switches: {},
     directive: "",
     schedule: "",
     inherit_from: "",
   };
+}
+
+/** a clone starts from its source's mode and feature switches; the draft defaults fit a fresh scaffold. */
+export function seedCloneFromSource(
+  d: AgentCreateDraft,
+  row: Pick<OmegaAgent, "mode" | "features" | "switches">,
+): AgentCreateDraft {
+  d.mode = row.mode === "one-tool" ? "one-tool" : "normal";
+  d.switches = switchesFrom(row);
+  return d;
 }
 
 export function kindNeedsWake(kind: AgentKind): boolean {
@@ -193,7 +270,7 @@ export function kindNeedsWake(kind: AgentKind): boolean {
 /** a clone with no source, or any kind with no name, is null - the caller refuses instead of inventing an endpoint. */
 export function createRequest(
   d: AgentCreateDraft,
-): { path: string; body: Record<string, string> } | null {
+): { path: string; body: Record<string, unknown> } | null {
   const name = d.name.trim();
   if (!name) return null;
   if (d.kind === "wake") {
@@ -207,10 +284,40 @@ export function createRequest(
     if (!from) return null;
     return {
       path: "/agents",
-      body: { name, description: d.description, inherit_from: from },
+      body: { ...createDefinitionBody(d, name), description: d.description, inherit_from: from },
     };
   }
-  return { path: "/agents", body: { name, description: d.description } };
+  return { path: "/agents", body: { ...createDefinitionBody(d, name), description: d.description } };
+}
+
+/** the definition half of a create body: name, model (when named), mode, the off switches. */
+function createDefinitionBody(
+  d: AgentCreateDraft,
+  name: string,
+): Record<string, unknown> {
+  const body: Record<string, unknown> = { name, mode: d.mode };
+  const model = d.model_name.trim();
+  if (model) body.model_name = model;
+  const off = offSwitches(d.switches);
+  if (Object.keys(off).length) body.switches = off;
+  return body;
+}
+
+/** the wake create's second beat: POST /agents/wake carries only name, directive and
+ *  schedule, so the pane's definition fields ride the PUT on the new agent. */
+export function createFollowUp(
+  d: AgentCreateDraft,
+): { path: string; body: Record<string, unknown> } | null {
+  const name = d.name.trim();
+  if (d.kind !== "wake" || !name) return null;
+  const body: Record<string, unknown> = { mode: d.mode };
+  const model = d.model_name.trim();
+  if (model) body.model_name = model;
+  const description = d.description.trim();
+  if (description) body.description = description;
+  const off = offSwitches(d.switches);
+  if (Object.keys(off).length) body.switches = off;
+  return { path: `/agents/${encodeURIComponent(name)}`, body };
 }
 
 /** every OTHER agent home is a legal clone source, main included ("inherit from agent" must copy the home root). */
@@ -270,6 +377,8 @@ export interface AgentEditDraft {
   toggles: readonly string[];
   skills_allow: readonly string[];
   inherit: Record<AgentInheritKind, boolean>;
+  mode: AgentMode;
+  switches: Record<string, boolean>;
 }
 
 export interface AgentEditTarget {
@@ -277,6 +386,30 @@ export interface AgentEditTarget {
   toggles?: readonly string[];
   skills_allow?: readonly string[];
   inherits?: readonly string[];
+  mode?: string;
+  switches?: Record<string, boolean>;
+}
+
+/** the pane's pre-filled draft for an existing agent: the effective inherited knobs come
+ *  from the settings scope, the rest from the roster row. */
+export function editDraftFrom(p: OmegaAgent, chips: readonly FieldChip[]): AgentEditDraft {
+  const effective = (key: string): string => chipOf(chips, key)?.value ?? "";
+  const inherit = {} as Record<AgentInheritKind, boolean>;
+  for (const kind of AGENT_INHERIT_KINDS) {
+    inherit[kind] = (p.inherits ?? []).includes(kind);
+  }
+  return {
+    description: p.description ?? "",
+    system_prompt: effective("system_prompt"),
+    provider_instance: effective("provider.instance") || "default",
+    model_name: effective("provider.model_name"),
+    max_turns: effective("max_turns"),
+    toggles: [...(p.toggles ?? [])],
+    skills_allow: [...(p.skills_allow ?? [])],
+    inherit,
+    mode: agentModeOf(p),
+    switches: switchesFrom(p),
+  };
 }
 
 function sameSet(a: readonly string[], b: readonly string[]): boolean {
@@ -313,6 +446,8 @@ export function editRequest(
     (kind) => d.inherit[kind] !== (saved.inherits ?? []).includes(kind),
   );
   if (inheritChanged) body.inherit = { ...d.inherit };
+  if (d.mode !== (saved.mode === "one-tool" ? "one-tool" : "normal")) body.mode = d.mode;
+  if (!sameSwitches(d.switches, saved.switches ?? {})) body.switches = offSwitches(d.switches);
   if (unset.length) body.unset = unset;
   return Object.keys(body).length ? body : null;
 }

@@ -218,17 +218,44 @@ resolution mirror the one command law every surface follows:
   (12px, rotating 90deg in 0.12s). It is a CONSUMER OPT-IN - `RegistryList`
   takes `feel` / `expander` / `activeName` and the other four registry tabs
   keep the quiet list until their own round.
-- **Expansion = details + edit**: expanding a row seats the config
-  summary and the `PUT /agents/{name}` DEFINITION-layer editor - the
-  0.17.3 field set (description, system prompt, a REFERENCED provider
-  instance, model name, max turns, toggles, skills allowlist, the
-  inherit flags; nil = leave alone). Session ROWS are dead on this tab -
-  the roster opens a session's chat, it never lists sessions (the
-  per-agent session endpoints stay in the API, docs/api.md).
+- **Expansion = details + edit action; the form lives in its own pane**:
+  expanding a row seats the config summary, the wake/session/evidence details
+  and an `edit agent` button (the default agent shows the read-only note
+  instead). The definition editor itself is the AGENT FORM PANE - a second
+  split pane beside the list, the same seat rule files and skills follow:
+  - **The door.** The band's `+` (create) and the row's `edit agent` button
+    dispatch `omega:open-agent-form` with `{ name }` (`""` = create); module UI
+    imports no shell code, so the literal is copied in `AgentsPanel.vue` and
+    `app.vue` and pinned equal by `webui/test/agentpane.test.ts`. The shell's
+    `openFormPane` opens (or focuses) the `agentform` dockable tab in a fresh
+    main pane split AFTER the chat pane the viewer opens beside, never in a
+    sidebar; a tab already editing the same target is focused, another target
+    stacks a tab in that same form pane. The target rides the tab's `form`
+    payload (`{ name? }`), so it survives the layout record and the chip reads
+    the agent's name (or `new agent`) through `agentFormTabTitle`.
+  - **What the pane holds.** Create: the kind choice (`scaffold` -> `POST
+    /agents`, `wake` -> `POST /agents/wake`, `clone` -> `POST /agents` with
+    `inherit_from` - the CLONE law's materialized copy at birth), name,
+    description, model, the mode (`normal` or `one-tool`, card 1) and one
+    switch per feature (`appFeatures`, read off the roster row's `features`
+    list). Edit: the same pane pre-filled with the 0.17.3 definition fields
+    (description, system prompt, referenced provider instance, model name, max
+    turns, toggles, skills allowlist, inherit flags) plus the mode and the
+    feature switches.
+  - **Save.** Create posts the definition (name, description, model, mode, the
+    OFF switches; `POST /agents/wake` carries name, directive and schedule and
+    the definition fields follow as a `PUT /agents/{name}`); edit PUTs the diff
+    of the same fields (`mode` and the off-switch `switches` map included). A
+    save error renders in the pane's error line (or `editMsg`) and changes
+    nothing; a create closes the pane through `omega:close-agent-form` and both
+    paths broadcast `omega:agents-changed` so a mounted roster reloads.
+  - **No inline form.** The list carries no `agents-create` and no
+    `agents-edit` form anywhere: the `+` never toggles a form above the rows.
 - **The 0.17.3 make-over** (pinned by
   `webui/test/agentsmakeover.test.ts`):
-  - **One create door.** A single `+` in the band opens ONE form whose
-    agent-kind choice decides the wire: `scaffold` (`POST /agents`),
+  - **One create door.** A single `+` in the band opens the agent form pane in
+    the second split pane, the same way files and skills open; the form holds
+    the agent-kind choice that decides the wire: `scaffold` (`POST /agents`),
     `wake` (`POST /agents/wake`, directive + wake schedule) or
     `inherit from an agent` (`POST /agents` with `inherit_from` - the
     CLONE law's materialized copy at birth, the rename path is clone

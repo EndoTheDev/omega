@@ -478,6 +478,7 @@ describe("tab ops", () => {
     assert.deepEqual([...MAIN_DOCKABLES], [
       "chat",
       "viewer",
+      "agentform",
       "settings",
       "mcpdoc",
       "crondoc",

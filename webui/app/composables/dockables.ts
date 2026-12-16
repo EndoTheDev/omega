@@ -22,6 +22,7 @@ export const DOCK_COMPONENTS = [
   "sidebar",
   "chat",
   "viewer",
+  "agentform",
   "files",
   "git",
   "cron",
@@ -146,6 +147,18 @@ export const DOCKABLE_INVENTORY: readonly (Omit<DockableComponent, "minPx" | "ar
     id: "viewer",
     title: "viewer",
     icon: "file-text",
+    policy: "multi",
+    class: "main",
+    closable: true,
+  },
+  {
+    // the agent form (create one agent, or edit an existing one): the Agents tab's '+' and
+    // a row's edit action open it BESIDE the pane that asked, the viewer's own seat rule.
+    // Its target rides the tab's form payload (absent name = create), so never in the '+'
+    // menu - an empty form means nothing.
+    id: "agentform",
+    title: "Agent",
+    icon: "agents",
     policy: "multi",
     class: "main",
     closable: true,
@@ -314,6 +327,7 @@ const DOCKABLE_MIN_PX: Record<DockComponentName, number> = {
   sidebar: MIN_PANE_PX,
   chat: CHAT_FLOOR_PX,
   viewer: MIN_PANE_PX,
+  agentform: MIN_PANE_PX,
   files: MIN_PANE_PX,
   git: MIN_PANE_PX,
   cron: MIN_PANE_PX,
@@ -361,6 +375,23 @@ export function viewerTabTitle(v: ViewerRef): string {
   if (v.kind === "skill" || v.kind === "image") return v.name;
   const base = v.name.split("/").pop() ?? "";
   return base !== "" ? base : v.name;
+}
+
+/** WHAT a form pane edits: an optional target name (absent or empty = create). The tab's
+ *  identity is component + name, the same focus-reuse law the viewer's ref follows. */
+export interface FormRef {
+  name?: string;
+}
+
+export function validFormRef(raw: unknown): raw is FormRef {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const v = raw as { name?: unknown };
+  return v.name === undefined || typeof v.name === "string";
+}
+
+/** the form tab's chip: an existing target's name, else the create voice. */
+export function agentFormTabTitle(form?: FormRef): string {
+  return form?.name ? form.name : "new agent";
 }
 
 /** throws on an unknown id - panes host only registry components */
@@ -594,6 +625,7 @@ export const MENU_DOCKABLES: readonly DockComponentName[] = DOCKABLES
       d.id !== "sidebar" &&
       d.id !== "settings" &&
       d.id !== "viewer" &&
+      d.id !== "agentform" &&
       d.id !== "mcpdoc" &&
       d.id !== "crondoc" &&
       d.id !== "developer",

@@ -153,6 +153,7 @@ describe("the dockable registry", () => {
           d.title === "Developer" && d.id === "developer" ||
           d.title === "mcp.yaml" && d.id === "mcpdoc" ||
           d.title === "crons.yaml" && d.id === "crondoc" ||
+          d.title === "Agent" && d.id === "agentform" ||
           d.title === d.id,
         `${d.id}: unexpected label "${d.title}"`,
       );
@@ -181,21 +182,23 @@ describe("the dockable registry", () => {
         isClosableTab(d.id),
         d.id === "chat" ||
           d.id === "viewer" ||
+          d.id === "agentform" ||
           d.id === "browser" ||
           d.id === "settings" ||
           d.id === "mcpdoc" ||
           d.id === "crondoc" ||
           d.id === "state",
-        `${d.id}: closable == chat|viewer|browser|settings|mcpdoc|crondoc|state`,
+        `${d.id}: closable == chat|viewer|agentform|browser|settings|mcpdoc|crondoc|state`,
       );
     }
   });
 
-  it("policy split: chat + viewer are multi (t_36ceb99b); the closable class adds browser + settings singletons (t_95c91f9c, t_00e4a784), plus the on-demand config documents", () => {
+  it("policy split: chat + viewer + the agent form are multi (t_36ceb99b); the closable class adds browser + settings singletons (t_95c91f9c, t_00e4a784), plus the on-demand config documents", () => {
     const multi = DOCKABLES.filter((d) => d.policy === "multi").map((d) => d.id);
-    assert.deepEqual(multi, ["chat", "viewer"]);
+    assert.deepEqual(multi, ["chat", "viewer", "agentform"]);
     const closable = DOCKABLES.filter((d) => isClosableTab(d.id)).map((d) => d.id);
     assert.deepEqual([...closable].sort(), [
+      "agentform",
       "browser",
       "chat",
       "crondoc",
@@ -248,7 +251,7 @@ describe("the dockable registry", () => {
     );
     assert.deepEqual(
       DOCKABLES.filter((d) => d.area === "main").map((d) => d.id),
-      ["chat", "viewer", "settings", "mcpdoc", "crondoc", "browser", "state"],
+      ["chat", "viewer", "agentform", "settings", "mcpdoc", "crondoc", "browser", "state"],
     );
     assert.deepEqual(
       DOCKABLES.filter((d) => d.area === "bottom").map((d) => d.id),
@@ -305,6 +308,7 @@ describe("the dockable registry", () => {
     assert.deepEqual([...MAIN_DOCKABLES], [
       "chat",
       "viewer",
+      "agentform",
       "settings",
       "mcpdoc",
       "crondoc",
@@ -312,6 +316,7 @@ describe("the dockable registry", () => {
       "state",
     ]);
     assert.ok(MAIN_DOCKABLES.includes("browser"), "browser IS a main-area tab");
+    assert.ok(!MENU_DOCKABLES.includes("agentform"), "no empty agent form menu entry");
     assert.ok(!MENU_DOCKABLES.includes("settings"), "no settings menu entry");
     assert.ok(!MENU_DOCKABLES.includes("viewer"), "no empty viewer menu entry");
     assert.ok(!MENU_DOCKABLES.includes("mcpdoc"), "the config documents open through their door");
@@ -404,6 +409,7 @@ describe("the dockable registry", () => {
     assert.deepEqual([...MAIN_DOCKABLES], [
       "chat",
       "viewer",
+      "agentform",
       "settings",
       "mcpdoc",
       "crondoc",

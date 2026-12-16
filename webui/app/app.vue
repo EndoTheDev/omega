@@ -100,6 +100,14 @@
             class="pane"
             :viewer="tab.viewer" />
         </template>
+        <!-- the agent form pane: the Agents tab's "+" and a row's edit action open it in
+             the second split pane beside the chat, the same seat files and skills take -->
+        <template #pane-agentform="{ tab }">
+          <AgentsPanel
+            :key="tab.form?.name || 'new'"
+            class="pane"
+            :form-agent="tab.form?.name ?? ''" />
+        </template>
         <!-- the config documents: one whole yaml file in the shared editor, opened by the
              configDocument door (never minted from a menu) -->
         <template #pane-mcpdoc>
@@ -549,6 +557,7 @@
     DOCK_LAYOUT_KEY,
     DOCK_LAYOUT_BAK_KEY,
     nextTabKey,
+    findFormTab,
     type DockApi,
     type DockNode,
     type DockTab,
@@ -660,6 +669,7 @@
   import {
     validViewerRef,
     viewerTabTitle,
+    agentFormTabTitle,
     type ViewerRef,
   } from "./composables/dockables";
   import {
@@ -669,6 +679,10 @@
     type ConfigDocument,
   } from "./composables/configDocument";
   import { GIT_OPEN_SCOPE_EVENT } from "./composables/gitScope";
+  // the Agents tab's door to the agent form pane (module UI imports no shell code, so the
+  // literal matches harness/agents/ui/agentsRows.ts AGENT_FORM_OPEN_EVENT)
+  const AGENT_FORM_OPEN_EVENT = "omega:open-agent-form";
+  const AGENT_FORM_CLOSE_EVENT = "omega:close-agent-form";
   const healthy = ref(false);
 
   // the tab capsules' views are static manifest lookups, not imports. A capsule whose ui/
@@ -848,6 +862,14 @@
         rawDock.tree.value,
         (t) => t.component === "viewer" && !!t.viewer &&
           t.viewer.kind === v.kind && t.viewer.name === v.name,
+      );
+      if (landed) nav.push(landed);
+    },
+    openFormPane: (component, form) => {
+      rawDock.openFormPane(component, form);
+      const landed = findNavEntryBy(
+        rawDock.tree.value,
+        (t) => t.component === component && (t.form?.name ?? "") === (form.name ?? ""),
       );
       if (landed) nav.push(landed);
     },
@@ -1290,6 +1312,10 @@
     // the viewer tab is named by its CONTENT (the file base name / the skill name)
     if (tab.component === "viewer" && tab.viewer) {
       return viewerTabTitle(tab.viewer);
+    }
+    // the agent form's chip: the agent it edits, or the create voice
+    if (tab.component === "agentform") {
+      return agentFormTabTitle(tab.form);
     }
     const panel = modulePanels.find((p) => p.module === tab.component);
     return panel?.dockable?.title ?? null;
@@ -2050,6 +2076,32 @@
   onUnmounted(() =>
     window.removeEventListener(CONFIG_DOCUMENT_OPEN_EVENT, onConfigDocumentOpenEvent),
   );
+
+  // the agent form's door: the empty name is the create form, a name edits that agent in
+  // the same pane, pre-filled. The pane opens beside the chat, never inside the list pane.
+  function onAgentFormOpenEvent(e: Event) {
+    const detail = (e as CustomEvent).detail as { name?: unknown } | undefined;
+    const name = typeof detail?.name === "string" ? detail.name : "";
+    dock.openFormPane("agentform", { name });
+  }
+  // a create closes its own pane so the roster is what stands again; an edit keeps the
+  // pane open with its saved line. A pane whose only tab is the form closes whole - a
+  // pane's last tab never closeTab's.
+  function onAgentFormCloseEvent(e: Event) {
+    const detail = (e as CustomEvent).detail as { name?: unknown } | undefined;
+    const name = typeof detail?.name === "string" ? detail.name : "";
+    const found = findFormTab(rawDock.tree.value, "agentform", name);
+    if (!found) return;
+    const pane = findPane(rawDock.tree.value, found.paneId);
+    if (pane && pane.tabs.length <= 1) rawDock.remove(found.paneId);
+    else rawDock.closeTab(found.paneId, found.index);
+  }
+  window.addEventListener(AGENT_FORM_OPEN_EVENT, onAgentFormOpenEvent);
+  window.addEventListener(AGENT_FORM_CLOSE_EVENT, onAgentFormCloseEvent);
+  onUnmounted(() => {
+    window.removeEventListener(AGENT_FORM_OPEN_EVENT, onAgentFormOpenEvent);
+    window.removeEventListener(AGENT_FORM_CLOSE_EVENT, onAgentFormCloseEvent);
+  });
 
   function openRecentSessionTab() {
     const rec = sessions.value

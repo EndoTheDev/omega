@@ -33,6 +33,7 @@ import {
   AGENT_KINDS as KINDS,
   chipOf,
   cloneSources,
+  createFollowUp,
   createRequest,
   emptyCreateDraft,
   fieldChips,
@@ -92,19 +93,50 @@ test("the kind picker's option line is the label's lead, never the clipped paren
   assert.match(agentKindOption("wake"), /wake agent/);
 });
 
-test("a scaffold create posts to /agents with its name and description", () => {
+test("a scaffold create posts to /agents with its name, description and mode", () => {
   const req = createRequest(draft({ kind: "scaffold", description: "patrols" }));
   assert.ok(req);
   assert.equal(req!.path, "/agents");
-  assert.deepEqual(req!.body, { name: "scout", description: "patrols" });
+  assert.deepEqual(req!.body, { name: "scout", description: "patrols", mode: "normal" });
   assert.equal(req!.body.inherit_from, undefined, "no clone source on a scaffold");
   assert.equal(req!.body.directive, undefined, "no wake fields on a scaffold");
+  assert.equal(req!.body.model_name, undefined, "an empty model inherits main's");
+  assert.equal(req!.body.switches, undefined, "every feature starts on");
 });
 
-test("a wake create posts to /agents/wake with directive and schedule", () => {
+test("a create carries the model, the mode and the OFF switches the pane set", () => {
   const req = createRequest(
-    draft({ kind: "wake", directive: "patrol the logs", schedule: " 17 * * * * " }),
+    draft({
+      name: " pilot ",
+      description: "one tool",
+      model_name: " glm-5.3 ",
+      mode: "one-tool",
+      switches: { memory: true, "the board": false, web: false },
+    }),
   );
+  assert.ok(req);
+  assert.equal(req!.path, "/agents");
+  assert.deepEqual(req!.body, {
+    name: "pilot",
+    description: "one tool",
+    mode: "one-tool",
+    model_name: "glm-5.3",
+    switches: { web: false, "the board": false },
+  });
+  assert.equal((req!.body.switches as Record<string, boolean>).memory, undefined, "only the off features travel");
+});
+
+test("a wake create posts to /agents/wake and rides its definition fields on the PUT", () => {
+  const d = draft({
+    kind: "wake",
+    description: "patrol duty",
+    model_name: "glm-5.3",
+    mode: "one-tool",
+    switches: { memory: false },
+    directive: "patrol the logs",
+    schedule: " 17 * * * * ",
+  });
+  const req = createRequest(d);
   assert.ok(req);
   assert.equal(req!.path, "/agents/wake");
   assert.deepEqual(req!.body, {
@@ -112,13 +144,25 @@ test("a wake create posts to /agents/wake with directive and schedule", () => {
     directive: "patrol the logs",
     schedule: "17 * * * *",
   });
+  // POST /agents/wake carries name, directive and schedule only: the pane's definition
+  // fields follow as a PUT on the new agent (its description, model, mode, off switches).
+  const follow = createFollowUp(d);
+  assert.ok(follow);
+  assert.equal(follow!.path, "/agents/scout");
+  assert.deepEqual(follow!.body, {
+    mode: "one-tool",
+    model_name: "glm-5.3",
+    description: "patrol duty",
+    switches: { memory: false },
+  });
+  assert.equal(createFollowUp(draft({ kind: "scaffold" })), null, "a scaffold applies in its POST");
 });
 
 test("a clone create posts the inherited-create door (ruling 6)", () => {
   const req = createRequest(draft({ kind: "clone", inherit_from: "default" }));
   assert.ok(req);
   assert.equal(req!.path, "/agents");
-  assert.deepEqual(req!.body, { name: "scout", description: "", inherit_from: "default" });
+  assert.deepEqual(req!.body, { name: "scout", description: "", inherit_from: "default", mode: "normal" });
 });
 
 test("an incomplete form is refused before it reaches the wire", () => {
@@ -259,21 +303,32 @@ test("the band carries exactly ONE create door and no @ duplicate", () => {
   assert.match(panelSrc, /aria-label="agent kind"/, "the kind choice lives inside the one form");
 });
 
-test("the create form is the cron editor pattern - a title and a captioned grid", () => {
+test("the create form IS the agent pane - a title and a captioned grid, no inline seat", () => {
   assert.match(panelSrc, /class="agents-create"/, "still the ONE form (count pinned above)");
-  assert.match(panelSrc, /class="agents-editor-title">add agent</, "a title, like cron's 'add cron job'");
+  // the form's title is the pane header: "new agent" when creating
+  assert.match(panelSrc, /class="agents-editor-title agents-form-title">\{\{ formModeTitle \}\}/);
+  assert.match(panelSrc, /"new agent"/, "the create voice");
   assert.match(panelSrc, /class="agents-editor-grid"/);
-  // every field carries a CAPTION above its input.
-  const captions = panelSrc.match(/<span>(name|kind|description|directive|wake schedule|copy from)<\/span>/g) ?? [];
-  assert.equal(captions.length, 6, "name / kind / description plus the kind-conditional fields");
-  // the editor sits ABOVE the scroll body, the way cron's does
+  // every create field carries a CAPTION above its input: name, kind, description, model,
+  // mode, the feature switches, plus the kind-conditional fields.
+  const captions = panelSrc.match(
+    /<span>(name|kind|description|model|mode|features|directive|wake schedule|copy from)<\/span>/g,
+  ) ?? [];
+  assert.equal(captions.length, 9, "name / kind / description / model / mode / features plus the kind-conditional fields");
+  // the inline seat is retired: the form is the pane's own face, never above the list body
   const formAt = panelSrc.indexOf('class="agents-create"');
-  const bodyAt = panelSrc.indexOf('class="agents-body"');
-  assert.ok(formAt > 0 && bodyAt > formAt, "band -> editor -> scrolling rows");
+  const bandAt = panelSrc.indexOf('<TabBand title="Agents">');
+  assert.ok(formAt > 0 && bandAt > formAt, "the form pane branch precedes the list's band");
+  assert.match(panelSrc, /:class="\{ 'agents-formpane': formMode \}"/, "the form face is a pane mode");
+  assert.match(panelSrc, /v-if="formMode"/, "the pane branch");
   assert.match(panelSrc, /class="agents-editor-error"/);
   assert.match(panelSrc, /class="agents-editor-actions"/);
+  // the mode select and the per-feature switches ride the create form
+  assert.match(panelSrc, /aria-label="agent mode"/);
+  assert.match(panelSrc, /aria-label="feature switches"/);
+  assert.match(panelSrc, /v-for="f in createFeatures"/);
   // the spacing mirrors the cron editor's.
-  assert.match(panelSrc, /padding: 8px 12px;/, "the editor's seat, cron's");
+  assert.match(panelSrc, /padding: 8px 12px;/, "the editor's field grid keeps cron's seat");
   assert.match(panelSrc, /gap: 6px 10px;/, "the field grid's gutters, cron's");
   assert.match(panelSrc, /grid-template-columns: repeat\(auto-fit, minmax\(170px, 1fr\)\)/);
   assert.match(panelSrc, /\.agents-editor-wide \{\s*grid-column: 1 \/ -1;/);
@@ -301,10 +356,10 @@ test("the provider renders as a referenced instance picker from settings", () =>
 
 test("the chips render the inherited state and the reset is the layer's unset verb", () => {
   assert.match(panelSrc, /agents-inherit-chip/, "the chip renders");
-  assert.match(panelSrc, /chipInherited\(row\.name, 'system_prompt'\)/, "per-knob state, not a per-form flag");
-  assert.match(panelSrc, /chipInherited\(row\.name, 'provider\.instance'\)/);
-  assert.match(panelSrc, /chipInherited\(row\.name, 'provider\.model_name'\)/);
-  assert.match(panelSrc, /chipInherited\(row\.name, 'max_turns'\)/);
+  assert.match(panelSrc, /chipInherited\(formName, 'system_prompt'\)/, "per-knob state, not a per-form flag");
+  assert.match(panelSrc, /chipInherited\(formName, 'provider\.instance'\)/);
+  assert.match(panelSrc, /chipInherited\(formName, 'provider\.model_name'\)/);
+  assert.match(panelSrc, /chipInherited\(formName, 'max_turns'\)/);
   assert.match(panelSrc, /JSON\.stringify\(\{ unset: \[key\] \}\)/, "reset DELETES the key so it inherits again");
 });
 
@@ -313,8 +368,8 @@ test("toggles and the skills allowlist render as explicit sets", () => {
   assert.match(panelSrc, /aria-label="skills"/);
   assert.match(panelSrc, /agentTogglesNote\(/, "the always-off note is the shared voice");
   assert.match(panelSrc, /agentSkillsNote\(/, "the allowlist note is the shared voice");
-  assert.match(panelSrc, /v-for="m in toggleChoicesFor\(row\.name\)"/, "the union set (an off-host entry stays visible)");
-  assert.match(panelSrc, /v-for="s in skillOptionsFor\(row\.name\)"/);
+  assert.match(panelSrc, /v-for="m in toggleChoicesFor\(formName\)"/, "the union set (an off-host entry stays visible)");
+  assert.match(panelSrc, /v-for="s in skillOptionsFor\(formName\)"/);
 });
 
 test("the clone door sends the landed inherit_from create (no duplicate endpoint)", () => {
