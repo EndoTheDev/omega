@@ -27,6 +27,7 @@ After a difficult or iterative turn, offer to save a new skill.
 
 - alpha: Alpha does the first thing
 - beta: Beta does the second thing
+- chat-search: Search the saved chats for a word with the shell tool: the sessions folder, the JSONL line shape and the grep command.
 
 ## Environment
 CWD: /test/cwd

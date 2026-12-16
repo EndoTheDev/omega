@@ -13,6 +13,14 @@ You are an AI coding agent with access to tools.
 Project rules live here.
 
 
+## Available Skills
+Call skills.read with a skill name to load its full content; skills.write creates a new skill and skills.update patches an existing one.
+Before acting, consult this registry: load any skill whose description matches the task.
+If a skill you used was missing steps, had wrong commands, or needed a pitfall you discovered mid-run, update it before you finish the turn.
+After a difficult or iterative turn, offer to save a new skill.
+
+- chat-search: Search the saved chats for a word with the shell tool: the sessions folder, the JSONL line shape and the grep command.
+
 ## Environment
 CWD: /test/cwd
 OS: <env>

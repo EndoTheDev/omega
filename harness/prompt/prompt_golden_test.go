@@ -238,7 +238,8 @@ func TestPromptToolsFoldDropsSections(t *testing.T) {
 	}
 }
 
-// TestPromptGoldenEmptyStores pins the prompt when skills and memory are mounted.
+// TestPromptGoldenEmptyStores pins the prompt when skills and memory are mounted and the
+// skills dir holds no user skills: the registry carries only the shipped chat-search skill.
 func TestPromptGoldenEmptyStores(t *testing.T) {
 	dir := t.TempDir()
 	skillDir := filepath.Join(dir, "skills") // exists, but empty
@@ -259,8 +260,11 @@ func TestPromptGoldenEmptyStores(t *testing.T) {
 	if !ok {
 		t.Fatal("BuildPrompt returned ok=false")
 	}
-	if strings.Contains(prompt, "## Available Skills") {
-		t.Error("prompt has Available Skills section with empty skills dir")
+	if !strings.Contains(prompt, "- chat-search: ") {
+		t.Error("prompt with an empty skills dir must still list the shipped chat-search skill")
+	}
+	if strings.Contains(prompt, "- alpha: ") || strings.Contains(prompt, "- beta: ") {
+		t.Error("prompt lists user skills although the skills dir is empty")
 	}
 	if strings.Contains(prompt, "## Tools") {
 		t.Error("prompt carries a Tools section although no wired tool declares Actions")

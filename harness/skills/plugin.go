@@ -2,10 +2,18 @@ package skills
 
 import (
 	"context"
+	"embed"
+	"fmt"
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
 )
+
+// chatSearchSkillFS carries the chat-search skill: the recipe for searching the saved
+// session files with the shell tool.
+//
+//go:embed chat-search
+var chatSearchSkillFS embed.FS
 
 func NewSkillsProvider(dir string) *SkillsProvider {
 	return &SkillsProvider{Dir: dir}
@@ -13,6 +21,7 @@ func NewSkillsProvider(dir string) *SkillsProvider {
 
 type Plugin struct {
 	routes *Routes
+	sp     *SkillsProvider
 }
 
 func NewPlugin() *Plugin { return &Plugin{} }
@@ -52,6 +61,12 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	// The curator reads the provider seam LIVE at consult time.
 	sp.SetProviderFn(func() agent.Provider { return seam[agent.Provider](ctx, "provider") })
 	sp.SetCuratorModel(cfg.CuratorModel)
+	// The shipped chat-search skill rides the capsule's own mount: the provider owns
+	// the set, so it goes in without a service lookup.
+	if err := sp.ContributeSkills(p.Name(), chatSearchSkillFS); err != nil {
+		return fmt.Errorf("skills: contribute chat-search: %w", err)
+	}
+	p.sp = sp
 	// Legacy-format visibility: a folder holding <name>.md without SKILL.md is invisible
 	// to discovery - one boot warning per hit, never a silent skip.
 	sp.WarnLegacyShape(seam[agent.LoggerProvider](ctx, "logger"))
@@ -101,6 +116,15 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 		if err := step(); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// Dismount withdraws the shipped skill set, so a disabled skills capsule takes its
+// contributed skills with it.
+func (p *Plugin) Dismount(ctx *core.Context) error {
+	if p.sp != nil {
+		p.sp.WithdrawSkills(p.Name())
 	}
 	return nil
 }

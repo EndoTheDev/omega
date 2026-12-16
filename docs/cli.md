@@ -431,6 +431,15 @@ directory in the current directory still wins as a project path - the
 dispatch checks directories before the module table, so run the
 subcommand from outside your omega home.
 
+The capsule ships one skill of its own: `chat-search`, contributed at
+mount under the `skills` module (read-only, no folder in `skills/`), so
+every home has it in the registry. Its body tells the agent to search the
+saved chats - `<home>/data/sessions/<chat-id>.jsonl`, one JSONL line per
+message - with the shell tool, and its `grep` command prints the matching
+lines with the chat file name. It is an ordinary skill: the agent's
+skills allowlist decides whether a run sees it, and a user skill named
+`chat-search` in `skills/` wins the name.
+
 ### `omega settings`
 
 The terminal face of the webui's Settings pane. Reads and writes ride
