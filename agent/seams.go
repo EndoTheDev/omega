@@ -93,7 +93,11 @@ type LoopOptions struct {
 	ToolDescriptions map[string]string
 	// Mode is the run's agent mode (normal or one-tool). One-tool cuts the finished
 	// tool set to the shell family after the deny and gate cuts.
-	Mode               string
+	Mode string
+	// Captioner is the run's image captioner (the vision_model knob). A blind main model
+	// with an active captioner gets each view-staged image described instead of pixels;
+	// nil or switched off leaves images untouched.
+	Captioner          core.Captioner
 	CompactionProvider CompactionProvider
 	PromptBuilder      PromptBuilder
 	ExtensionInfos     []core.ExtensionInfo

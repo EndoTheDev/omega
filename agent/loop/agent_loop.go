@@ -673,9 +673,11 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 		// core.EmitToolOutput, and only the loop knows which call a chunk belongs to.
 		ex.ctx = core.WithToolCall(ex.ctx, ex.call.ID, ex.call.Name)
 		ex.ctx, ex.bg = agent.WithToolBackground(ex.ctx)
-		// The call's provider and view collector: a tool asks the selected model's
-		// capabilities through the one and stages media for the model on the other.
+		// The call's provider, captioner and view collector: a tool asks the selected
+		// model's capabilities through the one, whether a blind model can still receive
+		// an image through the second, and stages media for the model on the third.
 		ex.ctx = agent.WithRunProvider(ex.ctx, opts.Provider)
+		ex.ctx = agent.WithRunCaptioner(ex.ctx, opts.Captioner)
 		ex.ctx = agent.WithViewBox(ex.ctx, ex.view)
 		if ex.cancel != nil {
 			// The user-stop latch cuts this call too, and stays registered past the run's end:
@@ -699,7 +701,7 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 	}
 
 	escalated := 0
-	viewUsers := make([]*core.User, len(toolCalls))
+	viewMedia := make([][]agent.ViewMedia, len(toolCalls))
 	for _, ex := range inlineExecs {
 		if inline := <-ex.done; !inline {
 			escalated++
@@ -709,8 +711,7 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 		lane[ex.idx] = 1
 		results[ex.idx] = ex.result
 		completed[ex.idx] = ex.finishedAt
-		ex.takeViewUser()
-		viewUsers[ex.idx] = ex.viewUser
+		viewMedia[ex.idx] = ex.view.Take()
 	}
 	if watchDone != nil {
 		close(watchDone)
@@ -741,15 +742,16 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 			messages = append(messages, msg)
 			toolResultEvent := core.ToolResultEvent{Type: "tool_result", Message: msg}
 			opts.Events <- toolResultEvent
-			// The view media rides as an injected user message right after the tool
-			// result: core.User.Images is the shape the provider wire turns into image
-			// blocks. Wire-only - the tool result row is the durable record.
-			messages = appendViewUser(messages, viewUsers[i])
 			executed++
 		case 2:
 			messages = append(messages, core.NewToolResult(agent.BackgroundAckRow(toolCalls[i].ID, toolCalls[i].Name), toolCalls[i].ID, false))
 		}
 	}
+	// One injected user message per turn, after every tool result in the batch: the
+	// provider wire folds consecutive tool results, so the media message must not land
+	// between two of them. core.User.Images is the shape the wire turns into image
+	// blocks. Wire-only - the tool result rows are the durable record.
+	messages = appendViewUser(ctx, messages, opts, viewMedia)
 
 	// Dispatch the pending calls OUTSIDE the turn, each on its own goroutine outliving this
 	// run.
@@ -914,9 +916,8 @@ type inlineExec struct {
 	conversation []core.Message
 
 	// view gathers the media the call stages for the model (the view tool). The loop
-	// drains it after an inline result and appends it as an injected user message.
-	view     *agent.ViewBox
-	viewUser *core.User
+	// drains it once the turn's results are in and appends one injected user message.
+	view *agent.ViewBox
 
 	// done receives exactly one resolution: true = inline result, false = converted to a
 	// pending dispatch (the wake carries the result later).
@@ -1057,21 +1058,27 @@ func (ex *inlineExec) convert() {
 	ex.done <- false
 }
 
-// takeViewUser drains the call's view box into the injected user message, when the tool
-// staged media for the model.
-func (ex *inlineExec) takeViewUser() {
-	if user, ok := agent.ViewMessage(ex.view.Take()); ok {
-		ex.viewUser = &user
+// appendViewUser appends ONE injected view message per turn holding every file the
+// turn's view calls staged, in call order. A blind main model with an active captioner
+// gets the caption instead of the pixels (agent.CaptionUser); a captioner failure is
+// logged and named on the message so the run goes on. No staged media = no message.
+func appendViewUser(ctx context.Context, messages []core.Message, opts agent.LoopOptions, media [][]agent.ViewMedia) []core.Message {
+	var all []agent.ViewMedia
+	for _, m := range media {
+		all = append(all, m...)
 	}
-}
-
-// appendViewUser appends one call's injected view message after its tool result. Nil
-// (no view media staged) leaves the conversation unchanged.
-func appendViewUser(messages []core.Message, user *core.User) []core.Message {
-	if user == nil {
+	user, ok := agent.ViewMessage(all)
+	if !ok {
 		return messages
 	}
-	return append(messages, *user)
+	captioned, err := agent.CaptionUser(ctx, opts.Captioner, opts.Provider, user)
+	if err != nil {
+		if opts.Logger != nil {
+			opts.Logger.Errorf("view captioner: %v", err)
+		}
+		captioned = core.NewUser(user.Content + "\n[view] the captioner could not describe the image: " + err.Error())
+	}
+	return append(messages, captioned)
 }
 
 // settleOut delivers a converted call's completion through the dispatched executor's
@@ -1088,6 +1095,11 @@ func (ex *inlineExec) settleOut(result string, err error, gateLine string) {
 		content, isErr = err.Error(), true
 	default:
 		content = shapeToolResult(ex.ctx, ex.opts, content)
+	}
+	// A converted call settles as text outside the turn: media it staged cannot ride the
+	// wire, so the settled answer says so instead of claiming a delivery.
+	if media := ex.view.Take(); len(media) > 0 {
+		content += "\n" + agent.ViewUndelivered(media)
 	}
 	res := core.YieldResult{
 		ToolCallID: ex.call.ID,
@@ -1187,6 +1199,7 @@ func dispatchYieldCall(runCtx context.Context, call core.ToolCall, tool core.Too
 	defer cancel()
 	ctx = core.WithToolCall(ctx, call.ID, call.Name)
 	ctx = agent.WithRunProvider(ctx, opts.Provider)
+	ctx = agent.WithRunCaptioner(ctx, opts.Captioner)
 	ctx, bg := agent.WithToolBackground(ctx)
 	bg.Flip()
 	if opts.YieldBoard != nil {

@@ -39,6 +39,12 @@ type viewRunResult struct {
 // production loop: the model calls view on args, then answers "done".
 func runViewCall(t *testing.T, root string, caps []string, args map[string]any) viewRunResult {
 	t.Helper()
+	return runViewTurn(t, root, caps, args, nil)
+}
+
+// runViewTurn is runViewCall with an optional captioner installed on the run.
+func runViewTurn(t *testing.T, root string, caps []string, args map[string]any, captioner core.Captioner) viewRunResult {
+	t.Helper()
 	mctx := &core.Context{}
 	if _, err := agent.MountAllAPI([]agent.Plugin{NewPlugin()}, mctx, nil, nil); err != nil {
 		t.Fatalf("mount: %v", err)
@@ -65,6 +71,7 @@ func runViewCall(t *testing.T, root string, caps []string, args map[string]any) 
 			Provider:      agent.Provider(fake),
 			Messages:      []core.Message{core.NewUser("look at this file")},
 			ToolProviders: mctx.ToolProviders,
+			Captioner:     captioner,
 			MaxTurns:      5,
 			Events:        events,
 		})
@@ -162,6 +169,140 @@ func TestViewImageOnABlindModelAnswersOneLine(t *testing.T) {
 	}
 	if _, ok := viewInjectedUser(out.messages); ok {
 		t.Fatalf("a blind model received an injected view message: %+v", out.messages)
+	}
+}
+
+// viewFakeCaptioner is an active captioner a blind-model run installs.
+type viewFakeCaptioner struct {
+	caption string
+	calls   int
+}
+
+func (c *viewFakeCaptioner) Caption(_ context.Context, _ core.ImageContent) (string, error) {
+	c.calls++
+	return c.caption, nil
+}
+
+// TestViewImageOnABlindModelWithCaptionerReachesTheModelAsCaption: on a blind main
+// model with an active captioner, view stages the image and the loop captions the
+// injected message - the provider sees the caption text, no image bytes and no refusal.
+func TestViewImageOnABlindModelWithCaptionerReachesTheModelAsCaption(t *testing.T) {
+	root := t.TempDir()
+	writeViewFixture(t, root, "shot.png", []byte("\x89PNG\r\n\x1a\nfixture-image-bytes"))
+	cap := &viewFakeCaptioner{caption: "a drawn red square"}
+
+	out := runViewTurn(t, root, nil, map[string]any{"path": "shot.png"}, cap)
+	if !out.hasResult || out.result.IsError {
+		t.Fatalf("view result = %+v (has=%v), want a non-error result", out.result, out.hasResult)
+	}
+	if strings.Contains(out.result.Content, "cannot see images") {
+		t.Fatalf("a blind model with an active captioner refused the image: %q", out.result.Content)
+	}
+	if cap.calls != 1 {
+		t.Fatalf("captioner calls = %d, want 1", cap.calls)
+	}
+	u, ok := viewInjectedUser(out.messages)
+	if !ok {
+		t.Fatalf("the model's wire carries no injected view message: %+v", out.messages)
+	}
+	if len(u.Images) != 0 {
+		t.Fatalf("captioned view message kept %d image blocks, want none", len(u.Images))
+	}
+	if !strings.Contains(u.Content, "[image: a drawn red square]") {
+		t.Errorf("injected message = %q, want the captioner's text", u.Content)
+	}
+	if out.finish != "stop" || out.calls != 2 {
+		t.Fatalf("finish=%q calls=%d, want stop and 2 provider calls", out.finish, out.calls)
+	}
+}
+
+// TestViewFirstCallInABatchKeepsToolResultsTogether: a view call that is not last in
+// its turn does not split the tool-result batch: both results stay consecutive and the
+// one injected [view] message follows them.
+func TestViewFirstCallInABatchKeepsToolResultsTogether(t *testing.T) {
+	root := t.TempDir()
+	writeViewFixture(t, root, "shot.png", []byte("\x89PNG\r\n\x1a\nfixture-image-bytes"))
+	writeViewFixture(t, root, "note.txt", []byte("hello from note\n"))
+
+	mctx := &core.Context{}
+	if _, err := agent.MountAllAPI([]agent.Plugin{NewPlugin()}, mctx, nil, nil); err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	fake := &viewCapsFake{
+		Fake: testutil.NewScripts[agent.Provider]("view-model",
+			[]core.ProviderStreamEvent{
+				core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "v1", Name: agent.ViewToolName, Arguments: map[string]any{"path": "shot.png"}}},
+				core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "r1", Name: "files.read", Arguments: map[string]any{"path": "note.txt"}}},
+				core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
+			},
+			[]core.ProviderStreamEvent{
+				core.ResponseChunk{Type: "response_chunk", Content: "done"},
+				core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+			},
+		),
+		caps: []string{"vision"},
+	}
+	events := make(chan core.Event, 256)
+	done := make(chan struct{})
+	go func() {
+		defer close(events)
+		defer close(done)
+		loop.Loop{}.Run(core.WithRunWorkspace(context.Background(), root, ""), agent.LoopOptions{
+			Provider:      agent.Provider(fake),
+			Messages:      []core.Message{core.NewUser("look at these")},
+			ToolProviders: mctx.ToolProviders,
+			MaxTurns:      5,
+			Events:        events,
+		})
+	}()
+	for range events {
+	}
+	<-done
+
+	var resultAt []int
+	injectedAt := -1
+	for i, m := range fake.LastMessages {
+		switch v := m.(type) {
+		case core.ToolResult:
+			if v.ToolCallID == "v1" || v.ToolCallID == "r1" {
+				resultAt = append(resultAt, i)
+			}
+		case core.User:
+			if strings.HasPrefix(v.Content, "[view] ") {
+				injectedAt = i
+			}
+		}
+	}
+	if len(resultAt) != 2 {
+		t.Fatalf("the provider wire holds %d of the batch's tool results, want 2", len(resultAt))
+	}
+	if resultAt[1] != resultAt[0]+1 {
+		t.Fatalf("tool results sit at %v, want consecutive - the wire folds a tool-result batch", resultAt)
+	}
+	if injectedAt < 0 {
+		t.Fatalf("the model's wire carries no injected view message: %+v", fake.LastMessages)
+	}
+	if injectedAt < resultAt[1] {
+		t.Fatalf("injected view message at %d lands before the last tool result at %d", injectedAt, resultAt[1])
+	}
+}
+
+// TestViewOutsideALoopSaysTheMediaWasNotDelivered: a direct call with no view channel
+// answers that the media was not delivered instead of claiming it reached the model.
+func TestViewOutsideALoopSaysTheMediaWasNotDelivered(t *testing.T) {
+	root := t.TempDir()
+	writeViewFixture(t, root, "shot.png", []byte("\x89PNG\r\n\x1a\nfixture-image-bytes"))
+	fake := &viewCapsFake{
+		Fake: testutil.New[agent.Provider]("view-model", core.StreamEnd{Type: "stream_end", FinishReason: "stop"}),
+		caps: []string{"vision"},
+	}
+	ctx := agent.WithRunProvider(core.WithRunWorkspace(context.Background(), root, ""), fake)
+	text, err := (&FileProvider{}).RunView(ctx, map[string]any{"path": "shot.png"})
+	if err != nil {
+		t.Fatalf("view: %v", err)
+	}
+	if !strings.Contains(text, "not delivered") {
+		t.Errorf("answer = %q, want the media-was-not-delivered line", text)
 	}
 }
 

@@ -129,11 +129,12 @@ func (p *FileProvider) viewFile(ctx context.Context, path string, size int64) (s
 	return fmt.Sprintf("view cannot open %s: not an image, PDF or video", path), nil
 }
 
-// openImage reads the whole image and stages it as image content when the selected
-// model declares vision.
+// openImage reads the whole image and stages it as image content when the run can
+// deliver an image to its model: a vision model gets the pixels, a blind model with an
+// active captioner gets the caption the loop builds through agent.CaptionUser.
 func openImage(ctx context.Context, path string, size int64) (string, error) {
-	if !agent.ModelSeesImages(agent.RunProvider(ctx)) {
-		return fmt.Sprintf("the selected model cannot see images - view cannot open %s", path), nil
+	if !agent.ModelCanReceiveImages(ctx) {
+		return fmt.Sprintf("the selected model cannot see images and no captioner is active - view cannot open %s", path), nil
 	}
 	img, err := llm.DetectImage(path)
 	if err != nil {
@@ -142,8 +143,7 @@ func openImage(ctx context.Context, path string, size int64) (string, error) {
 	if img == nil {
 		return fmt.Sprintf("view cannot open %s: not an image, PDF or video", path), nil
 	}
-	agent.StageViewMedia(ctx, agent.ViewMedia{Path: path, MediaType: img.MediaType, Size: size, Image: img})
-	return fmt.Sprintf("opened image %s (%s, %d bytes) for the model", path, img.MediaType, size), nil
+	return stageView(ctx, "image", agent.ViewMedia{Path: path, MediaType: img.MediaType, Size: size, Image: img}), nil
 }
 
 // openDocument stages the PDF path when the selected model takes documents.
@@ -151,8 +151,7 @@ func openDocument(ctx context.Context, path string, size int64) (string, error) 
 	if !agent.ModelTakesDocuments(agent.RunProvider(ctx)) {
 		return fmt.Sprintf("the selected model cannot take a PDF as a document - view cannot open %s", path), nil
 	}
-	agent.StageViewMedia(ctx, agent.ViewMedia{Path: path, MediaType: "application/pdf", Size: size})
-	return fmt.Sprintf("opened PDF %s (application/pdf, %d bytes) for the model", path, size), nil
+	return stageView(ctx, "PDF", agent.ViewMedia{Path: path, MediaType: "application/pdf", Size: size}), nil
 }
 
 // openVideo stages the video path when the selected model accepts video input.
@@ -160,8 +159,18 @@ func openVideo(ctx context.Context, path string, size int64, mediaType string) (
 	if !agent.ModelSeesVideo(agent.RunProvider(ctx)) {
 		return fmt.Sprintf("the selected model cannot handle video - view cannot open %s", path), nil
 	}
-	agent.StageViewMedia(ctx, agent.ViewMedia{Path: path, MediaType: mediaType, Size: size})
-	return fmt.Sprintf("opened video %s (%s, %d bytes) for the model", path, mediaType, size), nil
+	return stageView(ctx, "video", agent.ViewMedia{Path: path, MediaType: mediaType, Size: size}), nil
+}
+
+// stageView hands one opened file to the call's view box and answers the tool result
+// line. The delivery line appears only when the loop can actually inject the file: a
+// call with no view channel (a direct call outside the loop) says the media was not
+// delivered instead of claiming it was.
+func stageView(ctx context.Context, kind string, m agent.ViewMedia) string {
+	if agent.StageViewMedia(ctx, m) {
+		return fmt.Sprintf("opened %s %s (%s, %d bytes) for the model", kind, m.Path, m.MediaType, m.Size)
+	}
+	return fmt.Sprintf("view opened %s %s (%s, %d bytes) but the media was not delivered to the model - this call has no view channel", kind, m.Path, m.MediaType, m.Size)
 }
 
 // sniffHead reads the file's leading bytes: enough for the image, PDF and signature

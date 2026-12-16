@@ -922,6 +922,7 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 			Messages:           messages,
 			Tools:              runTools,
 			Mode:               mode,
+			Captioner:          a.captioner,
 			ToolProviders:      toolProviders,
 			DisabledTools:      disabledList,
 			GatedTools:         gatedTools,

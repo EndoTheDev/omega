@@ -86,3 +86,17 @@ func ViewMessage(media []ViewMedia) (core.User, bool) {
 	}
 	return core.NewUserWithImages(text.String(), images), true
 }
+
+// ViewUndelivered names the media a call staged when the call cannot hand it to the
+// model (it converted to a background call, which settles as text outside the turn):
+// one line per file so the answer never claims a delivery that did not happen.
+func ViewUndelivered(media []ViewMedia) string {
+	var text strings.Builder
+	for i, m := range media {
+		if i > 0 {
+			text.WriteString("\n")
+		}
+		fmt.Fprintf(&text, "[view] %s (%s, %d bytes) was not delivered to the model: the call ran as a background call", m.Path, m.MediaType, m.Size)
+	}
+	return text.String()
+}
