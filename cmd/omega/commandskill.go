@@ -4,8 +4,8 @@ package main
 // command records and nothing else - the built-ins in commandmeta.go and the records the
 // mounted capsules register - so a command that exists is described and a command that
 // does not is not. One index skill names every command; one sub-skill per category
-// carries the full entry (summary, usage, example, verbs, notes). The files live in the
-// home's skills directory, rewritten only when the records change, and carry
+// carries the full entry (summary, usage, example, verbs, notes). The files live in
+// <home>/generated/skills, rewritten only when the records change, and carry
 // `author: generated` so the agent mode rule loads them in one-tool mode only.
 
 import (
@@ -13,7 +13,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -327,62 +326,4 @@ func refreshCommandSkill(cfg Config, subs []agent.Subcommand, pctx *agent.Contex
 		return rep, fmt.Errorf("contribute command skill: %w", err)
 	}
 	return rep, nil
-}
-
-// commandSkillIndexEntry matches one command line of the generated index:
-// "- `omega <name>` - <summary>".
-var commandSkillIndexEntry = regexp.MustCompile("(?m)^- `omega ([a-z0-9][a-z0-9-]*)` - ")
-
-// commandSkillSection matches one command heading of a generated sub-skill:
-// "## omega <name>".
-var commandSkillSection = regexp.MustCompile("(?m)^## omega ([a-z0-9][a-z0-9-]*)$")
-
-// commandSkillCoverage checks a generated set against the command records: every record
-// is named in the index and described under its category sub-skill, and every entry the
-// skill names is a record that exists. It returns one problem line per miss, so a test
-// fails by name.
-func commandSkillCoverage(records []commandSkillDoc, index string, subskills map[string]string) []string {
-	var problems []string
-	real := make(map[string]bool, len(records))
-	for _, r := range records {
-		real[r.Doc.Name] = true
-	}
-	indexed := map[string]bool{}
-	for _, m := range commandSkillIndexEntry.FindAllStringSubmatch(index, -1) {
-		indexed[m[1]] = true
-		if !real[m[1]] {
-			problems = append(problems, fmt.Sprintf("index names command %q, which is not a command record", m[1]))
-		}
-	}
-	described := map[string]bool{}
-	for file, body := range subskills {
-		for _, m := range commandSkillSection.FindAllStringSubmatch(body, -1) {
-			described[m[1]] = true
-			if !real[m[1]] {
-				problems = append(problems, fmt.Sprintf("%s describes command %q, which is not a command record", file, m[1]))
-			}
-		}
-	}
-	for _, r := range records {
-		d := r.Doc
-		if !indexed[d.Name] {
-			problems = append(problems, fmt.Sprintf("command %q is missing from the index", d.Name))
-		}
-		if !described[d.Name] {
-			problems = append(problems, fmt.Sprintf("command %q is not described in a category sub-skill", d.Name))
-			continue
-		}
-		body, ok := subskills[commandSkillCategoryFor(r).SkillName()]
-		if !ok {
-			problems = append(problems, fmt.Sprintf("command %q has no sub-skill %q", d.Name, commandSkillCategoryFor(r).SkillName()))
-			continue
-		}
-		for _, want := range append([]string{d.Summary, d.Example}, d.Usage...) {
-			if !strings.Contains(body, want) {
-				problems = append(problems, fmt.Sprintf("command %q sub-skill is missing %q", d.Name, want))
-			}
-		}
-	}
-	sort.Strings(problems)
-	return problems
 }
