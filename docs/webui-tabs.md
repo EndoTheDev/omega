@@ -283,6 +283,42 @@ resolution mirror the one command law every surface follows:
     skills allowlist is a checkbox set over the agent's visible registry
     and an empty set says `no skills`.
 
+## The Crons tab
+
+- **The list.** `harness/cron/ui/CronJobs.vue` owns the Crons tab: the
+  band (`TabBand` titled `Cron`) carries the search, refresh and `+`
+  actions; the rows carry the status dot, cadence, next fire and result
+  line, the runs expander, the pencil edit control and the enable pill.
+- **The form lives in its own pane.** The band's `+` (create) and the
+  row's pencil (edit) dispatch `omega:open-cron-form` with `{ name }`
+  (`""` = create); module UI imports no shell code, so the literal is
+  copied in `CronJobs.vue` (through `harness/cron/ui/edit.ts`) and
+  `app.vue`, and pinned equal by `webui/test/cronpane.test.ts`. The
+  shell's `openFormPane` opens (or focuses) the `cronform` dockable tab
+  in a fresh main pane split AFTER the chat pane the viewer opens beside,
+  never in a sidebar; a tab already editing the same job is focused,
+  another job stacks a tab in that same form pane. The target rides the
+  tab's `form` payload (`{ name? }`), so it survives the layout record
+  and the chip reads the job's name (or `new cron job`) through
+  `cronFormTabTitle`.
+- **What the pane holds.** The job editor as it was: name, kind, schedule
+  or minutes, deliver and file, the agent and model comboboxes with the
+  inheritance chain, the skills picker and the prompt, the same error
+  line and the save / cancel / delete actions. The inline editor panel
+  above the rows is retired: the list face carries no `cron-editor`.
+- **Save and delete.** A save POSTs `/cron/save` (the create carries
+  `expect_new`), a delete POSTs `/cron/delete` through the pane's
+  two-step armed confirm (the row menu's Delete opens the job's pane,
+  where that confirm lives); both broadcast `omega:crons-changed` so a
+  mounted list reloads, and then close the pane through
+  `omega:close-cron-form` (removing a lone pane, because a pane's last
+  tab never `closeTab`s). Cancel closes the pane the same way, so the
+  list is what stands again.
+- **Narrow.** The `#pane-cronform` outlet has no `isMobile` gate: the form
+  renders in the main pane at every width and the pane's own narrow class
+  collapses the field grid to one column below `NARROW_MAX_PX` (the
+  module-UI recipe).
+
 ## The kanban board (lane rails)
 
 The board is `harness/kanban/ui/Board.vue` over the pure lane logic in

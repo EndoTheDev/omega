@@ -479,6 +479,7 @@ describe("tab ops", () => {
       "chat",
       "viewer",
       "agentform",
+      "cronform",
       "settings",
       "mcpdoc",
       "crondoc",

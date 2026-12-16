@@ -23,6 +23,7 @@ export const DOCK_COMPONENTS = [
   "chat",
   "viewer",
   "agentform",
+  "cronform",
   "files",
   "git",
   "cron",
@@ -159,6 +160,18 @@ export const DOCKABLE_INVENTORY: readonly (Omit<DockableComponent, "minPx" | "ar
     id: "agentform",
     title: "Agent",
     icon: "agents",
+    policy: "multi",
+    class: "main",
+    closable: true,
+  },
+  {
+    // the cron job form (create one job, or edit an existing one): the Crons tab's '+' and
+    // a row's edit action open it BESIDE the pane that asked, the viewer's own seat rule.
+    // Its target rides the tab's form payload (absent name = create), so never in the '+'
+    // menu - an empty form means nothing.
+    id: "cronform",
+    title: "Cron job",
+    icon: "cron",
     policy: "multi",
     class: "main",
     closable: true,
@@ -328,6 +341,7 @@ const DOCKABLE_MIN_PX: Record<DockComponentName, number> = {
   chat: CHAT_FLOOR_PX,
   viewer: MIN_PANE_PX,
   agentform: MIN_PANE_PX,
+  cronform: MIN_PANE_PX,
   files: MIN_PANE_PX,
   git: MIN_PANE_PX,
   cron: MIN_PANE_PX,
@@ -392,6 +406,11 @@ export function validFormRef(raw: unknown): raw is FormRef {
 /** the form tab's chip: an existing target's name, else the create voice. */
 export function agentFormTabTitle(form?: FormRef): string {
   return form?.name ? form.name : "new agent";
+}
+
+/** the cron form tab's chip: the job it edits, else the create voice. */
+export function cronFormTabTitle(form?: FormRef): string {
+  return form?.name ? form.name : "new cron job";
 }
 
 /** throws on an unknown id - panes host only registry components */
@@ -626,6 +645,7 @@ export const MENU_DOCKABLES: readonly DockComponentName[] = DOCKABLES
       d.id !== "settings" &&
       d.id !== "viewer" &&
       d.id !== "agentform" &&
+      d.id !== "cronform" &&
       d.id !== "mcpdoc" &&
       d.id !== "crondoc" &&
       d.id !== "developer",

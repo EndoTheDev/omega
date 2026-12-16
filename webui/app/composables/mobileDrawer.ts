@@ -99,6 +99,9 @@ export const DRAWER_UNBRANCHED: readonly DockComponentName[] = [
   // the agent form opens in the main area beside the list, which the narrow viewport never
   // collapses - no drawer has a branch to give it
   "agentform",
+  // the cron form opens in the main area beside the list, which the narrow viewport never
+  // collapses - no drawer has a branch to give it
+  "cronform",
 ];
 
 /**

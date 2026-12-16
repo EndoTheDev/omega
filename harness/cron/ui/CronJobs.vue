@@ -2,415 +2,433 @@
   <section
     ref="rootEl"
     class="cron-list"
-    :class="{ narrow: narrow }">
-    <!-- the UNIVERSAL band: rendered BEFORE the scroll body, so scrolling never moves it. -->
-    <TabBand title="Cron">
-      <div class="band-search">
-        <SearchInput
-          v-model="query"
-          placeholder="Search cron jobs" />
-      </div>
-      <button
-        class="band-tool"
-        title="refresh"
-        aria-label="refresh cron jobs"
-        :disabled="refreshing"
-        @click="refresh">
-        <Icon
-          name="refresh"
-          :size="13" />
-      </button>
-      <button
-        class="band-tool"
-        title="add cron job"
-        aria-label="add cron job"
-        @click="startNew">
-        <Icon
-          name="plus"
-          :size="13" />
-      </button>
-    </TabBand>
-    <!-- the editor panel: one at a time, above the rows, so the scroll never moves it. -->
-    <div
-      v-if="editor"
-      class="cron-editor">
-      <p class="cron-editor-title">{{ editor.creating ? "add cron job" : `edit ${editor.draft.name}` }}</p>
-      <div class="cron-editor-grid">
-        <label class="cron-editor-field">
-          <span>name</span>
-          <input
-            v-model="editor.draft.name"
-            :disabled="!editor.creating"
-            placeholder="my-job" />
-        </label>
-        <label class="cron-editor-field">
-          <span>kind</span>
-          <select v-model="editor.draft.kind">
-            <option value="cron">cron (5-field)</option>
-            <option value="interval">interval</option>
-          </select>
-        </label>
-        <label
-          v-if="editor.draft.kind === 'cron'"
-          class="cron-editor-field">
-          <span>schedule</span>
-          <input
-            v-model="editor.draft.schedule"
-            placeholder="0 8 * * *" />
-        </label>
-        <label
-          v-if="editor.draft.kind === 'interval'"
-          class="cron-editor-field">
-          <span>minutes</span>
-          <input
-            v-model="editor.draft.minutes"
-            type="number"
-            min="1"
-            placeholder="5" />
-        </label>
-        <label class="cron-editor-field">
-          <span>deliver</span>
-          <select v-model="editor.draft.deliver">
-            <option
-              v-for="t in DELIVER_TARGETS"
-              :key="t"
-              :value="t">{{ t }}</option>
-          </select>
-        </label>
-        <label
-          v-if="editor.draft.deliver === 'append-to-file'"
-          class="cron-editor-field">
-          <span>file</span>
-          <input
-            v-model="editor.draft.file"
-            placeholder="journal (empty = dated journal file)" />
-        </label>
-        <!--
-          agent and model are COMBOBOXES: picking is the fast path, typing stays legal (a
-          job may reference an agent home or a model that no longer exists), and an EMPTY
-          field is the inheritance chain - agent from main, model from the agent's own.
-        -->
-        <div
-          v-for="f in COMBO_FIELDS"
-          :key="f.field"
-          class="cron-editor-field">
-          <div class="cron-field-head">
-            <span>{{ f.label }}</span>
-            <span
-              v-if="chainOf(f.field).inherited"
-              class="cron-inherited-chip"
-              :class="{ blocked: chainOf(f.field).blocked }"
-              :title="chainOf(f.field).note">inherited</span>
-          </div>
-          <div class="cron-combo">
+    :class="{ narrow: narrow, 'cron-formpane': formMode }">
+    <!-- the panel is two faces of one component: the Crons list (no formJob prop) and the
+         cron job form pane (formJob set: "" = create, a name = edit). The form opens in a
+         second split pane beside the list, the way files and skills open - the list never
+         carries an inline form above its rows. -->
+    <template v-if="formMode">
+      <!-- the editor: the form pane's whole face, one job at a time. -->
+      <div
+        v-if="editor"
+        class="cron-editor">
+        <p class="cron-editor-title">{{ editor.creating ? "add cron job" : `edit ${editor.draft.name}` }}</p>
+        <div class="cron-editor-grid">
+          <label class="cron-editor-field">
+            <span>name</span>
             <input
-              v-model="editor.draft[f.field]"
-              role="combobox"
-              :aria-label="f.label"
-              :aria-expanded="combo.field === f.field"
-              aria-autocomplete="list"
-              :aria-controls="`cron-${f.field}-options`"
-              autocomplete="off"
-              spellcheck="false"
-              :placeholder="f.placeholder"
-              @focus="openCombo(f.field)"
-              @input="onComboInput(f.field)"
-              @keydown="onComboKeydown($event, f.field)"
-              @blur="closeCombo" />
-            <ul
-              v-if="combo.field === f.field"
-              :id="`cron-${f.field}-options`"
-              class="cron-combo-list"
-              role="listbox">
-              <li
-                v-for="(o, i) in comboRows(f.field)"
-                :key="o.value"
-                class="cron-combo-row"
-                :class="{ active: i === combo.index }"
-                role="option"
-                :aria-selected="i === combo.index"
-                @mousedown.prevent="pickCombo(f.field, o.value)">
-                <span class="cron-combo-label">{{ o.label }}</span>
-                <span
-                  v-if="o.hint"
-                  class="cron-combo-hint">{{ o.hint }}</span>
-              </li>
-              <li
-                v-if="!comboRows(f.field).length"
-                class="cron-combo-empty">
-                {{ optionStatus(f.field) }}
-              </li>
-            </ul>
-          </div>
-          <p
-            v-if="chainOf(f.field).inherited"
-            class="cron-field-note cron-chain-note"
-            :class="{ blocked: chainOf(f.field).blocked }">
-            {{ chainOf(f.field).note }}
-          </p>
-          <p
-            v-if="unknownNote(f.field)"
-            class="cron-field-note">{{ unknownNote(f.field) }}</p>
-        </div>
-        <div class="cron-editor-field cron-editor-wide">
-          <span>skills</span>
+              v-model="editor.draft.name"
+              :disabled="!editor.creating"
+              placeholder="my-job" />
+          </label>
+          <label class="cron-editor-field">
+            <span>kind</span>
+            <select v-model="editor.draft.kind">
+              <option value="cron">cron (5-field)</option>
+              <option value="interval">interval</option>
+            </select>
+          </label>
+          <label
+            v-if="editor.draft.kind === 'cron'"
+            class="cron-editor-field">
+            <span>schedule</span>
+            <input
+              v-model="editor.draft.schedule"
+              placeholder="0 8 * * *" />
+          </label>
+          <label
+            v-if="editor.draft.kind === 'interval'"
+            class="cron-editor-field">
+            <span>minutes</span>
+            <input
+              v-model="editor.draft.minutes"
+              type="number"
+              min="1"
+              placeholder="5" />
+          </label>
+          <label class="cron-editor-field">
+            <span>deliver</span>
+            <select v-model="editor.draft.deliver">
+              <option
+                v-for="t in DELIVER_TARGETS"
+                :key="t"
+                :value="t">{{ t }}</option>
+            </select>
+          </label>
+          <label
+            v-if="editor.draft.deliver === 'append-to-file'"
+            class="cron-editor-field">
+            <span>file</span>
+            <input
+              v-model="editor.draft.file"
+              placeholder="journal (empty = dated journal file)" />
+          </label>
+          <!--
+            agent and model are COMBOBOXES: picking is the fast path, typing stays legal (a
+            job may reference an agent home or a model that no longer exists), and an EMPTY
+            field is the inheritance chain - agent from main, model from the agent's own.
+          -->
           <div
-            class="cron-skills"
-            :class="{ open: skillsOpen }">
-            <div
-              class="cron-skills-control"
-              role="button"
-              tabindex="0"
-              aria-haspopup="listbox"
-              :aria-expanded="skillsOpen"
-              aria-label="choose skills"
-              @click="toggleSkillsPanel"
-              @keydown.enter.prevent="toggleSkillsPanel"
-              @keydown.space.prevent="toggleSkillsPanel">
+            v-for="f in COMBO_FIELDS"
+            :key="f.field"
+            class="cron-editor-field">
+            <div class="cron-field-head">
+              <span>{{ f.label }}</span>
               <span
-                v-if="!skillChips.length"
-                class="cron-skills-placeholder">choose skills</span>
-              <button
-                v-for="s in skillChips"
-                :key="s"
-                type="button"
-                class="cron-skill-chip"
-                :aria-label="`remove skill ${s}`"
-                @click.stop="removeSkill(s)">
-                {{ s }}<span
-                  class="cron-skill-x"
-                  aria-hidden="true">&times;</span>
-              </button>
-              <Icon
-                class="cron-skills-caret"
-                name="chevron-down"
-                :size="11" />
+                v-if="chainOf(f.field).inherited"
+                class="cron-inherited-chip"
+                :class="{ blocked: chainOf(f.field).blocked }"
+                :title="chainOf(f.field).note">inherited</span>
             </div>
-            <div
-              v-if="skillsOpen"
-              class="cron-skills-panel">
+            <div class="cron-combo">
               <input
-                v-model="skillQuery"
-                class="cron-skills-search"
-                aria-label="search skills"
-                placeholder="search skills"
+                v-model="editor.draft[f.field]"
+                role="combobox"
+                :aria-label="f.label"
+                :aria-expanded="combo.field === f.field"
+                aria-autocomplete="list"
+                :aria-controls="`cron-${f.field}-options`"
                 autocomplete="off"
-                spellcheck="false" />
+                spellcheck="false"
+                :placeholder="f.placeholder"
+                @focus="openCombo(f.field)"
+                @input="onComboInput(f.field)"
+                @keydown="onComboKeydown($event, f.field)"
+                @blur="closeCombo" />
               <ul
-                class="cron-skills-list"
-                role="listbox"
-                aria-multiselectable="true">
+                v-if="combo.field === f.field"
+                :id="`cron-${f.field}-options`"
+                class="cron-combo-list"
+                role="listbox">
                 <li
-                  v-for="o in skillList"
-                  :key="o.value">
-                  <label
-                    class="cron-skill-row"
-                    :title="o.hint || o.value">
-                    <input
-                      type="checkbox"
-                      :checked="skillChips.includes(o.value)"
-                      @change="toggleSkill(o.value)" />
-                    <span class="cron-skill-name">{{ o.value }}</span>
-                    <span
-                      v-if="o.hint"
-                      class="cron-skill-hint">{{ o.hint }}</span>
-                  </label>
+                  v-for="(o, i) in comboRows(f.field)"
+                  :key="o.value"
+                  class="cron-combo-row"
+                  :class="{ active: i === combo.index }"
+                  role="option"
+                  :aria-selected="i === combo.index"
+                  @mousedown.prevent="pickCombo(f.field, o.value)">
+                  <span class="cron-combo-label">{{ o.label }}</span>
+                  <span
+                    v-if="o.hint"
+                    class="cron-combo-hint">{{ o.hint }}</span>
                 </li>
                 <li
-                  v-if="!skillList.length"
+                  v-if="!comboRows(f.field).length"
                   class="cron-combo-empty">
-                  {{ optionStatus("skills") }}
+                  {{ optionStatus(f.field) }}
                 </li>
               </ul>
             </div>
+            <p
+              v-if="chainOf(f.field).inherited"
+              class="cron-field-note cron-chain-note"
+              :class="{ blocked: chainOf(f.field).blocked }">
+              {{ chainOf(f.field).note }}
+            </p>
+            <p
+              v-if="unknownNote(f.field)"
+              class="cron-field-note">{{ unknownNote(f.field) }}</p>
           </div>
-          <p
-            v-if="skillsDropped.length"
-            class="cron-field-note">
-            dropped (not in the skills registry): {{ skillsDropped.join(", ") }}
-          </p>
+          <div class="cron-editor-field cron-editor-wide">
+            <span>skills</span>
+            <div
+              class="cron-skills"
+              :class="{ open: skillsOpen }">
+              <div
+                class="cron-skills-control"
+                role="button"
+                tabindex="0"
+                aria-haspopup="listbox"
+                :aria-expanded="skillsOpen"
+                aria-label="choose skills"
+                @click="toggleSkillsPanel"
+                @keydown.enter.prevent="toggleSkillsPanel"
+                @keydown.space.prevent="toggleSkillsPanel">
+                <span
+                  v-if="!skillChips.length"
+                  class="cron-skills-placeholder">choose skills</span>
+                <button
+                  v-for="s in skillChips"
+                  :key="s"
+                  type="button"
+                  class="cron-skill-chip"
+                  :aria-label="`remove skill ${s}`"
+                  @click.stop="removeSkill(s)">
+                  {{ s }}<span
+                    class="cron-skill-x"
+                    aria-hidden="true">&times;</span>
+                </button>
+                <Icon
+                  class="cron-skills-caret"
+                  name="chevron-down"
+                  :size="11" />
+              </div>
+              <div
+                v-if="skillsOpen"
+                class="cron-skills-panel">
+                <input
+                  v-model="skillQuery"
+                  class="cron-skills-search"
+                  aria-label="search skills"
+                  placeholder="search skills"
+                  autocomplete="off"
+                  spellcheck="false" />
+                <ul
+                  class="cron-skills-list"
+                  role="listbox"
+                  aria-multiselectable="true">
+                  <li
+                    v-for="o in skillList"
+                    :key="o.value">
+                    <label
+                      class="cron-skill-row"
+                      :title="o.hint || o.value">
+                      <input
+                        type="checkbox"
+                        :checked="skillChips.includes(o.value)"
+                        @change="toggleSkill(o.value)" />
+                      <span class="cron-skill-name">{{ o.value }}</span>
+                      <span
+                        v-if="o.hint"
+                        class="cron-skill-hint">{{ o.hint }}</span>
+                    </label>
+                  </li>
+                  <li
+                    v-if="!skillList.length"
+                    class="cron-combo-empty">
+                    {{ optionStatus("skills") }}
+                  </li>
+                </ul>
+              </div>
+            </div>
+            <p
+              v-if="skillsDropped.length"
+              class="cron-field-note">
+              dropped (not in the skills registry): {{ skillsDropped.join(", ") }}
+            </p>
+          </div>
+          <label class="cron-editor-field cron-editor-wide">
+            <span>prompt</span>
+            <textarea
+              v-model="editor.draft.prompt"
+              rows="4"
+              placeholder="the user message the fire sends" />
+          </label>
         </div>
-        <label class="cron-editor-field cron-editor-wide">
-          <span>prompt</span>
-          <textarea
-            v-model="editor.draft.prompt"
-            rows="4"
-            placeholder="the user message the fire sends" />
-        </label>
-      </div>
-      <p
-        v-if="editor.error"
-        class="cron-editor-error">{{ editor.error }}</p>
-      <div class="cron-editor-actions">
-        <button
-          class="cron-editor-btn primary"
-          :disabled="editor.busy"
-          @click="commitEditor">
-          {{ editor.busy ? "saving..." : "save job" }}
-        </button>
-        <button
-          class="cron-editor-btn"
-          :disabled="editor.busy"
-          @click="cancelEditor">
-          cancel
-        </button>
-        <button
-          v-if="!editor.creating"
-          class="cron-editor-btn danger"
-          :disabled="editor.busy"
-          @click="onDeleteFromEditor">
-          {{ editor.armedDelete ? "confirm delete?" : "delete job" }}
-        </button>
-      </div>
-    </div>
-    <div class="cron-body">
-      <!-- the run view: one fire's record over the listing, in this pane (a back chip
-           returns to the jobs - no second surface, no second tab). -->
-      <div
-        v-if="openedRun"
-        class="cron-run-view">
-        <div class="cron-run-head">
+        <p
+          v-if="editor.error"
+          class="cron-editor-error">{{ editor.error }}</p>
+        <div class="cron-editor-actions">
           <button
-            type="button"
-            class="cron-editor-btn cron-run-back"
-            aria-label="back to cron jobs"
-            @click="closeRun">
-            back
+            class="cron-editor-btn primary"
+            :disabled="editor.busy"
+            @click="commitEditor">
+            {{ editor.busy ? "saving..." : "save job" }}
           </button>
-          <span class="cron-run-job">{{ openedRun.job }}</span>
+          <button
+            class="cron-editor-btn"
+            :disabled="editor.busy"
+            @click="cancelEditor">
+            cancel
+          </button>
+          <button
+            v-if="!editor.creating"
+            class="cron-editor-btn danger"
+            :disabled="editor.busy"
+            @click="onDeleteFromEditor">
+            {{ editor.armedDelete ? "confirm delete?" : "delete job" }}
+          </button>
         </div>
-        <p
-          class="cron-run-meta"
-          :class="`is-${runStatusOf(openedRun)}`">
-          {{ runHeadline(openedRun) }}
-        </p>
-        <p
-          v-if="runTruncatedNote(openedRun)"
-          class="cron-field-note">{{ runTruncatedNote(openedRun) }}</p>
-        <pre class="cron-run-output">{{ runOutputText(openedRun) }}</pre>
       </div>
       <p
-        v-else-if="error"
+        v-if="formError"
         class="panel-status">
-        {{ error }}
+        {{ formError }}
       </p>
       <p
-        v-else-if="!loaded"
+        v-else-if="!editor"
         class="panel-status">
         loading
       </p>
-      <ul
-        v-else-if="filteredJobs.length"
-        class="cron-jobs">
-      <li
-        v-for="j in filteredJobs"
-        :key="cronKeyOf(j)"
-        class="cron-row reg-row"
-        :class="{ disabled: !j.enabled }"
-        @contextmenu="onRowMenu($event, j)">
-        <div class="cron-head reg-row-head">
-          <div class="reg-row-main">
-            <span class="cron-name reg-row-name">
-              <i
-                class="cron-dot"
-                :class="[`cron-dot-${cronDotOf(j)}`, { live: cronDotLive(j) }]"
-                :title="cronDotLabel(j)"
-                :aria-label="cronDotLabel(j)"
-                role="img"></i>{{ j.name }}</span>
-            <span class="reg-row-sub">
-              <span class="cron-meta reg-row-sub-text">
-                {{ cadenceOf(j) }}<template v-if="j.next"> - next {{ shortTime(j.next) }}</template>{{ jobMeta(j) }}
-              </span>
-              <span
-                class="cron-result"
-                :class="`is-${cronRowState(j)}`"
-                :title="triggerLine(j)">{{ triggerLine(j) }}</span>
-            </span>
-          </div>
-          <button
-            v-if="editableOf(j)"
-            class="band-tool cron-edit-ctrl"
-            :aria-label="`edit cron job ${j.name}`"
-            @click="startEdit(j)">
-            <Icon
-              name="pencil"
-              :size="13" />
-          </button>
-          <!-- the runs expander: one click opens the job's recent fires under the row. -->
-          <button
-            class="band-tool cron-runs-ctrl"
-            :aria-expanded="expanded === cronKeyOf(j)"
-            :aria-label="`${expanded === cronKeyOf(j) ? 'hide' : 'show'} runs for ${j.name}`"
-            @click.stop="toggleRuns(j)">
-            <Icon
-              name="chevron-down"
-              :size="13"
-              :class="{ 'cron-caret-open': expanded === cronKeyOf(j) }" />
-          </button>
-          <TogglePill
-            class="cron-toggle reg-row-ctrl"
-            :state="j.enabled"
-            :disabled="busy !== null"
-            :label="`${j.enabled ? 'disable' : 'enable'} ${j.name}`"
-            @click="onToggle(j)" />
+    </template>
+    <template v-else>
+      <!-- the UNIVERSAL band: rendered BEFORE the scroll body, so scrolling never moves it. -->
+      <TabBand title="Cron">
+        <div class="band-search">
+          <SearchInput
+            v-model="query"
+            placeholder="Search cron jobs" />
         </div>
-        <!-- the job's recent fires: one row per record, newest first. A click opens the
-             record in this pane's run view (no new surface). -->
-        <ul
-          v-if="expanded === cronKeyOf(j)"
-          class="cron-runs">
-          <li
-            v-if="runsError(cronKeyOf(j))"
-            class="cron-runs-note">{{ runsError(cronKeyOf(j)) }}</li>
-          <li
-            v-else-if="runsLoading(cronKeyOf(j)) && !runsOf(cronKeyOf(j)).length"
-            class="cron-runs-note">loading runs</li>
-          <li
-            v-else-if="!runsOf(cronKeyOf(j)).length"
-            class="cron-runs-note">no fires recorded yet</li>
-          <li
-            v-for="run in runsOf(cronKeyOf(j))"
-            :key="run.id">
+        <button
+          class="band-tool"
+          title="refresh"
+          aria-label="refresh cron jobs"
+          :disabled="refreshing"
+          @click="refresh">
+          <Icon
+            name="refresh"
+            :size="13" />
+        </button>
+        <button
+          class="band-tool"
+          title="add cron job"
+          aria-label="add cron job"
+          @click="openCronForm()">
+          <Icon
+            name="plus"
+            :size="13" />
+        </button>
+      </TabBand>
+      <div class="cron-body">
+        <!-- the run view: one fire's record over the listing, in this pane (a back chip
+             returns to the jobs - no second surface, no second tab). -->
+        <div
+          v-if="openedRun"
+          class="cron-run-view">
+          <div class="cron-run-head">
             <button
               type="button"
-              class="cron-run-row"
-              :aria-label="`open run ${runTimeLabel(run.started)} of ${j.name}`"
-              @click="openRun(j, run.id)">
-              <i
-                class="cron-dot"
-                :class="`cron-dot-${runStatusOf(run)}`"
-                aria-hidden="true"></i>
-              <span class="cron-run-time">{{ runTimeLabel(run.started) }}</span>
-              <span class="cron-run-dur">{{ runDurationLabel(run.duration_ms) }}</span>
-              <span
-                v-if="run.error"
-                class="cron-run-note"
-                :title="run.error">{{ run.error }}</span>
-              <span
-                v-else-if="run.manual"
-                class="cron-run-note">manual</span>
+              class="cron-editor-btn cron-run-back"
+              aria-label="back to cron jobs"
+              @click="closeRun">
+              back
             </button>
-          </li>
+            <span class="cron-run-job">{{ openedRun.job }}</span>
+          </div>
+          <p
+            class="cron-run-meta"
+            :class="`is-${runStatusOf(openedRun)}`">
+            {{ runHeadline(openedRun) }}
+          </p>
+          <p
+            v-if="runTruncatedNote(openedRun)"
+            class="cron-field-note">{{ runTruncatedNote(openedRun) }}</p>
+          <pre class="cron-run-output">{{ runOutputText(openedRun) }}</pre>
+        </div>
+        <p
+          v-else-if="error"
+          class="panel-status">
+          {{ error }}
+        </p>
+        <p
+          v-else-if="!loaded"
+          class="panel-status">
+          loading
+        </p>
+        <ul
+          v-else-if="filteredJobs.length"
+          class="cron-jobs">
+        <li
+          v-for="j in filteredJobs"
+          :key="cronKeyOf(j)"
+          class="cron-row reg-row"
+          :class="{ disabled: !j.enabled }"
+          @contextmenu="onRowMenu($event, j)">
+          <div class="cron-head reg-row-head">
+            <div class="reg-row-main">
+              <span class="cron-name reg-row-name">
+                <i
+                  class="cron-dot"
+                  :class="[`cron-dot-${cronDotOf(j)}`, { live: cronDotLive(j) }]"
+                  :title="cronDotLabel(j)"
+                  :aria-label="cronDotLabel(j)"
+                  role="img"></i>{{ j.name }}</span>
+              <span class="reg-row-sub">
+                <span class="cron-meta reg-row-sub-text">
+                  {{ cadenceOf(j) }}<template v-if="j.next"> - next {{ shortTime(j.next) }}</template>{{ jobMeta(j) }}
+                </span>
+                <span
+                  class="cron-result"
+                  :class="`is-${cronRowState(j)}`"
+                  :title="triggerLine(j)">{{ triggerLine(j) }}</span>
+              </span>
+            </div>
+            <button
+              v-if="editableOf(j)"
+              class="band-tool cron-edit-ctrl"
+              :aria-label="`edit cron job ${j.name}`"
+              @click="openCronForm(j.name)">
+              <Icon
+                name="pencil"
+                :size="13" />
+            </button>
+            <!-- the runs expander: one click opens the job's recent fires under the row. -->
+            <button
+              class="band-tool cron-runs-ctrl"
+              :aria-expanded="expanded === cronKeyOf(j)"
+              :aria-label="`${expanded === cronKeyOf(j) ? 'hide' : 'show'} runs for ${j.name}`"
+              @click.stop="toggleRuns(j)">
+              <Icon
+                name="chevron-down"
+                :size="13"
+                :class="{ 'cron-caret-open': expanded === cronKeyOf(j) }" />
+            </button>
+            <TogglePill
+              class="cron-toggle reg-row-ctrl"
+              :state="j.enabled"
+              :disabled="busy !== null"
+              :label="`${j.enabled ? 'disable' : 'enable'} ${j.name}`"
+              @click="onToggle(j)" />
+          </div>
+          <!-- the job's recent fires: one row per record, newest first. A click opens the
+               record in this pane's run view (no new surface). -->
+          <ul
+            v-if="expanded === cronKeyOf(j)"
+            class="cron-runs">
+            <li
+              v-if="runsError(cronKeyOf(j))"
+              class="cron-runs-note">{{ runsError(cronKeyOf(j)) }}</li>
+            <li
+              v-else-if="runsLoading(cronKeyOf(j)) && !runsOf(cronKeyOf(j)).length"
+              class="cron-runs-note">loading runs</li>
+            <li
+              v-else-if="!runsOf(cronKeyOf(j)).length"
+              class="cron-runs-note">no fires recorded yet</li>
+            <li
+              v-for="run in runsOf(cronKeyOf(j))"
+              :key="run.id">
+              <button
+                type="button"
+                class="cron-run-row"
+                :aria-label="`open run ${runTimeLabel(run.started)} of ${j.name}`"
+                @click="openRun(j, run.id)">
+                <i
+                  class="cron-dot"
+                  :class="`cron-dot-${runStatusOf(run)}`"
+                  aria-hidden="true"></i>
+                <span class="cron-run-time">{{ runTimeLabel(run.started) }}</span>
+                <span class="cron-run-dur">{{ runDurationLabel(run.duration_ms) }}</span>
+                <span
+                  v-if="run.error"
+                  class="cron-run-note"
+                  :title="run.error">{{ run.error }}</span>
+                <span
+                  v-else-if="run.manual"
+                  class="cron-run-note">manual</span>
+              </button>
+            </li>
+          </ul>
+        </li>
         </ul>
-      </li>
-      </ul>
-      <!-- the row anatomy law: the filter HIDES rows, it never changes their shape. -->
-      <p
-        v-else-if="query.trim()"
-        class="panel-status">
-        no matching jobs
-      </p>
-      <div
-        v-else
-        class="cron-empty">
-        <Icon
-          class="cron-empty-icon"
-          name="cron"
-          :size="20" />
-        <p class="cron-empty-text">{{ CRON_EMPTY_TEXT }}</p>
-        <p class="cron-empty-hint">{{ CRON_EMPTY_HINT }}</p>
+        <!-- the row anatomy law: the filter HIDES rows, it never changes their shape. -->
+        <p
+          v-else-if="query.trim()"
+          class="panel-status">
+          no matching jobs
+        </p>
+        <div
+          v-else
+          class="cron-empty">
+          <Icon
+            class="cron-empty-icon"
+            name="cron"
+            :size="20" />
+          <p class="cron-empty-text">{{ CRON_EMPTY_TEXT }}</p>
+          <p class="cron-empty-hint">{{ CRON_EMPTY_HINT }}</p>
+        </div>
       </div>
-    </div>
+    </template>
   </section>
 </template>
 
@@ -447,6 +465,9 @@
   } from "./runs";
   import { filterCronJobs } from "./search";
   import {
+    CRON_FORM_CLOSE_EVENT,
+    CRON_FORM_OPEN_EVENT,
+    CRONS_CHANGED_EVENT,
     DELIVER_TARGETS,
     agentChain,
     cadenceOf,
@@ -476,6 +497,32 @@
     type JobDraft,
     type ModelCatalog,
   } from "./edit";
+
+  // the pane's two faces: the list mounts with no formJob prop, the job form pane mounts
+  // with it ("" = create, a name = edit that job). The component instance is the same, so
+  // the pane carries no second state tree.
+  const props = defineProps<{ formJob?: string }>();
+  const formMode = computed(() => props.formJob !== undefined);
+  const formName = computed(() => props.formJob ?? "");
+  const formError = ref("");
+
+  /** the door the plus button and a row's edit action ride: the shell opens the cron form
+   *  pane in the second split pane (the empty name = create). */
+  function openCronForm(name = ""): void {
+    window.dispatchEvent(new CustomEvent(CRON_FORM_OPEN_EVENT, { detail: { name } }));
+  }
+
+  /** a save, a delete or a cancel closes its own pane so the list is what stands again. */
+  function closeFormPane(): void {
+    window.dispatchEvent(
+      new CustomEvent(CRON_FORM_CLOSE_EVENT, { detail: { name: formName.value } }),
+    );
+  }
+
+  /** a saved or deleted job asks a mounted Crons list to reload (another instance). */
+  function announceCronsChanged(): void {
+    window.dispatchEvent(new CustomEvent(CRONS_CHANGED_EVENT));
+  }
 
   const jobs = ref<(CronJobWire & { kind?: string; minutes?: number; deliver?: string; model?: string; file?: string })[]>([]);
   const loaded = ref(false);
@@ -814,39 +861,52 @@
     if (dropped.length) editor.value.draft.skills = skillsVoice(kept);
   }
 
-  function startNew() {
-    editorSeq += 1;
-    editor.value = {
-      creating: true,
-      draft: emptyDraft(),
-      error: "",
-      busy: false,
-      armedDelete: false,
-    };
-    closeCombo();
-    skillsOpen.value = false;
-    skillsDropped.value = [];
-    void ensureOptions();
-  }
-
-  function startEdit(j: CronJobWire & { kind?: string; minutes?: number; deliver?: string; model?: string; file?: string }) {
-    // the strict-skills callback must land on THIS editor only: a sequence token, not an
-    // object identity - editor is a ref, so its value is a reactive PROXY, never ===.
+  // the form pane's load: the create draft (empty) or the job's own row re-read from the
+  // listing, pre-filled. The options load once behind it; a strict-skills callback must
+  // land on THIS editor only - a sequence token, not an object identity (editor is a ref,
+  // so its value is a reactive PROXY, never ===).
+  async function loadForm(): Promise<void> {
+    formError.value = "";
     editorSeq += 1;
     const token = editorSeq;
-    editor.value = {
-      creating: false,
-      draft: draftOf(j),
-      error: "",
-      busy: false,
-      armedDelete: false,
-    };
     closeCombo();
     skillsOpen.value = false;
     skillsDropped.value = [];
-    void ensureOptions().then(() => {
-      if (editorSeq === token) applyStrictSkills();
-    });
+    try {
+      if (formName.value) {
+        const res = await fetch("/cron/jobs");
+        if (!res.ok) throw new Error(`GET /cron/jobs: ${res.status}`);
+        const rows = (await res.json()) as (CronJobWire & {
+          kind?: string;
+          minutes?: number;
+          deliver?: string;
+          model?: string;
+          file?: string;
+        })[];
+        const row = rows.find((j) => j.name === formName.value);
+        if (!row) throw new Error(`no cron job named "${formName.value}"`);
+        editor.value = {
+          creating: false,
+          draft: draftOf(row),
+          error: "",
+          busy: false,
+          armedDelete: false,
+        };
+      } else {
+        editor.value = {
+          creating: true,
+          draft: emptyDraft(),
+          error: "",
+          busy: false,
+          armedDelete: false,
+        };
+      }
+    } catch (e) {
+      formError.value = e instanceof Error ? e.message : String(e);
+      return;
+    }
+    await ensureOptions();
+    if (editorSeq === token) applyStrictSkills();
   }
 
   function cancelEditor() {
@@ -854,6 +914,7 @@
     closeCombo();
     skillsOpen.value = false;
     skillsDropped.value = [];
+    closeFormPane();
   }
 
   async function commitEditor() {
@@ -873,6 +934,8 @@
       jobs.value = await saveCronJob(editor.value.draft, editor.value.creating);
       editor.value = null;
       error.value = "";
+      announceCronsChanged();
+      closeFormPane();
     } catch (e) {
       if (editor.value) {
         editor.value.error = e instanceof Error ? e.message : String(e);
@@ -894,6 +957,8 @@
       }
       editor.value = null;
       error.value = "";
+      announceCronsChanged();
+      closeFormPane();
     } catch (e) {
       if (editor.value) {
         editor.value.error = e instanceof Error ? e.message : String(e);
@@ -936,8 +1001,8 @@
 
   // the row's right-click: Run now is the settings section's own instant trigger (one
   // fire, no confirmation), Edit as yaml opens the crons.yaml tab through the ONE
-  // config-document door, Pause/Resume IS the pill and Delete opens the tab's own armed
-  // confirm in the editor - the same guard the editor's delete button carries.
+  // config-document door, Pause/Resume IS the pill and Delete opens the job's form pane,
+  // where the pane's own armed confirm guards the delete.
   function onRowMenu(e: MouseEvent, j: CronJobWire) {
     e.preventDefault();
     void openContextMenu(
@@ -948,10 +1013,7 @@
         stopRun: () => void applyRun(j, (job) => stopCronRun(cronKeyOf(job))),
         editYaml: () => openConfigDocument("cron"),
         toggle: () => onToggle(j),
-        remove: () => {
-          startEdit(j);
-          if (editor.value) editor.value.armedDelete = true;
-        },
+        remove: () => openCronForm(j.name),
       }),
     );
   }
@@ -1046,6 +1108,10 @@
   }
 
   onMounted(async () => {
+    if (formMode.value) {
+      void loadForm();
+      return;
+    }
     try {
       await load();
     } catch (e) {
@@ -1055,6 +1121,20 @@
     // a panel opened onto a fire already in flight keeps the live mark (and the quiet
     // mark's age) honest without a manual refresh.
     pollRunning();
+  });
+
+  // a save or a delete in the form pane asks the mounted list to reload (another instance
+  // of this component); the list face never listens on itself.
+  function onCronsChanged(): void {
+    if (!formMode.value) void refresh();
+  }
+  onMounted(() => {
+    if (typeof window !== "undefined")
+      window.addEventListener(CRONS_CHANGED_EVENT, onCronsChanged);
+  });
+  onBeforeUnmount(() => {
+    if (typeof window !== "undefined")
+      window.removeEventListener(CRONS_CHANGED_EVENT, onCronsChanged);
   });
 </script>
 
@@ -1112,13 +1192,24 @@
     margin: 0;
     padding: 0;
   }
-  /* the job editor panel: anchored under the band, above the scroll body, so edits never scroll away. */
+  /* the job editor panel: in the form pane it IS the pane's whole face and scrolls with
+     it; the list face never renders it. */
   .cron-editor {
     padding: 8px 12px;
     border-bottom: 1px solid var(--border, rgba(128, 128, 128, 0.25));
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  /* the form pane: the band and body rules do not apply - the editor fills the pane. */
+  .cron-list.cron-formpane {
+    display: block;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0 0 14px;
+  }
+  .cron-list.cron-formpane .cron-editor {
+    border-bottom: none;
   }
   .cron-editor-title {
     margin: 0;
