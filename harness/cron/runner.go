@@ -2,12 +2,15 @@ package cron
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -17,6 +20,7 @@ import (
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
+	"github.com/EndoTheDev/omega/harness/datadir"
 	"github.com/robfig/cron/v3"
 	"gopkg.in/yaml.v3"
 )
@@ -112,6 +116,10 @@ type Runner struct {
 	// reach one fire by it, never by a job name main's yaml may not own.
 	cancels map[string]context.CancelFunc
 
+	// liveOwned records the live-record paths this runner wrote, so Live drops only its
+	// own stale records and never another runner's record that shares the process.
+	liveOwned map[string]bool
+
 	// Test hooks. runTurn is swappable so guard/catch-up/fire tests
 	// don't need a live provider; now isolates time-dependent logic.
 	now          func() time.Time
@@ -132,6 +140,7 @@ func NewRunner(cfg *Config, home string) *Runner {
 		running:      map[string]bool{},
 		heartbeats:   map[string]time.Time{},
 		cancels:      map[string]context.CancelFunc{},
+		liveOwned:    map[string]bool{},
 		lastFire:     map[string]int64{},
 		last:         map[string]fireOutcome{},
 		runs:         map[string][]runRecord{},
@@ -387,7 +396,9 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 	r.setCancel(key, cancel)
 	r.touchHeartbeat(key)
 	f := &fireRun{r: r, job: job, started: r.now(), manual: manual}
+	r.writeLive(key, job)
 	defer func() {
+		r.removeLive(key)
 		r.clearHeartbeat(key)
 		r.clearCancel(key)
 		cancel()
@@ -1180,6 +1191,7 @@ func (r *Runner) watchJobsFile(ctx context.Context) {
 		return now
 	}
 	last = snapshot()
+	r.applyStopRequests()
 	ticker := time.NewTicker(r.pollInterval)
 	defer ticker.Stop()
 	for {
@@ -1190,6 +1202,7 @@ func (r *Runner) watchJobsFile(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
+		r.applyStopRequests()
 		nowSig := snapshot()
 		if sameMtimes(last, nowSig) {
 			continue
@@ -1273,4 +1286,296 @@ func shortID(id string) string {
 		return id[:8]
 	}
 	return id
+}
+
+// LiveFire is one cron fire in flight as omega ps lists it. A fire writes no log file of
+// its own - its turn persists into the session store - so nothing here names a log.
+type LiveFire struct {
+	Key       string `json:"key"`
+	Job       string `json:"job"`
+	StartedAt int64  `json:"started_at"` // unix seconds, wall clock
+	OwnerPID  int    `json:"owner_pid"`  // the omega process running the fire
+}
+
+// stopFireWait bounds how long StopFire waits for the owning omega to apply a queued
+// stop request (its runner polls every few seconds).
+const stopFireWait = 10 * time.Second
+
+// liveDir is the live-fire record directory: <home>/data/cron-live. One file per fire,
+// so two omega processes never rewrite each other's rows.
+func (r *Runner) liveDir() string {
+	if r.home == "" {
+		return ""
+	}
+	return datadir.DBPath(r.home, "cron-live")
+}
+
+// stopRequestDir is where `omega stop` in another process queues the stop of a live fire:
+// the owning runner applies it on its next poll tick.
+func (r *Runner) stopRequestDir() string {
+	if r.home == "" {
+		return ""
+	}
+	return datadir.DBPath(r.home, "cron-stop")
+}
+
+// keyToken is the filename component of a job key: an agent job's StateKey carries "/",
+// so the key is hashed rather than used raw.
+func keyToken(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:6])
+}
+
+func (r *Runner) livePath(key string, pid int) string {
+	dir := r.liveDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, fmt.Sprintf("%d-%s.json", pid, keyToken(key)))
+}
+
+// writeLive lands the fire's live record so another omega process can list it and ask
+// the owner to stop it. Best effort: a failed write costs cross-process visibility,
+// never the fire.
+func (r *Runner) writeLive(key string, job Job) {
+	path := r.livePath(key, os.Getpid())
+	if path == "" {
+		return
+	}
+	data, err := json.MarshalIndent(LiveFire{Key: key, Job: job.Name, StartedAt: time.Now().Unix(), OwnerPID: os.Getpid()}, "", "  ")
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		r.errorf("job %s: live record dir: %v", key, err)
+		return
+	}
+	if err := agent.WriteFileAtomic(path, data, 0o644); err != nil {
+		r.errorf("job %s: live record: %v", key, err)
+		return
+	}
+	r.markLiveOwned(path)
+}
+
+const (
+	liveRemoveRetryWait  = 2 * time.Second
+	liveRemoveRetryPause = 20 * time.Millisecond
+)
+
+func (r *Runner) markLiveOwned(path string) {
+	r.mu.Lock()
+	if r.liveOwned == nil {
+		r.liveOwned = map[string]bool{}
+	}
+	r.liveOwned[path] = true
+	r.mu.Unlock()
+}
+
+func (r *Runner) clearLiveOwned(path string) {
+	r.mu.Lock()
+	delete(r.liveOwned, path)
+	r.mu.Unlock()
+}
+
+func (r *Runner) ownsLive(path string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.liveOwned[path]
+}
+
+// removeLive drops this process's live record for one fire; the fire that wrote it owns
+// the removal. A concurrent reader can hold the file open across os.Remove on Windows,
+// so the removal retries for a short bound before it is logged as failed.
+func (r *Runner) removeLive(key string) {
+	path := r.livePath(key, os.Getpid())
+	if path == "" {
+		return
+	}
+	deadline := time.Now().Add(liveRemoveRetryWait)
+	for {
+		err := os.Remove(path)
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			r.clearLiveOwned(path)
+			return
+		}
+		if !time.Now().Before(deadline) {
+			r.errorf("job %s: live record %s: %v", key, path, err)
+			return
+		}
+		time.Sleep(liveRemoveRetryPause)
+	}
+}
+
+// Live answers every cron fire in flight on this home: this process's fires and those of
+// any other live omega. A record whose owning pid is gone is dropped - the fire was a
+// goroutine in that process and died with it.
+func (r *Runner) Live() []LiveFire {
+	dir := r.liveDir()
+	if dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	out := make([]LiveFire, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		data, rerr := os.ReadFile(path)
+		var rec LiveFire
+		if rerr != nil || json.Unmarshal(data, &rec) != nil || rec.Key == "" {
+			continue
+		}
+		if !pidAlive(rec.OwnerPID) {
+			_ = os.Remove(path)
+			continue
+		}
+		if rec.OwnerPID == os.Getpid() && r.ownsLive(path) && !r.isRunning(rec.Key) {
+			if err := os.Remove(path); err == nil || errors.Is(err, fs.ErrNotExist) {
+				r.clearLiveOwned(path)
+			}
+			continue
+		}
+		out = append(out, rec)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+// fireOwner answers the pid of the process running the fire for key.
+func (r *Runner) fireOwner(key string) (int, bool) {
+	for _, f := range r.Live() {
+		if f.Key == key {
+			return f.OwnerPID, true
+		}
+	}
+	return 0, false
+}
+
+// fireListed reports whether any omega process still lists a live fire for key.
+func (r *Runner) fireListed(key string) bool {
+	_, ok := r.fireOwner(key)
+	return ok
+}
+
+// StopFire stops the fire in flight for key: cancels it here when this process owns it,
+// otherwise queues a stop request the owning omega's runner applies on its next poll
+// tick and waits for the fire to leave the live list.
+func (r *Runner) StopFire(key string) error {
+	if r.cancelByKey(key) == nil {
+		return nil
+	}
+	owner, listed := r.fireOwner(key)
+	if !listed || owner == os.Getpid() {
+		return ErrJobNotRunning
+	}
+	if err := r.writeStopRequest(key, owner); err != nil {
+		return fmt.Errorf("cron job %q runs in omega pid %d: %w", key, owner, err)
+	}
+	if waitBound(func() bool { return !r.fireListed(key) }, stopFireWait) {
+		return nil
+	}
+	return fmt.Errorf("cron job %q runs in omega pid %d: the stop request is queued there, the fire is still running after %s",
+		key, owner, stopFireWait)
+}
+
+// writeStopRequest queues one stop for the owning runner. The owner pid rides the record
+// so a request the owner never drains cannot cancel a later fire of the same job in
+// another omega.
+func (r *Runner) writeStopRequest(key string, ownerPID int) error {
+	dir := r.stopRequestDir()
+	if dir == "" {
+		return fmt.Errorf("this home has no stop-request directory")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.Marshal(struct {
+		Key      string `json:"key"`
+		OwnerPID int    `json:"owner_pid"`
+	}{Key: key, OwnerPID: ownerPID})
+	if err != nil {
+		return err
+	}
+	return agent.WriteFileAtomic(filepath.Join(dir, keyToken(key)+".json"), data, 0o644)
+}
+
+// applyStopRequests drains the queued stops addressed to this process: one request
+// cancels the local fire in flight for its key, and the request is removed. A request
+// for another live omega is left for its owner; one whose owner is gone is stale and
+// dropped. The watcher calls this every poll tick.
+func (r *Runner) applyStopRequests() {
+	dir := r.stopRequestDir()
+	if dir == "" {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	myPID := os.Getpid()
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		data, rerr := os.ReadFile(path)
+		if rerr != nil {
+			continue
+		}
+		var req struct {
+			Key      string `json:"key"`
+			OwnerPID int    `json:"owner_pid"`
+		}
+		if json.Unmarshal(data, &req) != nil || req.Key == "" {
+			_ = os.Remove(path)
+			continue
+		}
+		if req.OwnerPID != 0 && req.OwnerPID != myPID {
+			if pidAlive(req.OwnerPID) {
+				continue
+			}
+			_ = os.Remove(path)
+			continue
+		}
+		_ = r.cancelByKey(req.Key)
+		_ = os.Remove(path)
+	}
+}
+
+// waitBound polls cond until it holds or the bound passes.
+func waitBound(cond func() bool, bound time.Duration) bool {
+	deadline := time.Now().Add(bound)
+	for {
+		if cond() {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// pidAlive reports whether pid names a live process. Unix answers with signal 0; on
+// windows FindProcess's OpenProcess already proved the pid exists (a non-Kill signal is
+// unsupported there, so its error carries no liveness).
+func pidAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	if err := p.Signal(syscall.Signal(0)); err != nil {
+		return errors.Is(err, syscall.EPERM)
+	}
+	return true
 }

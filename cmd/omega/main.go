@@ -208,6 +208,10 @@ func dispatchCommand(sub string, args, rest, appendPrompts []string, trust trust
 		})
 	case "health":
 		return jsonGuard("health", func() error { return cmdHealth(parseConfigFlag(rest)) })
+	case "ps":
+		return jsonGuard("ps", func() error { return cmdPS(parseConfigFlag(rest), rest) })
+	case "stop":
+		return jsonGuard("stop", func() error { return cmdStop(parseConfigFlag(rest), rest) })
 	case "export":
 		return jsonGuard("export", func() error { return cmdExport(parseConfigFlag(rest), rest) })
 	case "insights":
@@ -282,7 +286,7 @@ type desktopRecord struct {
 // writer (writeDisabled) already sits.
 var rootSubcommands = []string{
 	"setup", "serve", "desktop", "run", "health", "export", "insights",
-	"agents", "settings", "update", "rollback", "chat",
+	"agents", "settings", "update", "rollback", "chat", "ps", "stop",
 }
 
 // isRootSubcommand reports whether sub is a built-in switch case in run.

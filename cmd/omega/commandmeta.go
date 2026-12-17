@@ -158,6 +158,26 @@ var builtinCommands = []agent.CommandDoc{
 		Notes:   []string{"OMEGA_HEALTH_HOST names the host to probe (default localhost)."},
 	},
 	{
+		Name:    "ps",
+		Summary: "list everything omega runs: background shells, helper agents, scheduled jobs",
+		Usage:   []string{"omega ps"},
+		Example: "omega ps --json",
+		Notes: []string{
+			"Each row carries id, kind, age and the log file; an item with no log prints",
+			"\"(no log)\". --json answers the same rows in one object.",
+		},
+	},
+	{
+		Name:    "stop",
+		Summary: "stop one running item by its id (omega ps lists the ids)",
+		Usage:   []string{"omega stop <id>"},
+		Example: "omega stop sh-1734300000-1",
+		Notes: []string{
+			"A shell is killed (TERM, then KILL after the grace), a helper agent's child is",
+			"ended, and a scheduled job's fire in flight is cancelled - its schedule stays.",
+		},
+	},
+	{
 		Name:    "chat",
 		Summary: "start the interactive CLI loop (the legacy alias for a bare `omega`)",
 		Usage:   []string{"omega chat [--config <path>]"},

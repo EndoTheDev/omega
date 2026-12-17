@@ -39,6 +39,13 @@ func (r *Runner) StopRun(key string) error {
 	if _, ok := r.jobByKey(key); !ok {
 		return UnknownJobError{Key: key}
 	}
+	return r.cancelByKey(key)
+}
+
+// cancelByKey cancels the live fire for key without consulting the job set: a fire
+// whose job was removed from crons.yaml while it ran is still listed and must stay
+// stoppable by omega stop.
+func (r *Runner) cancelByKey(key string) error {
 	r.mu.Lock()
 	cancel, ok := r.cancels[key]
 	if ok {
