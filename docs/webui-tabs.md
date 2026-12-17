@@ -218,19 +218,22 @@ resolution mirror the one command law every surface follows:
   (12px, rotating 90deg in 0.12s). It is a CONSUMER OPT-IN - `RegistryList`
   takes `feel` / `expander` / `activeName` and the other four registry tabs
   keep the quiet list until their own round.
-- **Expansion = details + edit action; the form lives in its own pane**:
+- **Expansion = details + edit action; the form lives in the shared second pane**:
   expanding a row seats the config summary, the wake/session/evidence details
   and an `edit agent` button (the default agent shows the read-only note
-  instead). The definition editor itself is the AGENT FORM PANE - a second
-  split pane beside the list, the same seat rule files and skills follow:
+  instead). The definition editor itself is a tab in the ONE FORM PANE - the
+  second main pane that holds every agent and cron form, the same seat rule
+  files and skills follow:
   - **The door.** The band's `+` (create) and the row's `edit agent` button
     dispatch `omega:open-agent-form` with `{ name }` (`""` = create); module UI
     imports no shell code, so the literal is copied in `AgentsPanel.vue` and
     `app.vue` and pinned equal by `webui/test/agentpane.test.ts`. The shell's
-    `openFormPane` opens (or focuses) the `agentform` dockable tab in a fresh
-    main pane split AFTER the chat pane the viewer opens beside, never in a
-    sidebar; a tab already editing the same target is focused, another target
-    stacks a tab in that same form pane. The target rides the tab's `form`
+    `openFormPane` opens the form in the shared second pane: when no form pane
+    exists it splits a fresh main pane AFTER the chat pane the viewer opens
+    beside; when a form pane exists anywhere in the main area (even after the
+    user moved or resized it) the form becomes a tab in that same pane and
+    comes to the front. A tab already editing the same form is focused, never
+    duplicated; a sidebar is never a seat. The target rides the tab's `form`
     payload (`{ name? }`), so it survives the layout record and the chip reads
     the agent's name (or `new agent`) through `agentFormTabTitle`.
   - **What the pane holds.** Create: the kind choice (`scaffold` -> `POST
@@ -289,17 +292,19 @@ resolution mirror the one command law every surface follows:
   band (`TabBand` titled `Cron`) carries the search, refresh and `+`
   actions; the rows carry the status dot, cadence, next fire and result
   line, the runs expander, the pencil edit control and the enable pill.
-- **The form lives in its own pane.** The band's `+` (create) and the
+- **The form lives in the shared second pane.** The band's `+` (create) and the
   row's pencil (edit) dispatch `omega:open-cron-form` with `{ name }`
   (`""` = create); module UI imports no shell code, so the literal is
   copied in `CronJobs.vue` (through `harness/cron/ui/edit.ts`) and
   `app.vue`, and pinned equal by `webui/test/cronpane.test.ts`. The
-  shell's `openFormPane` opens (or focuses) the `cronform` dockable tab
-  in a fresh main pane split AFTER the chat pane the viewer opens beside,
-  never in a sidebar; a tab already editing the same job is focused,
-  another job stacks a tab in that same form pane. The target rides the
-  tab's `form` payload (`{ name? }`), so it survives the layout record
-  and the chip reads the job's name (or `new cron job`) through
+  shell's `openFormPane` opens the cron form in the ONE form pane shared with
+  the agent forms: when no form pane exists it splits a fresh main pane AFTER
+  the chat pane the viewer opens beside; when a form pane exists anywhere in
+  the main area (even after the user moved or resized it) the cron form
+  becomes a tab in that same pane and comes to the front. A tab already editing
+  the same job is focused, never duplicated; a sidebar is never a seat. The
+  target rides the tab's `form` payload (`{ name? }`), so it survives the
+  layout record and the chip reads the job's name (or `new cron job`) through
   `cronFormTabTitle`.
 - **What the pane holds.** The job editor as it was: name, kind, schedule
   or minutes, deliver and file, the agent and model comboboxes with the
