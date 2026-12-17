@@ -247,8 +247,15 @@ right_click_js "$row_js"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
 assert_eq "$(menu_rows)" "Run now|Edit as yaml|Resume|Delete" "a paused cron row menus Resume - Edit as yaml sits above it (the toggle verb follows the state, Run now stays offered)"
 click_row "Delete"
-if ! wait_js '(() => {const b=document.querySelector(".cron-editor-btn.danger"); return !!b && (b.textContent||"").includes("confirm delete?")})()' 10; then
-  die "the Delete row did not open the editor's armed confirm"
+# the row menu's Delete opens the job form pane un-armed: the form's own danger button
+# is the two-step delete guard (delete job, then confirm delete?).
+if ! wait_js '(() => {const f=document.querySelector(".cron-editor"); const b=document.querySelector(".cron-editor-btn.danger"); return !!f && !!b && (b.textContent||"").includes("delete job")})()' 10; then
+  die "the Delete row did not open the form pane's delete job button"
+fi
+clicked=$(jsq '(() => {const b=[...document.querySelectorAll(".cron-editor-btn.danger")].find((x)=>(x.textContent||"").includes("delete job")); if(!b) return 0; b.click(); return 1})()')
+assert_eq "${clicked//\"/}" "1" "the form pane's delete job button clicked"
+if ! wait_js '(() => {const b=[...document.querySelectorAll(".cron-editor-btn.danger")].find((x)=>(x.textContent||"").includes("confirm delete?")); return !!b})()' 10; then
+  die "the delete job button did not arm the confirm delete? - the armed confirm is still a two-step guard"
 fi
 jsq '(() => {const b=[...document.querySelectorAll(".cron-editor-btn.danger")].find((x)=>(x.textContent||"").includes("confirm delete?")); if(!b) return 0; b.click(); return 1})()' >/dev/null
 i=0
@@ -259,6 +266,6 @@ while [ "$i" -lt 20 ]; do
   i=$((i + 1))
 done
 [ "$gone" = "1" ] || die "the deleted job still rides the wire"
-step "ok: Delete arms the existing confirm and removes the job"
+step "ok: Delete opens the form pane's delete job button, arms the confirm and removes the job"
 
 step "done: the row menus, the statusbar stat menu and the sidebar tab hide/restore all act"
