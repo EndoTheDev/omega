@@ -10,12 +10,14 @@ import {
   DOCK_LAYOUT_KEY,
   createDock,
   deserializeLayout,
+  findFormPane,
   findFormTab,
   findPane,
-  formPaneBeside,
   isPinnedPane,
+  mainPaneCount,
   makePane,
   makeSplit,
+  movePane,
   openFormBeside,
   serialize,
   type DockNode,
@@ -79,7 +81,8 @@ function formPanes(t: DockNode): DockPane[] {
   const out: DockPane[] = [];
   const walk = (x: DockNode): void => {
     if (x.kind === "pane") {
-      if (x.tabs.some((tab) => tab.component === "agentform")) out.push(x);
+      if (x.tabs.some((tab) => tab.component === "agentform" || tab.component === "cronform"))
+        out.push(x);
       return;
     }
     x.children.forEach(walk);
@@ -143,7 +146,7 @@ describe("the agent form opens BESIDE the list pane that asked", () => {
     assert.deepEqual(comps(seat), ["agentform"], "the fresh pane carries the form");
     assert.deepEqual(seat.tabs[0]!.form, { name: "" }, "the create form's empty target");
     assert.equal(isPinnedPane(seat), false, "the seat is a main pane");
-    assert.equal(formPaneBeside(res.tree, chat.id, "agentform"), res.paneId, "ADJACENT to the caller");
+    assert.equal(findFormPane(res.tree), res.paneId, "ADJACENT to the caller");
     assert.deepEqual(comps(asPaneOf(res.tree, side.id)), ["sidebar"], "a sidebar is never a seat");
   });
 
@@ -184,7 +187,29 @@ describe("the agent form opens BESIDE the list pane that asked", () => {
     assert.equal(asPaneOf(focus.tree, focus.paneId).active, 1);
   });
 
-  it("another chat pane gets its own form pane, like the viewer's per-chat seat", () => {
+  it("a moved form pane still takes the next form", () => {
+    const side = makePane("sidebar", 264, "left");
+    side.tabs = [{ component: "sidebar" }];
+    const chat = makePane(null);
+    chat.tabs = [{ component: "chat" }];
+    const other = makePane(null);
+    other.tabs = [{ component: "chat" }];
+    const t = makeSplit("row", [side, chat, other]);
+    const opened = openFormBeside(t, "agentform", createRef, chat.id);
+    const moved = movePane(opened.tree, opened.paneId, other.id, "after");
+    assert.notEqual(moved, opened.tree, "the form pane moved");
+
+    const cron = openFormBeside(moved, "cronform", createRef, chat.id);
+    assert.equal(cron.action, "tabbed");
+    assert.equal(cron.paneId, opened.paneId, "the moved pane takes the cron tab");
+    assert.equal(mainPaneCount(cron.tree), 3, "no new split");
+    const seat = asPaneOf(cron.tree, opened.paneId);
+    assert.equal(seat.tabs.length, 2);
+    assert.equal(seat.tabs[1]!.component, "cronform");
+    assert.equal(seat.active, 1, "the newest tab is in front");
+  });
+
+  it("another chat pane shares the ONE form pane - a second split never opens", () => {
     const side = makePane("sidebar", 264, "left");
     side.tabs = [{ component: "sidebar" }];
     const chatA = makePane(null);
@@ -193,11 +218,16 @@ describe("the agent form opens BESIDE the list pane that asked", () => {
     chatB.tabs = [{ component: "chat" }];
     const t = makeSplit("row", [side, chatA, chatB]);
     const besideA = openFormBeside(t, "agentform", editRef("a"), chatA.id);
+    assert.equal(besideA.action, "created");
+    assert.equal(mainPaneCount(besideA.tree), 3);
     const besideB = openFormBeside(besideA.tree, "agentform", editRef("b"), chatB.id);
-    assert.equal(besideB.action, "created");
-    assert.notEqual(besideB.paneId, besideA.paneId);
-    assert.equal(formPaneBeside(besideB.tree, chatA.id, "agentform"), besideA.paneId);
-    assert.equal(formPaneBeside(besideB.tree, chatB.id, "agentform"), besideB.paneId);
+    assert.equal(besideB.action, "tabbed", "the existing form pane takes the form");
+    assert.equal(besideB.paneId, besideA.paneId);
+    assert.equal(mainPaneCount(besideB.tree), 3, "no second split");
+    const seat = asPaneOf(besideB.tree, besideB.paneId);
+    assert.equal(seat.tabs.length, 2);
+    assert.equal(seat.tabs[1]!.form!.name, "b");
+    assert.equal(seat.active, 1, "the newest tab is shown");
   });
 });
 
@@ -243,7 +273,7 @@ describe("the form payload survives the layout record", () => {
 
 describe("openFormPane rides the dock store", () => {
   it("opens in a main pane beside the chat, never in the sidebar, and persists", async () => {
-    const { t, chat, side } = shell();
+    const { t, side } = shell();
     const store = new MemoryStorage() as unknown as Storage;
     store.setItem(DOCK_LAYOUT_KEY, serialize(t));
     const dock = createDock(store);
@@ -252,7 +282,7 @@ describe("openFormPane rides the dock store", () => {
     dock.openFormPane("agentform", createRef);
     const seat = formPanes(dock.tree.value)[0]!;
     assert.ok(seat, "a form pane opened");
-    assert.equal(formPaneBeside(dock.tree.value, chat.id, "agentform"), seat.id);
+    assert.equal(findFormPane(dock.tree.value), seat.id);
     assert.ok(
       !asPaneOf(dock.tree.value, side.id).tabs.some((t) => t.component === "agentform"),
       "a sidebar is never a seat",
@@ -265,6 +295,44 @@ describe("openFormPane rides the dock store", () => {
     const reloaded = createDock(store);
     await flush();
     assert.ok(formPanes(reloaded.tree.value).length === 1, "the form pane comes back");
+  });
+
+  it("every form shares the one second pane and the newest tab comes to the front", async () => {
+    const { t } = shell();
+    const store = new MemoryStorage() as unknown as Storage;
+    store.setItem(DOCK_LAYOUT_KEY, serialize(t));
+    const dock = createDock(store);
+    await flush();
+
+    dock.openFormPane("agentform", createRef);
+    assert.equal(mainPaneCount(dock.tree.value), 2, "the list and the form pane");
+    dock.openFormPane("agentform", editRef("scout"));
+    assert.equal(mainPaneCount(dock.tree.value), 2, "an agent edit joins the form pane");
+    dock.openFormPane("cronform", createRef);
+    assert.equal(mainPaneCount(dock.tree.value), 2, "a cron form joins the form pane");
+
+    const panes = formPanes(dock.tree.value);
+    assert.equal(panes.length, 1, "ONE form pane");
+    const seat = panes[0]!;
+    assert.equal(seat.tabs.length, 3);
+    assert.deepEqual(comps(seat), ["agentform", "agentform", "cronform"]);
+    assert.equal(seat.active, 2, "the cron tab is in front");
+  });
+
+  it("opening the same form twice keeps its one tab, in front", async () => {
+    const { t } = shell();
+    const store = new MemoryStorage() as unknown as Storage;
+    store.setItem(DOCK_LAYOUT_KEY, serialize(t));
+    const dock = createDock(store);
+    await flush();
+
+    dock.openFormPane("agentform", createRef);
+    dock.openFormPane("agentform", createRef);
+    assert.equal(mainPaneCount(dock.tree.value), 2, "no second split");
+    const panes = formPanes(dock.tree.value);
+    assert.equal(panes.length, 1);
+    assert.equal(panes[0]!.tabs.length, 1, "no second tab");
+    assert.equal(panes[0]!.active, 0);
   });
 });
 

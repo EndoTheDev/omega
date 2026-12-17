@@ -14,9 +14,9 @@ import {
   DOCK_LAYOUT_KEY,
   createDock,
   deserializeLayout,
+  findFormPane,
   findFormTab,
   findPane,
-  formPaneBeside,
   isPinnedPane,
   makePane,
   makeSplit,
@@ -141,7 +141,7 @@ describe("the cron form opens BESIDE the list pane that asked", () => {
     assert.deepEqual(comps(seat), ["cronform"], "the fresh pane carries the form");
     assert.deepEqual(seat.tabs[0]!.form, { name: "" }, "the create form's empty target");
     assert.equal(isPinnedPane(seat), false, "the seat is a main pane");
-    assert.equal(formPaneBeside(res.tree, chat.id, "cronform"), res.paneId, "ADJACENT to the caller");
+    assert.equal(findFormPane(res.tree), res.paneId, "ADJACENT to the caller");
     assert.deepEqual(comps(asPaneOf(res.tree, side.id)), ["sidebar"], "a sidebar is never a seat");
   });
 
@@ -191,7 +191,7 @@ describe("the form payload survives the layout record", () => {
 
 describe("openFormPane rides the dock store for the cron form", () => {
   it("opens in a main pane beside the chat, never in the sidebar, and persists", async () => {
-    const { t, chat, side } = shell();
+    const { t, side } = shell();
     const store = new MemoryStorage() as unknown as Storage;
     store.setItem(DOCK_LAYOUT_KEY, serialize(t));
     const dock = createDock(store);
@@ -200,7 +200,7 @@ describe("openFormPane rides the dock store for the cron form", () => {
     dock.openFormPane("cronform", editRef("backup"));
     const seat = formPanes(dock.tree.value)[0]!;
     assert.ok(seat, "a form pane opened");
-    assert.equal(formPaneBeside(dock.tree.value, chat.id, "cronform"), seat.id);
+    assert.equal(findFormPane(dock.tree.value), seat.id);
     assert.ok(
       !asPaneOf(dock.tree.value, side.id).tabs.some((t) => t.component === "cronform"),
       "a sidebar is never a seat",

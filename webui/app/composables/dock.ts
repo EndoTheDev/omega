@@ -1823,25 +1823,21 @@ export function findFormTab(
   return null;
 }
 
-/** the sibling pane that already hosts a tab of this form component - ONE form pane per
- *  source pane, the viewer's own adjacency law. */
-export function formPaneBeside(
-  tree: DockNode,
-  sourcePaneId: string,
-  component: DockComponentName,
-): string | null {
-  const parent = parentSplitOf(tree, sourcePaneId);
-  if (!parent) return null;
-  for (const c of parent.children) {
-    if (!isPane(c) || c.id === sourcePaneId) continue;
-    if (c.tabs.some((t) => t.component === component)) return c.id;
+/** the form components - one shared second pane holds every form tab. */
+const FORM_COMPONENTS: readonly DockComponentName[] = ["agentform", "cronform"];
+
+/** the main pane that already hosts any form tab, wherever the user moved or resized it.
+ *  ONE form pane for every form; a sidebar is never a seat. */
+export function findFormPane(tree: DockNode): string | null {
+  for (const n of allNodes(tree)) {
+    if (!isPane(n) || isPinnedPane(n)) continue;
+    if (n.tabs.some((t) => FORM_COMPONENTS.includes(t.component))) return n.id;
   }
   return null;
 }
 
-/** the form pane's seat rule, the viewer's law: focus a tab already editing the same
- *  target; else stack a tab in the form pane beside the source pane; else SPLIT a fresh
- *  main pane in beside it. A sidebar is never a candidate. */
+/** the form pane's seat rule: focus a tab already editing the same form; else stack a tab
+ *  in the main form pane wherever it sits; else SPLIT a fresh main pane beside the source. */
 export function openFormBeside(
   tree: DockNode,
   component: DockComponentName,
@@ -1859,13 +1855,13 @@ export function openFormBeside(
     };
   }
   const tab: DockTab = { component, form: { name } };
-  const beside = formPaneBeside(tree, sourcePaneId, component);
-  if (beside) {
-    const next = openTab(tree, beside, tab);
-    const pane = findPane(next, beside);
+  const seat = findFormPane(tree);
+  if (seat) {
+    const next = openTab(tree, seat, tab);
+    const pane = findPane(next, seat);
     return {
       tree: next,
-      paneId: beside,
+      paneId: seat,
       index: pane ? pane.tabs.length - 1 : 0,
       action: "tabbed",
     };
