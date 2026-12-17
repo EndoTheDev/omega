@@ -322,3 +322,52 @@ func TestStopRequestForARemovedJobStillCancels(t *testing.T) {
 		t.Fatalf("the queued stop request survived the drain: %v", entries)
 	}
 }
+
+// TestLiveRecordRemovedAfterReaderReleases pins both halves of live-record cleanup: a
+// reader holding the record open while the fire unwinds cannot strand the row, and a
+// stale record this runner wrote with no fire in flight is dropped from Live().
+func TestLiveRecordRemovedAfterReaderReleases(t *testing.T) {
+	r, _, started, canceled := blockingRunner(t)
+	if err := r.RunNow("pulse"); err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("RunNow never started a fire")
+	}
+	path := r.livePath("pulse", os.Getpid())
+	held, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("open live record: %v", err)
+	}
+	if err := r.StopFire("pulse"); err != nil {
+		_ = held.Close()
+		t.Fatalf("StopFire: %v", err)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(testWaitTimeout):
+		_ = held.Close()
+		t.Fatal("StopFire never cancelled the live turn")
+	}
+	// keep the record open across the fire's unwind so removeLive has to retry
+	time.Sleep(300 * time.Millisecond)
+	_ = held.Close()
+	waitUntil(t, func() bool {
+		_, statErr := os.Stat(path)
+		return errors.Is(statErr, os.ErrNotExist)
+	})
+	waitUntil(t, func() bool { return len(r.Live()) == 0 })
+
+	r.writeLive("pulse", Job{Name: "pulse"})
+	if _, statErr := os.Stat(path); statErr != nil {
+		t.Fatalf("stale live record was not written: %v", statErr)
+	}
+	if fires := r.Live(); len(fires) != 0 {
+		t.Fatalf("Live() listed a stale own-process record: %+v", fires)
+	}
+	if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("Live() left the stale record on disk (err %v)", statErr)
+	}
+}

@@ -116,6 +116,10 @@ type Runner struct {
 	// reach one fire by it, never by a job name main's yaml may not own.
 	cancels map[string]context.CancelFunc
 
+	// liveOwned records the live-record paths this runner wrote, so Live drops only its
+	// own stale records and never another runner's record that shares the process.
+	liveOwned map[string]bool
+
 	// Test hooks. runTurn is swappable so guard/catch-up/fire tests
 	// don't need a live provider; now isolates time-dependent logic.
 	now          func() time.Time
@@ -136,6 +140,7 @@ func NewRunner(cfg *Config, home string) *Runner {
 		running:      map[string]bool{},
 		heartbeats:   map[string]time.Time{},
 		cancels:      map[string]context.CancelFunc{},
+		liveOwned:    map[string]bool{},
 		lastFire:     map[string]int64{},
 		last:         map[string]fireOutcome{},
 		runs:         map[string][]runRecord{},
@@ -1347,14 +1352,57 @@ func (r *Runner) writeLive(key string, job Job) {
 	}
 	if err := agent.WriteFileAtomic(path, data, 0o644); err != nil {
 		r.errorf("job %s: live record: %v", key, err)
+		return
 	}
+	r.markLiveOwned(path)
+}
+
+const (
+	liveRemoveRetryWait  = 2 * time.Second
+	liveRemoveRetryPause = 20 * time.Millisecond
+)
+
+func (r *Runner) markLiveOwned(path string) {
+	r.mu.Lock()
+	if r.liveOwned == nil {
+		r.liveOwned = map[string]bool{}
+	}
+	r.liveOwned[path] = true
+	r.mu.Unlock()
+}
+
+func (r *Runner) clearLiveOwned(path string) {
+	r.mu.Lock()
+	delete(r.liveOwned, path)
+	r.mu.Unlock()
+}
+
+func (r *Runner) ownsLive(path string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.liveOwned[path]
 }
 
 // removeLive drops this process's live record for one fire; the fire that wrote it owns
-// the removal.
+// the removal. A concurrent reader can hold the file open across os.Remove on Windows,
+// so the removal retries for a short bound before it is logged as failed.
 func (r *Runner) removeLive(key string) {
-	if path := r.livePath(key, os.Getpid()); path != "" {
-		_ = os.Remove(path)
+	path := r.livePath(key, os.Getpid())
+	if path == "" {
+		return
+	}
+	deadline := time.Now().Add(liveRemoveRetryWait)
+	for {
+		err := os.Remove(path)
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			r.clearLiveOwned(path)
+			return
+		}
+		if !time.Now().Before(deadline) {
+			r.errorf("job %s: live record %s: %v", key, path, err)
+			return
+		}
+		time.Sleep(liveRemoveRetryPause)
 	}
 }
 
@@ -1383,6 +1431,12 @@ func (r *Runner) Live() []LiveFire {
 		}
 		if !pidAlive(rec.OwnerPID) {
 			_ = os.Remove(path)
+			continue
+		}
+		if rec.OwnerPID == os.Getpid() && r.ownsLive(path) && !r.isRunning(rec.Key) {
+			if err := os.Remove(path); err == nil || errors.Is(err, fs.ErrNotExist) {
+				r.clearLiveOwned(path)
+			}
 			continue
 		}
 		out = append(out, rec)
