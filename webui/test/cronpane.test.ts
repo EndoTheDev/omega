@@ -141,7 +141,7 @@ describe("the cron form opens BESIDE the list pane that asked", () => {
     assert.deepEqual(comps(seat), ["cronform"], "the fresh pane carries the form");
     assert.deepEqual(seat.tabs[0]!.form, { name: "" }, "the create form's empty target");
     assert.equal(isPinnedPane(seat), false, "the seat is a main pane");
-    assert.equal(findFormPane(res.tree), res.paneId, "ADJACENT to the caller");
+    assert.equal(findFormPane(res.tree), res.paneId, "the seat is the form pane");
     assert.deepEqual(comps(asPaneOf(res.tree, side.id)), ["sidebar"], "a sidebar is never a seat");
   });
 
