@@ -1411,7 +1411,7 @@ func (r *Runner) fireListed(key string) bool {
 // otherwise queues a stop request the owning omega's runner applies on its next poll
 // tick and waits for the fire to leave the live list.
 func (r *Runner) StopFire(key string) error {
-	if r.StopRun(key) == nil {
+	if r.cancelByKey(key) == nil {
 		return nil
 	}
 	owner, listed := r.fireOwner(key)
@@ -1487,7 +1487,7 @@ func (r *Runner) applyStopRequests() {
 			_ = os.Remove(path)
 			continue
 		}
-		_ = r.StopRun(req.Key)
+		_ = r.cancelByKey(req.Key)
 		_ = os.Remove(path)
 	}
 }

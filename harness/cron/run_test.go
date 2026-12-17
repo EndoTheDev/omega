@@ -260,3 +260,65 @@ func TestStopRequestFromAnotherOmegaReachesTheOwner(t *testing.T) {
 		t.Fatalf("the queued stop request survived the drain: %v", entries)
 	}
 }
+
+// TestStopFireOnRemovedJob pins omega stop on a fire whose job was removed from
+// crons.yaml while it ran: the fire stays listed, StopFire cancels it by key alone,
+// and StopRun (the HTTP route) keeps its unknown-job refusal.
+func TestStopFireOnRemovedJob(t *testing.T) {
+	r, _, started, canceled := blockingRunner(t)
+	if err := r.RunNow("pulse"); err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("RunNow never started a fire")
+	}
+	r.applyReload(context.Background(), &Config{})
+	if fires := r.Live(); len(fires) != 1 || fires[0].Key != "pulse" {
+		t.Fatalf("after job removal Live() = %+v, want the pulse fire still listed", fires)
+	}
+	var unknown UnknownJobError
+	if err := r.StopRun("pulse"); !errors.As(err, &unknown) {
+		t.Fatalf("StopRun on a removed job = %v, want UnknownJobError", err)
+	}
+	if err := r.StopFire("pulse"); err != nil {
+		t.Fatalf("StopFire on a removed job: %v", err)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("StopFire on a removed job never cancelled the live turn")
+	}
+	waitUntil(t, func() bool { return len(r.Live()) == 0 })
+}
+
+// TestStopRequestForARemovedJobStillCancels pins the cross-process omega stop on a
+// removed job: the owning runner's drain cancels the fire by key alone.
+func TestStopRequestForARemovedJobStillCancels(t *testing.T) {
+	owner, _, started, canceled := blockingRunner(t)
+	if err := owner.RunNow("pulse"); err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("RunNow never started a fire")
+	}
+	owner.applyReload(context.Background(), &Config{})
+	other := NewRunner(&Config{}, owner.home)
+	if err := other.writeStopRequest("pulse", os.Getpid()); err != nil {
+		t.Fatalf("writeStopRequest: %v", err)
+	}
+	owner.applyStopRequests()
+	select {
+	case <-canceled:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("the owner never cancelled the removed job's fire on the queued stop")
+	}
+	waitUntil(t, func() bool { return len(other.Live()) == 0 })
+	entries, err := os.ReadDir(other.stopRequestDir())
+	if err == nil && len(entries) != 0 {
+		t.Fatalf("the queued stop request survived the drain: %v", entries)
+	}
+}
