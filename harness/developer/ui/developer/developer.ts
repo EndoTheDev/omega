@@ -51,6 +51,8 @@ export interface CaptureSection {
   tokens: number;
   bytes: number;
   text: string;
+  /** the record stores this part's text once per chat; the mark names a repeat */
+  text_same_as_previous?: boolean;
   truncated?: boolean;
 }
 
@@ -147,7 +149,7 @@ export function normalizeSection(raw: unknown): CaptureSection | null {
   const s = obj(raw);
   const name = str(s.name);
   if (!name) return null;
-  return {
+  const out: CaptureSection = {
     name,
     order: num(s.order),
     tokens: num(s.tokens),
@@ -155,6 +157,8 @@ export function normalizeSection(raw: unknown): CaptureSection | null {
     text: str(s.text),
     truncated: bool(s.truncated) || undefined,
   };
+  if (bool(s.text_same_as_previous)) out.text_same_as_previous = true;
+  return out;
 }
 
 export function normalizeUsage(raw: unknown): CaptureUsage {
@@ -398,7 +402,14 @@ export interface SectionRow {
   bytes: number;
   text: string;
   truncated: boolean;
+  /** the stored record kept only the mark: this part's text repeats the call before */
+  textSameAsPrevious: boolean;
+  /** the mark has no earlier text to answer it: the text is not stored for this call */
+  textMissing: boolean;
 }
+
+/** the plain line a part with no stored text shows, never an empty block */
+export const TEXT_NOT_STORED = "the text is not stored for this call";
 
 /**
  * sectionRows renders a capture's sections by the seat the builder gave each one. The
@@ -407,15 +418,25 @@ export interface SectionRow {
  */
 export function sectionRows(c: ModelCapture): SectionRow[] {
   return c.sections
-    .map((s) => ({
-      name: s.name,
-      order: s.order,
-      tokens: s.tokens,
-      bytes: s.bytes,
-      text: s.text,
-      truncated: s.truncated === true,
-    }))
+    .map((s) => {
+      const marked = s.text_same_as_previous === true;
+      return {
+        name: s.name,
+        order: s.order,
+        tokens: s.tokens,
+        bytes: s.bytes,
+        text: s.text,
+        truncated: s.truncated === true,
+        textSameAsPrevious: marked,
+        textMissing: marked && s.text === "",
+      };
+    })
     .sort((a, b) => a.order - b.order);
+}
+
+/** the body a part shows: its text, or the plain line when the text is not stored */
+export function sectionText(s: Pick<SectionRow, "text" | "textMissing">): string {
+  return s.textMissing ? TEXT_NOT_STORED : s.text;
 }
 
 /** the client-state key the received view's open parts ride: a remounted panel reopens them */

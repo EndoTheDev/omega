@@ -419,3 +419,164 @@ func TestAppendCaptureRefusesADeletedSessionWithoutLeavingRecords(t *testing.T) 
 		t.Fatalf("a refused append left a records file behind: %v", err)
 	}
 }
+
+// TestRepeatedSectionTextIsStoredOncePerChat: three calls with the same instructions and
+// tools, then one call with a changed skill text. The full text lands in the records file
+// only when it changes - the skill text twice, the instructions and tools once - and every
+// call reads back with the parts and texts it was written with.
+func TestRepeatedSectionTextIsStoredOncePerChat(t *testing.T) {
+	ctx := context.Background()
+	s, dsn := openRecordsTestStore(t)
+	if err := s.CreateSession(ctx, "chat-repeat", "", "repeat"); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	const instructions = "same instructions for every call"
+	const tools = "same tools for every call"
+	skill := func(version string) string { return "changed skill text " + version }
+	versions := []string{"v1", "v1", "v1", "v2"}
+	want := make([]core.ModelCapture, 0, len(versions))
+	for i, v := range versions {
+		capture := core.ModelCapture{
+			ID:      "cap-" + string(rune('a'+i)),
+			Session: "chat-repeat",
+			At:      core.NowISO(),
+			Bytes:   len(instructions) + len(tools) + len(skill(v)),
+			Status:  "ok",
+			Sections: []core.CaptureSection{
+				{Name: "basic instructions", Order: 1, Tokens: 5, Bytes: len(instructions), Text: instructions},
+				{Name: "tools", Order: 100, Tokens: 5, Bytes: len(tools), Text: tools},
+				{Name: "skill", Order: 20, Tokens: 5, Bytes: len(skill(v)), Text: skill(v)},
+			},
+		}
+		want = append(want, capture)
+		if err := s.AppendCapture(ctx, "chat-repeat", capture); err != nil {
+			t.Fatalf("append %s: %v", capture.ID, err)
+		}
+	}
+
+	raw, err := os.ReadFile(filepath.Join(recordsDirFor(dsn), "chat-repeat.jsonl"))
+	if err != nil {
+		t.Fatalf("read records file: %v", err)
+	}
+	file := string(raw)
+	for label, text := range map[string]string{
+		"instructions": instructions,
+		"tools":        tools,
+		"skill v1":     skill("v1"),
+		"skill v2":     skill("v2"),
+	} {
+		if got := strings.Count(file, text); got != 1 {
+			t.Fatalf("%s stored %d times, want 1: %s", label, got, file)
+		}
+	}
+	// Calls 2 and 3 repeat all three parts; call 4 repeats the instructions and tools only.
+	if got := strings.Count(file, `"text_same_as_previous":true`); got != 8 {
+		t.Fatalf("marked parts = %d, want 8: %s", got, file)
+	}
+	if got := strings.Count(file, `"name":"basic instructions"`); got != 4 {
+		t.Fatalf("instructions seats = %d, want 4 (the envelope stays in every record)", got)
+	}
+
+	back, err := s.Captures(ctx, "chat-repeat", 0)
+	if err != nil {
+		t.Fatalf("captures: %v", err)
+	}
+	if len(back) != len(want) {
+		t.Fatalf("captures = %d, want %d", len(back), len(want))
+	}
+	for i, w := range want {
+		g := back[i]
+		if g.ID != w.ID {
+			t.Fatalf("capture %d = %q, want %q", i, g.ID, w.ID)
+		}
+		if len(g.Sections) != len(w.Sections) {
+			t.Fatalf("capture %s sections = %d, want %d", g.ID, len(g.Sections), len(w.Sections))
+		}
+		for j, ws := range w.Sections {
+			gs := g.Sections[j]
+			if gs.Name != ws.Name || gs.Order != ws.Order || gs.Tokens != ws.Tokens || gs.Bytes != ws.Bytes || gs.Text != ws.Text {
+				t.Fatalf("capture %s section %d = %+v, want %+v", g.ID, j, gs, ws)
+			}
+		}
+	}
+	// Call 2 holds the marks; the text it repeats is the resolved earlier text, never empty.
+	for j, ws := range want[0].Sections {
+		if !back[1].Sections[j].TextSameAsPrevious {
+			t.Fatalf("call 2 section %d is not marked", j)
+		}
+		if back[1].Sections[j].Text != ws.Text {
+			t.Fatalf("call 2 section %d text = %q, want %q", j, back[1].Sections[j].Text, ws.Text)
+		}
+	}
+	if back[3].Sections[2].TextSameAsPrevious || back[3].Sections[2].Text != skill("v2") {
+		t.Fatalf("changed skill text = %+v, want the full new text unmarked", back[3].Sections[2])
+	}
+}
+
+// TestTheMarkNeverReachesTheCallersSections: the live ring and the store writer share the
+// capture's sections slice. The store marks a copy, so the caller's live copy keeps its
+// text and stays unmarked.
+func TestTheMarkNeverReachesTheCallersSections(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openRecordsTestStore(t)
+	if err := s.CreateSession(ctx, "chat-copy", "", "copy"); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	live := []core.CaptureSection{{Name: "tools", Order: 100, Tokens: 5, Bytes: 11, Text: "shared text"}}
+	for i := 0; i < 2; i++ {
+		capture := core.ModelCapture{
+			ID:       "cap-" + string(rune('a'+i)),
+			Session:  "chat-copy",
+			At:       core.NowISO(),
+			Status:   "ok",
+			Sections: live,
+		}
+		if err := s.AppendCapture(ctx, "chat-copy", capture); err != nil {
+			t.Fatalf("append %d: %v", i, err)
+		}
+	}
+	if live[0].Text != "shared text" || live[0].TextSameAsPrevious {
+		t.Fatalf("the mark reached the caller's sections: %+v", live[0])
+	}
+}
+
+// TestRepeatedSectionsShrinkTheRecordFile pins the size win: three identical calls carry
+// the section text once instead of three times.
+func TestRepeatedSectionsShrinkTheRecordFile(t *testing.T) {
+	ctx := context.Background()
+	s, dsn := openRecordsTestStore(t)
+	if err := s.CreateSession(ctx, "chat-size", "", "size"); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	text := strings.Repeat("the same instructions every call ", 60)
+	var oldBytes int
+	for i := 0; i < 3; i++ {
+		capture := core.ModelCapture{
+			ID:       "cap-" + string(rune('a'+i)),
+			Session:  "chat-size",
+			At:       core.NowISO(),
+			Status:   "ok",
+			Sections: []core.CaptureSection{{Name: "basic instructions", Order: 1, Tokens: 100, Bytes: len(text), Text: text}},
+		}
+		line := recordLine{
+			V: jsonlVersion, Kind: kindRecord, Session: "chat-size", At: capture.At,
+			RequestBytes: len(text), Capture: capture,
+		}
+		old, err := encodeRecord(&line)
+		if err != nil {
+			t.Fatalf("encode old line: %v", err)
+		}
+		oldBytes += len(old)
+		if err := s.AppendCapture(ctx, "chat-size", capture); err != nil {
+			t.Fatalf("append %d: %v", i, err)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(recordsDirFor(dsn), "chat-size.jsonl"))
+	if err != nil {
+		t.Fatalf("read records file: %v", err)
+	}
+	t.Logf("three same calls: old storage %d bytes, new storage %d bytes", oldBytes, len(raw))
+	if len(raw)*2 >= oldBytes {
+		t.Fatalf("new storage %d bytes is not at least half of old %d bytes", len(raw), oldBytes)
+	}
+}

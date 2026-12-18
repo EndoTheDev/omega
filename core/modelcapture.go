@@ -15,6 +15,9 @@ type CaptureSection struct {
 	Tokens int    `json:"tokens"`
 	Bytes  int    `json:"bytes"`
 	Text   string `json:"text"`
+	// TextSameAsPrevious marks a stored section whose text repeats the record before it in
+	// the chat: the text is stored once per chat and the reader resolves the mark.
+	TextSameAsPrevious bool `json:"text_same_as_previous,omitempty"`
 	// Truncated marks a LIVE copy shortened at the ring's ceiling.
 	Truncated bool `json:"truncated,omitempty"`
 }

@@ -53,11 +53,13 @@ import {
   requestStatus,
   REQUESTS_PATH,
   sectionRows,
+  sectionText,
   secretSummary,
   STEP_MISSING_FIELDS,
   stepCall,
   stepFields,
   stepRows,
+  TEXT_NOT_STORED,
   toggleOpen,
   turnKey,
   turnTimes,
@@ -182,6 +184,43 @@ test("a truncated live section is flagged for the reader", () => {
   const rows = sectionRows(c);
   assert.equal(rows[2]!.truncated, true);
   assert.match(captureTotals(c), /live copy bounded at 256 KB/);
+});
+
+test("a repeated part's mark shows the earlier text, or the plain line when none is stored", () => {
+  const page = parseCapturesPayload({
+    captures: [
+      {
+        id: "cap-1",
+        at: "t",
+        turn: 1,
+        model: "m",
+        bytes: 10,
+        usage: {},
+        sections: [
+          { name: "basic instructions", order: 1, tokens: 5, bytes: 40, text: "the instructions", text_same_as_previous: true },
+          { name: "tools", order: 100, tokens: 5, bytes: 20, text: "", text_same_as_previous: true },
+          { name: "history", order: 110, tokens: 5, bytes: 10, text: "old row without the mark" },
+        ],
+      },
+    ],
+  });
+  const rows = sectionRows(page.captures[0]!);
+  // a resolved marked part carries the earlier record's text and keeps its mark
+  assert.equal(rows[0]!.textSameAsPrevious, true);
+  assert.equal(rows[0]!.textMissing, false);
+  assert.equal(sectionText(rows[0]!), "the instructions");
+  // a marked part with no earlier text shows the plain line, never a wrong text
+  assert.equal(rows[1]!.textSameAsPrevious, true);
+  assert.equal(rows[1]!.textMissing, true);
+  assert.equal(sectionText(rows[1]!), TEXT_NOT_STORED);
+  // an old record without the mark reads as it does today
+  assert.equal(rows[2]!.textSameAsPrevious, false);
+  assert.equal(rows[2]!.textMissing, false);
+  assert.equal(sectionText(rows[2]!), "old row without the mark");
+  // the panel renders the body through the helper and names a missing history row too
+  assert.match(panel, /sectionText\(s\)/);
+  assert.match(panel, /historyRow\?\.textMissing/);
+  assert.match(panel, /TEXT_NOT_STORED/);
 });
 
 test("the parts render in the build's order, never in arrival order or by name", () => {

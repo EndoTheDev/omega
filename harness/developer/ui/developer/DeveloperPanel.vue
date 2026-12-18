@@ -67,7 +67,7 @@
             <span v-if="s.truncated" class="dev-trunc">truncated (live copy)</span>
             <span class="dev-fold">{{ isOpen(s.name) ? "-" : "+" }}</span>
           </button>
-          <pre v-if="isOpen(s.name)" class="dev-pre">{{ s.text }}</pre>
+          <pre v-if="isOpen(s.name)" class="dev-pre" :class="{ 'dev-missing': s.textMissing }">{{ sectionText(s) }}</pre>
         </section>
 
         <section class="dev-section dev-history">
@@ -76,7 +76,8 @@
             <span v-if="historyRow">~{{ historyRow.tokens }} tokens · {{ formatBytes(historyRow.bytes) }}</span>
             <span v-if="historyRow?.truncated" class="dev-trunc">truncated (live copy)</span>
           </p>
-          <div class="dev-turns">
+          <p v-if="historyRow?.textMissing" class="dev-pre dev-missing">{{ TEXT_NOT_STORED }}</p>
+          <div v-else class="dev-turns">
             <p v-if="!turns.length" class="dev-empty">this call carries no message in its history yet</p>
             <div v-for="t in turns" :key="t.number" class="dev-turn">
               <button
@@ -210,9 +211,11 @@
     requestStatus,
     REQUESTS_PATH,
     sectionRows,
+    sectionText,
     stepCall,
     stepFields,
     stepRows,
+    TEXT_NOT_STORED,
     toggleOpen,
     turnKey,
     usageText,
@@ -566,6 +569,10 @@
     white-space: pre-wrap;
     word-break: break-word;
     font-size: 0.9em;
+  }
+  .dev-missing {
+    opacity: 0.7;
+    font-style: italic;
   }
   .dev-turns {
     display: flex;
