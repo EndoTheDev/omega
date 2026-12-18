@@ -139,12 +139,23 @@ if ! wait_js '(() => !document.querySelector(".context-menu"))()' 10; then
 fi
 step "ok: Escape closes it"
 
+# The chat pane's active tab title: only a NON-pinned pane carries .dock-tab-title
+# (sidebar zones render their chips icon-only - TabStrip.vue, tabStrip.ts iconOnlyStrip),
+# and on a fresh boot the pinned left edge pane precedes the chat pane in the DOM. The boot
+# draft tab is already titled "new chat", so focus the seeded session first: the New session
+# row must move the active chat tab from $LABEL to "new chat".
+CHAT_TITLE_FN='const chatActiveTitle=()=>{const p=[...document.querySelectorAll(".dock-pane")].find((x)=>!x.classList.contains("pinned")&&x.querySelector(".dock-tab-title")); const t=p?[...p.querySelectorAll(".dock-tab")].find((x)=>x.getAttribute("aria-selected")==="true"):null; return t?((t.querySelector(".dock-tab-title")||{}).textContent||"").trim():"";};'
+open_journey_row "$LABEL"
+if ! wait_js "(() => {${CHAT_TITLE_FN} return chatActiveTitle() === '$LABEL';})()" 15; then
+  die "the seeded session row focused no chat tab"
+fi
+
 # the chats list's empty space (the list's own padding, off every row) menus New session
 right_click_js "(() => {const l=document.querySelector('.session-list'); if(!l) return ''; const r=l.getBoundingClientRect(); return Math.round(r.x+3)+' '+Math.round(r.y+r.height/2);})()"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
 assert_eq "$(menu_rows)" "New session" "the chats list's empty space menus New session"
 click_row "New session"
-if ! wait_js '(() => {const t=[...document.querySelectorAll(".dock-pane .dock-tab")].find(x=>x.getAttribute("aria-selected")==="true"); const s=t?((t.querySelector(".dock-tab-title")||{}).textContent||""):""; return /new chat/i.test(s.trim());})()' 10; then
+if ! wait_js "(() => {${CHAT_TITLE_FN} return /new chat/i.test(chatActiveTitle());})()" 10; then
   die "the chats list's New session row opened no new chat"
 fi
 step "ok: the chats list's empty space opens New session"
@@ -253,7 +264,7 @@ right_click_js "(() => {const row=[...document.querySelectorAll('.registry-rows 
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
 assert_eq "$(menu_rows)" "Edit agent" "the locked default agent offers Edit agent and no Delete"
 click_row "Edit agent"
-if ! wait_js '(() => {const t=document.querySelector(".agents-formpane .agents-form-title"); return !!t && (t.textContent||"").includes("edit main")})()' 10; then
+if ! wait_js '(() => {const t=document.querySelector(".agents-formpane .agents-form-title"); return !!t && (t.textContent||"").includes("edit default")})()' 10; then
   die "the Edit agent row opened no edit form for the locked default agent"
 fi
 closed=$(jsq '(() => {const p=[...document.querySelectorAll(".dock-pane")].find(x=>x.querySelector(".agents-formpane")); if(!p) return 0; const ts=[...p.querySelectorAll(".dock-tab")]; const a=ts.find(t=>t.getAttribute("aria-selected")==="true")||ts[0]; const c=a&&a.querySelector(".dock-tab-close"); if(!c) return 0; c.click(); return 1})()')
