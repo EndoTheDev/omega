@@ -1,10 +1,13 @@
 // omega webui: the agent form pane - the plus button and a row's edit action open the
 // agent view in a SECOND SPLIT PANE beside the list, the seat rule files and skills take.
 // Pure tree ops first, then the store round trip and the wiring pins.
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { createRenderer, defineComponent, h, nextTick, ssrContextKey } from "vue";
+import vue from "@vitejs/plugin-vue";
+import { createServer, type ViteDevServer } from "vite";
 
 import {
   DOCK_LAYOUT_KEY,
@@ -397,11 +400,507 @@ describe("the door and the pane's wiring", () => {
     assert.match(panel, /const follow = createFollowUp\(create\);/);
     assert.match(panel, /method: "PUT"/);
     assert.match(panel, /const body = editRequest\(d, p, fieldChips\(scopeOf\(name\)\)\);/);
-    // the mode and the switches are rendered and written from the pane
-    assert.match(panel, /aria-label="agent mode"/);
+    // the mode switch and the switches are rendered and written from the pane
+    assert.match(panel, /aria-label="one-tool mode"/);
     assert.match(panel, /aria-label="feature switches"/);
-    assert.match(panel, /v-model="editDraft\[formName\]\.mode"/);
+    assert.match(panel, /:checked="editDraft\[formName\]\.mode === 'one-tool'"/);
+    assert.match(panel, /@update:checked="setEditOneTool\(formName, \$event\)"/);
     assert.match(panel, /v-model="editDraft\[formName\]\.switches\[f\]"/);
     assert.match(panel, /v-model="create\.switches\[f\]"/);
+  });
+});
+
+// the form layout, mounted -------------------------------------------------
+
+interface HostNode {
+  type: string;
+  props: Record<string, unknown>;
+  children: HostNode[];
+  text: string;
+  parent: HostNode | null;
+  focus: () => void;
+  scrollIntoView: () => void;
+  getBoundingClientRect: () => {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+    width: number;
+    height: number;
+  };
+}
+
+function hostNode(type: string): HostNode {
+  return {
+    type,
+    props: {},
+    children: [],
+    text: "",
+    parent: null,
+    focus: () => undefined,
+    scrollIntoView: () => undefined,
+    getBoundingClientRect: () => ({
+      top: 0,
+      bottom: 0,
+      left: 0,
+      right: 0,
+      width: 0,
+      height: 0,
+    }),
+  };
+}
+
+const renderer = createRenderer<HostNode, HostNode>({
+  createElement: (type) => hostNode(type),
+  createText: (text) => ({ ...hostNode("#text"), text }),
+  createComment: (text) => ({ ...hostNode("#comment"), text }),
+  setText: (node, text) => {
+    node.text = text;
+  },
+  setElementText: (node, text) => {
+    node.children = [];
+    node.text = text;
+  },
+  insert: (child, parent, anchor) => {
+    child.parent = parent;
+    const at = anchor ? parent.children.indexOf(anchor) : -1;
+    if (at < 0) parent.children.push(child);
+    else parent.children.splice(at, 0, child);
+  },
+  remove: (child) => {
+    const at = child.parent ? child.parent.children.indexOf(child) : -1;
+    if (at >= 0) child.parent!.children.splice(at, 1);
+  },
+  parentNode: (node) => node.parent,
+  nextSibling: (node) => {
+    const at = node.parent ? node.parent.children.indexOf(node) : -1;
+    return at >= 0 ? (node.parent!.children[at + 1] ?? null) : null;
+  },
+  patchProp: (node, key, _previous, next) => {
+    node.props[key] = next;
+  },
+});
+
+const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
+const ROW = "/@fs/" + repoRoot.replace(/\/$/, "") + "/harness/agents/ui/AgentsPanel.vue";
+
+const AGENT_MAIN = {
+  name: "default",
+  dir: "/home/x/.omega",
+  features: ["memory", "web", "cron", "skills"],
+  session_count: 0,
+  skill_count: 0,
+  memory_size: 0,
+};
+
+const AGENT = {
+  name: "scout",
+  dir: "/home/x/.omega/agents/scout",
+  description: "patrols",
+  features: ["memory", "web", "cron", "skills"],
+  toggles: ["cron"],
+  skills: ["probe"],
+  session_count: 0,
+  skill_count: 1,
+  memory_size: 0,
+  mode: "normal",
+  switches: { memory: true, web: true, cron: true, skills: true },
+};
+
+const SCOPE = {
+  name: "scout",
+  groups: [
+    {
+      key: "provider",
+      overridden: false,
+      knobs: [
+        { key: "provider.instance", value: "default", overridden: false },
+        { key: "provider.model_name", value: "glm-5.4", overridden: false },
+      ],
+    },
+    {
+      key: "system_prompt",
+      overridden: false,
+      knobs: [{ key: "system_prompt", value: "be brief", overridden: false }],
+    },
+    {
+      key: "max_turns",
+      overridden: false,
+      knobs: [{ key: "max_turns", value: 100, overridden: false }],
+    },
+  ],
+};
+
+interface PaneState {
+  loaded: boolean;
+  formMode: boolean;
+  editDraft: Record<string, { system_prompt: string; model_name: string; mode: string }>;
+  create: { model_name: string; mode: string };
+  modelNames: string[];
+  modelGroups: Array<{ name: string; models: string[] }>;
+  mainModel: string;
+  createModelValue: string;
+  createModelNote: string;
+  editModelValue: (name: string) => string;
+  fieldNote: (name: string, key: string) => string;
+  chipInherited: (name: string, key: string) => boolean;
+  setEditOneTool: (name: string, checked: boolean) => void;
+  setCreateOneTool: (checked: boolean) => void;
+  resetField: (name: string, key: string) => Promise<void>;
+}
+
+interface Call {
+  url: string;
+  method: string;
+  body: unknown;
+}
+
+function json(payload: unknown): Response {
+  return new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+let server: ViteDevServer | null = null;
+let savedFetch: typeof globalThis.fetch;
+let calls: Call[] = [];
+let events: { type: string; detail: unknown }[] = [];
+
+before(async () => {
+  server = await createServer({
+    root: root.replace(/\/$/, ""),
+    configFile: false,
+    logLevel: "silent",
+    plugins: [vue()],
+    server: { middlewareMode: true, fs: { allow: [repoRoot] } },
+    appType: "custom",
+    resolve: { alias: { "~": root.replace(/\/$/, "") + "/app" } },
+  });
+});
+
+after(async () => {
+  await server?.close();
+});
+
+function stubBrowser(): () => void {
+  const g = globalThis as unknown as { window?: unknown; document?: unknown };
+  const savedWindow = g.window;
+  const savedDocument = g.document;
+  g.window = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    innerHeight: 1000,
+    dispatchEvent: (event: Event) => {
+      events.push({ type: event.type, detail: (event as CustomEvent).detail });
+      return true;
+    },
+  };
+  g.document = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    activeElement: null,
+  };
+  return () => {
+    g.window = savedWindow;
+    g.document = savedDocument;
+  };
+}
+
+async function mountForm(props: { formAgent?: string }): Promise<{
+  state: PaneState;
+  root: HostNode;
+  unmount: () => void;
+}> {
+  const Tab = (await server!.ssrLoadModule(ROW)).default;
+  savedFetch = globalThis.fetch;
+  calls = [];
+  events = [];
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    calls.push({
+      url,
+      method,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+    });
+    if (url === "/modules")
+      return json({
+        modules: [
+          { name: "cron", state: "mounted", toggleable: true },
+          { name: "skills", state: "mounted", toggleable: true },
+        ],
+      });
+    if (url === "/models")
+      return json({
+        current: "glm-5.4",
+        models: ["glm-5.4", "llama3", "qwen3"],
+        providers: [
+          { name: "default", models: ["glm-5.4", "llama3"] },
+          { name: "backup", models: ["qwen3"] },
+        ],
+      });
+    if (url === "/settings")
+      return json({
+        groups: [
+          {
+            key: "provider",
+            knobs: [{ key: "provider.instances", value: [{ name: "work" }] }],
+          },
+        ],
+        scopes: [SCOPE],
+      });
+    if (url === "/agents/scout" && method === "PUT") return json({});
+    if (url === "/agents/scout") return json(AGENT);
+    if (url === "/agents") return json([AGENT_MAIN, AGENT]);
+    return json({});
+  }) as typeof globalThis.fetch;
+  const restoreBrowser = stubBrowser();
+
+  const parent = defineComponent({ setup: () => () => h(Tab, props) });
+  const application = renderer.createApp(parent);
+  application.provide(ssrContextKey, { modules: new Set<string>() });
+  application.config.warnHandler = () => {};
+  const rootNode = hostNode("#test");
+  application.mount(rootNode);
+  const state = (
+    application._instance as unknown as {
+      subTree: { component: { setupState: PaneState } };
+    }
+  ).subTree.component.setupState;
+
+  const start = Date.now();
+  while (
+    !state.loaded &&
+    Date.now() - start < 1000
+  ) {
+    await new Promise((r) => setTimeout(r, 5));
+    await nextTick();
+  }
+  await nextTick();
+
+  return {
+    state,
+    root: rootNode,
+    unmount: () => {
+      application.unmount();
+      globalThis.fetch = savedFetch;
+      restoreBrowser();
+    },
+  };
+}
+
+describe("the agent form layout", () => {
+  const src = () => read("../harness/agents/ui/AgentsPanel.vue");
+
+  it("the create form and the edit form both carry the two-column grid, folding at 760px", async () => {
+    const panel = src();
+    const createSlice = panel.slice(
+      panel.indexOf('class="agents-create"'),
+      panel.indexOf("<!-- THE SAME PANE"),
+    );
+    const editSlice = panel.slice(panel.indexOf('class="agents-edit"'));
+    assert.match(createSlice, /class="agents-editor-grid"/, "the create form uses the grid");
+    assert.match(editSlice, /class="agents-editor-grid"/, "the edit form uses the same grid");
+    assert.match(
+      createSlice,
+      /class="agents-editor-field agents-editor-wide">\s*<span class="agents-field-label">description/,
+      "create: description spans both columns",
+    );
+    assert.match(
+      editSlice,
+      /class="agents-editor-field agents-editor-wide">\s*<span class="agents-field-label">description/,
+      "edit: description spans both columns",
+    );
+    assert.match(
+      editSlice,
+      /class="agents-editor-field agents-editor-wide">\s*<div class="agents-field-head">\s*<span class="agents-field-label">system prompt/,
+      "edit: system prompt spans both columns",
+    );
+    assert.match(panel, /\.agents-editor-grid \{[\s\S]{0,80}?grid-template-columns: 1fr 1fr;/);
+    assert.match(
+      panel,
+      /@container \(max-width: 760px\) \{\s*\.agents-editor-grid \{\s*grid-template-columns: 1fr;/,
+      "one column on a narrow pane",
+    );
+
+    const create = await mountForm({ formAgent: "" });
+    assert.equal(create.state.formMode, true, "the create pane mounts in form mode");
+    assert.equal(create.state.createModelValue, "default", "create inherits the model by default");
+    assert.match(create.state.createModelNote, /model inherited from main/);
+    create.unmount();
+    const edit = await mountForm({ formAgent: "scout" });
+    assert.equal(edit.state.formMode, true, "the edit pane mounts in form mode");
+    assert.ok(edit.state.editDraft.scout, "the edit draft seeded");
+    edit.unmount();
+  });
+
+  it("the save result renders in the pinned save bar, not behind the lists", () => {
+    const panel = src();
+    const createStart = panel.indexOf('class="agents-create"');
+    const createSlice = panel.slice(createStart, panel.indexOf("<!-- THE SAME PANE", createStart));
+    const createScroll = createSlice.slice(
+      createSlice.indexOf('class="agents-form-scroll"'),
+      createSlice.indexOf('class="agents-savebar"'),
+    );
+    const createBar = createSlice.slice(createSlice.indexOf('class="agents-savebar"'));
+    assert.doesNotMatch(createScroll, /createError/, "create: the error is not behind the lists");
+    assert.match(
+      createBar,
+      /<p\s+v-if="createError"\s+class="agents-editor-error">\{\{ createError \}\}<\/p>/,
+      "create: the error rides the save bar",
+    );
+
+    const editStart = panel.indexOf('class="agents-edit"');
+    const editSlice = panel.slice(editStart, panel.indexOf("</form>", editStart));
+    const editScroll = editSlice.slice(
+      editSlice.indexOf('class="agents-form-scroll"'),
+      editSlice.indexOf('class="agents-savebar"'),
+    );
+    const editBar = editSlice.slice(editSlice.indexOf('class="agents-savebar"'));
+    assert.doesNotMatch(
+      editScroll,
+      /agents-edit-msg/,
+      "edit: the save result is not behind the lists",
+    );
+    assert.match(
+      editBar,
+      /<p\s+v-if="editMsg\[formName\]"\s+class="agents-edit-msg">\{\{ editMsg\[formName\] \}\}<\/p>/,
+      "edit: the save result rides the save bar",
+    );
+    assert.match(
+      editBar,
+      /<span\s+v-if="deleteError\[formName\]"\s+class="agents-editor-error">/,
+      "delete: the error rides the save bar too",
+    );
+    assert.match(
+      panel,
+      /\.agents-savebar \{[\s\S]{0,120}?flex: none;/,
+      "the bar never scrolls out of view",
+    );
+  });
+
+  it("the model picker lists the models with the search and its first entry inherits from main", async () => {
+    const { state, unmount } = await mountForm({ formAgent: "scout" });
+    assert.deepEqual(state.modelNames, ["glm-5.4", "llama3", "qwen3"], "GET /models feeds the picker");
+    assert.equal(state.modelGroups.length, 2, "the provider sections ride the picker");
+    assert.equal(state.mainModel, "glm-5.4");
+    assert.equal(state.editModelValue("scout"), "default", "the inherited model is the picker's default");
+    assert.equal(
+      state.fieldNote("scout", "provider.model_name"),
+      "model inherited from main (glm-5.4)",
+      "the grey line names the main model",
+    );
+    const panel = src();
+    assert.equal(
+      (panel.match(/:inherit-row="true"/g) ?? []).length,
+      2,
+      "both forms turn the inherit row on",
+    );
+    assert.equal(
+      (panel.match(/inherit-label="inherit from main"/g) ?? []).length,
+      2,
+    );
+    assert.equal((panel.match(/inherit-chip="main"/g) ?? []).length, 2);
+    assert.equal(
+      (panel.match(/inherit-title="follow the model the main agent runs"/g) ?? []).length,
+      2,
+      "the inherit row's tooltip names the main agent, not the chat",
+    );
+    assert.equal(
+      (panel.match(/@refresh-models="loadModels"/g) ?? []).length,
+      2,
+      "refresh models re-reads the catalog in both forms",
+    );
+    assert.match(panel, /aria-label="model name"/);
+
+    const picker = read("app/components/chat/ModelSelect.vue");
+    assert.match(picker, /class="model-search"/, "the search field ships");
+    assert.match(picker, /placeholder="filter models"/);
+    assert.match(picker, /v-if="inheritRow"/, "the inherit row renders");
+    assert.match(picker, /\{\{ inheritLabel \?\? INHERIT_LABEL \}\}/);
+    assert.match(
+      picker,
+      /:title="inheritTitle \?\? 'follow the model the current chat runs'"/,
+      "the inherit tooltip is a prop with the composer's voice as the floor",
+    );
+    assert.ok(
+      picker.indexOf("model-inherit") < picker.indexOf('class="model-body"'),
+      "the inherit row is the first entry, above every provider section",
+    );
+    unmount();
+  });
+
+  it("the one-tool switch changes between the two modes and shows its grey line", async () => {
+    const edit = await mountForm({ formAgent: "scout" });
+    assert.equal(edit.state.editDraft.scout!.mode, "normal");
+    edit.state.setEditOneTool("scout", true);
+    assert.equal(edit.state.editDraft.scout!.mode, "one-tool", "on is the one-tool mode");
+    edit.state.setEditOneTool("scout", false);
+    assert.equal(edit.state.editDraft.scout!.mode, "normal", "off is the normal mode");
+    edit.unmount();
+
+    const create = await mountForm({ formAgent: "" });
+    assert.equal(create.state.create.mode, "normal");
+    create.state.setCreateOneTool(true);
+    assert.equal(create.state.create.mode, "one-tool");
+    create.state.setCreateOneTool(false);
+    assert.equal(create.state.create.mode, "normal");
+    create.unmount();
+
+    const panel = src();
+    assert.match(
+      panel,
+      /<SwitchControl[\s\S]{0,180}?:checked="editDraft\[formName\]\.mode === 'one-tool'"[\s\S]{0,120}?aria-label="one-tool mode"[\s\S]{0,80}?@update:checked="setEditOneTool\(formName, \$event\)"/,
+      "the edit switch is the one-tool control",
+    );
+    const grey = "off means the normal mode with the selected tools";
+    assert.ok(
+      (panel.match(new RegExp(grey, "g")) ?? []).length >= 2,
+      "one grey line under the edit switch and one under the create switch",
+    );
+    const sw = read("app/components/ui/SwitchControl.vue");
+    assert.match(sw, /import \{ Switch \} from "@ui-sdk\/vue\/switch"/, "the switch rides the kit");
+    assert.match(sw, /:checked="checked"/, "the checked state binds the kit control");
+    assert.match(sw, /@update:checked="emit\('update:checked', \$event\)"/);
+  });
+
+  it("a changed value loses the inherited badge and the button brings the inherited value back", async () => {
+    const { state, unmount } = await mountForm({ formAgent: "scout" });
+    assert.equal(state.chipInherited("scout", "system_prompt"), true, "an omitted field inherits");
+    assert.equal(
+      state.fieldNote("scout", "system_prompt"),
+      "system prompt inherited from main (be brief)",
+      "the grey line under the field",
+    );
+    state.editDraft.scout!.system_prompt = "custom prompt";
+    assert.equal(
+      state.chipInherited("scout", "system_prompt"),
+      false,
+      "a changed value loses the inherited badge",
+    );
+    await state.resetField("scout", "system_prompt");
+    await new Promise((r) => setTimeout(r, 10));
+    await nextTick();
+    const put = calls.find((c) => c.method === "PUT" && c.url === "/agents/scout");
+    assert.deepEqual(put?.body, { unset: ["system_prompt"] }, "the button unsets the override");
+    assert.equal(state.editDraft.scout!.system_prompt, "be brief", "the inherited value returns");
+    assert.equal(
+      state.chipInherited("scout", "system_prompt"),
+      true,
+      "the badge returns with the inherited value",
+    );
+    const panel = src();
+    assert.match(
+      panel,
+      /v-if="chipInherited\(formName, 'system_prompt'\)"[\s\S]{0,360}?class="agents-field-note">\{\{ fieldNote\(formName, "system_prompt"\) \}\}/,
+      "the badge and the grey line share one inherited state",
+    );
+    assert.match(
+      panel,
+      /v-else[\s\S]{0,120}?class="agents-reset"[\s\S]{0,160}?@click="resetField\(formName, 'system_prompt'\)"/,
+      "the reset button brings the inherited value back",
+    );
+    unmount();
   });
 });

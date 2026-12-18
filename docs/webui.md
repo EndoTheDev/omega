@@ -840,9 +840,10 @@ SPA bundles only the parts the kit uses.
   `ContextMenu.vue` - the one menu surface (store-fed, injected by
   `CONTEXT_MENU_KEY`). `Icon.vue` - the icon wrapper (lucide by name,
   unknown name throws). `TogglePill.vue` - the one switch.
-  `BandSelect.vue` - the themed select (chip + listbox). These keep
-  their current behavior and public props until their adopt-on-touch
-  rewrite; the foundation button is built on it now.
+  `SwitchControl.vue` - the form switch, built on the foundation's `Switch`
+  with the omega look. `BandSelect.vue` - the themed select (chip + listbox).
+  These keep their current behavior and public props until their
+  adopt-on-touch rewrite; the foundation button is built on it now.
 
 The band seat's paint is the `.kit-tool` class in `main.css`, carried only
 by the kit's primitives, so pre-kit capsule markup keeps its current look

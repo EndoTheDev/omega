@@ -310,11 +310,15 @@ test("the create form IS the agent pane - a title and a captioned grid, no inlin
   assert.match(panelSrc, /"new agent"/, "the create voice");
   assert.match(panelSrc, /class="agents-editor-grid"/);
   // every create field carries a CAPTION above its input: name, kind, description, model,
-  // mode, the feature switches, plus the kind-conditional fields.
-  const captions = panelSrc.match(
-    /<span>(name|kind|description|model|mode|features|directive|wake schedule|copy from)<\/span>/g,
+  // the one-tool mode switch, the feature switches, plus the kind-conditional fields.
+  const createForm = panelSrc.slice(
+    panelSrc.indexOf('class="agents-create"'),
+    panelSrc.indexOf("<!-- THE SAME PANE"),
+  );
+  const captions = createForm.match(
+    /<span class="agents-field-label">(name|kind|description|model|one-tool mode|features|directive|wake schedule|copy from)<\/span>/g,
   ) ?? [];
-  assert.equal(captions.length, 9, "name / kind / description / model / mode / features plus the kind-conditional fields");
+  assert.equal(captions.length, 9, "name / kind / description / model / one-tool mode / features plus the kind-conditional fields");
   // the inline seat is retired: the form is the pane's own face, never above the list body
   const formAt = panelSrc.indexOf('class="agents-create"');
   const bandAt = panelSrc.indexOf('<TabBand title="Agents">');
@@ -322,16 +326,21 @@ test("the create form IS the agent pane - a title and a captioned grid, no inlin
   assert.match(panelSrc, /:class="\{ 'agents-formpane': formMode \}"/, "the form face is a pane mode");
   assert.match(panelSrc, /v-if="formMode"/, "the pane branch");
   assert.match(panelSrc, /class="agents-editor-error"/);
-  assert.match(panelSrc, /class="agents-editor-actions"/);
-  // the mode select and the per-feature switches ride the create form
-  assert.match(panelSrc, /aria-label="agent mode"/);
+  assert.match(panelSrc, /class="agents-savebar"/);
+  // the one-tool switch and the per-feature switches ride the create form
+  assert.match(panelSrc, /aria-label="one-tool mode"/);
   assert.match(panelSrc, /aria-label="feature switches"/);
   assert.match(panelSrc, /v-for="f in createFeatures"/);
-  // the spacing mirrors the cron editor's.
-  assert.match(panelSrc, /padding: 8px 12px;/, "the editor's field grid keeps cron's seat");
+  // the spacing mirrors the cron editor's: two full-width columns, the same gutters,
+  // the wide fields spanning both, and the 760px container fold to one column.
+  assert.match(panelSrc, /grid-template-columns: 1fr 1fr;/, "cron's two columns over the full pane");
   assert.match(panelSrc, /gap: 6px 10px;/, "the field grid's gutters, cron's");
-  assert.match(panelSrc, /grid-template-columns: repeat\(auto-fit, minmax\(170px, 1fr\)\)/);
   assert.match(panelSrc, /\.agents-editor-wide \{\s*grid-column: 1 \/ -1;/);
+  assert.match(
+    panelSrc,
+    /@container \(max-width: 760px\) \{\s*\.agents-editor-grid \{\s*grid-template-columns: 1fr;/,
+    "one column when the pane is narrow",
+  );
 });
 
 test("the panel DELETEs the home and names the count before the trigger", () => {
