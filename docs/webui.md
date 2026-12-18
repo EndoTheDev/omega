@@ -357,19 +357,24 @@ the store does the rest.
   tab exists.
 - **Sidebar rows are the second** (`sessionMenuItems`,
   `agentMenuItems`, `cronMenuItems`, one pure builder per capsule's
-  `ui/` dir): a session row menus New session, Rename (the row's
-  inline editor), Branch, Export, Copy id, Archive or Unarchive,
-  Delete and, on a running row only, Stop; an agent row menus New
-  agent, Sleep (only while the roster says awake - it ends a running
-  wake) and Delete (never the locked default); a cron row menus Run
-  now (`POST /cron/run`, one fire the schedule did not order) or Stop
+  `ui/` dir): a session row menus Rename (the row's inline editor),
+  Branch, Export, Copy id, Archive or Unarchive, Delete and, on a running
+  row only, Stop; an agent row starts with Edit agent (the agent's edit
+  form in the second pane) and offers Sleep (only while the roster says
+  awake - it ends a running wake) and Delete (never the locked default);
+  a cron row starts with Edit scheduled job (the job's form pane), then
+  Run now (`POST /cron/run`, one fire the schedule did not order) or Stop
   run (`POST /cron/stop`, only while the row carries the live mark),
   Edit as yaml (the crons.yaml tab through the config-document door -
   a document the tab cannot write still opens, read-only), Pause or
   Resume (the `enabled` flag) and Delete (never an agent-owned
-  job, whose file main's delete route cannot touch). Every row is an
-  existing verb - a route or a client intent the surface already
-  carried - so the menu is a second door to the same paths.
+  job, whose file main's delete route cannot touch). The empty space of
+  each of these three lists is its own one-row menu: New session in the
+  chats list, New agent in the agents list and New scheduled job in the
+  scheduled jobs list, each opening the same create form or new-chat
+  door the surface's own button opens; an empty list gives the same row.
+  Every row is an existing verb - a route or a client intent the surface
+  already carried - so the menu is a second door to the same paths.
   `RegistryList` takes the builder as `row-menu`; a row surface that
   registers nothing keeps the browser's own menu. The cron console
   row also wears its last fire's status dot (green ok / red error /

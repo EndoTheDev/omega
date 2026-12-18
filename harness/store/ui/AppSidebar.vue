@@ -2,7 +2,8 @@
   <aside
     ref="asideEl"
     class="sessions"
-    :class="{ open: open, stacked: stacked }">
+    :class="{ open: open, stacked: stacked }"
+    @contextmenu="onListMenu">
     <!--
       the head row is the UNIVERSAL band (the shared TabBand).
       The band, the button row and the list sit ABOVE the.session-list scrollport -
@@ -250,7 +251,7 @@
     sessionRowStatus,
   } from "~/composables/omega";
   import type { Session, SessionBuckets } from "~/composables/omega";
-  import { sessionMenuItems } from "./sessionMenu";
+  import { sessionEmptyMenuItems, sessionMenuItems } from "./sessionMenu";
 
   const props = defineProps<{
     sessions: Session[];
@@ -505,7 +506,6 @@
       sessionMenuItems(
         { id: s.id, running: props.streamingIds.has(s.id), archived: !!s.archived },
         {
-          newSession: () => emit("new"),
           rename: () => startRename(s.id),
           branch: () => emit("branch", s.id),
           exportSession: () => exportSession(s.id),
@@ -515,6 +515,22 @@
           stop: () => void stopSession(s.id),
         },
       ),
+    );
+  }
+
+  // the empty space's right-click: inside the list, off every row, a bucket header and the
+  // store-off notice, one row runs the new-chat door.
+  function onListMenu(e: MouseEvent) {
+    const target = e.target as Element | null;
+    if (!target?.closest?.(".session-list")) return;
+    if (target.closest("button, input, a, .sessions-off")) return;
+    const li = target.closest("li");
+    if (li && !li.classList.contains("bucket-empty")) return;
+    e.preventDefault();
+    void openContextMenu(
+      e.clientX,
+      e.clientY,
+      sessionEmptyMenuItems({ newSession: () => pickNew(false) }),
     );
   }
 

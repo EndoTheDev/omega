@@ -65,7 +65,7 @@ SURFACES = [
         "shape": {"agent": {"name": "main", "deletable": False, "awake": False}},
         "witnesses": [
             ("scripts/journeys/recipes/117-right-click-surfaces.sh", "seq",
-             "the locked default agent offers New agent"),
+             "the locked default agent offers Edit agent"),
         ],
     },
     {
@@ -76,7 +76,7 @@ SURFACES = [
                           "running": False}},
         "witnesses": [
             ("scripts/journeys/recipes/117-right-click-surfaces.sh", "seq",
-             "an enabled cron row menus Run now"),
+             "an enabled cron row menus Edit scheduled job"),
         ],
     },
     {
@@ -87,7 +87,7 @@ SURFACES = [
                           "running": False}},
         "witnesses": [
             ("scripts/journeys/recipes/117-right-click-surfaces.sh", "seq",
-             "a paused cron row menus Resume"),
+             "a paused cron row menus Edit scheduled job"),
         ],
     },
     {

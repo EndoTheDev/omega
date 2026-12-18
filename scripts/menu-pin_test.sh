@@ -98,9 +98,9 @@ elif ! grep -q 'harness/store/ui/sessionMenu.ts' <<<"$out"; then
   bad "the red does not name the builder: $out"
 elif ! grep -q 'session row' <<<"$out"; then
   bad "the red does not name the surface: $out"
-elif ! grep -q 'New session|Rename|Fork|' <<<"$out"; then
+elif ! grep -q 'Rename|Fork|' <<<"$out"; then
   bad "the red does not print the builder's new sequence: $out"
-elif ! grep -q 'New session|Rename|Branch|' <<<"$out"; then
+elif ! grep -q 'Rename|Branch|' <<<"$out"; then
   bad "the red does not print the recipe's stale sequence: $out"
 elif [ "$(printf '%s\n' "$out" | grep -c 'the menu moved and the recipe did not')" != "2" ]; then
   bad "a moved label must red BOTH witnesses of the surface: $out"
@@ -113,7 +113,7 @@ swap_lines "$D/harness/store/ui/sessionMenu.ts" \
   'id: "session:branch"' 'id: "session:export"'
 out=$(run_pin --root "$D"); rc=$?
 if [ "$rc" -ne 1 ]; then bad "a reordered pair exited $rc (want 1) | $out"
-elif ! grep -q 'New session|Rename|Export|Branch|' <<<"$out"; then
+elif ! grep -q 'Rename|Export|Branch|' <<<"$out"; then
   bad "the reorder red does not print the builder's sequence: $out"
 else ok; fi
 

@@ -280,7 +280,9 @@
             :size="13" />
         </button>
       </TabBand>
-      <div class="cron-body">
+      <div
+        class="cron-body"
+        @contextmenu="onListMenu">
         <!-- the run view: one fire's record over the listing, in this pane (a back chip
              returns to the jobs - no second surface, no second tab). -->
         <div
@@ -437,7 +439,7 @@
   import { isNarrowWidth } from "./narrow";
   import { openContextMenu } from "~/composables/contextMenu";
   import { openConfigDocument } from "~/composables/configDocument";
-  import { cronMenuItems } from "./cronMenu";
+  import { cronEmptyMenuItems, cronMenuItems } from "./cronMenu";
   // the empty-state copy lives in its own PURE module.
   import { CRON_EMPTY_HINT, CRON_EMPTY_TEXT } from "./emptyState";
   import {
@@ -999,22 +1001,36 @@
     apply(j);
   }
 
-  // the row's right-click: Run now is the settings section's own instant trigger (one
-  // fire, no confirmation), Edit as yaml opens the crons.yaml tab through the ONE
-  // config-document door, Pause/Resume IS the pill and Delete opens the job's form pane,
-  // where the pane's own armed confirm guards the delete.
+  // the row's right-click: Edit scheduled job opens the job's form pane, Run now is the
+  // settings section's own instant trigger (one fire, no confirmation), Edit as yaml opens
+  // the crons.yaml tab through the ONE config-document door, Pause/Resume IS the pill and
+  // Delete opens the job's form pane, where the pane's own armed confirm guards the delete.
   function onRowMenu(e: MouseEvent, j: CronJobWire) {
     e.preventDefault();
     void openContextMenu(
       e.clientX,
       e.clientY,
       cronMenuItems(j, {
+        editJob: () => openCronForm(j.name),
         runNow: () => void applyRun(j, triggerJob),
         stopRun: () => void applyRun(j, (job) => stopCronRun(cronKeyOf(job))),
         editYaml: () => openConfigDocument("cron"),
         toggle: () => onToggle(j),
         remove: () => openCronForm(j.name),
       }),
+    );
+  }
+
+  // the empty space's right-click: off every row and control, one create row opens the
+  // job form pane (the plus door).
+  function onListMenu(e: MouseEvent) {
+    const target = e.target as Element | null;
+    if (target?.closest?.(".cron-row, .cron-run-view, button, input, select, textarea, a")) return;
+    e.preventDefault();
+    void openContextMenu(
+      e.clientX,
+      e.clientY,
+      cronEmptyMenuItems({ newJob: () => openCronForm() }),
     );
   }
 
