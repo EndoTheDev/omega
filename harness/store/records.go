@@ -136,13 +136,11 @@ func recordPartSeq(sessionID, name string) (int, bool) {
 	return seq, true
 }
 
-// appendRecord writes one call's record. Callers hold writeMu.
+// appendRecord writes one call's record. Callers hold writeMu. The comparison against the
+// chat's newest record is an optimisation: when it cannot read one, the record lands with
+// every section's text whole.
 func (s *Store) appendRecord(ctx context.Context, sessionID string, capture core.ModelCapture) error {
-	prev, err := s.previousRecord(sessionID)
-	if err != nil {
-		return err
-	}
-	capture = repeatedSections(capture, prev)
+	capture = repeatedSections(capture, s.previousRecord(sessionID))
 	line := recordLine{
 		V:            jsonlVersion,
 		Kind:         kindRecord,
@@ -167,29 +165,168 @@ func (s *Store) appendRecord(ctx context.Context, sessionID string, capture core
 }
 
 // previousRecord reads the chat's newest record to compare the next one against. It cuts a
-// torn tail first, as the append does, and reads the newest record across the parts: a
-// part boundary still repeats the chat's text, even though the reader resolves a mark only
-// inside one file. A missing chat history is no previous record.
-func (s *Store) previousRecord(sessionID string) (*core.ModelCapture, error) {
+// torn tail first, as the append does, then reads the newest part only, from the end
+// backwards as far as a marked section needs: a mark carries no text in the file, and its
+// text is the nearest earlier record's at the same seat. A mark with no earlier text in the
+// part - the first record of a part file - leaves no text to compare with. The reader
+// resolves marks inside one file only, so a comparison across a part boundary would mark
+// text the panel can never recover. A missing, damaged or unreadable part answers no
+// previous record: the comparison must never stop the write, and the reader still reports
+// the damage.
+func (s *Store) previousRecord(sessionID string) *core.ModelCapture {
 	parts, err := s.recordParts(sessionID)
-	if err != nil {
-		return nil, err
-	}
-	if len(parts) == 0 {
-		return nil, nil
+	if err != nil || len(parts) == 0 {
+		return nil
 	}
 	last := parts[len(parts)-1]
 	if err := cutTornRecordTail(last.path); err != nil {
-		return nil, fmt.Errorf("store: cut records tail %s: %w", filepath.Base(last.path), err)
+		return nil
 	}
-	records, err := s.readRecordParts(parts, 1)
+	rec, err := readLastRecord(last.path)
+	if err != nil {
+		return nil
+	}
+	return rec
+}
+
+// readLastRecord reads a part's newest record without parsing the whole file. It walks the
+// complete lines backwards from the end and stops once every marked section of the newest
+// record has its text from the nearest earlier record in the same file - the rule the
+// reader resolves by. A mark with no earlier text in the part keeps its empty text. A part
+// holding no record answers nil; a damaged complete line answers errCorruptLine.
+func readLastRecord(path string) (*core.ModelCapture, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
-	if len(records) == 0 {
+	end, err := lineEndAt(f, info.Size())
+	if err != nil {
+		return nil, err
+	}
+	var newest *core.ModelCapture
+	var pending []bool
+	for end > 0 {
+		raw, start, ok, lerr := previousLine(f, end)
+		if lerr != nil {
+			return nil, lerr
+		}
+		if !ok {
+			break
+		}
+		end = start
+		if len(raw) == 0 {
+			continue
+		}
+		var line recordLine
+		if jerr := json.Unmarshal(raw, &line); jerr != nil {
+			return nil, errCorruptLine
+		}
+		if line.Kind != kindRecord || line.Capture.ID == "" {
+			continue
+		}
+		if newest == nil {
+			newest = &line.Capture
+			pending = make([]bool, len(newest.Sections))
+			waiting := false
+			for i, s := range newest.Sections {
+				pending[i] = s.TextSameAsPrevious && s.Text == ""
+				waiting = waiting || pending[i]
+			}
+			if !waiting {
+				break
+			}
+			continue
+		}
+		waiting := false
+		for i, still := range pending {
+			if !still {
+				continue
+			}
+			s := &newest.Sections[i]
+			if i >= len(line.Capture.Sections) {
+				pending[i] = false
+				continue
+			}
+			p := line.Capture.Sections[i]
+			if p.Name != s.Name || p.Order != s.Order {
+				pending[i] = false
+				continue
+			}
+			if p.Text == "" {
+				waiting = true
+				continue
+			}
+			s.Text = p.Text
+			pending[i] = false
+		}
+		if !waiting {
+			break
+		}
+	}
+	if newest == nil || !captureHasText(newest) {
 		return nil, nil
 	}
-	return &records[0], nil
+	return newest, nil
+}
+
+// captureHasText reports whether a record carries any section text of its own. A record
+// that only repeats an earlier one has nothing to compare the next one against.
+func captureHasText(capture *core.ModelCapture) bool {
+	for _, s := range capture.Sections {
+		if s.Text != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// lineEndAt returns the offset just past the last line break at or before end, or 0 when
+// the bytes before end hold no line break.
+func lineEndAt(f *os.File, end int64) (int64, error) {
+	const window = 8 << 10
+	buf := make([]byte, window)
+	for end > 0 {
+		start := end - window
+		if start < 0 {
+			start = 0
+		}
+		n, err := f.ReadAt(buf[:end-start], start)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return 0, err
+		}
+		if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
+			return start + int64(i) + 1, nil
+		}
+		end = start
+	}
+	return 0, nil
+}
+
+// previousLine returns the line that ends at end (the offset just past its line break) and
+// where it starts. At the start of the file ok is false.
+func previousLine(f *os.File, end int64) (raw []byte, start int64, ok bool, err error) {
+	if end <= 0 {
+		return nil, 0, false, nil
+	}
+	start, err = lineEndAt(f, end-1)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	raw = make([]byte, end-1-start)
+	if len(raw) > 0 {
+		if _, rerr := f.ReadAt(raw, start); rerr != nil && !errors.Is(rerr, io.EOF) {
+			return nil, 0, false, rerr
+		}
+	}
+	return raw, start, true, nil
 }
 
 // repeatedSections returns a copy of capture with every section whose text equals the
@@ -296,26 +433,14 @@ func cutTornRecordTail(path string) error {
 		return err
 	}
 	size := info.Size()
-	const window = 8 << 10
-	buf := make([]byte, window)
-	for end := size; end > 0; {
-		start := end - window
-		if start < 0 {
-			start = 0
-		}
-		n, rerr := f.ReadAt(buf[:end-start], start)
-		if rerr != nil && !errors.Is(rerr, io.EOF) {
-			return rerr
-		}
-		if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
-			if start+int64(i)+1 == size {
-				return nil
-			}
-			return os.Truncate(path, start+int64(i)+1)
-		}
-		end = start
+	end, err := lineEndAt(f, size)
+	if err != nil {
+		return err
 	}
-	return os.Truncate(path, 0)
+	if end == size {
+		return nil
+	}
+	return os.Truncate(path, end)
 }
 
 // encodeRecord marshals one record line with HTML escaping OFF, for the same reason every
