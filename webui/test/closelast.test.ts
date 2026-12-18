@@ -1,11 +1,12 @@
 // omega webui: the last-main-pane law plus THE LOCKED LAST TAB. The LAST main pane
 // never closes its PANE: `removePane` refuses it as a no-op whatever carried the
 // request in - button, shortcut, stale state (the guards read the LIVE tree). The main
-// area never reaches zero panes; the empty launcher pane IS a main pane and stays. It
-// keeps its X - disabled and dimmed and `closeTab` refuses the request, so no close can
-// empty a pane - which is exactly how the pane stays non-empty. Nothing is seated in
-// its place: the never-zero placeholder of commit 8eabefc7 is retired as the blank
-// "empty bad looking space" Endo closed his last chat.
+// area never reaches zero panes; the empty launcher pane IS a main pane and stays. Its
+// lone tab is locked: `closeTab` refuses the request and its X stays drawn - disabled
+// and dimmed. The last tab of any OTHER main pane closes and the pane closes with it,
+// for every closable tab kind and both split directions. Nothing is seated in a
+// closed pane's place: the never-zero placeholder of commit 8eabefc7 is retired as the
+// blank "empty bad looking space" Endo closed his last chat.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -30,6 +31,7 @@ import {
   paneCount,
   type DockNode,
   type DockPane,
+  type DockSplit,
   type DockTab,
 } from "../app/composables/dock.ts";
 
@@ -160,11 +162,18 @@ describe("case 1: a single main pane - pane X hidden, its tabs locked", () => {
   });
   it("lastTabLocked is the guard's own condition (card t_b72a4ee3)", () => {
     // one predicate: closeTab guards on it, DockPane's dimmed X reads it
-    const { main } = shellTree();
-    assert.equal(lastTabLocked(main), true, "a lone tab is locked");
-    assert.equal(lastTabLocked(shellTreeTwoTabs().main), false, "a tab with company is free");
+    const { t, main } = shellTree();
+    assert.equal(lastTabLocked(t, main), true, "the last main pane's lone tab is locked");
+    const twoTabs = shellTreeTwoTabs();
+    assert.equal(lastTabLocked(twoTabs.t, twoTabs.main), false, "a tab with company is free");
     const empty: DockPane = { ...main, tabs: [] };
-    assert.equal(lastTabLocked(empty), true, "an empty pane has nothing to close");
+    assert.equal(lastTabLocked(t, empty), true, "an empty last main pane has nothing to close");
+    const two = splitPane(t, main.id, "row", "after");
+    assert.equal(
+      lastTabLocked(two, asPaneOf(two, main.id)),
+      false,
+      "a lone tab in a secondary pane is not locked",
+    );
   });
   it("a tab WITH company still closes; the survivor is then locked", () => {
     const { t, main } = shellTreeTwoTabs();
@@ -211,6 +220,85 @@ describe("case 1: a single main pane - pane X hidden, its tabs locked", () => {
     await flush();
     assert.deepEqual(comps(findPane(dock.tree.value, main.id)!), ["chat"], "one tab closed");
     assert.equal(dock.canRemovePane(main.id), false, "still the last main pane");
+  });
+});
+
+describe("the last tab of a secondary pane closes with its pane (card t_a6a269f7)", () => {
+  it("two panes, one tab each: closing the second pane's tab leaves one pane holding its tab", () => {
+    const { t, main } = shellTree();
+    const two = splitPane(t, main.id, "row", "after");
+    const other = panes(two).find((p) => p.edge === undefined && p.id !== main.id)!;
+    const filled = openTab(two, other.id, { component: "chat" });
+    const out = closeTab(filled, other.id, 0);
+    assert.ok(!findPane(out, other.id), "the secondary pane closed with its last tab");
+    assert.equal(mainPaneCount(out), 1, "one main pane is left");
+    assert.deepEqual(comps(asPaneOf(out, main.id)), ["chat"], "the survivor keeps its tab");
+    assert.equal(paneCount(out), 3, "the pinned shells are untouched");
+  });
+  it("three panes stacked one above the other: closing the middle pane's only tab repairs the split", () => {
+    const a = makePane("chat");
+    const b = makePane("chat");
+    const c = makePane("chat");
+    const t: DockNode = makeSplit("column", [a, b, c]);
+    const out = closeTab(t, b.id, 0);
+    assert.ok(!findPane(out, b.id), "the middle pane closed");
+    assert.equal(mainPaneCount(out), 2);
+    assert.equal(out.kind, "split");
+    const split = out as DockSplit;
+    assert.equal(split.direction, "column");
+    assert.deepEqual(
+      split.children.map((n) => n.id),
+      [a.id, c.id],
+      "two panes remain in order",
+    );
+    assert.equal(split.sizes.length, 2, "the sizes track the two remaining panes");
+  });
+  it("every split direction closes the secondary pane: side by side and one above the other", () => {
+    for (const dir of ["row", "column"] as const) {
+      const a = makePane("chat");
+      const b = makePane("settings");
+      const t: DockNode = makeSplit(dir, [a, b]);
+      const out = closeTab(t, b.id, 0);
+      assert.ok(!findPane(out, b.id), `${dir}: the secondary pane closed`);
+      assert.deepEqual(comps(asPaneOf(out, a.id)), ["chat"], `${dir}: the survivor keeps its tab`);
+    }
+  });
+  it("every kind of closable tab closes its secondary pane: chat, viewer, form, settings, browser, state, docs", () => {
+    for (const component of [
+      "chat",
+      "viewer",
+      "agentform",
+      "cronform",
+      "settings",
+      "browser",
+      "state",
+      "mcpdoc",
+      "crondoc",
+    ] as const) {
+      const a = makePane("chat");
+      const b = makePane(component);
+      const t: DockNode = makeSplit("row", [a, b]);
+      const out = closeTab(t, b.id, 0);
+      assert.ok(!findPane(out, b.id), `${component}: the secondary pane closes with its last tab`);
+      assert.equal(mainPaneCount(out), 1, `${component}: one main pane stays`);
+    }
+  });
+  it("one main pane with one tab: the close is refused and the pane count stays one", () => {
+    const p = makePane("chat");
+    assert.equal(closeTab(p, p.id, 0), p, "the last main pane's lone tab never closes");
+    assert.equal(mainPaneCount(p), 1);
+  });
+  it("the store closes the secondary pane as one layout step, so undo brings it back", async () => {
+    const { t, main } = shellTree();
+    const dock = await dockOver(splitPane(t, main.id, "row", "after"));
+    const other = panes(dock.tree.value).find((p) => p.edge === undefined && p.id !== main.id)!;
+    assert.deepEqual(comps(other), ["chat"], "the boot repaired the fresh split onto a chat tab");
+    dock.closeTab(other.id, 0);
+    await flush();
+    assert.ok(!findPane(dock.tree.value, other.id), "the secondary pane closed");
+    assert.equal(mainPaneCount(dock.tree.value), 1);
+    assert.equal(dock.undoLayout(), true, "the close entered the undo ring");
+    assert.ok(findPane(dock.tree.value, other.id), "undo restores the pane with its tab");
   });
 });
 
@@ -410,11 +498,15 @@ describe("the chrome wiring (DockPane source pins)", () => {
     // ONE condition: dock.ts exports it, closeTab guards with it, the pane computes.
     assert.match(
       dock,
-      /export function lastTabLocked\(pane: DockPane\): boolean \{\s*return pane\.tabs\.length <= 1;\s*\}/,
+      /export function lastTabLocked\(tree: DockNode, pane: DockPane\): boolean \{\s*return pane\.tabs\.length <= 1 && isLastMainPane\(tree, pane\);\s*\}/,
     );
-    assert.match(dock, /if \(lastTabLocked\(pane\)\) return tree;/);
+    assert.match(dock, /if \(lastTabLocked\(tree, pane\)\) return tree;/);
+    assert.match(dock, /if \(pane\.tabs\.length <= 1\) return removePane\(tree, pane\.id\);/);
     assert.match(pane, /lastTabLocked as lastTabLockedIn/);
-    assert.match(pane, /const lastTabLocked = computed\(\(\) => lastTabLockedIn\(props\.node\)\);/);
+    assert.match(
+      pane,
+      /const lastTabLocked = computed\(\(\) => lastTabLockedIn\(api\.tree\.value, props\.node\)\);/,
+    );
     // the surface: dimmed class, aria-disabled, OUT of the tab order (a
     // keyboard focus must never reach a close that cannot happen)
     assert.match(pane, /locked: lastTabLocked\.value/);
@@ -442,5 +534,25 @@ describe("the chrome wiring (DockPane source pins)", () => {
       "dimmed at rest, and hover cannot brighten it",
     );
     assert.match(css, /\.dock-tab-close\.locked[\s\S]*?cursor: default/);
+  });
+  it("the palette close-tab command follows the same rule", () => {
+    const app = src("app/app.vue");
+    assert.match(
+      app,
+      /function paletteCloseCurrent\(\)[\s\S]*?if \(lastTabLocked\(dock\.tree\.value, pane\)\) return;/,
+    );
+  });
+  it("the X of a secondary pane's lone tab is drawn active; the last main pane's stays dimmed", () => {
+    const a = makePane("chat");
+    const b = makePane("chat");
+    const two: DockNode = makeSplit("column", [a, b]);
+    assert.equal(lastTabLocked(two, a), false, "secondary pane: the lone tab's X is active");
+    assert.equal(lastTabLocked(two, b), false, "secondary pane: the lone tab's X is active");
+    const after = closeTab(two, b.id, 0);
+    assert.equal(
+      lastTabLocked(after, asPaneOf(after, a.id)),
+      true,
+      "the survivor is the last main pane: its lone tab's X is dimmed",
+    );
   });
 });

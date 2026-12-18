@@ -302,14 +302,15 @@ export function isSplit(n: DockNode): n is DockSplit {
   return n.kind === "split";
 }
 
-// THE LOCKED LAST TAB: a pane's LAST tab never closes - closeTab refuses and the X renders
-// disabled and dimmed. The lock IS how a pane stays non-empty; nothing is seated in its place.
+// THE LOCKED LAST TAB: the LAST main pane's lone tab never closes - closeTab refuses and the X
+// renders disabled and dimmed. A secondary main pane's last tab closes and the pane closes with
+// it, so the main area never reaches zero panes; nothing is seated in a closed pane's place.
 // A pane emptied by a GESTURE (a split, a tab dragged out) renders DockPane's empty state and a
 // drop refills it; one REPAIRED into emptiness gets a fresh new-chat tab, never a "New Tab" sticker.
 
 /** the lock's one condition; closeTab and DockPane's dimmed X both read this predicate. */
-export function lastTabLocked(pane: DockPane): boolean {
-  return pane.tabs.length <= 1;
+export function lastTabLocked(tree: DockNode, pane: DockPane): boolean {
+  return pane.tabs.length <= 1 && isLastMainPane(tree, pane);
 }
 
 /** the retired never-zero placeholder id (LEGACY_DOCK_COMPONENTS). */
@@ -1273,13 +1274,14 @@ export function openTab(tree: DockNode, paneId: string, tab: DockTab): DockNode 
   });
 }
 
-/** close a tab. A pane's LAST tab never closes and an UNCLOSEABLE tab (the pinned shells')
- *  refuses too - no close empties a pane, so nothing is ever seated in its place. */
+/** close a tab. The LAST main pane keeps its lone tab locked; the last tab of any other main
+ *  pane closes the pane with it. An UNCLOSEABLE tab (the pinned shells') refuses too. */
 export function closeTab(tree: DockNode, paneId: string, index: number): DockNode {
   const pane = findPane(tree, paneId);
   const tab = pane?.tabs[index];
   if (!pane || !tab || !isClosableTab(tab.component)) return tree;
-  if (lastTabLocked(pane)) return tree; // the locked last tab
+  if (lastTabLocked(tree, pane)) return tree; // the locked last tab
+  if (pane.tabs.length <= 1) return removePane(tree, pane.id);
   return cloneTreeWith(tree, (n) => {
     if (isPane(n) && n.id === paneId) {
       if (n.tabs.length <= index) return;

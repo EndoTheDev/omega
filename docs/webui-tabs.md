@@ -316,9 +316,8 @@ resolution mirror the one command law every surface follows:
   two-step armed confirm (the row menu's Delete opens the job's pane,
   where that confirm lives); both broadcast `omega:crons-changed` so a
   mounted list reloads, and then close the pane through
-  `omega:close-cron-form` (removing a lone pane, because a pane's last
-  tab never `closeTab`s). Cancel closes the pane the same way, so the
-  list is what stands again.
+  `omega:close-cron-form` (removing a lone pane whole). Cancel closes
+  the pane the same way, so the list is what stands again.
 - **Narrow.** The `#pane-cronform` outlet has no `isMobile` gate: the form
   renders in the main pane at every width and the pane's own narrow class
   collapses the field grid to one column below `NARROW_MAX_PX` (the

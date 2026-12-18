@@ -49,6 +49,25 @@ describe("dockTabMenuItems: close, close others", () => {
     assert.deepEqual(items, [], "the last tab never closes, so nothing is fireable");
   });
 
+  it("offers Close on a lone tab in a secondary pane (the dock says it is not locked)", () => {
+    const d = deps();
+    const items = dockTabMenuItems({ tabs: [{ component: "chat" }] }, 0, {
+      ...d,
+      lastTabLocked: false,
+    });
+    assert.deepEqual(ids(items), ["tab:close"]);
+    (items[0] as { run: () => void }).run();
+    assert.deepEqual(d.calls, ["close"]);
+  });
+
+  it("offers no Close on a locked lone tab even when another tab is absent (dock flag)", () => {
+    const items = dockTabMenuItems({ tabs: [{ component: "chat" }] }, 0, {
+      ...deps(),
+      lastTabLocked: true,
+    });
+    assert.deepEqual(items, []);
+  });
+
   it("offers no Close on an uncloseable component, but still closes its neighbours", () => {
     const items = dockTabMenuItems(
       { tabs: [{ component: "sidebar" }, { component: "chat" }] },
@@ -96,6 +115,11 @@ describe("the wiring: one surface, selected row, no local menu", () => {
       pane,
       /onTabContextMenu[\s\S]*?void openRows\(\s*dockTabMenuItems\(props\.node, index,/,
       "the dock tab registers its rows into the shared menu",
+    );
+    assert.match(
+      pane,
+      /dockTabMenuItems\(props\.node, index, \{[\s\S]*?lastTabLocked: lastTabLocked\.value,/,
+      "the pane hands the menu the dock's own lock",
     );
   });
 
