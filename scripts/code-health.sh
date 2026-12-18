@@ -69,7 +69,7 @@ set -uo pipefail
 #   code-health: gocyclo>40 6 (baseline 6) ok
 #   code-health: sdk-legacy-components 35 (baseline 35) ok
 #   code-health: raw-style-literals 91 (baseline 91) ok
-#   code-health: capsules-raw-literals 138 (baseline 138) ok
+#   code-health: capsules-raw-literals 131 (baseline 131) ok
 #   code-health: GREEN (deadcode 40/40, gocyclo>40 6/6, sdk-legacy-components 35/35, ...)
 # A red prints CODE-HEALTH RED plus the measured results that owe a cleanup.
 #
