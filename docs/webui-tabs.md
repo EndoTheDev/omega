@@ -236,22 +236,37 @@ resolution mirror the one command law every surface follows:
     duplicated; a sidebar is never a seat. The target rides the tab's `form`
     payload (`{ name? }`), so it survives the layout record and the chip reads
     the agent's name (or `new agent`) through `agentFormTabTitle`.
-  - **What the pane holds.** Create: the kind choice (`scaffold` -> `POST
-    /agents`, `wake` -> `POST /agents/wake`, `clone` -> `POST /agents` with
-    `inherit_from` - the CLONE law's materialized copy at birth), name,
-    description, model, the mode (`normal` or `one-tool`, card 1) and one
-    switch per feature (`appFeatures`, read off the roster row's `features`
-    list). Edit: the same pane pre-filled with the 0.17.3 definition fields
-    (description, system prompt, referenced provider instance, model name, max
-    turns, toggles, skills allowlist, inherit flags) plus the mode and the
-    feature switches.
-  - **Save.** Create posts the definition (name, description, model, mode, the
-    OFF switches; `POST /agents/wake` carries name, directive and schedule and
-    the definition fields follow as a `PUT /agents/{name}`); edit PUTs the diff
-    of the same fields (`mode` and the off-switch `switches` map included). A
-    save error renders in the pane's error line (or `editMsg`) and changes
-    nothing; a create closes the pane through `omega:close-agent-form` and both
-    paths broadcast `omega:agents-changed` so a mounted roster reloads.
+  - **What the pane holds.** Both the create and the edit form use the cron
+    editor's layout: two columns over the full pane width with the same field
+    sizes and gutters, folding to one column below 760 px through the pane's
+    container query. The description and the system prompt span both columns.
+    Create: the kind choice (`scaffold` -> `POST /agents`, `wake` ->
+    `POST /agents/wake`, `clone` -> `POST /agents` with `inherit_from` - the
+    CLONE law's materialized copy at birth), name, description, the
+    kind-conditional fields, the model picker, the one-tool mode switch and
+    one switch per feature (`appFeatures`, read off the roster row's
+    `features` list). Edit: the same pane pre-filled with the 0.17.3
+    definition fields (description, system prompt, referenced provider
+    instance, model, maximum turns, toggles, skills allowlist, inherit flags)
+    plus the one-tool mode switch and the feature switches. The provider is
+    one row. The model is the chat's searchable `ModelSelect` with the inherit
+    row on: the inherited model is the default and shows as `main` with the
+    model name in the grey line under it. The one-tool mode is a switch (the
+    kit's `Switch` through `SwitchControl.vue`), off by default, with one grey
+    line saying that off means the normal mode with the selected tools. The
+    features, toggles, skills and inherit lists fill the form in three
+    checkbox columns on a wide pane (two and then one as it narrows).
+  - **Save.** The save bar stays in view at the bottom of the pane while the
+    form scrolls behind it: `save agent`, `cancel`, and on the edit form
+    `delete agent` in the danger colour (the same two-step armed confirm the
+    list row uses). Create posts the definition (name, description, model,
+    mode, the OFF switches; `POST /agents/wake` carries name, directive and
+    schedule and the definition fields follow as a `PUT /agents/{name}`);
+    edit PUTs the diff of the same fields (`mode` and the off-switch `switches`
+    map included). A save error renders in the pane's error line (or
+    `editMsg`) and changes nothing; a create closes the pane through
+    `omega:close-agent-form` and both paths broadcast `omega:agents-changed`
+    so a mounted roster reloads.
   - **No inline form.** The list carries no `agents-create` and no
     `agents-edit` form anywhere: the `+` never toggles a form above the rows.
 - **The 0.17.3 make-over** (pinned by
@@ -273,13 +288,15 @@ resolution mirror the one command law every surface follows:
   - **No secret in the panel.** The provider is a `<select>` over the
     instance names `GET /settings` defines; host, type and api key have
     no field at all (an agent file holds none - `agent/configedit.go`).
-  - **Inheritance chips.** The four inheritable knobs (system prompt,
-    provider instance, model, max turns) carry an `inherited from main`
-    chip plus a one-line source note when the layer file OMITS the key,
-    and a reset button (the layer's `unset` verb) when it names one -
-    the same authored-vs-inherited state machine as the cron editor's
-    chain, fed by `GET /settings`' per-agent scopes. Toggles and skills
-    are never in it: they are the agent's own set.
+  - **Inheritance chips (one way).** The four inheritable knobs (system
+    prompt, provider instance, model, maximum turns) are shown one way, as in
+    the cron form: a small `inherited from main` badge after the label and one
+    grey line under the field naming the inherited value, with nothing
+    inside the field. A changed draft value drops both; the small
+    `inherit from main` button (the layer's `unset` verb) brings the
+    inherited value back. The state machine is the cron editor's chain, fed
+    by `GET /settings`' per-agent scopes. Toggles and skills are never in it:
+    they are the agent's own set.
   - **Always off + explicit allowlist.** Toggles are checkboxes over the
     host's mounted, toggleable capsules (never the locked pair, never
     one the host has off) and an empty set says `nothing enabled`; the

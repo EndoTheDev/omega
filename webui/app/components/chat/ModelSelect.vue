@@ -21,7 +21,7 @@
       @keydown.down.prevent="openNow()">
       <!-- the composer's squeeze ladder may shed this label (out of flow, never
            truncated mid-word); the aria-label above still announces the model -->
-      <span class="chip-name">{{ chipText }}</span>
+      <span class="chip-name">{{ chipName }}</span>
       <span
         class="chev"
         aria-hidden="true"
@@ -57,7 +57,7 @@
         @click="pickInherit()"
         @keydown.escape.stop.prevent="close()"
         @keydown.down.prevent="focusRow(0)">
-        {{ INHERIT_LABEL }}
+        {{ inheritLabel ?? INHERIT_LABEL }}
       </button>
       <div class="model-body" :id="listId">
         <div
@@ -226,6 +226,12 @@
      * Off by default, so the composer (which has no default to follow) is unchanged.
      */
     inheritRow?: boolean;
+    /** the inherit row's label; the default voice is the settings one. */
+    inheritLabel?: string;
+    /** the chip's face while the inherit row is the value; the default voice is the settings one. */
+    inheritChip?: string;
+    /** the chip's accessible name when the visible face is not enough (the agent form's "model name"). */
+    ariaLabel?: string;
     /**
      * qualify marks a model row unusable and says WHY ("not a vision model"): the
      * row renders DISABLED with the reason as its title and never emits a pick -
@@ -247,11 +253,13 @@
 
   const chipTitle = computed(() => props.label ?? "Model");
   // the chip face: the stored value, unless an inherited knob reads its own word
-  const chipText = computed(() =>
+  const chipName = computed(() =>
     props.inheritRow && props.model === AUX_DEFAULT_VALUE
-      ? INHERIT_CHIP
+      ? (props.inheritChip ?? INHERIT_CHIP)
       : props.model,
   );
+  // the accessible name may override the face (the agent form's "model name")
+  const chipText = computed(() => props.ariaLabel ?? chipName.value);
 
   const open = ref(false);
   const query = ref("");

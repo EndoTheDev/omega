@@ -14,119 +14,146 @@
         v-if="!formName"
         class="agents-create"
         @submit.prevent="submitCreate">
-        <div class="agents-editor-grid">
-          <label class="agents-editor-field">
-            <span>name</span>
-            <input
-              v-model="create.name"
-              placeholder="scout"
-              aria-label="agent name" />
-          </label>
-          <label class="agents-editor-field">
-            <span>kind</span>
-            <select
-              v-model="create.kind"
-              aria-label="agent kind">
-              <option
-                v-for="k in AGENT_KINDS"
-                :key="k"
-                :value="k"
-                :disabled="kindNeedsWake(k) && !wakeAvailable">{{ agentKindOption(k) }}</option>
-            </select>
-          </label>
-          <label class="agents-editor-field agents-editor-wide">
-            <span>description</span>
-            <input
-              v-model="create.description"
-              placeholder="one line about what this agent is for (optional)"
-              aria-label="agent description" />
-          </label>
-          <label class="agents-editor-field">
-            <span>model</span>
-            <input
-              v-model="create.model_name"
-              placeholder="(inherited from main)"
-              aria-label="model name" />
-          </label>
-          <label class="agents-editor-field">
-            <span>mode</span>
-            <select
-              v-model="create.mode"
-              aria-label="agent mode">
-              <option
-                v-for="m in AGENT_MODES"
-                :key="m"
-                :value="m">{{ agentModeLabel(m) }}</option>
-            </select>
-          </label>
-          <div class="agents-editor-field agents-editor-wide">
-            <span>features</span>
-            <div
-              class="agents-check-list"
-              role="group"
-              aria-label="feature switches">
-              <label
-                v-for="f in createFeatures"
-                :key="f"
-                class="agents-check">
-                <input
-                  v-model="create.switches[f]"
-                  type="checkbox" />{{ f }}
-              </label>
-            </div>
-          </div>
-          <template v-if="create.kind === 'wake'">
-            <label class="agents-editor-field agents-editor-wide">
-              <span>directive</span>
+        <div class="agents-form-scroll">
+          <div class="agents-editor-grid">
+            <label class="agents-editor-field">
+              <span class="agents-field-label">name</span>
               <input
-                v-model="create.directive"
-                placeholder="the standing intent this agent wakes to"
-                aria-label="directive" />
+                v-model="create.name"
+                placeholder="scout"
+                aria-label="agent name" />
             </label>
             <label class="agents-editor-field">
-              <span>wake schedule</span>
-              <input
-                v-model="create.schedule"
-                placeholder="17 * * * *"
-                aria-label="wake schedule" />
-            </label>
-          </template>
-          <template v-else-if="create.kind === 'clone'">
-            <label class="agents-editor-field">
-              <span>copy from</span>
+              <span class="agents-field-label">kind</span>
               <select
-                v-model="create.inherit_from"
-                aria-label="inherit from agent">
-                <option value="">choose the agent to copy</option>
+                v-model="create.kind"
+                aria-label="agent kind">
                 <option
-                  v-for="p in cloneCandidates"
-                  :key="p.name"
-                  :value="p.name">{{ p.name }}</option>
+                  v-for="k in AGENT_KINDS"
+                  :key="k"
+                  :value="k"
+                  :disabled="kindNeedsWake(k) && !wakeAvailable">{{ agentKindOption(k) }}</option>
               </select>
             </label>
+            <label class="agents-editor-field agents-editor-wide">
+              <span class="agents-field-label">description</span>
+              <input
+                v-model="create.description"
+                placeholder="one line about what this agent is for (optional)"
+                aria-label="agent description" />
+            </label>
+            <template v-if="create.kind === 'wake'">
+              <label class="agents-editor-field agents-editor-wide">
+                <span class="agents-field-label">directive</span>
+                <input
+                  v-model="create.directive"
+                  placeholder="the standing intent this agent wakes to"
+                  aria-label="directive" />
+              </label>
+              <label class="agents-editor-field">
+                <span class="agents-field-label">wake schedule</span>
+                <input
+                  v-model="create.schedule"
+                  placeholder="17 * * * *"
+                  aria-label="wake schedule" />
+              </label>
+            </template>
+            <template v-else-if="create.kind === 'clone'">
+              <label class="agents-editor-field">
+                <span class="agents-field-label">copy from</span>
+                <select
+                  v-model="create.inherit_from"
+                  aria-label="inherit from agent">
+                  <option value="">choose the agent to copy</option>
+                  <option
+                    v-for="p in cloneCandidates"
+                    :key="p.name"
+                    :value="p.name">{{ p.name }}</option>
+                </select>
+              </label>
+              <p class="agents-field-note agents-editor-wide">
+                a full materialized copy at birth - definition, skills, toggles,
+                persona files and the session store. The copy diverges freely and
+                the source may be deleted afterwards: clone + delete IS the rename
+                path.
+              </p>
+            </template>
             <p
-              class="agents-editor-note agents-editor-wide">
-              a full materialized copy at birth - definition, skills, toggles,
-              persona files and the session store. The copy diverges freely and
-              the source may be deleted afterwards: clone + delete IS the rename
-              path.
+              v-else
+              class="agents-field-note agents-editor-wide">
+              an empty home: nothing enabled, no skills - an agent never inherits
+              main's feature set.
             </p>
-          </template>
+            <div class="agents-editor-field">
+              <div class="agents-field-head">
+                <span class="agents-field-label">model</span>
+                <span
+                  v-if="!create.model_name"
+                  class="agents-inherit-chip">inherited from main</span>
+              </div>
+              <ModelSelect
+                class="agents-model-picker"
+                :model="createModelValue"
+                :models="modelNames"
+                :groups="modelGroups"
+                :inherit-row="true"
+                inherit-label="inherit from main"
+                inherit-chip="main"
+                label="model name"
+                aria-label="model name"
+                drop="down"
+                @update:model="onCreateModelPick" />
+              <p
+                v-if="!create.model_name"
+                class="agents-field-note">{{ createModelNote }}</p>
+              <button
+                v-else
+                type="button"
+                class="agents-reset"
+                aria-label="inherit model from main"
+                @click="create.model_name = ''">inherit from main</button>
+            </div>
+            <div class="agents-editor-field">
+              <span class="agents-field-label">one-tool mode</span>
+              <div class="agents-switch-row">
+                <SwitchControl
+                  class="agents-switch"
+                  :checked="create.mode === 'one-tool'"
+                  aria-label="one-tool mode"
+                  @update:checked="setCreateOneTool" />
+              </div>
+              <p class="agents-field-note">off means the normal mode with the selected tools</p>
+            </div>
+            <div class="agents-editor-field agents-editor-wide">
+              <span class="agents-field-label">features</span>
+              <div
+                class="agents-check-list"
+                role="group"
+                aria-label="feature switches">
+                <label
+                  v-for="f in createFeatures"
+                  :key="f"
+                  class="agents-check">
+                  <input
+                    v-model="create.switches[f]"
+                    type="checkbox" />{{ f }}
+                </label>
+              </div>
+            </div>
+          </div>
           <p
-            v-else
-            class="agents-editor-note agents-editor-wide">
-            an empty home: nothing enabled, no skills - an agent never inherits
-            main's feature set.
-          </p>
+            v-if="createError"
+            class="agents-editor-error">{{ createError }}</p>
         </div>
-        <p
-          v-if="createError"
-          class="agents-editor-error">{{ createError }}</p>
-        <div class="agents-editor-actions">
+        <div class="agents-savebar">
           <button
             class="agents-editor-btn primary"
             type="submit"
             :disabled="!create.name.trim() || creating">{{ creating ? "creating…" : "create agent" }}</button>
+          <button
+            class="agents-editor-btn"
+            type="button"
+            @click="cancelForm">cancel</button>
         </div>
       </form>
       <!-- THE SAME PANE for an existing agent: the definition-layer editor, pre-filled. -->
@@ -138,226 +165,245 @@
           v-else-if="editDraft[formName]"
           class="agents-edit"
           @submit.prevent="saveAgentEdit(formName)">
-          <p class="agents-edit-name">{{ formName }}</p>
-          <label class="agents-edit-field">
-            <span class="agents-edit-label">description</span>
-            <input
-              v-model="editDraft[formName].description"
-              class="agents-edit-input"
-              placeholder="one-line description"
-              aria-label="agent description" />
-          </label>
+          <div class="agents-form-scroll">
+            <div class="agents-editor-grid">
+              <div class="agents-editor-field agents-editor-wide">
+                <span class="agents-field-label">description</span>
+                <input
+                  v-model="editDraft[formName].description"
+                  class="agents-edit-input"
+                  placeholder="one-line description"
+                  aria-label="agent description" />
+              </div>
 
-          <div class="agents-edit-field">
-            <span class="agents-edit-label">
-              system prompt
-              <span
-                v-if="chipInherited(formName, 'system_prompt')"
-                class="agents-inherit-chip"
-                :title="chipNote(formName, 'system_prompt')">{{ chipText(formName, "system_prompt") }}</span>
-            </span>
-            <textarea
-              v-model="editDraft[formName].system_prompt"
-              class="agents-edit-input agents-edit-prompt"
-              rows="3"
-              placeholder="(inherited from main)"
-              aria-label="system prompt" />
-            <span
-              v-if="chipInherited(formName, 'system_prompt')"
-              class="agents-inherit-note">{{ chipNote(formName, "system_prompt") }}</span>
-            <button
-              v-else
-              type="button"
-              class="agents-reset"
-              aria-label="inherit system prompt from main"
-              @click="resetField(formName, 'system_prompt')">inherit from main</button>
-          </div>
+              <div class="agents-editor-field agents-editor-wide">
+                <div class="agents-field-head">
+                  <span class="agents-field-label">system prompt</span>
+                  <span
+                    v-if="chipInherited(formName, 'system_prompt')"
+                    class="agents-inherit-chip"
+                    :title="chipNote(formName, 'system_prompt')">{{ chipText(formName, "system_prompt") }}</span>
+                </div>
+                <textarea
+                  v-model="editDraft[formName].system_prompt"
+                  class="agents-edit-input agents-edit-prompt"
+                  rows="3"
+                  aria-label="system prompt"></textarea>
+                <p
+                  v-if="chipInherited(formName, 'system_prompt')"
+                  class="agents-field-note">{{ fieldNote(formName, "system_prompt") }}</p>
+                <button
+                  v-else
+                  type="button"
+                  class="agents-reset"
+                  aria-label="inherit system prompt from main"
+                  @click="resetField(formName, 'system_prompt')">inherit from main</button>
+              </div>
 
-          <div class="agents-edit-pair">
-            <div class="agents-edit-field">
-              <span class="agents-edit-label">
-                provider instance
-                <span
+              <div class="agents-editor-field">
+                <div class="agents-field-head">
+                  <span class="agents-field-label">provider instance</span>
+                  <span
+                    v-if="chipInherited(formName, 'provider.instance')"
+                    class="agents-inherit-chip"
+                    :title="chipNote(formName, 'provider.instance')">{{ chipText(formName, "provider.instance") }}</span>
+                </div>
+                <!-- a REFERENCED instance from settings. -->
+                <select
+                  v-model="editDraft[formName].provider_instance"
+                  class="agents-edit-input"
+                  aria-label="provider instance">
+                  <option value="default">default - the host's own provider</option>
+                  <option
+                    v-for="inst in providerInstances"
+                    :key="inst"
+                    :value="inst">{{ inst }}</option>
+                </select>
+                <p
                   v-if="chipInherited(formName, 'provider.instance')"
-                  class="agents-inherit-chip"
-                  :title="chipNote(formName, 'provider.instance')">{{ chipText(formName, "provider.instance") }}</span>
-              </span>
-              <!-- a REFERENCED instance from settings. -->
-              <select
-                v-model="editDraft[formName].provider_instance"
-                class="agents-edit-input"
-                aria-label="provider instance">
-                <option value="default">default - the host's own provider</option>
-                <option
-                  v-for="inst in providerInstances"
-                  :key="inst"
-                  :value="inst">{{ inst }}</option>
-              </select>
-              <span
-                v-if="chipInherited(formName, 'provider.instance')"
-                class="agents-inherit-note">{{ chipNote(formName, "provider.instance") }}</span>
-              <button
-                v-else
-                type="button"
-                class="agents-reset"
-                aria-label="inherit provider from main"
-                @click="resetField(formName, 'provider.instance')">inherit from main</button>
-            </div>
-            <div class="agents-edit-field">
-              <span class="agents-edit-label">
-                model
-                <span
+                  class="agents-field-note">{{ fieldNote(formName, "provider.instance") }}</p>
+                <button
+                  v-else
+                  type="button"
+                  class="agents-reset"
+                  aria-label="inherit provider from main"
+                  @click="resetField(formName, 'provider.instance')">inherit from main</button>
+              </div>
+
+              <div class="agents-editor-field">
+                <div class="agents-field-head">
+                  <span class="agents-field-label">model</span>
+                  <span
+                    v-if="chipInherited(formName, 'provider.model_name')"
+                    class="agents-inherit-chip"
+                    :title="chipNote(formName, 'provider.model_name')">{{ chipText(formName, "provider.model_name") }}</span>
+                </div>
+                <ModelSelect
+                  class="agents-model-picker"
+                  :model="editModelValue(formName)"
+                  :models="modelNames"
+                  :groups="modelGroups"
+                  :inherit-row="true"
+                  inherit-label="inherit from main"
+                  inherit-chip="main"
+                  label="model name"
+                  aria-label="model name"
+                  drop="down"
+                  @update:model="onEditModelPick(formName, $event)" />
+                <p
                   v-if="chipInherited(formName, 'provider.model_name')"
-                  class="agents-inherit-chip"
-                  :title="chipNote(formName, 'provider.model_name')">{{ chipText(formName, "provider.model_name") }}</span>
-              </span>
-              <input
-                v-model="editDraft[formName].model_name"
-                class="agents-edit-input"
-                placeholder="(inherited from main)"
-                aria-label="model name" />
-              <span
-                v-if="chipInherited(formName, 'provider.model_name')"
-                class="agents-inherit-note">{{ chipNote(formName, "provider.model_name") }}</span>
-              <button
-                v-else
-                type="button"
-                class="agents-reset"
-                aria-label="inherit model from main"
-                @click="resetField(formName, 'provider.model_name')">inherit from main</button>
-            </div>
-          </div>
+                  class="agents-field-note">{{ fieldNote(formName, "provider.model_name") }}</p>
+                <button
+                  v-else
+                  type="button"
+                  class="agents-reset"
+                  aria-label="inherit model from main"
+                  @click="resetField(formName, 'provider.model_name')">inherit from main</button>
+              </div>
 
-          <div class="agents-edit-pair">
-            <div class="agents-edit-field">
-              <span class="agents-edit-label">
-                max turns
-                <span
+              <div class="agents-editor-field">
+                <div class="agents-field-head">
+                  <span class="agents-field-label">maximum turns</span>
+                  <span
+                    v-if="chipInherited(formName, 'max_turns')"
+                    class="agents-inherit-chip"
+                    :title="chipNote(formName, 'max_turns')">{{ chipText(formName, "max_turns") }}</span>
+                </div>
+                <input
+                  v-model="editDraft[formName].max_turns"
+                  class="agents-edit-input"
+                  type="number"
+                  min="0"
+                  aria-label="max turns" />
+                <p
                   v-if="chipInherited(formName, 'max_turns')"
-                  class="agents-inherit-chip"
-                  :title="chipNote(formName, 'max_turns')">{{ chipText(formName, "max_turns") }}</span>
-              </span>
-              <input
-                v-model="editDraft[formName].max_turns"
-                class="agents-edit-input"
-                type="number"
-                min="0"
-                placeholder="(inherited from main)"
-                aria-label="max turns" />
-              <span
-                v-if="chipInherited(formName, 'max_turns')"
-                class="agents-inherit-note">{{ chipNote(formName, "max_turns") }}</span>
-              <button
-                v-else
-                type="button"
-                class="agents-reset"
-                aria-label="inherit max turns from main"
-                @click="resetField(formName, 'max_turns')">inherit from main</button>
-            </div>
-            <div class="agents-edit-field">
-              <span class="agents-edit-label">mode</span>
-              <select
-                v-model="editDraft[formName].mode"
-                class="agents-edit-input"
-                aria-label="agent mode">
-                <option
-                  v-for="m in AGENT_MODES"
-                  :key="m"
-                  :value="m">{{ agentModeLabel(m) }}</option>
-              </select>
-            </div>
-          </div>
+                  class="agents-field-note">{{ fieldNote(formName, "max_turns") }}</p>
+                <button
+                  v-else
+                  type="button"
+                  class="agents-reset"
+                  aria-label="inherit max turns from main"
+                  @click="resetField(formName, 'max_turns')">inherit from main</button>
+              </div>
 
-          <!-- one switch per feature: off removes the feature from this agent -->
-          <div class="agents-edit-field">
-            <span class="agents-edit-label">features</span>
-            <div
-              class="agents-check-list"
-              role="group"
-              aria-label="feature switches">
-              <label
-                v-for="f in editFeatures"
-                :key="f"
-                class="agents-check">
-                <input
-                  v-model="editDraft[formName].switches[f]"
-                  type="checkbox" />{{ f }}
-              </label>
-            </div>
-            <span class="agents-inherit-note">off hides the feature from this agent - its command, help and server routes</span>
-          </div>
+              <div class="agents-editor-field">
+                <span class="agents-field-label">one-tool mode</span>
+                <div class="agents-switch-row">
+                  <SwitchControl
+                    class="agents-switch"
+                    :checked="editDraft[formName].mode === 'one-tool'"
+                    aria-label="one-tool mode"
+                    @update:checked="setEditOneTool(formName, $event)" />
+                </div>
+                <p class="agents-field-note">off means the normal mode with the selected tools</p>
+              </div>
 
-          <!-- ALWAYS OFF: an agent runs only the toggles it names here. -->
-          <div class="agents-edit-field">
-            <span class="agents-edit-label">toggles</span>
-            <div
-              class="agents-check-list"
-              role="group"
-              aria-label="toggles">
-              <label
-                v-for="m in toggleChoicesFor(formName)"
-                :key="m"
-                :class="['agents-check', { 'agents-check-off': !toggleNames.includes(m) }]"
-                :title="toggleNames.includes(m) ? '' : `${m} is off on the host - uncheck it here, or re-enable the capsule in settings`">
-                <input
-                  v-model="editDraft[formName].toggles"
-                  type="checkbox"
-                  :value="m" />{{ m }}
-              </label>
-            </div>
-            <span class="agents-inherit-note">{{ agentTogglesNote(editDraft[formName].toggles) }}</span>
-          </div>
+              <!-- one switch per feature: off removes the feature from this agent -->
+              <div class="agents-editor-field agents-editor-wide">
+                <span class="agents-field-label">features</span>
+                <div
+                  class="agents-check-list"
+                  role="group"
+                  aria-label="feature switches">
+                  <label
+                    v-for="f in editFeatures"
+                    :key="f"
+                    class="agents-check">
+                    <input
+                      v-model="editDraft[formName].switches[f]"
+                      type="checkbox" />{{ f }}
+                  </label>
+                </div>
+                <p class="agents-field-note">off hides the feature from this agent - its command, help and server routes</p>
+              </div>
 
-          <!-- the explicit allowlist over the agent's VISIBLE registry: empty means no skills,
-               never main's. -->
-          <div class="agents-edit-field">
-            <span class="agents-edit-label">skills</span>
-            <div
-              v-if="skillOptionsFor(formName).length"
-              class="agents-check-list"
-              role="group"
-              aria-label="skills">
-              <label
-                v-for="s in skillOptionsFor(formName)"
-                :key="s"
-                class="agents-check">
-                <input
-                  v-model="editDraft[formName].skills_allow"
-                  type="checkbox"
-                  :value="s" />{{ s }}
-              </label>
-            </div>
-            <span class="agents-inherit-note">{{ agentSkillsNote(editDraft[formName].skills_allow) }}</span>
-          </div>
+              <!-- ALWAYS OFF: an agent runs only the toggles it names here. -->
+              <div class="agents-editor-field agents-editor-wide">
+                <span class="agents-field-label">toggles</span>
+                <div
+                  class="agents-check-list"
+                  role="group"
+                  aria-label="toggles">
+                  <label
+                    v-for="m in toggleChoicesFor(formName)"
+                    :key="m"
+                    :class="['agents-check', { 'agents-check-off': !toggleNames.includes(m) }]"
+                    :title="toggleNames.includes(m) ? '' : `${m} is off on the host - uncheck it here, or re-enable the capsule in settings`">
+                    <input
+                      v-model="editDraft[formName].toggles"
+                      type="checkbox"
+                      :value="m" />{{ m }}
+                  </label>
+                </div>
+                <p class="agents-field-note">{{ agentTogglesNote(editDraft[formName].toggles) }}</p>
+              </div>
 
-          <!-- inherit-as-disabled: main's artifacts stay visible and inert until the kind is
-               switched on; enabling copies the artifact into this home, never a live link. -->
-          <div class="agents-edit-field">
-            <span class="agents-edit-label">inherit from main</span>
-            <div
-              class="agents-check-list"
-              role="group"
-              aria-label="inherit from main">
-              <label
-                v-for="kind in AGENT_INHERIT_KINDS"
-                :key="kind"
-                class="agents-check">
-                <input
-                  v-model="editDraft[formName].inherit[kind]"
-                  type="checkbox" />{{ kind }}
-              </label>
-            </div>
-            <span class="agents-inherit-note">on = materialize a copy into this home at the next save</span>
-          </div>
+              <!-- the explicit allowlist over the agent's VISIBLE registry: empty means no skills,
+                   never main's. -->
+              <div class="agents-editor-field agents-editor-wide">
+                <span class="agents-field-label">skills</span>
+                <div
+                  v-if="skillOptionsFor(formName).length"
+                  class="agents-check-list"
+                  role="group"
+                  aria-label="skills">
+                  <label
+                    v-for="s in skillOptionsFor(formName)"
+                    :key="s"
+                    class="agents-check">
+                    <input
+                      v-model="editDraft[formName].skills_allow"
+                      type="checkbox"
+                      :value="s" />{{ s }}
+                  </label>
+                </div>
+                <p class="agents-field-note">{{ agentSkillsNote(editDraft[formName].skills_allow) }}</p>
+              </div>
 
-          <div class="agents-edit-go">
-            <button
-              class="agents-edit-save"
-              type="submit"
-              :disabled="saving === formName">save</button>
-            <span
+              <!-- inherit-as-disabled: main's artifacts stay visible and inert until the kind is
+                   switched on; enabling copies the artifact into this home, never a live link. -->
+              <div class="agents-editor-field agents-editor-wide">
+                <span class="agents-field-label">inherit from main</span>
+                <div
+                  class="agents-check-list"
+                  role="group"
+                  aria-label="inherit from main">
+                  <label
+                    v-for="kind in AGENT_INHERIT_KINDS"
+                    :key="kind"
+                    class="agents-check">
+                    <input
+                      v-model="editDraft[formName].inherit[kind]"
+                      type="checkbox" />{{ kind }}
+                  </label>
+                </div>
+                <p class="agents-field-note">on = materialize a copy into this home at the next save</p>
+              </div>
+            </div>
+            <p
               v-if="editMsg[formName]"
-              class="agents-edit-msg">{{ editMsg[formName] }}</span>
+              class="agents-edit-msg">{{ editMsg[formName] }}</p>
+          </div>
+          <div class="agents-savebar">
+            <button
+              class="agents-editor-btn primary agents-edit-save"
+              type="submit"
+              :disabled="saving === formName">{{ saving === formName ? "saving…" : "save agent" }}</button>
+            <button
+              class="agents-editor-btn"
+              type="button"
+              @click="cancelForm">cancel</button>
+            <button
+              class="agents-editor-btn danger"
+              type="button"
+              aria-label="delete agent"
+              @click="onDeleteFromForm">{{ formDeleteArmed ? "confirm delete?" : "delete agent" }}</button>
+            <span
+              v-if="formDeleteArmed"
+              class="agents-delete-confirm">{{ agentDeleteConfirm(formName, sessionCountOf(formName)) }}</span>
+            <span
+              v-if="deleteError[formName]"
+              class="agents-editor-error">{{ deleteError[formName] }}</span>
           </div>
         </form>
         <p
@@ -560,14 +606,12 @@ import {
   AGENT_FORM_OPEN_EVENT,
   AGENT_INHERIT_KINDS,
   AGENT_KINDS,
-  AGENT_MODES,
   AGENTS_CHANGED_EVENT,
   agentActivityText,
   agentDeleteConfirm,
   agentDeleteLabel,
   agentFeatures,
   agentKindOption,
-  agentModeLabel,
   agentPreview,
   agentRosterSubtitle,
   agentSessionTitle,
@@ -604,9 +648,12 @@ import {
   type OmegaWakeRow,
   type OmegaEvidenceRow,
 } from "./wakeRows.ts";
-import type { RegistryRow } from "~/composables/omega";
+import type { ModelProviderSection, RegistryRow } from "~/composables/omega";
+import { AUX_DEFAULT_VALUE, knobModelValue } from "~/composables/modelCatalog";
 import type { ContextMenuEntry } from "~/composables/contextMenu";
 import Icon from "~/components/ui/Icon.vue";
+import ModelSelect from "~/components/chat/ModelSelect.vue";
+import SwitchControl from "~/components/ui/SwitchControl.vue";
 import { agentMenuItems } from "./agentMenu";
 import {
   PANEL_JSON_HEADERS,
@@ -660,6 +707,21 @@ const editFeatures = computed<string[]>(() => {
  *  pane in the second split pane (the empty name = create). */
 function openAgentForm(name = ""): void {
   window.dispatchEvent(new CustomEvent(AGENT_FORM_OPEN_EVENT, { detail: { name } }));
+}
+
+/** a save, a delete or a cancel closes its own form pane so the list stands again. */
+function closeFormPane(): void {
+  window.dispatchEvent(
+    new CustomEvent(AGENT_FORM_CLOSE_EVENT, { detail: { name: formName.value } }),
+  );
+}
+
+function cancelForm(): void {
+  if (!formName.value) {
+    Object.assign(create, emptyCreateDraft());
+    createError.value = "";
+  }
+  closeFormPane();
 }
 
 /**
@@ -737,7 +799,22 @@ const scopes = ref<SettingsScope[]>([]);
 const providerInstances = ref<string[]>([]);
 const modules = ref<Array<{ name: string; state?: string; toggleable?: boolean }>>([]);
 
+// the model picker's catalog: the same GET /models answer the composer reads.
+const modelGroups = ref<ModelProviderSection[]>([]);
+const modelNames = ref<string[]>([]);
+const mainModel = ref("");
+
 const toggleNames = computed<string[]>(() => toggleOptions(modules.value));
+const sectionNames = computed<string[]>(() => modelGroups.value.map((g) => g.name));
+
+const createModelValue = computed<string>(() =>
+  create.model_name ? create.model_name : AUX_DEFAULT_VALUE,
+);
+const createModelNote = computed<string>(() =>
+  mainModel.value
+    ? `model inherited from main (${mainModel.value})`
+    : "model inherited from main",
+);
 
 /** the union of the offered capsules and the ones this agent's file enables: a host-side
  * disable stays visible (dimmed), or the next toggle save is a 400 the operator cannot explain. */
@@ -754,9 +831,20 @@ function chipFor(name: string, key: string) {
   return chipOf(fieldChips(scopeOf(name)), key);
 }
 
-/** the template's three reads of one knob's state. */
+/** the template's reads of one knob's state: a draft that differs from the inherited
+ *  value is authored already, so the badge and the grey note leave before the save. */
 function chipInherited(name: string, key: string): boolean {
-  return chipFor(name, key)?.inherited === true;
+  const chip = chipFor(name, key);
+  if (!chip?.inherited) return false;
+  const d = editDraft[name];
+  if (!d) return false;
+  if (key === "system_prompt") return d.system_prompt === chip.value;
+  if (key === "provider.instance") {
+    return d.provider_instance.trim() === (chip.value || "default");
+  }
+  if (key === "provider.model_name") return d.model_name === chip.value;
+  if (key === "max_turns") return String(d.max_turns ?? "") === chip.value;
+  return false;
 }
 
 function chipText(name: string, key: string): string {
@@ -765,6 +853,46 @@ function chipText(name: string, key: string): string {
 
 function chipNote(name: string, key: string): string {
   return chipFor(name, key)?.note ?? "";
+}
+
+/** the grey line under an inherited field, with the full label voice. */
+function fieldNote(name: string, key: string): string {
+  return chipNote(name, key).replace(/^max turns/, "maximum turns");
+}
+
+/** a pick emits the picker's slot grammar; an agent stores the bare model name. */
+function bareModel(raw: string): string {
+  return knobModelValue(raw, false, sectionNames.value);
+}
+
+function onCreateModelPick(raw: string): void {
+  create.model_name = raw === AUX_DEFAULT_VALUE ? "" : bareModel(raw);
+}
+
+/** the picker reads "main" while the field inherits, the stored name once authored. */
+function editModelValue(name: string): string {
+  if (chipInherited(name, "provider.model_name")) return AUX_DEFAULT_VALUE;
+  return editDraft[name]?.model_name ?? "";
+}
+
+function onEditModelPick(name: string, raw: string): void {
+  if (raw === AUX_DEFAULT_VALUE) {
+    if (!chipInherited(name, "provider.model_name")) {
+      void resetField(name, "provider.model_name");
+    }
+    return;
+  }
+  const d = editDraft[name];
+  if (d) d.model_name = bareModel(raw);
+}
+
+function setCreateOneTool(checked: boolean): void {
+  create.mode = checked ? "one-tool" : "normal";
+}
+
+function setEditOneTool(name: string, checked: boolean): void {
+  const d = editDraft[name];
+  if (d) d.mode = checked ? "one-tool" : "normal";
 }
 
 function skillOptionsFor(name: string): string[] {
@@ -815,6 +943,23 @@ function agentSessionReceipt(n?: number): string {
   return n === 1 ? "1 session went with it" : `${n} sessions went with it`;
 }
 
+const formDeleteArmed = ref(false);
+
+async function onDeleteFromForm(): Promise<void> {
+  const name = formName.value;
+  if (!name) return;
+  if (!formDeleteArmed.value) {
+    formDeleteArmed.value = true;
+    return;
+  }
+  await deleteHome(name);
+  if (deleteError[name]) {
+    formDeleteArmed.value = false;
+    return;
+  }
+  closeFormPane();
+}
+
 async function deleteHome(name: string): Promise<void> {
   removing.value = name;
   deleteError[name] = "";
@@ -830,6 +975,7 @@ async function deleteHome(name: string): Promise<void> {
     delete editMsg[name];
     await load(true);
     notice.value = `deleted ${name}'s home - ${agentSessionReceipt(receipt.sessions)}`;
+    window.dispatchEvent(new CustomEvent(AGENTS_CHANGED_EVENT));
   } catch (e) {
     deleteError[name] = e instanceof Error ? e.message : String(e);
   } finally {
@@ -967,6 +1113,25 @@ async function loadSettings(): Promise<void> {
   }
 }
 
+/** the model catalog the form's picker reads; a failed read leaves the inherit row alone. */
+async function loadModels(): Promise<void> {
+  try {
+    const res = await fetch("/models", { headers: PANEL_JSON_HEADERS });
+    const body = await readPanelJSON<{
+      models?: string[];
+      providers?: ModelProviderSection[];
+      current?: string;
+    }>("/models", res, modules.value);
+    modelNames.value = Array.isArray(body?.models) ? body.models : [];
+    modelGroups.value = Array.isArray(body?.providers) ? body.providers : [];
+    mainModel.value = typeof body?.current === "string" ? body.current : "";
+  } catch {
+    modelNames.value = [];
+    modelGroups.value = [];
+    mainModel.value = "";
+  }
+}
+
 /** the capsule names a toggle may turn on. */
 async function loadModules(): Promise<void> {
   try {
@@ -1059,6 +1224,7 @@ function seedEdit(name: string): void {
   editDraft[name] = editDraftFrom(p, fieldChips(scopeOf(name)));
   editMsg[name] = "";
   deleteError[name] = "";
+  formDeleteArmed.value = false;
 }
 
 /** the form pane's load: ONE agent (edit) or the roster (create: clone sources and the
@@ -1068,6 +1234,7 @@ async function loadForm(): Promise<void> {
   loadError.value = "";
   try {
     await loadModules();
+    await loadModels();
     if (formName.value) {
       const path = `/agents/${encodeURIComponent(formName.value)}`;
       const res = await fetch(path, { headers: PANEL_JSON_HEADERS });
@@ -1295,35 +1462,48 @@ defineExpose({ load, profiles, fold, rows, roster, rowStatusOf, rowStatusVoice }
   display: flex;
   gap: 4px;
 }
-.agents-create {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border, rgba(128, 128, 128, 0.25));
-}
-/* the form pane: the list's own band rules do not apply - the form fills the pane and
-   scrolls as one surface. */
+/* the form pane: the cron editor's grid, full width, with the save bar pinned at the
+   foot while the lists scroll behind it. */
 .pane.agents.agents-formpane {
-  padding: 0 12px 14px;
-  overflow-y: auto;
+  padding: 0;
+  overflow: hidden;
+  container-type: inline-size;
 }
 .agents-form-title {
-  padding: 8px 0 4px;
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--bg, transparent);
+  flex: none;
+  padding: 8px 12px 4px;
 }
-.agents-formpane .agents-create {
-  padding: 4px 0 0;
-  border-bottom: none;
+.agents-formpane > .agents-readonly-note,
+.agents-formpane > .agents-status {
+  padding: 4px 12px 14px;
 }
-.agents-edit-name {
+.agents-create,
+.agents-edit {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
   margin: 0;
-  font-size: 11px;
-  opacity: 0.7;
-  text-transform: lowercase;
+  border-bottom: none;
+  max-width: none;
+  width: 100%;
+}
+.agents-form-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 12px 14px;
+}
+.agents-savebar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--stroke, rgba(128, 128, 128, 0.25));
+  background: var(--z1, #1a1a1c);
 }
 .agents-detail-actions {
   display: flex;
@@ -1346,10 +1526,10 @@ defineExpose({ load, profiles, fold, rows, roster, rowStatusOf, rowStatusVoice }
   font-weight: 600;
   opacity: 0.85;
 }
-/* two captioned columns while there is room, one below it. */
+/* two captioned columns over the full pane width; one below 760px. */
 .agents-editor-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: 1fr 1fr;
   gap: 6px 10px;
 }
 .agents-editor-field {
@@ -1362,11 +1542,19 @@ defineExpose({ load, profiles, fold, rows, roster, rowStatusOf, rowStatusVoice }
 .agents-editor-wide {
   grid-column: 1 / -1;
 }
-.agents-editor-field span {
+.agents-field-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.agents-field-label {
   opacity: 0.6;
 }
 .agents-editor-field input,
-.agents-editor-field select {
+.agents-editor-field select,
+.agents-editor-field textarea,
+.agents-edit-input {
   font: inherit;
   color: inherit;
   background: var(--bg-elev, rgba(128, 128, 128, 0.08));
@@ -1376,21 +1564,19 @@ defineExpose({ load, profiles, fold, rows, roster, rowStatusOf, rowStatusVoice }
   min-width: 0;
   box-sizing: border-box;
 }
-.agents-editor-note {
-  margin: 0;
+.agents-edit-prompt {
+  font-family: var(--mono, monospace);
+  resize: vertical;
+}
+.agents-field-note {
+  margin: 2px 0 0;
   font-size: 10.5px;
-  line-height: 1.4;
   color: var(--text-dim, #8a8a92);
 }
 .agents-editor-error {
   margin: 0;
   font-size: 11px;
   color: var(--danger, #e5484d);
-}
-.agents-editor-actions {
-  display: flex;
-  gap: 6px;
-  align-items: center;
 }
 .agents-editor-btn {
   font: inherit;
@@ -1408,90 +1594,63 @@ defineExpose({ load, profiles, fold, rows, roster, rowStatusOf, rowStatusVoice }
 .agents-editor-btn.primary {
   background: var(--bg-elev, rgba(128, 128, 128, 0.12));
 }
+.agents-editor-btn.danger {
+  color: var(--danger, #e5484d);
+}
 .agents-editor-btn:disabled {
   opacity: 0.5;
   cursor: default;
 }
-/* the edit affordance: label/input pairs in the panel's own column. */
 .agents-readonly-note {
   color: var(--text-dim, #8a8a92);
   font-size: 11px;
   margin: 4px 0;
 }
-.agents-edit {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 4px 0 6px 10px;
-  max-width: 420px;
-}
-.agents-edit-field {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.agents-edit-pair {
-  display: flex;
-  gap: 8px;
-}
-.agents-edit-pair .agents-edit-field {
-  flex: 1;
-}
-.agents-edit-label {
-  align-items: center;
-  color: var(--text-dim, #8a8a92);
-  display: flex;
-  font-size: 10px;
-  gap: 6px;
-  text-transform: lowercase;
-}
-.agents-edit-input {
-  background: var(--z2, rgba(128, 128, 128, 0.12));
-  border: 1px solid var(--z3, rgba(128, 128, 128, 0.3));
-  border-radius: 6px;
-  color: var(--text);
-  font: inherit;
-  padding: 4px 8px;
-  min-width: 0;
-}
-.agents-edit-prompt {
-  resize: vertical;
-}
-.agents-edit-go {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.agents-edit-save {
-  background: var(--z2, rgba(128, 128, 128, 0.12));
-  border: 1px solid var(--z3, rgba(128, 128, 128, 0.3));
-  border-radius: 6px;
-  color: var(--text);
-  cursor: pointer;
-  font: inherit;
-  padding: 4px 10px;
-}
 .agents-edit-msg {
   color: var(--text-dim, #8a8a92);
   font-size: 10px;
 }
-/* the inherited chip + its one-line source. */
-.agents-inherit-chip {
-  background: var(--z2, rgba(128, 128, 128, 0.12));
-  border: 1px solid var(--z3, rgba(128, 128, 128, 0.3));
-  border-radius: 999px;
-  color: var(--text-dim, #8a8a92);
-  font-size: 9px;
-  letter-spacing: 0.02em;
-  padding: 0 6px;
-  text-transform: lowercase;
-  white-space: nowrap;
+/* the picker wears the cron field's paint: the chat pill's own width is not this form's. */
+.agents-model-picker {
+  width: 100%;
 }
-.agents-inherit-note {
+.agents-model-picker :deep(.model-chip) {
+  width: 100%;
+  max-width: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--bg-elev, rgba(128, 128, 128, 0.08));
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
+  border-radius: 4px;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 11px;
+  color: inherit;
+}
+.agents-model-picker :deep(.model-chip .chip-name) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agents-switch-row {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+}
+/* the inherited chip + its one grey line. */
+.agents-inherit-chip {
+  flex: none;
+  font-size: 9.5px;
+  font-family: var(--mono, monospace);
+  line-height: 1.5;
   color: var(--text-dim, #8a8a92);
-  font-size: 10px;
-  line-height: 1.4;
+  background: var(--z1-raised, rgba(128, 128, 128, 0.14));
+  border: 1px solid var(--stroke, rgba(128, 128, 128, 0.25));
+  border-radius: var(--r-chip, 4px);
+  padding: 0 4px;
+  opacity: 1;
+  white-space: nowrap;
 }
 .agents-reset {
   align-self: flex-start;
@@ -1507,20 +1666,38 @@ defineExpose({ load, profiles, fold, rows, roster, rowStatusOf, rowStatusVoice }
 .agents-reset:hover {
   color: var(--text);
 }
-/* the toggle + skills checkbox sets (the always-off law's surface). */
+/* the toggle + skills checkbox sets: columns across the form, fewer on a narrow pane. */
 .agents-check-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px 22px;
 }
 .agents-check {
   align-items: center;
   display: flex;
   font-size: 11px;
   gap: 6px;
+  min-width: 0;
+}
+.agents-check input {
+  accent-color: var(--accent, #e8833a);
+  margin: 0;
 }
 .agents-check-off {
   color: var(--text-dim, #8a8a92);
+}
+@container (max-width: 760px) {
+  .agents-editor-grid {
+    grid-template-columns: 1fr;
+  }
+  .agents-check-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 560px) {
+  .agents-check-list {
+    grid-template-columns: 1fr;
+  }
 }
 .agents-danger {
   border-top: 1px solid var(--z2, rgba(128, 128, 128, 0.12));
