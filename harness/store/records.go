@@ -138,6 +138,11 @@ func recordPartSeq(sessionID, name string) (int, bool) {
 
 // appendRecord writes one call's record. Callers hold writeMu.
 func (s *Store) appendRecord(ctx context.Context, sessionID string, capture core.ModelCapture) error {
+	prev, err := s.previousRecord(sessionID)
+	if err != nil {
+		return err
+	}
+	capture = repeatedSections(capture, prev)
 	line := recordLine{
 		V:            jsonlVersion,
 		Kind:         kindRecord,
@@ -159,6 +164,85 @@ func (s *Store) appendRecord(ctx context.Context, sessionID string, capture core
 	}
 	_, _, err = appendBytes(path, data)
 	return err
+}
+
+// previousRecord reads the chat's newest record to compare the next one against. It cuts a
+// torn tail first, as the append does, and reads the newest record across the parts: a
+// part boundary still repeats the chat's text, even though the reader resolves a mark only
+// inside one file. A missing chat history is no previous record.
+func (s *Store) previousRecord(sessionID string) (*core.ModelCapture, error) {
+	parts, err := s.recordParts(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if len(parts) == 0 {
+		return nil, nil
+	}
+	last := parts[len(parts)-1]
+	if err := cutTornRecordTail(last.path); err != nil {
+		return nil, fmt.Errorf("store: cut records tail %s: %w", filepath.Base(last.path), err)
+	}
+	records, err := s.readRecordParts(parts, 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(records) == 0 {
+		return nil, nil
+	}
+	return &records[0], nil
+}
+
+// repeatedSections returns a copy of capture with every section whose text equals the
+// previous record's section at the same seat (same name and order) marked and emptied. A
+// section whose text the previous record has no copy of - the mark left unresolved, or an
+// empty text - is never marked. The sections slice is copied before the mark lands: the
+// live ring shares it with the writer.
+func repeatedSections(capture core.ModelCapture, prev *core.ModelCapture) core.ModelCapture {
+	if prev == nil || len(capture.Sections) == 0 {
+		return capture
+	}
+	sections := make([]core.CaptureSection, len(capture.Sections))
+	copy(sections, capture.Sections)
+	marked := false
+	for i := range sections {
+		s := &sections[i]
+		if s.Text == "" || i >= len(prev.Sections) {
+			continue
+		}
+		p := prev.Sections[i]
+		if p.Name != s.Name || p.Order != s.Order || p.Text == "" || p.Text != s.Text {
+			continue
+		}
+		s.Text = ""
+		s.TextSameAsPrevious = true
+		marked = true
+	}
+	if !marked {
+		return capture
+	}
+	capture.Sections = sections
+	return capture
+}
+
+// resolveRepeatedSections fills a marked section from the previous record in the same file.
+// A mark with no earlier record to answer it (the first record of the file, or one whose
+// earlier text is missing) keeps its empty text: the panel names the text as not stored,
+// never a wrong text.
+func resolveRepeatedSections(capture *core.ModelCapture, prev *core.ModelCapture) {
+	if prev == nil {
+		return
+	}
+	for i := range capture.Sections {
+		s := &capture.Sections[i]
+		if !s.TextSameAsPrevious || s.Text != "" || i >= len(prev.Sections) {
+			continue
+		}
+		p := prev.Sections[i]
+		if p.Name != s.Name || p.Order != s.Order || p.Text == "" {
+			continue
+		}
+		s.Text = p.Text
+	}
 }
 
 // recordPartFor names the file this record lands in, starting the next part when the
@@ -286,6 +370,11 @@ func readRecordFile(path string) ([]core.ModelCapture, error) {
 		if line.Kind != kindRecord || line.Capture.ID == "" {
 			return nil
 		}
+		var prev *core.ModelCapture
+		if len(out) > 0 {
+			prev = &out[len(out)-1]
+		}
+		resolveRepeatedSections(&line.Capture, prev)
 		out = append(out, line.Capture)
 		return nil
 	})
