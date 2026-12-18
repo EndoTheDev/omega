@@ -4,6 +4,22 @@
     class="sessions"
     :class="{ open: open, stacked: stacked }"
     @contextmenu="onListMenu">
+    <AgentChatList
+      v-if="agentChatList"
+      :sessions="sessions"
+      :active-id="activeId"
+      :streaming-ids="streamingIds"
+      :open="open"
+      :draft-focused="draftFocused"
+      :store-off="storeOff"
+      @open="forward.open"
+      @new="forward.new"
+      @pin="forward.pin"
+      @archive="forward.archive"
+      @branch="forward.branch"
+      @rename="forward.rename"
+      @remove="forward.remove" />
+    <template v-else>
     <!--
       the head row is the UNIVERSAL band (the shared TabBand).
       The band, the button row and the list sit ABOVE the.session-list scrollport -
@@ -225,6 +241,7 @@
       </li>
       </template>
     </ul>
+    </template>
   </aside>
 </template>
 
@@ -234,6 +251,7 @@
   import { copyText } from "~/composables/clipboard";
   import { emitLocalToast } from "~/composables/canvas";
   import { openContextMenu } from "~/composables/contextMenu";
+  import AgentChatList from "./AgentChatList.vue";
   import {
     bucketSessions,
     commitSessionRename,
@@ -264,6 +282,27 @@
   }>();
 
   const BAND_STACK_PX = 190;
+  // the merged agents-and-chats list switch: a stored flag, flipped by ?agentchat=1 / =0 on
+  // the page URL (which persists it). Off = the old chats list renders unchanged.
+  const AGENT_CHAT_LIST_KEY = "omega.agent-chat-list";
+  function readAgentChatSwitch(): boolean {
+    if (typeof window === "undefined") return false;
+    try {
+      const q = new URLSearchParams(window.location.search).get("agentchat");
+      if (q === "1" || q === "true" || q === "on") {
+        window.localStorage.setItem(AGENT_CHAT_LIST_KEY, "1");
+        return true;
+      }
+      if (q === "0" || q === "false" || q === "off") {
+        window.localStorage.removeItem(AGENT_CHAT_LIST_KEY);
+        return false;
+      }
+      return window.localStorage.getItem(AGENT_CHAT_LIST_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+  const agentChatList = ref(readAgentChatSwitch());
   const asideEl = ref<HTMLElement | null>(null);
   const stacked = ref(false);
   let bandObserver: ResizeObserver | null = null;
@@ -301,6 +340,16 @@
     (e: "rename", id: string, label: string): void;
     (e: "remove", id: string): void;
   }>();
+
+  const forward = {
+    open: (id: string) => emit("open", id),
+    new: () => emit("new"),
+    pin: (id: string, pinned: boolean) => emit("pin", id, pinned),
+    archive: (id: string, archived: boolean) => emit("archive", id, archived),
+    branch: (id: string) => emit("branch", id),
+    rename: (id: string, label: string) => emit("rename", id, label),
+    remove: (id: string) => emit("remove", id),
+  };
 
   const query = ref("");
   const newMenuOpen = ref(false);
