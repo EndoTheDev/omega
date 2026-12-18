@@ -172,8 +172,11 @@
   import { emitLocalToast } from "~/composables/canvas";
   import { openContextMenu, type ContextMenuEntry } from "~/composables/contextMenu";
   import {
+    archiveSession,
     commitSessionRename,
     exportSessionUrl,
+    pinSession,
+    renameSession,
     stopSessionRun,
   } from "~/composables/omega";
   import type { Session } from "~/composables/omega";
@@ -395,13 +398,14 @@
 
   async function loadAgentChats(name: string): Promise<void> {
     if (name === DefaultAgentName) return;
+    const path = `/agents/${encodeURIComponent(name)}/sessions`;
     try {
-      const path = `/agents/${encodeURIComponent(name)}/sessions`;
       const res = await fetch(path, { headers: PANEL_JSON_HEADERS });
       const rows = await readPanelJSON<OmegaAgentSession[]>(path, res);
       agentChats[name] = Array.isArray(rows) ? rows : [];
-    } catch {
-      agentChats[name] = [];
+    } catch (e) {
+      // the last known rows stay: a failed read must not read as an agent without chats
+      rowMsg[name] = `chats failed to load: ${e instanceof Error ? e.message : String(e)}`;
     }
   }
 
@@ -468,20 +472,35 @@
     }
   }
 
-  function togglePin(c: AgentChatRow, agent: string): void {
+  async function togglePin(c: AgentChatRow, agent: string): Promise<void> {
     const target = !c.pinned;
-    if (agent !== DefaultAgentName) {
-      overrides[c.id] = { ...overrides[c.id], pinned: target };
+    if (agent === DefaultAgentName) {
+      emit("pin", c.id, target);
+      return;
     }
-    emit("pin", c.id, target);
+    // the shell's sessions list holds only main rows; a named row flips here and reverts on a refused PATCH
+    overrides[c.id] = { ...overrides[c.id], pinned: target };
+    try {
+      await pinSession(c.id, target);
+    } catch (e) {
+      overrides[c.id] = { ...overrides[c.id], pinned: !target };
+      rowMsg[agent] = `pin failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
   }
 
-  function toggleArchive(c: AgentChatRow, agent: string): void {
+  async function toggleArchive(c: AgentChatRow, agent: string): Promise<void> {
     const target = !c.archived;
-    if (agent !== DefaultAgentName) {
-      overrides[c.id] = { ...overrides[c.id], archived: target };
+    if (agent === DefaultAgentName) {
+      emit("archive", c.id, target);
+      return;
     }
-    emit("archive", c.id, target);
+    overrides[c.id] = { ...overrides[c.id], archived: target };
+    try {
+      await archiveSession(c.id, target);
+    } catch (e) {
+      overrides[c.id] = { ...overrides[c.id], archived: !target };
+      rowMsg[agent] = `archive failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
   }
 
   const renamingId = ref("");
@@ -490,15 +509,22 @@
     renamingId.value = c.id;
     renameDraft.value = c.label || c.id;
   }
-  function commitRename(c: AgentChatRow, agent: string): void {
+  async function commitRename(c: AgentChatRow, agent: string): Promise<void> {
     if (renamingId.value !== c.id) return;
     renamingId.value = "";
     const label = commitSessionRename(renameDraft.value, c.label);
     if (label === null) return;
-    if (agent !== DefaultAgentName) {
-      overrides[c.id] = { ...overrides[c.id], label };
+    if (agent === DefaultAgentName) {
+      emit("rename", c.id, label);
+      return;
     }
-    emit("rename", c.id, label);
+    overrides[c.id] = { ...overrides[c.id], label };
+    try {
+      await renameSession(c.id, label);
+    } catch (e) {
+      overrides[c.id] = { ...overrides[c.id], label: c.label };
+      rowMsg[agent] = `rename failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
   }
 
   async function copySessionId(id: string): Promise<void> {
@@ -659,9 +685,9 @@
   }
   .agentchat-main-badge {
     flex: none;
-    background: var(--z2, rgba(128, 128, 128, 0.12));
+    background: var(--z2);
     border-radius: 4px;
-    color: var(--text-dim, #8a8a92);
+    color: var(--text-dim);
     font-size: 9px;
     letter-spacing: 0.04em;
     padding: 1px 5px;
@@ -806,17 +832,17 @@
   .agentchat-confirm-text {
     margin: 0 0 4px;
     font-size: 10.5px;
-    color: var(--err, #f66);
+    color: var(--err);
   }
   .agentchat-confirm-actions {
     display: flex;
     gap: 6px;
   }
   .agentchat-confirm-go {
-    background: var(--err, #f66);
-    border: 1px solid var(--err, #f66);
+    background: var(--err);
+    border: 1px solid var(--err);
     border-radius: 6px;
-    color: var(--bg, #111);
+    color: var(--text-on-accent);
     font: inherit;
     font-size: 10px;
     padding: 3px 10px;
@@ -824,9 +850,9 @@
   }
   .agentchat-confirm-cancel {
     background: none;
-    border: 1px solid var(--z3, rgba(128, 128, 128, 0.3));
+    border: 1px solid var(--z2);
     border-radius: 6px;
-    color: var(--text-dim, #8a8a92);
+    color: var(--text-dim);
     font: inherit;
     font-size: 10px;
     padding: 3px 10px;

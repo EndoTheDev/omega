@@ -334,8 +334,9 @@ interface RowState {
   hasMoreChats: (group: AgentChatGroup) => boolean;
   openChat: (id: string) => void;
   newChat: (name: string) => Promise<void>;
-  togglePin: (c: AgentChatRow, agent: string) => void;
-  toggleArchive: (c: AgentChatRow, agent: string) => void;
+  togglePin: (c: AgentChatRow, agent: string) => Promise<void>;
+  toggleArchive: (c: AgentChatRow, agent: string) => Promise<void>;
+  rowMsg: Record<string, string>;
   rowMenuFor: (a: OmegaAgent) => unknown[];
   onAgentMenu: (e: MouseEvent, a: OmegaAgent) => void;
   onChatMenu: (e: MouseEvent, c: AgentChatRow, agent: string) => void;
@@ -403,6 +404,7 @@ async function mountList(props: {
   activeId?: string | null;
   streamingIds?: ReadonlySet<string>;
   storeOff?: boolean;
+  fail?: (url: string, method: string) => boolean;
 }): Promise<{
   state: RowState;
   root: HostNode;
@@ -418,6 +420,7 @@ async function mountList(props: {
     const url = String(input);
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: typeof init?.body === "string" ? init.body : "" });
+    if (props.fail?.(url, method)) return json({ error: "refused" }, 500);
     if (url === "/agents") return json(AGENTS);
     if (url === "/agents/roster")
       return json([{ name: "scout", dir: "/x", skill_count: 0, memory_size: 0, unread: true }]);
@@ -607,12 +610,50 @@ describe("the merged list, mounted", () => {
 
     const scout = m.state.groups.find((g) => g.agent.name === "scout")!;
     const sc = scout.chats.find((c) => c.id === "sc-6")!;
-    m.state.togglePin(sc, "scout");
-    assert.deepEqual(m.emitted.at(-1), { name: "pin", args: ["sc-6", true] });
+    await m.state.togglePin(sc, "scout");
+    const pinCall = calls.find((c) => c.method === "PATCH" && c.url === "/sessions/sc-6");
+    assert.ok(pinCall, "a named agent's row PATCHes its owning store");
+    assert.equal(pinCall!.body, JSON.stringify({ pinned: true }));
     const afterPin = m.state.groups.find((g) => g.agent.name === "scout")!.chats.find((c) => c.id === "sc-6")!;
     assert.equal(afterPin.pinned, true, "the named agent's row flips optimistically");
-    m.state.toggleArchive(sc, "scout");
-    assert.deepEqual(m.emitted.at(-1), { name: "archive", args: ["sc-6", true] });
+    await m.state.toggleArchive(sc, "scout");
+    const arcCall = calls.filter((c) => c.method === "PATCH" && c.url === "/sessions/sc-6").at(-1);
+    assert.equal(arcCall!.body, JSON.stringify({ archived: true }));
+    const afterArchive = m.state.groups.find((g) => g.agent.name === "scout")!.chats.find((c) => c.id === "sc-6")!;
+    assert.equal(afterArchive.archived, true, "the named agent's archive flips optimistically");
+    m.unmount();
+  });
+
+  it("a refused pin reverts the named agent's row and names the failure", async () => {
+    const m = await mountList({
+      activeId: "sc-6",
+      fail: (url, method) => method === "PATCH" && url === "/sessions/sc-6",
+    });
+    const scout = m.state.groups.find((g) => g.agent.name === "scout")!;
+    const sc = scout.chats.find((c) => c.id === "sc-6")!;
+    await m.state.togglePin(sc, "scout");
+    const after = m.state.groups.find((g) => g.agent.name === "scout")!.chats.find((c) => c.id === "sc-6")!;
+    assert.equal(after.pinned, false, "the refused pin reverts to the previous state");
+    assert.match(m.state.rowMsg.scout ?? "", /pin failed/);
+    m.unmount();
+  });
+
+  it("a failed named-agent chats read keeps the last known rows and says so", async () => {
+    let failScout = false;
+    const m = await mountList({
+      activeId: "sc-6",
+      fail: (url) => failScout && url === "/agents/scout/sessions",
+    });
+    assert.equal(
+      m.state.groups.find((g) => g.agent.name === "scout")!.chats.length,
+      6,
+      "the first read lands",
+    );
+    failScout = true;
+    await m.state.load(true);
+    const scout = m.state.groups.find((g) => g.agent.name === "scout")!;
+    assert.equal(scout.chats.length, 6, "the last known rows stay on a failed read");
+    assert.match(m.state.rowMsg.scout ?? "", /chats failed to load/);
     m.unmount();
   });
 
