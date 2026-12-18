@@ -1506,8 +1506,8 @@ defineExpose({ load, profiles, fold, rows, roster, rowStatusOf, rowStatusVoice }
   align-items: center;
   gap: 6px;
   padding: 10px 12px;
-  border-top: 1px solid var(--stroke, rgba(128, 128, 128, 0.25));
-  background: var(--z1, #1a1a1c);
+  border-top: 1px solid var(--stroke);
+  background: var(--z1);
 }
 .agents-detail-actions {
   display: flex;
@@ -1569,7 +1569,7 @@ defineExpose({ load, profiles, fold, rows, roster, rowStatusOf, rowStatusVoice }
   box-sizing: border-box;
 }
 .agents-edit-prompt {
-  font-family: var(--mono, monospace);
+  font-family: var(--mono);
   resize: vertical;
 }
 .agents-field-note {
@@ -1599,7 +1599,7 @@ defineExpose({ load, profiles, fold, rows, roster, rowStatusOf, rowStatusVoice }
   background: var(--bg-elev, rgba(128, 128, 128, 0.12));
 }
 .agents-editor-btn.danger {
-  color: var(--danger, #e5484d);
+  color: var(--err);
 }
 .agents-editor-btn:disabled {
   opacity: 0.5;
@@ -1627,8 +1627,8 @@ defineExpose({ load, profiles, fold, rows, roster, rowStatusOf, rowStatusVoice }
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: var(--bg-elev, rgba(128, 128, 128, 0.08));
-  border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
+  background: var(--z1-raised);
+  border: 1px solid var(--stroke);
   border-radius: 4px;
   padding: 3px 6px;
   font: inherit;
@@ -1649,11 +1649,11 @@ defineExpose({ load, profiles, fold, rows, roster, rowStatusOf, rowStatusVoice }
 .agents-inherit-chip {
   flex: none;
   font-size: 9.5px;
-  font-family: var(--mono, monospace);
+  font-family: var(--mono);
   line-height: 1.5;
   color: var(--text-dim, #8a8a92);
-  background: var(--z1-raised, rgba(128, 128, 128, 0.14));
-  border: 1px solid var(--stroke, rgba(128, 128, 128, 0.25));
+  background: var(--z1-raised);
+  border: 1px solid var(--stroke);
   border-radius: var(--r-chip, 4px);
   padding: 0 4px;
   opacity: 1;
@@ -1687,7 +1687,7 @@ defineExpose({ load, profiles, fold, rows, roster, rowStatusOf, rowStatusVoice }
   min-width: 0;
 }
 .agents-check input {
-  accent-color: var(--accent, #e8833a);
+  accent-color: var(--accent);
   margin: 0;
 }
 .agents-check-off {
