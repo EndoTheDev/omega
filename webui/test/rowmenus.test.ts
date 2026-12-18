@@ -1,18 +1,29 @@
-// omega webui: the row right-click menus - sessions, agents, crons.
+// omega webui: the row right-click menus - sessions, agents, crons - and their empty-space
+// menus.
 //
 // RULING: EXISTING VERBS ONLY. Each builder offers exactly the verbs the tree already
 // carries, and a verb that cannot act on its row is ABSENT (never a dead row): Stop needs a
 // live run, Sleep needs an awake agent, Run now/Stop run need the live-fire mark, Delete
 // needs a home the delete route owns, and the locked default agent carries no delete at
-// all. The browser half is recipe 117.
+// all. A row starts with its edit door (agents, crons); the list's empty space offers the
+// surface's new door. The browser half is recipe 117.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { sessionMenuItems } from "../../harness/store/ui/sessionMenu.ts";
-import { agentMenuItems } from "../../harness/agents/ui/agentMenu.ts";
-import { cronMenuItems } from "../../harness/cron/ui/cronMenu.ts";
+import {
+  sessionEmptyMenuItems,
+  sessionMenuItems,
+} from "../../harness/store/ui/sessionMenu.ts";
+import {
+  agentEmptyMenuItems,
+  agentMenuItems,
+} from "../../harness/agents/ui/agentMenu.ts";
+import {
+  cronEmptyMenuItems,
+  cronMenuItems,
+} from "../../harness/cron/ui/cronMenu.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (...p: string[]) => readFileSync(join(root, ...p), "utf8");
@@ -25,7 +36,6 @@ function calls() {
   const log: string[] = [];
   return {
     log,
-    newSession: () => log.push("new"),
     rename: () => log.push("rename"),
     branch: () => log.push("branch"),
     exportSession: () => log.push("export"),
@@ -36,12 +46,11 @@ function calls() {
   };
 }
 
-describe("session rows: New session, Rename, Branch, Export, Copy id, Archive, Delete, Stop", () => {
-  it("offers the seven stable verbs on an idle row, and no Stop", () => {
+describe("session rows: Rename, Branch, Export, Copy id, Archive, Delete, Stop", () => {
+  it("offers the stable verbs on an idle row, and no New session or Stop", () => {
     const d = calls();
     const items = sessionMenuItems({ id: "s1", running: false, archived: false }, d);
     assert.deepEqual(ids(items), [
-      "session:new",
       "session:rename",
       "separator",
       "session:branch",
@@ -52,7 +61,7 @@ describe("session rows: New session, Rename, Branch, Export, Copy id, Archive, D
       "session:delete",
     ]);
     for (const item of items) if ((item as { id?: string }).id) (item as { run: () => void }).run();
-    assert.deepEqual(d.log, ["new", "rename", "branch", "export", "copy", "archive", "delete"]);
+    assert.deepEqual(d.log, ["rename", "branch", "export", "copy", "archive", "delete"]);
   });
 
   it("reads Unarchive on an archived row - the verb follows the state", () => {
@@ -68,7 +77,6 @@ describe("session rows: New session, Rename, Branch, Export, Copy id, Archive, D
     const items = sessionMenuItems(
       { id: "s_42", running: false },
       {
-        newSession: () => {},
         rename: () => {},
         branch: () => {},
         exportSession: () => {},
@@ -104,49 +112,75 @@ describe("session rows: New session, Rename, Branch, Export, Copy id, Archive, D
     stop.run();
     assert.deepEqual(d.log, ["stop"]);
   });
+
+  it("the sidebar's empty space offers one row: New session", () => {
+    const log: string[] = [];
+    const items = sessionEmptyMenuItems({ newSession: () => log.push("new") });
+    assert.deepEqual(ids(items), ["session:new"]);
+    assert.deepEqual(
+      items.map((e) => (e as { label?: string }).label),
+      ["New session"],
+    );
+    for (const item of items) (item as { run?: () => void }).run?.();
+    assert.deepEqual(log, ["new"]);
+  });
 });
 
-describe("agent rows: New agent, Sleep, Delete", () => {
-  it("offers New agent, Sleep while awake, and Delete for a real agent", () => {
+describe("agent rows: Edit agent, Sleep, Delete", () => {
+  it("offers Edit agent first, Sleep while awake, and Delete for a real agent", () => {
     const log: string[] = [];
     const items = agentMenuItems(
       { name: "scout", deletable: true, awake: true },
       {
-        newAgent: () => log.push("new"),
+        edit: () => log.push("edit"),
         stop: () => log.push("sleep"),
         remove: () => log.push("delete"),
       },
     );
     assert.deepEqual(ids(items), [
-      "agent:new",
+      "agent:edit",
       "separator",
       "agent:stop",
       "separator",
       "agent:delete",
     ]);
+    assert.equal((items[0] as { label: string }).label, "Edit agent");
     for (const item of items) (item as { run?: () => void }).run?.();
-    assert.deepEqual(log, ["new", "sleep", "delete"]);
+    assert.deepEqual(log, ["edit", "sleep", "delete"]);
   });
 
   it("drops Sleep on a sleeping agent - the verb cannot act", () => {
     const items = agentMenuItems(
       { name: "scout", deletable: true, awake: false },
-      { newAgent: () => {}, stop: () => {}, remove: () => {} },
+      { edit: () => {}, stop: () => {}, remove: () => {} },
     );
-    assert.deepEqual(ids(items), ["agent:new", "separator", "agent:delete"]);
+    assert.deepEqual(ids(items), ["agent:edit", "separator", "agent:delete"]);
   });
 
-  it("never offers Delete on the locked default agent", () => {
+  it("never offers Delete on the locked default agent, and no New agent in the row", () => {
     const items = agentMenuItems(
       { name: "main", deletable: false },
-      { newAgent: () => {}, stop: () => {}, remove: () => {} },
+      { edit: () => {}, stop: () => {}, remove: () => {} },
     );
+    assert.deepEqual(ids(items), ["agent:edit"]);
+  });
+
+  it("the agents list's empty space offers one row: New agent", () => {
+    const log: string[] = [];
+    const items = agentEmptyMenuItems({ newAgent: () => log.push("new") });
     assert.deepEqual(ids(items), ["agent:new"]);
+    assert.deepEqual(
+      items.map((e) => (e as { label?: string }).label),
+      ["New agent"],
+    );
+    for (const item of items) (item as { run?: () => void }).run?.();
+    assert.deepEqual(log, ["new"]);
   });
 });
 
-describe("cron rows: Run now or Stop run, Edit as yaml, Pause or Resume, Delete", () => {
+describe("cron rows: Edit scheduled job, Run now or Stop run, Edit as yaml, Pause or Resume, Delete", () => {
   const deps = (log?: string[]) => ({
+    editJob: () => log?.push("edit-job"),
     runNow: () => log?.push("run"),
     stopRun: () => log?.push("stop"),
     editYaml: () => log?.push("edit"),
@@ -154,12 +188,14 @@ describe("cron rows: Run now or Stop run, Edit as yaml, Pause or Resume, Delete"
     remove: () => log?.push("delete"),
   });
 
-  it("offers Run now on an idle job and Stop run on a live one", () => {
+  it("offers Edit scheduled job first, Run now on an idle job and Stop run on a live one", () => {
     const idle = cronMenuItems({ name: "digest", enabled: true }, deps());
-    assert.equal((idle[0] as { id?: string }).id, "cron:run-now");
+    assert.equal((idle[0] as { id?: string }).id, "cron:edit");
+    assert.equal((idle[0] as { label: string }).label, "Edit scheduled job");
+    assert.equal((idle[1] as { id?: string }).id, "cron:run-now");
     const live = cronMenuItems({ name: "digest", enabled: true, running: true }, deps());
-    assert.equal((live[0] as { id?: string }).id, "cron:stop-run");
-    assert.equal((live[0] as { danger?: boolean }).danger, true, "a stop wears the danger color");
+    assert.equal((live[1] as { id?: string }).id, "cron:stop-run");
+    assert.equal((live[1] as { danger?: boolean }).danger, true, "a stop wears the danger color");
   });
 
   it("carries Edit as yaml on every row, live or idle, main or agent-owned", () => {
@@ -177,15 +213,16 @@ describe("cron rows: Run now or Stop run, Edit as yaml, Pause or Resume, Delete"
 
   it("reads Pause on an enabled job and Resume on a paused one", () => {
     const enabled = cronMenuItems({ name: "digest", enabled: true }, deps());
-    assert.equal((enabled[2] as { label: string }).label, "Pause");
+    assert.equal((enabled[3] as { label: string }).label, "Pause");
     const paused = cronMenuItems({ name: "digest", enabled: false }, deps());
-    assert.equal((paused[2] as { label: string }).label, "Resume");
+    assert.equal((paused[3] as { label: string }).label, "Resume");
   });
 
-  it("wires the row's own run, edit, toggle and delete writers", () => {
+  it("wires the row's own edit, run, yaml, toggle and delete writers", () => {
     const log: string[] = [];
     const items = cronMenuItems({ name: "digest", enabled: true }, deps(log));
     assert.deepEqual(ids(items), [
+      "cron:edit",
       "cron:run-now",
       "cron:edit-yaml",
       "cron:toggle",
@@ -193,7 +230,7 @@ describe("cron rows: Run now or Stop run, Edit as yaml, Pause or Resume, Delete"
       "cron:delete",
     ]);
     for (const item of items) (item as { run?: () => void }).run?.();
-    assert.deepEqual(log, ["run", "edit", "toggle", "delete"]);
+    assert.deepEqual(log, ["edit-job", "run", "edit", "toggle", "delete"]);
   });
 
   it("hides Delete on an agent-owned job - that file is not main's to delete", () => {
@@ -201,7 +238,19 @@ describe("cron rows: Run now or Stop run, Edit as yaml, Pause or Resume, Delete"
       { name: "wake", enabled: true, agent_owned: true },
       deps(),
     );
-    assert.deepEqual(ids(items), ["cron:run-now", "cron:edit-yaml", "cron:toggle"]);
+    assert.deepEqual(ids(items), ["cron:edit", "cron:run-now", "cron:edit-yaml", "cron:toggle"]);
+  });
+
+  it("the cron list's empty space offers one row: New scheduled job", () => {
+    const log: string[] = [];
+    const items = cronEmptyMenuItems({ newJob: () => log.push("new") });
+    assert.deepEqual(ids(items), ["cron:new"]);
+    assert.deepEqual(
+      items.map((e) => (e as { label?: string }).label),
+      ["New scheduled job"],
+    );
+    for (const item of items) (item as { run?: () => void }).run?.();
+    assert.deepEqual(log, ["new"]);
   });
 });
 
@@ -221,17 +270,29 @@ describe("the wiring: each row surface registers into the ONE shared menu", () =
     assert.match(sidebar, /stopSessionRun\(/);
   });
 
+  it("the sidebar's empty space right-clicks into the new-session builder", () => {
+    assert.match(sidebar, /<aside[\s\S]{0,140}@contextmenu="onListMenu"/);
+    assert.match(sidebar, /sessionEmptyMenuItems\(\{ newSession: \(\) => pickNew\(false\) \}\)/);
+  });
+
   it("the agents list hands its builder to the shared RegistryList", () => {
     assert.match(agents, /:row-menu="rowMenu"/);
     assert.match(agents, /agentMenuItems\(/);
+    assert.match(agents, /edit: \(\) => openAgentForm\(row\.name\)/, "Edit agent is the row's edit door");
     assert.match(agents, /stop: \(\) => void sleep\(row\.name\)/, "Sleep is the wake control");
     assert.match(list, /@contextmenu="onRowMenu\(\$event, r\)"/);
     assert.match(list, /props\.rowMenu\?\.\(r\)/);
   });
 
+  it("the agents list's empty space right-clicks into the new-agent builder", () => {
+    assert.match(agents, /class="agents-body"[\s\S]{0,80}@contextmenu="onListMenu"/);
+    assert.match(agents, /agentEmptyMenuItems\(/);
+  });
+
   it("the cron row right-clicks into the cron builder and shows the status dot", () => {
     assert.match(cron, /@contextmenu="onRowMenu\(\$event, j\)"/);
     assert.match(cron, /cronMenuItems\(/);
+    assert.match(cron, /editJob: \(\) => openCronForm\(j\.name\)/, "Edit scheduled job is the row's pencil door");
     assert.match(
       cron,
       /runNow: \(\) => void applyRun\(j, triggerJob\)/,
@@ -250,6 +311,11 @@ describe("the wiring: each row surface registers into the ONE shared menu", () =
       "Edit as yaml opens the crons.yaml tab through the ONE config-document door",
     );
     assert.match(cron, /cron-dot-\$\{cronDotOf\(j\)\}/, "the row wears its last fire's dot");
+  });
+
+  it("the cron list's empty space right-clicks into the new-job builder", () => {
+    assert.match(cron, /class="cron-body"[\s\S]{0,80}@contextmenu="onListMenu"/);
+    assert.match(cron, /cronEmptyMenuItems\(\{ newJob: \(\) => openCronForm\(\) \}\)/);
   });
 
   it("the cron row prints the result line the settings section prints, one shape", () => {

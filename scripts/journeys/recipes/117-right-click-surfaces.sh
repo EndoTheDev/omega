@@ -7,12 +7,15 @@
 # this step adds, through the REAL input pipeline - a real right-button press, the real
 # rows, and a real verb fired from each:
 #
-#   rows      a session row menus New session / Rename / Branch / Export / Copy id /
-#             Archive / Delete (Stop only on a running row), an agent row menus New
-#             agent (+ Sleep while it is awake, Delete only off the locked default), a
-#             cron row menus Run now-or-Stop run / Edit-as-yaml (the crons.yaml tab) /
-#             Pause-or-Resume / Delete - and Branch, Pause, Delete and New agent each DO
-#             their thing.
+#   rows      a session row menus Rename / Branch / Export / Copy id / Archive / Delete
+#             (Stop only on a running row), an agent row menus Edit agent (+ Sleep while
+#             it is awake, Delete only off the locked default), a cron row menus Edit
+#             scheduled job / Run now-or-Stop run / Edit-as-yaml (the crons.yaml tab) /
+#             Pause-or-Resume / Delete - and Edit, Branch, Pause, Delete and New agent
+#             each DO their thing.
+#   empty     a right-click on the empty space of the chats list menus New session, of the
+#             agents list New agent, and of the scheduled jobs list New scheduled job; each
+#             opens the surface's own create/edit door where one exists.
 #   statusbar every stat is a checked row, then the Reset row; a click hides one, a reload
 #             keeps it hidden, and the menu that stays on the bar shows it again.
 #   tabs      a secondary-sidebar chip hides (the strip keeps the rest), the hide
@@ -127,7 +130,7 @@ row_js="(() => {const row=[...document.querySelectorAll('.session-list li')].fin
 right_click_js "$row_js"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
 rows=$(menu_rows)
-assert_eq "$rows" "New session|Rename|Branch|Export|Copy id|Archive|Delete" "an idle session row menus New session, Rename, Branch, Export, Copy id, Archive, Delete - no Stop"
+assert_eq "$rows" "Rename|Branch|Export|Copy id|Archive|Delete" "an idle session row menus Rename, Branch, Export, Copy id, Archive, Delete - no New session, no Stop"
 step "ok: the session row's right-click opens the shared menu"
 
 ab press Escape >/dev/null 2>&1
@@ -135,6 +138,16 @@ if ! wait_js '(() => !document.querySelector(".context-menu"))()' 10; then
   die "Escape did not close the row menu"
 fi
 step "ok: Escape closes it"
+
+# the chats list's empty space (the list's own padding, off every row) menus New session
+right_click_js "(() => {const l=document.querySelector('.session-list'); if(!l) return ''; const r=l.getBoundingClientRect(); return Math.round(r.x+3)+' '+Math.round(r.y+r.height/2);})()"
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
+assert_eq "$(menu_rows)" "New session" "the chats list's empty space menus New session"
+click_row "New session"
+if ! wait_js '(() => {const t=[...document.querySelectorAll(".dock-pane .dock-tab")].find(x=>x.getAttribute("aria-selected")==="true"); const s=t?((t.querySelector(".dock-tab-title")||{}).textContent||""):""; return /new chat/i.test(s.trim());})()' 10; then
+  die "the chats list's New session row opened no new chat"
+fi
+step "ok: the chats list's empty space opens New session"
 
 right_click_js "$row_js"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
@@ -218,25 +231,73 @@ if ! wait_js "(() => {${TAB_NAME_JS} return [...document.querySelectorAll('.dock
 fi
 step "ok: the strip's right-click restores the chip"
 
-# --- 4. an agent row -----------------------------------------------------
+# --- 4. an agent row and the agents list's empty space -------------------
 chip_click "Agents"
 wait_js '(() => !!document.querySelector(".registry-rows"))()' 15
-right_click_js "(() => {const row=[...document.querySelectorAll('.registry-rows li')].find(r=>!!r.querySelector('.agents-main-badge')); if(!row) return ''; const r=row.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
+# the empty space of the list (the container's own padding, off every row) menus New agent
+right_click_js "(() => {const b=document.querySelector('.agents-body'); if(!b) return ''; const r=b.getBoundingClientRect(); return Math.round(r.x+3)+' '+Math.round(r.y+r.height/2);})()"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
-assert_eq "$(menu_rows)" "New agent" "the locked default agent offers New agent and no Delete"
+assert_eq "$(menu_rows)" "New agent" "the agents list's empty space menus New agent"
 click_row "New agent"
 if ! wait_js '(() => !!document.querySelector(".agents-create"))()' 10; then
-  die "the New agent row opened no create form"
+  die "the agents list's New agent row opened no create form"
 fi
-step "ok: an agent row menus New agent, and it opens the create form"
+clicked=$(jsq '(() => {const b=[...document.querySelectorAll(".agents-create .agents-editor-btn")].find(x=>(x.textContent||"").trim()==="cancel"); if(!b) return 0; b.click(); return 1})()')
+assert_eq "${clicked//\"/}" "1" "the agent create form's cancel button clicked"
+if ! wait_js '(() => !document.querySelector(".agents-create"))()' 10; then
+  die "the agent create form's cancel left the create pane open"
+fi
+step "ok: the agents list's empty space menus New agent, and it opens the create form"
 
-# --- 5. a cron row -------------------------------------------------------
+right_click_js "(() => {const row=[...document.querySelectorAll('.registry-rows li')].find(r=>!!r.querySelector('.agents-main-badge')); if(!row) return ''; const r=row.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
+assert_eq "$(menu_rows)" "Edit agent" "the locked default agent offers Edit agent and no Delete"
+click_row "Edit agent"
+if ! wait_js '(() => {const t=document.querySelector(".agents-formpane .agents-form-title"); return !!t && (t.textContent||"").includes("edit main")})()' 10; then
+  die "the Edit agent row opened no edit form for the locked default agent"
+fi
+closed=$(jsq '(() => {const p=[...document.querySelectorAll(".dock-pane")].find(x=>x.querySelector(".agents-formpane")); if(!p) return 0; const ts=[...p.querySelectorAll(".dock-tab")]; const a=ts.find(t=>t.getAttribute("aria-selected")==="true")||ts[0]; const c=a&&a.querySelector(".dock-tab-close"); if(!c) return 0; c.click(); return 1})()')
+assert_eq "${closed//\"/}" "1" "the agent edit form pane closed"
+if ! wait_js '(() => !document.querySelector(".agents-formpane"))()' 10; then
+  die "closing the agent edit form pane left it mounted"
+fi
+step "ok: an agent row menus Edit agent, and it opens that agent's edit form"
+
+# --- 5. a cron row and the scheduled jobs list's empty space -------------
 chip_click "cron"
 wait_js "(() => {const c=document.querySelector('.cron-list'); return !!c && (c.innerText||'').includes('$JOB')})()" 15
 row_js="(() => {const row=[...document.querySelectorAll('.cron-row')].find(r=>(r.innerText||'').includes('$JOB')); if(!row) return ''; const r=row.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
+# the empty space of the list (the container's own padding, off every row) menus New scheduled job
+right_click_js "(() => {const b=document.querySelector('.cron-body'); if(!b) return ''; const r=b.getBoundingClientRect(); return Math.round(r.x+3)+' '+Math.round(r.y+r.height/2);})()"
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
+assert_eq "$(menu_rows)" "New scheduled job" "the scheduled jobs list's empty space menus New scheduled job"
+click_row "New scheduled job"
+if ! wait_js '(() => {const t=document.querySelector(".cron-editor-title"); return !!t && (t.textContent||"").includes("add cron job")})()' 10; then
+  die "the New scheduled job row opened no create form"
+fi
+clicked=$(jsq '(() => {const b=[...document.querySelectorAll(".cron-editor-btn")].find(x=>(x.textContent||"").trim()==="cancel"); if(!b) return 0; b.click(); return 1})()')
+assert_eq "${clicked//\"/}" "1" "the cron create form's cancel button clicked"
+if ! wait_js '(() => !document.querySelector(".cron-editor"))()' 10; then
+  die "the cron create form's cancel left the create pane open"
+fi
+step "ok: the scheduled jobs list's empty space menus New scheduled job, and it opens the create form"
+
 right_click_js "$row_js"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
-assert_eq "$(menu_rows)" "Run now|Edit as yaml|Pause|Delete" "an enabled cron row menus Run now, Edit as yaml, Pause and Delete"
+assert_eq "$(menu_rows)" "Edit scheduled job|Run now|Edit as yaml|Pause|Delete" "an enabled cron row menus Edit scheduled job, Run now, Edit as yaml, Pause and Delete"
+click_row "Edit scheduled job"
+if ! wait_js "(() => {const t=document.querySelector('.cron-editor-title'); return !!t && (t.textContent||'').includes('edit $JOB')})()" 10; then
+  die "the Edit scheduled job row opened no edit form for $JOB"
+fi
+clicked=$(jsq '(() => {const b=[...document.querySelectorAll(".cron-editor-btn")].find(x=>(x.textContent||"").trim()==="cancel"); if(!b) return 0; b.click(); return 1})()')
+assert_eq "${clicked//\"/}" "1" "the cron edit form's cancel button clicked"
+if ! wait_js '(() => !document.querySelector(".cron-editor"))()' 10; then
+  die "the cron edit form's cancel left the edit pane open"
+fi
+step "ok: a cron row menus Edit scheduled job, and it opens that job's edit form"
+
+right_click_js "$row_js"
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
 click_row "Pause"
 if ! wait_js "(() => [...document.querySelectorAll('.cron-row.disabled')].some((r)=>(r.innerText||'').includes('$JOB')))()" 15; then
   die "the Pause row did not pause $JOB"
@@ -245,7 +306,7 @@ step "ok: Pause runs the row's own toggle route"
 
 right_click_js "$row_js"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
-assert_eq "$(menu_rows)" "Run now|Edit as yaml|Resume|Delete" "a paused cron row menus Resume - Edit as yaml sits above it (the toggle verb follows the state, Run now stays offered)"
+assert_eq "$(menu_rows)" "Edit scheduled job|Run now|Edit as yaml|Resume|Delete" "a paused cron row menus Edit scheduled job, Run now, Edit as yaml, Resume and Delete - the toggle verb follows the state"
 click_row "Delete"
 # the row menu's Delete opens the job form pane un-armed: the form's own danger button
 # is the two-step delete guard (delete job, then confirm delete?).

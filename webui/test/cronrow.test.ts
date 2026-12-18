@@ -189,6 +189,7 @@ describe("the cron console row, mounted", () => {
   it("right-clicks into the cron builder with Run now and Edit as yaml", async () => {
     const mounted = await mountRow([row()]);
     assert.deepEqual(await openRowMenu(mounted.state), [
+      "cron:edit",
       "cron:run-now",
       "cron:edit-yaml",
       "cron:toggle",

@@ -1,16 +1,19 @@
-// omega webui: the cron tab row's right-click rows.
+// omega webui: the cron tab row's right-click rows and its empty-space row.
 //
-// EXISTING VERBS ONLY: Run now is POST /cron/run (one fire the schedule did not order),
+// EXISTING VERBS ONLY: Edit scheduled job opens the job's form pane (the row's pencil),
+// Run now is POST /cron/run (one fire the schedule did not order),
 // Stop run is POST /cron/stop (cancels the fire in flight - offered only while the row
 // carries the live mark), Edit as yaml opens the crons.yaml tab through the config-document
 // door (a read-only document still opens, read-only: the door carries that state itself),
 // Pause/Resume is POST /cron/toggle (the row's own pill) and Delete is POST /cron/delete,
 // opening the tab's existing armed confirm. A job an agent home owns is not in main's
-// crons.yaml, so the delete route cannot touch it and the row offers none.
+// crons.yaml, so the delete route cannot touch it and the row offers none. A right-click on
+// the list's empty space opens the create form.
 
 import type { ContextMenuEntry } from "../../../webui/app/composables/contextMenu.ts";
 
 export interface CronMenuDeps {
+  editJob: () => void;
   runNow: () => void;
   stopRun: () => void;
   editYaml: () => void;
@@ -18,11 +21,17 @@ export interface CronMenuDeps {
   remove: () => void;
 }
 
+export interface CronNewMenuDeps {
+  newJob: () => void;
+}
+
 export function cronMenuItems(
   job: { name: string; enabled: boolean; agent_owned?: boolean; running?: boolean },
   deps: CronMenuDeps,
 ): ContextMenuEntry[] {
-  const items: ContextMenuEntry[] = [];
+  const items: ContextMenuEntry[] = [
+    { id: "cron:edit", label: "Edit scheduled job", run: deps.editJob },
+  ];
   if (job.running) {
     items.push({ id: "cron:stop-run", label: "Stop run", danger: true, run: deps.stopRun });
   } else {
@@ -35,4 +44,8 @@ export function cronMenuItems(
     items.push({ id: "cron:delete", label: "Delete", danger: true, run: deps.remove });
   }
   return items;
+}
+
+export function cronEmptyMenuItems(deps: CronNewMenuDeps): ContextMenuEntry[] {
+  return [{ id: "cron:new", label: "New scheduled job", run: deps.newJob }];
 }

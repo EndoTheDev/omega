@@ -436,7 +436,9 @@
           </button>
         </div>
       </TabBand>
-      <div class="agents-body">
+      <div
+        class="agents-body"
+        @contextmenu="onListMenu">
       <p
         v-if="notice"
         class="agents-status">{{ notice }}</p>
@@ -654,11 +656,11 @@ import {
 } from "./wakeRows.ts";
 import type { ModelProviderSection, RegistryRow } from "~/composables/omega";
 import { AUX_DEFAULT_VALUE, knobModelValue } from "~/composables/modelCatalog";
-import type { ContextMenuEntry } from "~/composables/contextMenu";
+import { openContextMenu, type ContextMenuEntry } from "~/composables/contextMenu";
 import Icon from "~/components/ui/Icon.vue";
 import ModelSelect from "~/components/chat/ModelSelect.vue";
 import SwitchControl from "~/components/ui/SwitchControl.vue";
-import { agentMenuItems } from "./agentMenu";
+import { agentEmptyMenuItems, agentMenuItems } from "./agentMenu";
 import {
   PANEL_JSON_HEADERS,
   panelCheck,
@@ -916,7 +918,7 @@ const deleteError = reactive<Record<string, string>>({});
 // the list's exposed fold, so the menu's Delete can land on the row's own confirm
 const listEl = ref<{ openDetail: (name: string) => void } | null>(null);
 
-/** THE ROW MENU: New agent opens the panel's one create form; Delete opens the row's own
+/** THE ROW MENU: Edit agent opens the panel's edit form; Delete opens the row's own
     confirm (never a second confirm), and the locked default agent offers neither danger nor
     a duplicate home. */
 function rowMenu(row: RegistryRow): ContextMenuEntry[] {
@@ -928,16 +930,30 @@ function rowMenu(row: RegistryRow): ContextMenuEntry[] {
       awake: !!roster && rowStatusOf(row.name) !== "sleeping",
     },
     {
-      newAgent: () => {
-        openAgentForm();
-        createError.value = "";
-      },
+      edit: () => openAgentForm(row.name),
       stop: () => void sleep(row.name),
       remove: () => {
         listEl.value?.openDetail(row.name);
         deleting.value = row.name;
       },
     },
+  );
+}
+
+/** THE EMPTY-SPACE MENU: a right-click off every row opens the panel's create form. */
+function onListMenu(e: MouseEvent) {
+  const target = e.target as Element | null;
+  if (target?.closest?.(".reg-row, button, input, select, textarea, a")) return;
+  e.preventDefault();
+  void openContextMenu(
+    e.clientX,
+    e.clientY,
+    agentEmptyMenuItems({
+      newAgent: () => {
+        openAgentForm();
+        createError.value = "";
+      },
+    }),
   );
 }
 
