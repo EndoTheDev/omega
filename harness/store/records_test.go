@@ -734,3 +734,92 @@ func TestADamagedCompleteLineDoesNotStopNewRecords(t *testing.T) {
 		t.Fatalf("panel read after the append = %v, want the damaged file still reported", err)
 	}
 }
+
+// TestAFirstRecordOfAPartIsNotComparedAcrossTheBoundary: the first record of a part file can
+// be marked with no text of its own. The comparison reads that part only - the reader
+// resolves a mark inside one file - so the next call stores its full text and the panel
+// shows it.
+func TestAFirstRecordOfAPartIsNotComparedAcrossTheBoundary(t *testing.T) {
+	ctx := context.Background()
+	old := recordPartBytes
+	recordPartBytes = 300
+	defer func() { recordPartBytes = old }()
+	s, _ := openRecordsTestStore(t)
+	if err := s.CreateSession(ctx, "chat-boundary", "", "boundary"); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	shared := strings.Repeat("the same section text ", 10)
+	capture := func(id string) core.ModelCapture {
+		return core.ModelCapture{
+			ID: id, Session: "chat-boundary", At: core.NowISO(), Status: "ok", Bytes: len(shared),
+			Sections: []core.CaptureSection{
+				{Name: "basic instructions", Order: 1, Tokens: 5, Bytes: len(shared), Text: shared},
+			},
+		}
+	}
+	for _, id := range []string{"cap-a", "cap-b", "cap-c"} {
+		if err := s.AppendCapture(ctx, "chat-boundary", capture(id)); err != nil {
+			t.Fatalf("append %s: %v", id, err)
+		}
+	}
+	parts, err := s.recordParts("chat-boundary")
+	if err != nil {
+		t.Fatalf("record parts: %v", err)
+	}
+	if len(parts) < 2 {
+		t.Fatalf("parts = %d, want at least 2 (the part boundary did not land)", len(parts))
+	}
+	byID := map[string]struct {
+		part int
+		line recordLine
+	}{}
+	for i, p := range parts {
+		raw, err := os.ReadFile(p.path)
+		if err != nil {
+			t.Fatalf("read part %d: %v", i, err)
+		}
+		for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
+			var rec recordLine
+			if err := json.Unmarshal([]byte(line), &rec); err != nil {
+				t.Fatalf("decode part %d line: %v", i, err)
+			}
+			byID[rec.Capture.ID] = struct {
+				part int
+				line recordLine
+			}{i, rec}
+		}
+	}
+	b, ok := byID["cap-b"]
+	if !ok {
+		t.Fatal("cap-b not found in the parts")
+	}
+	if got := b.line.Capture.Sections[0]; !got.TextSameAsPrevious || got.Text != "" {
+		t.Fatalf("cap-b section = %+v, want the mark with no text of its own", got)
+	}
+	// The probe shape only bites when cap-b is the first record of its part.
+	rawB, err := os.ReadFile(parts[b.part].path)
+	if err != nil {
+		t.Fatalf("read cap-b part: %v", err)
+	}
+	if first := strings.SplitN(string(rawB), "\n", 2)[0]; !strings.Contains(first, `"cap-b"`) {
+		t.Fatalf("cap-b is not the first record of part %d: %s", b.part+1, first)
+	}
+	c, ok := byID["cap-c"]
+	if !ok {
+		t.Fatal("cap-c not found in the parts")
+	}
+	if got := c.line.Capture.Sections[0]; got.TextSameAsPrevious || got.Text != shared {
+		t.Fatalf("cap-c section = %+v, want the full text", got)
+	}
+	back, err := s.Captures(ctx, "chat-boundary", 0)
+	if err != nil {
+		t.Fatalf("captures: %v", err)
+	}
+	if len(back) != 3 {
+		t.Fatalf("captures = %d, want 3", len(back))
+	}
+	panelC := back[2]
+	if panelC.ID != "cap-c" || len(panelC.Sections) != 1 || panelC.Sections[0].Text != shared {
+		t.Fatalf("panel record = %+v, want cap-c with its full text", panelC)
+	}
+}

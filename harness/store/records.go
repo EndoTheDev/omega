@@ -165,32 +165,28 @@ func (s *Store) appendRecord(ctx context.Context, sessionID string, capture core
 }
 
 // previousRecord reads the chat's newest record to compare the next one against. It cuts a
-// torn tail first, as the append does, then reads the newest part from the end backwards
-// only as far as a marked section needs: a mark carries no text in the file, and its text
-// is the nearest earlier record's at the same seat. A mark with no earlier text in the
-// part - the first record of a part file - leaves no text to compare with. A missing,
-// damaged or unreadable part answers no previous record: the comparison must never stop
-// the write, and the reader still reports the damage.
+// torn tail first, as the append does, then reads the newest part only, from the end
+// backwards as far as a marked section needs: a mark carries no text in the file, and its
+// text is the nearest earlier record's at the same seat. A mark with no earlier text in the
+// part - the first record of a part file - leaves no text to compare with. The reader
+// resolves marks inside one file only, so a comparison across a part boundary would mark
+// text the panel can never recover. A missing, damaged or unreadable part answers no
+// previous record: the comparison must never stop the write, and the reader still reports
+// the damage.
 func (s *Store) previousRecord(sessionID string) *core.ModelCapture {
 	parts, err := s.recordParts(sessionID)
+	if err != nil || len(parts) == 0 {
+		return nil
+	}
+	last := parts[len(parts)-1]
+	if err := cutTornRecordTail(last.path); err != nil {
+		return nil
+	}
+	rec, err := readLastRecord(last.path)
 	if err != nil {
 		return nil
 	}
-	for i := len(parts) - 1; i >= 0; i-- {
-		if i == len(parts)-1 {
-			if err := cutTornRecordTail(parts[i].path); err != nil {
-				return nil
-			}
-		}
-		rec, err := readLastRecord(parts[i].path)
-		if err != nil {
-			return nil
-		}
-		if rec != nil {
-			return rec
-		}
-	}
-	return nil
+	return rec
 }
 
 // readLastRecord reads a part's newest record without parsing the whole file. It walks the
