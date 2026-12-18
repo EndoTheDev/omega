@@ -839,10 +839,10 @@
     gap: 6px;
   }
   .agentchat-confirm-go {
-    background: var(--err);
+    background: none;
     border: 1px solid var(--err);
     border-radius: 6px;
-    color: var(--text-on-accent);
+    color: var(--err);
     font: inherit;
     font-size: 10px;
     padding: 3px 10px;
@@ -850,7 +850,7 @@
   }
   .agentchat-confirm-cancel {
     background: none;
-    border: 1px solid var(--z2);
+    border: 1px solid var(--stroke);
     border-radius: 6px;
     color: var(--text-dim);
     font: inherit;
