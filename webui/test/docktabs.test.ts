@@ -148,13 +148,17 @@ describe("middle-click closes a tab: the X door, never the strip's scroll", () =
     assert.match(pane, /if \(lastTabLocked\.value\) return;/, "the X's lock guards the middle click");
   });
 
-  it("the door closes an ordinary tab and refuses the last tab", () => {
+  it("the door closes an ordinary tab and refuses the last main pane's lone tab", () => {
     const base = makePane("chat");
     const two = openTab(base, base.id, { component: "files" });
     assert.equal(findPane(two, base.id)!.tabs.length, 2);
     const after = closeTab(two, base.id, 0);
     assert.equal(findPane(after, base.id)!.tabs.length, 1, "an ordinary tab closes");
-    assert.equal(lastTabLocked(base), true);
-    assert.equal(closeTab(base, base.id, 0), base, "the last tab is refused, never a half-close");
+    assert.equal(lastTabLocked(base, base), true);
+    assert.equal(
+      closeTab(base, base.id, 0),
+      base,
+      "the last main pane's lone tab is refused, never a half-close",
+    );
   });
 });

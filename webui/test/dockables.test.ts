@@ -845,7 +845,16 @@ describe("dock store: the pane-model reset", () => {
     const before = serialize(dock.tree.value);
     dock.closeTab(chatPane.id, 0);
     await flush();
-    assert.equal(serialize(dock.tree.value), before, "the lone tab refuses the close");
+    assert.notEqual(serialize(dock.tree.value), before, "the close landed");
+    assert.ok(
+      !panes(dock.tree.value).some((p) => p.id === chatPane.id),
+      "a secondary pane closes with its last tab",
+    );
+    assert.equal(
+      panes(dock.tree.value).filter((p) => p.edge === undefined).length,
+      1,
+      "the last main pane stays",
+    );
   });
 
   it("a settings tab closes through the store like chat (t_00e4a784)", async () => {

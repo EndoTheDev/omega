@@ -352,8 +352,9 @@ the store does the rest.
   first, so the verbs act on the thing the user pointed at.
 - **Dock tabs are the first surface** (`dockTabMenuItems` in
   `composables/dockables.ts`): Close and Close others. Close follows the
-  tab's own X - absent on an uncloseable component and on the locked
-  last tab; Close others appears only when another closable tab exists.
+  tab's own X - absent on an uncloseable component and on the last main
+  pane's locked lone tab; Close others appears only when another closable
+  tab exists.
 - **Sidebar rows are the second** (`sessionMenuItems`,
   `agentMenuItems`, `cronMenuItems`, one pure builder per capsule's
   `ui/` dir): a session row menus New session, Rename (the row's
@@ -502,8 +503,9 @@ Everything else animates through `transition`, not keyframes.
   auto-close) refuse it as a no-op - the main area never reaches zero
   panes. The pane X shows on hover and only while another MAIN pane
   exists (pinned shells don't count toward that census). **The last tab of
-  a pane never closes** (see THE LOCKED LAST TAB below): that is how the
-  pane stays non-empty, so nothing is seated in its place.
+  a main pane closes when another main pane is open, and the pane closes
+  with it; only the last main pane's lone tab stays locked** (see THE
+  LOCKED LAST TAB below), so nothing is seated in a closed pane's place.
 - **THE CHIP LABEL RULE**: a chip sheds its title only when the strip is
   short of room - a sidebar pane (the rail's whole job) or any pane
   narrower than `NARROW_MAX_PX` (360, `composables/narrow.ts`). A bottom
@@ -557,10 +559,12 @@ Everything else animates through `transition`, not keyframes.
   the view opens as its own tab. The context menu's `Unstack <view>` row stays the
   non-drag door. The old HTML5 member drag (`ROW_MIME`) is retired with it.
 - **THE LOCKED LAST TAB** (the live eyeball on commit
-  8eabefc7's never-zero placeholder): a pane's LAST
-  tab is locked. `closeTab` refuses the request and `DockPane`'s
-  `tabClosable` renders no X on the lone tab, so no close can empty a
-  pane. The `newtab` placeholder that used to seat in the
+  8eabefc7's never-zero placeholder): the LAST main pane's lone tab is
+  locked. `closeTab` refuses the request and `DockPane`'s X renders
+  dimmed and disabled there, so the main area never reaches zero panes.
+  The last tab of any other main pane closes, and the pane closes with
+  it, for every closable tab kind and every split direction. The `newtab`
+  placeholder that used to seat in the
   emptied pane is RETIRED: a blank "New Tab" body was the "empty bad
   looking space" a closed chat left behind. Nothing is minted to fill
   an empty pane - a pane a GESTURE leaves empty (a fresh split group, a

@@ -312,7 +312,7 @@
     return isClosableTab(t.component);
   }
   // the SAME predicate closeTab's guard reads, so the dimmed surface cannot drift from it
-  const lastTabLocked = computed(() => lastTabLockedIn(props.node));
+  const lastTabLocked = computed(() => lastTabLockedIn(api.tree.value, props.node));
   function onTabClose(index: number) {
     if (lastTabLocked.value) return;
     api.closeTab(props.node.id, index);
@@ -352,6 +352,7 @@
       dockTabMenuItems(props.node, index, {
         close: () => api.closeTab(props.node.id, index),
         closeOthers: () => closeOtherTabs(index),
+        lastTabLocked: lastTabLocked.value,
         ...(secondary
           ? {
               hide: () => api.setTabHidden(props.node.tabs[index]!.component, true),
@@ -413,7 +414,8 @@
   }
 
   // Descending, so every index not yet visited is still the one the store holds: closeTab
-  // refuses an uncloseable tab and the locked last tab, so the pane never empties.
+  // refuses an uncloseable tab and the last main pane's locked tab, and the selected tab is
+  // never closed, so this pane never empties.
   function closeOtherTabs(index: number) {
     const count = props.node.tabs.length;
     for (let i = count - 1; i >= 0; i -= 1) {
@@ -704,8 +706,8 @@
 
   // THE ACTIVE TAB'S CLOSE: an icon-only chip renders no inline X (chipSeats), so the
   // pane-actions menu is that chip's close door - the same tab:close verb a right-click
-  // carries. One tab left keeps the dock's refusal: the row is absent exactly where the X
-  // would be dimmed, never a verb that silently does nothing.
+  // carries. The last main pane's lone tab keeps the dock's refusal: the row is absent exactly
+  // where the X would be dimmed, never a verb that silently does nothing.
   function activeTabRows(): ContextMenuItem[] {
     const index = activeIndex.value;
     const tab = props.node.tabs[index];

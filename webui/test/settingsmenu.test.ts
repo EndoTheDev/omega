@@ -51,7 +51,8 @@ describe("the wiring: the settings pane registers into the shared store", () => 
   it("app.vue hands the dock's own refusal down and closes through closeTab", () => {
     assert.match(app, /:can-close="settingsClosable\(pane\)"/);
     assert.match(app, /@close="closeSettingsTab\(pane\)"/);
-    assert.match(app, /function settingsClosable\(paneId: string\): boolean \{[\s\S]*?lastTabLocked\(pane\)/);
+    assert.match(app, /function settingsClosable\(paneId: string\): boolean \{[\s\S]*?lastTabLocked\(dock\.tree\.value, pane\)/);
+    assert.match(app, /function closeSettingsTab\(paneId: string\) \{[\s\S]*?lastTabLocked\(dock\.tree\.value, pane\)/);
     assert.match(app, /function closeSettingsTab\(paneId: string\) \{[\s\S]*?dock\.closeTab\(pane\.id, index\)/);
   });
 });

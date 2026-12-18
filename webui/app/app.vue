@@ -2055,17 +2055,17 @@
     dock.openSingleton(paneId, "settings");
   }
 
-  // the settings tab's own right-click Close: the SAME refusal its X reads - a pane holding
-  // only Settings is the locked last tab, so no row is offered there.
+  // the settings tab's own right-click Close: the SAME refusal its X reads - the last main
+  // pane's lone tab is locked, so no row is offered there.
   function settingsClosable(paneId: string): boolean {
     const pane = findPane(dock.tree.value, paneId);
-    if (!pane || lastTabLocked(pane)) return false;
+    if (!pane || lastTabLocked(dock.tree.value, pane)) return false;
     return pane.tabs.some((t) => t.component === "settings");
   }
 
   function closeSettingsTab(paneId: string) {
     const pane = findPane(dock.tree.value, paneId);
-    if (!pane || lastTabLocked(pane)) return;
+    if (!pane || lastTabLocked(dock.tree.value, pane)) return;
     const index = pane.tabs.findIndex((t) => t.component === "settings");
     if (index < 0) return;
     dock.closeTab(pane.id, index);
@@ -2103,8 +2103,7 @@
     dock.openFormPane("agentform", { name });
   }
   // a create closes its own pane so the roster is what stands again; an edit keeps the
-  // pane open with its saved line. A pane whose only tab is the form closes whole - a
-  // pane's last tab never closeTab's.
+  // pane open with its saved line. A pane whose only tab is the form closes whole.
   function onAgentFormCloseEvent(e: Event) {
     const detail = (e as CustomEvent).detail as { name?: unknown } | undefined;
     const name = typeof detail?.name === "string" ? detail.name : "";
@@ -2129,7 +2128,7 @@
     dock.openFormPane("cronform", { name });
   }
   // a save, a delete or a cancel closes its own pane so the list is what stands again. A
-  // pane whose only tab is the form closes whole - a pane's last tab never closeTab's.
+  // pane whose only tab is the form closes whole.
   function onCronFormCloseEvent(e: Event) {
     const detail = (e as CustomEvent).detail as { name?: unknown } | undefined;
     const name = typeof detail?.name === "string" ? detail.name : "";
@@ -2172,7 +2171,7 @@
     if (!pane) return;
     const tab = pane.tabs[pane.active];
     if (!tab || !isClosableTab(tab.component)) return;
-    if (pane.tabs.length <= 1) return; // the locked last tab
+    if (lastTabLocked(dock.tree.value, pane)) return;
     dock.closeTab(pane.id, pane.active);
   }
 

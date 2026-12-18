@@ -474,6 +474,9 @@ export function isClosableTab(id: DockComponentName): boolean {
 export interface DockTabMenuDeps {
   close: () => void;
   closeOthers: () => void;
+  /** the dock's lock for this tab's pane (last main pane's lone tab); absent falls back to
+   *  the pane-local lone-tab rule. */
+  lastTabLocked?: boolean;
   /**
    * present ONLY on the secondary sidebar's strip: hiding is a visibility flag, never a
    * close - the tab keeps its seat and its state, the chip just stops rendering.
@@ -496,7 +499,8 @@ export interface MenuTab {
 /**
  * THE DOCK TAB MENU (the shared context menu's first surface). A row is offered only where it
  * would act: Close is the tab's own X, so it follows the X's two refusals (an uncloseable
- * component, and the locked last tab), and Close others needs another closable tab to close.
+ * component, and the last main pane's locked lone tab), and Close others needs another closable
+ * tab to close.
  * Hide rides the same law on the other axis: a strip always keeps one chip, so the surface
  * that restores the rest stays on screen. Unstack names the container's views: the verb acts
  * on one, so a two-view host reads as two rows, never an ambiguous "unstack all". An empty
@@ -511,7 +515,8 @@ export function dockTabMenuItems(
   if (!tab) return [];
   const items: ContextMenuEntry[] = [];
   const closable = (component: string) => isClosableTab(component as DockComponentName);
-  if (closable(tab.component) && pane.tabs.length > 1) {
+  const lastLocked = deps.lastTabLocked ?? pane.tabs.length <= 1;
+  if (closable(tab.component) && !lastLocked) {
     items.push({ id: "tab:close", label: "Close", run: deps.close });
   }
   const others = pane.tabs.some((t, i) => i !== index && closable(t.component));
