@@ -8,6 +8,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -449,23 +451,41 @@ func TestPSListsAScheduledJobFire(t *testing.T) {
 		t.Errorf("cron --json row = %+v, want kind cron, empty log and an age", cronRow)
 	}
 
-	// The owning omega's side: watch the stop request arrive, then clear the live record
-	// the way its runner does when the fire's context is cancelled.
+	// The owning omega's side: watch the key's final stop request file (cron's keyToken
+	// name) until it carries the request, then clear the live record the way its runner
+	// does when the fire's context is cancelled. A temp file the atomic writer is still
+	// renaming into place is not a request.
 	reqSeen := make(chan string, 1)
 	stopDir := filepath.Join(home, "data", "cron-stop")
+	sum := sha256.Sum256([]byte("nightly"))
+	reqPath := filepath.Join(stopDir, hex.EncodeToString(sum[:6])+".json")
 	go func() {
 		deadline := time.Now().Add(testWaitTimeout)
-		for time.Now().Before(deadline) {
-			entries, rerr := os.ReadDir(stopDir)
-			if rerr == nil && len(entries) > 0 {
-				data, _ := os.ReadFile(filepath.Join(stopDir, entries[0].Name()))
-				_ = os.Remove(record)
-				reqSeen <- string(data)
+		for {
+			data, rerr := os.ReadFile(reqPath)
+			if rerr == nil && len(data) > 0 {
+				// The stopping process polls the live record while this goroutine removes
+				// it; a remove that lands during that read fails on Windows, so retry until
+				// the record is gone.
+				for {
+					ferr := os.Remove(record)
+					if ferr == nil || os.IsNotExist(ferr) {
+						reqSeen <- string(data)
+						return
+					}
+					if !time.Now().Before(deadline) {
+						reqSeen <- ""
+						return
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+			}
+			if !time.Now().Before(deadline) {
+				reqSeen <- ""
 				return
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		reqSeen <- ""
 	}()
 
 	stopOut, err := runCaptured(t, "stop", "nightly")

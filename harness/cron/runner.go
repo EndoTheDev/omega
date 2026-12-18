@@ -1484,7 +1484,9 @@ func (r *Runner) StopFire(key string) error {
 
 // writeStopRequest queues one stop for the owning runner. The owner pid rides the record
 // so a request the owner never drains cannot cancel a later fire of the same job in
-// another omega.
+// another omega. Two stops of one key can collide on the rename, and the owner can be
+// draining the file while a stop replaces it; a record already on disk is the same stop,
+// and a transient collision is retried.
 func (r *Runner) writeStopRequest(key string, ownerPID int) error {
 	dir := r.stopRequestDir()
 	if dir == "" {
@@ -1500,7 +1502,20 @@ func (r *Runner) writeStopRequest(key string, ownerPID int) error {
 	if err != nil {
 		return err
 	}
-	return agent.WriteFileAtomic(filepath.Join(dir, keyToken(key)+".json"), data, 0o644)
+	path := filepath.Join(dir, keyToken(key)+".json")
+	var werr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if werr = agent.WriteFileAtomic(path, data, 0o644); werr == nil {
+			return nil
+		}
+		if existing, rerr := os.ReadFile(path); rerr == nil && string(existing) == string(data) {
+			return nil
+		}
+	}
+	return werr
 }
 
 // applyStopRequests drains the queued stops addressed to this process: one request
