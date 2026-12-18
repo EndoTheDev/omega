@@ -257,9 +257,12 @@ resolution mirror the one command law every surface follows:
     features, toggles, skills and inherit lists fill the form in three
     checkbox columns on a wide pane (two and then one as it narrows).
   - **Save.** The save bar stays in view at the bottom of the pane while the
-    form scrolls behind it: `save agent`, `cancel`, and on the edit form
-    `delete agent` in the danger colour (the same two-step armed confirm the
-    list row uses). Create posts the definition (name, description, model,
+    form scrolls behind it: `create agent` and `cancel` on the create form;
+    `save agent`, `cancel` and `delete agent` in the danger colour (the same
+    two-step armed confirm the list row uses) on the edit form. The save
+    result renders in the bar beside the buttons (`editMsg`, the create error,
+    the delete error), never at the end of the scroll behind the lists. Create
+    posts the definition (name, description, model,
     mode, the OFF switches; `POST /agents/wake` carries name, directive and
     schedule and the definition fields follow as a `PUT /agents/{name}`);
     edit PUTs the diff of the same fields (`mode` and the off-switch `switches`

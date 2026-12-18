@@ -53,7 +53,7 @@
         role="option"
         :aria-selected="model === AUX_DEFAULT_VALUE"
         :class="{ current: model === AUX_DEFAULT_VALUE }"
-        title="follow the model the current chat runs"
+        :title="inheritTitle ?? 'follow the model the current chat runs'"
         @click="pickInherit()"
         @keydown.escape.stop.prevent="close()"
         @keydown.down.prevent="focusRow(0)">
@@ -228,6 +228,8 @@
     inheritRow?: boolean;
     /** the inherit row's label; the default voice is the settings one. */
     inheritLabel?: string;
+    /** the inherit row's tooltip; the default voice is the composer's chat. */
+    inheritTitle?: string;
     /** the chip's face while the inherit row is the value; the default voice is the settings one. */
     inheritChip?: string;
     /** the chip's accessible name when the visible face is not enough (the agent form's "model name"). */

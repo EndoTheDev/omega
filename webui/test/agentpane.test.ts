@@ -735,6 +735,51 @@ describe("the agent form layout", () => {
     edit.unmount();
   });
 
+  it("the save result renders in the pinned save bar, not behind the lists", () => {
+    const panel = src();
+    const createStart = panel.indexOf('class="agents-create"');
+    const createSlice = panel.slice(createStart, panel.indexOf("<!-- THE SAME PANE", createStart));
+    const createScroll = createSlice.slice(
+      createSlice.indexOf('class="agents-form-scroll"'),
+      createSlice.indexOf('class="agents-savebar"'),
+    );
+    const createBar = createSlice.slice(createSlice.indexOf('class="agents-savebar"'));
+    assert.doesNotMatch(createScroll, /createError/, "create: the error is not behind the lists");
+    assert.match(
+      createBar,
+      /<p\s+v-if="createError"\s+class="agents-editor-error">\{\{ createError \}\}<\/p>/,
+      "create: the error rides the save bar",
+    );
+
+    const editStart = panel.indexOf('class="agents-edit"');
+    const editSlice = panel.slice(editStart, panel.indexOf("</form>", editStart));
+    const editScroll = editSlice.slice(
+      editSlice.indexOf('class="agents-form-scroll"'),
+      editSlice.indexOf('class="agents-savebar"'),
+    );
+    const editBar = editSlice.slice(editSlice.indexOf('class="agents-savebar"'));
+    assert.doesNotMatch(
+      editScroll,
+      /agents-edit-msg/,
+      "edit: the save result is not behind the lists",
+    );
+    assert.match(
+      editBar,
+      /<p\s+v-if="editMsg\[formName\]"\s+class="agents-edit-msg">\{\{ editMsg\[formName\] \}\}<\/p>/,
+      "edit: the save result rides the save bar",
+    );
+    assert.match(
+      editBar,
+      /<span\s+v-if="deleteError\[formName\]"\s+class="agents-editor-error">/,
+      "delete: the error rides the save bar too",
+    );
+    assert.match(
+      panel,
+      /\.agents-savebar \{[\s\S]{0,120}?flex: none;/,
+      "the bar never scrolls out of view",
+    );
+  });
+
   it("the model picker lists the models with the search and its first entry inherits from main", async () => {
     const { state, unmount } = await mountForm({ formAgent: "scout" });
     assert.deepEqual(state.modelNames, ["glm-5.4", "llama3", "qwen3"], "GET /models feeds the picker");
@@ -757,6 +802,16 @@ describe("the agent form layout", () => {
       2,
     );
     assert.equal((panel.match(/inherit-chip="main"/g) ?? []).length, 2);
+    assert.equal(
+      (panel.match(/inherit-title="follow the model the main agent runs"/g) ?? []).length,
+      2,
+      "the inherit row's tooltip names the main agent, not the chat",
+    );
+    assert.equal(
+      (panel.match(/@refresh-models="loadModels"/g) ?? []).length,
+      2,
+      "refresh models re-reads the catalog in both forms",
+    );
     assert.match(panel, /aria-label="model name"/);
 
     const picker = read("app/components/chat/ModelSelect.vue");
@@ -764,6 +819,11 @@ describe("the agent form layout", () => {
     assert.match(picker, /placeholder="filter models"/);
     assert.match(picker, /v-if="inheritRow"/, "the inherit row renders");
     assert.match(picker, /\{\{ inheritLabel \?\? INHERIT_LABEL \}\}/);
+    assert.match(
+      picker,
+      /:title="inheritTitle \?\? 'follow the model the current chat runs'"/,
+      "the inherit tooltip is a prop with the composer's voice as the floor",
+    );
     assert.ok(
       picker.indexOf("model-inherit") < picker.indexOf('class="model-body"'),
       "the inherit row is the first entry, above every provider section",

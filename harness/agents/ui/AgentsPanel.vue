@@ -99,10 +99,12 @@
                 :inherit-row="true"
                 inherit-label="inherit from main"
                 inherit-chip="main"
+                inherit-title="follow the model the main agent runs"
                 label="model name"
                 aria-label="model name"
                 drop="down"
-                @update:model="onCreateModelPick" />
+                @update:model="onCreateModelPick"
+                @refresh-models="loadModels" />
               <p
                 v-if="!create.model_name"
                 class="agents-field-note">{{ createModelNote }}</p>
@@ -141,9 +143,6 @@
               </div>
             </div>
           </div>
-          <p
-            v-if="createError"
-            class="agents-editor-error">{{ createError }}</p>
         </div>
         <div class="agents-savebar">
           <button
@@ -154,6 +153,9 @@
             class="agents-editor-btn"
             type="button"
             @click="cancelForm">cancel</button>
+          <p
+            v-if="createError"
+            class="agents-editor-error">{{ createError }}</p>
         </div>
       </form>
       <!-- THE SAME PANE for an existing agent: the definition-layer editor, pre-filled. -->
@@ -246,10 +248,12 @@
                   :inherit-row="true"
                   inherit-label="inherit from main"
                   inherit-chip="main"
+                  inherit-title="follow the model the main agent runs"
                   label="model name"
                   aria-label="model name"
                   drop="down"
-                  @update:model="onEditModelPick(formName, $event)" />
+                  @update:model="onEditModelPick(formName, $event)"
+                  @refresh-models="loadModels" />
                 <p
                   v-if="chipInherited(formName, 'provider.model_name')"
                   class="agents-field-note">{{ fieldNote(formName, "provider.model_name") }}</p>
@@ -380,9 +384,6 @@
                 <p class="agents-field-note">on = materialize a copy into this home at the next save</p>
               </div>
             </div>
-            <p
-              v-if="editMsg[formName]"
-              class="agents-edit-msg">{{ editMsg[formName] }}</p>
           </div>
           <div class="agents-savebar">
             <button
@@ -401,6 +402,9 @@
             <span
               v-if="formDeleteArmed"
               class="agents-delete-confirm">{{ agentDeleteConfirm(formName, sessionCountOf(formName)) }}</span>
+            <p
+              v-if="editMsg[formName]"
+              class="agents-edit-msg">{{ editMsg[formName] }}</p>
             <span
               v-if="deleteError[formName]"
               class="agents-editor-error">{{ deleteError[formName] }}</span>
@@ -1609,6 +1613,9 @@ defineExpose({ load, profiles, fold, rows, roster, rowStatusOf, rowStatusVoice }
 .agents-edit-msg {
   color: var(--text-dim, #8a8a92);
   font-size: 10px;
+  margin: 0;
+  flex: 1;
+  min-width: 0;
 }
 /* the picker wears the cron field's paint: the chat pill's own width is not this form's. */
 .agents-model-picker {
