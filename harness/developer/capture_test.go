@@ -3,6 +3,7 @@ package developer
 // capture_test.go: the panel's live ring and its spine observer.
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -209,6 +210,34 @@ func TestCaptureObserverFillsTheRingBeforeTheLifecycle(t *testing.T) {
 	}
 	if page[0].Session != "s1" || page[0].Origin != "gateway" {
 		t.Fatalf("labels = %+v, want the spine's session and origin", page[0])
+	}
+}
+
+// TestCaptureRingKeepsTheCacheFigure pins the response half's cache carry: a response with
+// a figure puts it on the ring's record, and a response without one leaves the JSON key
+// absent - never a zero standing in for a missing figure.
+func TestCaptureRingKeepsTheCacheFigure(t *testing.T) {
+	ring := NewCaptureRing(0)
+	ring.Append(sampleCapture("cap-1", "s1", 8))
+	ring.Append(sampleCapture("cap-2", "s1", 8))
+
+	cached := 600
+	ring.Apply(core.ModelResponseEvent{CaptureID: "cap-1", Status: "ok", PromptTokens: 1000, CompletionTokens: 20, CachedTokens: &cached})
+	ring.Apply(core.ModelResponseEvent{CaptureID: "cap-2", Status: "ok", PromptTokens: 1000, CompletionTokens: 20})
+
+	page := ring.Page("", 0)
+	if got := page[0].Usage.CachedTokens; got == nil || *got != 600 {
+		t.Fatalf("cached tokens = %v, want 600 on the record", got)
+	}
+	if page[1].Usage.CachedTokens != nil {
+		t.Fatalf("cached tokens = %d, want nil when the response carried no figure", *page[1].Usage.CachedTokens)
+	}
+	data, err := json.Marshal(page[1])
+	if err != nil {
+		t.Fatalf("marshal record: %v", err)
+	}
+	if strings.Contains(string(data), "cached_tokens") {
+		t.Fatalf("a record without a figure carries the key: %s", data)
 	}
 }
 

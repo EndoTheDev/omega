@@ -226,6 +226,59 @@ func TestTheAnswerRidesTheResponseEventNeverTheWire(t *testing.T) {
 	}
 }
 
+// TestTheCacheFigureRidesTheResponseEvent pins the cache carry: a stream end that reports
+// cached prompt tokens puts them on the response event, and a stream end without a figure
+// sends none - nil, never a zero, and no key on the wire.
+func TestTheCacheFigureRidesTheResponseEvent(t *testing.T) {
+	intp := func(v int) *int { return &v }
+	run := func(end core.StreamEnd) core.ModelResponseEvent {
+		provider := testutil.New[agent.Provider]("test",
+			core.ResponseChunk{Type: "response_chunk", Content: "hi"},
+			end,
+		)
+		events := make(chan core.Event, 64)
+		go func() {
+			defer close(events)
+			Loop{}.Run(context.Background(), agent.LoopOptions{
+				Provider: provider,
+				Messages: []core.Message{core.NewUser("hi")},
+				Events:   events,
+			})
+		}()
+		var got core.ModelResponseEvent
+		for e := range events {
+			if ev, ok := e.(core.ModelResponseEvent); ok {
+				got = ev
+			}
+		}
+		return got
+	}
+
+	with := run(core.StreamEnd{Type: "stream_end", FinishReason: "stop", PromptEvalCount: intp(1000), EvalCount: intp(20), CachedCount: intp(600)})
+	if with.CachedTokens == nil || *with.CachedTokens != 600 {
+		t.Fatalf("cached tokens = %v, want 600 on the response event", with.CachedTokens)
+	}
+	data, err := json.Marshal(with)
+	if err != nil {
+		t.Fatalf("marshal event: %v", err)
+	}
+	if !strings.Contains(string(data), `"cached_tokens":600`) {
+		t.Fatalf("the response event lost the cache figure: %s", data)
+	}
+
+	without := run(core.StreamEnd{Type: "stream_end", FinishReason: "stop", PromptEvalCount: intp(1000), EvalCount: intp(20)})
+	if without.CachedTokens != nil {
+		t.Fatalf("cached tokens = %d, want nil when the provider sends no figure", *without.CachedTokens)
+	}
+	data, err = json.Marshal(without)
+	if err != nil {
+		t.Fatalf("marshal event: %v", err)
+	}
+	if strings.Contains(string(data), "cached_tokens") {
+		t.Fatalf("a call without a cache figure sent the key: %s", data)
+	}
+}
+
 // TestTheAnswerOfACallThatAsksForAToolIsTheCall pins the replay's middle steps: a call that
 // answered with a tool call and no prose still leaves an answer, rendered exactly as the
 // NEXT call's history renders that same assistant row - so one step of the replay reads as

@@ -20,9 +20,12 @@ type CaptureSection struct {
 }
 
 // CaptureUsage is the call's own token report, filled when the stream ends.
+// CachedTokens is the part of the prompt the provider already had read; nil when the
+// provider sent no figure, never a zero for a missing one.
 type CaptureUsage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
+	PromptTokens     int  `json:"prompt_tokens"`
+	CompletionTokens int  `json:"completion_tokens"`
+	CachedTokens     *int `json:"cached_tokens,omitempty"`
 }
 
 // ModelCapture is one model request plus whatever came back.
@@ -75,6 +78,7 @@ type ModelResponseEvent struct {
 	DurationMs       int64  `json:"duration_ms,omitempty"`
 	PromptTokens     int    `json:"prompt_tokens,omitempty"`
 	CompletionTokens int    `json:"completion_tokens,omitempty"`
+	CachedTokens     *int   `json:"cached_tokens,omitempty"`
 	// Answer rides json:"-" like the capture: the chat SSE forwards every event, and the
 	// answer is already on that stream as its own chunks. Only the capture observer reads it.
 	Answer string `json:"-"`

@@ -161,7 +161,7 @@
             <td :class="{ bad: r.status === 'error' }">{{ requestStatus(r) }}</td>
             <td>{{ formatBytes(r.bytes) }}</td>
             <td>{{ formatDuration(r.duration_ms) }}</td>
-            <td>{{ r.usage.prompt_tokens }} / {{ r.usage.completion_tokens }}</td>
+            <td>{{ usageText(r.usage) }}</td>
           </tr>
         </tbody>
       </table>
@@ -215,6 +215,7 @@
     stepRows,
     toggleOpen,
     turnKey,
+    usageText,
     VIEW_LABELS,
     VIEWS,
     windowNote,

@@ -43,6 +43,7 @@ import {
   historyEntries,
   isNewest,
   NOT_RECORDED,
+  normalizeUsage,
   OPEN_PARTS_KEY,
   parseApprovalsPayload,
   parseCapturesPayload,
@@ -60,6 +61,7 @@ import {
   toggleOpen,
   turnKey,
   turnTimes,
+  usageText,
   VIEW_LABELS,
   VIEWS,
   windowNote,
@@ -136,6 +138,35 @@ test("parseCapturesPayload keeps the per-section token counts and the envelope",
   assert.equal(c.usage.prompt_tokens, 450);
   assert.match(captureTotals(c), /~450 tokens by section/);
   assert.match(captureTotals(c), /450 prompt \/ 20 completion reported/);
+});
+
+test("normalizeUsage keeps a cache figure when present and reads old rows without one", () => {
+  const withFigure = normalizeUsage({ prompt_tokens: 1000, completion_tokens: 20, cached_tokens: 600 });
+  assert.equal(withFigure.cached_tokens, 600);
+  // a zero is a real figure the provider sent, not a missing one
+  assert.equal(normalizeUsage({ prompt_tokens: 1000, completion_tokens: 20, cached_tokens: 0 }).cached_tokens, 0);
+  // an old row carries no key at all, and the parser invents none
+  const old = normalizeUsage({ prompt_tokens: 1000, completion_tokens: 20 });
+  assert.equal("cached_tokens" in old, false);
+  assert.equal(old.prompt_tokens, 1000);
+  assert.equal(old.completion_tokens, 20);
+});
+
+test("the panel text shows the cached share beside the two numbers only when a figure exists", () => {
+  const withFigure = normalizeUsage({ prompt_tokens: 1000, completion_tokens: 20, cached_tokens: 600 });
+  assert.equal(usageText(withFigure), "1000 / 20 (60% cached)");
+  const zero = normalizeUsage({ prompt_tokens: 1000, completion_tokens: 20, cached_tokens: 0 });
+  assert.equal(usageText(zero), "1000 / 20 (0% cached)");
+  const old = normalizeUsage({ prompt_tokens: 1000, completion_tokens: 20 });
+  assert.equal(usageText(old), "1000 / 20", "no figure: nothing extra beside the numbers");
+
+  // the received view's total line carries the same share, and stays bare without one
+  const capture = (usage: unknown) =>
+    parseCapturesPayload({ captures: [{ id: "cap-1", at: "t", turn: 1, model: "m", bytes: 1, usage, sections: [] }] }).captures[0]!;
+  assert.match(captureTotals(capture({ prompt_tokens: 1000, completion_tokens: 20, cached_tokens: 600 })), /\(60% cached\)/);
+  assert.ok(!/cached/.test(captureTotals(capture({ prompt_tokens: 1000, completion_tokens: 20 }))));
+  // the request log's usage cell reads the same helper
+  assert.match(panel, /\{\{ usageText\(r\.usage\) \}\}/);
 });
 
 test("a malformed capture is dropped, never a crash", () => {
