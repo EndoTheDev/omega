@@ -1,0 +1,720 @@
+// omega webui: the merged agents-and-chats list (card 1). Every agent is one row that
+// opens to its chats; the main agent owns the chats that carry no agent.
+//
+// Pure half: the join (two stores on session id), the newest-first order, the last-use
+// agent order and the five-then-"show more" page. Mounted half: the component renders the
+// rows, opens a chat from every place, starts a new chat from the plus, and keeps the
+// open chat's agent open after a reload.
+import { after, before, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { createRenderer, defineComponent, h, nextTick, ssrContextKey } from "vue";
+import vue from "@vitejs/plugin-vue";
+import { createServer, type ViteDevServer } from "vite";
+
+import {
+  AGENTS_CHANGED_EVENT,
+  AGENT_CHATS_PAGE,
+  AGENT_FORM_OPEN_EVENT,
+  agentChatRows,
+  agentChatsHaveMore,
+  mainAgentChatRows,
+  newestAgentChats,
+  orderAgentChatGroups,
+  visibleAgentChats,
+  type AgentChatGroup,
+  type AgentChatRow,
+  type OmegaAgent,
+  type OmegaAgentSession,
+} from "../../harness/agents/ui/agentsRows.ts";
+import { agentMenuItems } from "../../harness/agents/ui/agentMenu.ts";
+import { sessionMenuItems } from "../../harness/store/ui/sessionMenu.ts";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
+const src = (p: string): string => readFileSync(`${root}${p}`, "utf8");
+const listSrc = src("../harness/store/ui/AgentChatList.vue");
+const sidebarSrc = src("../harness/store/ui/AppSidebar.vue");
+const appSrc = src("app/app.vue");
+
+const at = (iso: string) => `2026-12-19T${iso}:00Z`;
+
+const scoutSessions: OmegaAgentSession[] = [
+  { id: "sc-1", label: "scout one", updated_at: at("01:00"), created_at: at("00:00") },
+  { id: "sc-2", label: "scout two", updated_at: at("02:00"), created_at: at("00:00") },
+  { id: "sc-3", label: "scout three", updated_at: at("03:00"), created_at: at("00:00") },
+  { id: "sc-4", label: "scout four", updated_at: at("04:00"), created_at: at("00:00") },
+  { id: "sc-5", label: "scout five", updated_at: at("05:00"), created_at: at("00:00") },
+  { id: "sc-6", label: "scout six", updated_at: at("06:00"), created_at: at("00:00") },
+];
+
+const mainSessions = [
+  {
+    id: "m-old",
+    label: "main old",
+    created_at: "2026-12-18T08:00:00Z",
+    updated_at: "2026-12-18T10:00:00Z",
+    message_count: 2,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: "m-new",
+    label: "main new",
+    created_at: "2026-12-18T08:00:00Z",
+    updated_at: "2026-12-18T11:00:00Z",
+    message_count: 4,
+    pinned: true,
+    archived: false,
+  },
+];
+
+const AGENTS: OmegaAgent[] = [
+  {
+    name: "default",
+    dir: "/home/x/.omega",
+    description: "main home",
+    session_count: 2,
+    skill_count: 0,
+    memory_size: 0,
+  },
+  {
+    name: "scout",
+    dir: "/home/x/.omega/agents/scout",
+    description: "patrols",
+    session_count: 6,
+    skill_count: 0,
+    memory_size: 0,
+  },
+  {
+    name: "idle",
+    dir: "/home/x/.omega/agents/idle",
+    description: "rests",
+    session_count: 0,
+    skill_count: 0,
+    memory_size: 0,
+  },
+];
+
+// the pure half ------------------------------------------------------
+
+describe("the merged list, pure: join, order, page", () => {
+  it("joins a named agent's rows with the main store rows on session id", () => {
+    const rows = agentChatRows(
+      [{ id: "own-1", created_at: at("01:00"), label: "own" }],
+      [{ id: "own-1", pinned: true, archived: true, running: true, label: "main label" }],
+    );
+    assert.deepEqual(rows, [
+      {
+        id: "own-1",
+        label: "own",
+        created_at: at("01:00"),
+        updated_at: undefined,
+        message_count: undefined,
+        pinned: true,
+        archived: true,
+        running: true,
+      },
+    ]);
+  });
+
+  it("orders chats newest first, updated_at winning and created_at standing in", () => {
+    const rows = newestAgentChats([
+      { id: "a", updated_at: at("01:00"), pinned: false, archived: false, running: false },
+      { id: "b", created_at: at("05:00"), pinned: false, archived: false, running: false },
+      { id: "c", updated_at: at("03:00"), created_at: at("09:00"), pinned: false, archived: false, running: false },
+      { id: "d", pinned: false, archived: false, running: false },
+    ]);
+    assert.deepEqual(rows.map((r) => r.id), ["b", "c", "a", "d"]);
+  });
+
+  it("main agent owns the rows with no agent, pinned and archived intact", () => {
+    const rows = mainAgentChatRows(mainSessions);
+    assert.deepEqual(rows.map((r) => r.id), ["m-new", "m-old"]);
+    assert.equal(rows[0]!.pinned, true);
+  });
+
+  it("agents with chats come first by last use, idle agents follow in roster order", () => {
+    const g = (name: string, chats: AgentChatRow[]): AgentChatGroup => ({
+      agent: { name, dir: "/x", session_count: chats.length, skill_count: 0, memory_size: 0 },
+      chats,
+    });
+    const row = (id: string, updated_at?: string): AgentChatRow => ({
+      id,
+      updated_at,
+      pinned: false,
+      archived: false,
+      running: false,
+    });
+    const groups = orderAgentChatGroups([
+      g("main", [row("m", "2026-12-18T11:00:00Z")]),
+      g("idle-a", []),
+      g("scout", [row("s1", "2026-12-18T12:00:00Z")]),
+      g("idle-b", []),
+      g("busy", [row("b1", "2026-12-18T09:00:00Z")]),
+    ]);
+    assert.deepEqual(groups.map((x) => x.agent.name), [
+      "scout",
+      "main",
+      "busy",
+      "idle-a",
+      "idle-b",
+    ]);
+  });
+
+  it("five chats show, then show more opens the rest", () => {
+    const chats = mainAgentChatRows(
+      Array.from({ length: 7 }, (_, i) => ({
+        id: `c-${i}`,
+        created_at: at("00:00"),
+        updated_at: at(`0${i}:00`),
+      })),
+    );
+    assert.equal(AGENT_CHATS_PAGE, 5);
+    assert.equal(visibleAgentChats(chats, false).length, 5);
+    assert.equal(agentChatsHaveMore(chats, false), true);
+    assert.equal(visibleAgentChats(chats, true).length, 7);
+    assert.equal(agentChatsHaveMore(chats, true), false);
+    assert.equal(agentChatsHaveMore(chats.slice(0, 5), false), false);
+  });
+});
+
+// the wiring pins ----------------------------------------------------
+
+describe("the merged list wiring", () => {
+  it("AppSidebar mounts AgentChatList behind the stored flag switched by ?agentchat", () => {
+    assert.match(sidebarSrc, /import AgentChatList from "\.\/AgentChatList\.vue"/);
+    assert.match(sidebarSrc, /const AGENT_CHAT_LIST_KEY = "omega\.agent-chat-list"/);
+    assert.match(sidebarSrc, /window\.location\.search\)\.get\("agentchat"\)/);
+    assert.match(sidebarSrc, /<AgentChatList\s+v-if="agentChatList"/, "the switch mounts the list");
+    assert.match(sidebarSrc, /<template v-else>/, "the old chats list is the off branch");
+    assert.match(sidebarSrc, /@open="forward\.open"/);
+    assert.match(sidebarSrc, /@pin="forward\.pin"/);
+    assert.match(sidebarSrc, /@archive="forward\.archive"/);
+    assert.match(sidebarSrc, /@remove="forward\.remove"/);
+  });
+
+  it("app.vue keeps its two AppSidebar mounts - the switch lives in the sidebar", () => {
+    const mounts = appSrc.match(/<AppSidebar/g) ?? [];
+    assert.equal(mounts.length, 2, "desktop + mobile drawer mounts unchanged");
+    assert.doesNotMatch(appSrc, /AgentChatList/, "no second mount path");
+  });
+
+  it("the list uses the shared menu builders and the existing doors", () => {
+    assert.match(listSrc, /import \{ agentMenuItems \} from "\.\.\/\.\.\/agents\/ui\/agentMenu"/);
+    assert.match(listSrc, /import \{ sessionEmptyMenuItems, sessionMenuItems \} from "\.\/sessionMenu"/);
+    assert.match(listSrc, /openContextMenu\(/, "both row menus ride the one shared surface");
+    assert.match(listSrc, /@contextmenu="onAgentMenu\(\$event, group\.agent\)"/);
+    assert.match(listSrc, /@contextmenu="onListMenu"/);
+    assert.match(listSrc, /new CustomEvent\(AGENT_FORM_OPEN_EVENT, \{ detail: \{ name \} \}\)/);
+    assert.match(listSrc, /`\/agents\/\$\{encodeURIComponent\(name\)\}\/sessions`/, "named plus posts a bound chat");
+    assert.match(listSrc, /method: "POST"/);
+    assert.match(listSrc, /emit\("new"\)/, "the main agent's plus is the sidebar's new intent");
+    assert.match(listSrc, /show more/);
+    assert.match(listSrc, /visibleAgentChats\(group\.chats/);
+    assert.match(listSrc, /<span class="agentchat-name">\{\{ group\.agent\.name \}\}<\/span>/, "the row shows the name");
+    assert.match(listSrc, /\{\{ agentDescriptionText\(group\.agent\) \}\}/, "the closed row shows the description");
+    assert.match(listSrc, /@click="openChat\(c\.id\)"/, "a chat row opens its chat");
+    assert.match(listSrc, /@click\.stop="togglePin\(c, group\.agent\.name\)"/, "pin stays on the chat row");
+    assert.match(listSrc, /@click\.stop="toggleArchive\(c, group\.agent\.name\)"/, "archive stays on the chat row");
+    assert.match(listSrc, /@click\.stop="newChat\(group\.agent\.name\)"/, "the agent row carries the plus");
+    assert.match(listSrc, /@click="toggleAgent\(group\.agent\.name\)"/, "a click on the agent row opens its chats");
+  });
+
+  it("the menus offered are the existing builders unchanged", () => {
+    const agent = agentMenuItems(
+      { name: "scout", deletable: true, awake: true },
+      { edit: () => {}, stop: () => {}, remove: () => {} },
+    ).map((e) => (e as { id?: string }).id ?? "separator");
+    assert.deepEqual(agent, ["agent:edit", "separator", "agent:stop", "separator", "agent:delete"]);
+    const chat = sessionMenuItems(
+      { id: "s1", running: false, archived: false },
+      {
+        rename: () => {},
+        branch: () => {},
+        exportSession: () => {},
+        copyId: () => {},
+        archive: () => {},
+        remove: () => {},
+        stop: () => {},
+      },
+    ).map((e) => (e as { id?: string }).id ?? "separator");
+    assert.deepEqual(chat, [
+      "session:rename",
+      "separator",
+      "session:branch",
+      "session:export",
+      "session:copy-id",
+      "separator",
+      "session:archive",
+      "session:delete",
+    ]);
+  });
+});
+
+// the mounted half ---------------------------------------------------
+
+interface HostNode {
+  type: string;
+  props: Record<string, unknown>;
+  children: HostNode[];
+  text: string;
+  parent: HostNode | null;
+}
+
+function hostNode(type: string): HostNode {
+  return { type, props: {}, children: [], text: "", parent: null };
+}
+
+const renderer = createRenderer<HostNode, HostNode>({
+  createElement: (type) => hostNode(type),
+  createText: (text) => ({ ...hostNode("#text"), text }),
+  createComment: (text) => ({ ...hostNode("#comment"), text }),
+  setText: (node, text) => {
+    node.text = text;
+  },
+  setElementText: (node, text) => {
+    node.children = [];
+    node.text = text;
+  },
+  insert: (child, parent, anchor) => {
+    child.parent = parent;
+    const at = anchor ? parent.children.indexOf(anchor) : -1;
+    if (at < 0) parent.children.push(child);
+    else parent.children.splice(at, 0, child);
+  },
+  remove: (child) => {
+    const at = child.parent ? child.parent.children.indexOf(child) : -1;
+    if (at >= 0) child.parent!.children.splice(at, 1);
+  },
+  parentNode: (node) => node.parent,
+  nextSibling: (node) => {
+    const at = node.parent ? node.parent.children.indexOf(node) : -1;
+    return at >= 0 ? (node.parent!.children[at + 1] ?? null) : null;
+  },
+  patchProp: (node, key, _previous, next) => {
+    node.props[key] = next;
+  },
+});
+
+const ROW = "/@fs/" + repoRoot.replace(/\/$/, "") + "/harness/store/ui/AgentChatList.vue";
+
+interface Call {
+  url: string;
+  method: string;
+  body: string;
+}
+
+let server: ViteDevServer | null = null;
+let savedFetch: typeof globalThis.fetch;
+let calls: Call[] = [];
+let dispatched: { type: string; detail: unknown }[] = [];
+
+// the component loads contextMenu through the vite module graph; read the SAME instance
+// (a second node-side import would be a different ref and always read empty)
+interface MenuStore {
+  contextMenuEntries: { value: readonly { id?: string; run?: () => void }[] };
+  closeContextMenu: () => void;
+}
+let menu: MenuStore;
+
+interface RowState {
+  loaded: boolean;
+  loading: boolean;
+  loadError: string;
+  notice: string;
+  groups: AgentChatGroup[];
+  activeAgent: string;
+  opened: string[];
+  isOpen: (name: string) => boolean;
+  toggleAgent: (name: string) => void;
+  openAll: (name: string) => void;
+  visibleChats: (group: AgentChatGroup) => AgentChatRow[];
+  hasMoreChats: (group: AgentChatGroup) => boolean;
+  openChat: (id: string) => void;
+  newChat: (name: string) => Promise<void>;
+  togglePin: (c: AgentChatRow, agent: string) => Promise<void>;
+  toggleArchive: (c: AgentChatRow, agent: string) => Promise<void>;
+  rowMsg: Record<string, string>;
+  rowMenuFor: (a: OmegaAgent) => unknown[];
+  onAgentMenu: (e: MouseEvent, a: OmegaAgent) => void;
+  onChatMenu: (e: MouseEvent, c: AgentChatRow, agent: string) => void;
+  onListMenu: (e: MouseEvent) => void;
+  load: (quiet?: boolean) => Promise<void>;
+  agentChats: Record<string, OmegaAgentSession[]>;
+  roster: { name: string }[];
+}
+
+function json(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+before(async () => {
+  server = await createServer({
+    root: root.replace(/\/$/, ""),
+    configFile: false,
+    logLevel: "silent",
+    plugins: [vue()],
+    server: { middlewareMode: true, fs: { allow: [repoRoot] } },
+    appType: "custom",
+    resolve: { alias: { "~": root.replace(/\/$/, "") + "/app" } },
+  });
+  menu = (await server.ssrLoadModule("/app/composables/contextMenu.ts")) as MenuStore;
+});
+
+after(async () => {
+  await server?.close();
+});
+
+function stubBrowser(): () => void {
+  const g = globalThis as unknown as { window?: unknown; document?: unknown };
+  const savedWindow = g.window;
+  const savedDocument = g.document;
+  g.window = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    innerHeight: 1000,
+    dispatchEvent: (event: Event) => {
+      dispatched.push({ type: event.type, detail: (event as CustomEvent).detail });
+      return true;
+    },
+  };
+  g.document = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    activeElement: null,
+  };
+  return () => {
+    g.window = savedWindow;
+    g.document = savedDocument;
+  };
+}
+
+interface Emitted {
+  name: string;
+  args: unknown[];
+}
+
+async function mountList(props: {
+  sessions?: typeof mainSessions;
+  activeId?: string | null;
+  streamingIds?: ReadonlySet<string>;
+  storeOff?: boolean;
+  fail?: (url: string, method: string) => boolean;
+}): Promise<{
+  state: RowState;
+  root: HostNode;
+  emitted: Emitted[];
+  unmount: () => void;
+}> {
+  const Tab = (await server!.ssrLoadModule(ROW)).default;
+  savedFetch = globalThis.fetch;
+  calls = [];
+  dispatched = [];
+  const emitted: Emitted[] = [];
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    calls.push({ url, method, body: typeof init?.body === "string" ? init.body : "" });
+    if (props.fail?.(url, method)) return json({ error: "refused" }, 500);
+    if (url === "/agents") return json(AGENTS);
+    if (url === "/agents/roster")
+      return json([{ name: "scout", dir: "/x", skill_count: 0, memory_size: 0, unread: true }]);
+    if (url === "/agents/scout/sessions" && method === "GET") return json(scoutSessions);
+    if (url === "/agents/idle/sessions" && method === "GET") return json([]);
+    if (url === "/agents/scout/sessions" && method === "POST")
+      return json({ id: "new-scout-chat", agent: "scout" }, 201);
+    if (url === "/agents/scout/sleep") return json({});
+    return json({});
+  }) as typeof globalThis.fetch;
+  const restoreBrowser = stubBrowser();
+  const listeners: Record<string, (payload: unknown[]) => void> = {
+    onOpen: (...a) => emitted.push({ name: "open", args: a }),
+    onNew: (...a) => emitted.push({ name: "new", args: a }),
+    onPin: (...a) => emitted.push({ name: "pin", args: a }),
+    onArchive: (...a) => emitted.push({ name: "archive", args: a }),
+    onBranch: (...a) => emitted.push({ name: "branch", args: a }),
+    onRename: (...a) => emitted.push({ name: "rename", args: a }),
+    onRemove: (...a) => emitted.push({ name: "remove", args: a }),
+  };
+  const parent = defineComponent({
+    setup: () =>
+      () =>
+        h(Tab, {
+          sessions: props.sessions ?? mainSessions,
+          activeId: props.activeId ?? null,
+          streamingIds: props.streamingIds ?? new Set<string>(),
+          open: false,
+          draftFocused: false,
+          storeOff: props.storeOff ?? false,
+          ...listeners,
+        }),
+  });
+  const application = renderer.createApp(parent);
+  application.provide(ssrContextKey, { modules: new Set<string>() });
+  application.config.warnHandler = () => {};
+  application.config.errorHandler = () => {};
+  const rootNode = hostNode("#test");
+  application.mount(rootNode);
+  const state = (
+    application._instance as unknown as {
+      subTree: { component: { setupState: RowState } };
+    }
+  ).subTree.component.setupState;
+  const start = Date.now();
+  while (!state.loaded && Date.now() - start < 1000) {
+    await new Promise((r) => setTimeout(r, 5));
+    await nextTick();
+  }
+  await nextTick();
+  await nextTick();
+  return {
+    state,
+    root: rootNode,
+    emitted,
+    unmount: () => {
+      application.unmount();
+      globalThis.fetch = savedFetch;
+      restoreBrowser();
+    },
+  };
+}
+
+function fakeEvent(): MouseEvent {
+  return {
+    clientX: 12,
+    clientY: 12,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+  } as unknown as MouseEvent;
+}
+
+function fakeListTarget(insideRow: boolean): MouseEvent {
+  const listEl = {};
+  const target = {
+    closest: (sel: string) => {
+      if (sel === ".agentchat-list") return listEl;
+      if (sel.includes(".agentchat-agent")) return insideRow ? {} : null;
+      return null;
+    },
+  };
+  return {
+    target,
+    clientX: 12,
+    clientY: 12,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+  } as unknown as MouseEvent;
+}
+
+describe("the merged list, mounted", () => {
+  it("an open chat's agent is open on load and after a reload; the others start closed", async () => {
+    const first = await mountList({ activeId: "sc-2" });
+    assert.deepEqual(
+      first.state.groups.map((g) => g.agent.name),
+      ["scout", "default", "idle"],
+      "agents with chats first by last use, idle last",
+    );
+    assert.equal(first.state.isOpen("scout"), true, "the open chat's agent is open");
+    assert.equal(first.state.isOpen("default"), false, "the other agents are closed");
+    assert.equal(first.state.isOpen("idle"), false);
+    assert.equal(first.state.activeAgent, "scout");
+    assert.equal(
+      first.state.groups.find((g) => g.agent.name === "scout")!.chats.length,
+      6,
+      "the open agent carries its chats",
+    );
+    first.unmount();
+
+    const reloaded = await mountList({ activeId: "sc-2" });
+    assert.equal(reloaded.state.isOpen("scout"), true, "after a reload the agent is still open");
+    reloaded.unmount();
+  });
+
+  it("a chat without an agent sits under the main agent, and the main chat opens from its row", async () => {
+    const m = await mountList({ activeId: "m-new" });
+    const main = m.state.groups.find((g) => g.agent.name === "default")!;
+    assert.deepEqual(
+      main.chats.map((c) => c.id),
+      ["m-new", "m-old"],
+      "the GET /sessions rows sit under main, newest first",
+    );
+    assert.equal(m.state.isOpen("default"), true, "the open chat under main opens the main row");
+    assert.equal(m.state.isOpen("scout"), false);
+    m.state.openChat("m-old");
+    assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["m-old"] });
+    m.unmount();
+  });
+
+  it("a named agent's chat opens from its row, and a click opens a closed agent", async () => {
+    const m = await mountList({ activeId: "sc-6" });
+    const scout = m.state.groups.find((g) => g.agent.name === "scout")!;
+    assert.equal(scout.chats.length, 6);
+    m.state.openChat("sc-1");
+    assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["sc-1"] });
+    assert.equal(m.state.isOpen("idle"), false);
+    m.state.toggleAgent("idle");
+    assert.equal(m.state.isOpen("idle"), true, "a click on an agent row opens its chats");
+    assert.equal(m.state.isOpen("scout"), true, "the open chat's agent stays open");
+    m.state.toggleAgent("idle");
+    assert.equal(m.state.isOpen("idle"), false, "a second click closes it");
+    m.state.toggleAgent("scout");
+    assert.equal(m.state.isOpen("scout"), true, "the open chat's agent cannot be closed");
+    m.unmount();
+  });
+
+  it("the fifth chat shows show more, and the line opens the rest", async () => {
+    const m = await mountList({ activeId: "sc-6" });
+    const scout = m.state.groups.find((g) => g.agent.name === "scout")!;
+    assert.deepEqual(
+      m.state.visibleChats(scout).map((c) => c.id),
+      ["sc-6", "sc-5", "sc-4", "sc-3", "sc-2"],
+      "five newest chats show first",
+    );
+    assert.equal(m.state.hasMoreChats(scout), true);
+    m.state.openAll("scout");
+    await nextTick();
+    assert.equal(m.state.visibleChats(scout).length, 6);
+    assert.equal(m.state.hasMoreChats(scout), false);
+    assert.equal(m.state.visibleChats(scout).at(-1)!.id, "sc-1", "the sixth chat is the oldest one");
+    assert.match(listSrc, /v-if="hasMoreChats\(group\)"/, "the show-more line is gated on the page");
+    assert.match(listSrc, />\s*show more\s*</, "the line reads show more");
+    m.unmount();
+  });
+
+  it("a new chat starts from the plus of a named agent; the main plus is the new intent", async () => {
+    const m = await mountList({ activeId: null });
+    await m.state.newChat("scout");
+    const post = calls.find((c) => c.method === "POST" && c.url === "/agents/scout/sessions");
+    assert.ok(post, "the plus POSTs a chat bound to the agent");
+    assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["new-scout-chat"] });
+    assert.equal(calls.some((c) => c.url === "/agents/default/sessions"), false, "main is never fetched");
+
+    await m.state.newChat("default");
+    assert.deepEqual(m.emitted.at(-1), { name: "new", args: [] });
+    m.unmount();
+  });
+
+  it("pin and archive work on the chat rows of the new list", async () => {
+    const m = await mountList({ activeId: "sc-6" });
+    const main = m.state.groups.find((g) => g.agent.name === "default")!;
+    const mainNew = main.chats.find((c) => c.id === "m-new")!;
+    m.state.togglePin(mainNew, "default");
+    assert.deepEqual(m.emitted.at(-1), { name: "pin", args: ["m-new", false] });
+    m.state.toggleArchive(mainNew, "default");
+    assert.deepEqual(m.emitted.at(-1), { name: "archive", args: ["m-new", true] });
+
+    const scout = m.state.groups.find((g) => g.agent.name === "scout")!;
+    const sc = scout.chats.find((c) => c.id === "sc-6")!;
+    await m.state.togglePin(sc, "scout");
+    const pinCall = calls.find((c) => c.method === "PATCH" && c.url === "/sessions/sc-6");
+    assert.ok(pinCall, "a named agent's row PATCHes its owning store");
+    assert.equal(pinCall!.body, JSON.stringify({ pinned: true }));
+    const afterPin = m.state.groups.find((g) => g.agent.name === "scout")!.chats.find((c) => c.id === "sc-6")!;
+    assert.equal(afterPin.pinned, true, "the named agent's row flips optimistically");
+    await m.state.toggleArchive(sc, "scout");
+    const arcCall = calls.filter((c) => c.method === "PATCH" && c.url === "/sessions/sc-6").at(-1);
+    assert.equal(arcCall!.body, JSON.stringify({ archived: true }));
+    const afterArchive = m.state.groups.find((g) => g.agent.name === "scout")!.chats.find((c) => c.id === "sc-6")!;
+    assert.equal(afterArchive.archived, true, "the named agent's archive flips optimistically");
+    m.unmount();
+  });
+
+  it("a refused pin reverts the named agent's row and names the failure", async () => {
+    const m = await mountList({
+      activeId: "sc-6",
+      fail: (url, method) => method === "PATCH" && url === "/sessions/sc-6",
+    });
+    const scout = m.state.groups.find((g) => g.agent.name === "scout")!;
+    const sc = scout.chats.find((c) => c.id === "sc-6")!;
+    await m.state.togglePin(sc, "scout");
+    const after = m.state.groups.find((g) => g.agent.name === "scout")!.chats.find((c) => c.id === "sc-6")!;
+    assert.equal(after.pinned, false, "the refused pin reverts to the previous state");
+    assert.match(m.state.rowMsg.scout ?? "", /pin failed/);
+    m.unmount();
+  });
+
+  it("a failed named-agent chats read keeps the last known rows and says so", async () => {
+    let failScout = false;
+    const m = await mountList({
+      activeId: "sc-6",
+      fail: (url) => failScout && url === "/agents/scout/sessions",
+    });
+    assert.equal(
+      m.state.groups.find((g) => g.agent.name === "scout")!.chats.length,
+      6,
+      "the first read lands",
+    );
+    failScout = true;
+    await m.state.load(true);
+    const scout = m.state.groups.find((g) => g.agent.name === "scout")!;
+    assert.equal(scout.chats.length, 6, "the last known rows stay on a failed read");
+    assert.match(m.state.rowMsg.scout ?? "", /chats failed to load/);
+    m.unmount();
+  });
+
+  it("the row menus and the empty-space menu stay in the new list", async () => {
+    const m = await mountList({ activeId: "sc-6" });
+    menu.closeContextMenu();
+    const scoutAgent = AGENTS.find((a) => a.name === "scout")!;
+    m.state.onAgentMenu(fakeEvent(), scoutAgent);
+    const agentItems = menu.contextMenuEntries.value;
+    assert.deepEqual(
+      agentItems.map((e) => e.id ?? "separator"),
+      ["agent:edit", "separator", "agent:stop", "separator", "agent:delete"],
+    );
+    agentItems[0]!.run!();
+    assert.equal(dispatched.at(-1)?.type, AGENT_FORM_OPEN_EVENT, "Edit agent opens the form pane");
+    assert.equal(AGENTS_CHANGED_EVENT, "omega:agents-changed");
+
+    menu.closeContextMenu();
+    const mainAgent = AGENTS.find((a) => a.name === "default")!;
+    m.state.onAgentMenu(fakeEvent(), mainAgent);
+    assert.deepEqual(
+      menu.contextMenuEntries.value.map((e) => e.id ?? "separator"),
+      ["agent:edit"],
+      "the locked default offers no delete and no sleep",
+    );
+
+    menu.closeContextMenu();
+    const scout = m.state.groups.find((g) => g.agent.name === "scout")!;
+    m.state.onChatMenu(fakeEvent(), scout.chats[0]!, "scout");
+    const chatItems = menu.contextMenuEntries.value;
+    assert.deepEqual(
+      chatItems.map((e) => e.id ?? "separator"),
+      [
+        "session:rename",
+        "separator",
+        "session:branch",
+        "session:export",
+        "session:copy-id",
+        "separator",
+        "session:archive",
+        "session:delete",
+      ],
+    );
+    const removeItem = chatItems.find((e) => e.id === "session:delete")!;
+    removeItem.run!();
+    assert.deepEqual(m.emitted.at(-1), { name: "remove", args: ["sc-6"] });
+
+    menu.closeContextMenu();
+    m.state.onListMenu(fakeListTarget(false));
+    const emptyItems = menu.contextMenuEntries.value;
+    assert.deepEqual(
+      emptyItems.map((e) => e.id),
+      ["session:new"],
+      "empty space opens the one-row new menu",
+    );
+    emptyItems[0]!.run!();
+    assert.deepEqual(m.emitted.at(-1), { name: "new", args: [] });
+
+    menu.closeContextMenu();
+    m.state.onListMenu(fakeListTarget(true));
+    assert.equal(menu.contextMenuEntries.value.length, 0, "a right-click inside a row opens no list menu");
+    m.unmount();
+  });
+});

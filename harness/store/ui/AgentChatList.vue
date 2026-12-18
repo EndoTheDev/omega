@@ -1,0 +1,866 @@
+<template>
+  <div
+    class="agentchat"
+    @contextmenu="onListMenu">
+    <TabBand title="Sessions" />
+    <ul class="agentchat-list">
+      <li
+        v-if="storeOff"
+        class="sessions-off"
+        role="status">
+        Sessions are not saved - the store module is off.
+      </li>
+      <template v-else>
+        <li
+          v-if="notice"
+          class="agentchat-notice"
+          role="status">
+          {{ notice }}
+        </li>
+        <li
+          v-if="loadError"
+          class="agentchat-status settings-error">{{ loadError }}</li>
+        <li
+          v-else-if="loading && groups.length === 0"
+          class="agentchat-status">loading…</li>
+        <li
+          v-else-if="groups.length === 0"
+          class="agentchat-empty">no agents registered</li>
+        <template
+          v-for="group in groups"
+          :key="group.agent.name">
+          <li
+            class="agentchat-agent"
+            :class="{ open: isOpen(group.agent.name) }"
+            :data-agent="group.agent.name">
+            <div
+              class="agentchat-row"
+              @click="toggleAgent(group.agent.name)"
+              @contextmenu="onAgentMenu($event, group.agent)">
+              <button
+                class="agentchat-chevron"
+                :aria-label="isOpen(group.agent.name) ? `Collapse ${group.agent.name}` : `Expand ${group.agent.name}`"
+                :aria-expanded="isOpen(group.agent.name)"
+                @click.stop="toggleAgent(group.agent.name)">
+                <Icon
+                  class="agentchat-chevron-icon"
+                  :class="{ open: isOpen(group.agent.name) }"
+                  name="chevron-down"
+                  :size="12" />
+              </button>
+              <span class="agentchat-name">{{ group.agent.name }}</span>
+              <span
+                v-if="group.agent.name === DefaultAgentName"
+                class="agentchat-main-badge"
+                title="the main agent - the home at the daemon's root">main</span>
+              <span class="agentchat-desc">{{ agentDescriptionText(group.agent) }}</span>
+              <button
+                class="icon-btn agentchat-plus"
+                :title="`New chat with ${group.agent.name}`"
+                :aria-label="`New chat with ${group.agent.name}`"
+                @click.stop="newChat(group.agent.name)">
+                <Icon
+                  name="plus"
+                  :size="13" />
+              </button>
+              <button
+                class="icon-btn agentchat-menu"
+                title="Agent menu"
+                aria-label="Agent menu"
+                @click.stop="onAgentMenu($event, group.agent)">
+                …
+              </button>
+            </div>
+            <div
+              v-if="confirmDelete === group.agent.name"
+              class="agentchat-confirm"
+              @click.stop>
+              <p class="agentchat-confirm-text">{{ deleteConfirmText(group.agent) }}</p>
+              <div class="agentchat-confirm-actions">
+                <button
+                  type="button"
+                  class="agentchat-confirm-go"
+                  :disabled="deleting === group.agent.name"
+                  @click.stop="deleteAgent(group.agent.name)">
+                  {{ deleting === group.agent.name ? "deleting…" : "delete the home" }}
+                </button>
+                <button
+                  type="button"
+                  class="agentchat-confirm-cancel"
+                  @click.stop="confirmDelete = ''">
+                  cancel
+                </button>
+              </div>
+            </div>
+            <p
+              v-if="rowMsg[group.agent.name]"
+              class="agentchat-rowmsg">{{ rowMsg[group.agent.name] }}</p>
+            <ul
+              v-if="isOpen(group.agent.name)"
+              class="agentchat-chats">
+              <li
+                v-if="group.chats.length === 0"
+                class="agentchat-nochats">no chats yet</li>
+              <template v-else>
+                <li
+                  v-for="c in visibleChats(group)"
+                  :key="c.id"
+                  class="agentchat-chat"
+                  :class="{ active: c.id === activeId, archived: c.archived, pinned: c.pinned }"
+                  :data-session="c.id"
+                  @click="openChat(c.id)"
+                  @contextmenu="onChatMenu($event, c, group.agent.name)">
+                  <button
+                    class="agentchat-pin"
+                    :class="{ pinned: c.pinned }"
+                    :aria-label="c.pinned ? 'Unpin session' : 'Pin session'"
+                    :title="c.pinned ? 'Unpin session' : 'Pin session'"
+                    @click.stop="togglePin(c, group.agent.name)">
+                    <Icon
+                      name="star"
+                      :size="12" />
+                  </button>
+                  <input
+                    v-if="renamingId === c.id"
+                    class="agentchat-rename"
+                    aria-label="Rename session"
+                    v-model="renameDraft"
+                    autofocus
+                    @click.stop
+                    @keyup.enter="commitRename(c, group.agent.name)"
+                    @keyup.esc="renamingId = ''"
+                    @blur="commitRename(c, group.agent.name)" />
+                  <span
+                    v-else
+                    class="agentchat-chat-title">{{ chatTitle(c) }}</span>
+                  <button
+                    class="agentchat-archive"
+                    :aria-label="c.archived ? 'Unarchive session' : 'Archive session'"
+                    :title="c.archived ? 'Unarchive session' : 'Archive session'"
+                    @click.stop="toggleArchive(c, group.agent.name)">
+                    <Icon
+                      :name="c.archived ? 'unarchive' : 'archive'"
+                      :size="12" />
+                  </button>
+                  <span
+                    v-if="chatAge(c)"
+                    class="agentchat-chat-time">{{ chatAge(c) }}</span>
+                </li>
+                <li
+                  v-if="hasMoreChats(group)"
+                  class="agentchat-more-row">
+                  <button
+                    class="agentchat-more"
+                    @click.stop="openAll(group.agent.name)">
+                    show more
+                  </button>
+                </li>
+              </template>
+            </ul>
+          </li>
+        </template>
+      </template>
+    </ul>
+  </div>
+</template>
+
+<script setup lang="ts">
+  import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+  import Icon from "~/components/ui/Icon.vue";
+  import TabBand from "~/components/ui/TabBand.vue";
+  import { copyText } from "~/composables/clipboard";
+  import { emitLocalToast } from "~/composables/canvas";
+  import { openContextMenu, type ContextMenuEntry } from "~/composables/contextMenu";
+  import {
+    archiveSession,
+    commitSessionRename,
+    exportSessionUrl,
+    pinSession,
+    renameSession,
+    stopSessionRun,
+  } from "~/composables/omega";
+  import type { Session } from "~/composables/omega";
+  import {
+    AGENT_FORM_OPEN_EVENT,
+    AGENTS_CHANGED_EVENT,
+    agentChatRows,
+    agentChatsHaveMore,
+    agentDeleteConfirm,
+    agentDescriptionText,
+    agentSessionTitle,
+    DefaultAgentName,
+    mainAgentChatRows,
+    orderAgentChatGroups,
+    visibleAgentChats,
+    type AgentChatGroup,
+    type AgentChatRow,
+    type OmegaAgent,
+    type OmegaAgentSession,
+    agentActivityText,
+  } from "../../agents/ui/agentsRows";
+  import { agentMenuItems } from "../../agents/ui/agentMenu";
+  import { rowStatus, type OmegaWakeRow } from "../../agents/ui/wakeRows";
+  import { PANEL_JSON_HEADERS, readPanelJSON } from "../../agents/ui/panelJson";
+  import { sessionEmptyMenuItems, sessionMenuItems } from "./sessionMenu";
+
+  const props = defineProps<{
+    sessions: Session[];
+    activeId: string | null;
+    streamingIds: ReadonlySet<string>;
+    open: boolean;
+    draftFocused?: boolean;
+    /** the store module is off: the list shows the not-saved notice, never rows. */
+    storeOff?: boolean;
+  }>();
+
+  const emit = defineEmits<{
+    (e: "open", id: string): void;
+    (e: "new"): void;
+    (e: "pin", id: string, pinned: boolean): void;
+    (e: "archive", id: string, archived: boolean): void;
+    (e: "branch", id: string): void;
+    (e: "rename", id: string, label: string): void;
+    (e: "remove", id: string): void;
+  }>();
+
+  const agents = ref<OmegaAgent[]>([]);
+  const roster = ref<OmegaWakeRow[]>([]);
+  const agentChats = reactive<Record<string, OmegaAgentSession[]>>({});
+  const loading = ref(false);
+  const loaded = ref(false);
+  const loadError = ref("");
+  const notice = ref("");
+  const rowMsg = reactive<Record<string, string>>({});
+  const creatingFor = ref("");
+  const confirmDelete = ref("");
+  const deleting = ref("");
+
+  // optimistic flags for the named agent's own rows (the shell's sessions list cannot echo them back)
+  interface ChatOverride {
+    pinned?: boolean;
+    archived?: boolean;
+    label?: string;
+  }
+  const overrides = reactive<Record<string, ChatOverride>>({});
+
+  function applyOverride(row: AgentChatRow): AgentChatRow {
+    const o = overrides[row.id];
+    if (!o) return row;
+    return {
+      ...row,
+      ...(o.label !== undefined ? { label: o.label } : {}),
+      ...(o.pinned !== undefined ? { pinned: o.pinned } : {}),
+      ...(o.archived !== undefined ? { archived: o.archived } : {}),
+    };
+  }
+
+  function chatsFor(name: string): AgentChatRow[] {
+    const rows =
+      name === DefaultAgentName
+        ? mainAgentChatRows(props.sessions)
+        : agentChatRows(agentChats[name] ?? [], props.sessions);
+    return rows.map(applyOverride);
+  }
+
+  const groups = computed<AgentChatGroup[]>(() =>
+    orderAgentChatGroups(
+      agents.value.map((agent) => ({ agent, chats: chatsFor(agent.name) })),
+    ),
+  );
+
+  // the agent owning the chat that is open: the main list rows carry no agent, so they sit under main
+  const activeAgent = computed<string>(() => {
+    const id = props.activeId;
+    if (!id) return "";
+    if (props.sessions.some((s) => s.id === id)) return DefaultAgentName;
+    for (const [name, rows] of Object.entries(agentChats)) {
+      if (rows.some((s) => s.id === id)) return name;
+    }
+    return "";
+  });
+
+  const opened = ref<string[]>([]);
+  function isOpen(name: string): boolean {
+    return name === activeAgent.value || opened.value.includes(name);
+  }
+  function toggleAgent(name: string): void {
+    // the agent of the open chat is always open
+    if (name === activeAgent.value) return;
+    const next = new Set(opened.value);
+    if (next.has(name)) next.delete(name);
+    else next.add(name);
+    opened.value = [...next];
+  }
+  watch(
+    activeAgent,
+    (name) => {
+      if (name) opened.value = [name];
+    },
+    { immediate: true },
+  );
+
+  const showAllAgents = ref<string[]>([]);
+  function showAllOf(name: string): boolean {
+    return showAllAgents.value.includes(name);
+  }
+  function visibleChats(group: AgentChatGroup): AgentChatRow[] {
+    return visibleAgentChats(group.chats, showAllOf(group.agent.name));
+  }
+  function hasMoreChats(group: AgentChatGroup): boolean {
+    return agentChatsHaveMore(group.chats, showAllOf(group.agent.name));
+  }
+  function openAll(name: string): void {
+    if (!showAllOf(name)) showAllAgents.value = [...showAllAgents.value, name];
+  }
+
+  function openChat(id: string): void {
+    if (!id) return;
+    emit("open", id);
+  }
+
+  function chatTitle(c: AgentChatRow): string {
+    return agentSessionTitle({ id: c.id, label: c.label });
+  }
+  function chatAge(c: AgentChatRow): string {
+    return agentActivityText(c.updated_at ?? c.created_at);
+  }
+  function deleteConfirmText(a: OmegaAgent): string {
+    return agentDeleteConfirm(a.name, a.session_count);
+  }
+
+  function rosterOf(name: string): OmegaWakeRow | null {
+    return roster.value.find((r) => r.name === name) ?? null;
+  }
+  function isAwake(name: string): boolean {
+    const r = rosterOf(name);
+    return !!r && rowStatus(r) !== "sleeping";
+  }
+
+  function openAgentForm(name: string): void {
+    window.dispatchEvent(new CustomEvent(AGENT_FORM_OPEN_EVENT, { detail: { name } }));
+  }
+
+  function rowMenuFor(a: OmegaAgent): ContextMenuEntry[] {
+    return agentMenuItems(
+      { name: a.name, deletable: a.name !== DefaultAgentName, awake: isAwake(a.name) },
+      {
+        edit: () => openAgentForm(a.name),
+        stop: () => void sleepAgent(a.name),
+        remove: () => {
+          confirmDelete.value = a.name;
+        },
+      },
+    );
+  }
+
+  function onAgentMenu(e: MouseEvent, a: OmegaAgent): void {
+    e.preventDefault();
+    e.stopPropagation();
+    void openContextMenu(e.clientX, e.clientY, rowMenuFor(a));
+  }
+
+  async function newChat(name: string): Promise<void> {
+    if (name === DefaultAgentName) {
+      emit("new");
+      return;
+    }
+    if (creatingFor.value) return;
+    creatingFor.value = name;
+    notice.value = "";
+    try {
+      const path = `/agents/${encodeURIComponent(name)}/sessions`;
+      const res = await fetch(path, {
+        method: "POST",
+        headers: { ...PANEL_JSON_HEADERS, "content-type": "application/json" },
+        body: "{}",
+      });
+      const sess = await readPanelJSON<{ id?: string }>(path, res);
+      const id = sess.id ?? "";
+      if (!id) throw new Error("the new chat came back without an id");
+      await loadAgentChats(name);
+      emit("open", id);
+    } catch (e) {
+      notice.value = `new chat with ${name} failed: ${e instanceof Error ? e.message : String(e)}`;
+    } finally {
+      creatingFor.value = "";
+    }
+  }
+
+  async function loadRoster(): Promise<void> {
+    try {
+      const res = await fetch("/agents/roster", { headers: PANEL_JSON_HEADERS });
+      const rows = await readPanelJSON<OmegaWakeRow[]>("/agents/roster", res);
+      roster.value = Array.isArray(rows) ? rows : [];
+    } catch {
+      roster.value = [];
+    }
+  }
+
+  async function loadAgentChats(name: string): Promise<void> {
+    if (name === DefaultAgentName) return;
+    const path = `/agents/${encodeURIComponent(name)}/sessions`;
+    try {
+      const res = await fetch(path, { headers: PANEL_JSON_HEADERS });
+      const rows = await readPanelJSON<OmegaAgentSession[]>(path, res);
+      agentChats[name] = Array.isArray(rows) ? rows : [];
+    } catch (e) {
+      // the last known rows stay: a failed read must not read as an agent without chats
+      rowMsg[name] = `chats failed to load: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
+  async function load(quiet = false): Promise<void> {
+    if (props.storeOff) {
+      loaded.value = true;
+      return;
+    }
+    if (!quiet) loading.value = true;
+    loadError.value = "";
+    try {
+      const res = await fetch("/agents", { headers: PANEL_JSON_HEADERS });
+      const rows = await readPanelJSON<OmegaAgent[]>("/agents", res);
+      agents.value = Array.isArray(rows) ? rows : [];
+      await Promise.all([
+        loadRoster(),
+        ...agents.value
+          .filter((a) => a.name !== DefaultAgentName)
+          .map((a) => loadAgentChats(a.name)),
+      ]);
+    } catch (e) {
+      loadError.value = e instanceof Error ? e.message : String(e);
+    } finally {
+      loading.value = false;
+      loaded.value = true;
+    }
+  }
+
+  async function sleepAgent(name: string): Promise<void> {
+    try {
+      const path = `/agents/${encodeURIComponent(name)}/sleep`;
+      const res = await fetch(path, { method: "POST", headers: PANEL_JSON_HEADERS });
+      if (!res.ok) throw new Error(`sleep ${name} answered ${res.status}`);
+    } catch (e) {
+      rowMsg[name] = `sleep failed: ${e instanceof Error ? e.message : String(e)}`;
+      return;
+    }
+    rowMsg[name] = "sleep sent";
+    await loadRoster();
+  }
+
+  function agentSessionReceipt(n?: number): string {
+    if (!Number.isFinite(n) || (n ?? 0) <= 0) return "no sessions were stored";
+    return n === 1 ? "1 session went with it" : `${n} sessions went with it`;
+  }
+
+  async function deleteAgent(name: string): Promise<void> {
+    if (deleting.value) return;
+    deleting.value = name;
+    rowMsg[name] = "";
+    try {
+      const path = `/agents/${encodeURIComponent(name)}`;
+      const res = await fetch(path, { method: "DELETE", headers: PANEL_JSON_HEADERS });
+      const receipt = await readPanelJSON<{ sessions?: number }>(path, res);
+      confirmDelete.value = "";
+      delete agentChats[name];
+      await load();
+      notice.value = `deleted ${name}'s home - ${agentSessionReceipt(receipt.sessions)}`;
+      window.dispatchEvent(new CustomEvent(AGENTS_CHANGED_EVENT));
+    } catch (e) {
+      rowMsg[name] = e instanceof Error ? e.message : String(e);
+    } finally {
+      deleting.value = "";
+    }
+  }
+
+  async function togglePin(c: AgentChatRow, agent: string): Promise<void> {
+    const target = !c.pinned;
+    if (agent === DefaultAgentName) {
+      emit("pin", c.id, target);
+      return;
+    }
+    // the shell's sessions list holds only main rows; a named row flips here and reverts on a refused PATCH
+    overrides[c.id] = { ...overrides[c.id], pinned: target };
+    try {
+      await pinSession(c.id, target);
+    } catch (e) {
+      overrides[c.id] = { ...overrides[c.id], pinned: !target };
+      rowMsg[agent] = `pin failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
+  async function toggleArchive(c: AgentChatRow, agent: string): Promise<void> {
+    const target = !c.archived;
+    if (agent === DefaultAgentName) {
+      emit("archive", c.id, target);
+      return;
+    }
+    overrides[c.id] = { ...overrides[c.id], archived: target };
+    try {
+      await archiveSession(c.id, target);
+    } catch (e) {
+      overrides[c.id] = { ...overrides[c.id], archived: !target };
+      rowMsg[agent] = `archive failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
+  const renamingId = ref("");
+  const renameDraft = ref("");
+  function startRename(c: AgentChatRow): void {
+    renamingId.value = c.id;
+    renameDraft.value = c.label || c.id;
+  }
+  async function commitRename(c: AgentChatRow, agent: string): Promise<void> {
+    if (renamingId.value !== c.id) return;
+    renamingId.value = "";
+    const label = commitSessionRename(renameDraft.value, c.label);
+    if (label === null) return;
+    if (agent === DefaultAgentName) {
+      emit("rename", c.id, label);
+      return;
+    }
+    overrides[c.id] = { ...overrides[c.id], label };
+    try {
+      await renameSession(c.id, label);
+    } catch (e) {
+      overrides[c.id] = { ...overrides[c.id], label: c.label };
+      rowMsg[agent] = `rename failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
+  async function copySessionId(id: string): Promise<void> {
+    const ok = await copyText(id);
+    emitLocalToast({
+      id: 0,
+      kind: "chat",
+      source_id: "session-copy",
+      title: ok ? `copied session id ${id}` : "copy failed - clipboard unavailable",
+      verdict: ok ? "ok" : "failed",
+      created_at: new Date().toISOString(),
+      read: true,
+    });
+  }
+
+  function exportSession(id: string): void {
+    const a = document.createElement("a");
+    a.href = exportSessionUrl(id);
+    a.download = id + ".jsonl";
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  async function stopSession(id: string): Promise<void> {
+    try {
+      await stopSessionRun(id);
+    } catch (e) {
+      emitLocalToast({
+        id: 0,
+        kind: "chat",
+        source_id: "session-stop",
+        title: `stop failed: ${e instanceof Error ? e.message : String(e)}`,
+        verdict: "failed",
+        created_at: new Date().toISOString(),
+        read: true,
+      });
+    }
+  }
+
+  function onChatMenu(e: MouseEvent, c: AgentChatRow, agent: string): void {
+    e.preventDefault();
+    e.stopPropagation();
+    void openContextMenu(
+      e.clientX,
+      e.clientY,
+      sessionMenuItems(
+        { id: c.id, running: props.streamingIds.has(c.id) || !!c.running, archived: !!c.archived },
+        {
+          rename: () => startRename(c),
+          branch: () => emit("branch", c.id),
+          exportSession: () => exportSession(c.id),
+          copyId: () => void copySessionId(c.id),
+          archive: () => toggleArchive(c, agent),
+          remove: () => emit("remove", c.id),
+          stop: () => void stopSession(c.id),
+        },
+      ),
+    );
+  }
+
+  // the empty space's right-click: inside the list, off every row and control, one row opens a
+  // new chat (the sidebar's own new intent).
+  function onListMenu(e: MouseEvent): void {
+    const target = e.target as Element | null;
+    if (!target?.closest?.(".agentchat-list")) return;
+    if (
+      target.closest(
+        ".agentchat-agent, .agentchat-chat, button, input, a, .sessions-off",
+      )
+    )
+      return;
+    e.preventDefault();
+    void openContextMenu(
+      e.clientX,
+      e.clientY,
+      sessionEmptyMenuItems({ newSession: () => emit("new") }),
+    );
+  }
+
+  function onAgentsChanged(): void {
+    void load(true);
+  }
+
+  onMounted(() => {
+    window.addEventListener(AGENTS_CHANGED_EVENT, onAgentsChanged);
+    if (!props.storeOff) void load();
+    else loaded.value = true;
+  });
+  onUnmounted(() => {
+    window.removeEventListener(AGENTS_CHANGED_EVENT, onAgentsChanged);
+  });
+  watch(
+    () => props.storeOff,
+    (off) => {
+      if (!off) void load(true);
+    },
+  );
+</script>
+
+<style scoped>
+  .agentchat {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+  }
+  .agentchat-list {
+    list-style: none;
+    margin: 0;
+    padding: 4px 8px 12px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  .agentchat-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 28px;
+    padding: 4px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .agentchat-row:hover {
+    background: var(--z1-raised);
+  }
+  .agentchat-chevron {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    padding: 0;
+    background: none;
+    border: 0;
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .agentchat-chevron-icon {
+    transition: transform 0.12s ease;
+  }
+  .agentchat-chevron-icon.open {
+    transform: rotate(180deg);
+  }
+  .agentchat-name {
+    flex: none;
+    max-width: 50%;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .agentchat-main-badge {
+    flex: none;
+    background: var(--z2);
+    border-radius: 4px;
+    color: var(--text-dim);
+    font-size: 9px;
+    letter-spacing: 0.04em;
+    padding: 1px 5px;
+    text-transform: lowercase;
+  }
+  .agentchat-desc {
+    flex: 1;
+    min-width: 0;
+    font-size: 10.5px;
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .agentchat-plus,
+  .agentchat-menu {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    padding: 2px 4px;
+    background: none;
+    border: 0;
+    border-radius: 4px;
+    color: var(--text-dim);
+    font: inherit;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .agentchat-plus:hover,
+  .agentchat-menu:hover {
+    background: var(--z2);
+    color: var(--text);
+  }
+  .agentchat-chats {
+    list-style: none;
+    margin: 0 0 4px 14px;
+    padding: 0;
+  }
+  .agentchat-chat {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 24px;
+    padding: 3px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .agentchat-chat:hover,
+  .agentchat-chat.active {
+    background: var(--z1-raised);
+  }
+  .agentchat-chat.active .agentchat-chat-title {
+    color: var(--accent);
+  }
+  .agentchat-chat.archived .agentchat-chat-title {
+    color: var(--text-dim);
+    font-style: italic;
+  }
+  .agentchat-pin,
+  .agentchat-archive {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 2px;
+    background: none;
+    border: 0;
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .agentchat-pin.pinned {
+    color: var(--accent);
+  }
+  .agentchat-archive:hover {
+    color: var(--text);
+  }
+  .agentchat-chat-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 11.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .agentchat-rename {
+    flex: 1;
+    min-width: 0;
+    font: inherit;
+    font-size: 11.5px;
+    color: var(--text);
+    background: var(--z1-raised);
+    border: 1px solid var(--stroke);
+    border-radius: 4px;
+    padding: 1px 4px;
+  }
+  .agentchat-chat-time {
+    flex: none;
+    font-size: 10px;
+    color: var(--text-dim);
+  }
+  .agentchat-more-row {
+    padding: 2px 6px;
+  }
+  .agentchat-more {
+    background: none;
+    border: 0;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: 11px;
+    padding: 2px 0;
+    text-decoration: underline dotted;
+    cursor: pointer;
+  }
+  .agentchat-more:hover {
+    color: var(--text);
+  }
+  .agentchat-nochats,
+  .agentchat-status,
+  .agentchat-notice,
+  .agentchat-empty {
+    padding: 4px 8px;
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+  /* the store-off notice takes the list's place: one dim line, no row affordance. */
+  .sessions-off {
+    margin: 8px 4px;
+    padding: 0 0 0 4px;
+    min-height: 0;
+    cursor: default;
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+  .agentchat-confirm {
+    margin: 4px 0 6px 14px;
+    padding: 6px;
+    border: 1px solid var(--stroke);
+    border-radius: 6px;
+  }
+  .agentchat-confirm-text {
+    margin: 0 0 4px;
+    font-size: 10.5px;
+    color: var(--err);
+  }
+  .agentchat-confirm-actions {
+    display: flex;
+    gap: 6px;
+  }
+  .agentchat-confirm-go {
+    background: none;
+    border: 1px solid var(--err);
+    border-radius: 6px;
+    color: var(--err);
+    font: inherit;
+    font-size: 10px;
+    padding: 3px 10px;
+    cursor: pointer;
+  }
+  .agentchat-confirm-cancel {
+    background: none;
+    border: 1px solid var(--stroke);
+    border-radius: 6px;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: 10px;
+    padding: 3px 10px;
+    cursor: pointer;
+  }
+  .agentchat-rowmsg {
+    margin: 0 0 4px 14px;
+    font-size: 10px;
+    color: var(--text-dim);
+  }
+</style>

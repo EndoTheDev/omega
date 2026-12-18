@@ -36,6 +36,10 @@ export interface OmegaAgentSession {
   created_at?: string;
   updated_at?: string;
   message_count?: number;
+  /** the wire row is a core.Session: the same row flags the main list carries. */
+  pinned?: boolean;
+  archived?: boolean;
+  running?: boolean;
 }
 
 /** the model is the row's headline (the knob agents are created for); the default agent carries "(home config)" so an empty model_name never renders blank. */
@@ -569,4 +573,135 @@ export function toggleChoices(offered: readonly string[], own: readonly string[]
 /** the agent's VISIBLE registry - the backend validates the same list, so an offered name can never be refused. */
 export function skillOptions(a: Pick<OmegaAgent, "skills">): string[] {
   return [...(a.skills ?? [])];
+}
+
+// the merged agents-and-chats list: one agent row that opens to its chats, the two stores
+// joined on session id (GET /sessions carries the flags, GET /agents/{name}/sessions the
+// named agent's own rows).
+
+export interface AgentChatRow {
+  id: string;
+  label?: string;
+  created_at?: string;
+  updated_at?: string;
+  message_count?: number;
+  pinned: boolean;
+  archived: boolean;
+  running: boolean;
+}
+
+/** the main-store row shape the merge reads (Session carries these); structural so no shell import enters this module. */
+export interface AgentChatKnownRow {
+  id: string;
+  label?: string;
+  created_at?: string;
+  updated_at?: string;
+  message_count?: number;
+  pinned?: boolean;
+  archived?: boolean;
+  running?: boolean;
+}
+
+/** five chats show under an opened agent; the rest wait behind "show more". */
+export const AGENT_CHATS_PAGE = 5;
+
+/** updated_at wins; created_at stands in when the wire omits it; an unreadable stamp is NaN. */
+export function agentChatStamp(c: Pick<AgentChatRow, "updated_at" | "created_at">): number {
+  for (const iso of [c.updated_at, c.created_at]) {
+    if (!iso) continue;
+    const t = Date.parse(iso);
+    if (!Number.isNaN(t)) return t;
+  }
+  return Number.NaN;
+}
+
+/** newest first; a row with no readable stamp keeps its place at the end, never jumps to the top. */
+export function newestAgentChats(rows: readonly AgentChatRow[]): AgentChatRow[] {
+  return rows
+    .map((row, index) => ({ row, index, at: agentChatStamp(row) }))
+    .sort((a, b) => {
+      const an = Number.isNaN(a.at);
+      const bn = Number.isNaN(b.at);
+      if (an && bn) return a.index - b.index;
+      if (an) return 1;
+      if (bn) return -1;
+      return b.at - a.at || a.index - b.index;
+    })
+    .map((entry) => entry.row);
+}
+
+/** the main agent owns the rows that carry no agent: the GET /sessions list. */
+export function mainAgentChatRows(rows: readonly AgentChatKnownRow[]): AgentChatRow[] {
+  return newestAgentChats(
+    rows.map((s) => ({
+      id: s.id,
+      label: s.label,
+      created_at: s.created_at,
+      updated_at: s.updated_at,
+      message_count: s.message_count,
+      pinned: !!s.pinned,
+      archived: !!s.archived,
+      running: !!s.running,
+    })),
+  );
+}
+
+/** a named agent's own rows joined with the main list on session id: a main row's flags win when it has one. */
+export function agentChatRows(
+  own: readonly OmegaAgentSession[],
+  known: readonly AgentChatKnownRow[] = [],
+): AgentChatRow[] {
+  const byId = new Map(known.map((k) => [k.id, k]));
+  return newestAgentChats(
+    own.map((s) => {
+      const k = byId.get(s.id);
+      return {
+        id: s.id,
+        label: s.label ?? k?.label,
+        created_at: s.created_at ?? k?.created_at,
+        updated_at: s.updated_at ?? k?.updated_at,
+        message_count: s.message_count ?? k?.message_count,
+        pinned: k?.pinned ?? s.pinned ?? false,
+        archived: k?.archived ?? s.archived ?? false,
+        running: k?.running ?? s.running ?? false,
+      };
+    }),
+  );
+}
+
+export interface AgentChatGroup {
+  agent: OmegaAgent;
+  chats: AgentChatRow[];
+}
+
+/** agents with chats first, in the order of last use; agents without a chat follow in roster order. */
+export function orderAgentChatGroups(groups: readonly AgentChatGroup[]): AgentChatGroup[] {
+  const lastUse = (g: AgentChatGroup): number =>
+    g.chats.reduce((max, c) => {
+      const at = agentChatStamp(c);
+      return Number.isNaN(at) ? max : Math.max(max, at);
+    }, -Infinity);
+  return groups
+    .map((g, index) => ({ g, index, used: g.chats.length > 0, last: lastUse(g) }))
+    .sort((a, b) => {
+      if (a.used !== b.used) return a.used ? -1 : 1;
+      if (a.used && a.last !== b.last) return b.last - a.last;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.g);
+}
+
+/** the opened agent's visible chats: five, then the rest behind the "show more" line. */
+export function visibleAgentChats(
+  chats: readonly AgentChatRow[],
+  showAll: boolean,
+): AgentChatRow[] {
+  return showAll ? [...chats] : chats.slice(0, AGENT_CHATS_PAGE);
+}
+
+export function agentChatsHaveMore(
+  chats: readonly AgentChatRow[],
+  showAll: boolean,
+): boolean {
+  return !showAll && chats.length > AGENT_CHATS_PAGE;
 }
