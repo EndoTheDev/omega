@@ -402,8 +402,6 @@ export interface SectionRow {
   bytes: number;
   text: string;
   truncated: boolean;
-  /** the stored record kept only the mark: this part's text repeats the call before */
-  textSameAsPrevious: boolean;
   /** the mark has no earlier text to answer it: the text is not stored for this call */
   textMissing: boolean;
 }
@@ -427,7 +425,6 @@ export function sectionRows(c: ModelCapture): SectionRow[] {
         bytes: s.bytes,
         text: s.text,
         truncated: s.truncated === true,
-        textSameAsPrevious: marked,
         textMissing: marked && s.text === "",
       };
     })

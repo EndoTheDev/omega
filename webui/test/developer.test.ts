@@ -205,16 +205,13 @@ test("a repeated part's mark shows the earlier text, or the plain line when none
     ],
   });
   const rows = sectionRows(page.captures[0]!);
-  // a resolved marked part carries the earlier record's text and keeps its mark
-  assert.equal(rows[0]!.textSameAsPrevious, true);
+  // a resolved marked part carries the earlier record's text
   assert.equal(rows[0]!.textMissing, false);
   assert.equal(sectionText(rows[0]!), "the instructions");
   // a marked part with no earlier text shows the plain line, never a wrong text
-  assert.equal(rows[1]!.textSameAsPrevious, true);
   assert.equal(rows[1]!.textMissing, true);
   assert.equal(sectionText(rows[1]!), TEXT_NOT_STORED);
   // an old record without the mark reads as it does today
-  assert.equal(rows[2]!.textSameAsPrevious, false);
   assert.equal(rows[2]!.textMissing, false);
   assert.equal(sectionText(rows[2]!), "old row without the mark");
   // the panel renders the body through the helper and names a missing history row too
