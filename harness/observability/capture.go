@@ -191,5 +191,9 @@ func applyResponse(c *core.ModelCapture, ev core.ModelResponseEvent) {
 	c.DurationMs = ev.DurationMs
 	c.Usage.PromptTokens = ev.PromptTokens
 	c.Usage.CompletionTokens = ev.CompletionTokens
+	if ev.CachedTokens != nil {
+		cached := *ev.CachedTokens
+		c.Usage.CachedTokens = &cached
+	}
 	c.Answer = ev.Answer
 }

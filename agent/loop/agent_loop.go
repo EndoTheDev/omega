@@ -240,6 +240,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 	// call's pair, so the run's LAST record carries the closing call's report - the
 	// number the context meter shows.
 	callPrompt, callCompletion := 0, 0
+	var callCached *int
 
 	// The run's home id: yield-class calls dispatch only for a run with a HOME. Store-backed
 	// sessions re-enter through the durable table, `eph-` homes through the serving shell's
@@ -396,11 +397,16 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 				// its record goes unstamped and the meter walks back to the call
 				// before it - the last report the provider actually made.
 				callPrompt, callCompletion = 0, 0
+				callCached = nil
 				if e.PromptEvalCount != nil {
 					callPrompt = *e.PromptEvalCount
 				}
 				if e.EvalCount != nil {
 					callCompletion = *e.EvalCount
+				}
+				if e.CachedCount != nil {
+					cached := *e.CachedCount
+					callCached = &cached
 				}
 			}
 			opts.Events <- core.StreamEvent{Event: event}
@@ -419,6 +425,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			DurationMs:       time.Since(callStarted).Milliseconds(),
 			PromptTokens:     callPrompt,
 			CompletionTokens: callCompletion,
+			CachedTokens:     callCached,
 			// The answer rides the event so the capture's response half holds it. It is
 			// rendered as the next call's history renders it (text plus this call's tool
 			// calls), so a call that answered with a call is not a blank step. It never

@@ -57,6 +57,8 @@ export interface CaptureSection {
 export interface CaptureUsage {
   prompt_tokens: number;
   completion_tokens: number;
+  /** prompt tokens the provider already had read; absent when no figure was sent */
+  cached_tokens?: number;
 }
 
 export interface ModelCapture {
@@ -157,7 +159,26 @@ export function normalizeSection(raw: unknown): CaptureSection | null {
 
 export function normalizeUsage(raw: unknown): CaptureUsage {
   const u = obj(raw);
-  return { prompt_tokens: num(u.prompt_tokens), completion_tokens: num(u.completion_tokens) };
+  const out: CaptureUsage = {
+    prompt_tokens: num(u.prompt_tokens),
+    completion_tokens: num(u.completion_tokens),
+  };
+  const cached = typeof u.cached_tokens === "number" && Number.isFinite(u.cached_tokens) ? u.cached_tokens : undefined;
+  if (cached !== undefined) out.cached_tokens = cached;
+  return out;
+}
+
+/** the share of the prompt the provider already had read, or null when no figure was sent */
+export function cachedShare(u: CaptureUsage): number | null {
+  if (u.cached_tokens === undefined || u.prompt_tokens <= 0) return null;
+  return Math.round((u.cached_tokens / u.prompt_tokens) * 100);
+}
+
+/** the panel's token pair, with the cached share beside it only when the record carries one */
+export function usageText(u: CaptureUsage): string {
+  const base = `${u.prompt_tokens} / ${u.completion_tokens}`;
+  const pct = cachedShare(u);
+  return pct === null ? base : `${base} (${pct}% cached)`;
 }
 
 export function normalizeCapture(raw: unknown): ModelCapture | null {
@@ -764,7 +785,9 @@ export function captureTotals(c: ModelCapture): string {
   const estimated = c.sections.reduce((sum, s) => sum + s.tokens, 0);
   const parts = [`~${estimated} tokens by section`, formatBytes(c.bytes)];
   if (c.usage && (c.usage.prompt_tokens || c.usage.completion_tokens)) {
-    parts.push(`${c.usage.prompt_tokens} prompt / ${c.usage.completion_tokens} completion reported`);
+    const pct = cachedShare(c.usage);
+    const share = pct === null ? "" : ` (${pct}% cached)`;
+    parts.push(`${c.usage.prompt_tokens} prompt / ${c.usage.completion_tokens} completion reported${share}`);
   }
   if (c.truncated) parts.push("live copy bounded at 256 KB");
   return parts.join(" · ");

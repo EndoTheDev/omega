@@ -6,6 +6,7 @@ package observability
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -124,6 +125,49 @@ func TestCaptureRecorderWritesNothingWithoutTheStore(t *testing.T) {
 	rec.Stop()
 	if _, ok := ctx.Services().Resolve("store").(captureStore); ok {
 		t.Fatal("the test's context answers a store offer; it must not")
+	}
+}
+
+// TestCaptureRecorderKeepsTheCacheFigure pins the durable writer's cache carry: a response
+// with a figure persists it, and a response without one persists a record whose JSON has no
+// key - never a zero standing in for a missing figure.
+func TestCaptureRecorderKeepsTheCacheFigure(t *testing.T) {
+	ctx := &core.Context{}
+	store := &fakeCaptureStore{}
+	ctx.ApplyOffer("store", "store", store)
+
+	rec := NewCaptureRecorder(ctx)
+	rec.Observe("s1", "", core.ModelRequestEvent{Type: "model_request", Capture: sampleCapture("cap-1", "s1", 8)})
+	rec.Observe("s1", "", core.ModelRequestEvent{Type: "model_request", Capture: sampleCapture("cap-2", "s1", 8)})
+	cached := 600
+	rec.Observe("s1", "", core.ModelResponseEvent{
+		Type: "model_response", CaptureID: "cap-1", Status: "ok",
+		PromptTokens: 1000, CompletionTokens: 20, CachedTokens: &cached,
+	})
+	rec.Observe("s1", "", core.ModelResponseEvent{
+		Type: "model_response", CaptureID: "cap-2", Status: "ok",
+		PromptTokens: 1000, CompletionTokens: 20,
+	})
+	rec.Start()
+	rec.Stop()
+
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.got) != 2 {
+		t.Fatalf("record writes = %d, want 2", len(store.got))
+	}
+	if got := store.got[0].Usage.CachedTokens; got == nil || *got != 600 {
+		t.Fatalf("persisted cached tokens = %v, want 600", got)
+	}
+	if store.got[1].Usage.CachedTokens != nil {
+		t.Fatalf("persisted cached tokens = %d, want nil when no figure was sent", *store.got[1].Usage.CachedTokens)
+	}
+	data, err := json.Marshal(store.got[1])
+	if err != nil {
+		t.Fatalf("marshal record: %v", err)
+	}
+	if strings.Contains(string(data), "cached_tokens") {
+		t.Fatalf("a record without a figure carries the key: %s", data)
 	}
 }
 
