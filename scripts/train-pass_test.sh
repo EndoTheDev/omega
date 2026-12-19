@@ -1779,6 +1779,81 @@ if ls -d "$HARNESS"/gateon/train-journeys.* >/dev/null 2>&1; then
   badf "S18g: the leg's scratch dir must be removed after the run: $(ls -d "$HARNESS"/gateon/train-journeys.*)"
 fi
 
+# a fixture webui node suite: package.json (ESM) plus the named files. The hang
+# file is written only inside the throwaway fixture - it proves the leg's bound
+# and never enters the repo's default webui suite.
+fixture_webui() {
+  mkdir -p "$REPO/webui/test"
+  printf '{"type":"module"}\n' >"$REPO/webui/package.json"
+  for f in "$@"; do
+    case "$f" in
+      hang)
+        cat >"$REPO/webui/test/hang.test.ts" <<'HANG'
+import { it } from "node:test";
+it("hangs forever", async () => {
+  await new Promise(() => {});
+});
+HANG
+        ;;
+      ok)
+        cat >"$REPO/webui/test/ok.test.ts" <<'OK'
+import { it } from "node:test";
+it("passes", () => {});
+OK
+        ;;
+    esac
+  done
+  git -C "$REPO" add -A
+  git -C "$REPO" commit -qm "test(fixture): webui node suite"
+}
+
+# the real gate path (no TRAIN_GATES_CMD) with a webui bound under test
+run_webui_gate() {
+  rc=0
+  ( cd "$REPO" && PATH="$GOBIN_STUB:$PATH" GO_RACE_RC=0 TRAIN_WEBUI_TIMEOUT="$1" \
+      "$TRAIN" --no-push >"$HARNESS/run.out" 2>&1 ) || rc=$?
+}
+
+echo "== S19a: a hanging webui test reds the leg inside the bound and names the file"
+ok
+
+mk_harness
+new_board
+new_repo
+fixture_go_module
+go_stub
+fixture_webui hang ok
+card_branch t_webhang 1100
+pre="$(git -C "$REPO" rev-parse dev)"
+started="$(date +%s)"
+run_webui_gate 2
+elapsed=$(( $(date +%s) - started ))
+if [ "$rc" != 6 ]; then badf "S19a: a hanging webui test must un-land the batch (rc 6), got $rc: $(cat "$HARNESS/run.out")"; fi
+[ "$elapsed" -le 60 ] ||
+  badf "S19a: the bound must cut the leg (2s bound, ${elapsed}s elapsed): $(cat "$HARNESS/run.out")"
+grep -q "webui node suite (bound 2s)" "$HARNESS/run.out" ||
+  badf "S19a: the leg must state its bound: $(cat "$HARNESS/run.out")"
+grep -q "webui suite TIMEOUT after 2s - did not finish: test/hang.test.ts" "$HARNESS/run.out" ||
+  badf "S19a: the timeout line must name the file that did not finish: $(cat "$HARNESS/run.out")"
+[ "$(git -C "$REPO" rev-parse dev)" = "$pre" ] || badf "S19a: dev must be un-landed"
+[ "$(status_of t_webhang)" = "ready" ] || badf "S19a: card back to ready, got $(status_of t_webhang)"
+
+echo "== S19b: a green webui suite under the bound lands"
+ok
+
+mk_harness
+new_board
+new_repo
+fixture_go_module
+go_stub
+fixture_webui ok
+card_branch t_webok 1110
+run_webui_gate 20
+if [ "$rc" != 0 ]; then badf "S19b: a green webui suite must land (rc 0), got $rc: $(cat "$HARNESS/run.out")"; fi
+grep -q "DONE t_webok" "$HARNESS/run.out" || badf "S19b: no landing: $(cat "$HARNESS/run.out")"
+[ -f "$REPO/t_webok.txt" ] || badf "S19b: the card's work must land on dev"
+[ "$(status_of t_webok)" = "done" ] || badf "S19b: card stays done, got $(status_of t_webok)"
+
 echo ""
 echo "train-pass_test: $pass ok, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

@@ -107,6 +107,11 @@ _pin_hits="$(grep -vE '^[[:space:]]*#' "$_PIN_SELF" | grep -nE "$_PIN_SHAPE" || 
 #                              powershell.exe reds the flag loudly; it never falls
 #                              back to a silent native pass.
 #   TRAIN_SANDBOX_TIMEOUT_MIN  sandbox run budget in minutes (default 45)
+#   TRAIN_WEBUI_TIMEOUT        wall-clock bound in seconds for the webui node
+#                              suite leg (default 300). The bound is a hang
+#                              detector, not a timing check: an expired bound
+#                              reds the leg and names the test file that
+#                              started and never finished.
 #   TRAIN_CGO_PROBE_CMD        test override - its exit status IS the cgo
 #                              toolchain verdict the -race leg skips on
 #                              (0 = toolchain present). Unset in real passes:
@@ -567,6 +572,90 @@ LANE_CONFIG
   return 75
 }
 
+# The webui node suite leg. A test file that waits without end (a Vite boot
+# wedged on a shared dependency cache) used to hold the pipeline lock forever:
+# the leg gets a wall-clock bound. A custom reporter witnesses the files that
+# start and the files that finish, so an expired bound names the file that did
+# not finish. The suite is killed as a process group, children included.
+webui_suite_leg() {
+  local bound="${TRAIN_WEBUI_TIMEOUT:-300}" scratch witness log witness_native reporter_url
+  local rc=0 names started
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/train-webui.XXXXXX")" || {
+    echo "webui suite: cannot create a scratch dir under ${TMPDIR:-/tmp}" >&2
+    return 1
+  }
+  witness="$scratch/witness.log"
+  log="$scratch/suite.log"
+  cat >"$scratch/reporter.mjs" <<'REPORTER'
+import { appendFileSync } from "node:fs";
+import { basename, relative } from "node:path";
+const out = process.env.TRAIN_WEBUI_WITNESS;
+const fileOf = (event) => {
+  const d = event.data;
+  if (!d || !d.file || !d.name) return "";
+  const rel = relative(process.cwd(), d.file);
+  if (d.name !== basename(d.file) && d.name !== rel && d.name !== rel.replace(/\\/g, "/"))
+    return "";
+  return basename(d.file);
+};
+export default async function* reporter(source) {
+  for await (const event of source) {
+    if (!out) continue;
+    const f = fileOf(event);
+    if (!f) continue;
+    if (event.type === "test:enqueue") appendFileSync(out, `start ${f}\n`);
+    else if (event.type === "test:complete" || event.type === "test:fail")
+      appendFileSync(out, `done ${f}\n`);
+  }
+}
+REPORTER
+  witness_native="$witness"
+  if command -v cygpath >/dev/null 2>&1; then
+    witness_native="$(cygpath -m "$witness")"
+    case "$(cygpath -m "$scratch/reporter.mjs")" in
+      [A-Za-z]:*) reporter_url="file:///$(cygpath -m "$scratch/reporter.mjs")" ;;
+      *) reporter_url="file://$(cygpath -m "$scratch/reporter.mjs")" ;;
+    esac
+  else
+    reporter_url="file://$scratch/reporter.mjs"
+  fi
+  if command -v timeout >/dev/null 2>&1; then
+    ( cd webui && TRAIN_WEBUI_WITNESS="$witness_native" \
+      exec timeout -s KILL "$bound" node --test --test-reporter="$reporter_url" 'test/*.test.ts' ) \
+      >"$log" 2>&1 || rc=$?
+  else
+    ( cd webui && TRAIN_WEBUI_WITNESS="$witness_native" \
+      exec node --test --test-reporter="$reporter_url" 'test/*.test.ts' ) >"$log" 2>&1 &
+    local pid=$!
+    started="$(date +%s)"
+    while kill -0 "$pid" 2>/dev/null; do
+      if [ $(( $(date +%s) - started )) -ge "$bound" ]; then
+        kill -KILL "$pid" 2>/dev/null || true
+        break
+      fi
+      sleep 1
+    done
+    wait "$pid" || rc=$?
+  fi
+  if [ "$rc" = 0 ]; then
+    rm -rf "$scratch"
+    return 0
+  fi
+  if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+    names=""
+    if [ -f "$witness" ]; then
+      names="$(awk '$1 == "start" { s[$2] = 1 } $1 == "done" { d[$2] = 1 }
+        END { for (f in s) if (!(f in d)) print "test/" f }' "$witness" | sort | tr '\n' ' ')"
+      names="${names% }"
+    fi
+    [ -n "$names" ] || names="(no test file reported a start; see the suite log)"
+    echo "webui suite TIMEOUT after ${bound}s - did not finish: $names" >&2
+  fi
+  echo "webui suite failed - rerun (cd webui && node --test 'test/*.test.ts') for detail" >&2
+  rm -rf "$scratch"
+  return 1
+}
+
 gates_pass() {
   set -e
   sandbox_ran=0
@@ -660,11 +749,8 @@ gates_pass() {
   elif [ "${GATE_PROBE:-0}" = "1" ]; then
     echo "==> webui node suite: SKIPPED (probe gate: node_modules lives in the main checkout, not a probe tree)"
   elif [ -d webui/test ] && command -v node >/dev/null 2>&1; then
-    echo "==> webui node suite"
-    (cd webui && node --test 'test/*.test.ts' >/dev/null 2>&1) || {
-      echo "webui suite failed - rerun (cd webui && node --test 'test/*.test.ts') for detail" >&2
-      exit 1
-    }
+    echo "==> webui node suite (bound ${TRAIN_WEBUI_TIMEOUT:-300}s)"
+    webui_suite_leg || exit 1
   fi
   echo "==> embed lane"
   if [ "${GATE_PROBE:-0}" = "1" ]; then

@@ -106,6 +106,19 @@ The brief carries two laws so they cannot be forgotten mid-run: the
 round cap + diff-only scope, and the tag shape. A filled brief from a
 completed round is the receipt that the gate ran lawfully.
 
+## Bounded waits
+
+A gate leg that waits without a bound holds the merge lock until someone
+kills it by hand. The webui node suite leg of `scripts/train-pass.sh`
+runs under a wall clock (`TRAIN_WEBUI_TIMEOUT`, default 300 s). The bound
+is a hang detector, not a timing check: on a warm host the suite finishes
+well inside it. When the bound expires the leg is red, the suite and its
+children are killed, and the failure line names the test file that
+started and never finished. A webui test that boots Vite isolates its
+dependency cache from the shared `node_modules/.vite` and bounds the
+boot awaits, so a wedged optimizer boot fails that test instead of
+waiting on the runner.
+
 ## The regression set (incidents-as-eval)
 
 Every red that burned a lane once enters the named regression set and
