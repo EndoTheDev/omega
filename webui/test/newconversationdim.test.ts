@@ -128,20 +128,26 @@ test("app.vue owns the fact once and provides it", () => {
   assert.match(app, /draftFocused: draftConversationFocused\.value/, "the palette build gets the same fact");
 });
 
-test("the sessions sidebar's '+' and its New Session row both dim", () => {
-  const bar = readFileSync(join(REPO, "harness/store/ui/AppSidebar.vue"), "utf8");
+test("the merged list's main-agent plus dims under the draft focus", () => {
+  const bar = readFileSync(join(REPO, "harness/store/ui/AgentChatList.vue"), "utf8");
   assert.match(bar, /draftFocused\?: boolean/, "the prop the shell passes");
   // the '+': dimmed + disabled + out of tab order, never removed
-  assert.match(bar, /class="new-main"[\s\S]{0,220}'door-dimmed': draftFocused/, "the '+ New Session' door dims");
-  assert.match(bar, /:aria-disabled="draftFocused \|\| undefined"/);
-  assert.match(bar, /:tabindex="draftFocused \? -1 : undefined"/);
-  assert.ok(bar.includes("+ New Session"), "the door is still there - dim is never removal");
-  assert.match(bar, /dimmed: props\.draftFocused/, "the menu entry follows the same live fact");
-  assert.match(bar, /'door-dimmed': entry\.dimmed/);
+  assert.match(
+    bar,
+    /class="icon-btn agentchat-plus"[\s\S]{0,220}'door-dimmed': plusDimmed\(group\.agent\.name\)/,
+    "the new-conversation door dims",
+  );
+  assert.match(bar, /:aria-disabled="plusDimmed\(group\.agent\.name\) \|\| undefined"/);
+  assert.match(bar, /:tabindex="plusDimmed\(group\.agent\.name\) \? -1 : undefined"/);
+  assert.match(
+    bar,
+    /function plusDimmed\(name: string\): boolean \{\s*return !!props\.draftFocused && name === DefaultAgentName;/,
+    "only the main agent's plus is the new-conversation door",
+  );
   // the dim is NOT the native disabled attribute (that kills the title)
   assert.doesNotMatch(
     bar,
-    /class="new-main"[\s\S]{0,200}?disabled="draftFocused"/,
+    /class="icon-btn agentchat-plus"[\s\S]{0,200}?\sdisabled="plusDimmed/,
     "aria-disabled, not the native attribute - the title must stay readable",
   );
 });

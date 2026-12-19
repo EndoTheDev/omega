@@ -1,5 +1,3 @@
-import { rowStatus, type OmegaWakeRow } from "./wakeRows.ts";
-
 // the row is SECRET-FREE (agent/configedit.go): an agent names a provider INSTANCE,
 // never a type, host or key.
 export interface OmegaAgent {
@@ -42,25 +40,8 @@ export interface OmegaAgentSession {
   running?: boolean;
 }
 
-/** the model is the row's headline (the knob agents are created for); the default agent carries "(home config)" so an empty model_name never renders blank. */
-export function agentModelText(a: OmegaAgent): string {
-  return a.model_name || (a.name === "default" ? "(home config)" : "");
-}
-
-/** honest memory display: 0 = no memory written yet, never "0b". */
-export function agentMemoryText(a: OmegaAgent): string {
-  if (!a.memory_size) return "-";
-  if (a.memory_size < 1024) return `${a.memory_size}b`;
-  return `${Math.round(a.memory_size / 1024)}kb`;
-}
-
 export function agentDescriptionText(a: OmegaAgent): string {
   return a.description || "";
-}
-
-export function agentSkillsText(a: OmegaAgent): string {
-  const names = a.skills ?? [];
-  return names.length ? names.join(", ") : "";
 }
 
 export function agentsListIsEmpty(profiles: readonly OmegaAgent[]): boolean {
@@ -72,42 +53,11 @@ export function agentSessionTitle(s: OmegaAgentSession): string {
   return s.label || s.id.slice(0, 12) + "...";
 }
 
-export function agentProviderText(a: OmegaAgent): string {
-  if (a.provider_instance) return a.provider_instance;
-  return a.name === "default" ? "(home config)" : "(main's provider)";
-}
-
-export function agentDetailLines(a: OmegaAgent): string[] {
-  return [
-    `model: ${agentModelText(a) || "-"}`,
-    `provider: ${agentProviderText(a)}`,
-    `dir: ${a.dir}`,
-    `skills: ${agentSkillsText(a) || "none"}`,
-    `memory: ${agentMemoryText(a)}`,
-    `last activity: ${a.last_activity || "-"}`,
-  ];
-}
-
-/** no wake row = no status; the live dot is off only for "sleeping" (rowStatus owns the word). */
-export function agentStatusFor(
-  c: OmegaWakeRow | null,
-): { on: boolean; label: string } | undefined {
-  if (!c) return undefined;
-  const label = rowStatus(c);
-  return { on: label !== "sleeping", label };
-}
-
 /** the default agent can never be disabled: the fold is filtered of it on display, so a stale persisted entry never renders. */
 export const DefaultAgentName = "default";
 
 export function agentIsMain(a: Pick<OmegaAgent, "name">): boolean {
   return a.name === DefaultAgentName;
-}
-
-/** zero is honest ("no sessions"), never "0 sessions" dressed up as activity. */
-export function agentSessionCountText(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return "no sessions";
-  return n === 1 ? "1 session" : `${n} sessions`;
 }
 
 /** empty for a missing/unparseable stamp; a future stamp (clock skew) reads "just now", never a negative age. */
@@ -124,45 +74,6 @@ export function agentActivityText(iso?: string, now: Date = new Date()): string 
   const days = Math.floor(hours / 24);
   if (days < 30) return `${days}d ago`;
   return iso.slice(0, 10);
-}
-
-export function agentRosterSubtitle(a: OmegaAgent, now: Date = new Date()): string {
-  const parts: string[] = [];
-  if (a.description) parts.push(a.description);
-  const model = agentModelText(a);
-  if (model) parts.push(model);
-  parts.push(agentSessionCountText(a.session_count));
-  const activity = agentActivityText(a.last_activity, now);
-  if (activity) parts.push(`last ${activity}`);
-  return parts.join(" · ");
-}
-
-/** whitespace collapsed so the preview can never be two lines; no reply means no preview, never a placeholder. */
-export function agentPreview(
-  a: OmegaAgent,
-  now: Date = new Date(),
-): { text: string; at: string } {
-  const text = (a.last_report ?? "").replace(/\s+/g, " ").trim();
-  if (!text) return { text: "", at: "" };
-  return { text, at: agentActivityText(a.last_report_at, now) };
-}
-
-/** a null roster row renders the config summary alone - never a phantom "sleeping" for an agent with no wake schedule. */
-export function mergedRowDetail(
-  a: OmegaAgent,
-  c: OmegaWakeRow | null,
-): string[] {
-  if (!c) return agentDetailLines(a);
-  return [...agentDetailLines(a), `wake: ${rowStatus(c)}`];
-}
-
-/** the join key: the roster and the config listing share the agent name (its folder). */
-export function wakeIndex(
-  roster: readonly OmegaWakeRow[],
-): Record<string, OmegaWakeRow> {
-  const out: Record<string, OmegaWakeRow> = {};
-  for (const r of roster) out[r.name] = r;
-  return out;
 }
 
 // the create door: ONE "+" opens ONE form, and the KIND decides the wire (pure, so the
@@ -359,10 +270,6 @@ export function agentDeleteConfirm(name: string, sessions: number): string {
   const voice =
     sessions === 0 ? "no sessions" : sessions === 1 ? "1 session" : `${sessions} sessions`;
   return `delete ${name}? its home and ${voice} go with it - this cannot be undone`;
-}
-
-export function agentDeleteLabel(name: string): string {
-  return `delete ${name}'s home - sessions included`;
 }
 
 // the draft diff. One sharp edge the DOM hides: a `<input type="number">` under v-model

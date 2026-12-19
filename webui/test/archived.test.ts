@@ -105,15 +105,19 @@ describe("archived group wiring (sources)", () => {
     );
   });
 
-  it("the archived section renders last, dimmed via bucket-archived", () => {
-    const sidebar = src("../harness/store/ui/AppSidebar.vue");
+  it("the archived chats render under their agent with the archived mark", () => {
+    const list = src("../harness/store/ui/AgentChatList.vue");
     assert.match(
-      sidebar,
-      /\{ label: "archived", rows: b\.archived, archived: true \}/,
+      list,
+      /:class="\{ active: c\.id === activeId, archived: c\.archived, pinned: c\.pinned \}"/,
+      "the chat row carries its archived state",
     );
-    assert.match(sidebar, /bucket-archived/);
-    const css = src("app/assets/css/main.css");
-    assert.match(css, /\.session-list li\.bucket-archived button\.bucket-label/);
+    assert.match(list, /:aria-label="c\.archived \? 'Unarchive session' : 'Archive session'"/, "the toggle names the state it will flip");
+    assert.match(list, /\.agentchat-chat\.archived \.agentchat-chat-title \{/, "the archived row dims its title");
+    assert.ok(
+      !src("../harness/store/ui/AppSidebar.vue").includes("bucket-archived"),
+      "the old buckets died with the old chats list",
+    );
   });
 
   it("app.vue fetches both archive sides in one list", () => {

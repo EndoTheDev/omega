@@ -205,7 +205,6 @@ describe("the ownership join is DERIVED from the composition manifests", () => {
     const owner = ownership();
     for (const capsule of [
       "sidebar",
-      "agents",
       "insights",
       "git",
       "files",
@@ -435,7 +434,6 @@ describe("the all-off sweep: every switchable module off", () => {
     // the acceptance list, named: every switchable module's pane is gone
     for (const gone of [
       "sidebar",
-      "agents",
       "insights",
       "git",
       "files",

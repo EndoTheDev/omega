@@ -25,7 +25,6 @@ import { fileURLToPath } from "node:url";
 import {
   AGENT_KINDS,
   agentDeleteConfirm,
-  agentDeleteLabel,
   agentKindLabel,
   agentKindOption,
   agentSkillsNote,
@@ -192,7 +191,6 @@ test("the delete confirm names the session count the delete will take", () => {
     "delete scout? its home and no sessions go with it - this cannot be undone",
   );
   assert.match(agentDeleteConfirm("scout", -1), /session count is unknown/);
-  assert.equal(agentDeleteLabel("scout"), "delete scout's home - sessions included");
 });
 
 // the inheritance state machine -----------------------
@@ -292,15 +290,16 @@ test("the skills allowlist is explicit - empty means none", () => {
 
 // the SFC's own half (source pins - the node suite has no DOM) --
 
-test("the band carries exactly ONE create door and no @ duplicate", () => {
-  const newButtons = (panelSrc.match(/class="agents-new band-tool"/g) ?? []).length;
-  assert.equal(newButtons, 1, "one '+', not two doors");
+test("the panel keeps ONE create form and the list carries the one New agent door", () => {
   const createForms = (panelSrc.match(/class="agents-create"/g) ?? []).length;
   assert.equal(createForms, 1, "one create form, not two near-identical ones");
   assert.ok(!panelSrc.includes(">@</button>"), "the @ duplicate button died");
   assert.ok(!panelSrc.includes("showContCreate"), "the second create form died");
-  assert.match(panelSrc, /title="create an agent"/, "the one door says what it does");
+  assert.ok(!panelSrc.includes("<TabBand"), "the roster band (its create '+') died with the Agents tab");
   assert.match(panelSrc, /aria-label="agent kind"/, "the kind choice lives inside the one form");
+  // the create door is the merged list's New agent row
+  const chatListSrc = readFileSync(join(root, "harness", "store", "ui", "AgentChatList.vue"), "utf8");
+  assert.match(chatListSrc, /newAgent: \(\) => openAgentForm\(""\)/, "New agent opens the create form");
 });
 
 test("the create form IS the agent pane - a title and a captioned grid, no inline seat", () => {
@@ -319,12 +318,11 @@ test("the create form IS the agent pane - a title and a captioned grid, no inlin
     /<span class="agents-field-label">(name|kind|description|model|one-tool mode|features|directive|wake schedule|copy from)<\/span>/g,
   ) ?? [];
   assert.equal(captions.length, 9, "name / kind / description / model / one-tool mode / features plus the kind-conditional fields");
-  // the inline seat is retired: the form is the pane's own face, never above the list body
-  const formAt = panelSrc.indexOf('class="agents-create"');
-  const bandAt = panelSrc.indexOf('<TabBand title="Agents">');
-  assert.ok(formAt > 0 && bandAt > formAt, "the form pane branch precedes the list's band");
-  assert.match(panelSrc, /:class="\{ 'agents-formpane': formMode \}"/, "the form face is a pane mode");
-  assert.match(panelSrc, /v-if="formMode"/, "the pane branch");
+  // the inline seat is retired: the form IS the pane's own face (the roster face left with
+  // the Agents tab), so the pane carries no list band at all
+  assert.ok(!panelSrc.includes("<RegistryList"), "no roster list beside the form");
+  assert.ok(!panelSrc.includes('<TabBand title="Agents">'), "no roster band");
+  assert.match(panelSrc, /class="pane agents agents-formpane"/, "the pane mounts in form mode");
   assert.match(panelSrc, /class="agents-editor-error"/);
   assert.match(panelSrc, /class="agents-savebar"/);
   // the one-tool switch and the per-feature switches ride the create form
@@ -346,7 +344,7 @@ test("the create form IS the agent pane - a title and a captioned grid, no inlin
 test("the panel DELETEs the home and names the count before the trigger", () => {
   assert.match(panelSrc, /method: "DELETE"/, "the delete rides DELETE");
   assert.match(panelSrc, /const path = `\/agents\/\$\{encodeURIComponent\(name\)\}`;[\s\S]{0,80}?method: "DELETE"/, "the home, not a flag");
-  assert.match(panelSrc, /agentDeleteConfirm\(row\.name, sessionCountOf\(row\.name\)\)/, "the confirm names the count");
+  assert.match(panelSrc, /agentDeleteConfirm\(formName, sessionCountOf\(formName\)\)/, "the confirm names the count");
   assert.match(panelSrc, /session_count/, "the count is the roster row's own fact");
   assert.match(panelSrc, /sessions\?: number/, "the receipt answers the same count");
 });
@@ -360,7 +358,6 @@ test("the provider renders as a referenced instance picker from settings", () =>
   assert.ok(!panelSrc.includes('aria-label="api key"'), "no api key input in the panel");
   assert.ok(!panelSrc.includes('type="password"'), "no secret input at all");
   assert.ok(!panelSrc.includes('aria-label="provider host"'), "no host field");
-  assert.match(rowsSrc, /agentProviderText/, "the row voice names the reference");
 });
 
 test("the chips render the inherited state and the reset is the layer's unset verb", () => {

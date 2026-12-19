@@ -7,7 +7,7 @@
 // {archived}), Delete (the shell's one confirm + DELETE /sessions/{id}), and Stop
 // (POST /sessions/{id}/stop). Stop rides a live-run refusal (404 "session not active"),
 // so it is offered only on a row that is running. A right-click on the list's empty space
-// opens a new session (the sidebar's own opener).
+// opens a new session (the sidebar's own opener), a new agent, or an ephemeral chat.
 
 import type { ContextMenuEntry } from "../../../webui/app/composables/contextMenu.ts";
 
@@ -24,6 +24,7 @@ export interface SessionMenuDeps {
 export interface SessionNewMenuDeps {
   newSession: () => void;
   newAgent?: () => void;
+  ephemeral?: () => void;
 }
 
 export function sessionMenuItems(
@@ -57,5 +58,8 @@ export function sessionEmptyMenuItems(deps: SessionNewMenuDeps): ContextMenuEntr
     items.push({ id: "session:new-agent", label: "New agent", run: deps.newAgent });
   }
   items.push({ id: "session:new", label: "New session", run: deps.newSession });
+  if (deps.ephemeral) {
+    items.push({ id: "session:new-ephemeral", label: "New ephemeral chat", run: deps.ephemeral });
+  }
   return items;
 }

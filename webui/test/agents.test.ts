@@ -14,10 +14,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import {
-  agentMemoryText,
-  agentModelText,
   agentSessionTitle,
-  agentSkillsText,
   agentsListIsEmpty,
 } from "../../harness/agents/ui/agentsRows.ts";
 
@@ -29,27 +26,6 @@ function read(...parts: string[]): string {
 }
 
 // agentsRows.ts: display contracts
-
-test("agent model voice: model_name wins, default falls back to home-config voice", () => {
-  const scout: any = { name: "scout", skill_count: 0, memory_size: 0, model_name: "qwen3" };
-  assert.equal(agentModelText(scout), "qwen3");
-  const bare: any = { name: "default", skill_count: 0, memory_size: 0 };
-  assert.equal(agentModelText(bare), "(home config)");
-  const orphan: any = { name: "newborn", skill_count: 0, memory_size: 0 };
-  assert.equal(agentModelText(orphan), "", "a non-default agent with no model shows nothing (its layer decides)");
-});
-
-test("agent memory text: honest zero, never a phantom 0b", () => {
-  assert.equal(agentMemoryText({ name: "a", skill_count: 0, memory_size: 0 } as any), "-");
-  assert.equal(agentMemoryText({ name: "a", skill_count: 0, memory_size: 12 } as any), "12b");
-  assert.equal(agentMemoryText({ name: "a", skill_count: 0, memory_size: 4096 } as any), "4kb");
-  assert.equal(agentMemoryText({ name: "a", skill_count: 0, memory_size: 2500 } as any), "2kb");
-});
-
-test("agent skills text: names when present, empty string when none", () => {
-  assert.equal(agentSkillsText({ name: "a", skill_count: 2, memory_size: 0, skills: ["deploy", "probe"] } as any), "deploy, probe");
-  assert.equal(agentSkillsText({ name: "a", skill_count: 0, memory_size: 0 } as any), "");
-});
 
 test("agent session title: label, else truncated id (sessions-sidebar voice)", () => {
   assert.equal(agentSessionTitle({ id: "abcdef1234567890", label: "nightly probe" }), "nightly probe");
@@ -70,9 +46,9 @@ test("AgentsPanel fetches the real endpoints (the wiring pass folded omega.ts in
   assert.match(vue, /\/agents\/\$\{[^}]+\}["'`]/, "the agent-scoped PUT route");
   assert.match(vue, /method: ["'`]PUT["'`]/, "the edit is a PUT");
   assert.match(vue, /method: ["'`]POST["'`]/, "scaffold POST");
-  // the wiring pass landed - the panel binds the registry fold helpers through.
-  assert.match(vue, /composables\/omega/, "the shared registry helpers are the wire");
-  assert.match(vue, /\/disabled\/agents/, "and the fold wire is the agents namespace");
+  // the form pane reads the host definitions and the capsule vocabulary it offers
+  assert.match(vue, /fetch\("\/settings", \{ headers: PANEL_JSON_HEADERS \}\)/, "the edit form reads the host definitions");
+  assert.match(vue, /fetch\("\/modules", \{ headers: PANEL_JSON_HEADERS \}\)/, "the toggle vocabulary rides GET /modules");
 });
 
 // --, the expansion is details + edit --
@@ -97,9 +73,9 @@ test("AgentsPanel expansion carries the edit affordance, not sessions", () => {
   assert.doesNotMatch(vue, /loadSessions|openAgentSession|newSessionAs/, "the session code died");
 });
 
-test("the default agent is read-only in the expansion (its config is the home config)", () => {
+test("the default agent is read-only in the form (its config is the home config)", () => {
   const vue = read("webui", "..", "harness", "agents", "ui", "AgentsPanel.vue");
-  assert.match(vue, /row\.name === DefaultAgentName/, "the default agent branches off");
+  assert.match(vue, /formName === DefaultAgentName/, "the default agent branches off");
   assert.match(vue, /agents-readonly-note/, "the read-only note explains why");
 });
 
@@ -112,28 +88,24 @@ test("AgentsPanel coerces a 200/null body, never crashes the render", () => {
   assert.doesNotMatch(vue, /res\.json\(\)/, "no body is parsed straight off a response");
   for (const guard of [
     /readPanelJSON<OmegaAgent\[\]>\("\/agents", res/,
-    /readPanelJSON<OmegaWakeRow\[\]>\(\s*"\/agents\/roster",/,
-    /messages \?\? \[\]/,
-    /readPanelJSON<OmegaEvidenceRow\[\]>\(path, res/,
-    /evidenceByAgent\[name\] \?\? \[\]/,
+    /readPanelJSON<OmegaAgent>\(path, res, modules\.value\)/,
+    /models\?: string\[\];/,
   ]) {
-    assert.match(vue, guard, `every list read is guarded: ${guard}`);
+    assert.match(vue, guard, `every read is guarded: ${guard}`);
   }
 });
 
 // --: the Agents merge (one tab) --
 
-test("AgentsPanel merges the wake roster into the rows (status word + the canonical preview)", () => {
-  const vue = read("webui", "..", "harness", "agents", "ui", "AgentsPanel.vue");
-  assert.match(vue, /fetch\("\/agents\/roster",/, "the roster loads with the agents");
-  assert.match(vue, /wakeIndex\(roster\.value\)/, "the roster joins by name");
-  assert.match(vue, /mergedRowDetail\(a, c\)/, "the detail carries the wake line");
-  // the status vocabulary - the dot+word rides the row law's SUBTITLE line through
-  // RegistryRow.status.
-  assert.doesNotMatch(vue, /agents-badge/, "the inline badge died");
-  // exactly ONE under-row line came back - the agent's canonical-chat preview.
-  assert.match(vue, /agentPreview\(a\)/, "the preview is the canonical-chat read");
-  assert.match(vue, /preview: pv\.text/, "the row carries the preview line");
-  assert.match(vue, /agentStatusFor\(/, "the status word is the roster voice");
-  assert.doesNotMatch(vue, /import ContinuousPanel|<ContinuousPanel/, "no panel import or mount survives");
+test("the merged chats list joins the wake roster for the agent row's Sleep verb", () => {
+  // the roster join moved with the rows: the Agents tab (the roster panel) is gone and
+  // the left bar's merged list carries the agents and their chats.
+  const list = read("webui", "..", "harness", "store", "ui", "AgentChatList.vue");
+  assert.match(list, /fetch\("\/agents\/roster", \{ headers: PANEL_JSON_HEADERS \}\)/, "the roster loads with the agents");
+  assert.match(list, /return !!r && rowStatus\(r\) !== "sleeping";/, "the status word is the roster voice");
+  assert.match(list, /awake: isAwake\(a\.name\)/, "the row menu's Sleep verb rides the roster state");
+  assert.match(list, /agentDescriptionText\(group\.agent\)/, "the closed row carries the agent's description");
+  assert.doesNotMatch(list, /import ContinuousPanel|<ContinuousPanel/, "no panel import or mount survives");
+  const panel = read("webui", "..", "harness", "agents", "ui", "AgentsPanel.vue");
+  assert.doesNotMatch(panel, /wakeIndex/, "the roster join left the form pane");
 });

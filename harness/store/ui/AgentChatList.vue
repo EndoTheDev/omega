@@ -1,8 +1,16 @@
 <template>
   <div
+    ref="rootEl"
     class="agentchat"
+    :class="{ stacked }"
     @contextmenu="onListMenu">
-    <TabBand title="Sessions" />
+    <TabBand title="Sessions">
+      <div class="band-search">
+        <SearchInput
+          v-model="query"
+          placeholder="Search sessions" />
+      </div>
+    </TabBand>
     <ul class="agentchat-list">
       <li
         v-if="storeOff"
@@ -25,13 +33,13 @@
           class="agentchat-status">loading…</li>
         <li
           v-else-if="groups.length === 0"
-          class="agentchat-empty">no agents registered</li>
+          class="agentchat-empty">{{ hitIds ? "no matching sessions" : "no agents registered" }}</li>
         <template
           v-for="group in groups"
           :key="group.agent.name">
           <li
             class="agentchat-agent"
-            :class="{ open: isOpen(group.agent.name) }"
+            :class="{ open: chatsShown(group.agent.name) }"
             :data-agent="group.agent.name">
             <div
               class="agentchat-row"
@@ -39,12 +47,12 @@
               @contextmenu="onAgentMenu($event, group.agent)">
               <button
                 class="agentchat-chevron"
-                :aria-label="isOpen(group.agent.name) ? `Collapse ${group.agent.name}` : `Expand ${group.agent.name}`"
-                :aria-expanded="isOpen(group.agent.name)"
+                :aria-label="chatsShown(group.agent.name) ? `Collapse ${group.agent.name}` : `Expand ${group.agent.name}`"
+                :aria-expanded="chatsShown(group.agent.name)"
                 @click.stop="toggleAgent(group.agent.name)">
                 <Icon
                   class="agentchat-chevron-icon"
-                  :class="{ open: isOpen(group.agent.name) }"
+                  :class="{ open: chatsShown(group.agent.name) }"
                   name="chevron-down"
                   :size="12" />
               </button>
@@ -56,6 +64,9 @@
               <span class="agentchat-desc">{{ agentDescriptionText(group.agent) }}</span>
               <button
                 class="icon-btn agentchat-plus"
+                :class="{ 'door-dimmed': plusDimmed(group.agent.name) }"
+                :aria-disabled="plusDimmed(group.agent.name) || undefined"
+                :tabindex="plusDimmed(group.agent.name) ? -1 : undefined"
                 :title="`New chat with ${group.agent.name}`"
                 :aria-label="`New chat with ${group.agent.name}`"
                 @click.stop="newChat(group.agent.name)">
@@ -96,7 +107,7 @@
               v-if="rowMsg[group.agent.name]"
               class="agentchat-rowmsg">{{ rowMsg[group.agent.name] }}</p>
             <ul
-              v-if="isOpen(group.agent.name)"
+              v-if="chatsShown(group.agent.name)"
               class="agentchat-chats">
               <li
                 v-if="group.chats.length === 0"
@@ -183,9 +194,12 @@
   import {
     archiveSession,
     commitSessionRename,
+    createRenderScheduler,
     exportSessionUrl,
     pinSession,
     renameSession,
+    searchSessions,
+    SESSION_SEARCH_DEBOUNCE_MS,
     stopSessionRun,
   } from "~/composables/omega";
   import type { Session } from "~/composables/omega";
@@ -226,6 +240,7 @@
   const emit = defineEmits<{
     (e: "open", id: string): void;
     (e: "new"): void;
+    (e: "ephemeral"): void;
     (e: "pin", id: string, pinned: boolean): void;
     (e: "archive", id: string, archived: boolean): void;
     (e: "branch", id: string): void;
@@ -272,11 +287,53 @@
     return rows.map(applyOverride);
   }
 
-  const groups = computed<AgentChatGroup[]>(() =>
-    orderAgentChatGroups(
+  const groups = computed<AgentChatGroup[]>(() => {
+    const ordered = orderAgentChatGroups(
       agents.value.map((agent) => ({ agent, chats: chatsFor(agent.name) })),
-    ),
+    );
+    const hits = hitIds.value;
+    if (hits === null) return ordered;
+    const wanted = new Set(hits);
+    return ordered
+      .map((g) => ({ agent: g.agent, chats: g.chats.filter((c) => wanted.has(c.id)) }))
+      .filter((g) => g.chats.length > 0);
+  });
+
+  // the band search: the debounced FTS read the old chats list ran, narrowed onto the rows
+  // the store still holds (hitIds null = no active search).
+  const query = ref("");
+  const hitIds = ref<string[] | null>(null);
+  let searchSeq = 0;
+  const searchScheduler = createRenderScheduler(
+    (q) => void runSearch(q),
+    SESSION_SEARCH_DEBOUNCE_MS,
   );
+  async function runSearch(q: string): Promise<void> {
+    const seq = ++searchSeq;
+    try {
+      const hits = await searchSessions(q);
+      if (seq === searchSeq) hitIds.value = hits.map((h) => h.id);
+    } catch {
+      if (seq === searchSeq) hitIds.value = null;
+    }
+  }
+  watch(query, (q) => {
+    const term = q.trim();
+    if (!term) {
+      searchSeq++;
+      searchScheduler.cancel();
+      hitIds.value = null;
+      return;
+    }
+    searchScheduler.schedule(term);
+  });
+
+  // the band stacks its search row below the title when the list narrows: measured on the
+  // list's own box, never a breakpoint guess.
+  const BAND_STACK_PX = 190;
+  const rootEl = ref<HTMLElement | null>(null);
+  const stacked = ref(false);
+  let bandObserver: ResizeObserver | null = null;
 
   // the agent owning the chat that is open: the main list rows carry no agent, so they sit under main
   const activeAgent = computed<string>(() => {
@@ -292,6 +349,11 @@
   const opened = ref<string[]>([]);
   function isOpen(name: string): boolean {
     return name === activeAgent.value || opened.value.includes(name);
+  }
+  /** a search shows the matching groups' chats even under a closed agent; a cleared query
+   *  falls back to the agent's own open state. */
+  function chatsShown(name: string): boolean {
+    return hitIds.value !== null || isOpen(name);
   }
   function toggleAgent(name: string): void {
     // the agent of the open chat is always open
@@ -336,6 +398,12 @@
 
   function chatTitle(c: AgentChatRow): string {
     return agentSessionTitle({ id: c.id, label: c.label });
+  }
+
+  /** the new-conversation dim: the main agent's plus is the left bar's new-chat door, and
+   *  while the draft conversation has the focus it dims instead of duplicating the tab. */
+  function plusDimmed(name: string): boolean {
+    return !!props.draftFocused && name === DefaultAgentName;
   }
   function chatAge(c: AgentChatRow): string {
     return agentActivityText(c.updated_at ?? c.created_at);
@@ -603,8 +671,8 @@
     );
   }
 
-  // the empty space's right-click: inside the list, off every row and control, two rows - the
-  // agents' create form and the sidebar's own new-chat intent.
+  // the empty space's right-click: inside the list, off every row and control, three rows -
+  // the agents' create form, the sidebar's own new-chat intent, and the ephemeral chat.
   function onListMenu(e: MouseEvent): void {
     const target = e.target as Element | null;
     if (!target?.closest?.(".agentchat-list")) return;
@@ -621,6 +689,7 @@
       sessionEmptyMenuItems({
         newAgent: () => openAgentForm(""),
         newSession: () => emit("new"),
+        ephemeral: () => emit("ephemeral"),
       }),
     );
   }
@@ -633,9 +702,28 @@
     window.addEventListener(AGENTS_CHANGED_EVENT, onAgentsChanged);
     if (!props.storeOff) void load();
     else loaded.value = true;
+    const node = rootEl.value;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    bandObserver = new ResizeObserver((entries) => {
+      const pending = entries
+        .map((e) => [e.target as HTMLElement, Math.round(e.contentRect.width)] as const)
+        .filter(([, w]) => w > 0); // unmounted measure noise never flips the class
+      if (pending.length === 0) return;
+      requestAnimationFrame(() => {
+        for (const [n, w] of pending) {
+          if (rootEl.value === n) stacked.value = w < BAND_STACK_PX;
+        }
+      });
+    });
+    bandObserver.observe(node);
+    const w = node.clientWidth;
+    if (w > 0) stacked.value = w < BAND_STACK_PX;
   });
   onUnmounted(() => {
     window.removeEventListener(AGENTS_CHANGED_EVENT, onAgentsChanged);
+    bandObserver?.disconnect();
+    bandObserver = null;
+    searchScheduler.cancel();
   });
   watch(
     () => props.storeOff,
@@ -652,6 +740,19 @@
     flex: 1;
     min-height: 0;
     min-width: 0;
+  }
+  /* the narrow stack: below the drag wall the search drops under the title, full width
+     (the shared 128px seat loses to the wrapper's 100%). */
+  .agentchat.stacked :deep(.tab-band) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-bottom: 4px;
+  }
+  .agentchat.stacked :deep(.tab-band-actions) {
+    width: 100%;
+  }
+  .agentchat.stacked .band-search {
+    width: 100%;
   }
   .agentchat-list {
     list-style: none;

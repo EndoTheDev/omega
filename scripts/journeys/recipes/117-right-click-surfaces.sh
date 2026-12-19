@@ -13,9 +13,10 @@
 #             now-or-Stop run / Edit-scheduled job / Edit-as-yaml (the crons.yaml tab) /
 #             Pause-or-Resume / Delete - and Edit, Branch, Pause, Delete and New agent
 #             each DO their thing.
-#   empty     a right-click on the empty space of the chats list menus New agent then
-#             New session; New agent opens the agent create form and New session opens a
-#             new chat.
+#   empty     a right-click on the empty space of the chats list menus New agent,
+#             New session, then New ephemeral chat; New agent opens the agent create
+#             form, New session opens a new chat, and New ephemeral chat opens an
+#             ephemeral chat tab (the chip reads not saved).
 #   statusbar every stat is a checked row, then the Reset row; a click hides one, a reload
 #             keeps it hidden, and the menu that stays on the bar shows it again.
 #   tabs      a secondary-sidebar chip hides (the strip keeps the rest), the hide
@@ -151,15 +152,27 @@ if ! wait_js "(() => {${CHAT_TITLE_FN} return chatActiveTitle() === '$LABEL';})(
   die "the seeded session row focused no chat tab"
 fi
 
-# the chats list's empty space (the list's own padding, off every row) menus New agent and New session
+# the chats list's empty space (the list's own padding, off every row) menus New agent, New session, New ephemeral chat
 right_click_js "(() => {const l=document.querySelector('.agentchat-list'); if(!l) return ''; const r=l.getBoundingClientRect(); return Math.round(r.x+3)+' '+Math.round(r.y+r.height/2);})()"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
-assert_eq "$(menu_rows)" "New agent|New session" "the chats list's empty space menus New agent and New session"
+assert_eq "$(menu_rows)" "New agent|New session|New ephemeral chat" "the chats list's empty space menus New agent, New session, New ephemeral chat"
 click_row "New session"
 if ! wait_js "(() => {${CHAT_TITLE_FN} return /new chat/i.test(chatActiveTitle());})()" 10; then
   die "the chats list's New session row opened no new chat"
 fi
 step "ok: the chats list's empty space opens New session"
+
+# the third row mints an ephemeral chat tab: the chip reads its marker and no store row appears
+sessions_before=$(curl -s "$JOURNEY_BASE_URL/sessions")
+right_click_js "(() => {const l=document.querySelector('.agentchat-list'); if(!l) return ''; const r=l.getBoundingClientRect(); return Math.round(r.x+3)+' '+Math.round(r.y+r.height/2);})()"
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
+click_row "New ephemeral chat"
+if ! wait_js "(() => {${CHAT_TITLE_FN} return chatActiveTitle() === 'not saved';})()" 10; then
+  die "the chats list's New ephemeral chat row opened no ephemeral chat tab"
+fi
+sessions_after=$(curl -s "$JOURNEY_BASE_URL/sessions")
+assert_eq "$sessions_after" "$sessions_before" "New ephemeral chat wrote no session row"
+step "ok: the chats list's empty space opens New ephemeral chat (an ephemeral tab, no store row)"
 
 right_click_js "$row_js"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
@@ -176,7 +189,7 @@ step "ok: Branch forked the session (the child chat row opened active)"
 # the empty space's other row opens the agent create form in the second pane
 right_click_js "(() => {const l=document.querySelector('.agentchat-list'); if(!l) return ''; const r=l.getBoundingClientRect(); return Math.round(r.x+3)+' '+Math.round(r.y+r.height/2);})()"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
-assert_eq "$(menu_rows)" "New agent|New session" "the chats list's empty space menus New agent and New session"
+assert_eq "$(menu_rows)" "New agent|New session|New ephemeral chat" "the chats list's empty space menus New agent, New session, New ephemeral chat"
 click_row "New agent"
 if ! wait_js '(() => !!document.querySelector(".agents-create"))()' 10; then
   die "the chats list's New agent row opened no create form"
@@ -186,7 +199,7 @@ assert_eq "${clicked//\"/}" "1" "the agent create form's cancel button clicked f
 if ! wait_js '(() => !document.querySelector(".agents-create"))()' 10; then
   die "the agent create form's cancel left the create pane open"
 fi
-step "ok: the chats list's empty space menus New agent and New session, and New agent opens the create form"
+step "ok: the chats list's empty space menus New agent, New session, New ephemeral chat, and New agent opens the create form"
 
 # --- 2. the statusbar ----------------------------------------------------
 right_click_js "(() => {const b=document.querySelector('.statusbar'); const r=b.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"

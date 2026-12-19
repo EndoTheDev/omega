@@ -385,15 +385,20 @@ describe("the door and the pane's wiring", () => {
     assert.ok(!block.includes("isMobile"), "no viewport guard: the + and edit doors work below 360px");
   });
 
-  it("the plus button and the row's edit action both ride the one door", () => {
-    assert.match(panel, /@click="openAgentForm\(\)"/, "the plus opens the create form pane");
-    assert.match(panel, /@click="openAgentForm\(row\.name\)"/, "the row's edit opens the pane pre-filled");
+  it("the row's edit action and the empty space's New agent both ride the one door", () => {
+    const list = readFileSync(new URL("../../harness/store/ui/AgentChatList.vue", import.meta.url), "utf8");
     assert.match(
-      panel,
-      /new CustomEvent\(AGENT_FORM_OPEN_EVENT, \{ detail: \{ name \} \}\)/,
+      list,
+      /function openAgentForm\(name: string\): void \{\s*window\.dispatchEvent\(new CustomEvent\(AGENT_FORM_OPEN_EVENT, \{ detail: \{ name \} \}\)\);/,
       "the dispatch is the copied literal",
     );
+    assert.match(list, /edit: \(\) => openAgentForm\(a\.name\)/, "the row's edit opens the pane pre-filled");
+    assert.match(list, /newAgent: \(\) => openAgentForm\(""\)/, "the empty space opens the create form");
     assert.ok(!panel.includes("showCreate"), "the inline create toggle died");
+    assert.ok(
+      !panel.includes("AGENT_FORM_OPEN_EVENT"),
+      "the form pane never opens a second form - the list owns both doors",
+    );
   });
 
   it("the pane writes through the agents API: POST /agents or PUT /agents/{name}", () => {
@@ -534,8 +539,10 @@ const SCOPE = {
 };
 
 interface PaneState {
-  loaded: boolean;
-  formMode: boolean;
+  loading: boolean;
+  loadError: string;
+  profiles: unknown[];
+  formName: string;
   editDraft: Record<string, { system_prompt: string; model_name: string; mode: string }>;
   create: { model_name: string; mode: string };
   modelNames: string[];
@@ -702,8 +709,8 @@ async function mountForm(props: { formAgent?: string }): Promise<{
 
   const start = Date.now();
   while (
-    !state.loaded &&
-    Date.now() - start < 1000
+    (state.loading || (state.profiles.length === 0 && !state.loadError)) &&
+    Date.now() - start < 2000
   ) {
     await new Promise((r) => setTimeout(r, 5));
     await nextTick();
@@ -756,12 +763,12 @@ describe("the agent form layout", () => {
     );
 
     const create = await mountForm({ formAgent: "" });
-    assert.equal(create.state.formMode, true, "the create pane mounts in form mode");
+    assert.equal(create.state.formName, "", "the create pane mounts on the empty name");
     assert.equal(create.state.createModelValue, "default", "create inherits the model by default");
     assert.match(create.state.createModelNote, /model inherited from main/);
     create.unmount();
     const edit = await mountForm({ formAgent: "scout" });
-    assert.equal(edit.state.formMode, true, "the edit pane mounts in form mode");
+    assert.equal(edit.state.formName, "scout", "the edit pane targets the agent it was opened for");
     assert.ok(edit.state.editDraft.scout, "the edit draft seeded");
     edit.unmount();
   });

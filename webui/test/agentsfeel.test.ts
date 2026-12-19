@@ -34,6 +34,7 @@ const read = (...parts: string[]) => readFileSync(join(root, ...parts), "utf8");
 
 const listSrc = read("webui", "app", "components", "RegistryList.vue");
 const panelSrc = read("harness", "agents", "ui", "AgentsPanel.vue");
+const chatListSrc = read("harness", "store", "ui", "AgentChatList.vue");
 const appSrc = read("webui", "app", "app.vue");
 const chatSrc = read("webui", "app", "composables", "chat.ts");
 const iconsSrc = read("webui", "app", "composables", "icons.ts");
@@ -65,7 +66,7 @@ test("the sessions feel is a consumer opt-in with the quiet list as its default"
     assert.ok(!src.includes('feel="sessions"'), `${name}: still the quiet list`);
     assert.ok(!src.includes('expander="chevron"'), `${name}: still the text chevron`);
   }
-  assert.match(panelSrc, /feel="sessions"/, "the agents tab opts in");
+  assert.ok(!panelSrc.includes("<RegistryList"), "the Agents tab (the last sessions-feel consumer) is gone");
 });
 
 test("every feel rule is gated on the consumer class - the quiet list is untouched", () => {
@@ -173,12 +174,12 @@ test("the active row is the open one: raised surface, accent name", () => {
     /\.registry-row\.reg-row-active \.reg-row-name \{\n\s*color: var\(--accent\)/,
     "the open row's name is the accent at rest, not only on hover",
   );
-  assert.match(panelSrc, /:active-name="activeAgentName"/, "the panel passes the open agent");
   assert.match(
-    panelSrc,
-    /canonicalOf\(a\.name\) === id/,
-    "the active row is the agent whose CANONICAL chat is focused (card t_10ac04f0 - not the latest session)",
+    chatListSrc,
+    /return name === activeAgent\.value \|\| opened\.value\.includes\(name\);/,
+    "the merged list opens the active chat's agent row",
   );
+  assert.match(chatListSrc, /:class="\{ open: chatsShown\(group\.agent\.name\) \}"/, "the open row wears its state");
 });
 
 // the expander: the sessions chevron, per consumer ---------------
@@ -191,7 +192,8 @@ test("the expander glyph is per consumer: text at home, the lucide chevron on re
     /<template v-else>\{\{ isExpanded\(r\.name\) \? "▾" : "▸" \}\}<\/template>/,
     "the text chevron survives for the four tabs that have not had their round",
   );
-  assert.match(panelSrc, /expander="chevron"/, "the agents tab asks for the chevron");
+  assert.ok(!panelSrc.includes('expander="chevron"'), "the Agents tab's registry list is gone");
+  assert.match(chatListSrc, /class="agentchat-chevron"/, "the merged list draws its own chevron");
   assert.match(iconsSrc, /ChevronRight/, "the icon exists in the iconset");
   assert.match(iconsSrc, /"chevron-right": ChevronRight/, "and is addressable by name");
   // 12px, the sessions sidebar's size, stroke, currentColor
@@ -211,11 +213,7 @@ test("the expander glyph is per consumer: text at home, the lucide chevron on re
 // the default agent has no toggle at all -------------------------
 
 test("the default agent renders NO toggle - the main badge is the reason", () => {
-  assert.match(
-    panelSrc,
-    /noToggle: a\.name === DefaultAgentName/,
-    "the row model marks the default agent",
-  );
+  assert.ok(!panelSrc.includes("noToggle"), "the roster row model died with the Agents tab");
   assert.match(
     listSrc,
     /v-if="toggleable && !r\.noToggle"/,
@@ -235,10 +233,10 @@ test("the default agent renders NO toggle - the main badge is the reason", () =>
   assert.ok(!listSrc.includes("toggle-locked"), "the dead locked class died");
   assert.ok(!listSrc.includes("locked on"), "the locked aria died with the pill");
   assert.ok(!panelSrc.includes("locked: a.name"), "the row model carries no lock flag");
-  assert.match(panelSrc, /class="agents-main-badge"/, "the main tag stays");
+  assert.match(chatListSrc, /class="agentchat-main-badge"/, "the main tag stays");
   assert.match(
-    panelSrc,
-    /always on, so it carries no toggle/,
+    chatListSrc,
+    /title="the main agent - the home at the daemon's root"/,
     "the badge's title answers the missing control",
   );
   // a non-default row keeps its toggle: the gate reads noToggle only
@@ -254,24 +252,18 @@ test("the focused-session event spells the same in the shell and the panel", () 
   assert.equal(FOCUSED_SESSION_EVENT, "omega:focused-session");
   assert.match(chatSrc, /FOCUSED_SESSION_EVENT = "omega:focused-session"/);
   assert.match(
-    panelSrc,
-    /FOCUSED_SESSION_EVENT = "omega:focused-session"/,
-    "the panel copies the literal (module UI imports no shell code)",
-  );
-  assert.match(
     appSrc,
     /new CustomEvent\(FOCUSED_SESSION_EVENT, \{ detail: id \?\? "" \}\)/,
     "the shell announces the focused session id",
   );
   assert.match(
-    panelSrc,
-    /window\.addEventListener\(FOCUSED_SESSION_EVENT, onFocusedSession\)/,
-    "the panel listens",
+    chatListSrc,
+    /activeId: string \| null;/,
+    "the merged list reads the open chat from its active-id prop (no copy of the event literal)",
   );
-  assert.match(
-    panelSrc,
-    /window\.removeEventListener\(FOCUSED_SESSION_EVENT, onFocusedSession\)/,
-    "and stops listening when it unmounts",
+  assert.ok(
+    !panelSrc.includes("FOCUSED_SESSION_EVENT"),
+    "the Agents tab (the event's last listener) is gone",
   );
   // the opening announcement: a panel mounted while a session already has
   // the focus would otherwise never hear a change
@@ -286,24 +278,10 @@ test("the seam has a PULL: a panel that mounts late asks for the id", () => {
   // The dock renders only the ACTIVE tab's pane slot (DockPane's v-if),.
   assert.equal(FOCUSED_SESSION_QUERY_EVENT, "omega:query-focused-session");
   assert.match(chatSrc, /FOCUSED_SESSION_QUERY_EVENT = "omega:query-focused-session"/);
-  assert.match(
-    panelSrc,
-    /FOCUSED_SESSION_QUERY_EVENT = "omega:query-focused-session"/,
-    "the panel copies the literal (module UI imports no shell code)",
+  assert.ok(
+    !panelSrc.includes("FOCUSED_SESSION_QUERY_EVENT"),
+    "the Agents tab (the pull's only caller) is gone",
   );
-  // the pull is dispatched AFTER the listener is up.
-  const mount = panelSrc.slice(
-    panelSrc.indexOf("onMounted(() => {"),
-    panelSrc.indexOf("onUnmounted(() => {"),
-  );
-  const listen = mount.indexOf(
-    "window.addEventListener(FOCUSED_SESSION_EVENT, onFocusedSession)",
-  );
-  const ask = mount.indexOf(
-    "window.dispatchEvent(new CustomEvent(FOCUSED_SESSION_QUERY_EVENT))",
-  );
-  assert.ok(listen >= 0, "the panel listens on mount");
-  assert.ok(ask > listen, "and asks on mount, listener first");
   assert.match(
     appSrc,
     /import \{[\s\S]*?FOCUSED_SESSION_QUERY_EVENT,[\s\S]*?\} from "\.\/composables\/chat";/,

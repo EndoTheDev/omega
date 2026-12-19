@@ -102,7 +102,7 @@ describe("same-pane split drops (card t_ae9ac5cf Defect 2)", () => {
   it("EDGE SHELLS: a shell never splits - its body halves stack the view into ONE container", () => {
     const a = makePane("chat");
     const b = makePane("files", 240, "right");
-    b.tabs = [{ component: "files" }, { component: "agents" }];
+    b.tabs = [{ component: "files" }, { component: "cron" }];
     const root = makeSplit("row", [a, b]);
     const panesBefore = paneCount(root);
     assert.strictEqual(dockDropToZone(root, b.id, 0, b.id, "left"), root);
@@ -114,7 +114,7 @@ describe("same-pane split drops (card t_ae9ac5cf Defect 2)", () => {
     const B = paneOf(stacked, b.id);
     assert.equal(isSplit(B as unknown as DockNode), false, "the shell is still a pane, never a split tree");
     assert.deepEqual(B.tabs.map((t) => t.component), ["files"], "the active view hosts the container");
-    assert.deepEqual(B.tabs[0]!.members?.map((m) => m.component), ["agents"], "the dragged view is the row under it");
+    assert.deepEqual(B.tabs[0]!.members?.map((m) => m.component), ["cron"], "the dragged view is the row under it");
   });
 
   it("zones self-drop law summary: every split zone seats somewhere, only center folds", () => {

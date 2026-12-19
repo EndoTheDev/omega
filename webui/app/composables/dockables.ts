@@ -17,6 +17,8 @@ export const TAB_MODULES = [
 // capsule's ui/ dir and owns the pane. Such a module never enters the panel manifest, so
 // its pane id stays in the shell's own set - never clamped by a drawer. The gate still
 // reads the id as the module's own name (moduleOwnership), so off hides the chip.
+// The agents module ships the agent form pane (id "agentform") this way: the module has
+// no tab of its own, and its ui/ must stay out of the panel manifest.
 export const SHELL_MOUNTED_VIEWS = ["agents"] as const;
 export const DOCK_COMPONENTS = [
   "sidebar",
@@ -29,7 +31,6 @@ export const DOCK_COMPONENTS = [
   "cron",
   "skills",
   "tools",
-  "agents",
   "settings",
   "mcpdoc",
   "crondoc",
@@ -54,7 +55,7 @@ export type DockInstancePolicy = "singleton" | "multi";
 // THE CLASS LAW: one class, one default home, and the class IS the home's zone - `area`
 // is DERIVED from it, never a second truth that could drift.
 //
-//   primary-sidebar    sessions, agents, crons             -> left
+//   primary-sidebar    sessions, crons                          -> left
 //   secondary-sidebar  files, git, skills, tools, mcp, kanban,  -> right
 //                      insights, notifications
 //   main               chat, viewer, browser, settings     -> main
@@ -153,8 +154,8 @@ export const DOCKABLE_INVENTORY: readonly (Omit<DockableComponent, "minPx" | "ar
     closable: true,
   },
   {
-    // the agent form (create one agent, or edit an existing one): the Agents tab's '+' and
-    // a row's edit action open it BESIDE the pane that asked, the viewer's own seat rule.
+    // the agent form (create one agent, or edit an existing one): the chats list's New agent
+    // and a row's edit action open it BESIDE the pane that asked, the viewer's own seat rule.
     // Its target rides the tab's form payload (absent name = create), so never in the '+'
     // menu - an empty form means nothing.
     id: "agentform",
@@ -216,14 +217,6 @@ export const DOCKABLE_INVENTORY: readonly (Omit<DockableComponent, "minPx" | "ar
     icon: "tools",
     policy: "singleton",
     class: "secondary-sidebar",
-    closable: false,
-  },
-  {
-    id: "agents",
-    title: "Agents",
-    icon: "agents",
-    policy: "singleton",
-    class: "primary-sidebar",
     closable: false,
   },
   {
@@ -347,7 +340,6 @@ const DOCKABLE_MIN_PX: Record<DockComponentName, number> = {
   cron: MIN_PANE_PX,
   skills: MIN_PANE_PX,
   tools: MIN_PANE_PX,
-  agents: MIN_PANE_PX,
   settings: MIN_PANE_PX,
   mcpdoc: MIN_PANE_PX,
   crondoc: MIN_PANE_PX,

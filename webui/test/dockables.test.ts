@@ -136,9 +136,7 @@ describe("the dockable registry", () => {
   });
 
   it("tab labels ride the Title Case siblings (card t_556ee727)", () => {
-    assert.equal(COMPONENT_TITLES.agents, "Agents");
     for (const d of DOCKABLES) {
-      if (d.id === "agents") continue;
       assert.ok(
         d.title === "Sessions" && d.id === "sidebar" ||
           d.title === "Files" && d.id === "files" ||
@@ -224,20 +222,20 @@ describe("the dockable registry", () => {
     assert.equal(seatAllowsIn("developer", "main"), false, "a bottom view never enters main");
   });
 
-  it("THE SEAT MAP (canvas C1): the primary sidebar seats sessions+agents+crons, the secondary the inspector views", () => {
+  it("THE SEAT MAP (canvas C1): the primary sidebar seats sessions+crons, the secondary the inspector views", () => {
     // The class law is the ONE list.
     assert.deepEqual(
       DOCKABLES.filter((d) => d.area === "left").map((d) => d.id),
-      ["sidebar", "cron", "agents"],
+      ["sidebar", "cron"],
     );
     assert.deepEqual(
       [...PRIMARY_TAB_COMPONENTS],
-      ["sidebar", "cron", "agents"],
+      ["sidebar", "cron"],
       "the primary set is the class's members, in registry order",
     );
     assert.deepEqual(
       PRIMARY_TAB_COMPONENTS.map((id) => viewClassOf(id)),
-      ["primary-sidebar", "primary-sidebar", "primary-sidebar"],
+      ["primary-sidebar", "primary-sidebar"],
     );
     assert.deepEqual(
       DOCKABLES.filter((d) => d.area === "right").map((d) => d.id),

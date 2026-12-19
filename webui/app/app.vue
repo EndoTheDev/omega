@@ -39,7 +39,7 @@
             :draft-focused="draftConversationFocused"
             @open="openChatTab"
             @new="openChatTab(null)"
-            @new-ephemeral="openEphemeralTab"
+            @ephemeral="openEphemeralTab"
             @pin="togglePin"
             @archive="toggleArchive"
             @branch="branchChatSession"
@@ -184,14 +184,6 @@
             :open="isMobile ? inspectorOpen : false" />
         </template>
 
-        <!-- a row name click opens the agent's most-recent session in a chat tab (window
-             event -> openChatTab); the per-agent session LIST never renders here -->
-        <template #pane-agents>
-          <AgentsPanel
-            v-if="!isMobile"
-            class="pane" />
-        </template>
-
         <!-- settings is an ON-DEMAND main-area tab: the gear opens it, it closes like any
              tab, and the pane renders wherever the tab lives (mobile included - the main
              pane is the one surface that never collapses) -->
@@ -259,7 +251,7 @@
         :draft-focused="draftConversationFocused"
         @open="openChatTab"
         @new="openChatTab(null)"
-        @new-ephemeral="openEphemeralTab"
+        @ephemeral="openEphemeralTab"
         @pin="togglePin"
         @archive="toggleArchive"
         @remove="askDelete"
@@ -268,10 +260,6 @@
         v-else-if="sidebarDrawerActiveId === 'files'"
         class="pane"
         :open="drawerOpen" />
-      <!-- agents' home is the PRIMARY sidebar now (the seat map decides, not this file) -->
-      <AgentsPanel
-        v-else-if="sidebarDrawerActiveId === 'agents'"
-        class="pane" />
       <SettingsTab
         v-else-if="sidebarDrawerActiveId === 'settings'"
         class="pane"
@@ -331,10 +319,6 @@
         v-else-if="notificationsPanelView && inspectorDrawerActiveId === 'notifications'"
         class="pane"
         @open="openNotification" />
-      <!-- agents is a SHELL-owned view (the component ships from harness/) -->
-      <AgentsPanel
-        v-else-if="inspectorDrawerActiveId === 'agents'"
-        class="pane" />
       <InspectorPanel
         v-else-if="inspectorDrawerActiveId"
         class="pane"
@@ -1639,8 +1623,8 @@
     // open == read is owned by the ChatTab mount's load.
   }
 
-  // openEphemeralTab: the sidebar's "Ephemeral" entry - always mints fresh, never reuses a
-  // draft (a plain draft and an ephemeral one are different contracts).
+  // openEphemeralTab: the chats list's "New ephemeral chat" empty-space row - always mints
+  // fresh, never reuses a draft (a plain draft and an ephemeral one are different contracts).
   function openEphemeralTab() {
     // same URL claim as openChatTab.
     settingsRoute.value = false;
@@ -1898,7 +1882,7 @@
   }
 
   // canvas C1: the primary sidebar's registry floor - its class members
-  // (sessions, agents, cron), gated modules skipped exactly like the
+  // (sessions, cron), gated modules skipped exactly like the
   // inspector floor below (the drawer is a second face of the same strip)
   const sidebarFloor = computed(() =>
     PRIMARY_TAB_COMPONENTS.filter((id) => !moduleGated(id, currentModuleGate())),
@@ -1939,7 +1923,7 @@
 
   // a has-ui extension row and a notification's target both come through here. canvas
   // C1: WHERE it opens follows the seat map, not this function - the class assigns the
-  // home shell, so a primary-sidebar view (cron, agents) lands in the left shell
+  // home shell, so a primary-sidebar view (cron) lands in the left shell
   // exactly like an inspector view lands in the right one. Main-class ids keep their
   // own doors (the chat opener, the gear) - a wire payload never mints those. The guard
   // is honest against malformed endpoint payloads: an id outside the registry never

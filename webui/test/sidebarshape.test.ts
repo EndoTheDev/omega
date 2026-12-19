@@ -70,7 +70,7 @@ function shellTree(): DockSplit {
   const left: DockPane = {
     kind: "pane",
     id: "n2",
-    tabs: [{ component: "sidebar" }, { component: "agents" }],
+    tabs: [{ component: "sidebar" }, { component: "cron" }],
     active: 0,
     fixed: 264,
     edge: "left",
@@ -92,7 +92,7 @@ function shellTree(): DockSplit {
  *  saved the shell's own leaf first. `freshTabs` seeds the fresh leaf's tab list. */
 function grownRecord(
   freshFirst = false,
-  freshTabs: DockTab[] = [{ component: "agents" }, { component: "cron" }],
+  freshTabs: DockTab[] = [{ component: "cron" }, { component: "skills" }],
 ): string {
   const tree = shellTree();
   const left: DockPane = {
@@ -164,7 +164,7 @@ describe("the shape predicate (one stacking method)", () => {
     assert.notEqual(stacked, tree);
     assert.equal([...allNodes(stacked)].filter(isPane).length, before, "no pane minted");
     const shell = findPane(stacked, left.id) as DockPane;
-    assert.deepEqual(tabComps(shell), ["sidebar", "agents"], "the chips keep their seats");
+    assert.deepEqual(tabComps(shell), ["sidebar", "cron"], "the chips keep their seats");
     assert.deepEqual(shell.tabs[0]!.members?.map((m) => m.component), ["files"],
       "the arriving view is the row under the host");
   });
@@ -175,7 +175,7 @@ describe("the record fold (a stored two-card shell loads as ONE container)", () 
     const p = parseAnyLayout(grownRecord(), shellTree);
     const shell = findPane(p.tree, "n2") as DockPane;
     assert.deepEqual(tabComps(shell), ["sidebar"], "the first leaf's ACTIVE view hosts");
-    assert.deepEqual(containerViews(shell.tabs[0]!).map((v) => v.component), ["sidebar", "agents", "cron"],
+    assert.deepEqual(containerViews(shell.tabs[0]!).map((v) => v.component), ["sidebar", "cron", "skills"],
       "every stored view survives as a row, none minted twice");
     assert.deepEqual(shell.tabs[0]!.collapsed, undefined, "no phantom closed rows");
     assert.equal(shell.edge, "left", "the zone marker is the shell's own");
@@ -188,7 +188,7 @@ describe("the record fold (a stored two-card shell loads as ONE container)", () 
   it("the strict loader folds it too, so a stow cannot lose its views", () => {
     const back = deserializeLayout(grownRecord())!;
     const shell = findPane(back.tree, "n2") as DockPane;
-    assert.deepEqual(containerViews(shell.tabs[0]!).map((v) => v.component), ["sidebar", "agents", "cron"]);
+    assert.deepEqual(containerViews(shell.tabs[0]!).map((v) => v.component), ["sidebar", "cron", "skills"]);
   });
 
   it("the top-half order (the fresh leaf first) still hosts on the LOCKED view", () => {
@@ -197,7 +197,7 @@ describe("the record fold (a stored two-card shell loads as ONE container)", () 
     const p = parseAnyLayout(grownRecord(true), shellTree);
     const shell = findPane(p.tree, "n2") as DockPane;
     assert.deepEqual(tabComps(shell), ["sidebar"], "sessions keeps the band, never a member row");
-    assert.deepEqual(containerViews(shell.tabs[0]!).map((v) => v.component), ["sidebar", "agents", "cron"],
+    assert.deepEqual(containerViews(shell.tabs[0]!).map((v) => v.component), ["sidebar", "cron", "skills"],
       "every stored view survives as one row, none twice");
     assert.equal(shell.active, 0, "the container is the shell's one tab");
     assert.equal(viewsNamed(p.tree, "sidebar").length, 1, "one sessions view, never two");
@@ -207,24 +207,24 @@ describe("the record fold (a stored two-card shell loads as ONE container)", () 
   it("the strict loader picks the same host for that order", () => {
     const back = deserializeLayout(grownRecord(true))!;
     const shell = findPane(back.tree, "n2") as DockPane;
-    assert.deepEqual(containerViews(shell.tabs[0]!).map((v) => v.component), ["sidebar", "agents", "cron"]);
+    assert.deepEqual(containerViews(shell.tabs[0]!).map((v) => v.component), ["sidebar", "cron", "skills"]);
     assert.equal(viewsNamed(back.tree, "sidebar").length, 1);
   });
 
   it("a leaf's own members flatten into the container, one level, as a joining view does", () => {
     const p = parseAnyLayout(
-      grownRecord(true, [{ component: "cron", members: [{ component: "agents" }] }]),
+      grownRecord(true, [{ component: "cron", members: [{ component: "skills" }] }]),
       shellTree,
     );
     const shell = findPane(p.tree, "n2") as DockPane;
-    assert.deepEqual(containerViews(shell.tabs[0]!).map((v) => v.component), ["sidebar", "cron", "agents"]);
+    assert.deepEqual(containerViews(shell.tabs[0]!).map((v) => v.component), ["sidebar", "cron", "skills"]);
     assert.ok(!(shell.tabs[0]!.members ?? []).some((m) => m.members?.length), "no nested stack");
   });
 
   it("a record with no stack tree earns no fold receipt and keeps its own tabs", () => {
     const p = parseAnyLayout(serialize(shellTree()), shellTree);
     assert.ok(!p.repairs.some((r) => /folded into one container/.test(r)), "nothing to fold");
-    assert.deepEqual(tabComps(findPane(p.tree, "n2") as DockPane), ["sidebar", "agents"]);
+    assert.deepEqual(tabComps(findPane(p.tree, "n2") as DockPane), ["sidebar", "cron"]);
   });
 });
 
@@ -265,7 +265,7 @@ describe("the loader's run (createDock)", () => {
     assert.equal((left as unknown as { grown?: unknown }).grown, undefined, "no stack tree survives the load");
     assert.deepEqual(
       containerViews(left.tabs[0]!).map((v) => v.component).sort(),
-      ["agents", "cron", "sidebar"],
+      ["cron", "sidebar", "skills"],
       "every view is a row of the one container",
     );
     assert.ok(dock.bootRepairs.some((r) => /folded into one container/.test(r)),
@@ -283,7 +283,7 @@ describe("the loader's run (createDock)", () => {
     const dock = createDock(store as unknown as Storage);
     await flush();
     const left = findEdgePane(dock.tree.value, "sidebar")!;
-    assert.deepEqual(containerViews(left.tabs[0]!).map((v) => v.component), ["sidebar", "agents", "cron"]);
+    assert.deepEqual(containerViews(left.tabs[0]!).map((v) => v.component), ["sidebar", "cron", "skills"]);
     assert.deepEqual(tabComps(left), ["sidebar"], "the band holds the container only");
     assert.equal(viewsNamed(dock.tree.value, "sidebar").length, 1,
       "a second sessions view would seat the locked tab as a row and mint a repair tab");
@@ -304,7 +304,7 @@ describe("the loader's run (createDock)", () => {
     const left = findEdgePane(dock.tree.value, "sidebar")!;
     assert.deepEqual(
       containerViews(left.tabs[0]!).map((v) => v.component).sort(),
-      ["agents", "cron", "sidebar"],
+      ["cron", "sidebar", "skills"],
       "the folded rows stand",
     );
   });

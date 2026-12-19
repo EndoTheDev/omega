@@ -33,6 +33,7 @@ import {
 } from "../../harness/agents/ui/agentsRows.ts";
 import { agentMenuItems } from "../../harness/agents/ui/agentMenu.ts";
 import { sessionMenuItems } from "../../harness/store/ui/sessionMenu.ts";
+import { SESSION_SEARCH_DEBOUNCE_MS } from "../app/composables/omega.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -199,19 +200,21 @@ describe("the merged list, pure: join, order, page", () => {
 // the wiring pins ----------------------------------------------------
 
 describe("the merged list wiring", () => {
-  it("AppSidebar mounts AgentChatList behind the stored flag switched by ?agentchat", () => {
+  it("AppSidebar mounts AgentChatList as its only list - the switch is gone", () => {
     assert.match(sidebarSrc, /import AgentChatList from "\.\/AgentChatList\.vue"/);
-    assert.match(sidebarSrc, /const AGENT_CHAT_LIST_KEY = "omega\.agent-chat-list"/);
-    assert.match(sidebarSrc, /window\.location\.search\)\.get\("agentchat"\)/);
-    assert.match(sidebarSrc, /<AgentChatList\s+v-if="agentChatList"/, "the switch mounts the list");
-    assert.match(sidebarSrc, /<template v-else>/, "the old chats list is the off branch");
+    assert.doesNotMatch(sidebarSrc, /AGENT_CHAT_LIST_KEY/, "the stored switch key is gone");
+    assert.doesNotMatch(sidebarSrc, /get\("agentchat"\)/, "no query flag brings the old list back");
+    assert.match(sidebarSrc, /<AgentChatList/, "the merged list renders");
+    assert.doesNotMatch(sidebarSrc, /<template v-else>/, "no old chats list branch survives");
     assert.match(sidebarSrc, /@open="forward\.open"/);
+    assert.match(sidebarSrc, /@new="forward\.new"/);
+    assert.match(sidebarSrc, /@ephemeral="forward\.ephemeral"/);
     assert.match(sidebarSrc, /@pin="forward\.pin"/);
     assert.match(sidebarSrc, /@archive="forward\.archive"/);
     assert.match(sidebarSrc, /@remove="forward\.remove"/);
   });
 
-  it("app.vue keeps its two AppSidebar mounts - the switch lives in the sidebar", () => {
+  it("app.vue keeps its two AppSidebar mounts - the list lives in the sidebar", () => {
     const mounts = appSrc.match(/<AppSidebar/g) ?? [];
     assert.equal(mounts.length, 2, "desktop + mobile drawer mounts unchanged");
     assert.doesNotMatch(appSrc, /AgentChatList/, "no second mount path");
@@ -369,7 +372,10 @@ interface RowState {
   groups: AgentChatGroup[];
   activeAgent: string;
   opened: string[];
+  query: string;
+  hitIds: string[] | null;
   isOpen: (name: string) => boolean;
+  chatsShown: (name: string) => boolean;
   toggleAgent: (name: string) => void;
   showMore: (name: string) => void;
   showLess: (name: string) => void;
@@ -457,6 +463,7 @@ async function mountList(props: {
   activeId?: string | null;
   streamingIds?: ReadonlySet<string>;
   storeOff?: boolean;
+  searchHits?: string[];
   fail?: (url: string, method: string) => boolean;
 }): Promise<{
   state: RowState;
@@ -476,6 +483,10 @@ async function mountList(props: {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: typeof init?.body === "string" ? init.body : "" });
     if (props.fail?.(url, method)) return json({ error: "refused" }, 500);
+    if (url.startsWith("/sessions/search")) {
+      const q = new URL(url, "http://x").searchParams.get("q") ?? "";
+      return json(q ? (props.searchHits ?? []).map((id) => ({ id })) : []);
+    }
     if (url === "/agents") return json(AGENTS);
     if (url === "/agents/roster")
       return json([{ name: "scout", dir: "/x", skill_count: 0, memory_size: 0, unread: true }]);
@@ -490,6 +501,7 @@ async function mountList(props: {
   const listeners: Record<string, (payload: unknown[]) => void> = {
     onOpen: (...a) => emitted.push({ name: "open", args: a }),
     onNew: (...a) => emitted.push({ name: "new", args: a }),
+    onEphemeral: (...a) => emitted.push({ name: "ephemeral", args: a }),
     onPin: (...a) => emitted.push({ name: "pin", args: a }),
     onArchive: (...a) => emitted.push({ name: "archive", args: a }),
     onBranch: (...a) => emitted.push({ name: "branch", args: a }),
@@ -782,22 +794,60 @@ describe("the merged list, mounted", () => {
     const emptyItems = menu.contextMenuEntries.value;
     assert.deepEqual(
       emptyItems.map((e) => e.id),
-      ["session:new-agent", "session:new"],
-      "empty space opens New agent first, then New session",
+      ["session:new-agent", "session:new", "session:new-ephemeral"],
+      "empty space opens New agent, then New session, then New ephemeral chat",
     );
     assert.deepEqual(
       emptyItems.map((e) => (e as { label?: string }).label),
-      ["New agent", "New session"],
+      ["New agent", "New session", "New ephemeral chat"],
     );
     emptyItems[0]!.run!();
     assert.equal(dispatched.at(-1)?.type, AGENT_FORM_OPEN_EVENT, "New agent opens the agents create form");
     assert.deepEqual((dispatched.at(-1)?.detail as { name?: string }).name, "", "the create form gets an empty name");
     emptyItems[1]!.run!();
     assert.deepEqual(m.emitted.at(-1), { name: "new", args: [] });
+    emptyItems[2]!.run!();
+    assert.deepEqual(m.emitted.at(-1), { name: "ephemeral", args: [] }, "New ephemeral chat asks the shell for an ephemeral tab");
 
     menu.closeContextMenu();
     m.state.onListMenu(fakeListTarget(true));
     assert.equal(menu.contextMenuEntries.value.length, 0, "a right-click inside a row opens no list menu");
+    m.unmount();
+  });
+
+  it("a search hit under a closed agent renders its chat; a cleared query restores the closed row", async () => {
+    const m = await mountList({ activeId: "sc-6", searchHits: ["m-old"] });
+    assert.equal(m.state.isOpen("default"), false, "the main row starts closed under the open scout chat");
+    assert.equal(m.state.chatsShown("default"), false);
+
+    m.state.query = "alpha";
+    await new Promise((r) => setTimeout(r, SESSION_SEARCH_DEBOUNCE_MS + 100));
+    await nextTick();
+    await nextTick();
+    assert.deepEqual(
+      m.state.groups.map((g) => g.agent.name),
+      ["default"],
+      "the filter keeps only the hit's agent",
+    );
+    assert.equal(m.state.groups[0]!.chats.length, 1, "the group carries the hit chat");
+    assert.equal(m.state.isOpen("default"), false, "the agent's own open state is still closed");
+    assert.equal(m.state.chatsShown("default"), true, "a search shows the matching agent's chats");
+    assert.match(
+      listSrc,
+      /v-if="chatsShown\(group\.agent\.name\)"[\s\S]{0,60}class="agentchat-chats"/,
+      "the chats list renders while searching, under a closed agent",
+    );
+    assert.match(
+      listSrc,
+      /function chatsShown\(name: string\): boolean \{\s*return hitIds\.value !== null \|\| isOpen\(name\);/,
+      "search forces the row open; no search leaves it to the agent's own state",
+    );
+
+    m.state.query = "";
+    await nextTick();
+    await nextTick();
+    assert.equal(m.state.hitIds, null, "an empty query clears the search");
+    assert.equal(m.state.chatsShown("default"), false, "a cleared query restores the closed row");
     m.unmount();
   });
 });
