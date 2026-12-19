@@ -108,9 +108,10 @@ _pin_hits="$(grep -vE '^[[:space:]]*#' "$_PIN_SELF" | grep -nE "$_PIN_SHAPE" || 
 #                              back to a silent native pass.
 #   TRAIN_SANDBOX_TIMEOUT_MIN  sandbox run budget in minutes (default 45)
 #   TRAIN_WEBUI_TIMEOUT        wall-clock bound in seconds for the webui node
-#                              suite leg (default 300). The bound is a hang
-#                              detector, not a timing check: an expired bound
-#                              reds the leg and names the test file that
+#                              suite leg (default 300, a positive integer -
+#                              any other value reds the leg). The bound is a
+#                              hang detector, not a timing check: an expired
+#                              bound reds the leg and names the test file that
 #                              started and never finished.
 #   TRAIN_CGO_PROBE_CMD        test override - its exit status IS the cgo
 #                              toolchain verdict the -race leg skips on
@@ -573,13 +574,29 @@ LANE_CONFIG
 }
 
 # The webui node suite leg. A test file that waits without end (a Vite boot
-# wedged on a shared dependency cache) used to hold the pipeline lock forever:
-# the leg gets a wall-clock bound. A custom reporter witnesses the files that
-# start and the files that finish, so an expired bound names the file that did
-# not finish. The suite is killed as a process group, children included.
+# wedged on a shared dependency cache) holds the pipeline lock, so the leg runs
+# under a wall-clock bound. A custom reporter witnesses the files that start
+# and the files that finish, so an expired bound names the file that did not
+# finish. The suite is killed as a process group, children included.
+# TRAIN_WEBUI_TIMEOUT must be a positive integer in seconds and `timeout` must
+# be on PATH; the leg refuses to run otherwise.
 webui_suite_leg() {
   local bound="${TRAIN_WEBUI_TIMEOUT:-300}" scratch witness log witness_native reporter_url
-  local rc=0 names started
+  local rc=0 names
+  case "$bound" in
+    ''|*[!0-9]*)
+      echo "webui suite: TRAIN_WEBUI_TIMEOUT must be a positive integer in seconds (got '$bound')" >&2
+      return 1
+      ;;
+  esac
+  if [ "$((10#$bound))" -le 0 ]; then
+    echo "webui suite: TRAIN_WEBUI_TIMEOUT must be a positive integer in seconds (got '$bound')" >&2
+    return 1
+  fi
+  if ! command -v timeout >/dev/null 2>&1; then
+    echo "webui suite: 'timeout' is not on PATH - it is required to bound the leg" >&2
+    return 1
+  fi
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/train-webui.XXXXXX")" || {
     echo "webui suite: cannot create a scratch dir under ${TMPDIR:-/tmp}" >&2
     return 1
@@ -619,24 +636,9 @@ REPORTER
   else
     reporter_url="file://$scratch/reporter.mjs"
   fi
-  if command -v timeout >/dev/null 2>&1; then
-    ( cd webui && TRAIN_WEBUI_WITNESS="$witness_native" \
-      exec timeout -s KILL "$bound" node --test --test-reporter="$reporter_url" 'test/*.test.ts' ) \
-      >"$log" 2>&1 || rc=$?
-  else
-    ( cd webui && TRAIN_WEBUI_WITNESS="$witness_native" \
-      exec node --test --test-reporter="$reporter_url" 'test/*.test.ts' ) >"$log" 2>&1 &
-    local pid=$!
-    started="$(date +%s)"
-    while kill -0 "$pid" 2>/dev/null; do
-      if [ $(( $(date +%s) - started )) -ge "$bound" ]; then
-        kill -KILL "$pid" 2>/dev/null || true
-        break
-      fi
-      sleep 1
-    done
-    wait "$pid" || rc=$?
-  fi
+  ( cd webui && TRAIN_WEBUI_WITNESS="$witness_native" \
+    exec timeout -s KILL "$bound" node --test --test-reporter="$reporter_url" 'test/*.test.ts' ) \
+    >"$log" 2>&1 || rc=$?
   if [ "$rc" = 0 ]; then
     rm -rf "$scratch"
     return 0

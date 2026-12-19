@@ -7,7 +7,9 @@
 // open chat's agent open after a reload.
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRenderer, defineComponent, h, nextTick, ssrContextKey } from "vue";
 import vue from "@vitejs/plugin-vue";
@@ -324,6 +326,29 @@ interface Call {
 }
 
 let server: ViteDevServer | null = null;
+
+// Vite's default cacheDir is the shared node_modules/.vite, so parallel test
+// files (and a live dev server on the same install) rewrite one dependency
+// cache at once and a boot can wait on the optimizer forever. Each run gets a
+// private dir, and the boot awaits are bounded so a wedge fails the test.
+const BOOT_TIMEOUT_MS = 30_000;
+
+function bounded<T>(what: string, run: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${what} did not finish within ${BOOT_TIMEOUT_MS} ms`)),
+      BOOT_TIMEOUT_MS,
+    );
+  });
+  return Promise.race([run, limit]).finally(() => {
+    clearTimeout(timer);
+    run.catch(() => undefined);
+  });
+}
+
+const viteCacheDir = mkdtempSync(join(tmpdir(), "omega-agentchatlist-vite-"));
+
 let savedFetch: typeof globalThis.fetch;
 let calls: Call[] = [];
 let dispatched: { type: string; detail: unknown }[] = [];
@@ -373,20 +398,29 @@ function json(payload: unknown, status = 200): Response {
 }
 
 before(async () => {
-  server = await createServer({
-    root: root.replace(/\/$/, ""),
-    configFile: false,
-    logLevel: "silent",
-    plugins: [vue()],
-    server: { middlewareMode: true, fs: { allow: [repoRoot] } },
-    appType: "custom",
-    resolve: { alias: { "~": root.replace(/\/$/, "") + "/app" } },
-  });
-  menu = (await server.ssrLoadModule("/app/composables/contextMenu.ts")) as MenuStore;
+  server = await bounded(
+    "vite dev server boot",
+    createServer({
+      root: root.replace(/\/$/, ""),
+      configFile: false,
+      logLevel: "silent",
+      plugins: [vue()],
+      cacheDir: viteCacheDir,
+      optimizeDeps: { noDiscovery: true },
+      server: { middlewareMode: true, fs: { allow: [repoRoot] } },
+      appType: "custom",
+      resolve: { alias: { "~": root.replace(/\/$/, "") + "/app" } },
+    }),
+  );
+  menu = (await bounded(
+    "vite ssrLoadModule of the context menu",
+    server.ssrLoadModule("/app/composables/contextMenu.ts"),
+  )) as MenuStore;
 });
 
 after(async () => {
   await server?.close();
+  rmSync(viteCacheDir, { recursive: true, force: true });
 });
 
 function stubBrowser(): () => void {
@@ -430,7 +464,9 @@ async function mountList(props: {
   emitted: Emitted[];
   unmount: () => void;
 }> {
-  const Tab = (await server!.ssrLoadModule(ROW)).default;
+  const Tab = (
+    await bounded("vite ssrLoadModule of the agent chat list", server!.ssrLoadModule(ROW))
+  ).default;
   savedFetch = globalThis.fetch;
   calls = [];
   dispatched = [];
