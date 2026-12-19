@@ -206,7 +206,7 @@ describe("copyText: a session id is the payload, verbatim", () => {
 });
 
 describe("the sessions row's copy-id action (card t_61cc8762)", () => {
-  const sidebar = srcFile("../harness/store/ui/AppSidebar.vue");
+  const sidebar = srcFile("../harness/store/ui/AgentChatList.vue");
 
   it("routes the click through the ONE copy path", () => {
     assert.match(sidebar, /import \{ copyText \} from "~\/composables\/clipboard"/);
@@ -215,24 +215,18 @@ describe("the sessions row's copy-id action (card t_61cc8762)", () => {
     assert.doesNotMatch(sidebar, /document\.execCommand/, "no second fallback implementation");
   });
 
-  it("renders the button as a hover-revealed row action that never opens the row", () => {
-    assert.match(sidebar, /class="icon-btn row-act row-copy-id"/);
-    assert.match(sidebar, /aria-label="Copy session id"/);
-    assert.match(sidebar, /title="Copy session id"/);
-    assert.match(sidebar, /@click\.stop="copySessionId\(s\.id\)"/, ".stop: a copy never opens the session");
-    // the cluster is what hover reveals (main.css:.session-list li:hover.row-actions)
-    // and what reserves the time slot - a button outside it would be always-visible
-    // chrome the row layout never carried
-    const clusterAt = sidebar.indexOf('class="row-actions"');
-    const copyAt = sidebar.indexOf('class="icon-btn row-act row-copy-id"');
-    const clusterEnd = sidebar.indexOf("</span>", clusterAt);
-    assert.ok(clusterAt !== -1 && copyAt !== -1, "both landmarks exist");
-    assert.ok(clusterAt < copyAt && copyAt < clusterEnd, "the copy button sits inside the hover cluster");
-    const css = srcFile("app/assets/css/main.css");
+  it("rides the chat row's right-click menu as Copy id (the old hover cluster is gone)", () => {
     assert.match(
-      css,
-      /\.session-list li:hover \.row-actions,\s*\n\.row-actions:focus-within \{ opacity: 1; pointer-events: auto; \}/,
-      "the cluster stays hover/focus revealed only",
+      sidebar,
+      /copyId: \(\) => void copySessionId\(c\.id\)/,
+      "the row menu's Copy id rides the one copy path",
+    );
+    assert.match(sidebar, /@contextmenu="onChatMenu\(\$event, c, group\.agent\.name\)"/, "the chat row opens the menu");
+    const menu = srcFile("../harness/store/ui/sessionMenu.ts");
+    assert.match(menu, /\{ id: "session:copy-id", label: "Copy id", run: deps\.copyId \}/, "the verb and its label");
+    assert.ok(
+      !sidebar.includes('class="row-actions"'),
+      "no hover-revealed action cluster stays behind in the merged list",
     );
   });
 

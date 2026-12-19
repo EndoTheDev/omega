@@ -26,12 +26,12 @@ const TABS: Array<{
   { file: "../harness/mcp/ui/McpServers.vue", title: "MCP", scrollClass: "mcp-body", actions: ["refresh mcp servers", "Search MCP servers"] },
   // the band keeps the family shape - title + board chip + count | filter.
   { file: "../harness/kanban/ui/Board.vue", title: "Kanban", scrollClass: "board-scroll", actions: ["filter cards"] },
-  { file: "../harness/agents/ui/AgentsPanel.vue", title: "Agents", scrollClass: "agents-body", actions: ["create an agent"] },
   { file: "../harness/store/ui/InsightsTab.vue", title: "Insights", scrollClass: "insights-scroll", actions: ["window in days, 0 = all time"] },
   // settings LEFT the band-search roster.
   { file: "../harness/notifications/ui/NotificationsPanel.vue", title: "Notifications", scrollClass: "notif-list", actions: ["mark all read", "clear all"] },
-  // the sessions band carried the TITLE ALONE.
-  { file: "../harness/store/ui/AppSidebar.vue", title: "Sessions", scrollClass: "session-list", actions: ["Search sessions"] },
+  // the left bar's merged chats list carries the sessions band (the Agents tab's band died
+  // with the tab: the agent form pane renders no band).
+  { file: "../harness/store/ui/AgentChatList.vue", title: "Sessions", scrollClass: "agentchat-list", actions: ["Search sessions"] },
 ];
 
 describe("the universal band (card t_308e6d9b)", () => {

@@ -27,6 +27,7 @@ const src = (p: string): string => readFileSync(`${webui}${p}`, "utf8");
 const appSrc = src("/app/app.vue");
 const chatTabSrc = src("/app/components/ChatTab.vue");
 const sidebarSrc = readFileSync(`${repo}/harness/store/ui/AppSidebar.vue`, "utf8");
+const listSrc = readFileSync(`${repo}/harness/store/ui/AgentChatList.vue`, "utf8");
 
 describe("firstUnsavedChatTab: the store-off new-chat door", () => {
   // sidebar | chat, chat keyed: the shipped default tree shape
@@ -84,12 +85,12 @@ describe("AppSidebar: one notice in place of the rows", () => {
 
   it("the list is gated off and the notice carries the ruled sentence", () => {
     assert.match(
-      sidebarSrc,
-      /<ul class="session-list">[\s\S]{0,200}?v-if="storeOff"[\s\S]{0,200}?Sessions are not saved - the store module is off\./,
+      listSrc,
+      /<ul class="agentchat-list">[\s\S]{0,200}?v-if="storeOff"[\s\S]{0,200}?Sessions are not saved - the store module is off\./,
       "the one line names the reason, inside the list's scrollport",
     );
     assert.match(
-      sidebarSrc,
+      listSrc,
       /<\/li>\s*<template v-else>/,
       "rows and notice are exclusive",
     );

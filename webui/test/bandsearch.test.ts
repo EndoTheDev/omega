@@ -63,11 +63,12 @@ describe("TabBand: the shared compact search seat (card t_529628d5)", () => {
   });
 
   it("the sidebar consumes the shared seat - no second definition", () => {
-    const sidebar = read("../harness/store/ui/AppSidebar.vue");
-    const chunk = bandChunk(sidebar);
+    const list = read("../harness/store/ui/AgentChatList.vue");
+    const chunk = bandChunk(list);
     assert.match(chunk, /class="band-search"/, "the sessions seat is the same wrapper");
+    assert.match(chunk, /<SearchInput/, "the shared search input in the band");
     // the sidebar keeps only its STACK rules; the seat geometry is gone
-    assert.doesNotMatch(sidebar, /^\.band-search \{/m, "the old per-tab seat copy is deleted");
+    assert.doesNotMatch(list, /^\.band-search \{/m, "the old per-tab seat copy is deleted");
   });
 });
 

@@ -260,9 +260,9 @@ test("each drawer derives its tabs through the clamp, never the raw edge read", 
 });
 
 test("cross-host drag residual: a tab outside a drawer's branch set never surfaces as a chip", () => {
-  // REPRO: agents' home is the right pane.
+  // REPRO: git's home is the right pane.
   const bottom = drawerTabs(
-    paneOf(["agents", "files"], "bottom"),
+    paneOf(["git", "files"], "bottom"),
     defaultHostTabs("bottom"),
     title,
     clamped("bottom"),
@@ -274,7 +274,7 @@ test("cross-host drag residual: a tab outside a drawer's branch set never surfac
   );
 
   const right = drawerTabs(
-    paneOf(["terminal", "agents"], "right"),
+    paneOf(["terminal", "cron"], "right"),
     INSPECTOR_TAB_COMPONENTS,
     title,
     clamped("right"),
@@ -284,14 +284,14 @@ test("cross-host drag residual: a tab outside a drawer's branch set never surfac
     "a terminal dragged into the right pane is not a right-drawer chip",
   );
   assert.ok(
-    right.some((t) => t.id === "agents"),
-    "the agents view stays reachable from a sidebar drawer it visits",
+    right.some((t) => t.id === "cron"),
+    "the cron view stays reachable from a sidebar drawer it visits",
   );
 
   const bottomHome = drawerTabs(null, defaultHostTabs("bottom"), title, clamped("bottom"));
   assert.ok(bottomHome.some((t) => t.id === "terminal"), "terminal keeps its home drawer");
   const leftHome = drawerTabs(null, PRIMARY_TAB_COMPONENTS, title, clamped("left"));
-  assert.ok(leftHome.some((t) => t.id === "agents"), "agents keeps its home drawer");
+  assert.ok(leftHome.some((t) => t.id === "cron"), "cron keeps its home drawer");
   assert.ok(leftHome.some((t) => t.id === "sidebar"), "sessions keeps its home drawer");
 });
 
@@ -333,22 +333,20 @@ test("the bottom drawer seats the terminal capsule from the tabs manifest (card 
   );
 });
 
-test("the right drawer seats the agents view by its own branch (card t_07ad4fda)", () => {
-  const block = drawerBlock("right");
-  // agents is a SHELL-owned view.
-  assert.ok(
-    block.includes("<AgentsPanel") &&
-      block.includes(`inspectorDrawerActiveId === 'agents'`),
-    "the drawer mounts AgentsPanel on its own branch",
-  );
-  assert.ok(
-    block.indexOf("<AgentsPanel") < block.lastIndexOf("<InspectorPanel"),
-    "the agents branch precedes the InspectorPanel catch-all",
-  );
+test("the drawers carry no agents branch; the shell keeps the agent form's import (agents tab retired)", () => {
+  for (const side of SIDES) {
+    const block = drawerBlock(side);
+    assert.ok(
+      !block.includes(`${DRAWERS[side].activeRef} === 'agents'`),
+      `the ${side} drawer carries no agents branch`,
+    );
+    assert.ok(!block.includes("<AgentsPanel"), `the ${side} drawer mounts no AgentsPanel`);
+  }
   assert.ok(
     app.includes('import AgentsPanel from "../../harness/agents/ui/AgentsPanel.vue"'),
-    "the shell owns the import (a capsule UI squatting in the shell would red the path law)",
+    "the shell owns the form import (a capsule UI squatting in the shell would red the path law)",
   );
+  assert.ok(app.includes("#pane-agentform"), "the agent form outlet keeps its seat in the second pane");
 });
 
 test("the drawers still end in exactly one InspectorPanel catch-all each", () => {

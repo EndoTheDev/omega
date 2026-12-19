@@ -80,8 +80,8 @@ export function routeShellToggle(
 
 // the drawer's renderable clamp: a tab is FREE CONTENT
 export const DRAWER_RENDERABLE: Record<MobileShell, readonly DockComponentName[]> = {
-  sidebar: ["sidebar", "agents", "files", "settings"],
-  inspector: ["files", "git", "settings", "insights", "notifications", "agents"],
+  sidebar: ["sidebar", "files", "settings"],
+  inspector: ["files", "git", "settings", "insights", "notifications"],
   bottom: ["files", "settings", "observability", "developer", "terminal"],
 };
 

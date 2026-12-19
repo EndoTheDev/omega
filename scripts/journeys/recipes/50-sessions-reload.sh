@@ -55,22 +55,19 @@ expand_default_agent 20
 rows=$(poll_js_value '(()=>{const lis=Array.from(document.querySelectorAll(".agentchat-chat")); return lis.filter(li=>li.getClientRects().length>0).length;})()' -ge 2)
 [ "${rows:-0}" -ge 2 ] 2>/dev/null || die "control row missing from the sidebar (rows=$rows)"
 
-# the search seat rides the band of the merged list; a build where the search
-# field is still on the retirable list has no input here, so the narrowing leg
-# runs only when the input exists and names the state otherwise
-if poll_js '!!document.querySelector("input[placeholder=\"Search sessions\"]")' 5; then
-  before=$rows
-  ab type 'input[placeholder="Search sessions"]' "sessions-reload $TAG" >/dev/null
-  # the filter's effect IS the observable: poll for the visible row count to drop
-  poll_js "(()=>{const lis=Array.from(document.querySelectorAll('.agentchat-chat')).filter(li=>li.getClientRects().length>0);return lis.length<$before})()" 10 \
-    || die "the search never narrowed the list (rows before=$before)"
-  vis=$(jsq '(()=>{const lis=Array.from(document.querySelectorAll(".agentchat-chat")); return lis.filter(li=>li.getClientRects().length>0).length;})()' 2>&1)
-  [ "${vis:-0}" -lt "$before" ] 2>/dev/null || die "search did not narrow: rows before=$before after=$vis"
-  ours=$(jsq '(()=>{const lis=Array.from(document.querySelectorAll(".agentchat-chat")); const vis = lis.filter(li => li.getClientRects().length > 0); return vis.some(x => (x.innerText || "").includes("(journey) sessions-reload"))?1:0;})()' 2>&1)
-  assert_eq "$ours" "1" "search keeps the matching row"
-  step "ok: search narrows as you type ($before -> $vis rows)"
-else
-  step "note: the merged list carries no Search sessions input in this build - search leg runs once the seat moves here"
-fi
+# the search seat rides the band of the merged list; the search input is a hard
+# contract of the list, so an absent input reds here instead of skipping the pin
+wait_js '!!document.querySelector("input[placeholder=\"Search sessions\"]")' 10 \
+  || die "the merged list carries no Search sessions input"
+before=$rows
+ab type 'input[placeholder="Search sessions"]' "sessions-reload $TAG" >/dev/null
+# the filter's effect IS the observable: poll for the visible row count to drop
+poll_js "(()=>{const lis=Array.from(document.querySelectorAll('.agentchat-chat')).filter(li=>li.getClientRects().length>0);return lis.length<$before})()" 10 \
+  || die "the search never narrowed the list (rows before=$before)"
+vis=$(jsq '(()=>{const lis=Array.from(document.querySelectorAll(".agentchat-chat")); return lis.filter(li=>li.getClientRects().length>0).length;})()' 2>&1)
+[ "${vis:-0}" -lt "$before" ] 2>/dev/null || die "search did not narrow: rows before=$before after=$vis"
+ours=$(jsq '(()=>{const lis=Array.from(document.querySelectorAll(".agentchat-chat")); const vis = lis.filter(li => li.getClientRects().length > 0); return vis.some(x => (x.innerText || "").includes("(journey) sessions-reload"))?1:0;})()' 2>&1)
+assert_eq "$ours" "1" "search keeps the matching row"
+step "ok: search narrows as you type ($before -> $vis rows)"
 
 assert_no_console_errors

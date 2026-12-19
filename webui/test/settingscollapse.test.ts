@@ -69,9 +69,9 @@ test("SearchInput owns exactly one input (no duplicated look)", () => {
   );
 });
 
-test("AppSidebar and SettingsTab both consume SearchInput via v-model", () => {
+test("AgentChatList and SettingsTab both consume SearchInput via v-model", () => {
   const consumers = [
-    ["AppSidebar", "../harness/store/ui"],
+    ["AgentChatList", "../harness/store/ui"],
     ["SettingsTab", "app/components/settings"],
   ] as const;
   for (const [name, dir] of consumers) {

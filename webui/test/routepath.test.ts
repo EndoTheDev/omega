@@ -163,13 +163,13 @@ describe("/settings landing wiring (app.vue)", () => {
   // routes straight into openChatTab (both the desktop and the mobile pane
   // bind @open), not through a dock-pane gesture - so the openers must clear
   // the mark themselves or the landing outlives the landing (vera round 1)
-  it("both sidebar panes route their three chat gestures through the openers", () => {
+  it("both sidebar panes route their two chat gestures through the openers", () => {
     const opens = appSrc.match(/@open="openChatTab"/g) ?? [];
     const news = appSrc.match(/@new="openChatTab\(null\)"/g) ?? [];
     const ephemerals = appSrc.match(/@new-ephemeral="openEphemeralTab"/g) ?? [];
     assert.equal(opens.length, 2, "desktop + mobile session list");
     assert.equal(news.length, 2);
-    assert.equal(ephemerals.length, 2);
+    assert.equal(ephemerals.length, 0, "the Ephemeral door died with the old chats list's type picker");
   });
 
   it("the chat openers clear the mark - before their focus-existing returns", () => {

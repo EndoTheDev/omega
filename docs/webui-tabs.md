@@ -1,14 +1,16 @@
 # Web UI: Per-Surface Reference
 
 The per-surface reference: chat and the ephemeral tab, the composer's palette
-and mentions, the Files/Agents/Logs tabs, the kanban board, the Settings pane,
-and the terminal and browser panes. The rendering kit is [webui.md](webui.md).
+and mentions, the left bar's agents-and-chats list, the Files and Logs tabs,
+the kanban board, the Settings pane, and the terminal and browser panes. The
+rendering kit is [webui.md](webui.md).
 
 ## Ephemeral chat
 
-- An ephemeral chat is a **chat tab, not a session**. Entry point: the
-  sessions panel's `+ new` dropdown (`new chat` / `new ephemeral
-chat`). The tab carries the `EPHEMERAL_DRAFT_REF` marker until the
+- An ephemeral chat is a **chat tab, not a session**. It opens through the
+  store-off unsaved-chat door (a new chat while the store module is off mints
+  the ephemeral tab); the old left bar's `+ new` type picker left with the
+  chats list. The tab carries the `EPHEMERAL_DRAFT_REF` marker until the
   send; the server mints an `eph-` id on the leading `session` frame.
 - **Pure in-memory.** No store row, no messages on disk: conversation
   context, transcript items and telemetry live in the server's
@@ -139,104 +141,78 @@ resolution mirror the one command law every surface follows:
   image/\* + pdf only - other mimes answer 400 outside the download
   lane.
 
-## The Agents tab
+## The left bar's agents-and-chats list
 
-- The roster is a flat list (no grouping) over `GET /agents`: one row
-  per agent home, the main agent included. The subtitle line carries
-  the facts the tab is for - description, model, session count, last
-  activity - and the main row additionally carries a `main` badge
-  beside its name (the badge also explains why that row carries no
-  toggle - it is the home config, always on). The badge rides the row
-  law's NAME LINE through `RegistryList`'s `name-side` slot (the `side`
-  slot seats things beside the whole text stack, which is what parked the
-  badge at the subtitle's tail); an empty slot renders
-  nothing. One line below the
-  subtitle carries the PREVIEW (ruling 5): the agent's
-  newest reply in its canonical chat, whitespace-collapsed and
-  ellipsized to one line, with its age at the right edge; a row whose
-  agent has not spoken yet renders no preview line at all.
-- **A row click opens the agent's CANONICAL chat** (superseding
-  the most-recent bind): every row is clickable.
-  The click POSTs `/agents/{name}/canonical`, which answers the one
-  stable conversation the agent owns (`canonical`,
-  `<agent>-canonical`) and MINTS the next generation when the home
-  holds none - a fresh agent, or one whose canonical was archived
-  (archive = retire; the retired row never comes back to the roster).
-  The id the answer names rides the `omega:open-chat-session` window
-  event to the shell - module UI imports no shell code, so the literal
-  is copied in `harness/agents/ui/AgentsPanel.vue` and pinned by
-  `webui/test/agentschat.test.ts`. The shell runs the ORDINARY chat
-  opener, so the click opens a full interactive ChatTab (never a
-  read-only observer) in the main pane, and a session already open in
-  any tab is FOCUSED rather than opened twice. The preview and the
-  active row both follow the canonical id, never the last session that
-  happened to run.
-- **Agent work sessions do not enter the sessions sidebar** (ruling 4,
-  full separation): that list is the maintainer's own conversations,
-  and a machinery-owned row (`machine_owned`) is filtered out of it.
-  A crashed worker run is inspected from the agent's EXPANDED row,
-  which reads `/agents/{name}/sessions` and opens any row as a chat
-  tab.
-- **`/new` inside an agent chat folds the conversation** (ruling 2):
-  the shell POSTs `/sessions/{id}/new`, and a machinery-owned row
-  answers `compacted` - same tab, same id, the transcript whole, and
-  the next run's context restarted at the fold's boundary with the
-  compactor's summary when one was earned. The human's own
-  conversations answer `fork` and open a fresh tab exactly as before.
-- **An agent-owned chat runs on its own home's model.** The opened tab
-  is the same ChatTab, and its composer carries the app's model chip,
-  but the chat floor ignores that pick for a session whose owner is an
-  agent home (`agent/api/server.go`): the home's config layer names the
-  provider and model, and neither the wire's pick nor one remembered
-  from an earlier send sticks on the row. The stream's `agent_start`
-  reports the home's `model_name`. The chip is a daemon-catalog
-  control; it cannot address another home's models.
-- The wake roster folds into the same rows over
-  `GET /agents/roster`: the row law with a live dot + short word
-  on the subtitle (green active, dim sleeping), the right-anchored
-  toggle per the pill law, and NO wake control anywhere - waking is
-  the scheduler's job, the tab never spawns a wake.
-- **The default agent carries NO toggle** (superseding the locked
-  pill): it is on by definition - the home config the
-  daemon loads - so its row renders no switch and no state text at all;
-  the `main` badge explains the absence. `PUT /disabled/agents` still
-  answers 409 for the default agent at the handler level and config.yaml
-  stays untouched. Every non-default row keeps its pill.
-- **The agents rows speak the sessions vocabulary** (round 1
-  of the unified theming language): chip radius, the `--z1-raised` hover,
-  the name brightening to full text, the hairlines ABOVE and BELOW the
-  raised row fading, the whole head line as the open surface, and the row
-  whose agent holds the FOCUSED chat session wearing the active treatment
-  (`--z1-raised` plus the name in `--accent`). The chip is a hover/active
-  DRESS - at rest the row is the row law's own box, so the resting
-  separator keeps its width. The focus seam is both a push and a PULL: the
-  shell announces the focused id over `omega:focused-session` on every
-  change and a panel mounted later asks over
-  `omega:query-focused-session` (the dock renders only the active tab's
-  pane slot, so the panel unmounts on switch-away; the literals are
-  copied into the capsule). The expander is the sessions lucide chevron
-  (12px, rotating 90deg in 0.12s). It is a CONSUMER OPT-IN - `RegistryList`
-  takes `feel` / `expander` / `activeName` and the other four registry tabs
-  keep the quiet list until their own round.
-- **Expansion = details + edit action; the form lives in the shared second pane**:
-  expanding a row seats the config summary, the wake/session/evidence details
-  and an `edit agent` button (the default agent shows the read-only note
-  instead). The definition editor itself is a tab in the ONE FORM PANE - the
-  second main pane that holds every agent and cron form, the same seat rule
-  files and skills follow:
-  - **The door.** The band's `+` (create) and the row's `edit agent` button
-    dispatch `omega:open-agent-form` with `{ name }` (`""` = create); module UI
-    imports no shell code, so the literal is copied in `AgentsPanel.vue` and
-    `app.vue` and pinned equal by `webui/test/agentpane.test.ts`. The shell's
-    `openFormPane` opens the form in the shared second pane: when no form pane
-    exists it splits a fresh main pane AFTER the chat pane the viewer opens
-    beside; when a form pane exists anywhere in the main area (even after the
-    user moved or resized it) the form becomes a tab in that same pane and
-    comes to the front. A tab already editing the same form is focused, never
-    duplicated; a sidebar is never a seat. The target rides the tab's `form`
-    payload (`{ name? }`), so it survives the layout record and the chip reads
-    the agent's name (or `new agent`) through `agentFormTabTitle`.
-  - **What the pane holds.** Both the create and the edit form use the cron
+The Agents tab is gone: the dock carries no `agents` view, and the left bar
+(`Sessions`, the locked `sidebar` view) is the one list.
+
+- **The agents come first.** `harness/store/ui/AgentChatList.vue` renders one
+  row per agent home over `GET /agents`, the main agent included (its row
+  carries the `main` badge beside the name). A closed row shows the name and
+  the agent's description. A click on the row opens its chats. The agent of
+  the chat that is open is always open; the other agents stay closed. Agents
+  with chats come first, in the order of last use; agents without a chat
+  follow in roster order.
+- **An opened agent shows its chats, five at a time.** The rows come from
+  `GET /agents/{name}/sessions` for a named agent, and from the shell's own
+  session list for the main agent; the two are joined on session id so pin,
+  archive and label ride the store row. Newest first: `Show 5 more` opens five
+  more while chats wait beyond the shown pages, `Show 5 less` takes five back
+  while more than five show, and a group of five or fewer renders neither
+  line. Each chat row carries its pin star, its archive toggle, its title and
+  its age; a click opens the chat in a tab.
+- **The band search.** The `Sessions` band carries the shared `SearchInput` in
+  its band-tool seat. The query rides the store's own `/sessions/search`
+  (debounced, the same FTS door the old chats list used) and the list narrows
+  to the chats the search answers; a cleared query restores the full list.
+  The band stacks its search row under the title when the list measures under
+  190 px.
+- **The row menu.** A right-click on an agent row opens `agentMenuItems`:
+  `Edit agent` (opens the agent form pane in the second pane), `Sleep` while
+  the agent is awake (the roster read over `GET /agents/roster` decides), then
+  `Delete` for every agent but the main one, which arms the delete confirm. A
+  right-click on a chat row opens `sessionMenuItems` (`Rename`, `Branch`,
+  `Export`, `Copy id`, `Archive`, `Delete`, and `Stop` while the run is live).
+  A right-click on the list's empty space offers `New agent` then
+  `New session`. The row's plus starts a new chat with that agent; the main
+  agent's plus is the shell's new-conversation intent, and it dims while the
+  draft conversation holds the focus.
+- **Delete = delete the home.** The confirm names the session count
+  (`DELETE /agents/{name}`, and the receipt carries the same count).
+- **Agent work sessions stay apart from the maintainer's list** (full
+  separation): a machinery-owned row (`machine_owned`) never rides the main
+  store list; a named agent's chats render under its own row, read from its
+  own `/agents/{name}/sessions` route.
+- **`/new` inside an agent chat folds the conversation**: the shell POSTs
+  `/sessions/{id}/new`, and a machinery-owned row answers `compacted` - same
+  tab, same id, the transcript whole, and the next run's context restarted at
+  the fold's boundary with the compactor's summary when one was earned. The
+  human's own conversations answer `fork` and open a fresh tab exactly as
+  before.
+- **An agent-owned chat runs on its own home's model.** The opened tab is the
+  same ChatTab, and its composer carries the app's model chip, but the chat
+  floor ignores that pick for a session whose owner is an agent home
+  (`agent/api/server.go`): the home's config layer names the provider and
+  model, and neither the wire's pick nor one remembered from an earlier send
+  sticks on the row. The stream's `agent_start` reports the home's `model_name`.
+  The chip is a daemon-catalog control; it cannot address another home's models.
+- **The form lives in the shared second pane.** The second main pane holds
+  every agent and cron form, the same seat rule files and skills follow:
+  - **The door.** The list's `New agent` row and the agent row menu's
+    `Edit agent` dispatch `omega:open-agent-form` with `{ name }` (`""` =
+    create); module UI imports no shell code, so the literal is copied in
+    `AgentChatList.vue` and `app.vue` and pinned equal by
+    `webui/test/agentpane.test.ts`. The shell's `openFormPane` opens the form
+    in the shared second pane: when no form pane exists it splits a fresh main
+    pane after the chat pane the viewer opens beside; when a form pane exists
+    anywhere in the main area (even after the user moved or resized it) the
+    form becomes a tab in that same pane and comes to the front. A tab already
+    editing the same form is focused, never duplicated; a sidebar is never a
+    seat. The target rides the tab's `form` payload (`{ name? }`), so it
+    survives the layout record and the chip reads the agent's name (or
+    `new agent`) through `agentFormTabTitle`.
+  - **What the pane holds.** `harness/agents/ui/AgentsPanel.vue` is the form
+    pane and nothing else. Both the create and the edit form use the cron
     editor's layout: two columns over the full pane width with the same field
     sizes and gutters, folding to one column below 760 px through the pane's
     container query. The description and the system prompt span both columns.
@@ -244,7 +220,7 @@ resolution mirror the one command law every surface follows:
     `POST /agents/wake`, `clone` -> `POST /agents` with `inherit_from` - the
     CLONE law's materialized copy at birth), name, description, the
     kind-conditional fields, the model picker, the one-tool mode switch and
-    one switch per feature (`appFeatures`, read off the roster row's
+    one switch per feature (`agentFeatures`, read off the roster row's
     `features` list). Edit: the same pane pre-filled with the 0.17.3
     definition fields (description, system prompt, referenced provider
     instance, model, maximum turns, toggles, skills allowlist, inherit flags)
@@ -258,53 +234,45 @@ resolution mirror the one command law every surface follows:
     checkbox columns on a wide pane (two and then one as it narrows).
   - **Save.** The save bar stays in view at the bottom of the pane while the
     form scrolls behind it: `create agent` and `cancel` on the create form;
-    `save agent`, `cancel` and `delete agent` in the danger colour (the same
-    two-step armed confirm the list row uses) on the edit form. The save
-    result renders in the bar beside the buttons (`editMsg`, the create error,
-    the delete error), never at the end of the scroll behind the lists. Create
-    posts the definition (name, description, model,
+    `save agent`, `cancel` and `delete agent` in the danger colour (a two-beat
+    armed confirm) on the edit form. The save result renders in the bar beside
+    the buttons (`editMsg`, the create error, the delete error), never at the
+    end of the scroll. Create posts the definition (name, description, model,
     mode, the OFF switches; `POST /agents/wake` carries name, directive and
-    schedule and the definition fields follow as a `PUT /agents/{name}`);
-    edit PUTs the diff of the same fields (`mode` and the off-switch `switches`
-    map included). A save error renders in the pane's error line (or
-    `editMsg`) and changes nothing; a create closes the pane through
+    schedule and the definition fields follow as a `PUT /agents/{name}`); edit
+    PUTs the diff of the same fields (`mode` and the off-switch `switches` map
+    included). A save error renders in the pane's error line (or `editMsg`)
+    and changes nothing; a create closes the pane through
     `omega:close-agent-form` and both paths broadcast `omega:agents-changed`
-    so a mounted roster reloads.
-  - **No inline form.** The list carries no `agents-create` and no
-    `agents-edit` form anywhere: the `+` never toggles a form above the rows.
-- **The 0.17.3 make-over** (pinned by
-  `webui/test/agentsmakeover.test.ts`):
-  - **One create door.** A single `+` in the band opens the agent form pane in
-    the second split pane, the same way files and skills open; the form holds
-    the agent-kind choice that decides the wire: `scaffold` (`POST /agents`),
-    `wake` (`POST /agents/wake`, directive + wake schedule) or
-    `inherit from an agent` (`POST /agents` with `inherit_from` - the
-    CLONE law's materialized copy at birth, the rename path is clone
-    then delete). The old `@` duplicate door and its second form are
-    gone, and the `+` no longer depends on the agents capsule -
-    only the wake KIND does.
-  - **Delete = delete the home.** Each secondary agent's expansion ends
-    with a two-beat destructive lane: the trigger, then a confirm that
-    NAMES the session count (`DELETE /agents/{name}`, receipt carries
-    the same count). The main agent has no delete - its home is the
-    daemon's home.
-  - **No secret in the panel.** The provider is a `<select>` over the
-    instance names `GET /settings` defines; host, type and api key have
-    no field at all (an agent file holds none - `agent/configedit.go`).
+    so the merged list reloads.
+  - **No roster in the pane.** The pane carries no `RegistryList`, no band, no
+    wake strip and no per-agent soft toggle. The agents module's UI is
+    shell-mounted (`SHELL_MOUNTED_VIEWS`) and never enters the panel manifest.
+- **The 0.17.3 make-over** (pinned by `webui/test/agentsmakeover.test.ts`):
+  - **One create door.** The list's `New agent` row opens the agent form pane
+    in the second split pane, the same way files and skills open; the form
+    holds the agent-kind choice that decides the wire: `scaffold`
+    (`POST /agents`), `wake` (`POST /agents/wake`, directive + wake schedule)
+    or `inherit from an agent` (`POST /agents` with `inherit_from` - the CLONE
+    law's materialized copy at birth, the rename path is clone then delete).
+    The old `@` duplicate door and its second form are gone, and the create
+    door no longer depends on the agents capsule - only the wake KIND does.
+  - **No secret in the panel.** The provider is a `<select>` over the instance
+    names `GET /settings` defines; host, type and api key have no field at all
+    (an agent file holds none - `agent/configedit.go`).
   - **Inheritance chips (one way).** The four inheritable knobs (system
     prompt, provider instance, model, maximum turns) are shown one way, as in
     the cron form: a small `inherited from main` badge after the label and one
-    grey line under the field naming the inherited value, with nothing
-    inside the field. A changed draft value drops both; the small
-    `inherit from main` button (the layer's `unset` verb) brings the
-    inherited value back. The state machine is the cron editor's chain, fed
-    by `GET /settings`' per-agent scopes. Toggles and skills are never in it:
-    they are the agent's own set.
-  - **Always off + explicit allowlist.** Toggles are checkboxes over the
-    host's mounted, toggleable capsules (never the locked pair, never
-    one the host has off) and an empty set says `nothing enabled`; the
-    skills allowlist is a checkbox set over the agent's visible registry
-    and an empty set says `no skills`.
+    grey line under the field naming the inherited value, with nothing inside
+    the field. A changed draft value drops both; the small `inherit from main`
+    button (the layer's `unset` verb) brings the inherited value back. The
+    state machine is the cron editor's chain, fed by `GET /settings`' per-agent
+    scopes. Toggles and skills are never in it: they are the agent's own set.
+  - **Always off + explicit allowlist.** Toggles are checkboxes over the host's
+    mounted, toggleable capsules (never the locked pair, never one the host
+    has off) and an empty set says `nothing enabled`; the skills allowlist is a
+    checkbox set over the agent's visible registry and an empty set says
+    `no skills`.
 
 ## The Crons tab
 
@@ -469,8 +437,8 @@ dot, reset link, draft star, live note).
   settings chip click) replaceStates the path, so a copied address bar
   reloads into the same view. A boot or a popstate on the path opens the
   tab through the gear's own opener (a live instance focuses in place).
-  Every chat focus hands the path back - both openers (the sidebar's row /
-  new / new-ephemeral, the palette's recent-session switch, the capsule
+  Every chat focus hands the path back - both openers (the sidebar's row open
+  and new intents, the palette's recent-session switch, the capsule
   `CHAT_SESSION_OPEN_EVENT` seam), a chat tab click, a popstate into a
   chat entry, and closing the settings tab itself (the dock's
   neighbor-focus lands in the same re-focus path) - so the claim never

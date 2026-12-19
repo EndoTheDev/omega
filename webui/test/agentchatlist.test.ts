@@ -199,19 +199,19 @@ describe("the merged list, pure: join, order, page", () => {
 // the wiring pins ----------------------------------------------------
 
 describe("the merged list wiring", () => {
-  it("AppSidebar mounts AgentChatList behind the stored flag switched by ?agentchat", () => {
+  it("AppSidebar mounts AgentChatList as its only list - the switch is gone", () => {
     assert.match(sidebarSrc, /import AgentChatList from "\.\/AgentChatList\.vue"/);
-    assert.match(sidebarSrc, /const AGENT_CHAT_LIST_KEY = "omega\.agent-chat-list"/);
-    assert.match(sidebarSrc, /window\.location\.search\)\.get\("agentchat"\)/);
-    assert.match(sidebarSrc, /<AgentChatList\s+v-if="agentChatList"/, "the switch mounts the list");
-    assert.match(sidebarSrc, /<template v-else>/, "the old chats list is the off branch");
+    assert.doesNotMatch(sidebarSrc, /AGENT_CHAT_LIST_KEY/, "the stored switch key is gone");
+    assert.doesNotMatch(sidebarSrc, /get\("agentchat"\)/, "no query flag brings the old list back");
+    assert.match(sidebarSrc, /<AgentChatList/, "the merged list renders");
+    assert.doesNotMatch(sidebarSrc, /<template v-else>/, "no old chats list branch survives");
     assert.match(sidebarSrc, /@open="forward\.open"/);
     assert.match(sidebarSrc, /@pin="forward\.pin"/);
     assert.match(sidebarSrc, /@archive="forward\.archive"/);
     assert.match(sidebarSrc, /@remove="forward\.remove"/);
   });
 
-  it("app.vue keeps its two AppSidebar mounts - the switch lives in the sidebar", () => {
+  it("app.vue keeps its two AppSidebar mounts - the list lives in the sidebar", () => {
     const mounts = appSrc.match(/<AppSidebar/g) ?? [];
     assert.equal(mounts.length, 2, "desktop + mobile drawer mounts unchanged");
     assert.doesNotMatch(appSrc, /AgentChatList/, "no second mount path");

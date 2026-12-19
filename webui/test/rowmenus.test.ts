@@ -274,38 +274,44 @@ describe("cron rows: Run now or Stop run, Edit scheduled job, Edit as yaml, Paus
 });
 
 describe("the wiring: each row surface registers into the ONE shared menu", () => {
-  const sidebar = read("harness", "store", "ui", "AppSidebar.vue");
-  const agents = read("harness", "agents", "ui", "AgentsPanel.vue");
+  // the left bar's merged chats list owns the session rows and the agent rows (the old
+  // chats list and the Agents tab are gone)
+  const chatList = read("harness", "store", "ui", "AgentChatList.vue");
   const cron = read("harness", "cron", "ui", "CronJobs.vue");
   const list = read("webui", "app", "components", "RegistryList.vue");
 
-  it("the sessions row right-clicks into the session builder", () => {
-    assert.match(sidebar, /@contextmenu="onRowMenu\(\$event, s\)"/);
-    assert.match(sidebar, /sessionMenuItems\(/);
-    assert.match(sidebar, /rename: \(\) => startRename\(s\.id\)/, "Rename is the row's inline editor");
-    assert.match(sidebar, /archive: \(\) => emit\("archive", s\.id, !s\.archived\)/, "Archive is the row's own PATCH");
-    assert.match(sidebar, /remove: \(\) => emit\("remove", s\.id\)/, "Delete is the shell's confirm");
-    assert.match(sidebar, /copyId: \(\) => void copySessionId\(s\.id\)/, "Copy id rides the row's one copy path");
-    assert.match(sidebar, /stopSessionRun\(/);
+  it("the chat row right-clicks into the session builder", () => {
+    assert.match(chatList, /@contextmenu="onChatMenu\(\$event, c, group\.agent\.name\)"/);
+    assert.match(chatList, /sessionMenuItems\(/);
+    assert.match(chatList, /rename: \(\) => startRename\(c\)/, "Rename is the row's inline editor");
+    assert.match(chatList, /archive: \(\) => toggleArchive\(c, agent\)/, "Archive is the row's own PATCH");
+    assert.match(chatList, /remove: \(\) => emit\("remove", c\.id\)/, "Delete is the shell's confirm");
+    assert.match(chatList, /copyId: \(\) => void copySessionId\(c\.id\)/, "Copy id rides the row's one copy path");
+    assert.match(chatList, /stopSessionRun\(/);
   });
 
-  it("the sidebar's empty space right-clicks into the new-session builder", () => {
-    assert.match(sidebar, /<aside[\s\S]{0,140}@contextmenu="onListMenu"/);
-    assert.match(sidebar, /sessionEmptyMenuItems\(\{ newSession: \(\) => pickNew\(false\) \}\)/);
+  it("the list's empty space right-clicks into the empty-space builder", () => {
+    assert.match(chatList, /class="agentchat"[\s\S]{0,200}@contextmenu="onListMenu"/);
+    assert.match(
+      chatList,
+      /sessionEmptyMenuItems\(\{\s*newAgent: \(\) => openAgentForm\(""\),\s*newSession: \(\) => emit\("new"\),\s*\}\)/,
+      "the empty space offers New agent then New session",
+    );
   });
 
-  it("the agents list hands its builder to the shared RegistryList", () => {
-    assert.match(agents, /:row-menu="rowMenu"/);
-    assert.match(agents, /agentMenuItems\(/);
-    assert.match(agents, /edit: \(\) => openAgentForm\(row\.name\)/, "Edit agent is the row's edit door");
-    assert.match(agents, /stop: \(\) => void sleep\(row\.name\)/, "Sleep is the wake control");
+  it("the agent row right-clicks into the agent builder", () => {
+    assert.match(chatList, /@contextmenu="onAgentMenu\(\$event, group\.agent\)"/);
+    assert.match(chatList, /agentMenuItems\(/);
+    assert.match(chatList, /edit: \(\) => openAgentForm\(a\.name\)/, "Edit agent is the row's edit door");
+    assert.match(chatList, /stop: \(\) => void sleepAgent\(a\.name\)/, "Sleep is the wake control");
     assert.match(list, /@contextmenu="onRowMenu\(\$event, r\)"/);
     assert.match(list, /props\.rowMenu\?\.\(r\)/);
   });
 
-  it("the agents list's empty space right-clicks into the new-agent builder", () => {
-    assert.match(agents, /class="agents-body"[\s\S]{0,80}@contextmenu="onListMenu"/);
-    assert.match(agents, /agentEmptyMenuItems\(/);
+  it("the agent form pane carries no second list or menu (the roster half is gone)", () => {
+    const panel = read("harness", "agents", "ui", "AgentsPanel.vue");
+    assert.ok(!panel.includes("agentEmptyMenuItems"), "no empty-space menu in the form pane");
+    assert.ok(!panel.includes("RegistryList"), "no roster list in the form pane");
   });
 
   it("the cron row right-clicks into the cron builder and shows the status dot", () => {
