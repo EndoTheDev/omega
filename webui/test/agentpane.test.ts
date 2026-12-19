@@ -860,9 +860,61 @@ describe("the agent form layout", () => {
       "one grey line under the edit switch and one under the create switch",
     );
     const sw = read("app/components/ui/SwitchControl.vue");
-    assert.match(sw, /import \{ Switch \} from "@ui-sdk\/vue\/switch"/, "the switch rides the kit");
+    assert.match(sw, /import \{ Switch, SwitchThumb \} from "@ui-sdk\/vue\/switch"/, "the switch rides the kit");
     assert.match(sw, /:checked="checked"/, "the checked state binds the kit control");
     assert.match(sw, /@update:checked="emit\('update:checked', \$event\)"/);
+    assert.match(sw, /<SwitchThumb class="switch-control-thumb" \/>/, "the knob is the kit's thumb part");
+    assert.match(sw, /<style>/, "the look is unscoped: the kit's two-root Switch drops the scope attribute");
+    assert.doesNotMatch(sw, /<style scoped>/, "a scoped rule never paints the rendered button");
+    assert.match(
+      sw,
+      /\.switch-control \{[\s\S]*?width: 34px;[\s\S]*?height: 18px;[\s\S]*?background: var\(--stroke\);/,
+      "the track is 34 by 18 px, off in the stroke token",
+    );
+    assert.match(
+      sw,
+      /\.switch-control-thumb \{[\s\S]*?width: 14px;[\s\S]*?height: 14px;[\s\S]*?background: var\(--text\);/,
+      "the knob is 14 px in the text token",
+    );
+    assert.match(
+      sw,
+      /\.switch-control\[aria-checked="true"\] \{[\s\S]*?background: var\(--accent\);/,
+      "the on state paints the track in the accent",
+    );
+    assert.match(
+      sw,
+      /\.switch-control\[aria-checked="true"\] \.switch-control-thumb \{[\s\S]*?left: 16px;/,
+      "the on state slides the knob to the other end",
+    );
+    assert.match(
+      sw,
+      /\.switch-control:focus-visible \{[\s\S]*?outline: 2px solid var\(--accent\);/,
+      "the keyboard focus ring shows",
+    );
+  });
+
+  it("the knob element paints in its token and slides on aria-checked", async () => {
+    const sw = read("app/components/ui/SwitchControl.vue");
+    assert.match(
+      sw,
+      /<SwitchThumb class="switch-control-thumb" \/>/,
+      "the knob is a rendered thumb inside the switch button",
+    );
+    assert.match(
+      sw,
+      /\.switch-control-thumb \{[\s\S]*?position: absolute;[\s\S]*?border-radius: 50%;[\s\S]*?background: var\(--text\);/,
+      "the knob rule paints the round thumb in the text token, in both themes",
+    );
+    assert.match(
+      sw,
+      /\.switch-control\[aria-checked="true"\] \.switch-control-thumb \{[\s\S]*?left: 16px;/,
+      "the on state slides the knob by the aria-checked attribute tests and readers see",
+    );
+    assert.doesNotMatch(
+      sw,
+      /<style scoped>/,
+      "the look stays global: the kit's two-root Switch carries no scope attribute",
+    );
   });
 
   it("a changed value loses the inherited badge and the button brings the inherited value back", async () => {
