@@ -12,10 +12,6 @@ import {
   type OmegaWakeRow,
   type OmegaEvidenceRow,
 } from "../../harness/agents/ui/wakeRows.ts";
-import {
-  wakeIndex,
-  mergedRowDetail,
-} from "../../harness/agents/ui/agentsRows.ts";
 import { DOCK_COMPONENTS, DOCKABLES } from "../app/composables/dockables.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -119,7 +115,7 @@ describe("the merge: one Agents tab (card t_c7222095, deletability law)", () => 
   it("the agent row menu keeps the Sleep verb and its feedback (the wake strip died with the tab)", () => {
     assert.match(chatList, /rowMsg\[name\] = "sleep sent"/, "sleep feedback");
     assert.match(chatList, /\/agents\/\$\{encodeURIComponent\(name\)\}\/sleep`/, "the sleep verb POSTs the agent's sleep route");
-    assert.match(src("../harness/agents/ui/agentsRows.ts"), /label !== "sleeping"/, "the on/dim split is the vocabulary");
+    assert.match(chatList, /rowStatus\(r\) !== "sleeping"/, "the on/dim split is the vocabulary");
     assert.ok(!agentsPanel.includes("wake sent - the report lands"), "the wake strip left with the roster detail");
   });
 
@@ -129,23 +125,5 @@ describe("the merge: one Agents tab (card t_c7222095, deletability law)", () => 
     assert.match(agentsPanel, /kindNeedsWake\(k\) && !wakeAvailable/, "the wake kind disables without the module");
     assert.match(src("../harness/agents/ui/agentsRows.ts"), /return kind === "wake"/, "one predicate, one kind");
     assert.match(chatList, /return !!r && rowStatus\(r\) !== "sleeping";/, "a config-only agent reads asleep, never awake");
-  });
-});
-
-describe("the merge, pure: joined row model (agentsRows.ts)", () => {
-  it("wakeIndex joins the roster by name", () => {
-    const idx = wakeIndex([row(), row({ name: "coder", unread: true })]);
-    assert.equal(idx["scout"]?.name, "scout");
-    assert.equal(idx["coder"]?.unread, true);
-  });
-
-  it("mergedRowDetail appends the wake line only for rostered agents", () => {
-    const a = { name: "scout", skill_count: 0, memory_size: 0, dir: "/x" } as any;
-    const bare = mergedRowDetail(a, null);
-    assert.ok(bare.every((l) => !/wake: /.test(l)), "no phantom wake for a config-only agent");
-    assert.ok(bare.length >= 6, "the config summary stands alone (t_2d8deb8c dropped the sessions line)");
-    const merged = mergedRowDetail(a, row({ next_wake: "2026-10-28T12:34:00Z" }));
-    assert.equal(merged[merged.length - 1], "wake: next wake 12:34");
-    assert.equal(merged.length, bare.length + 1);
   });
 });

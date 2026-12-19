@@ -25,7 +25,6 @@ import { fileURLToPath } from "node:url";
 import {
   AGENT_KINDS,
   agentDeleteConfirm,
-  agentDeleteLabel,
   agentKindLabel,
   agentKindOption,
   agentSkillsNote,
@@ -192,7 +191,6 @@ test("the delete confirm names the session count the delete will take", () => {
     "delete scout? its home and no sessions go with it - this cannot be undone",
   );
   assert.match(agentDeleteConfirm("scout", -1), /session count is unknown/);
-  assert.equal(agentDeleteLabel("scout"), "delete scout's home - sessions included");
 });
 
 // the inheritance state machine -----------------------
@@ -360,7 +358,6 @@ test("the provider renders as a referenced instance picker from settings", () =>
   assert.ok(!panelSrc.includes('aria-label="api key"'), "no api key input in the panel");
   assert.ok(!panelSrc.includes('type="password"'), "no secret input at all");
   assert.ok(!panelSrc.includes('aria-label="provider host"'), "no host field");
-  assert.match(rowsSrc, /agentProviderText/, "the row voice names the reference");
 });
 
 test("the chips render the inherited state and the reset is the layer's unset verb", () => {

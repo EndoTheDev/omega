@@ -6,8 +6,7 @@
 // canonical chat) is gone.
 //
 // Two layers, the house pattern:
-// agentsRows.ts (PURE): the roster subtitle's facts (model, session count, last activity),
-//   the preview line, the main-agent marker;
+// agentsRows.ts (PURE): the main-agent marker and the activity voice;
 // source pins: the list reads the named agent's chats from the capsule's own route and
 //   opens a chat through the sidebar's intent (app.vue's ordinary openChatTab).
 import { test } from "node:test";
@@ -19,11 +18,7 @@ import { fileURLToPath } from "node:url";
 import {
   agentActivityText,
   agentIsMain,
-  agentPreview,
-  agentRosterSubtitle,
-  agentSessionCountText,
   DefaultAgentName,
-  type OmegaAgent,
 } from "../../harness/agents/ui/agentsRows.ts";
 import { CHAT_SESSION_OPEN_EVENT } from "../app/composables/chat.ts";
 import { firstChatTab, makePane, makeSplit } from "../app/composables/dock.ts";
@@ -39,48 +34,7 @@ const registryListSrc = readFileSync(
 );
 const appSrc = readFileSync(join(root, "webui", "app", "app.vue"), "utf8");
 
-const scout: OmegaAgent = {
-  name: "scout",
-  dir: "/home/x/.omega/agents/scout",
-  description: "probe duty",
-  provider_type: "ollama",
-  model_name: "qwen3",
-  skill_count: 1,
-  skills: ["probe"],
-  memory_size: 0,
-  session_count: 3,
-  last_activity: "2026-11-10T10:00:00Z",
-  canonical_session_id: "scout-canonical",
-  last_report: "patrol complete, 0 anomalies",
-  last_report_at: "2026-11-10T11:00:00Z",
-};
-
 // the roster's facts --------------------------------------------------
-
-test("the roster subtitle carries description, model, session count and last activity", () => {
-  const now = new Date("2026-11-10T12:00:00Z");
-  assert.equal(
-    agentRosterSubtitle(scout, now),
-    "probe duty · qwen3 · 3 sessions · last 2h ago",
-  );
-  // the count is always a fact; a model-less agent never renders a phantom model.
-  const newborn: OmegaAgent = {
-    name: "newborn",
-    dir: "/home/x/.omega/agents/newborn",
-    skill_count: 0,
-    memory_size: 0,
-    session_count: 0,
-  };
-  assert.equal(agentRosterSubtitle(newborn, now), "no sessions");
-});
-
-test("session count voice: zero is honest, never 0 sessions", () => {
-  assert.equal(agentSessionCountText(0), "no sessions");
-  assert.equal(agentSessionCountText(-1), "no sessions");
-  assert.equal(agentSessionCountText(Number.NaN), "no sessions");
-  assert.equal(agentSessionCountText(1), "1 session");
-  assert.equal(agentSessionCountText(7), "7 sessions");
-});
 
 test("last activity voice: relative age, honest absence, no negative ages", () => {
   const now = new Date("2026-11-10T12:00:00Z");
@@ -142,24 +96,7 @@ test("a named agent's chats come from its own sessions route", () => {
   assert.match(rowsSrc, /canonical_session_id\?: string;/, "the row type carries the canonical id");
 });
 
-test("the preview line: one collapsed line of the agent's newest reply, with its age", () => {
-  const now = new Date("2026-11-10T12:00:00Z");
-  assert.deepEqual(agentPreview(scout, now), {
-    text: "patrol complete, 0 anomalies",
-    at: "1h ago",
-  });
-  // whitespace collapses: the row is ONE line, never a multiline report
-  const noisy: OmegaAgent = {
-    ...scout,
-    last_report: "line one\n\nline   two\t end",
-  };
-  assert.equal(agentPreview(noisy, now).text, "line one line two end");
-  // no reply yet = no preview line (never a fabricated placeholder)
-  const silent: OmegaAgent = { ...scout, last_report: "" };
-  assert.deepEqual(agentPreview(silent, now), { text: "", at: "" });
-  const noReport: OmegaAgent = { ...scout, last_report: undefined };
-  assert.deepEqual(agentPreview(noReport, now), { text: "", at: "" });
-  // the shared RegistryList still renders the preview line (skills, crons)
+test("the shared RegistryList still renders the preview line (skills, crons)", () => {
   assert.match(
     registryListSrc,
     /v-if="r\.preview"[\s\S]{0,200}?class="registry-preview"/,

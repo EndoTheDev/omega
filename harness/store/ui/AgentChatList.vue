@@ -39,7 +39,7 @@
           :key="group.agent.name">
           <li
             class="agentchat-agent"
-            :class="{ open: isOpen(group.agent.name) }"
+            :class="{ open: chatsShown(group.agent.name) }"
             :data-agent="group.agent.name">
             <div
               class="agentchat-row"
@@ -47,12 +47,12 @@
               @contextmenu="onAgentMenu($event, group.agent)">
               <button
                 class="agentchat-chevron"
-                :aria-label="isOpen(group.agent.name) ? `Collapse ${group.agent.name}` : `Expand ${group.agent.name}`"
-                :aria-expanded="isOpen(group.agent.name)"
+                :aria-label="chatsShown(group.agent.name) ? `Collapse ${group.agent.name}` : `Expand ${group.agent.name}`"
+                :aria-expanded="chatsShown(group.agent.name)"
                 @click.stop="toggleAgent(group.agent.name)">
                 <Icon
                   class="agentchat-chevron-icon"
-                  :class="{ open: isOpen(group.agent.name) }"
+                  :class="{ open: chatsShown(group.agent.name) }"
                   name="chevron-down"
                   :size="12" />
               </button>
@@ -107,7 +107,7 @@
               v-if="rowMsg[group.agent.name]"
               class="agentchat-rowmsg">{{ rowMsg[group.agent.name] }}</p>
             <ul
-              v-if="isOpen(group.agent.name)"
+              v-if="chatsShown(group.agent.name)"
               class="agentchat-chats">
               <li
                 v-if="group.chats.length === 0"
@@ -348,6 +348,11 @@
   const opened = ref<string[]>([]);
   function isOpen(name: string): boolean {
     return name === activeAgent.value || opened.value.includes(name);
+  }
+  /** a search shows the matching groups' chats even under a closed agent; a cleared query
+   *  falls back to the agent's own open state. */
+  function chatsShown(name: string): boolean {
+    return hitIds.value !== null || isOpen(name);
   }
   function toggleAgent(name: string): void {
     // the agent of the open chat is always open

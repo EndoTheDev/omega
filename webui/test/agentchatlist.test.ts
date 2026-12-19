@@ -33,6 +33,7 @@ import {
 } from "../../harness/agents/ui/agentsRows.ts";
 import { agentMenuItems } from "../../harness/agents/ui/agentMenu.ts";
 import { sessionMenuItems } from "../../harness/store/ui/sessionMenu.ts";
+import { SESSION_SEARCH_DEBOUNCE_MS } from "../app/composables/omega.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -369,7 +370,10 @@ interface RowState {
   groups: AgentChatGroup[];
   activeAgent: string;
   opened: string[];
+  query: string;
+  hitIds: string[] | null;
   isOpen: (name: string) => boolean;
+  chatsShown: (name: string) => boolean;
   toggleAgent: (name: string) => void;
   showMore: (name: string) => void;
   showLess: (name: string) => void;
@@ -457,6 +461,7 @@ async function mountList(props: {
   activeId?: string | null;
   streamingIds?: ReadonlySet<string>;
   storeOff?: boolean;
+  searchHits?: string[];
   fail?: (url: string, method: string) => boolean;
 }): Promise<{
   state: RowState;
@@ -476,6 +481,10 @@ async function mountList(props: {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: typeof init?.body === "string" ? init.body : "" });
     if (props.fail?.(url, method)) return json({ error: "refused" }, 500);
+    if (url.startsWith("/sessions/search")) {
+      const q = new URL(url, "http://x").searchParams.get("q") ?? "";
+      return json(q ? (props.searchHits ?? []).map((id) => ({ id })) : []);
+    }
     if (url === "/agents") return json(AGENTS);
     if (url === "/agents/roster")
       return json([{ name: "scout", dir: "/x", skill_count: 0, memory_size: 0, unread: true }]);
@@ -798,6 +807,42 @@ describe("the merged list, mounted", () => {
     menu.closeContextMenu();
     m.state.onListMenu(fakeListTarget(true));
     assert.equal(menu.contextMenuEntries.value.length, 0, "a right-click inside a row opens no list menu");
+    m.unmount();
+  });
+
+  it("a search hit under a closed agent renders its chat; a cleared query restores the closed row", async () => {
+    const m = await mountList({ activeId: "sc-6", searchHits: ["m-old"] });
+    assert.equal(m.state.isOpen("default"), false, "the main row starts closed under the open scout chat");
+    assert.equal(m.state.chatsShown("default"), false);
+
+    m.state.query = "alpha";
+    await new Promise((r) => setTimeout(r, SESSION_SEARCH_DEBOUNCE_MS + 100));
+    await nextTick();
+    await nextTick();
+    assert.deepEqual(
+      m.state.groups.map((g) => g.agent.name),
+      ["default"],
+      "the filter keeps only the hit's agent",
+    );
+    assert.equal(m.state.groups[0]!.chats.length, 1, "the group carries the hit chat");
+    assert.equal(m.state.isOpen("default"), false, "the agent's own open state is still closed");
+    assert.equal(m.state.chatsShown("default"), true, "a search shows the matching agent's chats");
+    assert.match(
+      listSrc,
+      /v-if="chatsShown\(group\.agent\.name\)"[\s\S]{0,60}class="agentchat-chats"/,
+      "the chats list renders while searching, under a closed agent",
+    );
+    assert.match(
+      listSrc,
+      /function chatsShown\(name: string\): boolean \{\s*return hitIds\.value !== null \|\| isOpen\(name\);/,
+      "search forces the row open; no search leaves it to the agent's own state",
+    );
+
+    m.state.query = "";
+    await nextTick();
+    await nextTick();
+    assert.equal(m.state.hitIds, null, "an empty query clears the search");
+    assert.equal(m.state.chatsShown("default"), false, "a cleared query restores the closed row");
     m.unmount();
   });
 });

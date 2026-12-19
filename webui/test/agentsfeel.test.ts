@@ -179,7 +179,7 @@ test("the active row is the open one: raised surface, accent name", () => {
     /return name === activeAgent\.value \|\| opened\.value\.includes\(name\);/,
     "the merged list opens the active chat's agent row",
   );
-  assert.match(chatListSrc, /:class="\{ open: isOpen\(group\.agent\.name\) \}"/, "the open row wears its state");
+  assert.match(chatListSrc, /:class="\{ open: chatsShown\(group\.agent\.name\) \}"/, "the open row wears its state");
 });
 
 // the expander: the sessions chevron, per consumer ---------------

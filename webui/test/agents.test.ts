@@ -14,10 +14,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import {
-  agentMemoryText,
-  agentModelText,
   agentSessionTitle,
-  agentSkillsText,
   agentsListIsEmpty,
 } from "../../harness/agents/ui/agentsRows.ts";
 
@@ -29,27 +26,6 @@ function read(...parts: string[]): string {
 }
 
 // agentsRows.ts: display contracts
-
-test("agent model voice: model_name wins, default falls back to home-config voice", () => {
-  const scout: any = { name: "scout", skill_count: 0, memory_size: 0, model_name: "qwen3" };
-  assert.equal(agentModelText(scout), "qwen3");
-  const bare: any = { name: "default", skill_count: 0, memory_size: 0 };
-  assert.equal(agentModelText(bare), "(home config)");
-  const orphan: any = { name: "newborn", skill_count: 0, memory_size: 0 };
-  assert.equal(agentModelText(orphan), "", "a non-default agent with no model shows nothing (its layer decides)");
-});
-
-test("agent memory text: honest zero, never a phantom 0b", () => {
-  assert.equal(agentMemoryText({ name: "a", skill_count: 0, memory_size: 0 } as any), "-");
-  assert.equal(agentMemoryText({ name: "a", skill_count: 0, memory_size: 12 } as any), "12b");
-  assert.equal(agentMemoryText({ name: "a", skill_count: 0, memory_size: 4096 } as any), "4kb");
-  assert.equal(agentMemoryText({ name: "a", skill_count: 0, memory_size: 2500 } as any), "2kb");
-});
-
-test("agent skills text: names when present, empty string when none", () => {
-  assert.equal(agentSkillsText({ name: "a", skill_count: 2, memory_size: 0, skills: ["deploy", "probe"] } as any), "deploy, probe");
-  assert.equal(agentSkillsText({ name: "a", skill_count: 0, memory_size: 0 } as any), "");
-});
 
 test("agent session title: label, else truncated id (sessions-sidebar voice)", () => {
   assert.equal(agentSessionTitle({ id: "abcdef1234567890", label: "nightly probe" }), "nightly probe");
@@ -131,5 +107,5 @@ test("the merged chats list joins the wake roster for the agent row's Sleep verb
   assert.match(list, /agentDescriptionText\(group\.agent\)/, "the closed row carries the agent's description");
   assert.doesNotMatch(list, /import ContinuousPanel|<ContinuousPanel/, "no panel import or mount survives");
   const panel = read("webui", "..", "harness", "agents", "ui", "AgentsPanel.vue");
-  assert.doesNotMatch(panel, /wakeIndex\(roster\.value\)/, "the roster join left the form pane");
+  assert.doesNotMatch(panel, /wakeIndex/, "the roster join left the form pane");
 });
