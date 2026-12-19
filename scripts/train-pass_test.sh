@@ -1854,6 +1854,26 @@ grep -q "DONE t_webok" "$HARNESS/run.out" || badf "S19b: no landing: $(cat "$HAR
 [ -f "$REPO/t_webok.txt" ] || badf "S19b: the card's work must land on dev"
 [ "$(status_of t_webok)" = "done" ] || badf "S19b: card stays done, got $(status_of t_webok)"
 
+echo "== S19c: an invalid webui bound reds the leg naming TRAIN_WEBUI_TIMEOUT"
+ok
+
+for bad in 0 abc; do
+  mk_harness
+  new_board
+  new_repo
+  fixture_go_module
+  go_stub
+  fixture_webui ok
+  card_branch t_webbad 1120
+  pre="$(git -C "$REPO" rev-parse dev)"
+  run_webui_gate "$bad"
+  if [ "$rc" != 6 ]; then badf "S19c ($bad): an invalid bound must un-land the batch (rc 6), got $rc: $(cat "$HARNESS/run.out")"; fi
+  grep -q "webui suite: TRAIN_WEBUI_TIMEOUT must be a positive integer in seconds (got '$bad')" "$HARNESS/run.out" ||
+    badf "S19c ($bad): the leg must fail naming TRAIN_WEBUI_TIMEOUT: $(cat "$HARNESS/run.out")"
+  [ "$(git -C "$REPO" rev-parse dev)" = "$pre" ] || badf "S19c ($bad): dev must be un-landed"
+  [ "$(status_of t_webbad)" = "ready" ] || badf "S19c ($bad): card back to ready, got $(status_of t_webbad)"
+done
+
 echo ""
 echo "train-pass_test: $pass ok, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

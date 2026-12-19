@@ -4,7 +4,8 @@
 // template side is pinned as source - exactly the shape yamleditor.test.ts established.
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRenderer, defineComponent, h, nextTick, ssrContextKey } from "vue";
@@ -293,20 +294,50 @@ const renderer = createRenderer<HostNode, HostNode>({
 
 let server: ViteDevServer | null = null;
 
-async function ensureServer(): Promise<ViteDevServer> {
-  server ??= await createServer({
-    root: fileURLToPath(new URL("..", import.meta.url)),
-    configFile: false,
-    logLevel: "silent",
-    plugins: [vue()],
-    server: { middlewareMode: true },
-    appType: "custom",
+// Vite's default cacheDir is the shared node_modules/.vite, so parallel test
+// files (and a live dev server on the same install) rewrite one dependency
+// cache at once and a boot can wait on the optimizer forever. Each run gets a
+// private dir, and the boot awaits are bounded so a wedge fails the test.
+const BOOT_TIMEOUT_MS = 30_000;
+
+function bounded<T>(what: string, run: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${what} did not finish within ${BOOT_TIMEOUT_MS} ms`)),
+      BOOT_TIMEOUT_MS,
+    );
   });
+  return Promise.race([run, limit]).finally(() => {
+    clearTimeout(timer);
+    run.catch(() => undefined);
+  });
+}
+
+const viteCacheDir = mkdtempSync(join(tmpdir(), "omega-configdocument-vite-"));
+
+async function ensureServer(): Promise<ViteDevServer> {
+  server ??= await bounded(
+    "vite dev server boot",
+    createServer({
+      root: fileURLToPath(new URL("..", import.meta.url)),
+      configFile: false,
+      logLevel: "silent",
+      plugins: [vue()],
+      cacheDir: viteCacheDir,
+      optimizeDeps: { noDiscovery: true },
+      server: { middlewareMode: true },
+      appType: "custom",
+    }),
+  );
   return server;
 }
 
 async function tabComponent() {
-  const loaded = await (await ensureServer()).ssrLoadModule(`/${TAB}`);
+  const loaded = await bounded(
+    "vite ssrLoadModule of the config document tab",
+    (await ensureServer()).ssrLoadModule(`/${TAB}`),
+  );
   return loaded.default;
 }
 
@@ -468,4 +499,5 @@ describe("the tab's wiring in the shell (source pins: no DOM, no client render)"
 
 after(async () => {
   await server?.close();
+  rmSync(viteCacheDir, { recursive: true, force: true });
 });

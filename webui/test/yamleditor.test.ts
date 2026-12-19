@@ -3,7 +3,9 @@
 // has no DOM, and the point is that the SFC itself renders, not that a regex matches).
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createRenderer,
@@ -128,16 +130,46 @@ test("a refused write answers the host's sentence as one row and stays unsaved",
 
 let server: ViteDevServer | null = null;
 
-async function module() {
-  server ??= await createServer({
-    root: fileURLToPath(new URL("..", import.meta.url)),
-    configFile: false,
-    logLevel: "silent",
-    plugins: [vue()],
-    server: { middlewareMode: true },
-    appType: "custom",
+// Vite's default cacheDir is the shared node_modules/.vite, so parallel test
+// files (and a live dev server on the same install) rewrite one dependency
+// cache at once and a boot can wait on the optimizer forever. Each run gets a
+// private dir, and the boot awaits are bounded so a wedge fails the test.
+const BOOT_TIMEOUT_MS = 30_000;
+
+function bounded<T>(what: string, run: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${what} did not finish within ${BOOT_TIMEOUT_MS} ms`)),
+      BOOT_TIMEOUT_MS,
+    );
   });
-  const loaded = await server.ssrLoadModule(`/${EDITOR}`);
+  return Promise.race([run, limit]).finally(() => {
+    clearTimeout(timer);
+    run.catch(() => undefined);
+  });
+}
+
+const viteCacheDir = mkdtempSync(join(tmpdir(), "omega-yamleditor-vite-"));
+
+async function module() {
+  server ??= await bounded(
+    "vite dev server boot",
+    createServer({
+      root: fileURLToPath(new URL("..", import.meta.url)),
+      configFile: false,
+      logLevel: "silent",
+      plugins: [vue()],
+      cacheDir: viteCacheDir,
+      optimizeDeps: { noDiscovery: true },
+      server: { middlewareMode: true },
+      appType: "custom",
+    }),
+  );
+  const loaded = await bounded(
+    "vite ssrLoadModule of the yaml editor",
+    server.ssrLoadModule(`/${EDITOR}`),
+  );
   return loaded.default;
 }
 
@@ -329,6 +361,7 @@ test("applyText is an edit, not a refetch - spliced text stays unsaved until the
 
 after(async () => {
   await server?.close();
+  rmSync(viteCacheDir, { recursive: true, force: true });
 });
 
 test("the editor mounts alone and renders the document in one labelled textarea", async () => {

@@ -6,6 +6,9 @@
 // because a source pin cannot prove the click reaches the view.
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRenderer, defineComponent, h, nextTick, ssrContextKey } from "vue";
 import vue from "@vitejs/plugin-vue";
@@ -138,23 +141,52 @@ interface Call {
 }
 
 let server: ViteDevServer | null = null;
+
+// Vite's default cacheDir is the shared node_modules/.vite, so parallel test
+// files (and a live dev server on the same install) rewrite one dependency
+// cache at once and a boot can wait on the optimizer forever. Each run gets a
+// private dir, and the boot awaits are bounded so a wedge fails the test.
+const BOOT_TIMEOUT_MS = 30_000;
+
+function bounded<T>(what: string, run: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${what} did not finish within ${BOOT_TIMEOUT_MS} ms`)),
+      BOOT_TIMEOUT_MS,
+    );
+  });
+  return Promise.race([run, limit]).finally(() => {
+    clearTimeout(timer);
+    run.catch(() => undefined);
+  });
+}
+
+const viteCacheDir = mkdtempSync(join(tmpdir(), "omega-cronruns-vite-"));
+
 let calls: Call[] = [];
 let savedFetch: typeof globalThis.fetch;
 
 before(async () => {
-  server = await createServer({
-    root: webuiRoot,
-    configFile: false,
-    logLevel: "silent",
-    plugins: [vue()],
-    server: { middlewareMode: true, fs: { allow: [repoRoot] } },
-    appType: "custom",
-    resolve: { alias: { "~": webuiRoot.replace(/\/$/, "") + "/app" } },
-  });
+  server = await bounded(
+    "vite dev server boot",
+    createServer({
+      root: webuiRoot,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [vue()],
+      cacheDir: viteCacheDir,
+      optimizeDeps: { noDiscovery: true },
+      server: { middlewareMode: true, fs: { allow: [repoRoot] } },
+      appType: "custom",
+      resolve: { alias: { "~": webuiRoot.replace(/\/$/, "") + "/app" } },
+    }),
+  );
 });
 
 after(async () => {
   await server?.close();
+  rmSync(viteCacheDir, { recursive: true, force: true });
 });
 
 const jobRow = (over: Partial<CronJobWire> = {}): CronJobWire => ({
@@ -171,7 +203,9 @@ async function mountConsole(jobs: CronJobWire[], runDetail: CronRunDetail): Prom
   state: ConsoleState;
   unmount: () => void;
 }> {
-  const Tab = (await server!.ssrLoadModule(ROW)).default;
+  const Tab = (
+    await bounded("vite ssrLoadModule of the cron jobs panel", server!.ssrLoadModule(ROW))
+  ).default;
   savedFetch = globalThis.fetch;
   calls = [];
   globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
