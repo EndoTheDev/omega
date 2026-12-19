@@ -362,17 +362,22 @@ the store does the rest.
   row only, Stop; an agent row starts with Edit agent (the agent's edit
   form in the second pane) and offers Sleep (only while the roster says
   awake - it ends a running wake) and Delete (never the locked default);
-  a cron row starts with Edit scheduled job (the job's form pane), then
-  Run now (`POST /cron/run`, one fire the schedule did not order) or Stop
-  run (`POST /cron/stop`, only while the row carries the live mark),
+  a cron row starts with Run now (`POST /cron/run`, one fire the schedule
+  did not order) or Stop run (`POST /cron/stop`, only while the row
+  carries the live mark), then Edit scheduled job (the job's form pane),
   Edit as yaml (the crons.yaml tab through the config-document door -
   a document the tab cannot write still opens, read-only), Pause or
   Resume (the `enabled` flag) and Delete (never an agent-owned
   job, whose file main's delete route cannot touch). The empty space of
-  each of these three lists is its own one-row menu: New session in the
-  chats list, New agent in the agents list and New scheduled job in the
-  scheduled jobs list, each opening the same create form or new-chat
-  door the surface's own button opens; an empty list gives the same row.
+  each list is its own menu: the new chats list behind `?agentchat=1`
+  (`AgentChatList.vue`) offers New agent then New session, the old chats
+  list keeps the one row New session, the agents list offers New agent
+  and the scheduled jobs list New scheduled job, each opening the same
+  create form or new-chat door the surface's own button opens; an empty
+  list gives the same rows. The new chats list pages each opened agent's
+  chats five at a time: five show at first, the Show 5 more line adds
+  five and stays while chats hide, the Show 5 less line hides five while
+  more than five show, and five or fewer chats show no line at all.
   Every row is an existing verb - a route or a client intent the surface
   already carried - so the menu is a second door to the same paths.
   `RegistryList` takes the builder as `row-menu`; a row surface that
