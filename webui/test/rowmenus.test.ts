@@ -5,8 +5,9 @@
 // carries, and a verb that cannot act on its row is ABSENT (never a dead row): Stop needs a
 // live run, Sleep needs an awake agent, Run now/Stop run need the live-fire mark, Delete
 // needs a home the delete route owns, and the locked default agent carries no delete at
-// all. A row starts with its edit door (agents, crons); the list's empty space offers the
-// surface's new door. The browser half is recipe 117.
+// all. A row starts with its live verb or its edit door (Run now/Stop run then Edit on crons,
+// Edit on agents); the list's empty space offers the surface's new door. The browser half is
+// recipe 117.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -124,6 +125,21 @@ describe("session rows: Rename, Branch, Export, Copy id, Archive, Delete, Stop",
     for (const item of items) (item as { run?: () => void }).run?.();
     assert.deepEqual(log, ["new"]);
   });
+
+  it("the new chats list's empty space adds New agent first, then New session", () => {
+    const log: string[] = [];
+    const items = sessionEmptyMenuItems({
+      newAgent: () => log.push("new-agent"),
+      newSession: () => log.push("new"),
+    });
+    assert.deepEqual(ids(items), ["session:new-agent", "session:new"]);
+    assert.deepEqual(
+      items.map((e) => (e as { label?: string }).label),
+      ["New agent", "New session"],
+    );
+    for (const item of items) (item as { run?: () => void }).run?.();
+    assert.deepEqual(log, ["new-agent", "new"]);
+  });
 });
 
 describe("agent rows: Edit agent, Sleep, Delete", () => {
@@ -178,7 +194,7 @@ describe("agent rows: Edit agent, Sleep, Delete", () => {
   });
 });
 
-describe("cron rows: Edit scheduled job, Run now or Stop run, Edit as yaml, Pause or Resume, Delete", () => {
+describe("cron rows: Run now or Stop run, Edit scheduled job, Edit as yaml, Pause or Resume, Delete", () => {
   const deps = (log?: string[]) => ({
     editJob: () => log?.push("edit-job"),
     runNow: () => log?.push("run"),
@@ -188,14 +204,17 @@ describe("cron rows: Edit scheduled job, Run now or Stop run, Edit as yaml, Paus
     remove: () => log?.push("delete"),
   });
 
-  it("offers Edit scheduled job first, Run now on an idle job and Stop run on a live one", () => {
+  it("offers Run now first on an idle job and Stop run first on a live one, then Edit scheduled job", () => {
     const idle = cronMenuItems({ name: "digest", enabled: true }, deps());
-    assert.equal((idle[0] as { id?: string }).id, "cron:edit");
-    assert.equal((idle[0] as { label: string }).label, "Edit scheduled job");
-    assert.equal((idle[1] as { id?: string }).id, "cron:run-now");
+    assert.equal((idle[0] as { id?: string }).id, "cron:run-now");
+    assert.equal((idle[0] as { label: string }).label, "Run now");
+    assert.equal((idle[1] as { id?: string }).id, "cron:edit");
+    assert.equal((idle[1] as { label: string }).label, "Edit scheduled job");
     const live = cronMenuItems({ name: "digest", enabled: true, running: true }, deps());
-    assert.equal((live[1] as { id?: string }).id, "cron:stop-run");
-    assert.equal((live[1] as { danger?: boolean }).danger, true, "a stop wears the danger color");
+    assert.equal((live[0] as { id?: string }).id, "cron:stop-run");
+    assert.equal((live[0] as { label: string }).label, "Stop run");
+    assert.equal((live[0] as { danger?: boolean }).danger, true, "a stop wears the danger color");
+    assert.equal((live[1] as { id?: string }).id, "cron:edit");
   });
 
   it("carries Edit as yaml on every row, live or idle, main or agent-owned", () => {
@@ -222,15 +241,15 @@ describe("cron rows: Edit scheduled job, Run now or Stop run, Edit as yaml, Paus
     const log: string[] = [];
     const items = cronMenuItems({ name: "digest", enabled: true }, deps(log));
     assert.deepEqual(ids(items), [
-      "cron:edit",
       "cron:run-now",
+      "cron:edit",
       "cron:edit-yaml",
       "cron:toggle",
       "separator",
       "cron:delete",
     ]);
     for (const item of items) (item as { run?: () => void }).run?.();
-    assert.deepEqual(log, ["edit-job", "run", "edit", "toggle", "delete"]);
+    assert.deepEqual(log, ["run", "edit-job", "edit", "toggle", "delete"]);
   });
 
   it("hides Delete on an agent-owned job - that file is not main's to delete", () => {
@@ -238,7 +257,7 @@ describe("cron rows: Edit scheduled job, Run now or Stop run, Edit as yaml, Paus
       { name: "wake", enabled: true, agent_owned: true },
       deps(),
     );
-    assert.deepEqual(ids(items), ["cron:edit", "cron:run-now", "cron:edit-yaml", "cron:toggle"]);
+    assert.deepEqual(ids(items), ["cron:run-now", "cron:edit", "cron:edit-yaml", "cron:toggle"]);
   });
 
   it("the cron list's empty space offers one row: New scheduled job", () => {

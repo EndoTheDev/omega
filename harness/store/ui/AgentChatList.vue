@@ -151,8 +151,17 @@
                   class="agentchat-more-row">
                   <button
                     class="agentchat-more"
-                    @click.stop="openAll(group.agent.name)">
-                    show more
+                    @click.stop="showMore(group.agent.name)">
+                    Show 5 more
+                  </button>
+                </li>
+                <li
+                  v-if="hasLessChats(group)"
+                  class="agentchat-more-row">
+                  <button
+                    class="agentchat-more"
+                    @click.stop="showLess(group.agent.name)">
+                    Show 5 less
                   </button>
                 </li>
               </template>
@@ -184,6 +193,7 @@
     AGENT_FORM_OPEN_EVENT,
     AGENTS_CHANGED_EVENT,
     agentChatRows,
+    agentChatsHaveLess,
     agentChatsHaveMore,
     agentDeleteConfirm,
     agentDescriptionText,
@@ -299,18 +309,24 @@
     { immediate: true },
   );
 
-  const showAllAgents = ref<string[]>([]);
-  function showAllOf(name: string): boolean {
-    return showAllAgents.value.includes(name);
+  const pagesByAgent = reactive<Record<string, number>>({});
+  function pagesOf(name: string): number {
+    return pagesByAgent[name] ?? 1;
   }
   function visibleChats(group: AgentChatGroup): AgentChatRow[] {
-    return visibleAgentChats(group.chats, showAllOf(group.agent.name));
+    return visibleAgentChats(group.chats, pagesOf(group.agent.name));
   }
   function hasMoreChats(group: AgentChatGroup): boolean {
-    return agentChatsHaveMore(group.chats, showAllOf(group.agent.name));
+    return agentChatsHaveMore(group.chats, pagesOf(group.agent.name));
   }
-  function openAll(name: string): void {
-    if (!showAllOf(name)) showAllAgents.value = [...showAllAgents.value, name];
+  function hasLessChats(group: AgentChatGroup): boolean {
+    return agentChatsHaveLess(group.chats, pagesOf(group.agent.name));
+  }
+  function showMore(name: string): void {
+    pagesByAgent[name] = pagesOf(name) + 1;
+  }
+  function showLess(name: string): void {
+    pagesByAgent[name] = Math.max(1, pagesOf(name) - 1);
   }
 
   function openChat(id: string): void {
@@ -587,8 +603,8 @@
     );
   }
 
-  // the empty space's right-click: inside the list, off every row and control, one row opens a
-  // new chat (the sidebar's own new intent).
+  // the empty space's right-click: inside the list, off every row and control, two rows - the
+  // agents' create form and the sidebar's own new-chat intent.
   function onListMenu(e: MouseEvent): void {
     const target = e.target as Element | null;
     if (!target?.closest?.(".agentchat-list")) return;
@@ -602,7 +618,10 @@
     void openContextMenu(
       e.clientX,
       e.clientY,
-      sessionEmptyMenuItems({ newSession: () => emit("new") }),
+      sessionEmptyMenuItems({
+        newAgent: () => openAgentForm(""),
+        newSession: () => emit("new"),
+      }),
     );
   }
 
