@@ -247,8 +247,10 @@ function createDefinitionBody(
 }
 
 /** the create route takes no lists: tools, skills and copy kinds ride the PUT on the new
- *  agent. The wake create also carries only name, directive and schedule, so the rest of
- *  its definition rides the same PUT. */
+ *  agent. The lists go on the wire even when empty: a clone starts from its source's
+ *  config, so an empty list is the operator's all-off answer, never "leave it alone".
+ *  The wake create also carries only name, directive and schedule, so the rest of its
+ *  definition rides the same PUT. */
 export function createFollowUp(
   d: AgentCreateDraft,
 ): { path: string; body: Record<string, unknown> } | null {
@@ -264,10 +266,9 @@ export function createFollowUp(
     const off = offSwitches(d.switches);
     if (Object.keys(off).length) body.switches = off;
   }
-  if (d.toggles.length) body.toggles = [...d.toggles].sort();
-  if (d.skills_allow.length) body.skills_allow = [...d.skills_allow].sort();
-  if (AGENT_INHERIT_KINDS.some((kind) => d.inherit[kind])) body.inherit = { ...d.inherit };
-  if (!Object.keys(body).length) return null;
+  body.toggles = [...d.toggles].sort();
+  body.skills_allow = [...d.skills_allow].sort();
+  body.inherit = { ...allInherit(false), ...d.inherit };
   return { path: `/agents/${encodeURIComponent(name)}`, body };
 }
 

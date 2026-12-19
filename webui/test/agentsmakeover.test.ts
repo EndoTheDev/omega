@@ -46,6 +46,7 @@ import {
   listAll,
   LOCKED_AGENT_MODULES,
   scopeIndex,
+  seedCloneFromSource,
   seedCreateFromMain,
   skillOptions,
   switchesAll,
@@ -161,8 +162,20 @@ test("a wake create posts to /agents/wake and rides its definition fields on the
     model_name: "glm-5.3",
     description: "patrol duty",
     switches: { memory: false },
+    toggles: [],
+    skills_allow: [],
+    inherit: { skills: false, soul: false, user: false, memory: false },
   });
-  assert.equal(createFollowUp(draft({ kind: "scaffold" })), null, "a scaffold applies in its POST");
+  // a scaffold sends its lists on the same PUT: an empty list is the all-off answer
+  assert.deepEqual(createFollowUp(draft({ kind: "scaffold" })), {
+    path: "/agents/scout",
+    body: {
+      toggles: [],
+      skills_allow: [],
+      inherit: { skills: false, soul: false, user: false, memory: false },
+    },
+  });
+  assert.equal(createFollowUp(draft({ name: "   " })), null, "no name, nothing to follow up on");
 });
 
 test("a clone create posts the inherited-create door (ruling 6)", () => {
@@ -350,6 +363,35 @@ test("the create route's lists ride the follow-up PUT on the new agent", () => {
   });
 });
 
+test("a clone with every list switched off sends the empty lists, never its source's", () => {
+  const source: OmegaAgent = {
+    ...roster[0],
+    mode: "normal",
+    toggles: ["cron", "skills", "trust"],
+    skills_allow: ["probe"],
+    inherits: ["skills"],
+  };
+  const seeded = seedCloneFromSource(emptyCreateDraft(), source);
+  assert.deepEqual(seeded.toggles, ["cron", "skills", "trust"], "the clone starts from the source's lists");
+  const off = {
+    ...seeded,
+    name: "copy",
+    kind: "clone" as const,
+    inherit_from: source.name,
+    toggles: listAll(seeded.toggles, false),
+    skills_allow: listAll(seeded.skills_allow, false),
+    inherit: allInherit(false),
+  };
+  const follow = createFollowUp(off);
+  assert.ok(follow, "an all-off clone still rides the PUT");
+  assert.equal(follow!.path, "/agents/copy");
+  assert.deepEqual(follow!.body, {
+    toggles: [],
+    skills_allow: [],
+    inherit: { skills: false, soul: false, user: false, memory: false },
+  });
+});
+
 // the SFC's own half (source pins - the node suite has no DOM) --
 
 test("the panel keeps ONE create form and the list carries the one New agent door", () => {
@@ -462,6 +504,19 @@ test("every list carries its count line and the two all on / all off buttons", (
     panelSrc,
     /<button type="button" class="agents-mini-btn" @click="setCreateTools\(false\)">all off<\/button>/,
     "the buttons are type=button: a click never saves the form",
+  );
+});
+
+test("the create draft seeds from main once, when the form opens", () => {
+  assert.match(
+    panelSrc,
+    /if \(!createSeeded\.value && profiles\.value\.length\) \{\s*seedCreateFromMain\(create, mainRow\.value\);\s*createSeeded\.value = true;/,
+    "a roster reload never overwrites the operator's unsaved boxes",
+  );
+  assert.equal(
+    (panelSrc.match(/seedCreateFromMain\(/g) ?? []).length,
+    1,
+    "one seed site only",
   );
 });
 

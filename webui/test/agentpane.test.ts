@@ -957,6 +957,7 @@ describe("the agent form layout", () => {
     assert.deepEqual(put?.body, {
       toggles: ["cron", "skills", "trust"],
       skills_allow: ["probe"],
+      inherit: { skills: false, soul: false, user: false, memory: false },
     }, "the lists ride the PUT; the copy list was cleared before the save");
     unmount();
   });

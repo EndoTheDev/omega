@@ -224,14 +224,16 @@ The Agents tab is gone: the dock carries no `agents` view, and the left bar
     CLONE law's materialized copy at birth), name, description, the
     kind-conditional fields, the model picker, the one-tool mode switch and
     the four lists: features, tools, skills and `copy from the main agent`.
-    The form reads the main agent's row when it opens and every box the main
-    agent has on starts on (`seedCreateFromMain`): features unless the main
-    switch is false, tools from its `toggles` (`trust` is one box of that
+    The form reads the main agent's row once when it opens and every box the
+    main agent has on starts on (`seedCreateFromMain`): features unless the
+    main switch is false, tools from its `toggles` (`trust` is one box of that
     list), skills from its `skills_allow` against its visible registry, and
-    copy kinds from its `inherits`. The operator may switch any box off
-    before the first save; the new agent then owns its own lists and a later
-    change of the main agent never touches it. Edit: the same pane pre-filled
-    with the 0.17.3 definition fields (description, system prompt, referenced
+    copy kinds from its `inherits`. A later roster reload never re-seeds the
+    draft, so unsaved boxes stay as the operator left them. The operator may
+    switch any box off before the first save; the new agent then owns its own
+    lists and a later change of the main agent never touches it. Edit: the
+    same pane pre-filled with the 0.17.3 definition fields (description,
+    system prompt, referenced
     provider instance, model, maximum turns, toggles/tools, skills allowlist,
     copy kinds) plus the one-tool mode switch and the feature switches. The
     provider is one row. The model is the chat's searchable `ModelSelect` with
@@ -256,9 +258,11 @@ The Agents tab is gone: the dock carries no `agents` view, and the left bar
     the buttons (`editMsg`, the create error, the delete error), never at the
     end of the scroll. Create posts the definition (name, description, model,
     mode, the OFF switches) and `createFollowUp` sends the lists (`toggles`,
-    `skills_allow`, `inherit`) as a `PUT /agents/{name}` on the new agent;
-    `POST /agents/wake` carries name, directive and schedule, and its
-    definition fields ride the same PUT. Edit PUTs the diff of the same fields
+    `skills_allow`, `inherit`) as a `PUT /agents/{name}` on every create
+    kind, empty lists included - a clone starts from its source's config, so
+    an empty list is the operator's all-off answer; `POST /agents/wake`
+    carries name, directive and schedule, and its definition fields ride the
+    same PUT. Edit PUTs the diff of the same fields
     (`mode` and the off-switch `switches` map included). A save error renders
     in the pane's error line (or `editMsg`) and changes nothing; a create
     closes the pane through `omega:close-agent-form` and both paths broadcast

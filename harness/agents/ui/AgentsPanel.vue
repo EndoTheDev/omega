@@ -582,6 +582,9 @@ const loadError = ref("");
 const creating = ref(false);
 const create = reactive(emptyCreateDraft());
 const createError = ref("");
+/** main's lists seed the create draft once, when the form opens; a later reload of the
+ *  roster never overwrites the operator's unsaved boxes. */
+const createSeeded = ref(false);
 
 /** the main agent's row: the create form reads its four lists when it opens. */
 const mainRow = computed<Partial<OmegaAgent>>(
@@ -631,6 +634,7 @@ function cancelForm(): void {
   if (!formName.value) {
     Object.assign(create, emptyCreateDraft());
     createError.value = "";
+    createSeeded.value = false;
   }
   closeFormPane();
 }
@@ -687,6 +691,7 @@ async function submitCreate(): Promise<void> {
     // the pane closes itself after a create: the list stands again
     window.dispatchEvent(new CustomEvent(AGENT_FORM_CLOSE_EVENT, { detail: { name: "" } }));
     Object.assign(create, emptyCreateDraft());
+    createSeeded.value = false;
   } catch (e) {
     createError.value = e instanceof Error ? e.message : String(e);
   } finally {
@@ -1009,7 +1014,10 @@ async function loadForm(): Promise<void> {
       const res = await fetch("/agents", { headers: PANEL_JSON_HEADERS });
       profiles.value = (await readPanelJSON<OmegaAgent[]>("/agents", res, modules.value)) ?? [];
       await loadSettings();
-      seedCreateFromMain(create, mainRow.value);
+      if (!createSeeded.value && profiles.value.length) {
+        seedCreateFromMain(create, mainRow.value);
+        createSeeded.value = true;
+      }
     }
   } catch (e) {
     loadError.value = e instanceof Error ? e.message : String(e);
