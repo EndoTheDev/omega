@@ -207,6 +207,8 @@ describe("the merged list wiring", () => {
     assert.match(sidebarSrc, /<AgentChatList/, "the merged list renders");
     assert.doesNotMatch(sidebarSrc, /<template v-else>/, "no old chats list branch survives");
     assert.match(sidebarSrc, /@open="forward\.open"/);
+    assert.match(sidebarSrc, /@new="forward\.new"/);
+    assert.match(sidebarSrc, /@ephemeral="forward\.ephemeral"/);
     assert.match(sidebarSrc, /@pin="forward\.pin"/);
     assert.match(sidebarSrc, /@archive="forward\.archive"/);
     assert.match(sidebarSrc, /@remove="forward\.remove"/);
@@ -499,6 +501,7 @@ async function mountList(props: {
   const listeners: Record<string, (payload: unknown[]) => void> = {
     onOpen: (...a) => emitted.push({ name: "open", args: a }),
     onNew: (...a) => emitted.push({ name: "new", args: a }),
+    onEphemeral: (...a) => emitted.push({ name: "ephemeral", args: a }),
     onPin: (...a) => emitted.push({ name: "pin", args: a }),
     onArchive: (...a) => emitted.push({ name: "archive", args: a }),
     onBranch: (...a) => emitted.push({ name: "branch", args: a }),
@@ -791,18 +794,20 @@ describe("the merged list, mounted", () => {
     const emptyItems = menu.contextMenuEntries.value;
     assert.deepEqual(
       emptyItems.map((e) => e.id),
-      ["session:new-agent", "session:new"],
-      "empty space opens New agent first, then New session",
+      ["session:new-agent", "session:new", "session:new-ephemeral"],
+      "empty space opens New agent, then New session, then New ephemeral chat",
     );
     assert.deepEqual(
       emptyItems.map((e) => (e as { label?: string }).label),
-      ["New agent", "New session"],
+      ["New agent", "New session", "New ephemeral chat"],
     );
     emptyItems[0]!.run!();
     assert.equal(dispatched.at(-1)?.type, AGENT_FORM_OPEN_EVENT, "New agent opens the agents create form");
     assert.deepEqual((dispatched.at(-1)?.detail as { name?: string }).name, "", "the create form gets an empty name");
     emptyItems[1]!.run!();
     assert.deepEqual(m.emitted.at(-1), { name: "new", args: [] });
+    emptyItems[2]!.run!();
+    assert.deepEqual(m.emitted.at(-1), { name: "ephemeral", args: [] }, "New ephemeral chat asks the shell for an ephemeral tab");
 
     menu.closeContextMenu();
     m.state.onListMenu(fakeListTarget(true));

@@ -8,8 +8,10 @@ rendering kit is [webui.md](webui.md).
 ## Ephemeral chat
 
 - An ephemeral chat is a **chat tab, not a session**. It opens through the
-  store-off unsaved-chat door (a new chat while the store module is off mints
-  the ephemeral tab); the old left bar's `+ new` type picker left with the
+  left bar's chats list: a right-click on the list's empty space offers
+  `New ephemeral chat` below `New session` and mints a fresh ephemeral tab.
+  With the store module off, a new chat takes this same door (the store-off
+  unsaved-chat door); the old left bar's `+ new` type picker left with the
   chats list. The tab carries the `EPHEMERAL_DRAFT_REF` marker until the
   send; the server mints an `eph-` id on the leading `session` frame.
 - **Pure in-memory.** No store row, no messages on disk: conversation
@@ -173,8 +175,9 @@ The Agents tab is gone: the dock carries no `agents` view, and the left bar
   `Delete` for every agent but the main one, which arms the delete confirm. A
   right-click on a chat row opens `sessionMenuItems` (`Rename`, `Branch`,
   `Export`, `Copy id`, `Archive`, `Delete`, and `Stop` while the run is live).
-  A right-click on the list's empty space offers `New agent` then
-  `New session`. The row's plus starts a new chat with that agent; the main
+  A right-click on the list's empty space offers `New agent`, then
+  `New session`, then `New ephemeral chat`. The row's plus starts a new chat
+  with that agent; the main
   agent's plus is the shell's new-conversation intent, and it dims while the
   draft conversation holds the focus.
 - **Delete = delete the home.** The confirm names the session count

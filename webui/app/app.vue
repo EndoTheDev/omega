@@ -39,6 +39,7 @@
             :draft-focused="draftConversationFocused"
             @open="openChatTab"
             @new="openChatTab(null)"
+            @ephemeral="openEphemeralTab"
             @pin="togglePin"
             @archive="toggleArchive"
             @branch="branchChatSession"
@@ -250,6 +251,7 @@
         :draft-focused="draftConversationFocused"
         @open="openChatTab"
         @new="openChatTab(null)"
+        @ephemeral="openEphemeralTab"
         @pin="togglePin"
         @archive="toggleArchive"
         @remove="askDelete"
@@ -1621,8 +1623,8 @@
     // open == read is owned by the ChatTab mount's load.
   }
 
-  // openEphemeralTab: the sidebar's "Ephemeral" entry - always mints fresh, never reuses a
-  // draft (a plain draft and an ephemeral one are different contracts).
+  // openEphemeralTab: the chats list's "New ephemeral chat" empty-space row - always mints
+  // fresh, never reuses a draft (a plain draft and an ephemeral one are different contracts).
   function openEphemeralTab() {
     // same URL claim as openChatTab.
     settingsRoute.value = false;

@@ -240,6 +240,7 @@
   const emit = defineEmits<{
     (e: "open", id: string): void;
     (e: "new"): void;
+    (e: "ephemeral"): void;
     (e: "pin", id: string, pinned: boolean): void;
     (e: "archive", id: string, archived: boolean): void;
     (e: "branch", id: string): void;
@@ -670,8 +671,8 @@
     );
   }
 
-  // the empty space's right-click: inside the list, off every row and control, two rows - the
-  // agents' create form and the sidebar's own new-chat intent.
+  // the empty space's right-click: inside the list, off every row and control, three rows -
+  // the agents' create form, the sidebar's own new-chat intent, and the ephemeral chat.
   function onListMenu(e: MouseEvent): void {
     const target = e.target as Element | null;
     if (!target?.closest?.(".agentchat-list")) return;
@@ -688,6 +689,7 @@
       sessionEmptyMenuItems({
         newAgent: () => openAgentForm(""),
         newSession: () => emit("new"),
+        ephemeral: () => emit("ephemeral"),
       }),
     );
   }

@@ -369,12 +369,12 @@ the store does the rest.
   a document the tab cannot write still opens, read-only), Pause or
   Resume (the `enabled` flag) and Delete (never an agent-owned
   job, whose file main's delete route cannot touch). The empty space of
-  each list is its own menu: the new chats list behind `?agentchat=1`
-  (`AgentChatList.vue`) offers New agent then New session, the old chats
-  list keeps the one row New session, the agents list offers New agent
-  and the scheduled jobs list New scheduled job, each opening the same
-  create form or new-chat door the surface's own button opens; an empty
-  list gives the same rows. The new chats list pages each opened agent's
+  each list is its own menu: the left bar's chats list
+  (`AgentChatList.vue`) offers New agent, then New session, then
+  New ephemeral chat; the scheduled jobs list offers New scheduled
+  job, each opening the same create form or new-chat door the surface's
+  own button opens; an empty list gives the same rows. The chats list
+  pages each opened agent's
   chats five at a time: five show at first, the Show 5 more line adds
   five and stays while chats hide, the Show 5 less line hides five while
   more than five show, and five or fewer chats show no line at all.
@@ -637,7 +637,7 @@ Everything else animates through `transition`, not keyframes.
   it, nothing opens one. The retired wake tab (it had its own registry id
   before the merge), the `canvas` host tab and the
   modules cockpit tab left the registry - the wake roster folded
-  into the Agents tab, the canvas renderer into the settings MODULES
+  into the left bar's chats list, the canvas renderer into the settings MODULES
   section (`composables/canvas.ts` stays as the shared view-model store
   - snapshot GET /ui/canvas, delta merge, the action pipe, the toast
     funnel), and the module lifecycle surface is CONFIGURATION, so it lives

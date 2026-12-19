@@ -126,19 +126,20 @@ describe("session rows: Rename, Branch, Export, Copy id, Archive, Delete, Stop",
     assert.deepEqual(log, ["new"]);
   });
 
-  it("the new chats list's empty space adds New agent first, then New session", () => {
+  it("the new chats list's empty space offers New agent, New session, New ephemeral chat", () => {
     const log: string[] = [];
     const items = sessionEmptyMenuItems({
       newAgent: () => log.push("new-agent"),
       newSession: () => log.push("new"),
+      ephemeral: () => log.push("ephemeral"),
     });
-    assert.deepEqual(ids(items), ["session:new-agent", "session:new"]);
+    assert.deepEqual(ids(items), ["session:new-agent", "session:new", "session:new-ephemeral"]);
     assert.deepEqual(
       items.map((e) => (e as { label?: string }).label),
-      ["New agent", "New session"],
+      ["New agent", "New session", "New ephemeral chat"],
     );
     for (const item of items) (item as { run?: () => void }).run?.();
-    assert.deepEqual(log, ["new-agent", "new"]);
+    assert.deepEqual(log, ["new-agent", "new", "ephemeral"]);
   });
 });
 
@@ -294,8 +295,8 @@ describe("the wiring: each row surface registers into the ONE shared menu", () =
     assert.match(chatList, /class="agentchat"[\s\S]{0,200}@contextmenu="onListMenu"/);
     assert.match(
       chatList,
-      /sessionEmptyMenuItems\(\{\s*newAgent: \(\) => openAgentForm\(""\),\s*newSession: \(\) => emit\("new"\),\s*\}\)/,
-      "the empty space offers New agent then New session",
+      /sessionEmptyMenuItems\(\{\s*newAgent: \(\) => openAgentForm\(""\),\s*newSession: \(\) => emit\("new"\),\s*ephemeral: \(\) => emit\("ephemeral"\),\s*\}\)/,
+      "the empty space offers New agent, New session, then New ephemeral chat",
     );
   });
 

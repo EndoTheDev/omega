@@ -1,7 +1,8 @@
 // omega webui: source-check for the left bar's new-chat doors. The merged agents-and-chats
 // list replaced the old chats list: the split "+ New Session" button and its caret type
-// picker are gone, and the new-chat door is the agent row's plus (the main agent's plus is
-// the shell's new-conversation intent) beside the empty-space menu's New session row.
+// picker are gone, and the new-chat doors are the agent row's plus (the main agent's plus
+// is the shell's new-conversation intent), the empty-space menu's New session row and its
+// New ephemeral chat row (the ephemeral tab's door with the store on).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -33,21 +34,41 @@ describe("the left bar's new-chat doors (the merged list)", () => {
     assert.match(list, /emit\("open", id\)/, "the minted chat opens from its row");
   });
 
-  it("the empty space's menu carries New session on the same intent", () => {
+  it("the empty space's menu carries New session on the same intent and New ephemeral chat", () => {
     assert.match(
       list,
-      /sessionEmptyMenuItems\(\{\s*newAgent: \(\) => openAgentForm\(""\),\s*newSession: \(\) => emit\("new"\),\s*\}\)/,
-      "the empty-space New session emits the new intent",
+      /sessionEmptyMenuItems\(\{\s*newAgent: \(\) => openAgentForm\(""\),\s*newSession: \(\) => emit\("new"\),\s*ephemeral: \(\) => emit\("ephemeral"\),\s*\}\)/,
+      "the empty-space New session emits the new intent and New ephemeral chat emits the ephemeral intent",
     );
     assert.match(sidebar, /new: \(\) => emit\("new"\)/, "the shell forwards the intent up");
+    assert.match(sidebar, /@new="forward\.new"/, "the list's new intent reaches the shell");
     assert.match(app, /@new="openChatTab\(null\)"/, "the shell's new intent opens a fresh chat tab");
+    assert.match(sidebar, /ephemeral: \(\) => emit\("ephemeral"\)/, "the shell forwards the ephemeral intent up");
+    assert.match(sidebar, /@ephemeral="forward\.ephemeral"/, "the list's ephemeral intent reaches the shell");
+    assert.equal(
+      (app.match(/<AppSidebar[\s\S]*?@ephemeral="openEphemeralTab"/g) ?? []).length,
+      2,
+      "both AppSidebar mounts bind the ephemeral row to openEphemeralTab",
+    );
+    const ephemeralStart = app.indexOf("function openEphemeralTab()");
+    const ephemeralBody = app.slice(ephemeralStart, app.indexOf("\n  }", ephemeralStart));
+    assert.match(
+      ephemeralBody,
+      /dock\.openTab\(pane, \{ component: "chat", sessionRef: EPHEMERAL_DRAFT_REF, key \}\);/,
+      "New ephemeral chat opens an ephemeral chat tab",
+    );
+    assert.doesNotMatch(
+      ephemeralBody,
+      /\bstore\b|fetch\(|\/sessions\b/,
+      "the ephemeral door never touches the chat store or a session route",
+    );
   });
 
-  it("the old split button, its caret picker and the Ephemeral entry are gone", () => {
+  it("the old split button and its caret picker are gone; the ephemeral door is the empty-space row", () => {
     assert.doesNotMatch(sidebar, /\+ New Session/, "no split button body");
     assert.doesNotMatch(sidebar, /newMenuEntries/, "no caret type picker");
-    assert.doesNotMatch(sidebar, /new-ephemeral/, "no ephemeral emit");
-    assert.doesNotMatch(app, /@new-ephemeral/, "the shell binds no ephemeral door");
-    assert.doesNotMatch(list, /ephemeral/i, "no ephemeral entry in the merged list");
+    assert.doesNotMatch(sidebar, /new-ephemeral/, "no old picker ephemeral emit");
+    assert.doesNotMatch(app, /@new-ephemeral/, "the shell binds no old picker ephemeral door");
+    assert.match(app, /@ephemeral="openEphemeralTab"/, "the shell binds the new ephemeral row");
   });
 });

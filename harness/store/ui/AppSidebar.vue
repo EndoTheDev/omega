@@ -9,6 +9,7 @@
       :store-off="storeOff"
       @open="forward.open"
       @new="forward.new"
+      @ephemeral="forward.ephemeral"
       @pin="forward.pin"
       @archive="forward.archive"
       @branch="forward.branch"
@@ -35,6 +36,7 @@
     defineEmits<{
     (e: "open", id: string): void;
     (e: "new"): void;
+    (e: "ephemeral"): void;
     (e: "pin", id: string, pinned: boolean): void;
     (e: "archive", id: string, archived: boolean): void;
     (e: "branch", id: string): void;
@@ -45,6 +47,7 @@
   const forward = {
     open: (id: string) => emit("open", id),
     new: () => emit("new"),
+    ephemeral: () => emit("ephemeral"),
     pin: (id: string, pinned: boolean) => emit("pin", id, pinned),
     archive: (id: string, archived: boolean) => emit("archive", id, archived),
     branch: (id: string) => emit("branch", id),
