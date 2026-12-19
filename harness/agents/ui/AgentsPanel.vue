@@ -653,7 +653,7 @@ watch(
   ([kind, from]) => {
     if (kind !== "clone" || !from) return;
     const row = profiles.value.find((p) => p.name === from);
-    if (row) seedCloneFromSource(create, row);
+    if (row) seedCloneFromSource(create, row, toggleNames.value);
   },
 );
 
@@ -1015,7 +1015,7 @@ async function loadForm(): Promise<void> {
       profiles.value = (await readPanelJSON<OmegaAgent[]>("/agents", res, modules.value)) ?? [];
       await loadSettings();
       if (!createSeeded.value && profiles.value.length) {
-        seedCreateFromMain(create, mainRow.value);
+        seedCreateFromMain(create, mainRow.value, toggleNames.value);
         createSeeded.value = true;
       }
     }

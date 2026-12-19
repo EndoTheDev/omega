@@ -491,15 +491,14 @@ const renderer = createRenderer<HostNode, HostNode>({
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const ROW = "/@fs/" + repoRoot.replace(/\/$/, "") + "/harness/agents/ui/AgentsPanel.vue";
 
+// the real default row: main has no agent config file, so it carries no toggles,
+// skills_allow or inherits key - an absent list there means everything the host offers.
 const AGENT_MAIN = {
   name: "default",
   dir: "/home/x/.omega",
   features: ["memory", "web", "cron", "skills"],
   switches: { web: false },
-  toggles: ["cron", "skills", "trust"],
   skills: ["probe"],
-  skills_allow: ["probe"],
-  inherits: ["skills", "memory"],
   session_count: 0,
   skill_count: 1,
   memory_size: 0,
@@ -682,7 +681,7 @@ function stubBrowser(): () => void {
   };
 }
 
-async function mountForm(props: { formAgent?: string }): Promise<{
+async function mountForm(props: { formAgent?: string }, main: Record<string, unknown> = AGENT_MAIN): Promise<{
   state: PaneState;
   root: HostNode;
   unmount: () => void;
@@ -729,7 +728,7 @@ async function mountForm(props: { formAgent?: string }): Promise<{
       });
     if (url === "/agents/scout" && method === "PUT") return json({});
     if (url === "/agents/scout") return json(AGENT);
-    if (url === "/agents") return json([AGENT_MAIN, AGENT]);
+    if (url === "/agents") return json([main, AGENT]);
     return json({});
   }) as typeof globalThis.fetch;
   const restoreBrowser = stubBrowser();
@@ -910,12 +909,12 @@ describe("the agent form layout", () => {
 
   it("a new agent starts with every box the main agent has on, trust among them", async () => {
     const { state, unmount } = await mountForm({ formAgent: "" });
-    assert.deepEqual(state.create.toggles, ["cron", "skills", "trust"], "main's tools are on, trust included");
-    assert.deepEqual(state.create.skills_allow, ["probe"], "main's skills are on");
+    assert.deepEqual(state.create.toggles, ["cron", "skills", "trust"], "main's absent list means every offered tool is on, trust included");
+    assert.deepEqual(state.create.skills_allow, ["probe"], "every skill in main's registry is on");
     assert.deepEqual(
       state.create.inherit,
-      { skills: true, soul: false, user: false, memory: true },
-      "main's copy kinds are on",
+      { skills: false, soul: false, user: false, memory: false },
+      "main carries no copy kinds: absent inherits means none on",
     );
     assert.equal(state.create.switches.memory, true, "a main-on feature starts on");
     assert.equal(state.create.switches.web, false, "a main-off feature starts off");
@@ -928,21 +927,22 @@ describe("the agent form layout", () => {
     assert.equal(state.createFeatureOn, 3, "memory, cron and skills are on");
     assert.equal(state.createToolOn, 3);
     assert.equal(state.createSkillOn, 1);
-    assert.equal(state.createCopyOn, 2);
+    assert.equal(state.createCopyOn, 0);
 
     // all off on the tools list flips that list alone
     state.setCreateTools(false);
     assert.deepEqual(state.create.toggles, [], "every tool box went off");
     assert.deepEqual(state.create.skills_allow, ["probe"], "the skills boxes stayed on");
     assert.equal(state.create.switches.memory, true, "the feature boxes stayed on");
-    assert.equal(state.createCopyOn, 2, "the copy boxes stayed on");
     state.setCreateTools(true);
     assert.deepEqual(state.create.toggles, ["cron", "skills", "trust"], "all on brings them back");
 
-    // all off on the copy list flips that list alone
+    // all on on the copy list flips that list alone
+    state.setCreateCopy(true);
+    assert.equal(state.createCopyOn, 4);
+    assert.equal(state.createToolOn, 3, "the tools list stayed on");
     state.setCreateCopy(false);
     assert.equal(state.createCopyOn, 0);
-    assert.equal(state.createToolOn, 3, "the tools list stayed on");
 
     // the save sends the lists of the form: switches in POST, lists in the follow-up PUT
     state.create.name = "rook";
@@ -959,6 +959,28 @@ describe("the agent form layout", () => {
       skills_allow: ["probe"],
       inherit: { skills: false, soul: false, user: false, memory: false },
     }, "the lists ride the PUT; the copy list was cleared before the save");
+    unmount();
+  });
+
+  it("a main agent with explicit lists starts the new form with only what it has on", async () => {
+    const explicitMain = {
+      ...AGENT_MAIN,
+      toggles: ["cron", "skills"],
+      skills_allow: ["probe"],
+      inherits: ["skills", "memory"],
+    };
+    const { state, unmount } = await mountForm({ formAgent: "" }, explicitMain);
+    assert.deepEqual(state.create.toggles, ["cron", "skills"], "trust is off when main's explicit tools leave it out");
+    assert.equal(state.createToolOn, 2);
+    assert.deepEqual(state.create.skills_allow, ["probe"]);
+    assert.deepEqual(
+      state.create.inherit,
+      { skills: true, soul: false, user: false, memory: true },
+      "main's copy kinds are on",
+    );
+    assert.equal(state.createCopyOn, 2);
+    state.setCreateCopy(false);
+    assert.equal(state.createToolOn, 2, "the tools list stayed as main had it");
     unmount();
   });
 

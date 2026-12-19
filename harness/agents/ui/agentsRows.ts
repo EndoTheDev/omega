@@ -180,14 +180,21 @@ export function emptyCreateDraft(): AgentCreateDraft {
   };
 }
 
-/** the four lists a new agent starts with copy the main agent's lists: a new agent owns them from then on. */
+/** the four lists a new agent starts with copy the main agent's lists: a new agent owns them from then on.
+ *  The main row carries no agent config file, so an absent toggles/skills_allow there means
+ *  every offered tool and every skill in its registry; an agent home with no list is off. */
 export function seedCreateFromMain(
   d: AgentCreateDraft,
-  row: Pick<OmegaAgent, "features" | "switches" | "toggles" | "skills_allow" | "inherits">,
+  row: Pick<
+    OmegaAgent,
+    "name" | "features" | "switches" | "toggles" | "skills_allow" | "inherits" | "skills"
+  >,
+  offeredTools: readonly string[] = [],
 ): AgentCreateDraft {
+  const main = agentIsMain(row);
   d.switches = switchesFrom(row);
-  d.toggles = [...(row.toggles ?? [])];
-  d.skills_allow = [...(row.skills_allow ?? [])];
+  d.toggles = row.toggles ? [...row.toggles] : main ? [...offeredTools] : [];
+  d.skills_allow = row.skills_allow ? [...row.skills_allow] : main ? skillOptions(row) : [];
   d.inherit = allInherit(false);
   for (const kind of row.inherits ?? []) {
     if ((AGENT_INHERIT_KINDS as readonly string[]).includes(kind)) {
@@ -200,10 +207,14 @@ export function seedCreateFromMain(
 /** a clone starts from its source's mode and lists; the draft defaults fit a fresh scaffold. */
 export function seedCloneFromSource(
   d: AgentCreateDraft,
-  row: Pick<OmegaAgent, "mode" | "features" | "switches" | "toggles" | "skills_allow" | "inherits">,
+  row: Pick<
+    OmegaAgent,
+    "name" | "mode" | "features" | "switches" | "toggles" | "skills_allow" | "inherits" | "skills"
+  >,
+  offeredTools: readonly string[] = [],
 ): AgentCreateDraft {
   d.mode = row.mode === "one-tool" ? "one-tool" : "normal";
-  return seedCreateFromMain(d, row);
+  return seedCreateFromMain(d, row, offeredTools);
 }
 
 export function kindNeedsWake(kind: AgentKind): boolean {

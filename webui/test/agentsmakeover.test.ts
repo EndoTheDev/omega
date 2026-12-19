@@ -323,19 +323,49 @@ test("a new agent starts with every list the main agent has on, trust among them
     features: ["memory", "web", "cron"],
     switches: { web: false },
     toggles: ["cron", "skills", "trust"],
+    skills: ["probe", "deploy"],
     skills_allow: ["probe"],
     inherits: ["skills", "memory"],
   };
-  const seeded = seedCreateFromMain(emptyCreateDraft(), main);
+  const seeded = seedCreateFromMain(emptyCreateDraft(), main, ["cron", "skills", "trust"]);
   assert.deepEqual(seeded.switches, { memory: true, web: false, cron: true }, "a main-off feature starts off");
   assert.deepEqual(seeded.toggles, ["cron", "skills", "trust"], "trust is one tool in the list");
   assert.deepEqual(seeded.skills_allow, ["probe"]);
   assert.deepEqual(seeded.inherit, { skills: true, soul: false, user: false, memory: true });
-  // an empty main seeds every list off
-  const bare = seedCreateFromMain(emptyCreateDraft(), roster[0]);
-  assert.deepEqual(bare.toggles, []);
-  assert.deepEqual(bare.skills_allow, []);
-  assert.deepEqual(bare.inherit, allInherit(false));
+  // an explicit list is read as it stands: an entry the main agent has off starts off
+  const partial = seedCreateFromMain(
+    emptyCreateDraft(),
+    { ...main, toggles: ["cron", "skills"], skills_allow: [] },
+    ["cron", "skills", "trust"],
+  );
+  assert.deepEqual(partial.toggles, ["cron", "skills"], "trust is off when main's explicit tools omit it");
+  assert.deepEqual(partial.skills_allow, [], "an explicit empty skills list is none on");
+});
+
+test("a main row with no toggles or skills_allow keys seeds every offered tool and skill on", () => {
+  // the real default row carries no agent config file, so the two lists are absent, not empty
+  const main: OmegaAgent = {
+    ...roster[0],
+    features: ["memory", "web"],
+    skills: ["probe", "deploy"],
+  };
+  const offered = ["cron", "skills", "trust"];
+  const seeded = seedCreateFromMain(emptyCreateDraft(), main, offered);
+  assert.deepEqual(seeded.toggles, ["cron", "skills", "trust"], "every offered tool is on, trust among them");
+  assert.deepEqual(seeded.skills_allow, ["probe", "deploy"], "every skill in main's registry is on");
+  assert.deepEqual(seeded.inherit, allInherit(false), "main carries no copy kinds");
+  // an agent home with no list is off: only the main row's absent list means all on
+  const agent = seedCreateFromMain(
+    emptyCreateDraft(),
+    { ...roster[1], skills: ["probe", "deploy"] },
+    offered,
+  );
+  assert.deepEqual(agent.toggles, []);
+  assert.deepEqual(agent.skills_allow, []);
+  // a clone of main inherits the same all-on seed
+  const cloned = seedCloneFromSource(emptyCreateDraft(), main, offered);
+  assert.deepEqual(cloned.toggles, offered);
+  assert.deepEqual(cloned.skills_allow, ["probe", "deploy"]);
 });
 
 test("all on and all off flip one list's boxes only", () => {
@@ -510,7 +540,7 @@ test("every list carries its count line and the two all on / all off buttons", (
 test("the create draft seeds from main once, when the form opens", () => {
   assert.match(
     panelSrc,
-    /if \(!createSeeded\.value && profiles\.value\.length\) \{\s*seedCreateFromMain\(create, mainRow\.value\);\s*createSeeded\.value = true;/,
+    /if \(!createSeeded\.value && profiles\.value\.length\) \{\s*seedCreateFromMain\(create, mainRow\.value, toggleNames\.value\);\s*createSeeded\.value = true;/,
     "a roster reload never overwrites the operator's unsaved boxes",
   );
   assert.equal(

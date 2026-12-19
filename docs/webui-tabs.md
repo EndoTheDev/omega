@@ -228,7 +228,11 @@ The Agents tab is gone: the dock carries no `agents` view, and the left bar
     main agent has on starts on (`seedCreateFromMain`): features unless the
     main switch is false, tools from its `toggles` (`trust` is one box of that
     list), skills from its `skills_allow` against its visible registry, and
-    copy kinds from its `inherits`. A later roster reload never re-seeds the
+    copy kinds from its `inherits`. The main row has no agent config file, so
+    an absent `toggles` or `skills_allow` on it means every tool the host
+    offers and every skill in its registry (all on); an explicit list,
+    including an empty one, is read as it stands, and a non-main row with no
+    list is off. A later roster reload never re-seeds the
     draft, so unsaved boxes stay as the operator left them. The operator may
     switch any box off before the first save; the new agent then owns its own
     lists and a later change of the main agent never touches it. Edit: the
