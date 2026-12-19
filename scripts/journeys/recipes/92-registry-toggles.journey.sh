@@ -61,7 +61,6 @@ if [ -z "${OMEGA_HOME:-}" ]; then
 fi
 CONFIG="$OMEGA_HOME/config/config.yaml"
 SKILL_DIR="$OMEGA_HOME/skills/$SKILL"
-AGENTS_PANE='document.querySelector(".pane.agents")'
 
 # disabled_names <kind>: the folded names on the wire, SPACE-joined (empty
 # when the wire answers nothing - a miss reads as absent, never as an
@@ -297,35 +296,34 @@ step "ok: (c) unknown-name toggles refused 404, nothing persisted"
 
 # (c, visible half) the NO-TOGGLE default agent (card t_db378a0d,
 # superseding t_2d8deb8c's locked pill, Endo verbatim "default agent
-# does not need to have the toggle at all"). The Agents tab renders NO
-# switch on the default row: the `main` badge says which row it is and
-# why it carries none, and the count law holds for the rest of the
-# roster - every NON-default row keeps its pill. The curl must hit the
-# same wall the absent control does.
-open_tab Agents
-wait_js '(()=>{return document.querySelector(".pane.agents .registry-rows")?true:false})()' 10 \
-  || die "the Agents tab never rendered rows"
-# the row census: the default row is the one wearing the main badge.
-# verdict is a NUMBER (the 0.26.0/0.41.x quote law): 1 = the law holds.
-notoggle=$(jsq '(()=>{
-  const rows=[...document.querySelectorAll(".pane.agents .registry-row")];
-  if(!rows.length) return 0;
-  let mainRows=0, pills=0, badMainPill=0;
-  for(const r of rows){
-    const isMain = !!r.querySelector(".agents-main-badge");
-    const pill = r.querySelector("button.registry-toggle");
-    if(isMain){ mainRows++; if(pill) badMainPill++; }
-    if(pill) pills++;
-  }
-  if(mainRows !== 1) return 0;                      // exactly one main row
-  if(badMainPill !== 0) return 0;                   // and it carries no toggle
-  if(pills !== rows.length - mainRows) return 0;    // every other row does
-  return 1;
-})()' 2>&1 | tail -1 | tr -d '"')
-assert_eq "$notoggle" "1" "the default row renders NO toggle; every other row keeps one"
-# the badge still says which row it is (and the title answers the absence)
-badge=$(jsq '(()=>document.querySelector(".pane.agents .agents-main-badge")?.textContent?.trim()||"")()' 2>&1 | tail -1 | tr -d '"')
-assert_eq "$badge" "main" "the default row still carries the main tag"
+# does not need to have the toggle at all"). The merged chats list keeps
+# the default agent's row with its `main` badge and NO toggle verb in its
+# row menu (the registry switch was a roster control, and the roster
+# surface is gone); the default's row menu also keeps no Delete. The curl
+# must hit the same wall the absent control does.
+wait_js '!!document.querySelector(".agentchat-agent[data-agent=\"default\"] .agentchat-row")' 15 \
+  || die "the chats list never rendered the default agent row"
+# the badge says which row is the default and why it carries no toggle
+badge=$(jsq 'document.querySelector(".agentchat-agent[data-agent=\"default\"] .agentchat-main-badge")?.textContent?.trim()||""' 2>&1 | tail -1 | tr -d '"')
+assert_eq "$badge" "main" "the default agent row still carries the main tag"
+# the row menu carries no toggle verb and no Delete on the locked default
+jsq '(() => {const row=document.querySelector(".agentchat-agent[data-agent=\"default\"] .agentchat-row"); if(!row) return 0; const r=row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:Math.round(r.x+r.width/2),clientY:Math.round(r.y+r.height/2)})); return 1})()' >/dev/null 2>&1
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 \
+  || die "the default agent row's right-click opened no menu"
+menu=$(jsq '[...document.querySelectorAll(".context-menu-item .context-menu-label")].map(e=>e.textContent.trim()).join("|")' 2>&1 | tail -1 | tr -d '"')
+case "|$menu|" in
+  *"|Edit agent|"*) ;;
+  *) die "the default agent row menu lost Edit agent: $menu" ;;
+esac
+case "$menu" in
+  *Disable*|*Enable*|*toggle*|*Toggle*|*Delete*) die "the default agent row menu offers a forbidden verb: $menu" ;;
+  *) ;;
+esac
+ab press Escape >/dev/null 2>&1
+if ! wait_js '(() => !document.querySelector(".context-menu"))()' 10; then
+  die "Escape did not close the agent row menu"
+fi
+step "ok: (c) the default agent carries NO toggle, the row menu keeps Edit agent, the wire refuses"
 # the wire: a curl hits the same wall the absent control does - refusal
 # 409, the reason text states the law, nothing persists.
 code=$(curl -s -o "$JOURNEY_WORKTMP/omega-jrn-disable-default.$$" -w '%{http_code}' -X PUT "$JOURNEY_BASE_URL/disabled/agents" \
@@ -335,7 +333,7 @@ rm -f "$JOURNEY_WORKTMP/omega-jrn-disable-default.$$"
 assert_eq "$code" "409" "the default-agent disable PUT is refused 409"
 grep -q "cannot be disabled" <<<"$body" || die "the refusal text lost the law: $body"
 if fold_has_name agents default; then die "the default agent landed in the fold (refusal bypassed)"; fi
-step "ok: (c) the default agent carries NO toggle, the roster keeps its pills, the wire refuses"
+step "ok: (c) the default agent carries NO toggle and the wire refuses the disable"
 
 # --- (d) re-enable clears the fold -----------------------------------------
 open_tab Skills

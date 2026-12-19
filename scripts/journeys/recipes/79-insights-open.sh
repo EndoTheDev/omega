@@ -46,7 +46,6 @@ step "ok: dock tree renders ($panes panes)"
 seed=$(new_journey_session insights | tail -1)
 send_journey_message "$seed" "insights overview seed - one persisted user turn"
 step "ok: seeded jrn session for the overview numbers"
-
 # the default home: the inspector strip names insights before any click
 # (exact case - capital I, the registry voice). card t_502b8e81: the
 # right edge renders ICON-ONLY chips - the name rides aria-label.
@@ -106,11 +105,14 @@ step "ok: period header follows the 7-days switch"
 # close-through-company path with it.
 # 1) open the seeded jrn session in the main pane. The open proof is the
 # SESSION CONTENT in the pane, not the tab title: an untitled session keeps
-# the fallback title ("chat") and titling needs a model call - the
-# nightly's no-provider lane has none (t_da6f294f). The session list lives
-# in a PINNED shell, so seed text inside a NON-pinned pane means the chat
-# tab itself opened.
-seedrow=$(poll_js_value '(()=>{const rows=Array.from(document.querySelectorAll(".session-list li"));const r=rows.find(x=>/insights/i.test(x.innerText||""));if(!r) return 0;if(r.classList.contains("bucket-row")) return 0;r.click();return 1})()' -eq 1)
+# the fallback title and titling needs a model call - the nightly's
+# no-provider lane has none (t_da6f294f). The session list lives in a PINNED
+# shell, so seed text inside a NON-pinned pane means the chat tab itself opened.
+# reload first so the boot /sessions read carries the seeded row, then open
+# the default agent's group and click the row by its data-session id.
+open_app
+expand_default_agent 20
+seedrow=$(poll_js_value "(()=>{const r=document.querySelector('.agentchat-chat[data-session=\"$seed\"]');if(!r)return 0;r.click();return 1})()" -eq 1)
 assert_eq "$seedrow" "1" "seeded jrn session row clicked (opens in the pane)"
 seedopen=0; guard=0
 while [ "$guard" -lt 20 ]; do

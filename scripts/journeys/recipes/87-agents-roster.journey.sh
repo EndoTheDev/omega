@@ -1,23 +1,18 @@
 #!/bin/bash
-# 87-agents-roster - the agents wake surface, MERGED into the
-# Agents tab (t_ba3fc50e, ruling 18; card t_c7222095's one-tab merge).
+# 87-agents-roster - the agents wake surface on the left bar's merged
+# agents-and-chats list (the Agents tab is retired).
 # One pass across the customer surface:
 #
 #   seed     - POST /agents/wake creates a throwaway agent (name,
 #              directive, wake schedule) through the product's own
 #              create flow; the roster REST row answers with the name
 #              and the NEXT WAKE state.
-#   dock     - the served webui carries ONE Agents tab and NO
-#              Continuous chip (deletability law: the fold, not an
+#   list     - the served webui carries the merged agents-and-chats list
+#              and NO Continuous chip (deletability law: the fold, not an
 #              alias, and no hidden tab).
-#   row      - the seeded agent renders in the Agents tab as ONE merged
-#              row: its name, the subtitle status (dot + word - the
-#              t_2d8deb8c vocabulary, "next wake ..." on the dim line)
-#              from the schedule). The under-row preview is dead
-#              (t_2d8deb8c ruling 3).
-#   detail   - expanding the row opens the wake strip (wake/sleep
-#              buttons + the wake message input). The agent is NEVER
-#              woken - a browser journey does not spend provider turns.
+#   row      - the seeded agent renders as a group row: its name, its own
+#              menu (Edit agent opens the agent form in the second pane,
+#              Delete stays for a non-default agent).
 #   chats    - card t_5df01d0f: TWO seeded agents, one click each. Each
 #              agent home carries its own permanent chat, and clicking a
 #              row must open THAT agent's chat: the URL follows the
@@ -137,96 +132,47 @@ print(next((r.get("dir") or "" for r in rows if r.get("name") == sys.argv[1]), "
 [ -n "$SEED_DIR2" ] || die "roster lost the second agent's dir: $roster"
 step "ok: roster row answers (dirs $SEED_DIR + $SEED_DIR2)"
 
+menu_rows() {
+  local r
+  r=$(jsq '[...document.querySelectorAll(".context-menu-item .context-menu-label")].map(e=>e.textContent.trim()).join("|")')
+  printf '%s' "${r//\"/}"
+}
+
 # --- the served webui ---
 open_app
 
-# the merged dock: ONE Agents chip, and the Continuous chip renders
-# NOWHERE (card t_c7222095's deletability law - the fold, not an alias).
-# card t_502b8e81: edge shells render ICON-ONLY chips - match by
-# aria-label/title, never .dock-tab-title text.
-clicked=$(jsq '(() => {
-  const tabs=[...document.querySelectorAll(".dock-tab")];
-  const chip=(t) => ((t.getAttribute("aria-label")||"")||t.title||t.querySelector(".dock-tab-title")?.textContent||"").trim();
-  if (tabs.some(t => chip(t)==="Continuous")) return -2;
-  if (tabs.filter(t => chip(t)==="Agents").length !== 1) return -1;
-  const t=tabs.find(x => chip(x)==="Agents");
-  t.click();
-  return 1;
-})()' 2>&1 | tail -1)
-[ "$clicked" = "1" ] || die "the dock does not present ONE Agents tab and no Continuous chip ($clicked)"
-wait_js '!!document.querySelector(".pane.agents")' 10
-step "ok: the Agents tab is the one merged surface (no Continuous chip)"
+# the merged dock: the agents-and-chats list is the surface and the
+# Continuous chip renders NOWHERE (card t_c7222095's deletability law -
+# the fold, not an alias).
+cont=$(jsq '(() => {const chip=(t)=>((t.getAttribute("aria-label")||"")||t.title||t.querySelector(".dock-tab-title")?.textContent||"").trim();return [...document.querySelectorAll(".dock-tab")].filter(t=>chip(t)==="Continuous").length})()' 2>&1 | tail -1)
+assert_eq "$cont" "0" "no Continuous chip renders in the dock"
+wait_js '!!document.querySelector(".agentchat-list .agentchat-agent")' 20
+step "ok: the agents-and-chats list is the one surface (no Continuous chip)"
 
-# the merged row renders the seeded agent: name + wake state + preview.
-# The rows may carry operator agents anywhere around the seeded row
-# (sorted by name - a lane home is never guaranteed jrn-first), so every
-# assertion targets THIS journey's row, never the first row.
-wait_js "[...document.querySelectorAll('.pane.agents .reg-row-name')].some(el => el.textContent.trim() === '$CONT_NAME')" 10
-step "ok: the Agents list renders the seeded row"
+# the list renders the seeded agents as group rows (the rows may carry
+# operator agents around ours - target THIS journey's rows, never the first).
+wait_js "[...document.querySelectorAll('.agentchat-agent .agentchat-name')].some(el => el.textContent.trim() === '$CONT_NAME')" 10
+wait_js "[...document.querySelectorAll('.agentchat-agent .agentchat-name')].some(el => el.textContent.trim() === '$CONT_NAME2')" 10
+step "ok: the chats list renders the seeded agent rows"
 
-# row_cell <selector>: the seeded row's cell text (the row that carries
-# $CONT_NAME, not the first row of the list).
-row_cell() {
-  jsq '(name => (sel => [...document.querySelectorAll(".pane.agents .registry-row")]
-    .find(r => [...r.querySelectorAll(".reg-row-name")].some(n => n.textContent.trim() === name))
-    ?.querySelector(sel)?.textContent?.trim() || "")("'"$1"'"))("'"$CONT_NAME"'")' 2>&1 | tail -1 | tr -d '"'
-}
-# the t_2d8deb8c vocabulary: the wake state rides the row law's
-# SUBTITLE line as the dot + word (green = active, dim = sleeping) -
-# the inline badge and the under-row preview died with ruling 3.
-state=$(row_cell ".reg-row-status")
-case "$state" in
-  *"next wake"*) state_is_wake=1 ;;
-  *) state_is_wake=0 ;;
-esac
-assert_eq "$state_is_wake" "1" "the merged row shows the wake state (got: [$state])"
-dead=$(row_cell ".registry-preview")
-if [ -n "$dead" ]; then die "the under-row preview line is dead (ruling 3) - rendered [$dead]"; fi
-deadbadge=$(row_cell ".agents-badge")
-if [ -n "$deadbadge" ]; then die "the inline badge is dead (ruling 3) - rendered [$deadbadge]"; fi
-
-# --- card t_db378a0d: the raised chip and the seams it crosses -----------
-# HIS fork ruling: the hairlines ABOVE and BELOW a raised agents row fade,
-# so the chip never crosses a seam. CSS :hover cannot be faked from eval,
-# so the REAL pointer drives it (ab hover), and the law is read back as
-# computed styles: rest quiet -> raised with both seams clear -> quiet
-# again. The default agent always renders, so two rows are guaranteed.
-nrows=$(jsq 'document.querySelectorAll(".pane.agents .registry-row").length' 2>&1 | tail -1)
-[ "${nrows:-0}" -ge 2 ] 2>/dev/null || die "the Agents tab rendered $nrows rows - the hover seam law needs two"
-RAISE_READ='(()=>{
-  const rows=[...document.querySelectorAll(".pane.agents .registry-row")];
-  const r=rows[1], prev=rows[0];
-  if(!r||!prev) return "no-second-row";
-  const clear=(el)=>getComputedStyle(el).backgroundColor==="rgba(0, 0, 0, 0)";
-  const drawn=(el)=>getComputedStyle(el).borderBottomColor!=="rgba(0, 0, 0, 0)";
-  const seam=(el)=>getComputedStyle(el).borderBottomColor==="rgba(0, 0, 0, 0)";
-  const raised=!clear(r), own=seam(r), above=seam(prev);
-  if(clear(r)&&drawn(prev)) return "rest";
-  if(raised&&own&&above) return "raised";
-  return "raised="+raised+" own="+own+" above="+above+" bg="+getComputedStyle(r).backgroundColor+" seam="+getComputedStyle(prev).borderBottomColor;
-})()'
-rest=$(jsq "$RAISE_READ" 2>&1 | tail -1 | tr -d '"')
-assert_eq "$rest" "rest" "at rest the agents rows carry no raise and the seam above them is drawn"
-ab hover ".pane.agents .registry-row:nth-child(2)" >/dev/null 2>&1
-sleep 0.5
-hovered=$(jsq "$RAISE_READ" 2>&1 | tail -1 | tr -d '"')
-assert_eq "$hovered" "raised" "hover raises the row as one chip and fades BOTH its seams (own + the preceding row's)"
-ab hover ".dock-pane.edge-bottom .dock-tab" >/dev/null 2>&1 || ab hover "body" >/dev/null 2>&1
-sleep 0.5
-back=$(jsq "$RAISE_READ" 2>&1 | tail -1 | tr -d '"')
-assert_eq "$back" "rest" "the pointer leaving restores the quiet list exactly"
-step "ok: the agents chip raises, both seams fade, and rest comes back"
-
-# --- the wake strip opens on expand (never wakes) ---
-jsq '(name => [...document.querySelectorAll(".pane.agents .registry-row")]
-  .find(r => [...r.querySelectorAll(".reg-row-name")].some(n => n.textContent.trim() === name))
-  ?.querySelector(".registry-expander")?.click())("'"$CONT_NAME"'")' >/dev/null 2>&1
-wait_js 'document.querySelectorAll(".pane.agents .agents-cont-wake, .pane.agents .agents-cont-sleep").length >= 2' 10 >/dev/null 2>&1
-wakes=$(jsq 'document.querySelectorAll(".pane.agents .agents-cont-wake, .pane.agents .agents-cont-sleep").length' 2>&1 | tail -1)
-assert_eq "$wakes" "2" "the expanded row carries the wake/sleep buttons"
-msg=$(jsq '!!document.querySelector(".pane.agents .agents-cont-message")' 2>&1 | tail -1)
-assert_eq "$msg" "true" "the wake message input rides the strip"
-step "ok: wake strip opened for $CONT_NAME"
+# the row's own menu: Edit agent opens the agent form in the second pane,
+# and a seeded (non-default) agent keeps its Delete verb.
+jsq "(() => {const g=document.querySelector('.agentchat-agent[data-agent=\"$CONT_NAME\"] .agentchat-row'); if(!g) return 0; const r=g.getBoundingClientRect(); g.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:Math.round(r.x+r.width/2),clientY:Math.round(r.y+r.height/2)})); return 1})()" >/dev/null 2>&1
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 \
+  || die "the seeded agent row's right-click opened no menu"
+rows_m=$(menu_rows)
+case "|$rows_m|" in *"|Edit agent|"*) ;; *) die "the agent row menu lost Edit agent: $rows_m" ;; esac
+case "|$rows_m|" in *"|Delete|"*) ;; *) die "the seeded agent row lost its Delete verb: $rows_m" ;; esac
+jsq '(() => {const b=[...document.querySelectorAll(".context-menu-item")].find(x=>((x.querySelector(".context-menu-label")||{}).textContent||"").trim()==="Edit agent"); if(!b) return 0; b.click(); return 1})()' >/dev/null 2>&1
+if ! wait_js "(() => {const t=document.querySelector('.agents-formpane .agents-form-title'); return !!t && (t.textContent||'').includes('edit $CONT_NAME')})()" 10; then
+  die "the Edit agent row opened no edit form for $CONT_NAME"
+fi
+closed=$(jsq '(() => {const p=[...document.querySelectorAll(".dock-pane")].find(x=>x.querySelector(".agents-formpane")); if(!p) return 0; const ts=[...p.querySelectorAll(".dock-tab")]; const a=ts.find(t=>t.getAttribute("aria-selected")==="true")||ts[0]; const c=a&&a.querySelector(".dock-tab-close"); if(!c) return 0; c.click(); return 1})()')
+assert_eq "${closed//\"/}" "1" "the agent edit form pane closed"
+if ! wait_js '(() => !document.querySelector(".agents-formpane"))()' 10; then
+  die "closing the agent edit form pane left it mounted"
+fi
+step "ok: an agent row menus Edit agent, and it opens that agent's edit form"
 
 # --- card t_5df01d0f: each agent's row opens THAT agent's chat ----------
 # Two agent homes carry one permanent chat each. Before the fix both
@@ -272,35 +218,30 @@ print(",".join(bad) if bad else "-")' 2>/dev/null)
 assert_eq "${stale:-unparsed}" "-" "no roster row carries the retired last_session_id field (the most-recent bind stays dead)"
 step "ok: both agent chats are openable, their ids are agent-qualified, and last_session_id is gone"
 
-# active_row: the roster row wearing the accent ("the open agent's row"),
-# "" when none does.
+# active_row: the agent group whose ACTIVE chat row is open ("the open
+# agent's row"), "" when none does.
 active_row() {
-  jsq '(() => { const r = document.querySelector(".pane.agents .registry-row.reg-row-active .reg-row-name"); return r ? r.textContent.trim() : ""; })()' 2>&1 | tail -1 | tr -d '"'
+  jsq '(() => { const r = document.querySelector(".agentchat-agent.open .agentchat-chat.active"); if (!r) return ""; const g = r.closest(".agentchat-agent"); return g ? g.getAttribute("data-agent") : ""; })()' 2>&1 | tail -1 | tr -d '"'
 }
 dock_tabs() { jsq 'document.querySelectorAll(".dock-pane .dock-tab").length' 2>&1 | tail -1; }
-# open_agent_row <name>: the row's own open affordance (the name button)
+# open_agent_row <name> <session-id>: open that agent's group when closed,
+# then click its chat row. Polls until the click lands (the group's chats
+# load from the agent's own /sessions read after the group opens).
 open_agent_row() {
-  jsq '(name => {
-    const row = [...document.querySelectorAll(".pane.agents .registry-row")]
-      .find(r => [...r.querySelectorAll(".reg-row-name")].some(n => n.textContent.trim() === name));
-    const b = row?.querySelector("button.registry-open");
-    if (!b) return "no-open";
-    b.click();
-    return "ok";
-  })("'"$1"'")' 2>&1 | tail -1 | tr -d '"'
+  poll_js_value "(()=>{const g=document.querySelector('.agentchat-agent[data-agent=\"$1\"]');if(!g)return 0;if(!g.classList.contains('open')){const r=g.querySelector('.agentchat-row');if(!r)return 0;r.click();return 0}const c=g.querySelector('.agentchat-chat[data-session=\"$2\"]');if(!c)return 0;c.click();return 1})()" -eq 1
 }
 
 tabs0=$(dock_tabs)
-got=$(open_agent_row "$CONT_NAME")
-assert_eq "$got" "ok" "A's roster row offers the chat open affordance"
+got=$(open_agent_row "$CONT_NAME" "$ID_A")
+assert_eq "${got//\"/}" "1" "A's agent row opens its chat row"
 wait_js "location.pathname === \"/chat/$ID_A\"" 15
 tabsA=$(dock_tabs)
 assert_eq "$tabsA" "$((tabs0 + 1))" "A's row opens ONE chat tab bound to A's session"
 assert_eq "$(active_row)" "$CONT_NAME" "A's row wears the accent once its chat is open"
 step "ok: A ($CONT_NAME) opened its own chat ($ID_A)"
 
-got=$(open_agent_row "$CONT_NAME2")
-assert_eq "$got" "ok" "B's roster row offers the chat open affordance"
+got=$(open_agent_row "$CONT_NAME2" "$ID_B")
+assert_eq "${got//\"/}" "1" "B's agent row opens its chat row"
 # THE acceptance law: B's click must move the shell to B's chat, not
 # focus A's tab (the pre-fix dedupe) - and it must MINT a tab.
 wait_js "location.pathname === \"/chat/$ID_B\"" 15
@@ -322,4 +263,4 @@ both=$(jsq '(() => {
 assert_eq "$both" "1" "both agent chats stay open, one dock chip each ($prefix_a + $prefix_b)"
 
 assert_no_console_errors
-step "GREEN: agents roster (merged Agents tab) journey"
+step "GREEN: agents roster (merged agents-and-chats list) journey"

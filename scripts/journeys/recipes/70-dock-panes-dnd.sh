@@ -24,13 +24,16 @@ step "ok: panes render ($panes panes, $tabs dock tabs)"
 # surface is the settings tab's MODULES section), so it is NOT here.
 # card t_c7222095: "Continuous" left the strip - the roster folded into
 # Agents, and its ABSENCE is asserted here (deletability: no hidden tab).
-missing=$(jsq '["Files","Cron","Skills","Tools","Agents","Kanban","Insights"].filter(t => ![...document.querySelectorAll(".dock-pane.pinned .dock-tab")].some(b => ((b.getAttribute("aria-label")||"")||b.title).trim() === t)).length' 2>&1)
+# the Agents tab goes too: the left bar's agents-and-chats list is its home.
+missing=$(jsq '["Files","Cron","Skills","Tools","Kanban","Insights"].filter(t => ![...document.querySelectorAll(".dock-pane.pinned .dock-tab")].some(b => ((b.getAttribute("aria-label")||"")||b.title).trim() === t)).length' 2>&1)
 assert_eq "$missing" "0" "every registry inspector tab renders with its name"
 # card t_81d0901b: the removed modules tab must render NOWHERE (deletability)
 modules_tab=$(jsq '[...document.querySelectorAll(".dock-pane.pinned .dock-tab")].filter(b => ((b.getAttribute("aria-label")||"")||b.title).trim() === "Modules").length' 2>&1)
 assert_eq "$modules_tab" "0" "the retired Modules tab renders nowhere"
 ghost=$(jsq '[...document.querySelectorAll(".dock-pane.pinned .dock-tab")].filter(b => ((b.getAttribute("aria-label")||"")||b.title).trim() === "Continuous").length' 2>&1)
 assert_eq "$ghost" "0" "the merged-away Continuous tab renders nowhere"
+agents_tab=$(jsq '[...document.querySelectorAll(".dock-pane.pinned .dock-tab")].filter(b => ((b.getAttribute("aria-label")||"")||b.title).trim() === "Agents").length' 2>&1)
+assert_eq "$agents_tab" "0" "the retired Agents tab renders nowhere"
 # the chip law itself: no pinned-shell tab may render text-only chrome
 titled=$(jsq 'document.querySelectorAll(".dock-pane.pinned:not(.edge-bottom):not(.edge-left) .dock-tab .dock-tab-title").length' 2>&1)
 [ "$titled" = "0" ] 2>/dev/null || die "an edge shell renders a text tab where the chip law says icon-only ($titled)"
@@ -53,7 +56,7 @@ js '(()=>{const dt = new DataTransfer(); const pane = document.querySelector("[d
 # for: wait for the tree to stop moving, then grade the count (t_fdd12843)
 wait_layout
 after=$(jsq 'document.querySelectorAll("[data-pane-id]").length' 2>&1)
-alive=$(jsq 'document.querySelector(".sessions .session-list") ? 1 : 0' 2>&1)
+alive=$(jsq 'document.querySelector(".sessions .agentchat-list") ? 1 : 0' 2>&1)
 assert_eq "$alive" "1" "session list alive after drag attempt"
 assert_eq "$after" "$before" "pane count stable under drag attempt"
 step "ok: sessions lock held under synthetic tab DnD"
@@ -96,7 +99,7 @@ trip=$(jsq '(() => {
   const dt=new DataTransfer();
   tab.dispatchEvent(new DragEvent("dragstart",{dataTransfer:dt,bubbles:true}));
   const bar=[...document.querySelectorAll(".dock-pane.pinned")]
-    .find(p=>!p.classList.contains("edge-bottom")&&!p.querySelector(".session-list"))
+    .find(p=>!p.classList.contains("edge-bottom")&&!p.querySelector(".agentchat-list"))
     ?.querySelector(".dock-tabs .dock-tab");
   if (!bar) return "no-inspector-tab";
   const r=bar.getBoundingClientRect();

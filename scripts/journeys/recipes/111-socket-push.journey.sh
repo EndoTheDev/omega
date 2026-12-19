@@ -44,6 +44,11 @@ step "ok: app open"
 wait_js 'document.documentElement.dataset.omegaBooted==="1"' 30
 step "ok: the page's boot reads settled (omegaBooted marker)"
 
+# the chats list shows the agents first: open the default agent's group so its
+# chat rows render below it (the catch-up refetch lands its new row there)
+expand_default_agent 20
+step "ok: the default agent's chats are open in the list"
+
 rec=$(jsq '(()=>{window.__fetchLog=[];const of=window.fetch.bind(window);window.fetch=(...a)=>{try{const u=a[0]&&a[0].url?a[0].url:String(a[0]);window.__fetchLog.push(u)}catch{};return of(...a)};return 1})()' 2>&1 | tail -1 | tr -d '"\r')
 assert_eq "$rec" "1" "fetch recorder installed on the live page"
 
@@ -158,16 +163,16 @@ step "seeded $SID offline"
 # across a 3s window rather than slept through, so a page that DID receive it
 # reds at the first sample that sees it
 watch_absent \
-  "(()=>[...document.querySelectorAll('.session-list li')].some(x=>(x.innerText||'').includes('socket-push $TAG')))()" \
+  "(()=>[...document.querySelectorAll('.agentchat-chat')].some(x=>(x.innerText||'').includes('socket-push $TAG')))()" \
   3 \
   "the seeded row appearing on the page while the socket is down (no replay, no poller)" \
-  "(()=>[...document.querySelectorAll('.session-list li')].map(x=>(x.innerText||'').trim()).join(' / '))()"
+  "(()=>[...document.querySelectorAll('.agentchat-chat')].map(x=>(x.innerText||'').trim()).join(' / '))()"
 step "ok: the new row is NOT on the page while the socket is down (no replay, no poller)"
 
 # back online: the ladder reconnects and CATCHES UP through the GET
 # routes - the pane refetches and the row appears, no reload
 ab set offline off >/dev/null 2>&1 || die "cannot put the tab back online"
-poll_js "(()=>[...document.querySelectorAll('.session-list li')].some(x=>(x.innerText||'').includes('socket-push $TAG')))()" 45 \
+poll_js "(()=>[...document.querySelectorAll('.agentchat-chat')].some(x=>(x.innerText||'').includes('socket-push $TAG')))()" 45 \
   || die "the row never appeared after reconnect - the catch-up refetch is dead"
 step "ok: the row appeared on the RECONNECT's catch-up (no reload)"
 

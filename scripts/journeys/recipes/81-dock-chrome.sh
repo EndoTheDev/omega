@@ -27,7 +27,7 @@ step "ok: dock tree renders ($panes panes)"
 # card t_502b8e81: edge shells render ICON-ONLY chips - the name rides
 # aria-label (no .dock-tab-title); the chip is the header.
 sess=$(jsq '(()=>{const name=(t)=>((t.getAttribute("aria-label")||"")||t.title||((t.querySelector(".dock-tab-title")||{textContent:""}).textContent)).trim();
- const left=[...document.querySelectorAll(".dock-pane.pinned:not(.edge-bottom)")].find((p)=>p.querySelector(".session-list"));
+ const left=[...document.querySelectorAll(".dock-pane.pinned:not(.edge-bottom)")].find((p)=>p.querySelector(".agentchat-list"));
  if(!left) return 0;
  const chip=[...left.querySelectorAll(".dock-tab")].find((t)=>/sessions/i.test(name(t)));
  return chip?name(chip):0})()')
@@ -115,7 +115,7 @@ wait_layout
 ab reload >/dev/null 2>&1
 ab wait --load networkidle >/dev/null 2>&1 || true
 wait_booted
-closed_left=$(jsq 'document.querySelector(".sessions .session-list")?0:1')
+closed_left=$(jsq 'document.querySelector(".sessions .agentchat-list")?0:1')
 assert_eq "$closed_left" "1" "RELOAD: the closed sessions sidebar STAYS closed"
 # the right edge no longer carries an edge-right class (t_d6b657a7 pane
 # chrome) - the closed inspector asserts by its SURFACE: no pinned
@@ -128,8 +128,8 @@ assert_eq "$closed_right" "1" "RELOAD: the closed inspector sidebar STAYS closed
 alive=$(jsq 'document.querySelector(".composer")?1:0')
 assert_eq "$alive" "1" "the main pane still renders under both closed sidebars"
 js 'Array.from(document.querySelectorAll("button.icon-btn.edge-toggle")).find(b=>b.getAttribute("aria-label")==="Toggle left sidebar").click()' >/dev/null 2>&1
-wait_js '!!document.querySelector(".sessions .session-list")' 10
-back=$(jsq 'document.querySelector(".sessions .session-list")?1:0')
+wait_js '!!document.querySelector(".sessions .agentchat-list")' 10
+back=$(jsq 'document.querySelector(".sessions .agentchat-list")?1:0')
 assert_eq "$back" "1" "the reopen persists too (state the user left)"
 step "ok: sidebar closure persists across reload (t_aa9dbada)"
 

@@ -31,13 +31,9 @@ open_app
 
 # the sidebar row renders the label (title state 0: generation never
 # ran, and generation needing a model must never change that)
-row_ok=0; i=0
-while [ "$i" -lt 20 ]; do
-  got=$(jsq '(()=>{const rows=[...document.querySelectorAll(".session-list li")];const hit=rows.find(r=>(r.innerText||"").includes("title-fallback"));return hit?"1":"0"})()' 2>&1 | tail -1 | tr -d '"')
-  [ "$got" = "1" ] && { row_ok=1; break; }
-  sleep 0.5; i=$((i + 1))
-done
-[ "$row_ok" = "1" ] || die "labeled journey session row never rendered its label"
+expand_default_agent 20
+got=$(poll_js_value '(()=>{const rows=[...document.querySelectorAll(".agentchat-chat")];const hit=rows.find(r=>(r.innerText||"").includes("title-fallback"));return hit?1:0})()' -eq 1)
+assert_eq "$got" "1" "labeled journey session row rendered its label"
 step "ok: sidebar row shows the label with no model involved"
 
 # open it: the dock tab reads the session label - the sidebar highlight
@@ -59,23 +55,14 @@ step "ok: dock tab carries the labeled session's label"
 UNLABELED=$(new_journey_session title-fallback-unlabeled)
 # no label PUT: this session rides the fallback at every state point
 open_app
-row_ok=0; i=0
-while [ "$i" -lt 20 ]; do
-  got=$(jsq '(()=>{const rows=[...document.querySelectorAll(".session-list li")];const hit=rows.find(r=>(r.innerText||"").includes("title-fallback-unlabeled")||((r.getAttribute("aria-label")||"").includes("title-fallback-unlabeled")));return hit?"1":"0"})()' 2>&1 | tail -1 | tr -d '"')
-  [ "$got" = "1" ] && { row_ok=1; break; }
-  # the unlabeled row may carry only its id-derived text; accept the
-  # list rendering AT ALL - the row itself is pinned by other journeys
-  got=$(jsq '(()=>{const rows=[...document.querySelectorAll(".session-list li")];return rows.length>0?"1":"0"})()' 2>&1 | tail -1 | tr -d '"')
-  [ "$got" = "1" ] && { row_ok=1; break; }
-  sleep 0.5; i=$((i + 1))
-done
-[ "$row_ok" = "1" ] || die "session list never rendered rows"
+expand_default_agent 20
+# the unlabeled chat row carries no label text: its data-session is the id
+wait_js "!!document.querySelector('.agentchat-chat[data-session=\"$UNLABELED\"]')" 20 \
+  || die "session list never rendered the unlabeled chat row"
 
-# open the unlabeled journey session by ITS row: find the row carrying
-# the unique jrn- id token (the id is the only text it has - no label,
-# no content, no model). ONLY the journey row is ever clicked; live
-# sessions stay untouched.
-unl=$(jsq '(()=>{const rows=[...document.querySelectorAll(".session-list li")];const r=rows.find(x=>(x.innerText||"").includes("title-fallback-unlabeled")||(x.getAttribute("aria-label")||"").includes("title-fallback-unlabeled"));if(!r)return "0";r.click();return "1"})()' 2>&1 | tail -1 | tr -d '"')
+# open the unlabeled journey session by ITS row (data-session == its id):
+# ONLY the journey row is ever clicked; live sessions stay untouched.
+unl=$(jsq "(()=>{const r=document.querySelector('.agentchat-chat[data-session=\"$UNLABELED\"]');if(!r)return '0';r.click();return '1'})()" 2>&1 | tail -1 | tr -d '"')
 if [ "$unl" = "1" ]; then
   i=0; opened=0
   while [ "$i" -lt 20 ]; do

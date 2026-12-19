@@ -51,7 +51,7 @@ step "ok: dock tree renders ($panes panes)"
 # a drawer-derivation regression reds on the mismatch.
 desktop_strip=$(jsq '(()=>{const name=(t)=>((t.getAttribute("aria-label")||"")||t.title||((t.querySelector(".dock-tab-title")||{textContent:""}).textContent)).trim();
  const panes=[...document.querySelectorAll(".dock-pane.pinned")]
- .filter(p=>!p.classList.contains("edge-bottom")&&!p.querySelector(".session-list"));
+ .filter(p=>!p.classList.contains("edge-bottom")&&!p.querySelector(".agentchat-list"));
  const pane=panes[0]; if(!pane) return "";
  return [...pane.querySelectorAll(".dock-tab")]
   .map((t)=>name(t)).join(",")})()')
@@ -112,7 +112,7 @@ open_layout_row "Left sidebar"
 wait_js '!!document.querySelector(".mobile-drawer.left.open")' 10   # the drawer opening is the event
 scrim=$(jsq 'document.querySelector(".scrim")?1:0')
 open=$(jsq 'document.querySelector(".mobile-drawer.left.open")?1:0')
-content=$(jsq 'document.querySelector(".mobile-drawer.left .session-list")?1:0')
+content=$(jsq 'document.querySelector(".mobile-drawer.left .agentchat-list")?1:0')
 assert_eq "$scrim" "1" "REPRO 1: drawer scrim renders"
 assert_eq "$open" "1" "REPRO 1: sessions drawer opens (left.open)"
 assert_eq "$content" "1" "REPRO 1: drawer opens WITH content after desktop-close (not blank)"
