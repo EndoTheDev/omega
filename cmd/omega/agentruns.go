@@ -16,6 +16,7 @@ import (
 // agentHomeRun is one agent home's built run config plus the mount it owns.
 type agentHomeRun struct {
 	agent  *agent.Agent
+	store  agent.StoreProvider
 	logger agent.LoggerProvider
 	reg    *agent.Registry
 	ctx    *core.Context
@@ -57,14 +58,34 @@ func (c *agentRuns) agent(_ context.Context, name string) (*agent.Agent, error) 
 	if err := ApplyAgentLayer(&cfg, omegaHome(), name); err != nil {
 		return nil, fmt.Errorf("agent layer %s: %w", name, err)
 	}
-	ag, _, logger, pctx, reg, _, _, _, _, _, err := newAgent(cfg, c.configPath, c.appendPrompts, c.trust)
+	ag, st, logger, pctx, reg, _, _, _, _, _, err := newAgent(cfg, c.configPath, c.appendPrompts, c.trust)
 	if err != nil {
 		return nil, fmt.Errorf("mount agent %s: %w", name, err)
+	}
+	// The fence: the per-agent context's module background work starts here, the same
+	// way the serve boot starts the daemon's. Without it the observability capture
+	// writer never runs and the agent's chats leave no records.
+	if err := pctx.RunGroup().StartAll(context.Background(), core.StartDeps{
+		Ctx:   pctx,
+		Agent: ag,
+		Store: st,
+		Run:   context.Background(),
+	}, ""); err != nil {
+		_ = agent.DismountAll(reg, pctx)
+		if logger != nil {
+			logger.Close()
+		}
+		if st != nil && pctx.Services().Owner("store") == "host" {
+			if closer, ok := st.(interface{ Close() error }); ok {
+				_ = closer.Close()
+			}
+		}
+		return nil, fmt.Errorf("start agent %s module lifecycle: %w", name, err)
 	}
 	if c.built == nil {
 		c.built = map[string]*agentHomeRun{}
 	}
-	c.built[name] = &agentHomeRun{agent: ag, logger: logger, reg: reg, ctx: pctx}
+	c.built[name] = &agentHomeRun{agent: ag, store: st, logger: logger, reg: reg, ctx: pctx}
 	return ag, nil
 }
 
@@ -130,6 +151,11 @@ func (c *agentRuns) close() error {
 	defer c.mu.Unlock()
 	var first error
 	for name, run := range c.built {
+		if run.ctx != nil {
+			if err := run.ctx.RunGroup().StopAll(""); err != nil && first == nil {
+				first = fmt.Errorf("stop agent %s module lifecycle: %w", name, err)
+			}
+		}
 		if err := agent.DismountAll(run.reg, run.ctx); err != nil && first == nil {
 			first = fmt.Errorf("dismount agent %s: %w", name, err)
 		}

@@ -31,6 +31,9 @@ func (s *Store) AppendCapture(ctx context.Context, sessionID string, capture cor
 	if err := validSessionID(sessionID); err != nil {
 		return err
 	}
+	if o := s.owner(ctx, sessionID); o != nil {
+		return o.AppendCapture(ctx, sessionID, capture)
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if !s.sessionFileExists(sessionID) {
@@ -48,6 +51,9 @@ func (s *Store) AppendCapture(ctx context.Context, sessionID string, capture cor
 func (s *Store) Captures(ctx context.Context, sessionID string, limit int) ([]core.ModelCapture, error) {
 	if err := validSessionID(sessionID); err != nil {
 		return nil, err
+	}
+	if o := s.owner(ctx, sessionID); o != nil {
+		return o.Captures(ctx, sessionID, limit)
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
