@@ -109,6 +109,50 @@ func scoutTestHome(t *testing.T) (home, configPath string) {
 	return home, configPath
 }
 
+// TestCronToggledAgentStartsNoCronRunner pins the fence scope: a cron-toggled agent
+// mounts cron's capsule, but its runner handle stays unarmed on the per-agent context.
+// The daemon's runner already owns every home's crons; a second one would double-fire.
+func TestCronToggledAgentStartsNoCronRunner(t *testing.T) {
+	scoutTestHome(t)
+	if err := os.WriteFile(agent.AgentConfigPath(omegaHome(), "scout"), []byte(
+		"provider:\n  model_name: scout-model\nsystem_prompt: scout prompt\nmax_turns: 9\ntoggles: [cron]\n",
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	build := &agentRuns{}
+	if _, err := build.agent(context.Background(), "scout"); err != nil {
+		t.Fatalf("build scout agent: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := build.close(); err != nil {
+			t.Errorf("close agent mounts: %v", err)
+		}
+	})
+	run := build.built["scout"]
+	if got := run.ctx.Services().Owner("cron"); got != "cron" {
+		t.Fatalf("cron service owner = %q, want the mounted cron capsule", got)
+	}
+	var sawRing, sawCronRunner bool
+	for _, h := range run.ctx.RunGroup().Snapshot() {
+		if h.Owner == "cron" && h.Name == "runner" {
+			sawCronRunner = true
+			if h.Started {
+				t.Fatal("a cron-toggled agent started cron/runner on its per-agent context - the daemon owns the cron table")
+			}
+		}
+		if h.Owner == "observability" && h.Name == "ring" && h.Started {
+			sawRing = true
+		}
+	}
+	if !sawRing {
+		t.Fatal("the per-agent observability ring handle did not start")
+	}
+	if !sawCronRunner {
+		t.Fatal("the cron capsule mounted no runner handle to inspect")
+	}
+}
+
 type capturesBody struct {
 	Source   string              `json:"source"`
 	Captures []core.ModelCapture `json:"captures"`

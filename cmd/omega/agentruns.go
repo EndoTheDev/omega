@@ -16,7 +16,6 @@ import (
 // agentHomeRun is one agent home's built run config plus the mount it owns.
 type agentHomeRun struct {
 	agent  *agent.Agent
-	store  agent.StoreProvider
 	logger agent.LoggerProvider
 	reg    *agent.Registry
 	ctx    *core.Context
@@ -62,15 +61,15 @@ func (c *agentRuns) agent(_ context.Context, name string) (*agent.Agent, error) 
 	if err != nil {
 		return nil, fmt.Errorf("mount agent %s: %w", name, err)
 	}
-	// The fence: the per-agent context's module background work starts here, the same
-	// way the serve boot starts the daemon's. Without it the observability capture
-	// writer never runs and the agent's chats leave no records.
+	// The fence: only the observability capture writer starts here. A capsule's own
+	// handle (cron's runner, terminal's sessions) belongs to the daemon boot: some
+	// resolve process-wide homes and would run a second copy beside the daemon's.
 	if err := pctx.RunGroup().StartAll(context.Background(), core.StartDeps{
 		Ctx:   pctx,
 		Agent: ag,
 		Store: st,
 		Run:   context.Background(),
-	}, ""); err != nil {
+	}, "observability"); err != nil {
 		_ = agent.DismountAll(reg, pctx)
 		if logger != nil {
 			logger.Close()
@@ -85,7 +84,7 @@ func (c *agentRuns) agent(_ context.Context, name string) (*agent.Agent, error) 
 	if c.built == nil {
 		c.built = map[string]*agentHomeRun{}
 	}
-	c.built[name] = &agentHomeRun{agent: ag, store: st, logger: logger, reg: reg, ctx: pctx}
+	c.built[name] = &agentHomeRun{agent: ag, logger: logger, reg: reg, ctx: pctx}
 	return ag, nil
 }
 
@@ -152,7 +151,7 @@ func (c *agentRuns) close() error {
 	var first error
 	for name, run := range c.built {
 		if run.ctx != nil {
-			if err := run.ctx.RunGroup().StopAll(""); err != nil && first == nil {
+			if err := run.ctx.RunGroup().StopAll("observability"); err != nil && first == nil {
 				first = fmt.Errorf("stop agent %s module lifecycle: %w", name, err)
 			}
 		}
