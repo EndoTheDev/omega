@@ -20,7 +20,7 @@ func (p *Plugin) Name() string { return "trust" }
 
 // Description implements agent.Describer.
 func (p *Plugin) Description() string {
-	return "trust: what the agent may do without asking, what it must ask about, and how it asks you - trust levels, the approval guard, verdict cards"
+	return "trust: what the agent must ask about and how it asks you - trust levels, the approval guard, verdict cards"
 }
 
 // ConfigKey names the config section this plugin reads from ctx.Configs.

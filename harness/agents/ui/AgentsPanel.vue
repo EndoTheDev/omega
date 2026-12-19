@@ -77,8 +77,8 @@
           <p
             v-else
             class="agents-field-note agents-editor-wide">
-            an empty home: nothing enabled, no skills - an agent never inherits
-            main's feature set.
+            starts with the main agent's lists on - the new agent owns its own
+            lists from then on.
           </p>
           <div class="agents-editor-field">
             <div class="agents-field-head">
@@ -123,7 +123,14 @@
             <p class="agents-field-note">off means the normal mode with the selected tools</p>
           </div>
           <div class="agents-editor-field agents-editor-wide">
-            <span class="agents-field-label">features</span>
+            <div class="agents-field-head">
+              <span class="agents-field-label">features</span>
+              <span class="agents-list-count">{{ agentCountLine("Features", createFeatureOn, createFeatures.length) }}</span>
+              <span class="agents-list-actions">
+                <button type="button" class="agents-mini-btn" @click="setCreateFeatures(true)">all on</button>
+                <button type="button" class="agents-mini-btn" @click="setCreateFeatures(false)">all off</button>
+              </span>
+            </div>
             <div
               class="agents-check-list"
               role="group"
@@ -137,6 +144,82 @@
                   type="checkbox" />{{ f }}
               </label>
             </div>
+            <p class="agents-field-note">{{ agentFeaturesNote() }}</p>
+          </div>
+          <div class="agents-editor-field agents-editor-wide">
+            <div class="agents-field-head">
+              <span class="agents-field-label">tools</span>
+              <span class="agents-list-count">{{ agentCountLine("Tools", createToolOn, createToolChoices.length) }}</span>
+              <span class="agents-list-actions">
+                <button type="button" class="agents-mini-btn" @click="setCreateTools(true)">all on</button>
+                <button type="button" class="agents-mini-btn" @click="setCreateTools(false)">all off</button>
+              </span>
+            </div>
+            <div
+              class="agents-check-list"
+              role="group"
+              aria-label="tools">
+              <label
+                v-for="m in createToolChoices"
+                :key="m"
+                class="agents-check">
+                <input
+                  v-model="create.toggles"
+                  type="checkbox"
+                  :value="m" />{{ m }}
+              </label>
+            </div>
+            <p class="agents-field-note">{{ agentTogglesNote(create.toggles) }}</p>
+          </div>
+          <div class="agents-editor-field agents-editor-wide">
+            <div class="agents-field-head">
+              <span class="agents-field-label">skills</span>
+              <span class="agents-list-count">{{ agentCountLine("Skills", createSkillOn, createSkills.length) }}</span>
+              <span class="agents-list-actions">
+                <button type="button" class="agents-mini-btn" @click="setCreateSkills(true)">all on</button>
+                <button type="button" class="agents-mini-btn" @click="setCreateSkills(false)">all off</button>
+              </span>
+            </div>
+            <div
+              v-if="createSkills.length"
+              class="agents-check-list"
+              role="group"
+              aria-label="skills">
+              <label
+                v-for="s in createSkills"
+                :key="s"
+                class="agents-check">
+                <input
+                  v-model="create.skills_allow"
+                  type="checkbox"
+                  :value="s" />{{ s }}
+              </label>
+            </div>
+            <p class="agents-field-note">{{ agentSkillsNote(create.skills_allow) }}</p>
+          </div>
+          <div class="agents-editor-field agents-editor-wide">
+            <div class="agents-field-head">
+              <span class="agents-field-label">copy from the main agent</span>
+              <span class="agents-list-count">{{ agentCountLine("Copy", createCopyOn, AGENT_INHERIT_KINDS.length) }}</span>
+              <span class="agents-list-actions">
+                <button type="button" class="agents-mini-btn" @click="setCreateCopy(true)">all on</button>
+                <button type="button" class="agents-mini-btn" @click="setCreateCopy(false)">all off</button>
+              </span>
+            </div>
+            <div
+              class="agents-check-list"
+              role="group"
+              aria-label="copy from the main agent">
+              <label
+                v-for="kind in AGENT_INHERIT_KINDS"
+                :key="kind"
+                class="agents-check">
+                <input
+                  v-model="create.inherit[kind]"
+                  type="checkbox" />{{ kind }}
+              </label>
+            </div>
+            <p class="agents-field-note">{{ agentCopyNote() }}</p>
           </div>
         </div>
       </div>
@@ -300,7 +383,14 @@
 
             <!-- one switch per feature: off removes the feature from this agent -->
             <div class="agents-editor-field agents-editor-wide">
-              <span class="agents-field-label">features</span>
+              <div class="agents-field-head">
+                <span class="agents-field-label">features</span>
+                <span class="agents-list-count">{{ agentCountLine("Features", editFeatureOn(formName), editFeatures.length) }}</span>
+                <span class="agents-list-actions">
+                  <button type="button" class="agents-mini-btn" @click="setEditFeatures(formName, true)">all on</button>
+                  <button type="button" class="agents-mini-btn" @click="setEditFeatures(formName, false)">all off</button>
+                </span>
+              </div>
               <div
                 class="agents-check-list"
                 role="group"
@@ -314,16 +404,23 @@
                     type="checkbox" />{{ f }}
                 </label>
               </div>
-              <p class="agents-field-note">off hides the feature from this agent - its command, help and server routes</p>
+              <p class="agents-field-note">{{ agentFeaturesNote() }}</p>
             </div>
 
-            <!-- ALWAYS OFF: an agent runs only the toggles it names here. -->
+            <!-- ALWAYS OFF: an agent runs only the tools it names here. -->
             <div class="agents-editor-field agents-editor-wide">
-              <span class="agents-field-label">toggles</span>
+              <div class="agents-field-head">
+                <span class="agents-field-label">tools</span>
+                <span class="agents-list-count">{{ agentCountLine("Tools", editToolOn(formName), toggleChoicesFor(formName).length) }}</span>
+                <span class="agents-list-actions">
+                  <button type="button" class="agents-mini-btn" @click="setEditTools(formName, true)">all on</button>
+                  <button type="button" class="agents-mini-btn" @click="setEditTools(formName, false)">all off</button>
+                </span>
+              </div>
               <div
                 class="agents-check-list"
                 role="group"
-                aria-label="toggles">
+                aria-label="tools">
                 <label
                   v-for="m in toggleChoicesFor(formName)"
                   :key="m"
@@ -341,7 +438,14 @@
             <!-- the explicit allowlist over the agent's VISIBLE registry: empty means no skills,
                  never main's. -->
             <div class="agents-editor-field agents-editor-wide">
-              <span class="agents-field-label">skills</span>
+              <div class="agents-field-head">
+                <span class="agents-field-label">skills</span>
+                <span class="agents-list-count">{{ agentCountLine("Skills", editSkillOn(formName), skillOptionsFor(formName).length) }}</span>
+                <span class="agents-list-actions">
+                  <button type="button" class="agents-mini-btn" @click="setEditSkills(formName, true)">all on</button>
+                  <button type="button" class="agents-mini-btn" @click="setEditSkills(formName, false)">all off</button>
+                </span>
+              </div>
               <div
                 v-if="skillOptionsFor(formName).length"
                 class="agents-check-list"
@@ -360,14 +464,21 @@
               <p class="agents-field-note">{{ agentSkillsNote(editDraft[formName].skills_allow) }}</p>
             </div>
 
-            <!-- inherit-as-disabled: main's artifacts stay visible and inert until the kind is
+            <!-- copy-as-disabled: main's artifacts stay visible and inert until the kind is
                  switched on; enabling copies the artifact into this home, never a live link. -->
             <div class="agents-editor-field agents-editor-wide">
-              <span class="agents-field-label">inherit from main</span>
+              <div class="agents-field-head">
+                <span class="agents-field-label">copy from the main agent</span>
+                <span class="agents-list-count">{{ agentCountLine("Copy", editCopyOn(formName), AGENT_INHERIT_KINDS.length) }}</span>
+                <span class="agents-list-actions">
+                  <button type="button" class="agents-mini-btn" @click="setEditCopy(formName, true)">all on</button>
+                  <button type="button" class="agents-mini-btn" @click="setEditCopy(formName, false)">all off</button>
+                </span>
+              </div>
               <div
                 class="agents-check-list"
                 role="group"
-                aria-label="inherit from main">
+                aria-label="copy from the main agent">
                 <label
                   v-for="kind in AGENT_INHERIT_KINDS"
                   :key="kind"
@@ -377,7 +488,7 @@
                     type="checkbox" />{{ kind }}
                 </label>
               </div>
-              <p class="agents-field-note">on = materialize a copy into this home at the next save</p>
+              <p class="agents-field-note">{{ agentCopyNote() }}</p>
             </div>
           </div>
         </div>
@@ -424,8 +535,11 @@ import {
   AGENT_INHERIT_KINDS,
   AGENT_KINDS,
   AGENTS_CHANGED_EVENT,
+  agentCopyNote,
+  agentCountLine,
   agentDeleteConfirm,
   agentFeatures,
+  agentFeaturesNote,
   agentKindOption,
   agentSkillsNote,
   agentTogglesNote,
@@ -439,8 +553,11 @@ import {
   emptyCreateDraft,
   fieldChips,
   kindNeedsWake,
+  listAll,
   seedCloneFromSource,
+  seedCreateFromMain,
   skillOptions,
+  switchesAll,
   toggleChoices,
   toggleOptions,
 } from "./agentsRows.ts";
@@ -466,9 +583,36 @@ const creating = ref(false);
 const create = reactive(emptyCreateDraft());
 const createError = ref("");
 
+/** the main agent's row: the create form reads its four lists when it opens. */
+const mainRow = computed<Partial<OmegaAgent>>(
+  () => profiles.value.find((a) => a.name === DefaultAgentName) ?? profiles.value[0] ?? {},
+);
+
 /** the feature switches the create form renders: the host's closed vocabulary, carried on
- *  every roster row (the first row answers for the host). */
-const createFeatures = computed<string[]>(() => agentFeatures(profiles.value[0] ?? {}));
+ *  the main row like every other roster row. */
+const createFeatures = computed<string[]>(() => agentFeatures(mainRow.value));
+
+/** the tools the create form offers: the mounted, toggleable capsules plus any the main
+ *  agent enables so an off-host entry stays visible. */
+const createToolChoices = computed<string[]>(() =>
+  toggleChoices(toggleNames.value, mainRow.value.toggles ?? []),
+);
+
+/** the skills the create form offers: the main agent's visible registry. */
+const createSkills = computed<string[]>(() => skillOptions(mainRow.value));
+
+const createFeatureOn = computed<number>(() =>
+  createFeatures.value.filter((f) => create.switches[f] !== false).length,
+);
+const createToolOn = computed<number>(() =>
+  createToolChoices.value.filter((m) => create.toggles.includes(m)).length,
+);
+const createSkillOn = computed<number>(() =>
+  createSkills.value.filter((s) => create.skills_allow.includes(s)).length,
+);
+const createCopyOn = computed<number>(() =>
+  AGENT_INHERIT_KINDS.filter((kind) => create.inherit[kind]).length,
+);
 
 /** the feature switches the edit form renders: this agent's own row. */
 const editFeatures = computed<string[]>(() => {
@@ -661,6 +805,73 @@ function skillOptionsFor(name: string): string[] {
   return p ? skillOptions(p) : [];
 }
 
+function setCreateFeatures(on: boolean): void {
+  create.switches = switchesAll(createFeatures.value, on);
+}
+
+function setCreateTools(on: boolean): void {
+  create.toggles = listAll(createToolChoices.value, on);
+}
+
+function setCreateSkills(on: boolean): void {
+  create.skills_allow = listAll(createSkills.value, on);
+}
+
+function setCreateCopy(on: boolean): void {
+  for (const kind of AGENT_INHERIT_KINDS) create.inherit[kind] = on;
+}
+
+function setEditFeatures(name: string, on: boolean): void {
+  const d = editDraft[name];
+  if (!d) return;
+  const p = profiles.value.find((a) => a.name === name);
+  d.switches = switchesAll(p ? agentFeatures(p) : [], on);
+}
+
+function setEditTools(name: string, on: boolean): void {
+  const d = editDraft[name];
+  if (!d) return;
+  d.toggles = listAll(toggleChoicesFor(name), on);
+}
+
+function setEditSkills(name: string, on: boolean): void {
+  const d = editDraft[name];
+  if (!d) return;
+  d.skills_allow = listAll(skillOptionsFor(name), on);
+}
+
+function setEditCopy(name: string, on: boolean): void {
+  const d = editDraft[name];
+  if (!d) return;
+  for (const kind of AGENT_INHERIT_KINDS) d.inherit[kind] = on;
+}
+
+function editFeatureOn(name: string): number {
+  const d = editDraft[name];
+  if (!d) return 0;
+  const p = profiles.value.find((a) => a.name === name);
+  const features = p ? agentFeatures(p) : [];
+  return features.filter((f) => d.switches[f] !== false).length;
+}
+
+function editToolOn(name: string): number {
+  const d = editDraft[name];
+  if (!d) return 0;
+  return toggleChoicesFor(name).filter((m) => d.toggles.includes(m)).length;
+}
+
+function editSkillOn(name: string): number {
+  const d = editDraft[name];
+  if (!d) return 0;
+  return skillOptionsFor(name).filter((s) => d.skills_allow.includes(s)).length;
+}
+
+function editCopyOn(name: string): number {
+  const d = editDraft[name];
+  if (!d) return 0;
+  return AGENT_INHERIT_KINDS.filter((kind) => d.inherit[kind]).length;
+}
+
 function sessionCountOf(name: string): number {
   const p = profiles.value.find((a) => a.name === name);
   return p?.session_count ?? 0;
@@ -798,19 +1009,12 @@ async function loadForm(): Promise<void> {
       const res = await fetch("/agents", { headers: PANEL_JSON_HEADERS });
       profiles.value = (await readPanelJSON<OmegaAgent[]>("/agents", res, modules.value)) ?? [];
       await loadSettings();
-      seedCreateSwitches();
+      seedCreateFromMain(create, mainRow.value);
     }
   } catch (e) {
     loadError.value = e instanceof Error ? e.message : String(e);
   } finally {
     loading.value = false;
-  }
-}
-
-/** every feature starts ON in the create draft; only a switch the user turns off travels. */
-function seedCreateSwitches(): void {
-  for (const f of createFeatures.value) {
-    if (!(f in create.switches)) create.switches[f] = true;
   }
 }
 
@@ -953,6 +1157,29 @@ onMounted(() => {
 }
 .agents-field-label {
   opacity: 0.6;
+}
+.agents-list-count {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text-dim, #8a8a92);
+  white-space: nowrap;
+}
+.agents-list-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+.agents-mini-btn {
+  font: inherit;
+  font-size: 10px;
+  color: inherit;
+  background: none;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
+  border-radius: 4px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+.agents-mini-btn:hover {
+  border-color: var(--text, currentColor);
 }
 .agents-editor-field input,
 .agents-editor-field select,

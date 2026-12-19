@@ -149,9 +149,18 @@ export interface AgentCreateDraft {
   model_name: string;
   mode: AgentMode;
   switches: Record<string, boolean>;
+  toggles: string[];
+  skills_allow: string[];
+  inherit: Record<AgentInheritKind, boolean>;
   directive: string;
   schedule: string;
   inherit_from: string;
+}
+
+export function allInherit(on: boolean): Record<AgentInheritKind, boolean> {
+  const out = {} as Record<AgentInheritKind, boolean>;
+  for (const kind of AGENT_INHERIT_KINDS) out[kind] = on;
+  return out;
 }
 
 export function emptyCreateDraft(): AgentCreateDraft {
@@ -162,20 +171,39 @@ export function emptyCreateDraft(): AgentCreateDraft {
     model_name: "",
     mode: "normal",
     switches: {},
+    toggles: [],
+    skills_allow: [],
+    inherit: allInherit(false),
     directive: "",
     schedule: "",
     inherit_from: "",
   };
 }
 
-/** a clone starts from its source's mode and feature switches; the draft defaults fit a fresh scaffold. */
+/** the four lists a new agent starts with copy the main agent's lists: a new agent owns them from then on. */
+export function seedCreateFromMain(
+  d: AgentCreateDraft,
+  row: Pick<OmegaAgent, "features" | "switches" | "toggles" | "skills_allow" | "inherits">,
+): AgentCreateDraft {
+  d.switches = switchesFrom(row);
+  d.toggles = [...(row.toggles ?? [])];
+  d.skills_allow = [...(row.skills_allow ?? [])];
+  d.inherit = allInherit(false);
+  for (const kind of row.inherits ?? []) {
+    if ((AGENT_INHERIT_KINDS as readonly string[]).includes(kind)) {
+      d.inherit[kind as AgentInheritKind] = true;
+    }
+  }
+  return d;
+}
+
+/** a clone starts from its source's mode and lists; the draft defaults fit a fresh scaffold. */
 export function seedCloneFromSource(
   d: AgentCreateDraft,
-  row: Pick<OmegaAgent, "mode" | "features" | "switches">,
+  row: Pick<OmegaAgent, "mode" | "features" | "switches" | "toggles" | "skills_allow" | "inherits">,
 ): AgentCreateDraft {
   d.mode = row.mode === "one-tool" ? "one-tool" : "normal";
-  d.switches = switchesFrom(row);
-  return d;
+  return seedCreateFromMain(d, row);
 }
 
 export function kindNeedsWake(kind: AgentKind): boolean {
@@ -218,20 +246,28 @@ function createDefinitionBody(
   return body;
 }
 
-/** the wake create's second beat: POST /agents/wake carries only name, directive and
- *  schedule, so the pane's definition fields ride the PUT on the new agent. */
+/** the create route takes no lists: tools, skills and copy kinds ride the PUT on the new
+ *  agent. The wake create also carries only name, directive and schedule, so the rest of
+ *  its definition rides the same PUT. */
 export function createFollowUp(
   d: AgentCreateDraft,
 ): { path: string; body: Record<string, unknown> } | null {
   const name = d.name.trim();
-  if (d.kind !== "wake" || !name) return null;
-  const body: Record<string, unknown> = { mode: d.mode };
-  const model = d.model_name.trim();
-  if (model) body.model_name = model;
-  const description = d.description.trim();
-  if (description) body.description = description;
-  const off = offSwitches(d.switches);
-  if (Object.keys(off).length) body.switches = off;
+  if (!name) return null;
+  const body: Record<string, unknown> = {};
+  if (d.kind === "wake") {
+    body.mode = d.mode;
+    const model = d.model_name.trim();
+    if (model) body.model_name = model;
+    const description = d.description.trim();
+    if (description) body.description = description;
+    const off = offSwitches(d.switches);
+    if (Object.keys(off).length) body.switches = off;
+  }
+  if (d.toggles.length) body.toggles = [...d.toggles].sort();
+  if (d.skills_allow.length) body.skills_allow = [...d.skills_allow].sort();
+  if (AGENT_INHERIT_KINDS.some((kind) => d.inherit[kind])) body.inherit = { ...d.inherit };
+  if (!Object.keys(body).length) return null;
   return { path: `/agents/${encodeURIComponent(name)}`, body };
 }
 
@@ -445,18 +481,43 @@ export function chipOf(chips: readonly FieldChip[], key: string): FieldChip | un
 }
 
 
-/** the toggles list is the ENABLED set: empty means "nothing enabled", never "inherits main's features". */
+/** the grey line under the features list. */
+export function agentFeaturesNote(): string {
+  return "Off hides this part of omega from the agent";
+}
+
+/** the tools list is the ENABLED set: empty means no tools at all. */
 export function agentTogglesNote(toggles: readonly string[]): string {
   return toggles.length
-    ? `${toggles.length} enabled - an agent only runs what it names here`
-    : "nothing enabled - an agent never inherits main's feature set";
+    ? "These are the tools the agent may use"
+    : "No tools. This agent can only talk";
 }
 
 /** empty means NO skills: never a silent inheritance of main's registry. */
 export function agentSkillsNote(allow: readonly string[]): string {
-  return allow.length
-    ? `${allow.length} allowed - the explicit allowlist that runs`
-    : "no skills - an empty allowlist means none, never main's registry";
+  return allow.length ? "These are the skills the agent may use" : "No skills for this agent";
+}
+
+/** the grey line under the copy list. */
+export function agentCopyNote(): string {
+  return "On means: a copy is made the next time you save";
+}
+
+/** the count line every list carries, e.g. "Tools: 15 of 15 on". */
+export function agentCountLine(label: string, on: number, total: number): string {
+  return `${label}: ${on} of ${total} on`;
+}
+
+/** "all on" / "all off" for a switch map: every listed key gets the same value. */
+export function switchesAll(features: readonly string[], on: boolean): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const feature of features) out[feature] = on;
+  return out;
+}
+
+/** "all on" / "all off" for a checkbox list: the whole list or nothing. */
+export function listAll(choices: readonly string[], on: boolean): string[] {
+  return on ? [...choices] : [];
 }
 
 /** mirrors agent.AlwaysOnAgentModules: not in the toggleable tier at all, so the panel must not offer it. */
