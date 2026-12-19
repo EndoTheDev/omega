@@ -29,14 +29,13 @@ export function cronMenuItems(
   job: { name: string; enabled: boolean; agent_owned?: boolean; running?: boolean },
   deps: CronMenuDeps,
 ): ContextMenuEntry[] {
-  const items: ContextMenuEntry[] = [
-    { id: "cron:edit", label: "Edit scheduled job", run: deps.editJob },
-  ];
+  const items: ContextMenuEntry[] = [];
   if (job.running) {
     items.push({ id: "cron:stop-run", label: "Stop run", danger: true, run: deps.stopRun });
   } else {
     items.push({ id: "cron:run-now", label: "Run now", run: deps.runNow });
   }
+  items.push({ id: "cron:edit", label: "Edit scheduled job", run: deps.editJob });
   items.push({ id: "cron:edit-yaml", label: "Edit as yaml", run: deps.editYaml });
   items.push({ id: "cron:toggle", label: job.enabled ? "Pause" : "Resume", run: deps.toggle });
   if (!job.agent_owned) {

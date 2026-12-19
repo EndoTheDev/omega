@@ -602,7 +602,7 @@ export interface AgentChatKnownRow {
   running?: boolean;
 }
 
-/** five chats show under an opened agent; the rest wait behind "show more". */
+/** one page of chats under an opened agent: "Show 5 more" adds this many, "Show 5 less" hides this many. */
 export const AGENT_CHATS_PAGE = 5;
 
 /** updated_at wins; created_at stands in when the wire omits it; an unreadable stamp is NaN. */
@@ -691,17 +691,26 @@ export function orderAgentChatGroups(groups: readonly AgentChatGroup[]): AgentCh
     .map((entry) => entry.g);
 }
 
-/** the opened agent's visible chats: five, then the rest behind the "show more" line. */
+/** the opened agent's visible chats: `pages` pages of five, clamped to the list. */
 export function visibleAgentChats(
   chats: readonly AgentChatRow[],
-  showAll: boolean,
+  pages: number,
 ): AgentChatRow[] {
-  return showAll ? [...chats] : chats.slice(0, AGENT_CHATS_PAGE);
+  return chats.slice(0, Math.max(1, pages) * AGENT_CHATS_PAGE);
 }
 
+/** true while chats wait beyond the shown pages. */
 export function agentChatsHaveMore(
   chats: readonly AgentChatRow[],
-  showAll: boolean,
+  pages: number,
 ): boolean {
-  return !showAll && chats.length > AGENT_CHATS_PAGE;
+  return chats.length > Math.max(1, pages) * AGENT_CHATS_PAGE;
+}
+
+/** true when more than one page of chats is shown: the "Show 5 less" line's gate. */
+export function agentChatsHaveLess(
+  chats: readonly AgentChatRow[],
+  pages: number,
+): boolean {
+  return visibleAgentChats(chats, pages).length > AGENT_CHATS_PAGE;
 }

@@ -18,6 +18,7 @@ import {
   AGENT_CHATS_PAGE,
   AGENT_FORM_OPEN_EVENT,
   agentChatRows,
+  agentChatsHaveLess,
   agentChatsHaveMore,
   mainAgentChatRows,
   newestAgentChats,
@@ -40,14 +41,16 @@ const appSrc = src("app/app.vue");
 
 const at = (iso: string) => `2026-12-19T${iso}:00Z`;
 
-const scoutSessions: OmegaAgentSession[] = [
-  { id: "sc-1", label: "scout one", updated_at: at("01:00"), created_at: at("00:00") },
-  { id: "sc-2", label: "scout two", updated_at: at("02:00"), created_at: at("00:00") },
-  { id: "sc-3", label: "scout three", updated_at: at("03:00"), created_at: at("00:00") },
-  { id: "sc-4", label: "scout four", updated_at: at("04:00"), created_at: at("00:00") },
-  { id: "sc-5", label: "scout five", updated_at: at("05:00"), created_at: at("00:00") },
-  { id: "sc-6", label: "scout six", updated_at: at("06:00"), created_at: at("00:00") },
-];
+const scoutSessions: OmegaAgentSession[] = Array.from({ length: 13 }, (_, i) => {
+  const n = i + 1;
+  const hh = String(n).padStart(2, "0");
+  return {
+    id: `sc-${n}`,
+    label: `scout ${n}`,
+    updated_at: at(`${hh}:00`),
+    created_at: at("00:00"),
+  };
+});
 
 const mainSessions = [
   {
@@ -83,7 +86,7 @@ const AGENTS: OmegaAgent[] = [
     name: "scout",
     dir: "/home/x/.omega/agents/scout",
     description: "patrols",
-    session_count: 6,
+    session_count: 13,
     skill_count: 0,
     memory_size: 0,
   },
@@ -163,20 +166,31 @@ describe("the merged list, pure: join, order, page", () => {
     ]);
   });
 
-  it("five chats show, then show more opens the rest", () => {
+  it("13 chats walk five at a time: Show 5 more to 10 then 13, Show 5 less back to 10 then 5", () => {
     const chats = mainAgentChatRows(
-      Array.from({ length: 7 }, (_, i) => ({
+      Array.from({ length: 13 }, (_, i) => ({
         id: `c-${i}`,
         created_at: at("00:00"),
-        updated_at: at(`0${i}:00`),
+        updated_at: at(`${String(i).padStart(2, "0")}:00`),
       })),
     );
     assert.equal(AGENT_CHATS_PAGE, 5);
-    assert.equal(visibleAgentChats(chats, false).length, 5);
-    assert.equal(agentChatsHaveMore(chats, false), true);
-    assert.equal(visibleAgentChats(chats, true).length, 7);
-    assert.equal(agentChatsHaveMore(chats, true), false);
-    assert.equal(agentChatsHaveMore(chats.slice(0, 5), false), false);
+    assert.equal(visibleAgentChats(chats, 1).length, 5);
+    assert.equal(agentChatsHaveMore(chats, 1), true);
+    assert.equal(agentChatsHaveLess(chats, 1), false, "five shown: no Show 5 less line");
+    assert.equal(visibleAgentChats(chats, 2).length, 10);
+    assert.equal(agentChatsHaveMore(chats, 2), true);
+    assert.equal(agentChatsHaveLess(chats, 2), true);
+    assert.equal(visibleAgentChats(chats, 3).length, 13, "clamped to the list, not 15");
+    assert.equal(agentChatsHaveMore(chats, 3), false, "all shown: Show 5 more goes away");
+    assert.equal(agentChatsHaveLess(chats, 3), true);
+    assert.equal(visibleAgentChats(chats, 2).length, 10, "Show 5 less gives ten back");
+    assert.equal(visibleAgentChats(chats, 1).length, 5);
+    assert.equal(agentChatsHaveLess(chats, 1), false, "back at five: Show 5 less goes away");
+    const five = chats.slice(0, 5);
+    assert.equal(visibleAgentChats(five, 1).length, 5);
+    assert.equal(agentChatsHaveMore(five, 1), false);
+    assert.equal(agentChatsHaveLess(five, 1), false, "five or fewer: no line at all");
   });
 });
 
@@ -211,7 +225,10 @@ describe("the merged list wiring", () => {
     assert.match(listSrc, /`\/agents\/\$\{encodeURIComponent\(name\)\}\/sessions`/, "named plus posts a bound chat");
     assert.match(listSrc, /method: "POST"/);
     assert.match(listSrc, /emit\("new"\)/, "the main agent's plus is the sidebar's new intent");
-    assert.match(listSrc, /show more/);
+    assert.match(listSrc, /newAgent: \(\) => openAgentForm\(""\)/, "New agent opens the agents create form");
+    assert.match(listSrc, /Show 5 more/);
+    assert.match(listSrc, /Show 5 less/);
+    assert.match(listSrc, /v-if="hasLessChats\(group\)"/, "the less line is gated on more than one page shown");
     assert.match(listSrc, /visibleAgentChats\(group\.chats/);
     assert.match(listSrc, /<span class="agentchat-name">\{\{ group\.agent\.name \}\}<\/span>/, "the row shows the name");
     assert.match(listSrc, /\{\{ agentDescriptionText\(group\.agent\) \}\}/, "the closed row shows the description");
@@ -329,9 +346,11 @@ interface RowState {
   opened: string[];
   isOpen: (name: string) => boolean;
   toggleAgent: (name: string) => void;
-  openAll: (name: string) => void;
+  showMore: (name: string) => void;
+  showLess: (name: string) => void;
   visibleChats: (group: AgentChatGroup) => AgentChatRow[];
   hasMoreChats: (group: AgentChatGroup) => boolean;
+  hasLessChats: (group: AgentChatGroup) => boolean;
   openChat: (id: string) => void;
   newChat: (name: string) => Promise<void>;
   togglePin: (c: AgentChatRow, agent: string) => Promise<void>;
@@ -525,7 +544,7 @@ describe("the merged list, mounted", () => {
     assert.equal(first.state.activeAgent, "scout");
     assert.equal(
       first.state.groups.find((g) => g.agent.name === "scout")!.chats.length,
-      6,
+      13,
       "the open agent carries its chats",
     );
     first.unmount();
@@ -553,7 +572,7 @@ describe("the merged list, mounted", () => {
   it("a named agent's chat opens from its row, and a click opens a closed agent", async () => {
     const m = await mountList({ activeId: "sc-6" });
     const scout = m.state.groups.find((g) => g.agent.name === "scout")!;
-    assert.equal(scout.chats.length, 6);
+    assert.equal(scout.chats.length, 13);
     m.state.openChat("sc-1");
     assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["sc-1"] });
     assert.equal(m.state.isOpen("idle"), false);
@@ -567,22 +586,43 @@ describe("the merged list, mounted", () => {
     m.unmount();
   });
 
-  it("the fifth chat shows show more, and the line opens the rest", async () => {
+  it("the opened agent walks 13 chats five at a time: Show 5 more to 13, Show 5 less back to 5", async () => {
     const m = await mountList({ activeId: "sc-6" });
     const scout = m.state.groups.find((g) => g.agent.name === "scout")!;
     assert.deepEqual(
       m.state.visibleChats(scout).map((c) => c.id),
-      ["sc-6", "sc-5", "sc-4", "sc-3", "sc-2"],
+      ["sc-13", "sc-12", "sc-11", "sc-10", "sc-9"],
       "five newest chats show first",
     );
     assert.equal(m.state.hasMoreChats(scout), true);
-    m.state.openAll("scout");
+    assert.equal(m.state.hasLessChats(scout), false, "five shown: no Show 5 less line");
+    m.state.showMore("scout");
     await nextTick();
-    assert.equal(m.state.visibleChats(scout).length, 6);
-    assert.equal(m.state.hasMoreChats(scout), false);
-    assert.equal(m.state.visibleChats(scout).at(-1)!.id, "sc-1", "the sixth chat is the oldest one");
+    assert.equal(m.state.visibleChats(scout).length, 10);
+    assert.equal(m.state.hasMoreChats(scout), true, "three chats still hidden: the more line stays");
+    assert.equal(m.state.hasLessChats(scout), true, "ten shown: Show 5 less appears");
+    m.state.showMore("scout");
+    await nextTick();
+    assert.equal(m.state.visibleChats(scout).length, 13);
+    assert.equal(m.state.hasMoreChats(scout), false, "all shown: Show 5 more goes away");
+    assert.equal(m.state.visibleChats(scout).at(-1)!.id, "sc-1", "the seventh chat is the oldest one");
+    assert.equal(m.state.hasLessChats(scout), true, "thirteen shown: Show 5 less still offered");
+    m.state.showLess("scout");
+    await nextTick();
+    assert.equal(m.state.visibleChats(scout).length, 10, "Show 5 less gives ten back");
+    assert.equal(m.state.hasLessChats(scout), true);
+    m.state.showLess("scout");
+    await nextTick();
+    assert.equal(m.state.visibleChats(scout).length, 5);
+    assert.equal(m.state.hasLessChats(scout), false, "back at five: Show 5 less goes away");
+    assert.equal(m.state.hasMoreChats(scout), true, "and Show 5 more is back");
     assert.match(listSrc, /v-if="hasMoreChats\(group\)"/, "the show-more line is gated on the page");
-    assert.match(listSrc, />\s*show more\s*</, "the line reads show more");
+    assert.match(listSrc, />\s*Show 5 more\s*</, "the more line reads Show 5 more");
+    assert.match(listSrc, />\s*Show 5 less\s*</, "the less line reads Show 5 less");
+    // an agent with five chats or fewer shows no line at all
+    const idle = m.state.groups.find((g) => g.agent.name === "idle")!;
+    assert.equal(m.state.hasMoreChats(idle), false);
+    assert.equal(m.state.hasLessChats(idle), false);
     m.unmount();
   });
 
@@ -646,13 +686,13 @@ describe("the merged list, mounted", () => {
     });
     assert.equal(
       m.state.groups.find((g) => g.agent.name === "scout")!.chats.length,
-      6,
+      13,
       "the first read lands",
     );
     failScout = true;
     await m.state.load(true);
     const scout = m.state.groups.find((g) => g.agent.name === "scout")!;
-    assert.equal(scout.chats.length, 6, "the last known rows stay on a failed read");
+    assert.equal(scout.chats.length, 13, "the last known rows stay on a failed read");
     assert.match(m.state.rowMsg.scout ?? "", /chats failed to load/);
     m.unmount();
   });
@@ -699,17 +739,24 @@ describe("the merged list, mounted", () => {
     );
     const removeItem = chatItems.find((e) => e.id === "session:delete")!;
     removeItem.run!();
-    assert.deepEqual(m.emitted.at(-1), { name: "remove", args: ["sc-6"] });
+    assert.deepEqual(m.emitted.at(-1), { name: "remove", args: ["sc-13"] });
 
     menu.closeContextMenu();
     m.state.onListMenu(fakeListTarget(false));
     const emptyItems = menu.contextMenuEntries.value;
     assert.deepEqual(
       emptyItems.map((e) => e.id),
-      ["session:new"],
-      "empty space opens the one-row new menu",
+      ["session:new-agent", "session:new"],
+      "empty space opens New agent first, then New session",
+    );
+    assert.deepEqual(
+      emptyItems.map((e) => (e as { label?: string }).label),
+      ["New agent", "New session"],
     );
     emptyItems[0]!.run!();
+    assert.equal(dispatched.at(-1)?.type, AGENT_FORM_OPEN_EVENT, "New agent opens the agents create form");
+    assert.deepEqual((dispatched.at(-1)?.detail as { name?: string }).name, "", "the create form gets an empty name");
+    emptyItems[1]!.run!();
     assert.deepEqual(m.emitted.at(-1), { name: "new", args: [] });
 
     menu.closeContextMenu();

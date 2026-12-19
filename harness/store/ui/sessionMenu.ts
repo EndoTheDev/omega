@@ -23,6 +23,7 @@ export interface SessionMenuDeps {
 
 export interface SessionNewMenuDeps {
   newSession: () => void;
+  newAgent?: () => void;
 }
 
 export function sessionMenuItems(
@@ -51,5 +52,10 @@ export function sessionMenuItems(
 }
 
 export function sessionEmptyMenuItems(deps: SessionNewMenuDeps): ContextMenuEntry[] {
-  return [{ id: "session:new", label: "New session", run: deps.newSession }];
+  const items: ContextMenuEntry[] = [];
+  if (deps.newAgent) {
+    items.push({ id: "session:new-agent", label: "New agent", run: deps.newAgent });
+  }
+  items.push({ id: "session:new", label: "New session", run: deps.newSession });
+  return items;
 }
