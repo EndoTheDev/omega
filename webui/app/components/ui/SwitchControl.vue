@@ -8,11 +8,13 @@
     class="switch-control"
     :checked="checked"
     :disabled="disabled"
-    @update:checked="emit('update:checked', $event)" />
+    @update:checked="emit('update:checked', $event)">
+    <SwitchThumb class="switch-control-thumb" />
+  </Switch>
 </template>
 
 <script setup lang="ts">
-  import { Switch } from "@ui-sdk/vue/switch";
+  import { Switch, SwitchThumb } from "@ui-sdk/vue/switch";
 
   defineOptions({ inheritAttrs: false });
 
@@ -29,7 +31,12 @@
   }>();
 </script>
 
-<style scoped>
+<!--
+  Unscoped on purpose: the kit's Switch renders two root nodes (button and hidden
+  input), so Vue does not give the button this component's scope attribute and a
+  scoped selector never paints the track or the knob.
+-->
+<style>
   .switch-control {
     position: relative;
     width: 34px;
@@ -41,10 +48,17 @@
     cursor: pointer;
     flex: none;
   }
-  .switch-control::after {
-    content: "";
+  .switch-control:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .switch-control:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .switch-control-thumb {
     position: absolute;
-    top: 2px;
+    top: 1px;
     left: 2px;
     width: 14px;
     height: 14px;
@@ -56,7 +70,7 @@
     background: var(--accent);
     border-color: var(--accent);
   }
-  .switch-control[aria-checked="true"]::after {
+  .switch-control[aria-checked="true"] .switch-control-thumb {
     left: 16px;
   }
 </style>
