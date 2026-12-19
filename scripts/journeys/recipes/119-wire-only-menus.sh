@@ -304,9 +304,10 @@ step "ok: Delete needed two picks and the server dropped the card"
 CARD=""
 
 # --- 5. the session row's Copy id ----------------------------------------
-wait_js "(() => [...document.querySelectorAll('.session-list li')].some((r)=>(r.innerText||'').includes('$LABEL')))()" 20 ||
+expand_default_agent 20
+wait_js "(() => [...document.querySelectorAll('.agentchat-chat')].some((r)=>(r.innerText||'').includes('$LABEL')))()" 20 ||
   die "the journey session row never rendered"
-right_click_js "(() => {const row=[...document.querySelectorAll('.session-list li')].find(r=>(r.innerText||'').includes('$LABEL')); if(!row) return ''; const r=row.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
+right_click_js "(() => {const row=[...document.querySelectorAll('.agentchat-chat')].find(r=>(r.innerText||'').includes('$LABEL')); if(!row) return ''; const r=row.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10 ||
   die "the session row's right-click opened no menu"
 assert_eq "$(menu_rows)" "Rename|Branch|Export|Copy id|Archive|Delete" "the session row menus Copy id after Export, with Rename, Archive and Delete around it"

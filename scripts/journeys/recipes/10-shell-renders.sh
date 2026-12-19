@@ -27,10 +27,10 @@ assert_eq "$cp" "1" "composer renders"
 [ "$panes" -ge 1 ] 2>/dev/null || die "no dock panes render ($panes)"
 step "ok: shell renders (sidebar, composer, $tabs tabs, $panes panes)"
 
-# a real lane conversation is reachable (list loads into the sidebar)
-rows=$(jsq 'document.querySelectorAll(".session-list li").length')
-[ "$rows" -ge 1 ] 2>/dev/null || die "session list empty/unrendered: $rows"
-step "ok: session list renders ($rows rows)"
+# a real lane conversation is reachable (the chats list loads into the sidebar)
+rows=$(poll_js_value 'document.querySelectorAll(".agentchat-list li.agentchat-agent").length' -ge 1)
+[ "${rows:-0}" -ge 1 ] 2>/dev/null || die "agent chats list empty/unrendered: $rows"
+step "ok: session list renders ($rows agent group rows)"
 
 # the shell came up with zero console errors (the poisoned-bundle tripwire)
 assert_no_console_errors

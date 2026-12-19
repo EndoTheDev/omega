@@ -645,8 +645,11 @@ journey_exit_cleanup() {
 open_app() {
   journey_online
   ab set viewport 1280 800 >/dev/null 2>&1 || true
-  ab open "$JOURNEY_BASE_URL/" >/dev/null 2>&1 || \
-    { JOURNEY_CDP_ATTACHED=0; ab open "$JOURNEY_BASE_URL/" >/dev/null 2>&1 || die "cannot open $JOURNEY_BASE_URL"; }
+  # the merged agents-and-chats list switch ?agentchat=1 stays on the first
+  # URL: the clean room below clears and reloads the SAME URL, so the parameter
+  # must ride this one (the stored flag then survives later opens without it).
+  ab open "$JOURNEY_BASE_URL/?agentchat=1" >/dev/null 2>&1 || \
+    { JOURNEY_CDP_ATTACHED=0; ab open "$JOURNEY_BASE_URL/?agentchat=1" >/dev/null 2>&1 || die "cannot open $JOURNEY_BASE_URL"; }
   JOURNEY_PAGE_OPENED=1
   ab wait --load networkidle >/dev/null 2>&1 || true
   if [ "${JOURNEY_CLEAN_DONE:-0}" = "0" ]; then
@@ -665,35 +668,43 @@ open_app() {
   step "open: $JOURNEY_BASE_URL"
 }
 
-# open_journey_row <label>: open the journey session's sidebar row,
-# retrying while the sidebar's session list is still loading (the SPA
-# fetches /sessions after boot - a one-shot click races that boot).
-# The open rides a DOM click on the matching .session-list li, never a
-# pointer-pipeline click: a real-mouse click on a row whose title is
-# long enough to reach the hover action cluster (x93..201 at the 240px
-# sidebar, 5 buttons since t_6bf696e4) lights the cluster through
-# li:hover FIRST (main.css: .session-list li:hover .row-actions ->
-# pointer-events:auto) and the mousedown lands on a @click.stop action
-# button - rename opens, the row never does. The plain DOM click skips
-# the hover lit-up entirely (the t_7adf2e7f law: the row stays one
-# click target; the buttons stay hover-reached).
-# The verdict is the OPEN, and it has two honest pass shapes:
-# the route moved to /chat/ (fresh open), or a focused .dock-tab
-# already carries this row's label - a fresh_open remount restores the
-# dock's last route, so the reopened session's tab is back BEFORE the
-# click and the route legitimately does not move (83's pin-restore
-# reopen). A same-route pass WITHOUT the matching tab is the earlier
-# recipe's deleted-session route and must fail: that lie red'd
-# 61 on every run since birth (195ddbf8).
-# Re-clicked on every poll until the verdict passes.
 dock_tab_match_js() {
   jsq "(()=>{const els=[...document.querySelectorAll('.dock-tab')];return els.some(e=>(((e.querySelector('.dock-tab-title')?e.querySelector('.dock-tab-title').textContent:null)??e.getAttribute('aria-label')??e.title??'').trim()).includes(\"$1\")&&e.getAttribute('aria-selected')==='true')?1:0})()"
 }
+
+# expand_default_agent [timeout_s]: open the default agent's group in the
+# merged chats list when it is closed. Idempotent: an open group is left alone
+# (a click on an open .agentchat-row toggles it shut).
+expand_default_agent() {
+  local i=0 t out
+  t="$(journey_budget "${1:-15}")"
+  while [ "$i" -lt $((t * 2)) ]; do
+    out=$(jsq '(()=>{const g=document.querySelector(".agentchat-agent[data-agent=\"default\"]");if(!g)return 0;if(g.classList.contains("open"))return 1;const r=g.querySelector(".agentchat-row");if(!r)return 0;r.click();return 1})()' 2>&1 | tail -1 | tr -d '"')
+    [ "$out" = "1" ] && return 0
+    sleep 0.5
+    i=$((i + 1))
+  done
+  die "the default agent's row never opened in the chats list"
+}
+
+# open_journey_row <label>: open the journey session's chat row in the merged
+# agents-and-chats list, retrying while the list still loads (the SPA fetches
+# /agents and /sessions after boot - a one-shot click races that boot).
+# The row lives under the default agent's group (li.agentchat-agent[data-agent=
+# "default"]): the group is opened first when closed, and when the labelled
+# chat sits past the first page the group's "Show 5 more" button is clicked.
+# The click is a plain DOM click on the li.agentchat-chat row (openChat), not a
+# pointer-pipeline click, so no hover-revealed control can swallow it.
+# The verdict is the OPEN, and it has two honest pass shapes: the route moved to
+# /chat/ (fresh open), or a focused .dock-tab already carries this row's label
+# (a re-open after a remount restores the last route before the click). A
+# same-route pass without the matching tab is the earlier recipe's
+# deleted-session route and must fail.
 open_journey_row() {
   local label="$1" i=0 before after clicked opened
   before=$(jsq 'location.pathname' 2>&1 | tail -1 | tr -d '"')
   while [ "$i" -lt 30 ]; do
-    clicked=$(jsq "(()=>{const rows=[...document.querySelectorAll('.session-list li')];const r=rows.find(x=>(x.innerText||'').includes(\"$label\"));return r?(r.click(),1):0})()" 2>&1 | tail -1)
+    clicked=$(jsq "(()=>{const g=document.querySelector('.agentchat-agent[data-agent=\"default\"]');if(!g)return 0;if(!g.classList.contains('open')){const r=g.querySelector('.agentchat-row');if(!r)return 0;r.click();return 2}const rows=[...g.querySelectorAll('.agentchat-chat')];const r=rows.find(x=>(x.innerText||'').includes(\"$label\"));if(r){r.click();return 1}const more=g.querySelector('.agentchat-more');if(more&&(more.innerText||'').includes('Show 5 more')){more.click();return 2}return 0})()" 2>&1 | tail -1)
     if [ "$clicked" = "1" ]; then
       opened=$(jsq 'location.pathname.startsWith("/chat/") ? 1 : 0' 2>&1 | tail -1)
       if [ "$opened" = "1" ]; then

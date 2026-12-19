@@ -97,7 +97,7 @@ before=$(jsq 'document.querySelectorAll("[data-pane-id]").length')
 js '(()=>{const dt=new DataTransfer();const pane=document.querySelector("[data-pane-id]");const tab=pane&&pane.querySelector(".dock-tab");if(!tab)return;const target=pane.querySelector(".dock-tab");tab.dispatchEvent(new DragEvent("dragstart",{dataTransfer:dt,bubbles:true}));if(target){target.dispatchEvent(new DragEvent("dragover",{dataTransfer:dt,bubbles:true,clientX:10,clientY:200}));target.dispatchEvent(new DragEvent("drop",{dataTransfer:dt,bubbles:true,clientX:10,clientY:200}));}tab.dispatchEvent(new DragEvent("dragend",{dataTransfer:dt,bubbles:true}));})()' >/dev/null 2>&1 || true
 wait_layout
 after=$(jsq 'document.querySelectorAll("[data-pane-id]").length')
-alive=$(jsq 'document.querySelector(".sessions .session-list")?1:0')
+alive=$(jsq 'document.querySelector(".sessions .agentchat-list")?1:0')
 assert_eq "$alive" "1" "session list alive after tab DnD attempt"
 assert_eq "$after" "$before" "pane count stable under tab DnD attempt"
 step "ok: tab DnD sessions lock holds alongside divider drag"

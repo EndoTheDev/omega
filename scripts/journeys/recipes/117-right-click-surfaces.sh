@@ -13,10 +13,9 @@
 #             now-or-Stop run / Edit-scheduled job / Edit-as-yaml (the crons.yaml tab) /
 #             Pause-or-Resume / Delete - and Edit, Branch, Pause, Delete and New agent
 #             each DO their thing.
-#   empty     a right-click on the empty space of the chats list menus New session, of the
-#             agents list New agent, of the scheduled jobs list New scheduled job, and of
-#             the new chats list (the ?agentchat=1 switch) New agent then New session; each
-#             opens the surface's own create/edit door where one exists.
+#   empty     a right-click on the empty space of the chats list menus New agent then
+#             New session; New agent opens the agent create form and New session opens a
+#             new chat.
 #   statusbar every stat is a checked row, then the Reset row; a click hides one, a reload
 #             keeps it hidden, and the menu that stays on the bar shows it again.
 #   tabs      a secondary-sidebar chip hides (the strip keeps the rest), the hide
@@ -126,8 +125,9 @@ wait_booted
 step "seed: session $JRN_ID and cron job $JOB on the lane"
 
 # --- 1. a session row ----------------------------------------------------
-wait_js "(() => [...document.querySelectorAll('.session-list li')].some((r)=>(r.innerText||'').includes('$LABEL')))()" 20
-row_js="(() => {const row=[...document.querySelectorAll('.session-list li')].find(r=>(r.innerText||'').includes('$LABEL')); if(!row) return ''; const r=row.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
+expand_default_agent 20
+wait_js "(() => [...document.querySelectorAll('.agentchat-chat')].some((r)=>(r.innerText||'').includes('$LABEL')))()" 20
+row_js="(() => {const row=[...document.querySelectorAll('.agentchat-chat')].find(r=>(r.innerText||'').includes('$LABEL')); if(!row) return ''; const r=row.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
 right_click_js "$row_js"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
 rows=$(menu_rows)
@@ -151,10 +151,10 @@ if ! wait_js "(() => {${CHAT_TITLE_FN} return chatActiveTitle() === '$LABEL';})(
   die "the seeded session row focused no chat tab"
 fi
 
-# the chats list's empty space (the list's own padding, off every row) menus New session
-right_click_js "(() => {const l=document.querySelector('.session-list'); if(!l) return ''; const r=l.getBoundingClientRect(); return Math.round(r.x+3)+' '+Math.round(r.y+r.height/2);})()"
+# the chats list's empty space (the list's own padding, off every row) menus New agent and New session
+right_click_js "(() => {const l=document.querySelector('.agentchat-list'); if(!l) return ''; const r=l.getBoundingClientRect(); return Math.round(r.x+3)+' '+Math.round(r.y+r.height/2);})()"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
-assert_eq "$(menu_rows)" "New session" "the chats list's empty space menus New session"
+assert_eq "$(menu_rows)" "New agent|New session" "the chats list's empty space menus New agent and New session"
 click_row "New session"
 if ! wait_js "(() => {${CHAT_TITLE_FN} return /new chat/i.test(chatActiveTitle());})()" 10; then
   die "the chats list's New session row opened no new chat"
@@ -164,41 +164,29 @@ step "ok: the chats list's empty space opens New session"
 right_click_js "$row_js"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
 click_row "Branch"
-if ! wait_js '(() => !!document.querySelector(".session-branch"))()' 20; then
+if ! wait_js "(() => {const r=document.querySelector('.agentchat-chat.active'); return !!r && r.getAttribute('data-session') !== '$JRN_ID';})()" 20; then
   die "the Branch row forked no session"
 fi
 if ! wait_js '(() => !document.querySelector(".context-menu"))()' 10; then
   die "the menu stayed open after its row ran"
 fi
-step "ok: Branch forked the session (the row carries its branch mark)"
+step "ok: Branch forked the session (the child chat row opened active)"
 
-# --- 1b. the new chats list's empty space (?agentchat=1) ------------------
-# turn the stored switch on through the page URL; same-tab navigation keeps the desktop
-# viewport (a fresh open lands on the default one, below the mobile breakpoint, where the
-# sidebar is a closed drawer)
-js 'window.location.href = "/?agentchat=1"' >/dev/null 2>&1
-ab wait --load networkidle >/dev/null 2>&1 || true
-wait_booted
-wait_js '(() => !!document.querySelector(".agentchat-list") && !!document.querySelector(".agentchat-agent"))()' 20
-# the empty space of the list (the list's own padding, off every row) menus New agent and New session
+# --- 1b. the chats list's New agent door -----------------------------------
+# the empty space's other row opens the agent create form in the second pane
 right_click_js "(() => {const l=document.querySelector('.agentchat-list'); if(!l) return ''; const r=l.getBoundingClientRect(); return Math.round(r.x+3)+' '+Math.round(r.y+r.height/2);})()"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
-assert_eq "$(menu_rows)" "New agent|New session" "the new chats list's empty space menus New agent and New session"
+assert_eq "$(menu_rows)" "New agent|New session" "the chats list's empty space menus New agent and New session"
 click_row "New agent"
 if ! wait_js '(() => !!document.querySelector(".agents-create"))()' 10; then
-  die "the new chats list's New agent row opened no create form"
+  die "the chats list's New agent row opened no create form"
 fi
 clicked=$(jsq '(() => {const b=[...document.querySelectorAll(".agents-create .agents-editor-btn")].find(x=>(x.textContent||"").trim()==="cancel"); if(!b) return 0; b.click(); return 1})()')
-assert_eq "${clicked//\"/}" "1" "the agent create form's cancel button clicked from the new chats list"
+assert_eq "${clicked//\"/}" "1" "the agent create form's cancel button clicked from the chats list"
 if ! wait_js '(() => !document.querySelector(".agents-create"))()' 10; then
   die "the agent create form's cancel left the create pane open"
 fi
-step "ok: the new chats list's empty space menus New agent and New session, and New agent opens the create form"
-# back to the old chats list for the rest of the recipe
-js 'window.location.href = "/?agentchat=0"' >/dev/null 2>&1
-ab wait --load networkidle >/dev/null 2>&1 || true
-wait_booted
-wait_js '(() => !!document.querySelector(".session-list"))()' 20
+step "ok: the chats list's empty space menus New agent and New session, and New agent opens the create form"
 
 # --- 2. the statusbar ----------------------------------------------------
 right_click_js "(() => {const b=document.querySelector('.statusbar'); const r=b.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
@@ -271,25 +259,11 @@ if ! wait_js "(() => {${TAB_NAME_JS} return [...document.querySelectorAll('.dock
 fi
 step "ok: the strip's right-click restores the chip"
 
-# --- 4. an agent row and the agents list's empty space -------------------
-chip_click "Agents"
-wait_js '(() => !!document.querySelector(".registry-rows"))()' 15
-# the empty space of the list (the container's own padding, off every row) menus New agent
-right_click_js "(() => {const b=document.querySelector('.agents-body'); if(!b) return ''; const r=b.getBoundingClientRect(); return Math.round(r.x+3)+' '+Math.round(r.y+r.height/2);})()"
-wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
-assert_eq "$(menu_rows)" "New agent" "the agents list's empty space menus New agent"
-click_row "New agent"
-if ! wait_js '(() => !!document.querySelector(".agents-create"))()' 10; then
-  die "the agents list's New agent row opened no create form"
-fi
-clicked=$(jsq '(() => {const b=[...document.querySelectorAll(".agents-create .agents-editor-btn")].find(x=>(x.textContent||"").trim()==="cancel"); if(!b) return 0; b.click(); return 1})()')
-assert_eq "${clicked//\"/}" "1" "the agent create form's cancel button clicked"
-if ! wait_js '(() => !document.querySelector(".agents-create"))()' 10; then
-  die "the agent create form's cancel left the create pane open"
-fi
-step "ok: the agents list's empty space menus New agent, and it opens the create form"
-
-right_click_js "(() => {const row=[...document.querySelectorAll('.registry-rows li')].find(r=>!!r.querySelector('.agents-main-badge')); if(!row) return ''; const r=row.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
+# --- 4. an agent row in the chats list ------------------------------------
+# the Agents tab is gone - the default agent's group row carries the row menu
+# (Edit agent; no Delete on the locked default, no toggle).
+wait_js '(() => !!document.querySelector(".agentchat-agent[data-agent=\"default\"] .agentchat-row"))()' 15
+right_click_js "(() => {const row=document.querySelector('.agentchat-agent[data-agent=\"default\"] .agentchat-row'); if(!row) return ''; const r=row.getBoundingClientRect(); return Math.round(r.x+r.width/2)+' '+Math.round(r.y+r.height/2);})()"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
 assert_eq "$(menu_rows)" "Edit agent" "the locked default agent offers Edit agent and no Delete"
 click_row "Edit agent"

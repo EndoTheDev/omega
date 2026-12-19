@@ -49,12 +49,13 @@ wait_booted
 # ---- 1: tab labels --------------------------------------------------------
 # card t_210a0d19 rename law: the extensions inventory tab's label was
 # "Modules"; card t_81d0901b RETIRED that tab (module toggles are
-# configuration - settings > modules), so the Title Case check walks Agents
-# only and asserts the retired label renders nowhere.
+# configuration - settings > modules), so the Title Case check walks a
+# surviving pinned tab and asserts the retired labels render nowhere. The
+# Agents tab is retired too: the left bar's agents-and-chats list is its home.
 # card t_502b8e81: edge shells render ICON-ONLY chips - the name rides
 # aria-label (the tab has no .dock-tab-title); main/bottom tabs keep text.
 chipName='((e.getAttribute("aria-label")||"")||e.title||((e.querySelector(".dock-tab-title")||{textContent:""}).textContent)).trim()'
-for want in Agents; do
+for want in Kanban; do
   if ! wait_js "(()=>{const t=[...document.querySelectorAll('.dock-tabbar .dock-tab')];return t.some((e)=>($chipName)==='$want')})()" 10; then
     die "tab label '$want' missing from the tab bars"
   fi
@@ -63,7 +64,9 @@ low=$(jsq '(()=>{const t=[...document.querySelectorAll(".dock-tabbar .dock-tab")
 assert_eq "$low" "0" "no lowercase agents tab chips remain"
 gone=$(jsq '(()=>{const t=[...document.querySelectorAll(".dock-tabbar .dock-tab")].map((e)=>e.getAttribute("aria-label")||e.title||"");return t.some((n)=>n==="Modules")?1:0})()' 2>/dev/null | tail -1)
 assert_eq "$gone" "0" "the retired Modules tab chip renders nowhere"
-step "ok: Agents tab label renders Title Case; the retired Modules chip is gone"
+agents_gone=$(jsq '(()=>{const t=[...document.querySelectorAll(".dock-tabbar .dock-tab")].map((e)=>e.getAttribute("aria-label")||e.title||"");return t.some((n)=>n==="Agents")?1:0})()' 2>/dev/null | tail -1)
+assert_eq "$agents_gone" "0" "the retired Agents tab chip renders nowhere"
+step "ok: the surviving tab chips render Title Case; the retired Modules and Agents chips are gone"
 
 # ---- 2: the notification click focuses the kanban pane --------------------
 # chat pane state BEFORE the click: the main pane's identity + content

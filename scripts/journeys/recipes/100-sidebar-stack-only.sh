@@ -23,7 +23,7 @@ ab wait --load networkidle >/dev/null 2>&1 || true
 
 # the stage: the primary sidebar (sessions list) and a chip that may travel -
 # the LOCKED sessions tab never joins a container, so the recipe drags the
-# agents chip (falling back to the last chip)
+# sidebar's last (non-locked) chip
 left_exists=$(jsq 'document.querySelector(".dock-pane.pinned:not(.edge-bottom)") ? 1 : 0' 2>&1)
 assert_eq "$left_exists" "1" "the primary sidebar renders"
 chip_exists=$(jsq '[...document.querySelectorAll(".dock-pane.pinned:not(.edge-bottom) .dock-tab")].length > 0 ? 1 : 0' 2>&1)
@@ -38,7 +38,8 @@ step "ok: stage set ($panesBefore panes, $colsBefore column splits, $rowsBefore 
 # `top` zone, and no left/right zone can be produced inside that sidebar
 js '(()=>{
   const chips=[...document.querySelectorAll(".dock-pane.pinned:not(.edge-bottom) .dock-tab")];
-  const src=chips.find(t => ((t.getAttribute("aria-label")||t.title||"").trim()) === "Agents") || chips[chips.length-1];
+  const act=chips.find(t => t.classList.contains("active"));
+  const src=chips.find(t => t !== act) || chips[chips.length-1];
   const dst=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");
   if (!src||!dst) return "no stage";
   const dt=new DataTransfer();
@@ -96,7 +97,11 @@ assert_eq "$noSplitAfter2" "0" "the sidebar grew nothing (no split tree)"
 # BEAT 2's center release FOCUSED the chip it carried, so that chip IS the shell's active
 # tab now, and a chip never stacks into its own container (the self-dock refusal). The
 # source is therefore a chip that is NOT the active one - read from the DOM, never
-# guessed - and never the locked sessions chip, which never joins a container.
+# guessed - and never the locked sessions chip, which never joins a container. The shell
+# carries two chips (the locked Sessions tab and the cron view), so focus the locked
+# Sessions chip again first; otherwise the only other chip is the active one.
+js '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)"); if(!s) return 0; const t=[...s.querySelectorAll(".dock-tab")].find(x=>((x.getAttribute("aria-label")||x.title||"").trim())==="Sessions"); if(!t) return 0; if(t.classList.contains("active")) return 1; t.click(); return 1;})()' >/dev/null 2>&1 || true
+wait_js '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)"); if(!s) return false; const t=[...s.querySelectorAll(".dock-tab")].find(x=>((x.getAttribute("aria-label")||x.title||"").trim())==="Sessions"); return !!(t && t.classList.contains("active"));})()' 10
 active3=$(jsq '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");const a=s?s.querySelector(".dock-tab.active"):null;return a?Number.parseInt(a.dataset.index,10):-1})()' 2>&1 | tr -d '"')
 src3=$(jsq '(()=>{const s=document.querySelector(".dock-pane.pinned:not(.edge-bottom)");if(!s)return "";const a=Number.parseInt((s.querySelector(".dock-tab.active")||{dataset:{}}).dataset.index,10);const chips=[...s.querySelectorAll(".dock-tab")].filter(t=>{const n=(t.getAttribute("aria-label")||t.title||"").trim();return Number.parseInt(t.dataset.index,10)!==a && n!=="Sessions"});const pick=chips.find(t=>((t.getAttribute("aria-label")||t.title||"").trim())==="Cron")||chips[0];return pick?((pick.getAttribute("aria-label")||pick.title||"").trim()):""})()' 2>&1 | tr -d '"')
 assert_ne "$src3" "" "the sidebar carries a second chip"
