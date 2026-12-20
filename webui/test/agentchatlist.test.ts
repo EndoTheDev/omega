@@ -540,6 +540,7 @@ interface RowState {
   hasLessChats: (group: AgentChatGroup) => boolean;
   openChat: (id: string) => void;
   openAgentChat: (name: string) => void;
+  onAgentRowKey: (e: KeyboardEvent, name: string) => void;
   newChat: (name: string) => Promise<void>;
   togglePin: (c: AgentChatRow, agent: string) => Promise<void>;
   toggleArchive: (c: AgentChatRow, agent: string) => Promise<void>;
@@ -1022,6 +1023,63 @@ describe("the merged list, mounted", () => {
     await nextTick();
     assert.equal(m.state.isOpen("idle"), false, "the arrow closes the group");
     assert.equal(m.emitted.length, before, "the arrow opens no chat");
+    m.unmount();
+  });
+
+  it("an agent whose chats are all archived starts a new chat from its row (PART E 1)", async () => {
+    const m = await mountList({
+      activeId: null,
+      agentRows: {
+        scout: [
+          {
+            id: "sc-arch",
+            label: "archived scout chat",
+            created_at: at("00:00"),
+            updated_at: at("05:00"),
+            message_count: 1,
+            pinned: false,
+            archived: true,
+          },
+        ],
+      },
+    });
+    const scout = m.state.groups.find((g) => g.agent.name === "scout")!;
+    assert.equal(scout.chats.some((c) => c.id === "sc-arch"), false, "the archived row stays out of the visible group");
+    m.state.openAgentChat("scout");
+    for (let i = 0; i < 50; i++) {
+      if (m.emitted.at(-1)?.args[0] === "new-scout-chat") break;
+      await new Promise((r) => setTimeout(r, 10));
+      await nextTick();
+    }
+    assert.ok(
+      calls.some((c) => c.method === "POST" && c.url === "/agents/scout/sessions"),
+      "an archived chat is not the agent's latest visible chat: a new chat starts",
+    );
+    assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["new-scout-chat"] });
+    m.unmount();
+  });
+
+  it("the agent row is the keyboard door to its newest chat; its own buttons keep their keys (PART E 3)", async () => {
+    const rowTag = listSrc.match(/<div\s+class="agentchat-row"[\s\S]{0,4000}?<\/div>/)?.[0] ?? "";
+    assert.match(rowTag, /role="button"/, "the row is a button to assistive tech");
+    assert.match(rowTag, /tabindex="0"/, "the row takes keyboard focus");
+    assert.match(rowTag, /@keydown\.enter="onAgentRowKey\(\$event, group\.agent\.name\)"/, "Enter opens the newest chat");
+    assert.match(rowTag, /@keydown\.space\.prevent="onAgentRowKey\(\$event, group\.agent\.name\)"/, "Space opens the newest chat");
+
+    const m = await mountList({ activeId: null });
+    const before = m.emitted.length;
+    m.state.onAgentRowKey(
+      { target: { closest: () => null } } as unknown as KeyboardEvent,
+      "default",
+    );
+    assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["m-new"] }, "Enter on the row opens the newest chat");
+    const afterRow = m.emitted.length;
+    assert.ok(afterRow > before);
+    m.state.onAgentRowKey(
+      { target: { closest: () => ({ tagName: "BUTTON" }) } } as unknown as KeyboardEvent,
+      "default",
+    );
+    assert.equal(m.emitted.length, afterRow, "a key on a button inside the row opens no chat");
     m.unmount();
   });
 

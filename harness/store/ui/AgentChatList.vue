@@ -169,7 +169,11 @@
             :data-agent="group.agent.name">
             <div
               class="agentchat-row"
+              role="button"
+              tabindex="0"
               @click="openAgentChat(group.agent.name)"
+              @keydown.enter="onAgentRowKey($event, group.agent.name)"
+              @keydown.space.prevent="onAgentRowKey($event, group.agent.name)"
               @contextmenu="onAgentMenu($event, group.agent)">
               <button
                 class="agentchat-chevron"
@@ -629,11 +633,18 @@
     emit("open", id);
   }
 
-  /** the agent's newest chat, pinned or not; an agent with no chat starts one. */
+  /** the agent's newest visible chat, pinned or not; a group with no visible chat starts one. */
   function openAgentChat(name: string): void {
-    const newest = orderedGroups.value.find((g) => g.agent.name === name)?.chats[0];
+    const chats = orderedGroups.value.find((g) => g.agent.name === name)?.chats ?? [];
+    const newest = chats.find((c) => !c.archived);
     if (newest) openChat(newest.id);
     else void newChat(name);
+  }
+
+  /** the row is the keyboard door to the newest chat; its own buttons keep their keys. */
+  function onAgentRowKey(e: KeyboardEvent, name: string): void {
+    if ((e.target as HTMLElement | null)?.closest?.("button")) return;
+    openAgentChat(name);
   }
 
   function chatTitle(c: AgentChatRow): string {
