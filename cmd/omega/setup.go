@@ -69,8 +69,12 @@ func cmdSetup() error {
 	return s.Run()
 }
 
-// Run drives the whole wizard.
+// Run drives the whole wizard. The question about what omega sends comes first: the
+// provider's live model list is the first thing that sends the key off this computer.
 func (s *setupSession) Run() error {
+	if err := s.askWhatOmegaSends(); err != nil {
+		return err
+	}
 	pick, err := s.pickProvider()
 	if err != nil {
 		return err
@@ -91,9 +95,6 @@ func (s *setupSession) Run() error {
 
 	path, err := writeSetupConfig(pick.Type, model, finalHost, key, s.in)
 	if err != nil {
-		return err
-	}
-	if err := s.askWhatOmegaSends(); err != nil {
 		return err
 	}
 
@@ -256,6 +257,9 @@ func (s *setupSession) askWhatOmegaSends() error {
 	verdict := "no"
 	if answer == "y" || answer == "yes" {
 		verdict = "yes"
+	}
+	if err := os.MkdirAll(omegaHome()+"/config", 0o755); err != nil {
+		return fmt.Errorf("create config dir: %w", err)
 	}
 	record := "# written once by `omega setup`: the answer to the question about what omega sends\n" +
 		"answer: " + verdict + "\n" +

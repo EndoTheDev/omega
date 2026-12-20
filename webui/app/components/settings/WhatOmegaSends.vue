@@ -94,9 +94,9 @@
     },
     {
       key: "instances",
-      what: "a health request; no chat data",
-      service: "an omega connection you saved",
-      when: "while the connections panel is open (every 30s), and on a new address check",
+      what: "a health request with no chat data; when the window shows a saved remote instance, your chats and tool runs go to it",
+      service: "an omega connection you saved, local or remote",
+      when: "the connections panel's 30s health read and new-address check; the desktop tray holds one live socket to the instance the window shows",
     },
   ];
 

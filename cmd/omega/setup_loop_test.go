@@ -39,7 +39,7 @@ func TestSetupWizardWritesConfig(t *testing.T) {
 
 	out := &bytes.Buffer{}
 	s := setupSession{
-		in:  bufio.NewReader(strings.NewReader("1\n\n1\n")), // ollama, default host, first model
+		in:  bufio.NewReader(strings.NewReader("y\n1\n\n1\n")), // sends question yes, ollama, default host, first model
 		out: out,
 	}
 	if err := s.Run(); err != nil {
@@ -94,7 +94,7 @@ func TestSetupWizardRetriedHostLandsInConfig(t *testing.T) {
 	retried := "http://127.0.0.1:11335"
 	out := &bytes.Buffer{}
 	s := setupSession{
-		in:  bufio.NewReader(strings.NewReader("1\n\n" + retried + "\n1\n")),
+		in:  bufio.NewReader(strings.NewReader("y\n1\n\n" + retried + "\n1\n")),
 		out: out,
 	}
 	if err := s.Run(); err != nil {
@@ -118,7 +118,7 @@ func TestSetupWizardCancelledHost(t *testing.T) {
 
 	out := &bytes.Buffer{}
 	s := setupSession{
-		in:  bufio.NewReader(strings.NewReader("1\n\n\n")), // ollama, default host, abort
+		in:  bufio.NewReader(strings.NewReader("y\n1\n\n\n")), // sends question yes, ollama, default host, abort
 		out: out,
 	}
 	err := s.Run()
@@ -152,7 +152,7 @@ func TestSetupOverwriteGuard(t *testing.T) {
 
 	out := &bytes.Buffer{}
 	s := setupSession{
-		in:  bufio.NewReader(strings.NewReader("1\n\n1\nn\n")), // wizard answers, then refuses the overwrite
+		in:  bufio.NewReader(strings.NewReader("y\n1\n\n1\nn\n")), // sends question yes, wizard answers, then refuses the overwrite
 		out: out,
 	}
 	err := s.Run()

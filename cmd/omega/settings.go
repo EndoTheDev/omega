@@ -259,9 +259,12 @@ func whatOmegaSends() []sendsRow {
 			Sources: []string{"agent/api/server_images.go"},
 		},
 		{
-			Key:     "instances",
-			Short:   "a saved omega connection gets one health request when it is checked",
-			Sources: []string{"agent/api/server_instances.go"},
+			Key:   "instances",
+			Short: "a saved omega connection gets a health request; the desktop tray keeps one live socket to the instance the window shows, and a window switched to a saved remote sends its chats and tool runs there",
+			Sources: []string{
+				"agent/api/server_instances.go",
+				"cmd/omega/desktop_notify.go",
+			},
 		},
 	}
 }

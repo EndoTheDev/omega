@@ -1783,9 +1783,50 @@ func TestSystemPromptIsInspectedNotEdited(t *testing.T) {
 
 // --- the page "What omega sends" -------------------------------------------------
 
-// outboundCall matches the HTTP client calls a non-test Go file can make off this
-// computer: building a client, building a request, and sending one.
-var outboundCall = regexp.MustCompile(`http\.(?:NewRequest|NewRequestWithContext|Get|Post|Head|PostForm)\(|http\.Client\{|http\.DefaultClient|\.Do\(req`)
+// outboundCall matches what a non-test Go file uses to send data off this computer:
+// an HTTP client, a request, a send through a client, or a websocket dial. A .Do( on a
+// sync.Once takes a func literal and is skipped by outboundCallIn.
+var outboundCall = regexp.MustCompile(`http\.(?:NewRequest|NewRequestWithContext|Get|Post|Head|PostForm)\(|http\.Client\{|http\.DefaultClient|websocket\.(?:Dialer\{|Dial\(|DefaultDialer)|\.Do\(`)
+
+// outboundCallIn reports whether src holds an outbound call: a match of outboundCall
+// that is not a sync.Once closure (`.Do(func() { ... })`).
+func outboundCallIn(src []byte) bool {
+	for _, loc := range outboundCall.FindAllIndex(src, -1) {
+		if !bytes.HasSuffix(src[:loc[1]], []byte(".Do(")) {
+			return true
+		}
+		if !bytes.HasPrefix(bytes.TrimSpace(src[loc[1]:]), []byte("func(")) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestOutboundCallCensusShapes holds the census's teeth: every client shape the code
+// can send with counts, the once.Do closure does not.
+func TestOutboundCallCensusShapes(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want bool
+	}{
+		{"http.Get", `resp, err := http.Get(u)`, true},
+		{"http request", `req, err := http.NewRequestWithContext(ctx, "GET", u, nil)`, true},
+		{"http client", `c := &http.Client{Timeout: time.Second}`, true},
+		{"default client", `resp, err := http.DefaultClient.Do(req)`, true},
+		{"client.Do with any name", `resp, err := c.Do(request)`, true},
+		{"websocket dialer", `d := &websocket.Dialer{HandshakeTimeout: 10 * time.Second}`, true},
+		{"websocket dial", `conn, _, err := websocket.Dial(u, nil)`, true},
+		{"websocket default dialer", `conn, _, err := websocket.DefaultDialer.Dial(u, nil)`, true},
+		{"once closure", `s.once.Do(func() { s.c = 1 })`, false},
+		{"plain code", `fmt.Fprintf(w, "hello")`, false},
+	}
+	for _, tc := range cases {
+		if got := outboundCallIn([]byte(tc.src)); got != tc.want {
+			t.Errorf("%s: outboundCallIn = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
 
 // moduleRoot walks up from the test's working directory to the directory holding go.mod.
 func moduleRoot(t *testing.T) string {
@@ -1807,7 +1848,7 @@ func moduleRoot(t *testing.T) string {
 }
 
 // outboundCallFiles is the census's input: every non-test Go file under the module's
-// Go roots that matches outboundCall, as slash paths from the module root.
+// Go roots with an outbound call, as slash paths from the module root.
 func outboundCallFiles(t *testing.T, root string) map[string]bool {
 	t.Helper()
 	found := map[string]bool{}
@@ -1827,7 +1868,7 @@ func outboundCallFiles(t *testing.T, root string) map[string]bool {
 			if rerr != nil {
 				return rerr
 			}
-			if outboundCall.Match(data) {
+			if outboundCallIn(data) {
 				rel, rerr := filepath.Rel(root, path)
 				if rerr != nil {
 					return rerr
@@ -1961,9 +2002,12 @@ func TestFirstStartAsksAboutSendsOnce(t *testing.T) {
 		return out.String()
 	}
 
-	first := runWizard("1\n\n1\ny\n")
+	first := runWizard("y\n1\n\n1\ny\n")
 	if !strings.Contains(first, "what omega sends") || !strings.Contains(first, "is that all right?") {
 		t.Fatalf("first start did not show the list and the question:\n%s", first)
+	}
+	if strings.Index(first, "is that all right?") > strings.Index(first, "which provider?") {
+		t.Errorf("the question comes after the provider prompt:\n%s", first)
 	}
 	for _, row := range whatOmegaSends() {
 		if !strings.Contains(first, row.Short) {
@@ -1991,7 +2035,7 @@ func TestFirstStartAsksAboutSendsOnce(t *testing.T) {
 	if err := os.Remove(sendsRecordPath()); err != nil {
 		t.Fatal(err)
 	}
-	refused := runWizard("1\n\n1\ny\nn\n")
+	refused := runWizard("n\n1\n\n1\ny\n")
 	if !strings.Contains(refused, "is that all right?") {
 		t.Fatalf("a home with no record was not asked:\n%s", refused)
 	}
