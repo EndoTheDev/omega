@@ -653,7 +653,7 @@ test("the jump/clamp targets are SECTIONS first (card t_c4b42357)", () => {
 
 test("the pane renders ONE document of every category", () => {
   // the document paints SURFACE GROUPS - each group's sections are its items, in
-  // SURFACE_ORDER (curated, frontend, backend, modules) - so the flat `docSections`
+  // SURFACE_ORDER (curated, frontend, backend, modules, sends) - so the flat `docSections`
   // walk is gone from the template, never from the builder.
   assert.match(tab, /v-for="group in docGroups"/, "the document is grouped by surface class");
   assert.match(tab, /v-for="section in group\.items"/, "and each section renders inside its group");
@@ -1618,7 +1618,7 @@ test("the What omega sends entry is a jump target, never a knob section", () => 
   assert.ok(!sections.some((s) => s.id === SENDS_CATEGORY), "documentFor walks knobs only");
 });
 
-test("the pane appends the What omega sends page beside MODULES and mounts it", () => {
+test("the pane appends the What omega sends page after MODULES and mounts it", () => {
   assert.match(tab, /import WhatOmegaSends from "\.\/WhatOmegaSends\.vue"/);
   assert.match(tab, /<WhatOmegaSends/, "the page body is mounted");
   assert.match(
@@ -1626,7 +1626,11 @@ test("the pane appends the What omega sends page beside MODULES and mounts it", 
     /class="settings-category settings-sends-category"[\s\S]{0,160}data-section="sends"/,
     "the section carries the category + data-section the spy and the clamp read",
   );
-  assert.match(tab, /sendsNavCategory\(sendsCount\.value\)/, "the page is appended to the nav");
+  assert.match(
+    tab,
+    /modulesNavCategory\(moduleCount\.value\),\s*sendsNavCategory\(sendsCount\.value\)/,
+    "the page is appended to the nav after MODULES",
+  );
   assert.match(tab, /sendsCount = \$event/, "the page reports its row count");
   assert.match(tab, /<WhatOmegaSends[\s\S]{0,120}:narrow="narrow"/, "the pane passes its measurement down");
   assert.match(tab, /const sendsShown = computed\(/, "one truth for the page's visibility");

@@ -2,8 +2,9 @@
 //
 // Two rulings ride this file:
 //
-//   1. the MODULES section is the pane's TAIL, not its head (the module
-//      list is the last thing you read);
+//   1. the MODULES section and the What omega sends page are the pane's TAIL,
+//      modules then sends (the module list is the last settings section, the
+//      reference page closes it);
 //   2. the sections are GROUPED frontend / backend under their own headers
 // NOT a flat reorder - so every schema section carries a surface
 //      class and the renderer groups by it.
@@ -25,6 +26,7 @@ import {
   COMMON_CATEGORY,
   MODULES_CATEGORY,
   SECTION_SURFACES,
+  SENDS_CATEGORY,
   SURFACE_BACKEND,
   SURFACE_CURATED,
   SURFACE_FRONTEND,
@@ -75,18 +77,22 @@ const payloadGroups = (): SettingGroup[] => [
   group("approvals", "approvals", [knob("approvals.mode", "mode")]),
 ];
 
-/** the pane's nav array: the knob nav in wire order, MODULES appended */
-const paneNav = () => [...buildNav(withSubgroups(payloadGroups())), modulesNavCategory(4)];
+/** the pane's nav array: the knob nav in wire order, MODULES then the What omega sends page appended */
+const paneNav = () => [
+  ...buildNav(withSubgroups(payloadGroups())),
+  modulesNavCategory(4),
+  sendsNavCategory(8),
+];
 
 const flatten = <T>(groups: { items: T[] }[]): T[] => groups.flatMap((g) => g.items);
 
 // 1.
 
-test("SURFACE_ORDER is curated, frontend, backend, sends, modules - and only the two schema bands carry a header", () => {
+test("SURFACE_ORDER is curated, frontend, backend, modules, sends - and only the two schema bands carry a header", () => {
   assert.deepEqual(
     SURFACE_ORDER.map((s) => s.id),
-    [SURFACE_CURATED, SURFACE_FRONTEND, SURFACE_BACKEND, SURFACE_SENDS, SURFACE_MODULES],
-    "the render order: the curated all-view heads the pane, the What omega sends page precedes MODULES, which closes it",
+    [SURFACE_CURATED, SURFACE_FRONTEND, SURFACE_BACKEND, SURFACE_MODULES, SURFACE_SENDS],
+    "the render order: the curated all-view heads the pane, MODULES precedes the What omega sends page, which closes it",
   );
   const headed = SURFACE_ORDER.filter((s) => s.header).map((s) => s.id);
   assert.deepEqual(headed, [SURFACE_FRONTEND, SURFACE_BACKEND], "exactly two group headers");
@@ -143,12 +149,12 @@ test("groupBySurface buckets in SURFACE_ORDER and keeps each bucket's own order"
   const groups = groupBySurface(paneNav(), (cat) => cat.surface);
   assert.deepEqual(
     groups.map((g) => g.surface),
-    [SURFACE_CURATED, SURFACE_FRONTEND, SURFACE_BACKEND, SURFACE_MODULES],
+    [SURFACE_CURATED, SURFACE_FRONTEND, SURFACE_BACKEND, SURFACE_MODULES, SURFACE_SENDS],
   );
-  assert.deepEqual(groups.map((g) => g.header), [false, true, true, false], "the bands, in order");
+  assert.deepEqual(groups.map((g) => g.header), [false, true, true, false, false], "the bands, in order");
   assert.deepEqual(
     groups.map((g) => g.label),
-    ["", "frontend", "backend", ""],
+    ["", "frontend", "backend", "", ""],
     "the headers read frontend / backend - nothing else",
   );
   assert.deepEqual(
@@ -168,19 +174,21 @@ test("groupBySurface buckets in SURFACE_ORDER and keeps each bucket's own order"
       "logging",
       "approvals",
       MODULES_CATEGORY,
+      SENDS_CATEGORY,
     ],
-    "the flattened groups ARE the pane order: curated, frontend, backend, modules",
+    "the flattened groups ARE the pane order: curated, frontend, backend, modules, sends",
   );
   // nothing is lost and nothing is duplicated by the bucketing
   assert.equal(flatten(groups).length, paneNav().length);
 });
 
-test("MODULES is the LAST section and Commonly Used the FIRST (card item 1)", () => {
+test("the What omega sends page is the LAST section and Commonly Used the FIRST (card item 1)", () => {
   const ordered = flatten(groupBySurface(paneNav(), (cat) => cat.surface));
   assert.equal(ordered[0]!.id, COMMON_CATEGORY, "the curated all-view opens the pane");
-  assert.equal(ordered[ordered.length - 1]!.id, MODULES_CATEGORY, "the module list closes it");
+  assert.equal(ordered[ordered.length - 1]!.id, SENDS_CATEGORY, "the What omega sends page closes it");
   const sections = documentFor(ordered);
-  assert.notEqual(sections[sections.length - 1]!.id, MODULES_CATEGORY, "documentFor walks knobs");
+  assert.notEqual(sections[sections.length - 1]!.id, SENDS_CATEGORY, "documentFor walks knobs");
+  assert.ok(!sections.some((s) => s.id === MODULES_CATEGORY), "modules is not a knob section either");
   assert.equal(sections[0]!.id, COMMON_CATEGORY, "the curated section heads the document");
 });
 
@@ -272,28 +280,34 @@ test("the nav and the document both render the groups, in one order", () => {
   );
 });
 
-test("MODULES is appended last - the nav entry AND the document block", () => {
+test("MODULES then the What omega sends page are appended last - the nav entries AND the document blocks", () => {
   assert.match(
     tab,
-    /\[\s*\.\.\.buildNav\(withSubgroups\(allGroups\.value\)\),\s*sendsNavCategory\(sendsCount\.value\),\s*modulesNavCategory\(moduleCount\.value\),\s*\]/,
-    "the module entry is the LAST element of the nav input, the What omega sends page just before it",
+    /\[\s*\.\.\.buildNav\(withSubgroups\(allGroups\.value\)\),\s*modulesNavCategory\(moduleCount\.value\),\s*sendsNavCategory\(sendsCount\.value\),\s*\]/,
+    "the What omega sends page is the LAST element of the nav input, the module entry just before it",
   );
   // the modules section body is rendered by its own block (documentFor walks
-  // knobs only), and it must sit AFTER the surface groups
+  // knobs only), and the two non-knob blocks sit AFTER the surface groups,
+  // modules first
   const docLoop = tab.indexOf('v-for="group in docGroups"');
   const modulesBlock = tab.indexOf('class="settings-category settings-modules-category"');
-  assert.ok(docLoop > 0 && modulesBlock > 0, "both blocks exist");
+  const sendsBlock = tab.indexOf('class="settings-category settings-sends-category"');
+  assert.ok(docLoop > 0 && modulesBlock > 0 && sendsBlock > 0, "all three blocks exist");
   assert.ok(
     modulesBlock > docLoop,
-    "the MODULES section renders after the grouped document - it is the pane's tail",
+    "the MODULES section renders after the grouped document",
+  );
+  assert.ok(
+    sendsBlock > modulesBlock,
+    "the What omega sends page renders after MODULES - it is the pane's tail",
   );
 });
 
-test("the scroll-spy resolves MODULES last, where the section now sits", () => {
+test("the scroll-spy resolves the What omega sends page last, where the section now sits", () => {
   assert.match(
     tab,
-    /const spyOrder = computed<string\[\]>\(\(\) => \[\s*\.\.\.spyTargetIds\(docSections\.value\),\s*\.\.\.\(sendsShown\.value \? \[SENDS_CATEGORY\] : \[\]\),\s*\.\.\.\(modulesShown\.value \? \[MODULES_CATEGORY\] : \[\]\),/,
-    "the document sections ride in document order, the What omega sends page then MODULES last",
+    /const spyOrder = computed<string\[\]>\(\(\) => \[\s*\.\.\.spyTargetIds\(docSections\.value\),\s*\.\.\.\(modulesShown\.value \? \[MODULES_CATEGORY\] : \[\]\),\s*\.\.\.\(sendsShown\.value \? \[SENDS_CATEGORY\] : \[\]\),/,
+    "the document sections ride in document order, MODULES then the What omega sends page last",
   );
 });
 

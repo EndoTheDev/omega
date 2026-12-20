@@ -664,8 +664,8 @@ dot, reset link, draft star, live note).
   already carries. Pinned by `webui/test/settingspane.test.ts` (the row
   census, the checked state following the door's answer, the pane's handoff).
 - **The What omega sends page.** The pane appends a `sends` category
-  (`sendsNavCategory`, like MODULES: a jump target with no knob rows) just
-  before MODULES, rendering `app/components/settings/WhatOmegaSends.vue`.
+  (`sendsNavCategory`, like MODULES: a jump target with no knob rows) after
+  MODULES, rendering `app/components/settings/WhatOmegaSends.vue`.
   One row per service names what leaves the computer, which service gets it
   and when; the list below names the rules that keep the rest on this
   computer. The rows are the page's own table (`SENDS_ROWS`); their keys are

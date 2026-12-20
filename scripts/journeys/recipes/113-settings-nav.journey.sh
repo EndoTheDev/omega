@@ -154,11 +154,12 @@ assert_eq "$docids" "$navids" "every nav category renders as a section, in nav o
 all_ids=$docids
 
 firstdoc=$(jsq '(()=>{const s=document.querySelector(".settings-category");return s?s.getAttribute("data-category"):"none"})()' 2>&1 | plain)
-# card t_f05b1f28 item 1: the MODULES section is the pane's TAIL now (card
-# t_81d0901b had it heading the document). The curated all-view opens it.
+# card t_f05b1f28 item 1: the MODULES section and the What omega sends page
+# are the pane's TAIL, modules first (card t_81d0901b had modules heading the
+# document). The curated all-view opens it and the sends page closes it.
 assert_eq "$firstdoc" "common" "the document opens on the curated all-view (nav order)"
 lastdoc=$(jsq '(()=>{const all=document.querySelectorAll(".settings-category");return all.length?all[all.length-1].getAttribute("data-category"):"none"})()' 2>&1 | plain)
-assert_eq "$lastdoc" "modules" "the MODULES section is the document's LAST section"
+assert_eq "$lastdoc" "sends" "the What omega sends page is the document's LAST section, behind modules"
 # card t_f05b1f28 item 2: the sections are GROUPED frontend / backend under
 # their own headers - never a flat reorder. The bands the document prints,
 # in paint order, and the same two the nav prints.
