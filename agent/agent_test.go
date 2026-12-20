@@ -962,15 +962,17 @@ func TestRunNonNilWhileRunActive(t *testing.T) {
 	}
 }
 
-// modeCaptureLoop records the mode and tool list a run was offered.
+// modeCaptureLoop records the mode, acting mode and tool list a run was offered.
 type modeCaptureLoop struct {
 	mode      string
+	acting    string
 	tools     map[string]core.Tool
 	agentName string
 }
 
 func (l *modeCaptureLoop) Run(_ context.Context, opts LoopOptions) error {
 	l.mode = opts.Mode
+	l.acting = opts.ActingMode
 	l.tools = opts.Tools
 	l.agentName = opts.AgentName
 	opts.Events <- core.AgentStart{Type: "agent_start"}

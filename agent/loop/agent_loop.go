@@ -139,6 +139,27 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		tools = map[string]core.Tool{}
 	}
 
+	// The acting-mode cut on the FINISHED set: explain-only keeps only the tools that
+	// declare themselves read-only. Every cut name rides the prompt fold, and a call
+	// naming one still answers the mode's refusal instead of "unknown tool".
+	acting := agent.ActingModeOrDefault(opts.ActingMode)
+	var actingFold []string
+	var actingCut map[string]bool
+	if acting == agent.ActingExplainOnly {
+		kept := make(map[string]core.Tool, len(tools))
+		actingCut = make(map[string]bool, len(tools))
+		for name, t := range tools {
+			if t.ReadOnly {
+				kept[name] = t
+				continue
+			}
+			actingCut[name] = true
+			actingFold = append(actingFold, name)
+		}
+		sort.Strings(actingFold)
+		tools = kept
+	}
+
 	// The tools block is computed ONCE per run, off the finished registry, and two laws ride
 	// here. toolSchemas SORTS by name, so the serialized tools[] is byte-identical on every
 	// call - a map's range order is randomized, and unsorted the block reshuffled each turn.
@@ -167,14 +188,19 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		fold := opts.DisabledTools
 		if agent.Toolless(ctx) {
 			fold = core.ToolNames(opts.ExtensionInfos)
-		} else if len(gated) > 0 || len(modeFold) > 0 {
-			// The gate cut and the mode cut ride the prompt fold too: a tool the run
+		} else if len(gated) > 0 || len(modeFold) > 0 || len(actingFold) > 0 {
+			// The gate cut and the mode cuts ride the prompt fold too: a tool the run
 			// cannot call must not render as offered in the Tools section.
 			fold = append([]string{}, fold...)
 			for name := range gated {
 				fold = append(fold, name)
 			}
 			fold = append(fold, modeFold...)
+			fold = append(fold, actingFold...)
+		}
+		appendPrompts := opts.PromptAppend
+		if line := actingPromptLine(acting); line != "" {
+			appendPrompts = append(append([]string(nil), opts.PromptAppend...), line)
 		}
 		build := core.PromptBuildOptions{
 			CWD:            opts.CWD,
@@ -182,7 +208,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			Extensions:     core.StampDisabledTools(core.StampToolDescriptions(opts.ExtensionInfos, opts.ToolDescriptions), fold),
 			ProjectContext: opts.PromptContext,
 			Custom:         opts.PromptCustom,
-			Append:         opts.PromptAppend,
+			Append:         appendPrompts,
 			AgentName:      opts.AgentName,
 			DisabledTools:  fold,
 		}
@@ -307,7 +333,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 				opts.Logger.Printf("resume: landing %d unanswered call(s) from the saved wire", len(calls))
 			}
 			var landed, outstanding int
-			messages, landed, outstanding = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: calls, pre: plans}, newPhaseMeter(), messages, turns)
+			messages, landed, outstanding = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: calls, pre: plans}, newPhaseMeter(), messages, turns, actingCut)
 			if landed == 0 && outstanding > 0 {
 				// Every call converted to a background dispatch: this run re-enters when the
 				// first result settles, exactly like a live turn whose calls all flipped.
@@ -487,7 +513,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		opts.Events <- assistantEvent
 
 		var landed, outstanding int
-		messages, landed, outstanding = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: toolCalls}, meter, messages, turns)
+		messages, landed, outstanding = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: toolCalls}, meter, messages, turns, actingCut)
 
 		if landed == 0 {
 			// The turn produced no calls to re-enter on, so this is the run's natural end -
@@ -539,12 +565,49 @@ type callBatch struct {
 // turn re-enters on nothing) and how many are still pending (converted or dispatched). The
 // approval gate reads this turn's conversation snapshot: a detector judging CALL PROVENANCE
 // needs the human's own words, and this is the one place that has them.
-func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSink, tools map[string]core.Tool, gated map[string]string, sessionID string, yieldReady bool, batch callBatch, meter *phaseMeter, messages []core.Message, turn int) ([]core.Message, int, int) {
+func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSink, tools map[string]core.Tool, gated map[string]string, sessionID string, yieldReady bool, batch callBatch, meter *phaseMeter, messages []core.Message, turn int, actingCut map[string]bool) ([]core.Message, int, int) {
+	acting := agent.ActingModeOrDefault(opts.ActingMode)
 	toolCalls := batch.calls
 	conversation := conversationSnapshot(messages)
 	results := make([]core.ToolResult, len(toolCalls))
 	completed := make([]time.Time, len(toolCalls))
 	lane := make([]int8, len(toolCalls))
+	// Dry run: show the plan and wait for the operator's one click before any call
+	// runs. A refused plan fills every planned call's result with the refusal (the
+	// lane-1 pre path) so nothing executes and the run still answers; a started plan
+	// falls through to the ordinary path where the approval gate guards every step.
+	if acting == agent.ActingDryRun {
+		var planned []core.ToolCall
+		var plannedIdx []int
+		for i, call := range toolCalls {
+			if i < len(batch.pre) && batch.pre[i] != nil {
+				continue
+			}
+			planned = append(planned, call)
+			plannedIdx = append(plannedIdx, i)
+		}
+		if len(planned) > 0 {
+			plan := dryRunPlanText(planned)
+			var planErr error
+			if pa, ok := opts.Approvals.(agent.PlanApprover); ok {
+				planErr = pa.ApprovePlan(ctx, plan)
+			} else {
+				planErr = fmt.Errorf("dry-run: no approval gate is mounted to start the plan - nothing ran")
+			}
+			if planErr != nil {
+				if batch.pre == nil {
+					batch.pre = make([]*core.ToolResult, len(toolCalls))
+				}
+				for _, i := range plannedIdx {
+					refusal := core.NewToolResult(planErr.Error(), toolCalls[i].ID, true)
+					batch.pre[i] = &refusal
+				}
+				if opts.Logger != nil {
+					opts.Logger.Printf("dry-run plan not started: %v", planErr)
+				}
+			}
+		}
+	}
 	var inlineExecs []*inlineExec
 	type yieldItem struct {
 		call core.ToolCall
@@ -565,6 +628,11 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 	for i, call := range toolCalls {
 		if i < len(batch.pre) && batch.pre[i] != nil {
 			results[i] = *batch.pre[i]
+			lane[i] = 1
+			continue
+		}
+		if acting == agent.ActingExplainOnly && actingCut[call.Name] {
+			results[i] = core.NewToolResult(explainOnlyRefusal(call.Name), call.ID, true)
 			lane[i] = 1
 			continue
 		}
@@ -1409,6 +1477,43 @@ func (m *phaseMeter) delta(last, now time.Time) time.Duration {
 		return now.Sub(m.openAt)
 	}
 	return 0
+}
+
+// actingPromptLine is the one system-prompt line an acting mode adds. act adds nothing:
+// the behaviour is the one every agent had before the setting existed.
+func actingPromptLine(acting string) string {
+	switch acting {
+	case agent.ActingExplainOnly:
+		return "Acting mode: explain only. You may call only read-only tools. Never run a tool that changes anything. Answer in words, and say plainly when you cannot act."
+	case agent.ActingDryRun:
+		return "Acting mode: dry run. Show your plan and the exact commands you would run. Nothing runs until the operator starts the plan; after that the approval check guards every step."
+	default:
+		return ""
+	}
+}
+
+// explainOnlyRefusal is the tool result an explain-only run gives a call that would
+// change something: the call never executes and the text says why.
+func explainOnlyRefusal(name string) string {
+	return fmt.Sprintf("explain-only mode: %s changes something and cannot run here. Answer in words and say what you would do instead.", name)
+}
+
+// dryRunPlanText renders the plan a dry-run turn would execute: one numbered line per
+// call, with the command when the call carries one and the argument JSON otherwise.
+func dryRunPlanText(calls []core.ToolCall) string {
+	var b strings.Builder
+	for i, call := range calls {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		if cmd, ok := call.Arguments["command"].(string); ok && strings.TrimSpace(cmd) != "" {
+			fmt.Fprintf(&b, "%d. %s: %s", i+1, call.Name, strings.TrimSpace(cmd))
+			continue
+		}
+		args, _ := json.Marshal(call.Arguments)
+		fmt.Fprintf(&b, "%d. %s %s", i+1, call.Name, string(args))
+	}
+	return b.String()
 }
 
 // toolSchemas converts a tools map to the provider schema list, SORTED by tool name. The sort

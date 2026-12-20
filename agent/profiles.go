@@ -63,6 +63,7 @@ type Profile struct {
 	ProviderInstance string          `json:"provider_instance,omitempty"`
 	ModelName        string          `json:"model_name,omitempty"`
 	Mode             string          `json:"mode"`
+	ActingMode       string          `json:"acting_mode"`
 	Switches         map[string]bool `json:"switches,omitempty"`
 	Features         []string        `json:"features,omitempty"`
 	Toggles          []string        `json:"toggles,omitempty"`
@@ -86,6 +87,7 @@ type Profile struct {
 type agentConfig struct {
 	Description string `yaml:"description"`
 	Mode        string `yaml:"mode"`
+	ActingMode  string `yaml:"acting_mode"`
 	Provider    struct {
 		Instance  string `yaml:"instance"`
 		ModelName string `yaml:"model_name"`
@@ -326,6 +328,12 @@ const defaultAgentConfigTemplate = `# omega agent: %s
 # command-line skills). Absent means normal.
 #
 #   mode: normal
+#
+# ACTING MODE: act (acts, the approval check guards), explain-only (answers in
+# words, only read-only tools), or dry-run (shows the plan, nothing runs until
+# the operator starts it). Absent means act.
+#
+#   acting_mode: act
 #
 # FEATURE SWITCHES: one entry per feature name; absent means on unless the
 # host settings switch it off.
@@ -728,12 +736,15 @@ func LoadProfile(home, name string) (Profile, error) {
 // home-root memory.md; a pre-migration home that still holds agents/default also counts
 // its copy so the panel never shows a phantom zero between boots.
 func mainProfile(home string) Profile {
-	p := Profile{Name: DefaultAgentName, Dir: home, Mode: ModeNormal, Features: append([]string(nil), KnownFeatures...)}
+	p := Profile{Name: DefaultAgentName, Dir: home, Mode: ModeNormal, ActingMode: ActingAct, Features: append([]string(nil), KnownFeatures...)}
 	if data, err := os.ReadFile(AgentConfigPath(home, DefaultAgentName)); err == nil {
 		var cfg agentConfig
 		if yaml.Unmarshal(data, &cfg) == nil {
 			if ValidMode(strings.TrimSpace(cfg.Mode)) {
 				p.Mode = strings.TrimSpace(cfg.Mode)
+			}
+			if ValidActingMode(cfg.ActingMode) {
+				p.ActingMode = strings.TrimSpace(cfg.ActingMode)
 			}
 			if len(cfg.Switches) > 0 {
 				p.Switches = make(map[string]bool, len(cfg.Switches))
@@ -759,7 +770,7 @@ func mainProfile(home string) Profile {
 
 // loadProfile parses one existing agent home.
 func loadProfile(home, name string) Profile {
-	p := Profile{Name: name, Dir: AgentDir(home, name), Wake: true, Mode: ModeNormal, Features: append([]string(nil), KnownFeatures...)}
+	p := Profile{Name: name, Dir: AgentDir(home, name), Wake: true, Mode: ModeNormal, ActingMode: ActingAct, Features: append([]string(nil), KnownFeatures...)}
 	var inherit AgentInherit
 	if data, err := os.ReadFile(AgentConfigPath(home, name)); err == nil {
 		var cfg agentConfig
@@ -769,6 +780,9 @@ func loadProfile(home, name string) Profile {
 			p.ModelName = strings.TrimSpace(cfg.Provider.ModelName)
 			if ValidMode(strings.TrimSpace(cfg.Mode)) {
 				p.Mode = strings.TrimSpace(cfg.Mode)
+			}
+			if ValidActingMode(cfg.ActingMode) {
+				p.ActingMode = strings.TrimSpace(cfg.ActingMode)
 			}
 			if len(cfg.Switches) > 0 {
 				p.Switches = make(map[string]bool, len(cfg.Switches))

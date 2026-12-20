@@ -169,6 +169,7 @@ func (d *Delegate) Tools() map[string]core.Tool {
 				args["action"] = "status"
 				return d.runDelegate(ctx, args)
 			},
+			ReadOnly: true,
 		},
 	}
 }

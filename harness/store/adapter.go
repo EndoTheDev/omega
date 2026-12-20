@@ -2,9 +2,9 @@
 package store
 
 import (
-	"github.com/EndoTheDev/omega/agent"
 	"context"
 	"fmt"
+	"github.com/EndoTheDev/omega/agent"
 	"strings"
 
 	"github.com/EndoTheDev/omega/core"
@@ -28,7 +28,8 @@ func (p *searchToolProvider) Tools() map[string]core.Tool {
 				},
 				"required": []string{"query"},
 			},
-			Run: p.runSearch,
+			Run:      p.runSearch,
+			ReadOnly: true,
 		},
 	}
 }

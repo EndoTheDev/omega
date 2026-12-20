@@ -6,11 +6,13 @@ package agent
 //
 //  1. FIELD SET - name (the directory, identity set at create),
 //     description, system prompt, provider, model name, max turns,
-//     toggles, skills, tool_descriptions, mode, switches. Nothing else
-//     is agent state. tool_descriptions is a map of tool name ->
-//     replacement text: the manifest edit. A name the run does not
+//     toggles, skills, tool_descriptions, mode, acting_mode, switches.
+//     Nothing else is agent state. tool_descriptions is a map of tool
+//     name -> replacement text: the manifest edit. A name the run does not
 //     carry is dropped, so a typo can never invent a tool row. mode is
 //     the agent mode (normal or one-tool, absent means normal).
+//     acting_mode is the mode of acting (act, explain-only or dry-run,
+//     absent means act) - a second field, never an overload of mode.
 //     switches is the per-feature switch block keyed by feature name
 //     (absent means on unless a stronger level says off).
 //  2. SECRET-FREE PROVIDER - an agent names a provider INSTANCE that
@@ -79,6 +81,29 @@ func ModeOrDefault(value string) string {
 		return ModeNormal
 	}
 	return strings.TrimSpace(value)
+}
+
+// The three modes of acting: how much an agent may do on its own.
+const (
+	ActingAct         = "act"
+	ActingExplainOnly = "explain-only"
+	ActingDryRun      = "dry-run"
+)
+
+// ValidActingMode reports whether value names a mode of acting.
+func ValidActingMode(value string) bool {
+	v := strings.TrimSpace(value)
+	return v == ActingAct || v == ActingExplainOnly || v == ActingDryRun
+}
+
+// ActingModeOrDefault maps an absent or empty acting mode to act, which is the
+// behaviour every agent had before the setting existed.
+func ActingModeOrDefault(value string) string {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return ActingAct
+	}
+	return v
 }
 
 // KnownFeatures is the closed feature-name vocabulary the switches block accepts. The
@@ -187,6 +212,7 @@ type AgentConfigUpdates struct {
 	ModelName        *string
 	MaxTurns         *int
 	Mode             *string
+	ActingMode       *string
 	Toggles          *[]string
 	SkillsAllow      *[]string
 	Switches         *map[string]bool
@@ -214,6 +240,7 @@ var ScaffoldUnsetKeys = []string{
 	"provider.api_key",
 	"max_turns",
 	"mode",
+	"acting_mode",
 	"toggles",
 	"skills.allow",
 	"switches",
@@ -244,6 +271,8 @@ func updatesSetKey(u AgentConfigUpdates, key string) bool {
 		return u.MaxTurns != nil
 	case "mode":
 		return u.Mode != nil
+	case "acting_mode":
+		return u.ActingMode != nil
 	case "toggles":
 		return u.Toggles != nil
 	case "skills.allow":
@@ -409,6 +438,7 @@ type AgentConfigLayer struct {
 	ProviderInstance LayerValue
 	ModelName        LayerValue
 	Mode             LayerValue
+	ActingMode       LayerValue
 	MaxTurns         *int
 	// Toggles is the ENABLED capsule set. Empty (or absent) is the
 	// always-off default, never "inherit main's set".
@@ -438,6 +468,7 @@ type agentLayerFile struct {
 	Description  *string                  `yaml:"description"`
 	SystemPrompt *string                  `yaml:"system_prompt"`
 	Mode         *string                  `yaml:"mode"`
+	ActingMode   *string                  `yaml:"acting_mode"`
 	MaxTurns     any                      `yaml:"max_turns"`
 	Provider     *agentLayerProviderBlock `yaml:"provider"`
 	Toggles      *[]string                `yaml:"toggles"`
@@ -493,6 +524,7 @@ func ReadAgentConfigLayer(home, name string) (AgentConfigLayer, error) {
 	set(&lay.Description, raw.Description)
 	set(&lay.SystemPrompt, raw.SystemPrompt)
 	set(&lay.Mode, raw.Mode)
+	set(&lay.ActingMode, raw.ActingMode)
 	if raw.Provider != nil {
 		set(&lay.ProviderInstance, raw.Provider.Instance)
 		set(&lay.ModelName, raw.Provider.ModelName)
@@ -568,6 +600,12 @@ func validateAgentModeAndSwitches(u AgentConfigUpdates) error {
 		mode := strings.TrimSpace(*u.Mode)
 		if !ValidMode(mode) {
 			return &AgentConfigScaffoldError{Message: fmt.Sprintf("mode %q is not a mode (want %q or %q)", *u.Mode, ModeNormal, ModeOneTool)}
+		}
+	}
+	if u.ActingMode != nil {
+		acting := strings.TrimSpace(*u.ActingMode)
+		if !ValidActingMode(acting) {
+			return &AgentConfigScaffoldError{Message: fmt.Sprintf("acting_mode %q is not a mode of acting (want %q, %q or %q)", *u.ActingMode, ActingAct, ActingExplainOnly, ActingDryRun)}
 		}
 	}
 	if u.Switches != nil {
@@ -755,6 +793,9 @@ func UpdateAgentConfigLayer(home, name string, u AgentConfigUpdates) error {
 	}
 	if u.Mode != nil {
 		upsertScalar(mapping, "mode", strings.TrimSpace(*u.Mode))
+	}
+	if u.ActingMode != nil {
+		upsertScalar(mapping, "acting_mode", strings.TrimSpace(*u.ActingMode))
 	}
 	if u.Toggles != nil {
 		upsertSequence(mapping, "toggles", normalizeNames(*u.Toggles))

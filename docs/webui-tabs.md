@@ -158,8 +158,9 @@ The Agents tab is gone: the dock carries no `agents` view, and the left bar
   group where it stands.
 - **The agents come next.** `harness/store/ui/AgentChatList.vue` renders one
   row per agent home over `GET /agents`, the main agent included (its row
-  carries the `main` badge beside the name). A closed row shows the name and
-  the agent's description. A click on the name opens the newest chat with that
+  carries the `main` badge beside the name). A closed row shows the name, the
+  agent's acting mode in one word (`act`, `explain-only` or `dry-run`) and the
+  agent's description. A click on the name opens the newest chat with that
   agent (or brings its open tab to the front); an agent with no chat starts a
   new chat with that agent. The click never opens or closes the group - the
   arrow beside the name does that. The agent of the chat that is open is
@@ -232,8 +233,9 @@ The Agents tab is gone: the dock carries no `agents` view, and the left bar
     Create: the kind choice (`scaffold` -> `POST /agents`, `wake` ->
     `POST /agents/wake`, `clone` -> `POST /agents` with `inherit_from` - the
     CLONE law's materialized copy at birth), name, description, the
-    kind-conditional fields, the model picker, the one-tool mode switch and
-    the four lists: features, tools, skills and `copy from the main agent`.
+    kind-conditional fields, the model picker, the one-tool mode switch, the
+    acting mode select (`act`, `explain only`, `dry run`) and the four lists:
+    features, tools, skills and `copy from the main agent`.
     The form reads the main agent's row once when it opens and every box the
     main agent has on starts on (`seedCreateFromMain`): features unless the
     main switch is false, tools from its `toggles` (`trust` is one box of that
@@ -249,13 +251,15 @@ The Agents tab is gone: the dock carries no `agents` view, and the left bar
     same pane pre-filled with the 0.17.3 definition fields (description,
     system prompt, referenced
     provider instance, model, maximum turns, toggles/tools, skills allowlist,
-    copy kinds) plus the one-tool mode switch and the feature switches. The
+    copy kinds) plus the one-tool mode switch, the acting mode select and the
+    feature switches. The
     provider is one row. The model is the chat's searchable `ModelSelect` with
     the inherit row on: the inherited model is the default and shows as `main`
     with the model name in the grey line under it. The one-tool mode is a
     switch (the kit's `Switch` through `SwitchControl.vue`), off by default,
     with one grey line saying that off means the normal mode with the selected
-    tools. The features, tools, skills and `copy from the main agent` lists
+    tools. The acting mode is a three-value select: `act` (the default), `explain
+    only` or `dry run`, with one grey line under it. The features, tools, skills and `copy from the main agent` lists
     fill the form in three checkbox columns on a wide pane (two and then one
     as it narrows). Each list carries a count line (`agentCountLine`, for
     example `Tools: 15 of 15 on`) and two small buttons, `all on` and

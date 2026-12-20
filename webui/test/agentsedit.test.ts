@@ -57,6 +57,7 @@ function draft(over: Partial<AgentEditDraft> = {}): AgentEditDraft {
     skills_allow: [],
     inherit,
     mode: "normal",
+    acting_mode: "act",
     switches: {},
     ...over,
   };
@@ -167,10 +168,11 @@ test("switchesFrom seeds every served feature and offSwitches keeps only the fal
   assert.deepEqual(switchesFrom({ ...saved }), {}, "no served features, no switches");
 });
 
-test("a clone source seeds the create draft's mode, switches and lists", () => {
+test("a clone source seeds the create draft's mode, acting mode, switches and lists", () => {
   const row: OmegaAgent = {
     ...saved,
     mode: "one-tool",
+    acting_mode: "dry-run",
     switches: { "the board": false },
     features: ["memory", "the board"],
     toggles: ["cron", "trust"],
@@ -179,6 +181,7 @@ test("a clone source seeds the create draft's mode, switches and lists", () => {
   };
   const draft = seedCloneFromSource(emptyCreateDraft(), row);
   assert.equal(draft.mode, "one-tool", "the clone keeps its source's mode");
+  assert.equal(draft.acting_mode, "dry-run", "the clone keeps its source's acting mode");
   assert.deepEqual(draft.switches, { memory: true, "the board": false });
   assert.deepEqual(draft.toggles, ["cron", "trust"]);
   assert.deepEqual(draft.skills_allow, ["probe"]);
@@ -188,6 +191,7 @@ test("a clone source seeds the create draft's mode, switches and lists", () => {
     body: {
       name: "copy",
       mode: "one-tool",
+      acting_mode: "dry-run",
       switches: { "the board": false },
       description: "",
       inherit_from: "scout",
@@ -196,6 +200,41 @@ test("a clone source seeds the create draft's mode, switches and lists", () => {
   // absent mode reads normal; every served feature defaults on
   const plain = seedCloneFromSource(emptyCreateDraft(), { ...saved, features: ["memory"] });
   assert.equal(plain.mode, "normal");
+  assert.equal(plain.acting_mode, "act", "an existing source with no acting mode is act");
   assert.deepEqual(plain.switches, { memory: true });
   assert.deepEqual(plain.toggles, []);
+});
+
+// the modes of acting on the edit wire: a second field beside mode, never an overload --
+
+test("an existing agent with no acting mode writes nothing and reads act", () => {
+  const seeded = editDraftFrom(saved, chips);
+  assert.equal(seeded.acting_mode, "act");
+  assert.equal(editRequest(seeded, saved, chips), null, "the existing agent's draft is unchanged");
+});
+
+test("acting mode rides the PUT only when it changed, and the agent mode is untouched", () => {
+  const seeded = editDraftFrom({ ...saved, mode: "one-tool", acting_mode: "act" }, chips);
+  assert.deepEqual(
+    editRequest({ ...seeded, acting_mode: "explain-only" }, { ...saved, mode: "one-tool", acting_mode: "act" }, chips),
+    { acting_mode: "explain-only" },
+  );
+  assert.deepEqual(
+    editRequest({ ...seeded, acting_mode: "dry-run" }, { ...saved, mode: "one-tool", acting_mode: "act" }, chips),
+    { acting_mode: "dry-run" },
+  );
+  // both fields in one save: each rides its own key, neither folds into the other
+  assert.deepEqual(
+    editRequest({ ...seeded, mode: "normal", acting_mode: "dry-run" }, { ...saved, mode: "one-tool", acting_mode: "act" }, chips),
+    { mode: "normal", acting_mode: "dry-run" },
+  );
+});
+
+test("a new agent starts in act, and a clone carries its source's acting mode", () => {
+  assert.equal(emptyCreateDraft().acting_mode, "act", "a new agent starts in act");
+  const req = createRequest(emptyCreateDraft());
+  assert.equal(req, null);
+  const fresh = createRequest({ ...emptyCreateDraft(), name: "scout" });
+  assert.ok(fresh);
+  assert.equal(fresh!.body.acting_mode, "act");
 });

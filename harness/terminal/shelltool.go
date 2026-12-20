@@ -66,6 +66,7 @@ func (p *ShellProvider) Tools() map[string]core.Tool {
 			Parameters:  emptyParams(),
 			Run:         p.List,
 			GatedBy:     shellGateModule,
+			ReadOnly:    true,
 		},
 		"shell.read": {
 			Description: "Tail one shell's log by id - live while it runs, and still there after it exits (the log survives the shell; that post-mortem read is the point of keeping it).\nThe tail, never the whole log (context law).",
@@ -77,8 +78,9 @@ func (p *ShellProvider) Tools() map[string]core.Tool {
 				},
 				"required": []string{"id"},
 			},
-			Run:     p.Read,
-			GatedBy: shellGateModule,
+			Run:      p.Read,
+			GatedBy:  shellGateModule,
+			ReadOnly: true,
 		},
 		"shell.kill": {
 			Description: "Stop one running shell by id: SIGTERM first, escalating to SIGKILL after the grace period.\nIts log stays readable afterwards.",

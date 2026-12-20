@@ -32,6 +32,7 @@ type Agent struct {
 	disabledTools    map[string]bool
 	toolDescriptions map[string]string // the agent config's tool_descriptions overrides (tpMu-guarded)
 	mode             string            // the agent mode: normal or one-tool (tpMu-guarded)
+	actingMode       string            // the mode of acting: act, explain-only or dry-run (tpMu-guarded)
 	store            StoreProvider     // session store for the chat's recorded mode (tpMu-guarded)
 	approvals        ApprovalProvider  // smart-approval seam snapshot (tpMu-guarded)
 	maxTurns         int
@@ -283,6 +284,24 @@ func (a *Agent) Mode() string {
 		return ModeNormal
 	}
 	return a.mode
+}
+
+// SetActingMode installs the agent's mode of acting (act, explain-only or dry-run). An
+// empty value is act, the behaviour every agent had before the setting existed.
+func (a *Agent) SetActingMode(mode string) {
+	a.tpMu.Lock()
+	defer a.tpMu.Unlock()
+	a.actingMode = ActingModeOrDefault(mode)
+}
+
+// ActingMode returns the agent's current mode of acting.
+func (a *Agent) ActingMode() string {
+	a.tpMu.RLock()
+	defer a.tpMu.RUnlock()
+	if a.actingMode == "" {
+		return ActingAct
+	}
+	return a.actingMode
 }
 
 // SetSessionStore installs the store a run reads its session's recorded mode from.
@@ -690,6 +709,7 @@ type AgentOptions struct {
 func NewFromContext(ctx *Context, opts AgentOptions) *Agent {
 	ag := NewAgent(bindNeed[Provider](ctx, "provider"), nil, opts.MaxTurns)
 	ag.SetMode(ModeOrDefault(ctx.AgentMode))
+	ag.SetActingMode(ActingModeOrDefault(ctx.AgentActingMode))
 	ag.SetAgentName(ctx.AgentName)
 	ag.SetToolProviders(ctx.ToolProviders)
 	ag.SetDisabledTools(ctx.DisabledTools)
@@ -935,6 +955,7 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 			Messages:           messages,
 			Tools:              runTools,
 			Mode:               mode,
+			ActingMode:         a.ActingMode(),
 			Captioner:          a.captioner,
 			ToolProviders:      toolProviders,
 			DisabledTools:      disabledList,

@@ -235,6 +235,7 @@ func (ar *agentRoutes) handleAgents(w http.ResponseWriter, r *http.Request) {
 			Description string           `json:"description"`
 			ModelName   *string          `json:"model_name"`
 			Mode        *string          `json:"mode"`
+			ActingMode  *string          `json:"acting_mode"`
 			Switches    *map[string]bool `json:"switches"`
 			InheritFrom string           `json:"inherit_from"`
 		}
@@ -246,7 +247,7 @@ func (ar *agentRoutes) handleAgents(w http.ResponseWriter, r *http.Request) {
 		from := strings.TrimSpace(req.InheritFrom)
 		// The definition fields are refused BEFORE the home exists: a bad mode or an
 		// unknown feature leaves nothing on disk.
-		if err := newAgentSettingsRefusal(req.Mode, req.Switches); err != nil {
+		if err := newAgentSettingsRefusal(req.Mode, req.ActingMode, req.Switches); err != nil {
 			httpError(w, http.StatusBadRequest, "invalid request: %v", err)
 			return
 		}
@@ -263,11 +264,12 @@ func (ar *agentRoutes) handleAgents(w http.ResponseWriter, r *http.Request) {
 			httpError(w, http.StatusConflict, "scaffold agent: %v", err)
 			return
 		}
-		if req.ModelName != nil || req.Mode != nil || req.Switches != nil {
+		if req.ModelName != nil || req.Mode != nil || req.ActingMode != nil || req.Switches != nil {
 			updates := agent.AgentConfigUpdates{
-				ModelName: req.ModelName,
-				Mode:      req.Mode,
-				Switches:  req.Switches,
+				ModelName:  req.ModelName,
+				Mode:       req.Mode,
+				ActingMode: req.ActingMode,
+				Switches:   req.Switches,
 			}
 			if err := agent.UpdateAgentConfigLayer(ar.home, name, updates); err != nil {
 				// A failed save changes nothing: the half-built home goes with the error.
@@ -287,12 +289,15 @@ func (ar *agentRoutes) handleAgents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// newAgentSettingsRefusal checks the create-time definition fields (mode, feature
-// switches) before the home is scaffolded: the PUT lane's own vocabulary, one message
-// shape, refused before anything is written.
-func newAgentSettingsRefusal(mode *string, switches *map[string]bool) error {
+// newAgentSettingsRefusal checks the create-time definition fields (mode, acting mode,
+// feature switches) before the home is scaffolded: the PUT lane's own vocabulary, one
+// message shape, refused before anything is written.
+func newAgentSettingsRefusal(mode, actingMode *string, switches *map[string]bool) error {
 	if mode != nil && !agent.ValidMode(strings.TrimSpace(*mode)) {
 		return fmt.Errorf("mode %q is not a mode (want %q or %q)", *mode, agent.ModeNormal, agent.ModeOneTool)
+	}
+	if actingMode != nil && !agent.ValidActingMode(*actingMode) {
+		return fmt.Errorf("acting_mode %q is not a mode of acting (want %q, %q or %q)", *actingMode, agent.ActingAct, agent.ActingExplainOnly, agent.ActingDryRun)
 	}
 	if switches != nil {
 		for feature := range *switches {
@@ -381,6 +386,7 @@ func (ar *agentRoutes) handleAgentUpdate(w http.ResponseWriter, r *http.Request)
 		SystemPrompt     *string             `json:"system_prompt"`
 		MaxTurns         *int                `json:"max_turns"`
 		Mode             *string             `json:"mode"`
+		ActingMode       *string             `json:"acting_mode"`
 		Toggles          *[]string           `json:"toggles"`
 		SkillsAllow      *[]string           `json:"skills_allow"`
 		Switches         *map[string]bool    `json:"switches"`
@@ -404,6 +410,7 @@ func (ar *agentRoutes) handleAgentUpdate(w http.ResponseWriter, r *http.Request)
 		SystemPrompt:     req.SystemPrompt,
 		MaxTurns:         req.MaxTurns,
 		Mode:             req.Mode,
+		ActingMode:       req.ActingMode,
 		Toggles:          req.Toggles,
 		SkillsAllow:      req.SkillsAllow,
 		Switches:         req.Switches,

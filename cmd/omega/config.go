@@ -89,6 +89,9 @@ type Config struct {
 	// Mode is the agent mode (normal or one-tool): the home config is the main agent's
 	// definition layer, and ApplyAgentLayer overlays a secondary agent's mode here.
 	Mode string `yaml:"mode"`
+	// ActingMode is the agent's mode of acting (act, explain-only or dry-run): the same
+	// definition layer carries it, and an absent key means act.
+	ActingMode string `yaml:"acting_mode"`
 	// Switches is the per-feature switches block (feature name -> on/off). Absent means
 	// on unless a stronger level says off.
 	Switches map[string]bool `yaml:"switches,omitempty"`
@@ -1157,6 +1160,9 @@ func (c Config) Validate() error {
 	}
 	if strings.TrimSpace(c.Mode) != "" && !agent.ValidMode(strings.TrimSpace(c.Mode)) {
 		return fmt.Errorf("config: mode must be %q or %q, got %q", agent.ModeNormal, agent.ModeOneTool, c.Mode)
+	}
+	if strings.TrimSpace(c.ActingMode) != "" && !agent.ValidActingMode(c.ActingMode) {
+		return fmt.Errorf("config: acting_mode must be %q, %q or %q, got %q", agent.ActingAct, agent.ActingExplainOnly, agent.ActingDryRun, c.ActingMode)
 	}
 	for feature := range c.Switches {
 		if !agent.KnownFeature(feature) {

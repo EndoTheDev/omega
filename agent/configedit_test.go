@@ -690,3 +690,87 @@ func TestDeleteAgentHomeLockedKeepsTheHomeWhole(t *testing.T) {
 		t.Fatalf("the agent stopped loading after a refused delete: %v", lerr)
 	}
 }
+
+// TestActingModeLayerAndExistingAgents pins the acting_mode field: a layer without it
+// reads act (every existing agent keeps today's behaviour), writing it leaves the
+// existing mode field untouched, an invalid value is refused without a write, and unset
+// removes it again.
+func TestActingModeLayerAndExistingAgents(t *testing.T) {
+	home := t.TempDir()
+	homeConfig(t, home)
+	if err := ScaffoldAgent(home, "scout", "probe duty"); err != nil {
+		t.Fatal(err)
+	}
+	// An existing agent: a mode field only, no acting_mode.
+	if err := os.WriteFile(AgentConfigPath(home, "scout"), []byte("mode: one-tool\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lay, err := ReadAgentConfigLayer(home, "scout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lay.ActingMode.Set {
+		t.Errorf("existing agent acting_mode = %+v, want absent", lay.ActingMode)
+	}
+	if got := ActingModeOrDefault(lay.ActingMode.Value); got != ActingAct {
+		t.Errorf("existing agent acting mode = %q, want act", got)
+	}
+	p, err := LoadProfile(home, "scout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ActingMode != ActingAct || p.Mode != ModeOneTool {
+		t.Errorf("existing agent profile = acting %q mode %q, want act/one-tool", p.ActingMode, p.Mode)
+	}
+	// Editing another field of an existing agent leaves acting_mode absent and mode alone.
+	if err := UpdateAgentConfigLayer(home, "scout", AgentConfigUpdates{Description: strPtr("night watch")}); err != nil {
+		t.Fatalf("update description: %v", err)
+	}
+	if body := readConfigBody(t, home, "scout"); strings.Contains(body, "acting_mode") {
+		t.Errorf("a description edit invented acting_mode:\n%s", body)
+	}
+	p, _ = LoadProfile(home, "scout")
+	if p.ActingMode != ActingAct || p.Mode != ModeOneTool {
+		t.Errorf("after description edit profile = acting %q mode %q, want act/one-tool", p.ActingMode, p.Mode)
+	}
+	// Writing acting_mode never changes what the mode field does.
+	if err := UpdateAgentConfigLayer(home, "scout", AgentConfigUpdates{ActingMode: strPtr(ActingDryRun)}); err != nil {
+		t.Fatalf("write acting_mode: %v", err)
+	}
+	lay, _ = ReadAgentConfigLayer(home, "scout")
+	if !lay.ActingMode.Set || lay.ActingMode.Value != ActingDryRun {
+		t.Errorf("acting_mode = %+v, want dry-run", lay.ActingMode)
+	}
+	if !lay.Mode.Set || lay.Mode.Value != ModeOneTool {
+		t.Errorf("acting_mode write changed the mode field: %+v", lay.Mode)
+	}
+	p, _ = LoadProfile(home, "scout")
+	if p.ActingMode != ActingDryRun || p.Mode != ModeOneTool {
+		t.Errorf("profile after acting write = acting %q mode %q, want dry-run/one-tool", p.ActingMode, p.Mode)
+	}
+	// An invalid acting mode is refused and nothing lands on disk.
+	var refusal *AgentConfigScaffoldError
+	err = UpdateAgentConfigLayer(home, "scout", AgentConfigUpdates{ActingMode: strPtr("bogus")})
+	if !errors.As(err, &refusal) {
+		t.Fatalf("invalid acting_mode error = %v, want AgentConfigScaffoldError", err)
+	}
+	if body := readConfigBody(t, home, "scout"); strings.Contains(body, "bogus") || !strings.Contains(body, "acting_mode: dry-run") {
+		t.Errorf("a refused acting_mode write changed the file:\n%s", body)
+	}
+	// unset removes the key and the agent is back to act.
+	if err := UpdateAgentConfigLayer(home, "scout", AgentConfigUpdates{Unset: []string{"acting_mode"}}); err != nil {
+		t.Fatalf("unset acting_mode: %v", err)
+	}
+	lay, _ = ReadAgentConfigLayer(home, "scout")
+	if lay.ActingMode.Set || ActingModeOrDefault(lay.ActingMode.Value) != ActingAct {
+		t.Errorf("acting_mode after unset = %+v, want absent/act", lay.ActingMode)
+	}
+	// main's home config without acting_mode reads act too.
+	q, err := LoadProfile(home, DefaultAgentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.ActingMode != ActingAct {
+		t.Errorf("default agent absent acting_mode = %q, want act", q.ActingMode)
+	}
+}

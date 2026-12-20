@@ -8,6 +8,8 @@ export interface OmegaAgent {
   model_name?: string;
   /** normal or one-tool - the run's tool list; absent reads normal. */
   mode?: string;
+  /** act, explain-only or dry-run - how much the agent may do on its own; absent reads act. */
+  acting_mode?: string;
   /** per-feature overrides: absent (or a feature absent) means on. */
   switches?: Record<string, boolean>;
   /** the closed feature-name vocabulary the host serves on every row. */
@@ -99,6 +101,32 @@ export function agentModeOf(a: Pick<OmegaAgent, "mode">): AgentMode {
   return a.mode === "one-tool" ? "one-tool" : "normal";
 }
 
+// the three modes of acting (agent/configedit.go): act, explain-only or dry-run. A
+// second field beside the agent mode, never an overload of it.
+export const AGENT_ACTING_MODES = ["act", "explain-only", "dry-run"] as const;
+export type ActingMode = (typeof AGENT_ACTING_MODES)[number];
+
+export function agentActingModeOf(a: Pick<OmegaAgent, "acting_mode">): ActingMode {
+  const m = a.acting_mode;
+  return m === "explain-only" || m === "dry-run" ? m : "act";
+}
+
+export function agentActingModeLabel(mode: ActingMode): string {
+  switch (mode) {
+    case "explain-only":
+      return "explain only";
+    case "dry-run":
+      return "dry run";
+    default:
+      return "act";
+  }
+}
+
+/** the one-word badge the chat shows beside the agent's name (the mode token). */
+export function agentActingBadge(a: Pick<OmegaAgent, "acting_mode">): string {
+  return agentActingModeOf(a);
+}
+
 /** the feature list a switch renders: the roster row's features, deduped in order. */
 export function agentFeatures(a: Pick<OmegaAgent, "features">): string[] {
   return [...new Set(a.features ?? [])];
@@ -152,6 +180,7 @@ export interface AgentCreateDraft {
   description: string;
   model_name: string;
   mode: AgentMode;
+  acting_mode: ActingMode;
   switches: Record<string, boolean>;
   toggles: string[];
   skills_allow: string[];
@@ -174,6 +203,7 @@ export function emptyCreateDraft(): AgentCreateDraft {
     description: "",
     model_name: "",
     mode: "normal",
+    acting_mode: "act",
     switches: {},
     toggles: [],
     skills_allow: [],
@@ -213,11 +243,20 @@ export function seedCloneFromSource(
   d: AgentCreateDraft,
   row: Pick<
     OmegaAgent,
-    "name" | "mode" | "features" | "switches" | "toggles" | "skills_allow" | "inherits" | "skills"
+    | "name"
+    | "mode"
+    | "acting_mode"
+    | "features"
+    | "switches"
+    | "toggles"
+    | "skills_allow"
+    | "inherits"
+    | "skills"
   >,
   offeredTools: readonly string[] = [],
 ): AgentCreateDraft {
   d.mode = row.mode === "one-tool" ? "one-tool" : "normal";
+  d.acting_mode = agentActingModeOf(row);
   return seedCreateFromMain(d, row, offeredTools);
 }
 
@@ -248,12 +287,12 @@ export function createRequest(
   return { path: "/agents", body: { ...createDefinitionBody(d, name), description: d.description } };
 }
 
-/** the definition half of a create body: name, model (when named), mode, the off switches. */
+/** the definition half of a create body: name, model (when named), mode, acting mode, the off switches. */
 function createDefinitionBody(
   d: AgentCreateDraft,
   name: string,
 ): Record<string, unknown> {
-  const body: Record<string, unknown> = { name, mode: d.mode };
+  const body: Record<string, unknown> = { name, mode: d.mode, acting_mode: d.acting_mode };
   const model = d.model_name.trim();
   if (model) body.model_name = model;
   const off = offSwitches(d.switches);
@@ -274,6 +313,7 @@ export function createFollowUp(
   const body: Record<string, unknown> = {};
   if (d.kind === "wake") {
     body.mode = d.mode;
+    body.acting_mode = d.acting_mode;
     const model = d.model_name.trim();
     if (model) body.model_name = model;
     const description = d.description.trim();
@@ -341,6 +381,7 @@ export interface AgentEditDraft {
   skills_allow: readonly string[];
   inherit: Record<AgentInheritKind, boolean>;
   mode: AgentMode;
+  acting_mode: ActingMode;
   switches: Record<string, boolean>;
 }
 
@@ -350,6 +391,7 @@ export interface AgentEditTarget {
   skills_allow?: readonly string[];
   inherits?: readonly string[];
   mode?: string;
+  acting_mode?: string;
   switches?: Record<string, boolean>;
 }
 
@@ -371,6 +413,7 @@ export function editDraftFrom(p: OmegaAgent, chips: readonly FieldChip[]): Agent
     skills_allow: [...(p.skills_allow ?? [])],
     inherit,
     mode: agentModeOf(p),
+    acting_mode: agentActingModeOf(p),
     switches: switchesFrom(p),
   };
 }
@@ -410,6 +453,9 @@ export function editRequest(
   );
   if (inheritChanged) body.inherit = { ...d.inherit };
   if (d.mode !== (saved.mode === "one-tool" ? "one-tool" : "normal")) body.mode = d.mode;
+  if (d.acting_mode !== agentActingModeOf({ acting_mode: saved.acting_mode })) {
+    body.acting_mode = d.acting_mode;
+  }
   if (!sameSwitches(d.switches, saved.switches ?? {})) body.switches = offSwitches(d.switches);
   if (unset.length) body.unset = unset;
   return Object.keys(body).length ? body : null;

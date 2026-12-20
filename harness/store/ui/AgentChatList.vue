@@ -73,6 +73,9 @@
                 :title="c.id">{{ chatTitle(c) }}</span>
               <span class="agentchat-chat-agent">{{ c.agent }}</span>
               <span
+                class="agentchat-acting"
+                :title="`acting mode: ${agentActingModeLabel(agentActingModeOfByName(c.agent))}`">{{ agentActingBadgeByName(c.agent) }}</span>
+              <span
                 v-if="chatAge(c)"
                 class="agentchat-chat-time">{{ chatAge(c) }}</span>
             </li>
@@ -106,6 +109,9 @@
                 @click.stop="openAgentChat(group.agent.name)">
                 {{ group.agent.name }}
               </button>
+              <span
+                class="agentchat-acting"
+                :title="`acting mode: ${agentActingModeLabel(agentActingModeOf(group.agent))}`">{{ agentActingBadge(group.agent) }}</span>
               <span
                 v-if="group.agent.name === DefaultAgentName"
                 class="agentchat-main-badge"
@@ -257,6 +263,9 @@
     AGENT_FORM_OPEN_EVENT,
     AGENTS_CHANGED_EVENT,
     SESSION_TITLE_EVENT,
+    agentActingBadge,
+    agentActingModeLabel,
+    agentActingModeOf,
     agentChatRows,
     agentChatsHaveLess,
     agentChatsHaveMore,
@@ -339,6 +348,14 @@
         ? mainAgentChatRows(props.sessions)
         : agentChatRows(agentChats[name] ?? [], props.sessions);
     return rows.map(applyOverride);
+  }
+
+  /** the roster row's acting mode, read from the loaded agent list. */
+  function agentActingModeOfByName(name: string) {
+    return agentActingModeOf(agents.value.find((a) => a.name === name) ?? {});
+  }
+  function agentActingBadgeByName(name: string): string {
+    return agentActingBadge({ acting_mode: agentActingModeOfByName(name) });
   }
 
   const orderedGroups = computed<AgentChatGroup[]>(() =>
@@ -907,6 +924,16 @@
     color: var(--accent);
   }
   .agentchat-main-badge {
+    flex: none;
+    background: var(--z2);
+    border-radius: 4px;
+    color: var(--text-dim);
+    font-size: 9px;
+    letter-spacing: 0.04em;
+    padding: 1px 5px;
+    text-transform: lowercase;
+  }
+  .agentchat-acting {
     flex: none;
     background: var(--z2);
     border-radius: 4px;

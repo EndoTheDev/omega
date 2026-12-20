@@ -112,6 +112,14 @@ func ApplyAgentLayer(cfg *Config, home, name string) error {
 	if lay.Mode.Set {
 		cfg.Mode = lay.Mode.Value
 	}
+	// ACTING MODE: every agent has its own; absent means act, never main's setting.
+	if lay.ActingMode.Set && !agent.ValidActingMode(lay.ActingMode.Value) {
+		return fmt.Errorf("agent config %s: acting_mode %q is not a mode of acting (want %q, %q or %q)", name, lay.ActingMode.Value, agent.ActingAct, agent.ActingExplainOnly, agent.ActingDryRun)
+	}
+	cfg.ActingMode = ""
+	if lay.ActingMode.Set {
+		cfg.ActingMode = lay.ActingMode.Value
+	}
 	for feature := range lay.Switches {
 		if !agent.KnownFeature(feature) {
 			return fmt.Errorf("agent config %s: switches names unknown feature %q (want one of: %s)", name, feature, strings.Join(agent.KnownFeatures, ", "))

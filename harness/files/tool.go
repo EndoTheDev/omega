@@ -37,7 +37,8 @@ func (p *FileProvider) Tools() map[string]core.Tool {
 				"offset": prop("integer", "1-based first line to read (default 1)."),
 				"limit":  prop("integer", "Max lines to read (default all)."),
 			}, "path"),
-			Run: p.RunReadFile,
+			Run:      p.RunReadFile,
+			ReadOnly: true,
 		},
 		"files.write": {
 			Description: "Write content to a file, creating parent directories as needed.",

@@ -20,6 +20,10 @@ type Context struct {
 	// from the agent layer so every agent built off this Context runs in the same mode.
 	AgentMode string
 
+	// AgentActingMode is the serving agent's mode of acting (act, explain-only or
+	// dry-run). The host sets it from the agent layer; empty means act.
+	AgentActingMode string
+
 	// AgentName is the secondary agent home's folder name. The host sets it from the
 	// applied agent layer; empty is the main agent (the home root), whose prompt keeps
 	// its main opening line.

@@ -124,7 +124,8 @@ func (p *SearchProvider) Tools() map[string]core.Tool {
 				},
 				"required": []string{"pattern"},
 			},
-			Run: p.RunGrep,
+			Run:      p.RunGrep,
+			ReadOnly: true,
 		},
 		"files.glob": {
 			Description: "List paths matching a name pattern under a directory. The pattern matches the path relative to the root; * stays within one directory level, ** crosses levels, ? matches one character. VCS metadata, dependency and build dirs (.git, node_modules, .cache, dist, ...) are pruned by default; set include_ignored to search inside them.",
@@ -138,7 +139,8 @@ func (p *SearchProvider) Tools() map[string]core.Tool {
 				},
 				"required": []string{"pattern"},
 			},
-			Run: p.RunGlob,
+			Run:      p.RunGlob,
+			ReadOnly: true,
 		},
 	}
 }

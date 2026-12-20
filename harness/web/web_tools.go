@@ -77,6 +77,7 @@ func (t *webTools) Tools() map[string]core.Tool {
 				args["action"] = "search"
 				return t.runWeb(ctx, args)
 			},
+			ReadOnly: true,
 		},
 		"web.fetch": {
 			Description: webFetchDesc,
@@ -94,6 +95,7 @@ func (t *webTools) Tools() map[string]core.Tool {
 				args["action"] = "fetch"
 				return t.runWeb(ctx, args)
 			},
+			ReadOnly: true,
 		},
 	}
 }
