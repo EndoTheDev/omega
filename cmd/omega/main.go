@@ -208,6 +208,8 @@ func dispatchCommand(sub string, args, rest, appendPrompts []string, trust trust
 		})
 	case "health":
 		return jsonGuard("health", func() error { return cmdHealth(parseConfigFlag(rest)) })
+	case "doctor":
+		return jsonGuard("doctor", func() error { return cmdDoctor(parseConfigFlag(rest)) })
 	case "ps":
 		return jsonGuard("ps", func() error { return cmdPS(parseConfigFlag(rest), rest) })
 	case "stop":
@@ -285,7 +287,7 @@ type desktopRecord struct {
 // `--help`, its own argv parse) while living in cmd/omega, where the one config.yaml
 // writer (writeDisabled) already sits.
 var rootSubcommands = []string{
-	"setup", "serve", "desktop", "run", "health", "export", "insights",
+	"setup", "serve", "desktop", "run", "health", "doctor", "export", "insights",
 	"agents", "settings", "update", "rollback", "chat", "ps", "stop",
 }
 
