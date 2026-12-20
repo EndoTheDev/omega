@@ -95,9 +95,8 @@ step "ok: created $CONT_NAME"
 # card t_5df01d0f: a SECOND agent home. Two agent chats are two chats
 # only if their session IDs differ, and the id is what the roster row
 # opens, the store router resolves and the shell's dedupe keys on - so
-# the pair IS the fixture for the collision below. The name differs in
-# its first 8 characters (the chat tab title's id prefix) so the two
-# chips are told apart by the same text an operator reads.
+# the pair IS the fixture for the collision below. The name carries the
+# jrn-b- prefix, so the two rows and their ids never collide.
 CONT_NAME2="jrn-b-${runtag}"
 resp2=$(curl -s -X POST "${JOURNEY_BASE_URL}/agents/wake" \
         -H 'Content-Type: application/json' \
@@ -224,6 +223,12 @@ active_row() {
   jsq '(() => { const r = document.querySelector(".agentchat-agent.open .agentchat-chat.active"); if (!r) return ""; const g = r.closest(".agentchat-agent"); return g ? g.getAttribute("data-agent") : ""; })()' 2>&1 | tail -1 | tr -d '"'
 }
 dock_tabs() { jsq 'document.querySelectorAll(".dock-pane .dock-tab").length' 2>&1 | tail -1; }
+# dock_newchat: the dock chips that read "New chat" - the ruled name of a
+# chat without a title (card t_c6504a6d; a technical id is never a title).
+dock_newchat() {
+  jsq '(() => [...document.querySelectorAll(".dock-pane .dock-tab")].filter(x =>
+    (((x.getAttribute("aria-label") || "") || x.title || x.querySelector(".dock-tab-title")?.textContent || x.textContent || "").trim() === "New chat")).length)()' 2>&1 | tail -1
+}
 # open_agent_row <name> <session-id>: open that agent's group when closed,
 # then click its chat row. Polls until the click lands (the group's chats
 # load from the agent's own /sessions read after the group opens).
@@ -232,11 +237,16 @@ open_agent_row() {
 }
 
 tabs0=$(dock_tabs)
+# the main chat pane boots holding a draft chat tab, so the "New chat" chip
+# count is asserted as a DELTA from this baseline, never as an absolute.
+nc0=$(dock_newchat)
 got=$(open_agent_row "$CONT_NAME" "$ID_A")
 assert_eq "${got//\"/}" "1" "A's agent row opens its chat row"
 wait_js "location.pathname === \"/chat/$ID_A\"" 15
 tabsA=$(dock_tabs)
 assert_eq "$tabsA" "$((tabs0 + 1))" "A's row opens ONE chat tab bound to A's session"
+ncA=$(dock_newchat)
+assert_eq "$ncA" "$((nc0 + 1))" "A's untitled chat chip reads New chat (one more New chat chip)"
 assert_eq "$(active_row)" "$CONT_NAME" "A's row wears the accent once its chat is open"
 step "ok: A ($CONT_NAME) opened its own chat ($ID_A)"
 
@@ -247,20 +257,23 @@ assert_eq "${got//\"/}" "1" "B's agent row opens its chat row"
 wait_js "location.pathname === \"/chat/$ID_B\"" 15
 tabsB=$(dock_tabs)
 assert_eq "$tabsB" "$((tabsA + 1))" "B's row mints its OWN chat tab (no dedupe onto A's)"
+ncB=$(dock_newchat)
+assert_eq "$ncB" "$((ncA + 1))" "B's untitled chat chip reads New chat too (one more New chat chip)"
 assert_eq "$(active_row)" "$CONT_NAME2" "the accent follows the open agent - B's row, not A's"
 step "ok: B ($CONT_NAME2) opened its own chat ($ID_B)"
 
-# Both agent chats are open, one chip each: the tab title falls back to
-# the session id's prefix for a session the sidebar list does not carry,
-# and the two names differ in their first eight characters by design.
+# Both agent chats stay open, one chip each, and both chips read
+# "New chat": a chat without a title shows "New chat" in the list and in
+# the tab, and no technical id is shown as a title on any surface.
 prefix_a=$(printf '%s' "$ID_A" | cut -c1-8)
 prefix_b=$(printf '%s' "$ID_B" | cut -c1-8)
-both=$(jsq '(() => {
+leak=$(jsq '(() => {
+  const needles = ["'"$prefix_a"'", "'"$prefix_b"'"];
   const titles = [...document.querySelectorAll(".dock-pane .dock-tab")].map(x =>
     ((x.getAttribute("aria-label") || "") || x.title || x.querySelector(".dock-tab-title")?.textContent || x.textContent || "").trim());
-  return (titles.some(s => s.startsWith("'"$prefix_a"'")) && titles.some(s => s.startsWith("'"$prefix_b"'"))) ? 1 : 0;
+  return titles.filter(s => needles.some(n => s.includes(n))).length;
 })()' 2>&1 | tail -1)
-assert_eq "$both" "1" "both agent chats stay open, one dock chip each ($prefix_a + $prefix_b)"
+assert_eq "$leak" "0" "no dock chip title shows a session id prefix ($prefix_a + $prefix_b)"
 
 assert_no_console_errors
 step "GREEN: agents roster (merged agents-and-chats list) journey"
