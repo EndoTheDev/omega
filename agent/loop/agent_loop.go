@@ -183,6 +183,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			ProjectContext: opts.PromptContext,
 			Custom:         opts.PromptCustom,
 			Append:         opts.PromptAppend,
+			AgentName:      opts.AgentName,
 			DisabledTools:  fold,
 		}
 		// A builder that can name its parts reports them beside the text; the capture

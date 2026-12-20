@@ -167,6 +167,9 @@ type PromptBuildOptions struct {
 	ProjectContext string   // AGENTS.md contents, already trust-gated by Go
 	Custom         string   // user-supplied prompt from config, may be empty
 	Append         []string // extra prompts from --append-system-prompt, may be nil
+	// AgentName is the secondary agent home's folder name; empty = the main agent,
+	// whose posture line stays unchanged.
+	AgentName string
 	// DisabledTools is the run's fold: the tools the wire does not carry. The Tools
 	// section already reads the stamped Disabled flags; every other contributor (a
 	// capsule's prose section, the guidelines, the opening posture) must consult this
