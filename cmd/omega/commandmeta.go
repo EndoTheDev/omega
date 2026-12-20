@@ -158,6 +158,17 @@ var builtinCommands = []agent.CommandDoc{
 		Notes:   []string{"OMEGA_HEALTH_HOST names the host to probe (default localhost)."},
 	},
 	{
+		Name:    "doctor",
+		Summary: "check what omega needs and say what is missing, with the way to fix it",
+		Usage:   []string{"omega doctor [--config <path>]"},
+		Example: "omega doctor",
+		Notes: []string{
+			"Each line is found, missing or old; a line that is not found says how to fix",
+			"it. Exit 0 when every check is found, 1 otherwise. It changes nothing and",
+			"sends one short request to the version service.",
+		},
+	},
+	{
 		Name:    "ps",
 		Summary: "list everything omega runs: background shells, helper agents, scheduled jobs",
 		Usage:   []string{"omega ps"},

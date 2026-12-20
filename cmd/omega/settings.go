@@ -251,6 +251,7 @@ func whatOmegaSends() []sendsRow {
 				"cmd/omega/update.go",
 				"cmd/omega/update_stage.go",
 				"cmd/omega/checksum.go",
+				"cmd/omega/doctor.go",
 			},
 		},
 		{

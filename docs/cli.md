@@ -27,6 +27,7 @@ omega update --yes        install the latest stable without a prompt
 omega update --rollback   restore the store snapshot, swap back to omega.bak + health-verify
 omega rollback            alias for omega update --rollback
 omega health          check the server at the configured port
+omega doctor          check what omega needs and say what is missing, with the way to fix it
 omega ps              list everything omega runs: background shells, helper agents, scheduled jobs
 omega stop <id>       stop one running item by id (omega ps lists the ids)
 omega kanban          the task board registry (see: omega kanban --help)
@@ -595,6 +596,24 @@ whatever is on 8098.
 OMEGA_HEALTH_HOST=127.0.0.1 omega health
 ```
 
+### `omega doctor`
+
+One read-only pass over what omega needs: the home, the settings file, the model key
+(and the keypool front it may ride), the lane answering on `server.port`, the version
+against the newest release, and the desktop app's permissions when omega runs as the
+desktop app. Each check prints one line starting with `found`, `missing` or `old`; a
+line that is not found ends with one sentence saying how to fix it.
+
+`omega doctor` changes nothing - no file, no port - and sends one short request, to the
+version service (`/releases/latest`). Exit code 0 when every check is found, 1
+otherwise. `--json` answers the same checks as one object (`checks`, each with `name`,
+`state`, `detail` and, when not found, `fix`).
+
+```bash
+omega doctor
+omega doctor --config ~/.omega/config/config.yaml
+```
+
 ### `omega ps` and `omega stop`
 
 `omega ps` lists everything omega is running right now: background shell commands
@@ -767,7 +786,7 @@ integers below their minimum are ignored (the YAML/default value stays).
 | `OMEGA_SKILLS_DIR`      | set       | Re-exported every boot as `<home>/skills` for the skills extension                                                            |
 | `OMEGA_BIN`             | set       | The binary's own path, for the delegate extension's subagent spawns                                                           |
 | `OMEGA_HEALTH_HOST`     | read      | Host for `omega health` (default `localhost`)                                                                                 |
-| `OMEGA_UPDATE_API_BASE` | read      | Test seam: overrides the GitHub API base during `omega update` (`https://api.github.com` by default). Never set in production |
+| `OMEGA_UPDATE_API_BASE` | read      | Test seam: overrides the GitHub API base during `omega update` and `omega doctor` (`https://api.github.com` by default). Never set in production |
 | `OMEGA_MAX_RETRIES`     | read      | Provider retry budget (`llm/retry.go`), default `3` - HTTP 429/5xx and Ollama `done_reason: load` retried with backoff        |
 
 ## Related
