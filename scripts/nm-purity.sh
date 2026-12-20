@@ -520,6 +520,35 @@ def scrub(text, modules, carried=None, carried_methods=None):
                         kill.update(range(k, i + 1))
                         i += 1
                         continue
+                    # a dying short declaration that binds a reserved
+                    # sentinel (ok/err are never deadened file-wide)
+                    # strands the guard right below it: `inst, ok :=
+                    # cfg.X()` dies, `if !ok {` survives with no
+                    # binding and the scrubbed tree refuses to compile.
+                    # Kill the guard and its block with the wire line.
+                    km = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_,\s]*?)\s*:=", ln)
+                    bound = set()
+                    if km:
+                        bound = {t.strip() for t in km.group(1).split(",")
+                                 if t.strip() in reserved and t.strip() != "_"}
+                    jg = i + 1
+                    while bound and jg < n and not chunk[jg].strip():
+                        jg += 1
+                    gm = None
+                    if bound and jg < n:
+                        gm = re.match(r"^\s*if\s+!?([A-Za-z_]\w*)\s*\{\s*$", chunk[jg])
+                    if gm and gm.group(1) in bound:
+                        dg = chunk[jg].count("{") - chunk[jg].count("}")
+                        j2g = jg + 1
+                        while dg > 0 and j2g < n:
+                            dg += chunk[j2g].count("{") - chunk[j2g].count("}")
+                            j2g += 1
+                        if dg == 0:
+                            for b in chunk[jg + 1:j2g]:
+                                collect_anchors(b)
+                            kill.update(range(i, j2g))
+                            i = j2g
+                            continue
                     kill.add(i)
                     i += 1
                     continue
