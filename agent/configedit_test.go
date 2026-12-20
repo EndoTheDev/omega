@@ -15,6 +15,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -644,5 +645,48 @@ func TestFeatureSwitchesResolveInOrder(t *testing.T) {
 		if got := tc.sw.Enabled("memory"); got != tc.want {
 			t.Errorf("%s: Enabled(memory) = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestDeleteAgentHomeLockedKeepsTheHomeWhole pins the retry-then-name lane of the
+// delete verb: a file another program holds stops the whole delete, the error names the
+// file, and every file of the home stays.
+func TestDeleteAgentHomeLockedKeepsTheHomeWhole(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows-only lock behavior: elsewhere an open file does not block a folder rename")
+	}
+	home := t.TempDir()
+	homeConfig(t, home)
+	if err := ScaffoldAgent(home, "scout", "probe duty"); err != nil {
+		t.Fatal(err)
+	}
+	dir := AgentDir(home, "scout")
+	held := filepath.Join(dir, "data", "omega.db")
+	if err := os.MkdirAll(filepath.Dir(held), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(held, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := os.OpenFile(held, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { holder.Close() })
+
+	err = DeleteAgentHome(home, "scout")
+	if !errors.Is(err, ErrAgentHomeInUse) {
+		t.Fatalf("delete with a held file = %v, want ErrAgentHomeInUse", err)
+	}
+	if !strings.Contains(err.Error(), held) {
+		t.Fatalf("error does not name the held file %s: %v", held, err)
+	}
+	for _, rel := range []string{filepath.Join("config", "config.yaml"), filepath.Join("data", "omega.db")} {
+		if _, serr := os.Stat(filepath.Join(dir, rel)); serr != nil {
+			t.Fatalf("%s went missing from the refused delete: %v", rel, serr)
+		}
+	}
+	if _, lerr := LoadProfile(home, "scout"); lerr != nil {
+		t.Fatalf("the agent stopped loading after a refused delete: %v", lerr)
 	}
 }

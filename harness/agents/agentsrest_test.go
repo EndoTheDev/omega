@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -1056,6 +1057,161 @@ func TestAgentCreateEndpointCarriesModeAndSwitches(t *testing.T) {
 	for _, name := range []string{"badmode", "badfeat"} {
 		if _, err := os.Stat(agent.AgentDir(home, name)); err == nil {
 			t.Errorf("a refused create left the %s home on disk", name)
+		}
+	}
+}
+
+// TestAgentsDeleteWhileAwakeClosesHandlesAndRemoves is the Windows receipt: the agent's
+// machine is awake (the wake child holds a handle on the log) and the host's run cache
+// holds the agent's store and log writer open. The delete must release all three and
+// remove the folder in one 200 answer.
+func TestAgentsDeleteWhileAwakeClosesHandlesAndRemoves(t *testing.T) {
+	home := t.TempDir()
+	if err := agent.ScaffoldAgent(home, "scout", "probe duty"); err != nil {
+		t.Fatal(err)
+	}
+	dir := agent.AgentDir(home, "scout")
+	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The run cache's store handle on the agent home.
+	st, err := store.Open(filepath.Join(dir, "data", "omega.db"))
+	if err != nil {
+		t.Fatalf("open agent store: %v", err)
+	}
+	// The run cache's log writer on the agent home.
+	logf, err := os.OpenFile(filepath.Join(dir, "scout.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var closed bool
+	closeRun := func() {
+		if closed {
+			return
+		}
+		closed = true
+		_ = logf.Close()
+		_ = st.Close()
+	}
+	t.Cleanup(closeRun)
+
+	machine := NewMachine(home, Default())
+	out := filepath.Join(t.TempDir(), "child.out")
+	machine.setSpawnExe(stubExeScript(t, out))
+	var released []string
+	machine.SetRunReleaser(func(name string) error {
+		released = append(released, name)
+		closeRun()
+		return nil
+	})
+	if err := machine.Wake("scout", "patrol", ""); err != nil {
+		t.Fatalf("Wake: %v", err)
+	}
+	waitFile(t, out, func(d string) bool { return strings.Contains(d, "OMEGA_AGENT=scout") })
+	if !machine.LiveWake("scout") {
+		t.Fatal("the wake child never armed")
+	}
+	t.Cleanup(func() { machine.StopForDelete("scout") })
+
+	ctx := &core.Context{}
+	ar := &agentRoutes{home: home, ctx: ctx, machine: machine}
+	mux := http.NewServeMux()
+	for _, row := range ar.registrationRows() {
+		mux.HandleFunc(row.pattern, row.handler)
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	req, err := http.NewRequest(http.MethodDelete, srv.URL+"/agents/scout", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("delete while awake = %d: %s", res.StatusCode, body)
+	}
+	if len(released) != 1 || released[0] != "scout" {
+		t.Fatalf("run-cache release calls = %v, want [scout] (the delete must release the agent's store and log first)", released)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("the agent home survived the delete (stat err = %v)", err)
+	}
+	if machine.LiveWake("scout") {
+		t.Fatal("the wake child survived the delete")
+	}
+}
+
+// TestAgentsDeleteHeldByAnotherProgramKeepsTheHomeWhole: a file another program holds
+// blocks the whole delete; the answer names the file and the agent stays whole.
+func TestAgentsDeleteHeldByAnotherProgramKeepsTheHomeWhole(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows-only lock behavior: elsewhere an open file does not block a folder rename")
+	}
+	home := t.TempDir()
+	if err := agent.ScaffoldAgent(home, "scout", "probe duty"); err != nil {
+		t.Fatal(err)
+	}
+	dir := agent.AgentDir(home, "scout")
+	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	held := filepath.Join(dir, "data", "omega.db")
+	if err := os.WriteFile(held, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := os.OpenFile(held, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { holder.Close() })
+
+	ctx := &core.Context{}
+	machine := NewMachine(home, Default())
+	ar := &agentRoutes{home: home, ctx: ctx, machine: machine}
+	mux := http.NewServeMux()
+	for _, row := range ar.registrationRows() {
+		mux.HandleFunc(row.pattern, row.handler)
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	req, err := http.NewRequest(http.MethodDelete, srv.URL+"/agents/scout", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("delete with a held file = %d: %s, want 409", res.StatusCode, body)
+	}
+	var answer struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
+		t.Fatalf("decode delete answer: %v (%s)", err, body)
+	}
+	if !strings.Contains(answer.Error, held) {
+		t.Fatalf("answer does not name the held file %s: %s", held, body)
+	}
+	if !strings.Contains(answer.Error, "in use by another program") {
+		t.Fatalf("answer does not say another program holds it: %s", body)
+	}
+	// Whole, not half deleted: the agent still loads and its files are all there.
+	if _, err := agent.LoadProfile(home, "scout"); err != nil {
+		t.Fatalf("the agent stopped loading after a refused delete: %v", err)
+	}
+	for _, rel := range []string{filepath.Join("config", "config.yaml"), filepath.Join("data", "omega.db")} {
+		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
+			t.Fatalf("%s went missing from the refused delete: %v", rel, err)
 		}
 	}
 }

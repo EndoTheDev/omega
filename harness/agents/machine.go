@@ -52,6 +52,23 @@ type Machine struct {
 	// trustFn reports whether the trust module is mounted. Nil = no live source (tests, a
 	// host without the capsule): the wake is never gated.
 	trustFn func() bool
+	// releaseRun closes the host's per-agent run cache entry for one name (the agent's
+	// store and log handles). Nil = no host cache wired: nothing to release.
+	releaseRun func(string) error
+}
+
+// SetRunReleaser installs the host's one-name run-cache release. The delete route calls
+// it before removing an agent home so the host's open store and log writer are closed.
+func (m *Machine) SetRunReleaser(fn func(string) error) {
+	m.releaseRun = fn
+}
+
+// releaseRuns closes the host's run cache entry for name, when a host wired one.
+func (m *Machine) releaseRuns(name string) error {
+	if m.releaseRun == nil {
+		return nil
+	}
+	return m.releaseRun(name)
 }
 
 func (m *Machine) SetDisabledAgents(names []string) {

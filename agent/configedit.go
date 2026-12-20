@@ -51,11 +51,15 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -120,6 +124,10 @@ var ErrAgentConfigLocked = errors.New("the default agent's config is the home co
 
 // ErrAgentHomeLocked marks the main agent's DELETE.
 var ErrAgentHomeLocked = errors.New("the main agent's home is the daemon's home - it cannot be deleted; delete a secondary agent home instead")
+
+// ErrAgentHomeInUse marks a delete that a file lock blocked after every retry. The
+// home is left whole; the error names the file another program holds.
+var ErrAgentHomeInUse = errors.New("is in use by another program")
 
 // ErrAgentNotExist marks a delete whose target home is not on disk. The
 // endpoint maps it to 404 - an unknown agent is the caller's miss, never
@@ -845,10 +853,95 @@ func DeleteAgentHome(home, name string) error {
 	if err != nil || !fi.IsDir() {
 		return ErrAgentNotExist
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := RemoveAgentDir(dir); err != nil {
 		return fmt.Errorf("delete agent %q: %w", name, err)
 	}
 	return nil
+}
+
+const (
+	removeAttempts  = 5
+	removeRetryWait = 150 * time.Millisecond
+)
+
+// RemoveAgentDir removes one agent home directory whole-or-gone. The home is first
+// renamed to a hidden sibling: Windows refuses that rename while any file inside is
+// open, so a locked home is never half deleted (the original folder stays untouched).
+// A lock error waits briefly and retries, up to five tries. After the last try the error
+// wraps ErrAgentHomeInUse and names the file another program holds.
+func RemoveAgentDir(dir string) error {
+	if _, err := os.Stat(dir); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	staging := filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+".deleting")
+	// A staging folder from an interrupted delete never registers as an agent; drop it
+	// so the rename can land.
+	_ = os.RemoveAll(staging)
+	var last error
+	for attempt := 0; attempt < removeAttempts; attempt++ {
+		err := os.Rename(dir, staging)
+		if err == nil {
+			if rmErr := os.RemoveAll(staging); rmErr != nil {
+				if back := os.Rename(staging, dir); back != nil {
+					return fmt.Errorf("%w (and the staging folder %s could not be put back: %v - remove it by hand)", rmErr, staging, back)
+				}
+				return rmErr
+			}
+			return nil
+		}
+		last = err
+		if !lockErr(err) {
+			return err
+		}
+		if attempt < removeAttempts-1 {
+			time.Sleep(removeRetryWait)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		if held := lockedFileIn(dir); held != "" {
+			return fmt.Errorf("%s %w", held, ErrAgentHomeInUse)
+		}
+	}
+	return last
+}
+
+// lockErr reports whether err is a sharing or busy refusal: on Windows the directory
+// rename answers access denied or a sharing violation, on POSIX EBUSY/ETXTBSY.
+func lockErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return errors.Is(err, syscall.Errno(5)) || errors.Is(err, syscall.Errno(32)) || errors.Is(err, syscall.Errno(33))
+	}
+	return errors.Is(err, syscall.EBUSY) || errors.Is(err, syscall.ETXTBSY)
+}
+
+// lockedFileIn answers the first file under dir another program holds open. The probe
+// renames the file to a temporary sibling and back: it neither deletes nor reads the
+// file, and the sharing violation names the file (a directory rename on Windows only
+// says access denied).
+func lockedFileIn(dir string) string {
+	var held string
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		probe := path + ".omega-lockprobe"
+		if rerr := os.Rename(path, probe); rerr != nil {
+			if lockErr(rerr) {
+				held = path
+				return filepath.SkipAll
+			}
+			return nil
+		}
+		_ = os.Rename(probe, path)
+		return nil
+	})
+	return held
 }
 
 // rootMapping resolves the working yamlnode mapping under a parsed document.

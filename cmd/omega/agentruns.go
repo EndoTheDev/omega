@@ -34,8 +34,13 @@ type agentRuns struct {
 
 // agentRunFactory returns the AgentRunFactory closure the api server holds.
 func agentRunFactory(configPath string, appendPrompts []string, trust trustFlags) func(context.Context, string) (*agent.Agent, error) {
-	runs := &agentRuns{configPath: configPath, appendPrompts: appendPrompts, trust: trust}
-	return runs.agent
+	return newAgentRuns(configPath, appendPrompts, trust).agent
+}
+
+// newAgentRuns builds the per-name cache. The host wires both its run factory and its
+// one-name release (the delete route's hook) from one cache.
+func newAgentRuns(configPath string, appendPrompts []string, trust trustFlags) *agentRuns {
+	return &agentRuns{configPath: configPath, appendPrompts: appendPrompts, trust: trust}
 }
 
 // agent builds (once) and returns the run agent for one agent home. A
@@ -150,28 +155,52 @@ func (c *agentRuns) close() error {
 	defer c.mu.Unlock()
 	var first error
 	for name, run := range c.built {
-		if run.ctx != nil {
-			if err := run.ctx.RunGroup().StopAll("observability"); err != nil && first == nil {
-				first = fmt.Errorf("stop agent %s module lifecycle: %w", name, err)
-			}
-		}
-		if err := agent.DismountAll(run.reg, run.ctx); err != nil && first == nil {
-			first = fmt.Errorf("dismount agent %s: %w", name, err)
-		}
-		// The log handle is host-owned too (the module teardown never closes data).
-		if run.logger != nil {
-			if err := run.logger.Close(); err != nil && first == nil {
-				first = fmt.Errorf("close agent %s log: %w", name, err)
-			}
-		}
-		if run.ctx != nil && run.ctx.Services().Owner("store") == "host" {
-			if c, ok := run.ctx.Services().Resolve("store").(interface{ Close() error }); ok {
-				if err := c.Close(); err != nil && first == nil {
-					first = fmt.Errorf("close agent %s store supply: %w", name, err)
-				}
-			}
+		if err := c.teardown(name, run); err != nil && first == nil {
+			first = err
 		}
 		delete(c.built, name)
+	}
+	return first
+}
+
+// release dismounts ONE home this cache built and drops its entry: the same teardown
+// close gives every entry, on a name the delete route is about to remove. A name the
+// cache never built is a no-op.
+func (c *agentRuns) release(name string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	run, ok := c.built[name]
+	if !ok {
+		return nil
+	}
+	delete(c.built, name)
+	return c.teardown(name, run)
+}
+
+// teardown stops one entry's lifecycle, dismounts its modules and closes the handles
+// the host owns (the log writer and the store supply).
+func (c *agentRuns) teardown(name string, run *agentHomeRun) error {
+	var first error
+	if run.ctx != nil {
+		if err := run.ctx.RunGroup().StopAll("observability"); err != nil && first == nil {
+			first = fmt.Errorf("stop agent %s module lifecycle: %w", name, err)
+		}
+	}
+	if err := agent.DismountAll(run.reg, run.ctx); err != nil && first == nil {
+		first = fmt.Errorf("dismount agent %s: %w", name, err)
+	}
+	// The log handle is host-owned too (the module teardown never closes data).
+	if run.logger != nil {
+		if err := run.logger.Close(); err != nil && first == nil {
+			first = fmt.Errorf("close agent %s log: %w", name, err)
+		}
+	}
+	if run.ctx != nil && run.ctx.Services().Owner("store") == "host" {
+		if closer, ok := run.ctx.Services().Resolve("store").(interface{ Close() error }); ok {
+			if err := closer.Close(); err != nil && first == nil {
+				first = fmt.Errorf("close agent %s store supply: %w", name, err)
+			}
+		}
 	}
 	return first
 }
