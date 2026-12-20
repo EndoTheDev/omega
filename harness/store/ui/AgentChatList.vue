@@ -29,11 +29,55 @@
           v-if="loadError"
           class="agentchat-status settings-error">{{ loadError }}</li>
         <li
-          v-else-if="loading && groups.length === 0"
+          v-else-if="loading && groups.length === 0 && pinnedChats.length === 0"
           class="agentchat-status">loading…</li>
         <li
-          v-else-if="groups.length === 0"
+          v-else-if="groups.length === 0 && pinnedChats.length === 0"
           class="agentchat-empty">{{ hitIds ? "no matching sessions" : "no agents registered" }}</li>
+        <li
+          v-if="pinnedChats.length > 0"
+          class="agentchat-pinned">
+          <div class="agentchat-pinned-head">Pinned</div>
+          <ul class="agentchat-chats">
+            <li
+              v-for="c in pinnedChats"
+              :key="c.id"
+              class="agentchat-chat agentchat-pinned-row"
+              :class="{ active: c.id === activeId, archived: c.archived, pinned: c.pinned }"
+              :data-session="c.id"
+              @click="openChat(c.id)"
+              @contextmenu="onChatMenu($event, c, c.agent)">
+              <button
+                class="agentchat-pin"
+                :class="{ pinned: c.pinned }"
+                :aria-label="c.pinned ? 'Unpin session' : 'Pin session'"
+                :title="c.pinned ? 'Unpin session' : 'Pin session'"
+                @click.stop="togglePin(c, c.agent)">
+                <Icon
+                  name="star"
+                  :size="12" />
+              </button>
+              <input
+                v-if="renamingId === c.id"
+                class="agentchat-rename"
+                aria-label="Rename session"
+                v-model="renameDraft"
+                autofocus
+                @click.stop
+                @keyup.enter="commitRename(c, c.agent)"
+                @keyup.esc="renamingId = ''"
+                @blur="commitRename(c, c.agent)" />
+              <span
+                v-else
+                class="agentchat-chat-title"
+                :title="c.id">{{ chatTitle(c) }}</span>
+              <span class="agentchat-chat-agent">{{ c.agent }}</span>
+              <span
+                v-if="chatAge(c)"
+                class="agentchat-chat-time">{{ chatAge(c) }}</span>
+            </li>
+          </ul>
+        </li>
         <template
           v-for="group in groups"
           :key="group.agent.name">
@@ -56,7 +100,12 @@
                   name="chevron-down"
                   :size="12" />
               </button>
-              <span class="agentchat-name">{{ group.agent.name }}</span>
+              <button
+                class="agentchat-name"
+                type="button"
+                @click.stop="openAgentChat(group.agent.name)">
+                {{ group.agent.name }}
+              </button>
               <span
                 v-if="group.agent.name === DefaultAgentName"
                 class="agentchat-main-badge"
@@ -218,11 +267,13 @@
     DefaultAgentName,
     mainAgentChatRows,
     orderAgentChatGroups,
+    pinnedAgentChats,
     visibleAgentChats,
     type AgentChatGroup,
     type AgentChatRow,
     type OmegaAgent,
     type OmegaAgentSession,
+    type PinnedAgentChat,
     agentActivityText,
   } from "../../agents/ui/agentsRows";
   import { agentMenuItems } from "../../agents/ui/agentMenu";
@@ -290,16 +341,30 @@
     return rows.map(applyOverride);
   }
 
-  const groups = computed<AgentChatGroup[]>(() => {
-    const ordered = orderAgentChatGroups(
+  const orderedGroups = computed<AgentChatGroup[]>(() =>
+    orderAgentChatGroups(
       agents.value.map((agent) => ({ agent, chats: chatsFor(agent.name) })),
-    );
+    ),
+  );
+
+  /** a pinned chat stands in the top group only: every agent's pinned rows, newest first. */
+  const pinnedChats = computed<PinnedAgentChat[]>(() => {
+    const rows = pinnedAgentChats(orderedGroups.value);
     const hits = hitIds.value;
-    if (hits === null) return ordered;
+    if (hits === null) return rows;
     const wanted = new Set(hits);
-    return ordered
-      .map((g) => ({ agent: g.agent, chats: g.chats.filter((c) => wanted.has(c.id)) }))
-      .filter((g) => g.chats.length > 0);
+    return rows.filter((c) => wanted.has(c.id));
+  });
+
+  const groups = computed<AgentChatGroup[]>(() => {
+    const hits = hitIds.value;
+    const wanted = hits === null ? null : new Set(hits);
+    return orderedGroups.value
+      .map((g) => ({
+        agent: g.agent,
+        chats: g.chats.filter((c) => !c.pinned && (wanted === null || wanted.has(c.id))),
+      }))
+      .filter((g) => wanted === null || g.chats.length > 0);
   });
 
   // the band search: the debounced FTS read the old chats list ran, narrowed onto the rows
@@ -397,6 +462,13 @@
   function openChat(id: string): void {
     if (!id) return;
     emit("open", id);
+  }
+
+  /** the agent's newest chat, pinned or not; an agent with no chat starts one. */
+  function openAgentChat(name: string): void {
+    const newest = orderedGroups.value.find((g) => g.agent.name === name)?.chats[0];
+    if (newest) openChat(newest.id);
+    else void newChat(name);
   }
 
   function chatTitle(c: AgentChatRow): string {
@@ -685,7 +757,7 @@
     if (!target?.closest?.(".agentchat-list")) return;
     if (
       target.closest(
-        ".agentchat-agent, .agentchat-chat, button, input, a, .sessions-off",
+        ".agentchat-pinned, .agentchat-agent, .agentchat-chat, button, input, a, .sessions-off",
       )
     )
       return;
@@ -818,12 +890,21 @@
   .agentchat-name {
     flex: none;
     max-width: 50%;
+    padding: 0;
+    background: none;
+    border: 0;
+    font-family: inherit;
     font-size: 12px;
     font-weight: 600;
+    line-height: inherit;
     color: var(--text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  .agentchat-name:hover {
+    color: var(--accent);
   }
   .agentchat-main-badge {
     flex: none;
@@ -864,6 +945,12 @@
   .agentchat-menu:hover {
     background: var(--z2);
     color: var(--text);
+  }
+  .agentchat-pinned-head {
+    padding: 4px 6px 2px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-dim);
   }
   .agentchat-chats {
     list-style: none;
@@ -926,6 +1013,15 @@
     border: 1px solid var(--stroke);
     border-radius: 4px;
     padding: 1px 4px;
+  }
+  .agentchat-chat-agent {
+    flex: none;
+    max-width: 35%;
+    font-size: 10px;
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .agentchat-chat-time {
     flex: none;

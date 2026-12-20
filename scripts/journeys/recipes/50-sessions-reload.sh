@@ -36,12 +36,11 @@ assert_eq "$pinned_now" "1" "row pin affordance available and clicked"
 poll_http "$JOURNEY_BASE_URL/sessions" "\"id\":\"$SID\"[^}]*\"pinned\":true" 10 \
   || die "pin never persisted: GET /sessions never showed $SID pinned"
 
-# reload: the pin survives. The boot lands on the draft chat, so no agent is
-# open yet - expand the default agent's row again and read the row's pin mark.
+# reload: the pin survives. The row now stands in the top Pinned group (a
+# pinned chat leaves its agent's group), so read the row's pin mark there.
 open_app
-expand_default_agent 20
-in_pinned=$(poll_js_value "(()=>{const r=document.querySelector('.agentchat-agent[data-agent=\"default\"].open .agentchat-chat[data-session=\"$SID\"]'); if(!r) return 0; const b=r.querySelector('button.agentchat-pin'); return b && b.classList.contains('pinned') ? 1 : 0;})()" -eq 1)
-assert_eq "$in_pinned" "1" "pin survives reload (the journey chat row carries its pinned mark)"
+in_pinned=$(poll_js_value "(()=>{const r=document.querySelector('.agentchat-pinned .agentchat-chat[data-session=\"$SID\"]'); if(!r) return 0; const b=r.querySelector('button.agentchat-pin'); return b && b.classList.contains('pinned') ? 1 : 0;})()" -eq 1)
+assert_eq "$in_pinned" "1" "pin survives reload (the journey chat row stands pinned in the Pinned group)"
 
 # search narrows as you type: the unique token filters the list down to ours -
 # but narrowing needs a NON-match to lose. A virgin lane (the nightly CI lane is
