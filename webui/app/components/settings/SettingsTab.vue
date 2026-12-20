@@ -372,26 +372,12 @@
     </section>
     </template>
     <!--
-      the MODULES section is the pane's TAIL, and its nav entry (settingsNav's
-      modulesNavCategory) is a jump link like any other: it carries .settings-category +
-      data-section, so the jump/anchor/spy machinery treats it the same. No module row
-      is a knob, so a live query or "modified only" HIDES the section.
+      the MODULES section and the "What omega sends" page are the pane's TAIL, in
+      that order, and their nav entries (settingsNav's modulesNavCategory and
+      sendsNavCategory) are jump links like any other: they carry .settings-category +
+      data-section, so the jump/anchor/spy machinery treats them the same. No row
+      is a knob, so a live query or "modified only" HIDES the sections.
     -->
-    <!-- the "What omega sends" page: a non-knob section beside MODULES, for the same
-         reasons - the rows are the page's own table, not settings -->
-    <section
-      v-if="sendsShown"
-      class="settings-category settings-sends-category"
-      data-category="sends"
-      data-section="sends">
-      <h2 class="settings-section-title">
-        What omega sends
-        <span class="settings-knob-count">{{ sendsCount }}</span>
-      </h2>
-      <WhatOmegaSends
-        :narrow="narrow"
-        @count="sendsCount = $event" />
-    </section>
     <section
       v-if="modulesShown"
       class="settings-category settings-modules-category"
@@ -405,6 +391,19 @@
         :narrow="narrow"
         @count="moduleCount = $event"
         @open-module="(moduleId: string) => emit('open-module', moduleId)" />
+    </section>
+    <section
+      v-if="sendsShown"
+      class="settings-category settings-sends-category"
+      data-category="sends"
+      data-section="sends">
+      <h2 class="settings-section-title">
+        What omega sends
+        <span class="settings-knob-count">{{ sendsCount }}</span>
+      </h2>
+      <WhatOmegaSends
+        :narrow="narrow"
+        @count="sendsCount = $event" />
     </section>
     </div>
     <div v-if="dirtyCount > 0 && !scopeReadOnly" class="settings-save-row">
@@ -1060,7 +1059,7 @@
   // The nav builds itself from the per-knob subgroup DATA; empty categories never enter.
   // The MODULES entry is APPENDED - a document section pinned at the tail - and its count
   // is the live row total the section reports. The "What omega sends" page is appended
-  // just before it, the same shape: a section that is not knobs, reporting its row count.
+  // after it, the same shape: a section that is not knobs, reporting its row count.
   // The sections are GROUPED by surface class, and those groups decide the order as well
   // as the headers: `nav` is the flattened group list, so jump links, document and spy
   // all walk ONE order.
@@ -1070,8 +1069,8 @@
     groupBySurface(
       [
         ...buildNav(withSubgroups(allGroups.value)),
-        sendsNavCategory(sendsCount.value),
         modulesNavCategory(moduleCount.value),
+        sendsNavCategory(sendsCount.value),
       ],
       (cat) => cat.surface,
     ),
@@ -1828,8 +1827,8 @@
 
   const spyOrder = computed<string[]>(() => [
     ...spyTargetIds(docSections.value),
-    ...(sendsShown.value ? [SENDS_CATEGORY] : []),
     ...(modulesShown.value ? [MODULES_CATEGORY] : []),
+    ...(sendsShown.value ? [SENDS_CATEGORY] : []),
   ]);
   let spyObserver: IntersectionObserver | null = null;
   let paneBoxObserver: ResizeObserver | null = null;

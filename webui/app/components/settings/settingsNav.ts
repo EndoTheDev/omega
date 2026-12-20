@@ -27,8 +27,8 @@ export const SURFACE_ORDER: readonly SettingSurface[] = [
   { id: SURFACE_CURATED, label: "", header: false },
   { id: SURFACE_FRONTEND, label: "frontend", header: true },
   { id: SURFACE_BACKEND, label: "backend", header: true },
-  { id: SURFACE_SENDS, label: "", header: false },
   { id: SURFACE_MODULES, label: "", header: false },
+  { id: SURFACE_SENDS, label: "", header: false },
 ];
 
 /** section id -> surface class. chat/dock are the CLIENT-STATE frontend (values
@@ -237,7 +237,7 @@ export function modulesNavCategory(count = 0): NavCategory {
   };
 }
 
-/** the "What omega sends" page the pane APPENDS before MODULES: a non-knob page like
+/** the "What omega sends" page the pane APPENDS after MODULES: a non-knob page like
     the module list, so its nav entry is what makes the section a jump target. */
 export function sendsNavCategory(count = 0): NavCategory {
   return {
