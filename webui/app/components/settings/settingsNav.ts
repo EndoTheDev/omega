@@ -4,6 +4,7 @@ import type { SettingGroup, SettingKnob } from "../../composables/omega";
 export const GENERAL_SUBGROUP = "general";
 export const COMMON_CATEGORY = "common";
 export const MODULES_CATEGORY = "modules";
+export const SENDS_CATEGORY = "sends";
 export const NAV_STORAGE_KEY = "omega.settings-category";
 
 // The pane's sections are classified in DATA. A reclassification edits one
@@ -11,6 +12,7 @@ export const NAV_STORAGE_KEY = "omega.settings-category";
 export const SURFACE_FRONTEND = "frontend";
 export const SURFACE_BACKEND = "backend";
 export const SURFACE_CURATED = "curated";
+export const SURFACE_SENDS = "sends";
 export const SURFACE_MODULES = "modules";
 
 interface SettingSurface {
@@ -25,6 +27,7 @@ export const SURFACE_ORDER: readonly SettingSurface[] = [
   { id: SURFACE_CURATED, label: "", header: false },
   { id: SURFACE_FRONTEND, label: "frontend", header: true },
   { id: SURFACE_BACKEND, label: "backend", header: true },
+  { id: SURFACE_SENDS, label: "", header: false },
   { id: SURFACE_MODULES, label: "", header: false },
 ];
 
@@ -35,6 +38,7 @@ export const SURFACE_ORDER: readonly SettingSurface[] = [
 export const SECTION_SURFACES: Readonly<Record<string, string>> = {
   [COMMON_CATEGORY]: SURFACE_CURATED,
   [MODULES_CATEGORY]: SURFACE_MODULES,
+  [SENDS_CATEGORY]: SURFACE_SENDS,
   chat: SURFACE_FRONTEND,
   dock: SURFACE_FRONTEND,
   developer: SURFACE_FRONTEND,
@@ -227,6 +231,20 @@ export function modulesNavCategory(count = 0): NavCategory {
     label: "modules",
     flat: true,
     surface: SURFACE_MODULES,
+    knobs: [],
+    subgroups: [],
+    count,
+  };
+}
+
+/** the "What omega sends" page the pane APPENDS before MODULES: a non-knob page like
+    the module list, so its nav entry is what makes the section a jump target. */
+export function sendsNavCategory(count = 0): NavCategory {
+  return {
+    id: SENDS_CATEGORY,
+    label: "What omega sends",
+    flat: true,
+    surface: SURFACE_SENDS,
     knobs: [],
     subgroups: [],
     count,

@@ -194,7 +194,7 @@
       :class="{ 'settings-readonly': scopeReadOnly }"
       @scroll.passive="onBodyScroll">
       <p
-      v-if="!loadError && totalCount === 0 && !modulesShown"
+      v-if="!loadError && totalCount === 0 && !modulesShown && !sendsShown"
       class="settings-empty">
         {{ emptyText }}
       </p>
@@ -377,6 +377,21 @@
       data-section, so the jump/anchor/spy machinery treats it the same. No module row
       is a knob, so a live query or "modified only" HIDES the section.
     -->
+    <!-- the "What omega sends" page: a non-knob section beside MODULES, for the same
+         reasons - the rows are the page's own table, not settings -->
+    <section
+      v-if="sendsShown"
+      class="settings-category settings-sends-category"
+      data-category="sends"
+      data-section="sends">
+      <h2 class="settings-section-title">
+        What omega sends
+        <span class="settings-knob-count">{{ sendsCount }}</span>
+      </h2>
+      <WhatOmegaSends
+        :narrow="narrow"
+        @count="sendsCount = $event" />
+    </section>
     <section
       v-if="modulesShown"
       class="settings-category settings-modules-category"
@@ -505,6 +520,7 @@
   import {
     NAV_STORAGE_KEY,
     MODULES_CATEGORY,
+    SENDS_CATEGORY,
     anchorSelection,
     buildNav,
     categoryCount,
@@ -516,6 +532,7 @@
     matchingCategoryIds,
     moduleOffName,
     modulesNavCategory,
+    sendsNavCategory,
     paneScrollIsUser,
     paneScrollOwns,
     paneScrollSettle,
@@ -542,6 +559,7 @@
   } from "./settingsNav";
   import ModulesSection from "./ModulesSection.vue";
   import UpdatesSection from "./UpdatesSection.vue";
+  import WhatOmegaSends from "./WhatOmegaSends.vue";
   import { useSettingsJump } from "~/composables/settingsJump";
   import { useNarrow } from "~/composables/narrow";
   import { commitModuleToggle, loadModules, modulesKnown, modulesOff } from "~/composables/moduleState";
@@ -1041,14 +1059,18 @@
 
   // The nav builds itself from the per-knob subgroup DATA; empty categories never enter.
   // The MODULES entry is APPENDED - a document section pinned at the tail - and its count
-  // is the live row total the section reports. The sections are GROUPED by surface class,
-  // and those groups decide the order as well as the headers: `nav` is the flattened group
-  // list, so jump links, document and spy all walk ONE order.
+  // is the live row total the section reports. The "What omega sends" page is appended
+  // just before it, the same shape: a section that is not knobs, reporting its row count.
+  // The sections are GROUPED by surface class, and those groups decide the order as well
+  // as the headers: `nav` is the flattened group list, so jump links, document and spy
+  // all walk ONE order.
   const moduleCount = ref(0);
+  const sendsCount = ref(0);
   const navGroups = computed<SurfaceGroup<NavCategory>[]>(() =>
     groupBySurface(
       [
         ...buildNav(withSubgroups(allGroups.value)),
+        sendsNavCategory(sendsCount.value),
         modulesNavCategory(moduleCount.value),
       ],
       (cat) => cat.surface,
@@ -1358,6 +1380,7 @@
     }
     // a non-knob section the filter hid has no node to land on
     if (id === MODULES_CATEGORY && !modulesShown.value) return false;
+    if (id === SENDS_CATEGORY && !sendsShown.value) return false;
     const root = bodyEl.value;
     if (!root || !root.querySelector(`.settings-category[data-section="${id}"]`)) {
       return false;
@@ -1766,6 +1789,15 @@
       (filterSection.value === null || filterSection.value === MODULES_CATEGORY),
   );
 
+  // the "What omega sends" page is a reference page, not a knob: the same rule as
+  // MODULES - a live query or "modified only" steps it aside.
+  const sendsShown = computed(
+    () =>
+      !searching.value &&
+      !modifiedOnly.value &&
+      (filterSection.value === null || filterSection.value === SENDS_CATEGORY),
+  );
+
   // predicate: the SAME modified test the rows carry, asked through the knob's own
   // domain (the dot and the switch can never disagree about which knobs are modified).
   const knobModified = (knob: SettingKnob): boolean =>
@@ -1796,6 +1828,7 @@
 
   const spyOrder = computed<string[]>(() => [
     ...spyTargetIds(docSections.value),
+    ...(sendsShown.value ? [SENDS_CATEGORY] : []),
     ...(modulesShown.value ? [MODULES_CATEGORY] : []),
   ]);
   let spyObserver: IntersectionObserver | null = null;

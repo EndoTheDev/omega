@@ -1,12 +1,17 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -1773,5 +1778,232 @@ func TestSystemPromptIsInspectedNotEdited(t *testing.T) {
 	}
 	if cfg.SystemPrompt != "hand-written prompt" {
 		t.Errorf("Config.SystemPrompt = %q after the refused write, want it untouched", cfg.SystemPrompt)
+	}
+}
+
+// --- the page "What omega sends" -------------------------------------------------
+
+// outboundCall matches the HTTP client calls a non-test Go file can make off this
+// computer: building a client, building a request, and sending one.
+var outboundCall = regexp.MustCompile(`http\.(?:NewRequest|NewRequestWithContext|Get|Post|Head|PostForm)\(|http\.Client\{|http\.DefaultClient|\.Do\(req`)
+
+// moduleRoot walks up from the test's working directory to the directory holding go.mod.
+func moduleRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("no go.mod above the test's working directory")
+		}
+		dir = parent
+	}
+}
+
+// outboundCallFiles is the census's input: every non-test Go file under the module's
+// Go roots that matches outboundCall, as slash paths from the module root.
+func outboundCallFiles(t *testing.T, root string) map[string]bool {
+	t.Helper()
+	found := map[string]bool{}
+	for _, top := range []string{"agent", "api", "cmd", "core", "harness", "llm"} {
+		dir := filepath.Join(root, top)
+		if _, err := os.Stat(dir); err != nil {
+			continue
+		}
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, werr error) error {
+			if werr != nil {
+				return werr
+			}
+			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			data, rerr := os.ReadFile(path)
+			if rerr != nil {
+				return rerr
+			}
+			if outboundCall.Match(data) {
+				rel, rerr := filepath.Rel(root, path)
+				if rerr != nil {
+					return rerr
+				}
+				found[filepath.ToSlash(rel)] = true
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", dir, err)
+		}
+	}
+	return found
+}
+
+// TestEveryOutboundCallHasARow is the page's census: a non-test Go file that can send
+// an HTTP request is named by one row of whatOmegaSends, or by localOnlyCalls with a
+// reason. A call site with neither fails the test.
+func TestEveryOutboundCallHasARow(t *testing.T) {
+	root := moduleRoot(t)
+	files := outboundCallFiles(t, root)
+	covered := map[string]string{}
+	keys := map[string]bool{}
+	for _, row := range whatOmegaSends() {
+		if row.Key == "" || row.Short == "" {
+			t.Errorf("row %q: a key and a short line are required", row.Key)
+		}
+		if keys[row.Key] {
+			t.Errorf("row key %q appears twice", row.Key)
+		}
+		keys[row.Key] = true
+		if len(row.Sources) == 0 {
+			t.Errorf("row %q names no source file", row.Key)
+		}
+		for _, src := range row.Sources {
+			if prev, dup := covered[src]; dup {
+				t.Errorf("%s: named by row %q and row %q", src, prev, row.Key)
+			}
+			covered[src] = row.Key
+			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(src))); err != nil {
+				t.Errorf("row %q names %s, which is not a file in the tree", row.Key, src)
+				continue
+			}
+			if !files[src] {
+				t.Errorf("row %q names %s, which makes no outbound call any more - drop the source or the row", row.Key, src)
+			}
+		}
+	}
+	for src, why := range localOnlyCalls {
+		if strings.TrimSpace(why) == "" {
+			t.Errorf("localOnlyCalls[%s] carries no reason", src)
+		}
+		if row, dup := covered[src]; dup {
+			t.Errorf("%s: named by row %q and by localOnlyCalls", src, row)
+		}
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(src))); err != nil {
+			t.Errorf("localOnlyCalls names %s, which is not a file in the tree", src)
+		}
+	}
+	var uncovered []string
+	for src := range files {
+		if _, ok := covered[src]; ok {
+			continue
+		}
+		if _, ok := localOnlyCalls[src]; ok {
+			continue
+		}
+		uncovered = append(uncovered, src)
+	}
+	sort.Strings(uncovered)
+	for _, src := range uncovered {
+		t.Errorf("%s makes an outbound HTTP call and has no row on the page \"What omega sends\" - add a row to whatOmegaSends or a reason to localOnlyCalls", src)
+	}
+}
+
+// thePageSendsRows reads the page's own row table back out of the SFC: the keys of
+// SENDS_ROWS, so the webui test and this one can hold the two tables together.
+func thePageSendsRows(t *testing.T, root string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, "webui", "app", "components", "settings", "WhatOmegaSends.vue"))
+	if err != nil {
+		t.Fatalf("read the page: %v", err)
+	}
+	return string(data)
+}
+
+// TestThePageListsEveryRow pins the page table against this list: every row here has a
+// row in WhatOmegaSends.vue with the same key, so the page cannot go silent about a
+// service the census covers.
+func TestThePageListsEveryRow(t *testing.T) {
+	page := thePageSendsRows(t, moduleRoot(t))
+	start := strings.Index(page, "const SENDS_ROWS")
+	if start < 0 {
+		t.Fatal("WhatOmegaSends.vue carries no SENDS_ROWS table")
+	}
+	end := strings.Index(page[start:], "];")
+	if end < 0 {
+		t.Fatal("SENDS_ROWS has no closing ]")
+	}
+	table := page[start : start+end]
+	keyRe := regexp.MustCompile(`key:\s*"([a-z0-9_-]+)"`)
+	have := map[string]bool{}
+	for _, m := range keyRe.FindAllStringSubmatch(table, -1) {
+		have[m[1]] = true
+	}
+	for _, row := range whatOmegaSends() {
+		if !have[row.Key] {
+			t.Errorf("the page has no row for %q - add it to SENDS_ROWS in WhatOmegaSends.vue", row.Key)
+		}
+		delete(have, row.Key)
+	}
+	for key := range have {
+		t.Errorf("the page lists %q, which is not a row of whatOmegaSends", key)
+	}
+}
+
+// TestFirstStartAsksAboutSendsOnce drives the wizard: the first start shows the short
+// list, asks once and stores the answer; the next start does not ask again. A no is an
+// answer too.
+func TestFirstStartAsksAboutSendsOnce(t *testing.T) {
+	t.Setenv("OMEGA_HOME", t.TempDir())
+	withStubProvider(t, stubLister{models: []string{"qwen3:8b"}})
+
+	runWizard := func(input string) string {
+		t.Helper()
+		out := &bytes.Buffer{}
+		s := setupSession{in: bufio.NewReader(strings.NewReader(input)), out: out}
+		if err := s.Run(); err != nil {
+			t.Fatalf("setup run: %v", err)
+		}
+		return out.String()
+	}
+
+	first := runWizard("1\n\n1\ny\n")
+	if !strings.Contains(first, "what omega sends") || !strings.Contains(first, "is that all right?") {
+		t.Fatalf("first start did not show the list and the question:\n%s", first)
+	}
+	for _, row := range whatOmegaSends() {
+		if !strings.Contains(first, row.Short) {
+			t.Errorf("first start did not show the %q line:\n%s", row.Key, first)
+		}
+	}
+	record, err := os.ReadFile(sendsRecordPath())
+	if err != nil {
+		t.Fatalf("the answer was not stored: %v", err)
+	}
+	if !strings.Contains(string(record), "answer: yes") {
+		t.Errorf("stored answer = %q, want yes", string(record))
+	}
+
+	second := runWizard("1\n\n1\ny\n")
+	if strings.Contains(second, "is that all right?") {
+		t.Errorf("the second start asked again:\n%s", second)
+	}
+	again, err := os.ReadFile(sendsRecordPath())
+	if err != nil || string(again) != string(record) {
+		t.Errorf("the second start rewrote the stored answer: %q", string(again))
+	}
+
+	// a no is stored too, and that home is not asked again either
+	if err := os.Remove(sendsRecordPath()); err != nil {
+		t.Fatal(err)
+	}
+	refused := runWizard("1\n\n1\ny\nn\n")
+	if !strings.Contains(refused, "is that all right?") {
+		t.Fatalf("a home with no record was not asked:\n%s", refused)
+	}
+	record, err = os.ReadFile(sendsRecordPath())
+	if err != nil {
+		t.Fatalf("the no answer was not stored: %v", err)
+	}
+	if !strings.Contains(string(record), "answer: no") {
+		t.Errorf("stored answer = %q, want no", string(record))
+	}
+	fourth := runWizard("1\n\n1\ny\n")
+	if strings.Contains(fourth, "is that all right?") {
+		t.Errorf("a home that answered no was asked again:\n%s", fourth)
 	}
 }
