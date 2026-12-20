@@ -185,7 +185,17 @@ one list.
   five more while chats wait beyond the shown pages, `Show 5 less` takes five
   back while more than five show, and a group of five or fewer renders neither
   line. Each chat row carries its pin star, its archive toggle, its title and
-  its age; a click opens the chat in a tab.
+  its age; a click opens the chat in a tab. Resting the mouse on a chat row
+  shows the chat's short description in a bubble under the row (a chat with no
+  description yet shows none), so the right chat is found without opening it.
+  A row near the list's bottom edge flips the bubble above it, keyboard focus
+  on the row shows the bubble too, and the row points at it with
+  `aria-describedby` while it shows.
+- **The chat tab shows the description under its title.** The open chat's pane
+  carries the chat's short description in one line directly under the tab's
+  title chip, from the session row's `description` or the pushed
+  `session_description` frame; a chat with no description keeps the pane
+  header as it was (the line is absent).
 - **Archived chats hide behind a line.** Archived chats are hidden by default
   and stay out of the agent groups and `Pinned`. With no archived chat the
   line is absent. At the end of the list stands `Show archived chats (N)`,

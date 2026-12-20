@@ -256,7 +256,8 @@ func scanSession(scanner interface{ Scan(...any) error }) (core.Session, error) 
 	var lastRun string
 	if err := scanner.Scan(&sess.ID, &parent, &delegate, &sess.Label, &sess.CreatedAt, &sess.UpdatedAt,
 		&sess.PromptTokens, &sess.CompletionTokens, &pinned, &archived,
-		&sess.TitleState, &sess.LastReadAt, &sess.Agent, &lastRun, &sess.Model, &sess.ProviderName, &sess.Workspace,
+		&sess.TitleState, &sess.Description, &sess.DescriptionUserCount,
+		&sess.LastReadAt, &sess.Agent, &lastRun, &sess.Model, &sess.ProviderName, &sess.Workspace,
 		&sess.Summary, &listed, &sess.ContextStart, &sess.ContextSummary, &sess.Mode); err != nil {
 		return core.Session{}, err
 	}
@@ -283,7 +284,7 @@ func scanSession(scanner interface{ Scan(...any) error }) (core.Session, error) 
 }
 
 // sessionColumns is the projection shared by GetSession and ListSessions.
-const sessionColumns = "id, parent_id, delegate_parent, label, created_at, updated_at, prompt_tokens, completion_tokens, pinned, archived, title_state, last_read_at, agent, last_run, model, provider, workspace, summary, listed, context_start, context_summary, mode"
+const sessionColumns = "id, parent_id, delegate_parent, label, created_at, updated_at, prompt_tokens, completion_tokens, pinned, archived, title_state, description, description_user_count, last_read_at, agent, last_run, model, provider, workspace, summary, listed, context_start, context_summary, mode"
 
 // SetSessionLastRun writes the last-run stats block (JSON) on the session's row, or
 // clears it when stats is nil.
@@ -573,6 +574,15 @@ func (s *Store) SetSessionTitle(ctx context.Context, sessionID, title string, fi
 		return nil // the state machine refuses the write; nothing is appended
 	}
 	return s.appendMeta(ctx, sessionID, &changes{Label: &title, TitleState: &next})
+}
+
+// SetSessionDescription writes the chat's short description and the operator-message
+// count it was built from. A description is not activity: updated_at is untouched.
+func (s *Store) SetSessionDescription(ctx context.Context, sessionID, description string, userCount int) error {
+	if o := s.owner(ctx, sessionID); o != nil {
+		return o.SetSessionDescription(ctx, sessionID, description, userCount)
+	}
+	return s.appendMeta(ctx, sessionID, &changes{Description: &description, DescriptionUserCount: &userCount})
 }
 
 // SetSessionSummary writes the hygiene pass's digest on the session row. Like a

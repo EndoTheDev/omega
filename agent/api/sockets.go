@@ -427,3 +427,28 @@ func (s *Server) publishSessionTitle(sessionID, title string) {
 	}
 	s.sockets.PublishEvent(TopicChat, sessionID, sessionTitleEvent, data)
 }
+
+// sessionDescriptionEvent is the chat-topic event name a generated chat description
+// rides.
+const sessionDescriptionEvent = "session_description"
+
+// sessionDescriptionFrame is the description frame's payload: the session id and the new
+// description, never the chat text.
+type sessionDescriptionFrame struct {
+	SessionID   string `json:"session_id"`
+	Description string `json:"description"`
+}
+
+// publishSessionDescription pushes one chat description onto the chat topic under its
+// session id. Fire-and-forget like publishSessionTitle: GET /sessions stays the truth on
+// a reload.
+func (s *Server) publishSessionDescription(sessionID, description string) {
+	if s.sockets == nil || sessionID == "" || description == "" {
+		return
+	}
+	data, err := json.Marshal(sessionDescriptionFrame{SessionID: sessionID, Description: description})
+	if err != nil {
+		return
+	}
+	s.sockets.PublishEvent(TopicChat, sessionID, sessionDescriptionEvent, data)
+}

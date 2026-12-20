@@ -60,6 +60,9 @@ func (m *mockStore) AddSessionTokens(context.Context, string, int, int) error { 
 func (m *mockStore) SetSessionTitle(context.Context, string, string, bool) error {
 	return nil
 }
+func (m *mockStore) SetSessionDescription(context.Context, string, string, int) error {
+	return nil
+}
 func (m *mockStore) SetSessionLastRun(context.Context, string, *LastRunStats) error {
 	return nil
 }

@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import {
+  agentSessionDescription,
   agentSessionTitle,
   agentsListIsEmpty,
 } from "../../harness/agents/ui/agentsRows.ts";
@@ -30,6 +31,12 @@ function read(...parts: string[]): string {
 test("agent session title: label, else the untitled name - never a cut id", () => {
   assert.equal(agentSessionTitle({ id: "abcdef1234567890", label: "nightly probe" }), "nightly probe");
   assert.equal(agentSessionTitle({ id: "abcdef1234567890" }), "New chat");
+});
+
+test("agent session description: the trimmed summary, empty until one is made", () => {
+  assert.equal(agentSessionDescription({ description: "  the chat about the nightly  " }), "the chat about the nightly");
+  assert.equal(agentSessionDescription({}), "");
+  assert.equal(agentSessionDescription({ description: "   " }), "");
 });
 
 test("the delete confirm names an untitled chat New chat - never its session id", () => {

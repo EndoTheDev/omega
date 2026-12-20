@@ -1478,6 +1478,43 @@ func TestSetSessionTitleTransitions(t *testing.T) {
 	}
 }
 
+func TestSetSessionDescriptionRoundTrips(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	if err := s.CreateSession(ctx, "s1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	before, err := s.GetSession(ctx, "s1")
+	if err != nil {
+		t.Fatalf("get fresh session: %v", err)
+	}
+	if before.Description != "" || before.DescriptionUserCount != 0 {
+		t.Fatalf("fresh description = %q/%d, want empty/0", before.Description, before.DescriptionUserCount)
+	}
+	const desc = "Deploy notes: the operator asked why the nightly failed; the fix is a missing chmod."
+	if err := s.SetSessionDescription(ctx, "s1", desc, 3); err != nil {
+		t.Fatalf("set description: %v", err)
+	}
+	after, err := s.GetSession(ctx, "s1")
+	if err != nil {
+		t.Fatalf("get after set: %v", err)
+	}
+	if after.Description != desc || after.DescriptionUserCount != 3 {
+		t.Fatalf("description = %q/%d, want %q/3", after.Description, after.DescriptionUserCount, desc)
+	}
+	if after.UpdatedAt != before.UpdatedAt {
+		t.Fatalf("description moved updated_at: %q -> %q", before.UpdatedAt, after.UpdatedAt)
+	}
+	// A later refresh replaces the description and its operator-message count.
+	const next = "Deploy notes: the nightly passes now; the chmod landed on the runner."
+	if err := s.SetSessionDescription(ctx, "s1", next, 13); err != nil {
+		t.Fatalf("refresh description: %v", err)
+	}
+	if again, _ := s.GetSession(ctx, "s1"); again.Description != next || again.DescriptionUserCount != 13 {
+		t.Fatalf("refreshed description = %q/%d, want %q/13", again.Description, again.DescriptionUserCount, next)
+	}
+}
+
 // TestSetSessionLastRun covers the last-run stats block: fresh sessions
 // carry none (no phantom rates), a written block round-trips through
 // Get and List, nil clears it, and the write never touches updated_at

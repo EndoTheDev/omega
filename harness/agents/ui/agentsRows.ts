@@ -32,6 +32,8 @@ export interface OmegaAgent {
 export interface OmegaAgentSession {
   id: string;
   label?: string;
+  /** the chat's short description (at most 50 words), absent until one is made */
+  description?: string;
   agent?: string;
   created_at?: string;
   updated_at?: string;
@@ -53,6 +55,11 @@ export function agentsListIsEmpty(profiles: readonly OmegaAgent[]): boolean {
 /** a chat with no title keeps the name "New chat": a technical id is never a title. */
 export function agentSessionTitle(s: OmegaAgentSession): string {
   return s.label || "New chat";
+}
+
+/** the chat's short description, trimmed; "" when the chat has none yet. */
+export function agentSessionDescription(s: Pick<OmegaAgentSession, "description">): string {
+  return typeof s.description === "string" ? s.description.trim() : "";
 }
 
 /** the default agent can never be disabled: the fold is filtered of it on display, so a stale persisted entry never renders. */
@@ -607,6 +614,7 @@ export function skillOptions(a: Pick<OmegaAgent, "skills">): string[] {
 export interface AgentChatRow {
   id: string;
   label?: string;
+  description?: string;
   created_at?: string;
   updated_at?: string;
   message_count?: number;
@@ -619,6 +627,7 @@ export interface AgentChatRow {
 export interface AgentChatKnownRow {
   id: string;
   label?: string;
+  description?: string;
   created_at?: string;
   updated_at?: string;
   message_count?: number;
@@ -653,6 +662,39 @@ export function applySessionTitle(
 ): AgentChatRow[] {
   if (!id || !title) return [...rows];
   return rows.map((r) => (r.id === id ? { ...r, label: title } : r));
+}
+
+/** the session_description chat-topic frame: the session id and the new description. */
+export interface SessionDescriptionFrame {
+  id: string;
+  description: string;
+}
+
+/** reads one session_description frame; a malformed or empty payload is null. */
+export function sessionDescriptionFromFrame(
+  session: string,
+  payload: unknown,
+): SessionDescriptionFrame | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const f = payload as Record<string, unknown>;
+  const description = typeof f.description === "string" ? f.description.trim() : "";
+  if (!description) return null;
+  const id = typeof f.session_id === "string" && f.session_id ? f.session_id : session;
+  if (!id) return null;
+  return { id, description };
+}
+
+/** the shell's window event carrying a landed description to the list's agent-home rows. */
+export const SESSION_DESCRIPTION_EVENT = "omega:session-description";
+
+/** one arrived description applied to the rows: the matching row takes it, the rest stay. */
+export function applySessionDescription(
+  rows: readonly AgentChatRow[],
+  id: string,
+  description: string,
+): AgentChatRow[] {
+  if (!id || !description) return [...rows];
+  return rows.map((r) => (r.id === id ? { ...r, description } : r));
 }
 
 /** one page of chats under an opened agent: "Show 5 more" adds this many, "Show 5 less" hides this many. */
@@ -695,6 +737,7 @@ export function mainAgentChatRows(rows: readonly AgentChatKnownRow[]): AgentChat
     rows.map((s) => ({
       id: s.id,
       label: s.label,
+      ...(s.description !== undefined ? { description: s.description } : {}),
       created_at: s.created_at,
       updated_at: s.updated_at,
       message_count: s.message_count,
@@ -717,6 +760,9 @@ export function agentChatRows(
       return {
         id: s.id,
         label: s.label ?? k?.label,
+        ...((s.description ?? k?.description) !== undefined
+          ? { description: s.description ?? k?.description }
+          : {}),
         created_at: s.created_at ?? k?.created_at,
         updated_at: s.updated_at ?? k?.updated_at,
         message_count: s.message_count ?? k?.message_count,

@@ -197,6 +197,10 @@ type StoreProvider interface {
 	// touched.
 	SetSessionTitle(ctx context.Context, sessionID string, title string, final bool) error
 
+	// SetSessionDescription writes the chat's short description and the operator-message
+	// count it was built from; it is independent of the title state machine.
+	SetSessionDescription(ctx context.Context, sessionID string, description string, userCount int) error
+
 	SessionModels(ctx context.Context) (map[string]string, error)
 }
 

@@ -125,6 +125,14 @@ type Session struct {
 	// migrated straight to 2, because a manual label is never retitled.
 	TitleState int `json:"title_state"`
 
+	// Description is the chat's short plain-words summary: what it is about and what came
+	// out of it, at most 50 words. It is separate from Summary, the hygiene pass's digest.
+	Description string `json:"description,omitempty"`
+
+	// DescriptionUserCount is the operator-message count Description was built from, so the
+	// refresh every ten new operator messages can read it. Store bookkeeping, not wire.
+	DescriptionUserCount int `json:"-"`
+
 	// Agent is the profile this session is bound to, fixed at creation: a session never
 	// switches agents mid-conversation.
 	Agent string `json:"agent,omitempty"`

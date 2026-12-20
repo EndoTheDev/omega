@@ -129,6 +129,9 @@ func TestOpenUpgradesAnIndexWithoutTheModeColumn(t *testing.T) {
 	if past.Mode != "" {
 		t.Errorf("s-past mode = %q, want the empty default for an old row", past.Mode)
 	}
+	if past.Description != "" || past.DescriptionUserCount != 0 {
+		t.Errorf("s-past description = %q/%d, want the empty defaults for an old row", past.Description, past.DescriptionUserCount)
+	}
 	one, err := st.GetSession(ctx, "s-one")
 	if err != nil {
 		t.Fatalf("GetSession s-one: %v", err)

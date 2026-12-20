@@ -170,9 +170,13 @@ func TestChatStoredSessionRootsToolsAtDefaultWorkspace(t *testing.T) {
 	if err := memStore.CreateSession(context.Background(), "s1", "", ""); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	// Pre-title the row (final=true bumps TitleState past 0).
+	// Pre-title the row (final=true bumps TitleState past 0); a stored description parks
+	// the description maintenance the same way.
 	if err := memStore.SetSessionTitle(context.Background(), "s1", "probe", true); err != nil {
 		t.Fatalf("pre-title session: %v", err)
+	}
+	if err := memStore.SetSessionDescription(context.Background(), "s1", "probe chat", 0); err != nil {
+		t.Fatalf("pre-describe session: %v", err)
 	}
 
 	body, _ := json.Marshal(map[string]any{
@@ -204,6 +208,9 @@ func TestChatPinnedWorkspaceWinsOverDefault(t *testing.T) {
 	// Pre-title the row (see TestChatStoredSessionRootsToolsAtDefaultWorkspace).
 	if err := memStore.SetSessionTitle(context.Background(), "s2", "probe", true); err != nil {
 		t.Fatalf("pre-title session: %v", err)
+	}
+	if err := memStore.SetSessionDescription(context.Background(), "s2", "probe chat", 0); err != nil {
+		t.Fatalf("pre-describe session: %v", err)
 	}
 
 	body, _ := json.Marshal(map[string]any{

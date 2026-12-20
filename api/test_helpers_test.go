@@ -246,6 +246,9 @@ func muteTitles(t *testing.T, st *store.Store, id string) {
 	if err := st.SetSessionTitle(context.Background(), id, "", true); err != nil {
 		t.Fatalf("mute titles: %v", err)
 	}
+	if err := st.SetSessionDescription(context.Background(), id, "muted description", 0); err != nil {
+		t.Fatalf("mute descriptions: %v", err)
+	}
 }
 
 func createSession(t *testing.T, ts *httptest.Server, id string) {

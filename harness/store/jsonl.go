@@ -50,23 +50,25 @@ const (
 // changes names only the session fields a meta line changed. Pointers distinguish
 // "unchanged" from "set to the zero value".
 type changes struct {
-	Label          *string `json:"label,omitempty"`
-	Pinned         *bool   `json:"pinned,omitempty"`
-	Archived       *bool   `json:"archived,omitempty"`
-	TitleState     *int    `json:"title_state,omitempty"`
-	LastReadAt     *string `json:"last_read_at,omitempty"`
-	Agent          *string `json:"agent,omitempty"`
-	Model          *string `json:"model,omitempty"`
-	Provider       *string `json:"provider,omitempty"`
-	Workspace      *string `json:"workspace,omitempty"`
-	Summary        *string `json:"summary,omitempty"`
-	Listed         *bool   `json:"listed,omitempty"`
-	ParentID       *string `json:"parent_id,omitempty"`
-	DelegateParent *string `json:"delegate_parent,omitempty"`
-	ContextStart   *string `json:"context_start,omitempty"`
-	ContextSummary *string `json:"context_summary,omitempty"`
-	LastRun        *string `json:"last_run,omitempty"`
-	UpdatedAt      *string `json:"updated_at,omitempty"`
+	Label                *string `json:"label,omitempty"`
+	Pinned               *bool   `json:"pinned,omitempty"`
+	Archived             *bool   `json:"archived,omitempty"`
+	TitleState           *int    `json:"title_state,omitempty"`
+	Description          *string `json:"description,omitempty"`
+	DescriptionUserCount *int    `json:"description_user_count,omitempty"`
+	LastReadAt           *string `json:"last_read_at,omitempty"`
+	Agent                *string `json:"agent,omitempty"`
+	Model                *string `json:"model,omitempty"`
+	Provider             *string `json:"provider,omitempty"`
+	Workspace            *string `json:"workspace,omitempty"`
+	Summary              *string `json:"summary,omitempty"`
+	Listed               *bool   `json:"listed,omitempty"`
+	ParentID             *string `json:"parent_id,omitempty"`
+	DelegateParent       *string `json:"delegate_parent,omitempty"`
+	ContextStart         *string `json:"context_start,omitempty"`
+	ContextSummary       *string `json:"context_summary,omitempty"`
+	LastRun              *string `json:"last_run,omitempty"`
+	UpdatedAt            *string `json:"updated_at,omitempty"`
 	// Token totals arrive as DELTAS: a fold adds them, so two writers can never
 	// clobber each other's usage the way a read-modify-write of an absolute does.
 	AddPrompt     int `json:"add_prompt_tokens,omitempty"`
@@ -460,6 +462,12 @@ func applyChanges(sess *core.Session, ch *changes) {
 	}
 	if ch.TitleState != nil {
 		sess.TitleState = *ch.TitleState
+	}
+	if ch.Description != nil {
+		sess.Description = *ch.Description
+	}
+	if ch.DescriptionUserCount != nil {
+		sess.DescriptionUserCount = *ch.DescriptionUserCount
 	}
 	if ch.LastReadAt != nil {
 		sess.LastReadAt = *ch.LastReadAt

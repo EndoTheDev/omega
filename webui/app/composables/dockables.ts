@@ -3,6 +3,7 @@
 
 import type { PaneZone } from "./panes.ts";
 import type { ContextMenuEntry, ContextMenuItem } from "./contextMenu.ts";
+import type { InjectionKey } from "vue";
 
 // Component names a dock pane may host, in tab order. nuxt.config.ts's module-tabs scan
 // generates the manifest app.vue's outlets bind from.
@@ -413,6 +414,20 @@ export function chatTabTitle(
 ): string {
   return pushedTitle || sessionLabel || "New chat";
 }
+
+/** a chat tab's description: the description pushed over the chat topic, else the session
+ *  row's own; "" until the chat has one (the line under the title stays hidden). */
+export function chatTabDescription(
+  sessionDescription: string | undefined,
+  pushedDescription?: string,
+): string {
+  return (pushedDescription || sessionDescription || "").trim();
+}
+
+/** the app resolves a chat tab's description (the line under the title chip in the pane). */
+export const DOCK_TAB_DESCRIPTION_KEY: InjectionKey<
+  (tab: { component: string; sessionRef?: string | null }) => string
+> = Symbol("omega-dock-tab-description");
 
 /** throws on an unknown id - panes host only registry components */
 export function dockableOf(id: DockComponentName): DockableComponent {
