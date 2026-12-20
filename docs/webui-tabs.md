@@ -148,19 +148,29 @@ resolution mirror the one command law every surface follows:
 The Agents tab is gone: the dock carries no `agents` view, and the left bar
 (`Sessions`, the locked `sidebar` view) is the one list.
 
-- **The agents come first.** `harness/store/ui/AgentChatList.vue` renders one
+- **The pinned group comes first.** A `Pinned` group stands at the top of the
+  list, before the first agent, holding every pinned chat from every agent
+  together, newest first. Each row shows its title, its agent's name, its age
+  and its star; the star unpins the chat. A pinned chat stands in this group
+  only and leaves its agent's group; unpinning moves it back. All pinned chats
+  show (no `Show 5 more` line), the group is absent while no chat is pinned, a
+  search hit in a pinned chat shows here, and the open chat is marked in the
+  group where it stands.
+- **The agents come next.** `harness/store/ui/AgentChatList.vue` renders one
   row per agent home over `GET /agents`, the main agent included (its row
   carries the `main` badge beside the name). A closed row shows the name and
-  the agent's description. A click on the row opens its chats. The agent of
-  the chat that is open is always open; the other agents stay closed. Agents
-  with chats come first, in the order of last use; agents without a chat
-  follow in roster order.
-- **An opened agent shows its chats, five at a time.** The rows come from
-  `GET /agents/{name}/sessions` for a named agent, and from the shell's own
-  session list for the main agent; the two are joined on session id so pin,
-  archive and label ride the store row. Newest first: `Show 5 more` opens five
-  more while chats wait beyond the shown pages, `Show 5 less` takes five back
-  while more than five show, and a group of five or fewer renders neither
+  the agent's description. A click on the name opens the newest chat with that
+  agent (or brings its open tab to the front); an agent with no chat starts a
+  new chat with that agent. The click never opens or closes the group - the
+  arrow beside the name does that. The agent of the chat that is open is
+  always open; the other agents stay closed. Agents with chats come first, in
+  the order of last use; agents without a chat follow in roster order.
+- **An opened agent shows its chats, five at a time.** The unpinned rows come
+  from `GET /agents/{name}/sessions` for a named agent, and from the shell's
+  own session list for the main agent; the two are joined on session id so
+  pin, archive and label ride the store row. Newest first: `Show 5 more` opens
+  five more while chats wait beyond the shown pages, `Show 5 less` takes five
+  back while more than five show, and a group of five or fewer renders neither
   line. Each chat row carries its pin star, its archive toggle, its title and
   its age; a click opens the chat in a tab.
 - **The band search.** The `Sessions` band carries the shared `SearchInput` in

@@ -28,12 +28,14 @@ import {
   mainAgentChatRows,
   newestAgentChats,
   orderAgentChatGroups,
+  pinnedAgentChats,
   sessionTitleFromFrame,
   visibleAgentChats,
   type AgentChatGroup,
   type AgentChatRow,
   type OmegaAgent,
   type OmegaAgentSession,
+  type PinnedAgentChat,
 } from "../../harness/agents/ui/agentsRows.ts";
 import { agentMenuItems } from "../../harness/agents/ui/agentMenu.ts";
 import { sessionMenuItems } from "../../harness/store/ui/sessionMenu.ts";
@@ -227,6 +229,32 @@ describe("the merged list, pure: join, order, page", () => {
     const next = applySessionTitle(rows, frame!.id, frame!.title);
     assert.equal(agentSessionTitle(next[0]!), "scout title");
   });
+
+  it("pinned chats gather from every agent newest first, each row naming its agent", () => {
+    const g = (name: string, chats: AgentChatRow[]): AgentChatGroup => ({
+      agent: { name, dir: "/x", session_count: chats.length, skill_count: 0, memory_size: 0 },
+      chats,
+    });
+    const row = (id: string, updated_at: string, pinned: boolean): AgentChatRow => ({
+      id,
+      updated_at,
+      pinned,
+      archived: false,
+      running: false,
+    });
+    const rows = pinnedAgentChats([
+      g("main", [row("m-pin", "2026-12-18T11:00:00Z", true), row("m-plain", "2026-12-18T09:00:00Z", false)]),
+      g("scout", [row("s-pin-new", "2026-12-18T12:00:00Z", true), row("s-pin-old", "2026-12-18T10:00:00Z", true)]),
+    ]);
+    assert.deepEqual(
+      rows.map((r) => [r.id, r.agent]),
+      [
+        ["s-pin-new", "scout"],
+        ["m-pin", "main"],
+        ["s-pin-old", "scout"],
+      ],
+    );
+  });
 });
 
 // the wiring pins ----------------------------------------------------
@@ -267,7 +295,15 @@ describe("the merged list wiring", () => {
     assert.match(listSrc, /Show 5 less/);
     assert.match(listSrc, /v-if="hasLessChats\(group\)"/, "the less line is gated on more than one page shown");
     assert.match(listSrc, /visibleAgentChats\(group\.chats/);
-    assert.match(listSrc, /<span class="agentchat-name">\{\{ group\.agent\.name \}\}<\/span>/, "the row shows the name");
+    assert.match(
+      listSrc,
+      /<button\s+class="agentchat-name"\s+type="button"\s+@click\.stop="openAgentChat\(group\.agent\.name\)">\s*\{\{ group\.agent\.name \}\}\s*<\/button>/,
+      "the row shows the name as a button that opens the agent's newest chat",
+    );
+    assert.match(listSrc, /class="agentchat-pinned"/, "the Pinned group stands in the list");
+    assert.match(listSrc, /v-if="pinnedChats\.length > 0"/, "the Pinned group renders only with pinned chats");
+    assert.match(listSrc, /class="agentchat-chat-agent">\{\{ c\.agent \}\}/, "a pinned row names its agent");
+    assert.match(listSrc, /@click\.stop="openAgentChat\(group\.agent\.name\)"/, "the name click never bubbles to the row toggle");
     assert.match(listSrc, /\{\{ agentDescriptionText\(group\.agent\) \}\}/, "the closed row shows the description");
     assert.match(listSrc, /@click="openChat\(c\.id\)"/, "a chat row opens its chat");
     assert.match(listSrc, /@click\.stop="togglePin\(c, group\.agent\.name\)"/, "pin stays on the chat row");
@@ -442,6 +478,7 @@ interface RowState {
   loadError: string;
   notice: string;
   groups: AgentChatGroup[];
+  pinnedChats: PinnedAgentChat[];
   activeAgent: string;
   opened: string[];
   query: string;
@@ -455,6 +492,7 @@ interface RowState {
   hasMoreChats: (group: AgentChatGroup) => boolean;
   hasLessChats: (group: AgentChatGroup) => boolean;
   openChat: (id: string) => void;
+  openAgentChat: (name: string) => void;
   newChat: (name: string) => Promise<void>;
   togglePin: (c: AgentChatRow, agent: string) => Promise<void>;
   toggleArchive: (c: AgentChatRow, agent: string) => Promise<void>;
@@ -532,6 +570,7 @@ interface Emitted {
 
 async function mountList(props: {
   sessions?: typeof mainSessions;
+  agentRows?: Record<string, OmegaAgentSession[]>;
   activeId?: string | null;
   streamingIds?: ReadonlySet<string>;
   storeOff?: boolean;
@@ -562,10 +601,13 @@ async function mountList(props: {
     if (url === "/agents") return json(AGENTS);
     if (url === "/agents/roster")
       return json([{ name: "scout", dir: "/x", skill_count: 0, memory_size: 0, unread: true }]);
-    if (url === "/agents/scout/sessions" && method === "GET") return json(scoutSessions);
-    if (url === "/agents/idle/sessions" && method === "GET") return json([]);
+    if (url === "/agents/scout/sessions" && method === "GET")
+      return json(props.agentRows?.scout ?? scoutSessions);
+    if (url === "/agents/idle/sessions" && method === "GET") return json(props.agentRows?.idle ?? []);
     if (url === "/agents/scout/sessions" && method === "POST")
       return json({ id: "new-scout-chat", agent: "scout" }, 201);
+    if (url === "/agents/idle/sessions" && method === "POST")
+      return json({ id: "new-idle-chat", agent: "idle" }, 201);
     if (url === "/agents/scout/sleep") return json({});
     return json({});
   }) as typeof globalThis.fetch;
@@ -674,18 +716,102 @@ describe("the merged list, mounted", () => {
     reloaded.unmount();
   });
 
-  it("a chat without an agent sits under the main agent, and the main chat opens from its row", async () => {
+  it("a chat without an agent sits under the main agent, and a pinned main chat stands in Pinned", async () => {
     const m = await mountList({ activeId: "m-new" });
     const main = m.state.groups.find((g) => g.agent.name === "default")!;
     assert.deepEqual(
       main.chats.map((c) => c.id),
-      ["m-new", "m-old"],
-      "the GET /sessions rows sit under main, newest first",
+      ["m-old"],
+      "the unpinned GET /sessions row sits under main, newest first",
+    );
+    assert.deepEqual(
+      m.state.pinnedChats.map((c) => [c.id, c.agent]),
+      [["m-new", "default"]],
+      "the pinned main chat stands in Pinned only",
     );
     assert.equal(m.state.isOpen("default"), true, "the open chat under main opens the main row");
     assert.equal(m.state.isOpen("scout"), false);
     m.state.openChat("m-old");
     assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["m-old"] });
+    m.unmount();
+  });
+
+  it("three pinned chats on two agents: Pinned holds all three newest first and the agent groups hold them no more", async () => {
+    const scoutPinned: OmegaAgentSession[] = [
+      { id: "sc-12", label: "scout pinned newest", updated_at: "2026-12-18T12:00:00Z", created_at: at("00:00"), pinned: true },
+      { id: "sc-11", label: "scout pinned older", updated_at: "2026-12-18T10:00:00Z", created_at: at("00:00"), pinned: true },
+      { id: "sc-10", label: "scout plain", updated_at: "2026-12-18T09:00:00Z", created_at: at("00:00") },
+    ];
+    const m = await mountList({ agentRows: { scout: scoutPinned }, activeId: "sc-10" });
+    assert.deepEqual(
+      m.state.pinnedChats.map((c) => [c.id, c.agent]),
+      [
+        ["sc-12", "scout"],
+        ["m-new", "default"],
+        ["sc-11", "scout"],
+      ],
+      "every agent's pinned chats gather in Pinned, newest first",
+    );
+    assert.equal(m.state.pinnedChats.every((c) => c.pinned), true, "every Pinned row carries the star");
+    assert.deepEqual(
+      m.state.groups.find((g) => g.agent.name === "scout")!.chats.map((c) => c.id),
+      ["sc-10"],
+      "scout's pinned chats leave its group",
+    );
+    assert.deepEqual(
+      m.state.groups.find((g) => g.agent.name === "default")!.chats.map((c) => c.id),
+      ["m-old"],
+      "main's pinned chat leaves its group",
+    );
+    const pinnedAt = listSrc.indexOf('class="agentchat-pinned"');
+    const firstAgentAt = listSrc.indexOf('class="agentchat-agent"');
+    assert.ok(pinnedAt > 0 && firstAgentAt > 0 && pinnedAt < firstAgentAt, "Pinned stands before the first agent");
+    assert.match(listSrc, /class="agentchat-pinned">\s*<div class="agentchat-pinned-head">Pinned<\/div>/, "the group is named Pinned");
+    const pinnedBlock = listSrc.slice(pinnedAt, listSrc.indexOf('<template\n          v-for="group in groups"'));
+    assert.ok(!pinnedBlock.includes("agentchat-more") && !pinnedBlock.includes("Show 5"), "all pinned chats show, no Show 5 more line");
+    assert.match(pinnedBlock, /class="agentchat-chat-agent">\{\{ c\.agent \}\}/, "each pinned row names its agent");
+    m.unmount();
+  });
+
+  it("no pinned chat: the Pinned group does not render", async () => {
+    const unpinned = mainSessions.map((s) => ({ ...s, pinned: false }));
+    const m = await mountList({ sessions: unpinned, agentRows: { scout: [] }, activeId: null });
+    assert.equal(m.state.pinnedChats.length, 0);
+    assert.match(listSrc, /<li\s+v-if="pinnedChats\.length > 0"\s+class="agentchat-pinned">/, "the Pinned group is gated on pinned chats");
+    m.unmount();
+  });
+
+  it("a click on the name opens the newest chat, a chatless agent starts one, and the group state stays put", async () => {
+    const m = await mountList({ activeId: "sc-6" });
+    assert.equal(m.state.isOpen("scout"), true);
+    assert.equal(m.state.isOpen("default"), false);
+    assert.equal(m.state.isOpen("idle"), false);
+
+    m.state.openAgentChat("scout");
+    assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["sc-13"] }, "the newest scout chat opens");
+    assert.equal(m.state.isOpen("scout"), true, "the name click does not toggle the group");
+
+    m.state.openAgentChat("default");
+    assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["m-new"] }, "the newest main chat opens, pinned or not");
+    assert.equal(m.state.isOpen("default"), false, "the name click does not open a closed group");
+
+    m.state.openAgentChat("idle");
+    for (let i = 0; i < 50; i++) {
+      if (m.emitted.at(-1)?.name === "open" && m.emitted.at(-1)?.args[0] === "new-idle-chat") break;
+      await new Promise((r) => setTimeout(r, 10));
+      await nextTick();
+    }
+    assert.ok(
+      calls.some((c) => c.method === "POST" && c.url === "/agents/idle/sessions"),
+      "an agent with no chat starts a new chat",
+    );
+    assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["new-idle-chat"] });
+    assert.equal(m.state.isOpen("idle"), false, "starting a chat does not toggle the group");
+
+    m.state.toggleAgent("idle");
+    assert.equal(m.state.isOpen("idle"), true, "the arrow still opens the group");
+    m.state.toggleAgent("idle");
+    assert.equal(m.state.isOpen("idle"), false, "the arrow still closes the group");
     m.unmount();
   });
 
@@ -761,8 +887,7 @@ describe("the merged list, mounted", () => {
 
   it("pin and archive work on the chat rows of the new list", async () => {
     const m = await mountList({ activeId: "sc-6" });
-    const main = m.state.groups.find((g) => g.agent.name === "default")!;
-    const mainNew = main.chats.find((c) => c.id === "m-new")!;
+    const mainNew = m.state.pinnedChats.find((c) => c.id === "m-new")!;
     m.state.togglePin(mainNew, "default");
     assert.deepEqual(m.emitted.at(-1), { name: "pin", args: ["m-new", false] });
     m.state.toggleArchive(mainNew, "default");
@@ -774,13 +899,27 @@ describe("the merged list, mounted", () => {
     const pinCall = calls.find((c) => c.method === "PATCH" && c.url === "/sessions/sc-6");
     assert.ok(pinCall, "a named agent's row PATCHes its owning store");
     assert.equal(pinCall!.body, JSON.stringify({ pinned: true }));
-    const afterPin = m.state.groups.find((g) => g.agent.name === "scout")!.chats.find((c) => c.id === "sc-6")!;
-    assert.equal(afterPin.pinned, true, "the named agent's row flips optimistically");
-    await m.state.toggleArchive(sc, "scout");
+    const pinned = m.state.pinnedChats.find((c) => c.id === "sc-6")!;
+    assert.equal(pinned.pinned, true, "the named agent's row flips optimistically");
+    assert.equal(pinned.agent, "scout", "the pinned row names its agent");
+    assert.equal(
+      m.state.groups.find((g) => g.agent.name === "scout")!.chats.some((c) => c.id === "sc-6"),
+      false,
+      "a pinned chat leaves its agent's group",
+    );
+    await m.state.toggleArchive(pinned, "scout");
     const arcCall = calls.filter((c) => c.method === "PATCH" && c.url === "/sessions/sc-6").at(-1);
     assert.equal(arcCall!.body, JSON.stringify({ archived: true }));
-    const afterArchive = m.state.groups.find((g) => g.agent.name === "scout")!.chats.find((c) => c.id === "sc-6")!;
+    const afterArchive = m.state.pinnedChats.find((c) => c.id === "sc-6")!;
     assert.equal(afterArchive.archived, true, "the named agent's archive flips optimistically");
+    await m.state.togglePin(afterArchive, "scout");
+    assert.equal(
+      m.state.pinnedChats.some((c) => c.id === "sc-6"),
+      false,
+      "unpin removes the chat from Pinned",
+    );
+    const returned = m.state.groups.find((g) => g.agent.name === "scout")!.chats.find((c) => c.id === "sc-6");
+    assert.equal(returned?.pinned, false, "unpin returns the chat to its agent's group");
     m.unmount();
   });
 
@@ -920,6 +1059,17 @@ describe("the merged list, mounted", () => {
     await nextTick();
     assert.equal(m.state.hitIds, null, "an empty query clears the search");
     assert.equal(m.state.chatsShown("default"), false, "a cleared query restores the closed row");
+    m.unmount();
+  });
+
+  it("a search hit in a pinned chat shows in the Pinned group", async () => {
+    const m = await mountList({ activeId: "sc-6", searchHits: ["m-new"] });
+    m.state.query = "alpha";
+    await new Promise((r) => setTimeout(r, SESSION_SEARCH_DEBOUNCE_MS + 100));
+    await nextTick();
+    await nextTick();
+    assert.deepEqual(m.state.pinnedChats.map((c) => c.id), ["m-new"], "the pinned hit stands in Pinned");
+    assert.deepEqual(m.state.groups.map((g) => g.agent.name), [], "no unpinned group holds it");
     m.unmount();
   });
 });

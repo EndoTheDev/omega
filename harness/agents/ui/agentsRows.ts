@@ -628,7 +628,9 @@ export function agentChatStamp(c: Pick<AgentChatRow, "updated_at" | "created_at"
 }
 
 /** newest first; a row with no readable stamp keeps its place at the end, never jumps to the top. */
-export function newestAgentChats(rows: readonly AgentChatRow[]): AgentChatRow[] {
+function newestByStamp<T extends Pick<AgentChatRow, "updated_at" | "created_at">>(
+  rows: readonly T[],
+): T[] {
   return rows
     .map((row, index) => ({ row, index, at: agentChatStamp(row) }))
     .sort((a, b) => {
@@ -640,6 +642,10 @@ export function newestAgentChats(rows: readonly AgentChatRow[]): AgentChatRow[] 
       return b.at - a.at || a.index - b.index;
     })
     .map((entry) => entry.row);
+}
+
+export function newestAgentChats(rows: readonly AgentChatRow[]): AgentChatRow[] {
+  return newestByStamp(rows);
 }
 
 /** the main agent owns the rows that carry no agent: the GET /sessions list. */
@@ -684,6 +690,22 @@ export function agentChatRows(
 export interface AgentChatGroup {
   agent: OmegaAgent;
   chats: AgentChatRow[];
+}
+
+/** a pinned chat in the top group: the row plus the agent it came from. */
+export interface PinnedAgentChat extends AgentChatRow {
+  agent: string;
+}
+
+/** every pinned chat across every agent, newest first. */
+export function pinnedAgentChats(groups: readonly AgentChatGroup[]): PinnedAgentChat[] {
+  const rows: PinnedAgentChat[] = [];
+  for (const g of groups) {
+    for (const c of g.chats) {
+      if (c.pinned) rows.push({ ...c, agent: g.agent.name });
+    }
+  }
+  return newestByStamp(rows);
 }
 
 /** agents with chats first, in the order of last use; agents without a chat follow in roster order. */
