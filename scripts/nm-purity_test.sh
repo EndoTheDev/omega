@@ -1298,6 +1298,76 @@ for f in "$TESTDIR/config.go" "$TESTDIR/sections.go"; do
 done
 rm -rf "$TESTDIR" "$SCRUBPY"
 
+# 23. the stranded sentinel guard (the provider purity red at dev 1498d683):
+# a wire line `inst, ok := cfg.servingInstance()` dies at the plain wire
+# kill, but `ok` is reserved and never deadened - so the guard `if !ok {`
+# below it survives with no binding and the scrubbed tree refuses to
+# compile. The dying line's sentinel guard dies with its block; an
+# unrelated `if v, ok := live(); ok {` keeps every line.
+TESTDIR="$(mktemp -d)"
+cat > "$TESTDIR/config.go" <<'EOF'
+package main
+
+type ProviderConfig struct {
+	Serving string
+}
+
+type ProviderInstance struct {
+	Name string
+}
+
+type Config struct {
+	Provider ProviderConfig
+}
+
+func (c Config) servingInstance() (ProviderInstance, bool) {
+	return ProviderInstance{Name: c.Provider.Serving}, c.Provider.Serving != ""
+}
+EOF
+cat > "$TESTDIR/check.go" <<'EOF'
+package main
+
+func check(cfg Config) bool {
+	inst, ok := cfg.servingInstance()
+	if !ok {
+		return false
+	}
+	return true
+}
+
+func live() (int, bool) {
+	return 7, true
+}
+
+func sibling() int {
+	if v, ok := live(); ok {
+		return v
+	}
+	return 0
+}
+EOF
+SCRUBPY="$(mktemp)"
+awk '/^cat > "\$TMP\/scrub.py"/{f=1;next} /^PYEOF$/{f=0} f' "$PURITY" > "$SCRUBPY"
+scrub "config.go,check.go" provider >/dev/null || bad "scrub pass exited nonzero (sentinel guard fixture) - see stderr above"
+if [ -s "$TESTDIR/check.go" ] \
+  && ! grep -q 'if !ok' "$TESTDIR/check.go" \
+  && ! grep -q 'return false' "$TESTDIR/check.go" \
+  && ! grep -q 'servingInstance' "$TESTDIR/check.go" \
+  && grep -q 'return true' "$TESTDIR/check.go" \
+  && grep -q 'if v, ok := live(); ok {' "$TESTDIR/check.go"; then
+  ok
+else
+  bad "a dying wire line stranded its if !ok guard (or ate the live sibling): $(cat "$TESTDIR/check.go" 2>/dev/null)"
+fi
+for f in "$TESTDIR/config.go" "$TESTDIR/check.go"; do
+  if ! gofmt -e "$f" > /dev/null 2>"$TESTDIR/gofmt.err"; then
+    bad "scrubbed fixture does not parse: $(cat "$TESTDIR/gofmt.err")"
+  else
+    ok
+  fi
+done
+rm -rf "$TESTDIR" "$SCRUBPY"
+
 if [ "$fail" -gt 0 ]; then
   echo "nm-purity_test: $pass ok, $fail FAIL" >&2
   exit 1
