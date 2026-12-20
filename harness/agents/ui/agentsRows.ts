@@ -738,12 +738,24 @@ export interface PinnedAgentChat extends AgentChatRow {
   agent: string;
 }
 
-/** every pinned chat across every agent, newest first. */
+/** every pinned chat across every agent, newest first; an archived chat stands in Archived only. */
 export function pinnedAgentChats(groups: readonly AgentChatGroup[]): PinnedAgentChat[] {
+  return gatherAgentChats(groups, (c) => !!c.pinned && !c.archived);
+}
+
+/** every archived chat across every agent, newest first, each row naming its agent. */
+export function archivedAgentChats(groups: readonly AgentChatGroup[]): PinnedAgentChat[] {
+  return gatherAgentChats(groups, (c) => !!c.archived);
+}
+
+function gatherAgentChats(
+  groups: readonly AgentChatGroup[],
+  keep: (c: AgentChatRow) => boolean,
+): PinnedAgentChat[] {
   const rows: PinnedAgentChat[] = [];
   for (const g of groups) {
     for (const c of g.chats) {
-      if (c.pinned) rows.push({ ...c, agent: g.agent.name });
+      if (keep(c)) rows.push({ ...c, agent: g.agent.name });
     }
   }
   return newestByStamp(rows);

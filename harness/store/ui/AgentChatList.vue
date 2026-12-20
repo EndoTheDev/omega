@@ -4,13 +4,75 @@
     class="agentchat"
     :class="{ stacked }"
     @contextmenu="onListMenu">
-    <TabBand title="Sessions">
+    <TabBand title="Chats">
       <div class="band-search">
         <SearchInput
           v-model="query"
-          placeholder="Search sessions" />
+          placeholder="Search chats" />
       </div>
     </TabBand>
+    <div class="agentchat-newbar">
+      <button
+        class="agentchat-new"
+        type="button"
+        :class="{ 'door-dimmed': plusDimmed(DefaultAgentName) }"
+        :aria-disabled="plusDimmed(DefaultAgentName) || undefined"
+        :tabindex="plusDimmed(DefaultAgentName) ? -1 : undefined"
+        title="New chat"
+        @click="newChat(DefaultAgentName)">
+        New
+      </button>
+      <button
+        class="agentchat-new-caret"
+        type="button"
+        aria-label="New chat options"
+        aria-haspopup="menu"
+        :aria-expanded="newMenuOpen"
+        title="New chat options"
+        @click.stop="toggleNewMenu">
+        <Icon
+          class="agentchat-chevron-icon"
+          :class="{ open: newMenuOpen }"
+          name="chevron-down"
+          :size="12" />
+      </button>
+      <ul
+        v-if="newMenuOpen"
+        ref="newMenuEl"
+        class="agentchat-newmenu"
+        role="menu">
+        <li role="none">
+          <button
+            type="button"
+            role="menuitem"
+            class="agentchat-newmenu-item"
+            @click="pickNew(DefaultAgentName)">
+            New chat
+          </button>
+        </li>
+        <li
+          v-for="a in otherAgents"
+          :key="a.name"
+          role="none">
+          <button
+            type="button"
+            role="menuitem"
+            class="agentchat-newmenu-item"
+            @click="pickNew(a.name)">
+            New chat with {{ a.name }}
+          </button>
+        </li>
+        <li role="none">
+          <button
+            type="button"
+            role="menuitem"
+            class="agentchat-newmenu-item"
+            @click="pickEphemeral">
+            New ephemeral chat
+          </button>
+        </li>
+      </ul>
+    </div>
     <ul class="agentchat-list">
       <li
         v-if="storeOff"
@@ -37,8 +99,24 @@
         <li
           v-if="pinnedChats.length > 0"
           class="agentchat-pinned">
-          <div class="agentchat-pinned-head">Pinned</div>
-          <ul class="agentchat-chats">
+          <div class="agentchat-pinned-head">
+            <button
+              class="agentchat-chevron"
+              type="button"
+              :aria-label="pinnedShown ? 'Collapse Pinned' : 'Expand Pinned'"
+              :aria-expanded="pinnedShown"
+              @click.stop="togglePinned">
+              <Icon
+                class="agentchat-chevron-icon"
+                :class="{ open: pinnedShown }"
+                name="chevron-down"
+                :size="12" />
+            </button>
+            <span class="agentchat-pinned-title">Pinned</span>
+          </div>
+          <ul
+            v-if="pinnedShown"
+            class="agentchat-chats">
             <li
               v-for="c in pinnedChats"
               :key="c.id"
@@ -91,7 +169,7 @@
             :data-agent="group.agent.name">
             <div
               class="agentchat-row"
-              @click="toggleAgent(group.agent.name)"
+              @click="openAgentChat(group.agent.name)"
               @contextmenu="onAgentMenu($event, group.agent)">
               <button
                 class="agentchat-chevron"
@@ -104,12 +182,7 @@
                   name="chevron-down"
                   :size="12" />
               </button>
-              <button
-                class="agentchat-name"
-                type="button"
-                @click.stop="openAgentChat(group.agent.name)">
-                {{ group.agent.name }}
-              </button>
+              <span class="agentchat-name">{{ group.agent.name }}</span>
               <span
                 class="agentchat-acting"
                 :title="`acting mode: ${agentActingModeLabel(agentActingModeOf(group.agent))}`">{{ agentActingModeOf(group.agent) }}</span>
@@ -236,6 +309,59 @@
             </ul>
           </li>
         </template>
+        <li
+          v-if="archivedChats.length > 0"
+          class="agentchat-archived-toggle-row">
+          <button
+            type="button"
+            class="agentchat-archived-toggle"
+            :aria-expanded="archivedShown"
+            @click.stop="toggleArchived">
+            Show archived chats ({{ archivedChats.length }})
+          </button>
+        </li>
+        <li
+          v-if="archivedShown && archivedChats.length > 0"
+          class="agentchat-archived">
+          <div class="agentchat-archived-head">Archived</div>
+          <ul class="agentchat-chats">
+            <li
+              v-for="c in archivedChats"
+              :key="c.id"
+              class="agentchat-chat agentchat-archived-row"
+              :class="{ active: c.id === activeId, archived: true, pinned: c.pinned }"
+              :data-session="c.id"
+              @click="openChat(c.id)"
+              @contextmenu="onChatMenu($event, c, c.agent)">
+              <button
+                class="agentchat-pin"
+                :class="{ pinned: c.pinned }"
+                :aria-label="c.pinned ? 'Unpin session' : 'Pin session'"
+                :title="c.pinned ? 'Unpin session' : 'Pin session'"
+                @click.stop="togglePin(c, c.agent)">
+                <Icon
+                  name="star"
+                  :size="12" />
+              </button>
+              <span
+                class="agentchat-chat-title"
+                :title="c.id">{{ chatTitle(c) }}</span>
+              <span class="agentchat-chat-agent">{{ c.agent }}</span>
+              <button
+                class="agentchat-archive"
+                aria-label="Unarchive session"
+                title="Unarchive session"
+                @click.stop="toggleArchive(c, c.agent)">
+                <Icon
+                  name="unarchive"
+                  :size="12" />
+              </button>
+              <span
+                v-if="chatAge(c)"
+                class="agentchat-chat-time">{{ chatAge(c) }}</span>
+            </li>
+          </ul>
+        </li>
       </template>
     </ul>
   </div>
@@ -273,6 +399,7 @@
     agentDescriptionText,
     agentSessionTitle,
     applySessionTitle,
+    archivedAgentChats,
     DefaultAgentName,
     mainAgentChatRows,
     orderAgentChatGroups,
@@ -378,10 +505,32 @@
     return orderedGroups.value
       .map((g) => ({
         agent: g.agent,
-        chats: g.chats.filter((c) => !c.pinned && (wanted === null || wanted.has(c.id))),
+        chats: g.chats.filter(
+          (c) => !c.pinned && !c.archived && (wanted === null || wanted.has(c.id)),
+        ),
       }))
       .filter((g) => wanted === null || g.chats.length > 0);
   });
+
+  /** the archived chats across every agent, newest first; shown only behind the toggle line. */
+  const archivedChats = computed<PinnedAgentChat[]>(() => {
+    const rows = archivedAgentChats(orderedGroups.value);
+    const hits = hitIds.value;
+    if (hits === null) return rows;
+    const wanted = new Set(hits);
+    return rows.filter((c) => wanted.has(c.id));
+  });
+  const archivedShown = ref(false);
+  function toggleArchived(): void {
+    archivedShown.value = !archivedShown.value;
+  }
+
+  /** a search forces the Pinned group open; otherwise its own arrow decides. */
+  const pinnedOpen = ref(true);
+  const pinnedShown = computed(() => pinnedOpen.value || hitIds.value !== null);
+  function togglePinned(): void {
+    pinnedOpen.value = !pinnedOpen.value;
+  }
 
   // the band search: the debounced FTS read the old chats list ran, narrowed onto the rows
   // the store still holds (hitIds null = no active search).
@@ -559,6 +708,34 @@
     } finally {
       creatingFor.value = "";
     }
+  }
+
+  // the New button's list: the main chat first, one row per other agent, then the ephemeral tab.
+  const newMenuOpen = ref(false);
+  const newMenuEl = ref<HTMLElement | null>(null);
+  const otherAgents = computed(() => agents.value.filter((a) => a.name !== DefaultAgentName));
+  function toggleNewMenu(): void {
+    newMenuOpen.value = !newMenuOpen.value;
+  }
+  function closeNewMenu(): void {
+    newMenuOpen.value = false;
+  }
+  function pickNew(name: string): void {
+    closeNewMenu();
+    void newChat(name);
+  }
+  function pickEphemeral(): void {
+    closeNewMenu();
+    emit("ephemeral");
+  }
+  function onNewMenuKey(e: KeyboardEvent): void {
+    if (e.key === "Escape") closeNewMenu();
+  }
+  function onNewMenuOutside(e: MouseEvent): void {
+    if (!newMenuOpen.value) return;
+    const target = e.target as Node | null;
+    if (target && newMenuEl.value?.contains(target)) return;
+    closeNewMenu();
   }
 
   async function loadRoster(): Promise<void> {
@@ -773,7 +950,7 @@
     if (!target?.closest?.(".agentchat-list")) return;
     if (
       target.closest(
-        ".agentchat-pinned, .agentchat-agent, .agentchat-chat, button, input, a, .sessions-off",
+        ".agentchat-pinned, .agentchat-archived, .agentchat-agent, .agentchat-chat, button, input, a, .sessions-off",
       )
     )
       return;
@@ -809,6 +986,8 @@
   onMounted(() => {
     window.addEventListener(AGENTS_CHANGED_EVENT, onAgentsChanged);
     window.addEventListener(SESSION_TITLE_EVENT, onSessionTitle);
+    document.addEventListener("keydown", onNewMenuKey);
+    document.addEventListener("click", onNewMenuOutside);
     if (!props.storeOff) void load();
     else loaded.value = true;
     const node = rootEl.value;
@@ -831,6 +1010,8 @@
   onUnmounted(() => {
     window.removeEventListener(AGENTS_CHANGED_EVENT, onAgentsChanged);
     window.removeEventListener(SESSION_TITLE_EVENT, onSessionTitle);
+    document.removeEventListener("keydown", onNewMenuKey);
+    document.removeEventListener("click", onNewMenuOutside);
     bandObserver?.disconnect();
     bandObserver = null;
     searchScheduler.cancel();
@@ -906,21 +1087,12 @@
   .agentchat-name {
     flex: none;
     max-width: 50%;
-    padding: 0;
-    background: none;
-    border: 0;
-    font-family: inherit;
     font-size: 12px;
     font-weight: 600;
-    line-height: inherit;
     color: var(--text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    cursor: pointer;
-  }
-  .agentchat-name:hover {
-    color: var(--accent);
   }
   .agentchat-main-badge {
     flex: none;
@@ -972,11 +1144,119 @@
     background: var(--z2);
     color: var(--text);
   }
+  /* the plus waits for the row's hover so the closed row reads as a name, not a toolbar. */
+  .agentchat-plus {
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+  .agentchat-row:hover .agentchat-plus,
+  .agentchat-row:focus-within .agentchat-plus {
+    opacity: 1;
+  }
+  .agentchat-row:hover .agentchat-plus.door-dimmed,
+  .agentchat-row:focus-within .agentchat-plus.door-dimmed {
+    opacity: 0.4;
+  }
   .agentchat-pinned-head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
     padding: 4px 6px 2px;
     font-size: 10.5px;
     font-weight: 600;
     color: var(--text-dim);
+  }
+  .agentchat-archived-head {
+    padding: 4px 6px 2px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-dim);
+  }
+  .agentchat-archived-toggle-row {
+    padding: 2px 6px;
+  }
+  .agentchat-archived-toggle {
+    background: none;
+    border: 0;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: 11px;
+    padding: 2px 0;
+    text-decoration: underline dotted;
+    cursor: pointer;
+  }
+  .agentchat-archived-toggle:hover {
+    color: var(--text);
+  }
+  .agentchat-newbar {
+    position: relative;
+    flex: none;
+    display: flex;
+    gap: 4px;
+    padding: 4px 8px 0;
+  }
+  .agentchat-new {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 8px;
+    background: var(--z1-raised);
+    border: 1px solid var(--stroke);
+    border-radius: 6px;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .agentchat-new:hover {
+    background: var(--z2);
+  }
+  .agentchat-new-caret {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    padding: 0;
+    background: var(--z1-raised);
+    border: 1px solid var(--stroke);
+    border-radius: 6px;
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .agentchat-new-caret:hover {
+    background: var(--z2);
+    color: var(--text);
+  }
+  .agentchat-newmenu {
+    position: absolute;
+    top: 100%;
+    left: 8px;
+    right: 8px;
+    z-index: 20;
+    list-style: none;
+    margin: 4px 0 0;
+    padding: 4px;
+    background: var(--z1-raised);
+    border: 1px solid var(--stroke);
+    border-radius: 6px;
+    box-shadow: var(--shadow-2);
+  }
+  .agentchat-newmenu-item {
+    display: block;
+    width: 100%;
+    padding: 4px 6px;
+    background: none;
+    border: 0;
+    border-radius: 4px;
+    color: var(--text);
+    font: inherit;
+    font-size: 11.5px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .agentchat-newmenu-item:hover {
+    background: var(--z2);
   }
   .agentchat-chats {
     list-style: none;

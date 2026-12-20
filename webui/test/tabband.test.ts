@@ -31,7 +31,7 @@ const TABS: Array<{
   { file: "../harness/notifications/ui/NotificationsPanel.vue", title: "Notifications", scrollClass: "notif-list", actions: ["mark all read", "clear all"] },
   // the left bar's merged chats list carries the sessions band (the Agents tab's band died
   // with the tab: the agent form pane renders no band).
-  { file: "../harness/store/ui/AgentChatList.vue", title: "Sessions", scrollClass: "agentchat-list", actions: ["Search sessions"] },
+  { file: "../harness/store/ui/AgentChatList.vue", title: "Chats", scrollClass: "agentchat-list", actions: ["Search chats"] },
 ];
 
 describe("the universal band (card t_308e6d9b)", () => {

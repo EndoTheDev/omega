@@ -25,6 +25,8 @@ import {
   agentChatsHaveMore,
   agentSessionTitle,
   applySessionTitle,
+  archivedAgentChats,
+  DefaultAgentName,
   mainAgentChatRows,
   newestAgentChats,
   orderAgentChatGroups,
@@ -255,6 +257,41 @@ describe("the merged list, pure: join, order, page", () => {
       ],
     );
   });
+
+  it("archived chats gather from every agent; an archived pinned chat stands in Archived only", () => {
+    const g = (name: string, chats: AgentChatRow[]): AgentChatGroup => ({
+      agent: { name, dir: "/x", session_count: chats.length, skill_count: 0, memory_size: 0 },
+      chats,
+    });
+    const row = (id: string, updated_at: string, flags: { pinned?: boolean; archived?: boolean }): AgentChatRow => ({
+      id,
+      updated_at,
+      pinned: !!flags.pinned,
+      archived: !!flags.archived,
+      running: false,
+    });
+    const groups = [
+      g("main", [
+        row("m-arch", "2026-12-18T11:00:00Z", { archived: true }),
+        row("m-both", "2026-12-18T12:00:00Z", { pinned: true, archived: true }),
+        row("m-live", "2026-12-18T09:00:00Z", { pinned: true }),
+      ]),
+      g("scout", [row("s-arch", "2026-12-18T13:00:00Z", { archived: true })]),
+    ];
+    assert.deepEqual(
+      archivedAgentChats(groups).map((r) => [r.id, r.agent]),
+      [
+        ["s-arch", "scout"],
+        ["m-both", "main"],
+        ["m-arch", "main"],
+      ],
+    );
+    assert.deepEqual(
+      pinnedAgentChats(groups).map((r) => r.id),
+      ["m-live"],
+      "an archived pinned chat is not in Pinned",
+    );
+  });
 });
 
 // the wiring pins ----------------------------------------------------
@@ -295,21 +332,17 @@ describe("the merged list wiring", () => {
     assert.match(listSrc, /Show 5 less/);
     assert.match(listSrc, /v-if="hasLessChats\(group\)"/, "the less line is gated on more than one page shown");
     assert.match(listSrc, /visibleAgentChats\(group\.chats/);
-    assert.match(
-      listSrc,
-      /<button\s+class="agentchat-name"\s+type="button"\s+@click\.stop="openAgentChat\(group\.agent\.name\)">\s*\{\{ group\.agent\.name \}\}\s*<\/button>/,
-      "the row shows the name as a button that opens the agent's newest chat",
-    );
+    assert.match(listSrc, /<span class="agentchat-name">\{\{ group\.agent\.name \}\}<\/span>/, "the agent name is plain text");
     assert.match(listSrc, /class="agentchat-pinned"/, "the Pinned group stands in the list");
     assert.match(listSrc, /v-if="pinnedChats\.length > 0"/, "the Pinned group renders only with pinned chats");
     assert.match(listSrc, /class="agentchat-chat-agent">\{\{ c\.agent \}\}/, "a pinned row names its agent");
-    assert.match(listSrc, /@click\.stop="openAgentChat\(group\.agent\.name\)"/, "the name click never bubbles to the row toggle");
+    assert.match(listSrc, /@click="openAgentChat\(group\.agent\.name\)"/, "a click on the agent row opens the newest chat");
     assert.match(listSrc, /\{\{ agentDescriptionText\(group\.agent\) \}\}/, "the closed row shows the description");
     assert.match(listSrc, /@click="openChat\(c\.id\)"/, "a chat row opens its chat");
     assert.match(listSrc, /@click\.stop="togglePin\(c, group\.agent\.name\)"/, "pin stays on the chat row");
     assert.match(listSrc, /@click\.stop="toggleArchive\(c, group\.agent\.name\)"/, "archive stays on the chat row");
     assert.match(listSrc, /@click\.stop="newChat\(group\.agent\.name\)"/, "the agent row carries the plus");
-    assert.match(listSrc, /@click="toggleAgent\(group\.agent\.name\)"/, "a click on the agent row opens its chats");
+    assert.match(listSrc, /@click\.stop="toggleAgent\(group\.agent\.name\)"/, "only the arrow opens and closes the agent's chats");
   });
 
   it("the menus offered are the existing builders unchanged", () => {
@@ -479,6 +512,20 @@ interface RowState {
   notice: string;
   groups: AgentChatGroup[];
   pinnedChats: PinnedAgentChat[];
+  pinnedOpen: boolean;
+  pinnedShown: boolean;
+  togglePinned: () => void;
+  archivedChats: PinnedAgentChat[];
+  archivedShown: boolean;
+  toggleArchived: () => void;
+  newMenuOpen: boolean;
+  otherAgents: OmegaAgent[];
+  toggleNewMenu: () => void;
+  closeNewMenu: () => void;
+  pickNew: (name: string) => void;
+  pickEphemeral: () => void;
+  onNewMenuKey: (e: KeyboardEvent) => void;
+  onNewMenuOutside: (e: MouseEvent) => void;
   activeAgent: string;
   opened: string[];
   query: string;
@@ -766,7 +813,11 @@ describe("the merged list, mounted", () => {
     const pinnedAt = listSrc.indexOf('class="agentchat-pinned"');
     const firstAgentAt = listSrc.indexOf('class="agentchat-agent"');
     assert.ok(pinnedAt > 0 && firstAgentAt > 0 && pinnedAt < firstAgentAt, "Pinned stands before the first agent");
-    assert.match(listSrc, /class="agentchat-pinned">\s*<div class="agentchat-pinned-head">Pinned<\/div>/, "the group is named Pinned");
+    assert.match(
+      listSrc,
+      /class="agentchat-pinned">\s*<div class="agentchat-pinned-head">\s*<button\s+class="agentchat-chevron"[\s\S]{0,260}@click\.stop="togglePinned">[\s\S]{0,400}<span class="agentchat-pinned-title">Pinned<\/span>/,
+      "the group is named Pinned and carries the same arrow as the agent rows",
+    );
     const pinnedBlock = listSrc.slice(pinnedAt, listSrc.indexOf('<template\n          v-for="group in groups"'));
     assert.ok(!pinnedBlock.includes("agentchat-more") && !pinnedBlock.includes("Show 5"), "all pinned chats show, no Show 5 more line");
     assert.match(pinnedBlock, /class="agentchat-chat-agent">\{\{ c\.agent \}\}/, "each pinned row names its agent");
@@ -778,6 +829,199 @@ describe("the merged list, mounted", () => {
     const m = await mountList({ sessions: unpinned, agentRows: { scout: [] }, activeId: null });
     assert.equal(m.state.pinnedChats.length, 0);
     assert.match(listSrc, /<li\s+v-if="pinnedChats\.length > 0"\s+class="agentchat-pinned">/, "the Pinned group is gated on pinned chats");
+    m.unmount();
+  });
+
+  it("the Pinned group opens and closes from its own arrow (SPEC 1)", async () => {
+    const m = await mountList({ activeId: "m-new" });
+    assert.equal(m.state.pinnedOpen, true, "Pinned is open at the start");
+    assert.equal(m.state.pinnedShown, true);
+    assert.match(
+      listSrc,
+      /<div class="agentchat-pinned-head">\s*<button\s+class="agentchat-chevron"[\s\S]{0,260}@click\.stop="togglePinned">[\s\S]{0,400}<span class="agentchat-pinned-title">Pinned<\/span>/,
+      "the Pinned head carries the same chevron as the agent rows",
+    );
+    assert.match(listSrc, /<ul\s+v-if="pinnedShown"\s+class="agentchat-chats">/, "the pinned rows render only while shown");
+    m.state.togglePinned();
+    await nextTick();
+    assert.equal(m.state.pinnedOpen, false, "the first click closes Pinned");
+    assert.equal(m.state.pinnedShown, false, "the pinned rows fold away");
+    m.state.togglePinned();
+    await nextTick();
+    assert.equal(m.state.pinnedOpen, true, "the second click opens Pinned again");
+    assert.equal(m.state.pinnedShown, true);
+    m.unmount();
+  });
+
+  it("two archived chats stay hidden behind the line and open in the Archived group (SPEC 2/3/4)", async () => {
+    const sessions = [
+      ...mainSessions,
+      { id: "m-arch-a", label: "archived a", created_at: at("00:00"), updated_at: at("03:00"), message_count: 1, pinned: false, archived: true },
+      { id: "m-arch-b", label: "archived b", created_at: at("00:00"), updated_at: at("04:00"), message_count: 1, pinned: false, archived: true },
+    ];
+    const m = await mountList({ sessions, activeId: null });
+    assert.deepEqual(m.state.archivedChats.map((c) => c.id), ["m-arch-b", "m-arch-a"], "archived chats gather newest first");
+    assert.equal(m.state.archivedShown, false, "archived chats are hidden by default");
+    assert.equal(
+      m.state.groups.find((g) => g.agent.name === "default")!.chats.some((c) => c.archived),
+      false,
+      "archived chats stay out of the agent group",
+    );
+    assert.equal(m.state.pinnedChats.some((c) => c.archived), false, "archived chats stay out of Pinned");
+    assert.match(
+      listSrc,
+      /v-if="archivedChats\.length > 0"[\s\S]{0,260}Show archived chats \(\{\{ archivedChats\.length \}\}\)/,      "the line names the count",
+    );
+    assert.match(listSrc, /v-if="archivedChats\.length > 0"/, "no archived chat: the line is not shown");
+    assert.match(
+      listSrc,
+      /v-if="archivedShown && archivedChats\.length > 0"[\s\S]{0,160}class="agentchat-archived"/,
+      "the Archived group renders only after the click",
+    );
+    assert.match(listSrc, /class="agentchat-archived-head">Archived<\/div>/, "the group is named Archived");
+    assert.match(
+      listSrc,
+      /v-for="c in archivedChats"[\s\S]{0,700}@click="openChat\(c\.id\)"/,
+      "the Archived group renders a row per archived chat and opens it on click",
+    );
+    const groupsAt = listSrc.indexOf('v-for="group in groups"');
+    const toggleAt = listSrc.indexOf('class="agentchat-archived-toggle-row"');
+    assert.ok(groupsAt > 0 && toggleAt > groupsAt, "the line stands at the end of the list, after the agent groups");
+    m.state.toggleArchived();
+    await nextTick();
+    assert.equal(m.state.archivedShown, true, "a click on the line shows the archived chats");
+    assert.deepEqual(m.state.archivedChats.map((c) => c.id), ["m-arch-b", "m-arch-a"], "the Archived group holds both");
+    m.state.toggleArchived();
+    await nextTick();
+    assert.equal(m.state.archivedShown, false, "a second click hides them again");
+    m.unmount();
+
+    const none = await mountList({ activeId: null });
+    assert.equal(none.state.archivedChats.length, 0, "no archived chat: the count is zero");
+    none.unmount();
+  });
+
+  it("a click on an archived row opens the chat like any other row (SPEC 5)", async () => {
+    const sessions = [
+      ...mainSessions,
+      { id: "m-arch", label: "archived a", created_at: at("00:00"), updated_at: at("03:00"), message_count: 1, pinned: false, archived: true },
+    ];
+    const m = await mountList({ sessions, activeId: null });
+    m.state.toggleArchived();
+    await nextTick();
+    const row = m.state.archivedChats.find((c) => c.id === "m-arch");
+    assert.ok(row, "the archived chat is in the Archived group");
+    m.state.openChat(row!.id);
+    assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["m-arch"] }, "the archived chat opens");
+    m.unmount();
+  });
+
+  it("the tab reads Chats and the search field reads Search chats (SPEC 6)", () => {
+    assert.match(listSrc, /<TabBand title="Chats">/, "the band carries the tab name Chats");
+    assert.match(listSrc, /placeholder="Search chats"/, "the search field says Search chats");
+  });
+
+  it("the New button starts the main chat; its list holds every agent and the ephemeral row (SPEC 7/8/9/11)", async () => {
+    const m = await mountList({ activeId: null });
+    assert.deepEqual(m.state.otherAgents.map((a) => a.name), ["scout", "idle"], "every agent but the main one gets an entry");
+    const newbar = listSrc.slice(listSrc.indexOf('class="agentchat-newbar"'), listSrc.indexOf('<ul class="agentchat-list">'));
+    assert.match(newbar, />\s*New\s*</, "the button reads New");
+    assert.match(newbar, /@click="newChat\(DefaultAgentName\)"/, "a click on New starts the main agent's chat");
+    assert.match(newbar, /class="agentchat-new-caret"[\s\S]{0,220}@click\.stop="toggleNewMenu"/, "the small arrow opens the list");
+    const labels = ["New chat", "New chat with {{ a.name }}", "New ephemeral chat"].map((s) => newbar.indexOf(s));
+    assert.ok(
+      labels.every((i) => i >= 0) && labels[0]! < labels[1]! && labels[1]! < labels[2]!,
+      "New chat, then one entry per other agent, then New ephemeral chat",
+    );
+    assert.match(newbar, /@click="pickNew\(DefaultAgentName\)"/, "the main entry starts the main agent's chat");
+    assert.match(newbar, /@click="pickNew\(a\.name\)"/, "an agent entry starts that agent's chat");
+    assert.match(newbar, /@click="pickEphemeral"/, "the ephemeral entry asks the shell");
+    assert.match(listSrc, /document\.addEventListener\("keydown", onNewMenuKey\)/, "Escape closes the list");
+    assert.match(listSrc, /document\.addEventListener\("click", onNewMenuOutside\)/, "a click outside closes the list");
+
+    m.state.pickNew(DefaultAgentName);
+    assert.deepEqual(m.emitted.at(-1), { name: "new", args: [] }, "a click on New starts the main agent's chat");
+
+    m.state.toggleNewMenu();
+    await nextTick();
+    assert.equal(m.state.newMenuOpen, true, "the arrow opens the list");
+    m.state.onNewMenuKey({ key: "Escape" } as KeyboardEvent);
+    await nextTick();
+    assert.equal(m.state.newMenuOpen, false, "Escape closes the list");
+
+    m.state.toggleNewMenu();
+    await nextTick();
+    m.state.onNewMenuOutside({ target: {} } as MouseEvent);
+    await nextTick();
+    assert.equal(m.state.newMenuOpen, false, "a click outside closes the list");
+
+    m.state.toggleNewMenu();
+    await nextTick();
+    m.state.pickNew("scout");
+    for (let i = 0; i < 50; i++) {
+      if (m.emitted.at(-1)?.args[0] === "new-scout-chat") break;
+      await new Promise((r) => setTimeout(r, 10));
+      await nextTick();
+    }
+    assert.ok(calls.some((c) => c.method === "POST" && c.url === "/agents/scout/sessions"), "the entry starts a chat with that agent");
+    assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["new-scout-chat"] }, "the new chat opens");
+    assert.equal(m.state.newMenuOpen, false, "picking an entry closes the list");
+
+    m.state.toggleNewMenu();
+    await nextTick();
+    m.state.pickEphemeral();
+    await nextTick();
+    assert.equal(m.state.newMenuOpen, false, "picking the ephemeral entry closes the list");
+    assert.deepEqual(m.emitted.at(-1), { name: "ephemeral", args: [] }, "New ephemeral chat asks the shell for an ephemeral tab");
+    m.unmount();
+  });
+
+  it("the plus on an agent row stays in the row and rests hidden until hover (SPEC 10)", () => {
+    assert.match(listSrc, /@click\.stop="newChat\(group\.agent\.name\)"/, "the plus stays on the row");
+    assert.match(listSrc, /\.agentchat-plus\s*\{\s*opacity:\s*0;/m, "the plus rests hidden");
+    assert.match(
+      listSrc,
+      /\.agentchat-row:hover\s+\.agentchat-plus,\s*\.agentchat-row:focus-within\s+\.agentchat-plus\s*\{\s*opacity:\s*1;/m,
+      "the row's hover reveals its plus",
+    );
+  });
+
+  it("a click on the agent row opens its newest chat and leaves the group as it was (PART E 1/4)", async () => {
+    const m = await mountList({ activeId: null });
+    const rowTag = listSrc.match(/<div\s+class="agentchat-row"[\s\S]{0,4000}?<\/div>/)?.[0] ?? "";
+    assert.match(rowTag, /@click="openAgentChat\(group\.agent\.name\)"/, "a click anywhere on the row opens the newest chat");
+    assert.ok(!rowTag.includes('@click="toggleAgent'), "the row itself never toggles the group");
+
+    assert.equal(m.state.isOpen("default"), false);
+    m.state.openAgentChat("default");
+    assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["m-new"] }, "the newest main chat opens");
+    assert.equal(m.state.isOpen("default"), false, "the row click leaves a closed group closed");
+
+    m.state.toggleAgent("scout");
+    await nextTick();
+    assert.equal(m.state.isOpen("scout"), true);
+    m.state.openAgentChat("scout");
+    assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["sc-13"] }, "the newest scout chat opens");
+    assert.equal(m.state.isOpen("scout"), true, "the row click leaves an open group open");
+    m.unmount();
+  });
+
+  it("the arrow alone opens and closes an agent group, and opens no chat (PART E 2/3)", async () => {
+    const m = await mountList({ activeId: null });
+    const rowTag = listSrc.match(/<div\s+class="agentchat-row"[\s\S]{0,4000}?<\/div>/)?.[0] ?? "";
+    assert.match(rowTag, /@click\.stop="toggleAgent\(group\.agent\.name\)"/, "the arrow toggles the group and stops the row");
+    assert.match(rowTag, /<span class="agentchat-name">\{\{ group\.agent\.name \}\}<\/span>/, "the name is plain text with no click of its own");
+    assert.ok(!/<button[^>]*class="agentchat-name"/.test(listSrc), "the name is no longer a button");
+
+    const before = m.emitted.length;
+    m.state.toggleAgent("idle");
+    await nextTick();
+    assert.equal(m.state.isOpen("idle"), true, "the arrow opens the group");
+    assert.equal(m.emitted.length, before, "the arrow opens no chat");
+    m.state.toggleAgent("idle");
+    await nextTick();
+    assert.equal(m.state.isOpen("idle"), false, "the arrow closes the group");
+    assert.equal(m.emitted.length, before, "the arrow opens no chat");
     m.unmount();
   });
 
@@ -910,16 +1154,18 @@ describe("the merged list, mounted", () => {
     await m.state.toggleArchive(pinned, "scout");
     const arcCall = calls.filter((c) => c.method === "PATCH" && c.url === "/sessions/sc-6").at(-1);
     assert.equal(arcCall!.body, JSON.stringify({ archived: true }));
-    const afterArchive = m.state.pinnedChats.find((c) => c.id === "sc-6")!;
+    const afterArchive = m.state.archivedChats.find((c) => c.id === "sc-6")!;
     assert.equal(afterArchive.archived, true, "the named agent's archive flips optimistically");
+    assert.equal(m.state.pinnedChats.some((c) => c.id === "sc-6"), false, "an archived pinned chat leaves Pinned for Archived");
     await m.state.togglePin(afterArchive, "scout");
     assert.equal(
       m.state.pinnedChats.some((c) => c.id === "sc-6"),
       false,
       "unpin removes the chat from Pinned",
     );
+    await m.state.toggleArchive({ ...afterArchive, pinned: false }, "scout");
     const returned = m.state.groups.find((g) => g.agent.name === "scout")!.chats.find((c) => c.id === "sc-6");
-    assert.equal(returned?.pinned, false, "unpin returns the chat to its agent's group");
+    assert.equal(returned?.pinned, false, "unarchive returns the chat to its agent's group");
     m.unmount();
   });
 
