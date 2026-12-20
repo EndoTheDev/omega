@@ -554,6 +554,67 @@ type callBatch struct {
 	pre   []*core.ToolResult
 }
 
+// holdActingCalls decides which of a turn's tool calls the acting mode holds back
+// before the ordinary dispatch, and returns the pre-filled results (index-aligned with
+// the calls, nil = run the call). Explain only refuses every call whose tool would
+// change something: the tool is off the wire, and a call naming it lands the refusal
+// instead of running. Dry run raises one plan card for the run's planned calls and
+// holds every one until the operator's click; a refused plan lands its refusal on each
+// planned call, a started plan latches for the rest of the run. Held calls ride the
+// lane-1 pre path, so nothing executes and the run still answers.
+func holdActingCalls(ctx context.Context, opts agent.LoopOptions, toolCalls []core.ToolCall, pre []*core.ToolResult, acting string, actingCut map[string]bool, approved *bool) []*core.ToolResult {
+	if acting == agent.ActingExplainOnly {
+		if pre == nil {
+			pre = make([]*core.ToolResult, len(toolCalls))
+		}
+		for i, call := range toolCalls {
+			if pre[i] != nil || !actingCut[call.Name] {
+				continue
+			}
+			refusal := core.NewToolResult(explainOnlyRefusal(call.Name), call.ID, true)
+			pre[i] = &refusal
+		}
+		return pre
+	}
+	if acting != agent.ActingDryRun || *approved {
+		return pre
+	}
+	var planned []core.ToolCall
+	var plannedIdx []int
+	for i, call := range toolCalls {
+		if i < len(pre) && pre[i] != nil {
+			continue
+		}
+		planned = append(planned, call)
+		plannedIdx = append(plannedIdx, i)
+	}
+	if len(planned) == 0 {
+		return pre
+	}
+	plan := dryRunPlanText(planned)
+	var planErr error
+	if pa, ok := opts.Approvals.(agent.PlanApprover); ok {
+		planErr = pa.ApprovePlan(ctx, plan)
+	} else {
+		planErr = fmt.Errorf("dry-run: no approval gate is mounted to start the plan - nothing ran")
+	}
+	if planErr == nil {
+		*approved = true
+		return pre
+	}
+	if pre == nil {
+		pre = make([]*core.ToolResult, len(toolCalls))
+	}
+	for _, i := range plannedIdx {
+		refusal := core.NewToolResult(planErr.Error(), toolCalls[i].ID, true)
+		pre[i] = &refusal
+	}
+	if opts.Logger != nil {
+		opts.Logger.Printf("dry-run plan not started: %v", planErr)
+	}
+	return pre
+}
+
 // executeCalls runs one turn's tool calls and lands their results. Immediate-yield calls
 // (yield=true - delegate.task, minutes by nature) END the turn: registered in the durable
 // pending-calls table and dispatched on their own goroutines, they never block this run
@@ -575,45 +636,7 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 	results := make([]core.ToolResult, len(toolCalls))
 	completed := make([]time.Time, len(toolCalls))
 	lane := make([]int8, len(toolCalls))
-	// Dry run: show the plan and wait for the operator's one click before any call
-	// runs. A refused plan fills every planned call's result with the refusal (the
-	// lane-1 pre path) so nothing executes and the run still answers; a started plan
-	// latches for the run and falls through to the ordinary path where the approval
-	// gate guards every step.
-	if acting == agent.ActingDryRun && (dryRunApproved == nil || !*dryRunApproved) {
-		var planned []core.ToolCall
-		var plannedIdx []int
-		for i, call := range toolCalls {
-			if i < len(batch.pre) && batch.pre[i] != nil {
-				continue
-			}
-			planned = append(planned, call)
-			plannedIdx = append(plannedIdx, i)
-		}
-		if len(planned) > 0 {
-			plan := dryRunPlanText(planned)
-			var planErr error
-			if pa, ok := opts.Approvals.(agent.PlanApprover); ok {
-				planErr = pa.ApprovePlan(ctx, plan)
-			} else {
-				planErr = fmt.Errorf("dry-run: no approval gate is mounted to start the plan - nothing ran")
-			}
-			if planErr != nil {
-				if batch.pre == nil {
-					batch.pre = make([]*core.ToolResult, len(toolCalls))
-				}
-				for _, i := range plannedIdx {
-					refusal := core.NewToolResult(planErr.Error(), toolCalls[i].ID, true)
-					batch.pre[i] = &refusal
-				}
-				if opts.Logger != nil {
-					opts.Logger.Printf("dry-run plan not started: %v", planErr)
-				}
-			} else if dryRunApproved != nil {
-				*dryRunApproved = true
-			}
-		}
-	}
+	batch.pre = holdActingCalls(ctx, opts, toolCalls, batch.pre, acting, actingCut, dryRunApproved)
 	var inlineExecs []*inlineExec
 	type yieldItem struct {
 		call core.ToolCall
@@ -634,11 +657,6 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 	for i, call := range toolCalls {
 		if i < len(batch.pre) && batch.pre[i] != nil {
 			results[i] = *batch.pre[i]
-			lane[i] = 1
-			continue
-		}
-		if acting == agent.ActingExplainOnly && actingCut[call.Name] {
-			results[i] = core.NewToolResult(explainOnlyRefusal(call.Name), call.ID, true)
 			lane[i] = 1
 			continue
 		}

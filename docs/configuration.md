@@ -251,7 +251,9 @@ of it: the two settings resolve independently.
   runs: the run's plan is held behind one plan card, and the operator starts
   it with one click (approve). After that click every step of the run goes
   through the approval check of today; a later batch in the same run raises no
-  second card. Deny, typed guidance, expiry, skip, a
+  second card. The latch is per run, not per chat: a run that yields to a
+  background dispatch re-enters as a fresh run and asks for its plan once more.
+  Deny, typed guidance, expiry, skip, a
   scheduled or delegated run, and an unmounted or switched-off approval gate all
   leave the plan unstarted and nothing runs (fail-closed).
 
