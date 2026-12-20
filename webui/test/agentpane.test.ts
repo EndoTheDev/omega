@@ -491,12 +491,16 @@ const renderer = createRenderer<HostNode, HostNode>({
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const ROW = "/@fs/" + repoRoot.replace(/\/$/, "") + "/harness/agents/ui/AgentsPanel.vue";
 
+// the real default row: main has no agent config file, so it carries no toggles,
+// skills_allow or inherits key - an absent list there means everything the host offers.
 const AGENT_MAIN = {
   name: "default",
   dir: "/home/x/.omega",
   features: ["memory", "web", "cron", "skills"],
+  switches: { web: false },
+  skills: ["probe"],
   session_count: 0,
-  skill_count: 0,
+  skill_count: 1,
   memory_size: 0,
 };
 
@@ -543,8 +547,41 @@ interface PaneState {
   loadError: string;
   profiles: unknown[];
   formName: string;
-  editDraft: Record<string, { system_prompt: string; model_name: string; mode: string }>;
-  create: { model_name: string; mode: string };
+  editDraft: Record<string, {
+    system_prompt: string;
+    model_name: string;
+    mode: string;
+    switches: Record<string, boolean>;
+    toggles: string[];
+    skills_allow: string[];
+    inherit: Record<string, boolean>;
+  }>;
+  create: {
+    name: string;
+    model_name: string;
+    mode: string;
+    switches: Record<string, boolean>;
+    toggles: string[];
+    skills_allow: string[];
+    inherit: Record<string, boolean>;
+  };
+  createToolChoices: string[];
+  createSkills: string[];
+  createFeatureOn: number;
+  createToolOn: number;
+  createSkillOn: number;
+  createCopyOn: number;
+  setCreateFeatures: (on: boolean) => void;
+  setCreateTools: (on: boolean) => void;
+  setCreateSkills: (on: boolean) => void;
+  setCreateCopy: (on: boolean) => void;
+  submitCreate: () => Promise<void>;
+  editFeatureOn: (name: string) => number;
+  editToolOn: (name: string) => number;
+  editSkillOn: (name: string) => number;
+  editCopyOn: (name: string) => number;
+  setEditTools: (name: string, on: boolean) => void;
+  setEditCopy: (name: string, on: boolean) => void;
   modelNames: string[];
   modelGroups: Array<{ name: string; models: string[] }>;
   mainModel: string;
@@ -644,7 +681,7 @@ function stubBrowser(): () => void {
   };
 }
 
-async function mountForm(props: { formAgent?: string }): Promise<{
+async function mountForm(props: { formAgent?: string }, main: Record<string, unknown> = AGENT_MAIN): Promise<{
   state: PaneState;
   root: HostNode;
   unmount: () => void;
@@ -667,6 +704,7 @@ async function mountForm(props: { formAgent?: string }): Promise<{
         modules: [
           { name: "cron", state: "mounted", toggleable: true },
           { name: "skills", state: "mounted", toggleable: true },
+          { name: "trust", state: "mounted", toggleable: true },
         ],
       });
     if (url === "/models")
@@ -690,7 +728,7 @@ async function mountForm(props: { formAgent?: string }): Promise<{
       });
     if (url === "/agents/scout" && method === "PUT") return json({});
     if (url === "/agents/scout") return json(AGENT);
-    if (url === "/agents") return json([AGENT_MAIN, AGENT]);
+    if (url === "/agents") return json([main, AGENT]);
     return json({});
   }) as typeof globalThis.fetch;
   const restoreBrowser = stubBrowser();
@@ -866,6 +904,99 @@ describe("the agent form layout", () => {
       picker.indexOf("model-inherit") < picker.indexOf('class="model-body"'),
       "the inherit row is the first entry, above every provider section",
     );
+    unmount();
+  });
+
+  it("a new agent starts with every box the main agent has on, trust among them", async () => {
+    const { state, unmount } = await mountForm({ formAgent: "" });
+    assert.deepEqual(state.create.toggles, ["cron", "skills", "trust"], "main's absent list means every offered tool is on, trust included");
+    assert.deepEqual(state.create.skills_allow, ["probe"], "every skill in main's registry is on");
+    assert.deepEqual(
+      state.create.inherit,
+      { skills: false, soul: false, user: false, memory: false },
+      "main carries no copy kinds: absent inherits means none on",
+    );
+    assert.equal(state.create.switches.memory, true, "a main-on feature starts on");
+    assert.equal(state.create.switches.web, false, "a main-off feature starts off");
+    assert.deepEqual(
+      state.createToolChoices,
+      ["cron", "skills", "trust"],
+      "trust renders as one box of the tools list",
+    );
+    assert.deepEqual(state.createSkills, ["probe"]);
+    assert.equal(state.createFeatureOn, 3, "memory, cron and skills are on");
+    assert.equal(state.createToolOn, 3);
+    assert.equal(state.createSkillOn, 1);
+    assert.equal(state.createCopyOn, 0);
+
+    // all off on the tools list flips that list alone
+    state.setCreateTools(false);
+    assert.deepEqual(state.create.toggles, [], "every tool box went off");
+    assert.deepEqual(state.create.skills_allow, ["probe"], "the skills boxes stayed on");
+    assert.equal(state.create.switches.memory, true, "the feature boxes stayed on");
+    state.setCreateTools(true);
+    assert.deepEqual(state.create.toggles, ["cron", "skills", "trust"], "all on brings them back");
+
+    // all on on the copy list flips that list alone
+    state.setCreateCopy(true);
+    assert.equal(state.createCopyOn, 4);
+    assert.equal(state.createToolOn, 3, "the tools list stayed on");
+    state.setCreateCopy(false);
+    assert.equal(state.createCopyOn, 0);
+
+    // the save sends the lists of the form: switches in POST, lists in the follow-up PUT
+    state.create.name = "rook";
+    await state.submitCreate();
+    const post = calls.find((c) => c.method === "POST" && c.url === "/agents");
+    assert.deepEqual(
+      (post?.body as Record<string, unknown>).switches,
+      { web: false },
+      "the off feature travels in the create body",
+    );
+    const put = calls.find((c) => c.method === "PUT" && c.url === "/agents/rook");
+    assert.deepEqual(put?.body, {
+      toggles: ["cron", "skills", "trust"],
+      skills_allow: ["probe"],
+      inherit: { skills: false, soul: false, user: false, memory: false },
+    }, "the lists ride the PUT; the copy list was cleared before the save");
+    unmount();
+  });
+
+  it("a main agent with explicit lists starts the new form with only what it has on", async () => {
+    const explicitMain = {
+      ...AGENT_MAIN,
+      toggles: ["cron", "skills"],
+      skills_allow: ["probe"],
+      inherits: ["skills", "memory"],
+    };
+    const { state, unmount } = await mountForm({ formAgent: "" }, explicitMain);
+    assert.deepEqual(state.create.toggles, ["cron", "skills"], "trust is off when main's explicit tools leave it out");
+    assert.equal(state.createToolOn, 2);
+    assert.deepEqual(state.create.skills_allow, ["probe"]);
+    assert.deepEqual(
+      state.create.inherit,
+      { skills: true, soul: false, user: false, memory: true },
+      "main's copy kinds are on",
+    );
+    assert.equal(state.createCopyOn, 2);
+    state.setCreateCopy(false);
+    assert.equal(state.createToolOn, 2, "the tools list stayed as main had it");
+    unmount();
+  });
+
+  it("the edit form keeps the agent's own lists and flips one list at a time", async () => {
+    const { state, unmount } = await mountForm({ formAgent: "scout" });
+    assert.deepEqual(state.editDraft.scout!.toggles, ["cron"], "the agent's own tools, not main's");
+    assert.equal(state.editToolOn("scout"), 1);
+    assert.equal(state.editCopyOn("scout"), 0, "the agent had no copy kinds on");
+    state.setEditTools("scout", true);
+    assert.deepEqual(state.editDraft.scout!.toggles, ["cron", "skills", "trust"], "all on takes the offered union");
+    assert.equal(state.editCopyOn("scout"), 0, "the copy list stayed untouched");
+    state.setEditTools("scout", false);
+    assert.deepEqual(state.editDraft.scout!.toggles, [], "all off empties the list");
+    state.setEditCopy("scout", true);
+    assert.equal(state.editCopyOn("scout"), 4);
+    assert.equal(state.editToolOn("scout"), 0, "the tools list stayed empty");
     unmount();
   });
 

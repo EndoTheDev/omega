@@ -167,16 +167,22 @@ test("switchesFrom seeds every served feature and offSwitches keeps only the fal
   assert.deepEqual(switchesFrom({ ...saved }), {}, "no served features, no switches");
 });
 
-test("a clone source seeds the create draft's mode and switches", () => {
+test("a clone source seeds the create draft's mode, switches and lists", () => {
   const row: OmegaAgent = {
     ...saved,
     mode: "one-tool",
     switches: { "the board": false },
     features: ["memory", "the board"],
+    toggles: ["cron", "trust"],
+    skills_allow: ["probe"],
+    inherits: ["skills"],
   };
   const draft = seedCloneFromSource(emptyCreateDraft(), row);
   assert.equal(draft.mode, "one-tool", "the clone keeps its source's mode");
   assert.deepEqual(draft.switches, { memory: true, "the board": false });
+  assert.deepEqual(draft.toggles, ["cron", "trust"]);
+  assert.deepEqual(draft.skills_allow, ["probe"]);
+  assert.deepEqual(draft.inherit, { skills: true, soul: false, user: false, memory: false });
   assert.deepEqual(createRequest({ ...draft, kind: "clone", name: "copy", inherit_from: "scout" }), {
     path: "/agents",
     body: {
@@ -191,4 +197,5 @@ test("a clone source seeds the create draft's mode and switches", () => {
   const plain = seedCloneFromSource(emptyCreateDraft(), { ...saved, features: ["memory"] });
   assert.equal(plain.mode, "normal");
   assert.deepEqual(plain.switches, { memory: true });
+  assert.deepEqual(plain.toggles, []);
 });

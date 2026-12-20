@@ -223,31 +223,54 @@ The Agents tab is gone: the dock carries no `agents` view, and the left bar
     `POST /agents/wake`, `clone` -> `POST /agents` with `inherit_from` - the
     CLONE law's materialized copy at birth), name, description, the
     kind-conditional fields, the model picker, the one-tool mode switch and
-    one switch per feature (`agentFeatures`, read off the roster row's
-    `features` list). Edit: the same pane pre-filled with the 0.17.3
-    definition fields (description, system prompt, referenced provider
-    instance, model, maximum turns, toggles, skills allowlist, inherit flags)
-    plus the one-tool mode switch and the feature switches. The provider is
-    one row. The model is the chat's searchable `ModelSelect` with the inherit
-    row on: the inherited model is the default and shows as `main` with the
-    model name in the grey line under it. The one-tool mode is a switch (the
-    kit's `Switch` through `SwitchControl.vue`), off by default, with one grey
-    line saying that off means the normal mode with the selected tools. The
-    features, toggles, skills and inherit lists fill the form in three
-    checkbox columns on a wide pane (two and then one as it narrows).
+    the four lists: features, tools, skills and `copy from the main agent`.
+    The form reads the main agent's row once when it opens and every box the
+    main agent has on starts on (`seedCreateFromMain`): features unless the
+    main switch is false, tools from its `toggles` (`trust` is one box of that
+    list), skills from its `skills_allow` against its visible registry, and
+    copy kinds from its `inherits`. The main row has no agent config file, so
+    an absent `toggles` or `skills_allow` on it means every tool the host
+    offers and every skill in its registry (all on); an explicit list,
+    including an empty one, is read as it stands, and a non-main row with no
+    list is off. A later roster reload never re-seeds the
+    draft, so unsaved boxes stay as the operator left them. The operator may
+    switch any box off before the first save; the new agent then owns its own
+    lists and a later change of the main agent never touches it. Edit: the
+    same pane pre-filled with the 0.17.3 definition fields (description,
+    system prompt, referenced
+    provider instance, model, maximum turns, toggles/tools, skills allowlist,
+    copy kinds) plus the one-tool mode switch and the feature switches. The
+    provider is one row. The model is the chat's searchable `ModelSelect` with
+    the inherit row on: the inherited model is the default and shows as `main`
+    with the model name in the grey line under it. The one-tool mode is a
+    switch (the kit's `Switch` through `SwitchControl.vue`), off by default,
+    with one grey line saying that off means the normal mode with the selected
+    tools. The features, tools, skills and `copy from the main agent` lists
+    fill the form in three checkbox columns on a wide pane (two and then one
+    as it narrows). Each list carries a count line (`agentCountLine`, for
+    example `Tools: 15 of 15 on`) and two small buttons, `all on` and
+    `all off`, that flip every box of that list at once and never save the
+    form. The grey lines read: features `Off hides this part of omega from
+    the agent`; tools `No tools. This agent can only talk` when empty and
+    `These are the tools the agent may use` when some are on; skills
+    `No skills for this agent` when empty; `copy from the main agent`
+    `On means: a copy is made the next time you save`.
   - **Save.** The save bar stays in view at the bottom of the pane while the
     form scrolls behind it: `create agent` and `cancel` on the create form;
     `save agent`, `cancel` and `delete agent` in the danger colour (a two-beat
     armed confirm) on the edit form. The save result renders in the bar beside
     the buttons (`editMsg`, the create error, the delete error), never at the
     end of the scroll. Create posts the definition (name, description, model,
-    mode, the OFF switches; `POST /agents/wake` carries name, directive and
-    schedule and the definition fields follow as a `PUT /agents/{name}`); edit
-    PUTs the diff of the same fields (`mode` and the off-switch `switches` map
-    included). A save error renders in the pane's error line (or `editMsg`)
-    and changes nothing; a create closes the pane through
-    `omega:close-agent-form` and both paths broadcast `omega:agents-changed`
-    so the merged list reloads.
+    mode, the OFF switches) and `createFollowUp` sends the lists (`toggles`,
+    `skills_allow`, `inherit`) as a `PUT /agents/{name}` on every create
+    kind, empty lists included - a clone starts from its source's config, so
+    an empty list is the operator's all-off answer; `POST /agents/wake`
+    carries name, directive and schedule, and its definition fields ride the
+    same PUT. Edit PUTs the diff of the same fields
+    (`mode` and the off-switch `switches` map included). A save error renders
+    in the pane's error line (or `editMsg`) and changes nothing; a create
+    closes the pane through `omega:close-agent-form` and both paths broadcast
+    `omega:agents-changed` so the merged list reloads.
   - **No roster in the pane.** The pane carries no `RegistryList`, no band, no
     wake strip and no per-agent soft toggle. The agents module's UI is
     shell-mounted (`SHELL_MOUNTED_VIEWS`) and never enters the panel manifest.
@@ -271,11 +294,12 @@ The Agents tab is gone: the dock carries no `agents` view, and the left bar
     button (the layer's `unset` verb) brings the inherited value back. The
     state machine is the cron editor's chain, fed by `GET /settings`' per-agent
     scopes. Toggles and skills are never in it: they are the agent's own set.
-  - **Always off + explicit allowlist.** Toggles are checkboxes over the host's
+  - **Always off + explicit allowlist.** Tools are checkboxes over the host's
     mounted, toggleable capsules (never the locked pair, never one the host
-    has off) and an empty set says `nothing enabled`; the skills allowlist is a
-    checkbox set over the agent's visible registry and an empty set says
-    `no skills`.
+    has off) and an empty set says `No tools. This agent can only talk`; the
+    skills allowlist is a checkbox set over the agent's visible registry and
+    an empty set says `No skills for this agent`. The lists are named `tools`
+    and `copy from the main agent` in the form.
 
 ## The Crons tab
 
