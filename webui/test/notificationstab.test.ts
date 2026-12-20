@@ -37,7 +37,7 @@ test("notifications is a registered inspector component: singleton, pinned right
     "the openable union carries it",
   );
   const d = dockableOf("notifications");
-  assert.equal(d.title, "Notifications", "Title Case like the shell tabs");
+  assert.equal(d.title, "Inbox", "the tab is named Inbox; the id stays notifications");
   assert.equal(d.area, "right", "the secondary pane home");
   assert.equal(d.policy, "singleton");
   assert.equal(d.closable, false, "unclosable like every inspector view");

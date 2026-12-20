@@ -401,3 +401,29 @@ func (s *Server) publishVerdictIssued(card core.QuestionPrompt) {
 	}
 	s.sockets.PublishEvent(TopicChat, card.SessionID, verdictIssuedEvent, data)
 }
+
+// the session title push ----------------------
+
+// sessionTitleEvent is the chat-topic event name a generated session title rides.
+const sessionTitleEvent = "session_title"
+
+// sessionTitleFrame is the title frame's payload: the session id and the new title, never
+// the chat text.
+type sessionTitleFrame struct {
+	SessionID string `json:"session_id"`
+	Title     string `json:"title"`
+}
+
+// publishSessionTitle pushes one session title onto the chat topic under its session id.
+// Fire-and-forget like publishVerdictIssued: with no subscriber the hub does no work, and
+// GET /sessions stays the truth on a reload.
+func (s *Server) publishSessionTitle(sessionID, title string) {
+	if s.sockets == nil || sessionID == "" || title == "" {
+		return
+	}
+	data, err := json.Marshal(sessionTitleFrame{SessionID: sessionID, Title: title})
+	if err != nil {
+		return
+	}
+	s.sockets.PublishEvent(TopicChat, sessionID, sessionTitleEvent, data)
+}

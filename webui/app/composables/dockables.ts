@@ -312,7 +312,7 @@ export const DOCKABLE_INVENTORY: readonly (Omit<DockableComponent, "minPx" | "ar
   },
   {
     id: "notifications",
-    title: "Notifications",
+    title: "Inbox",
     icon: "inbox",
     policy: "singleton",
     class: "secondary-sidebar",
@@ -403,6 +403,15 @@ export function agentFormTabTitle(form?: FormRef): string {
 /** the cron form tab's chip: the job it edits, else the create voice. */
 export function cronFormTabTitle(form?: FormRef): string {
   return form?.name ? form.name : "new cron job";
+}
+
+/** a chat tab's chip: the title pushed over the chat topic, the session row's label, else
+ *  the untitled name - never a cut id. */
+export function chatTabTitle(
+  sessionLabel: string | undefined,
+  pushedTitle?: string,
+): string {
+  return pushedTitle || sessionLabel || "New chat";
 }
 
 /** throws on an unknown id - panes host only registry components */

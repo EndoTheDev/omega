@@ -1413,6 +1413,84 @@ func TestMaybeTitleSessionStateGates(t *testing.T) {
 	}
 }
 
+// TestMaybeTitleSessionPublishesChatTitleFrame: each landed title write sends one
+// session_title frame on the chat topic - provisional then final, last frame wins - with
+// only the session id and the title. A refused or guarded write publishes nothing.
+func TestMaybeTitleSessionPublishesChatTitleFrame(t *testing.T) {
+	ctx := context.Background()
+	s, st, prov := newTitleTestServerWithStore(t)
+	if err := st.CreateSession(ctx, "s1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	sub := s.Sockets().Attach()
+	defer sub.Close()
+	sub.Subscribe([]string{TopicChat})
+
+	req := titleChatRequest("s1")
+	s.maybeTitleSession(ctx, prov, req, "", false)
+	provFrame := recvFrame(t, sub)
+	if provFrame.Topic != TopicChat || provFrame.Session != "s1" || provFrame.Event != sessionTitleEvent {
+		t.Fatalf("provisional frame = %+v, want chat/s1/%s", provFrame, sessionTitleEvent)
+	}
+	if got := decodeSessionTitleFrame(t, provFrame); got.SessionID != "s1" || got.Title != "prov title" {
+		t.Fatalf("provisional payload = %+v, want s1/prov title", got)
+	}
+	if keys := rawFrameKeys(t, provFrame); len(keys) != 2 || keys["session_id"] != true || keys["title"] != true {
+		t.Fatalf("payload keys = %v, want only session_id and title", keys)
+	}
+
+	s.maybeTitleSession(ctx, prov, req, "assistant reply text", true)
+	finalFrame := recvFrame(t, sub)
+	if finalFrame.Topic != TopicChat || finalFrame.Session != "s1" || finalFrame.Event != sessionTitleEvent {
+		t.Fatalf("final frame = %+v, want chat/s1/%s", finalFrame, sessionTitleEvent)
+	}
+	if got := decodeSessionTitleFrame(t, finalFrame); got.SessionID != "s1" || got.Title != "final title" {
+		t.Fatalf("final payload = %+v, want s1/final title", got)
+	}
+	if finalFrame.Seq <= provFrame.Seq {
+		t.Fatalf("seq did not advance: %d then %d", provFrame.Seq, finalFrame.Seq)
+	}
+
+	// the state machine now refuses every write: no frame
+	s.maybeTitleSession(ctx, prov, req, "assistant reply text", true)
+	s.maybeTitleSession(ctx, prov, req, "", false)
+	expectNoFrame(t, sub)
+
+	// a manually labelled session is never retitled: no frame
+	if err := st.CreateSession(ctx, "s2", "", ""); err != nil {
+		t.Fatalf("create s2: %v", err)
+	}
+	if err := st.UpdateSession(ctx, "s2", "manual label"); err != nil {
+		t.Fatalf("set manual label: %v", err)
+	}
+	req2 := titleChatRequest("s2")
+	s.maybeTitleSession(ctx, prov, req2, "", false)
+	s.maybeTitleSession(ctx, prov, req2, "reply", true)
+	expectNoFrame(t, sub)
+}
+
+func decodeSessionTitleFrame(t *testing.T, msg SocketMessage) sessionTitleFrame {
+	t.Helper()
+	var f sessionTitleFrame
+	if err := json.Unmarshal(msg.Data, &f); err != nil {
+		t.Fatalf("decode session title frame: %v", err)
+	}
+	return f
+}
+
+func rawFrameKeys(t *testing.T, msg SocketMessage) map[string]bool {
+	t.Helper()
+	var raw map[string]any
+	if err := json.Unmarshal(msg.Data, &raw); err != nil {
+		t.Fatalf("decode raw payload: %v", err)
+	}
+	out := map[string]bool{}
+	for k := range raw {
+		out[k] = true
+	}
+	return out
+}
+
 // TestChatFiresProvisionalThenFinalOnce exercises the full /chat flow.
 func TestChatFiresProvisionalThenFinalOnce(t *testing.T) {
 	ctx := context.Background()

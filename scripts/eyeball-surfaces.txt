@@ -33,7 +33,7 @@
 # Routes verified against webui/app (app.vue's route table: /, /chat/<id>,
 # /board, /settings) and the dock registry (webui/app/composables/dockables.ts
 # titles: Sessions, chat, viewer, Files, cron, skills, tools, Agents,
-# Settings, kanban, Insights, MCP, Terminal, Logs, Browser, Notifications).
+# Settings, kanban, Insights, MCP, Terminal, Logs, Browser, Inbox).
 
 # --- the shell --------------------------------------------------------------
 sheet|webui/app/app.vue|url:/;wait:!!document.querySelector('[data-pane-id]')
@@ -69,7 +69,7 @@ agents|harness/agents/ui/AgentsPanel.vue|url:/;tab:Agents;wait:!!document.queryS
 mcp|harness/mcp/ui/McpServers.vue|url:/;tab:MCP;wait:!!document.querySelector('.mcp-list')
 kanban|harness/kanban/ui/Board.vue,harness/kanban/ui/board/*|url:/board;wait:!!document.querySelector('.board')
 insights|harness/store/ui/InsightsTab.vue|url:/;tab:Insights;wait:!!document.querySelector('.insights')
-notifications|harness/notifications/ui/NotificationsPanel.vue,webui/app/components/shell/notificationFeed.ts,webui/app/components/shell/NotificationToasts.vue,webui/app/composables/notifications.ts|url:/;tab:Notifications;wait:!!document.querySelector('.notif-pane')
+notifications|harness/notifications/ui/NotificationsPanel.vue,webui/app/components/shell/notificationFeed.ts,webui/app/components/shell/NotificationToasts.vue,webui/app/composables/notifications.ts|url:/;tab:Inbox;wait:!!document.querySelector('.notif-pane')
 observability|harness/observability/ui/ObservabilityTab.vue,harness/observability/ui/rows.ts|url:/;tab:Logs;wait:!!document.querySelector('.obs-pane')
 terminal|harness/terminal/ui/TerminalTab.vue|url:/;tab:Terminal;wait:!!document.querySelector('.terminal-pane')
 browser|harness/browser/ui/BrowserTab.vue,harness/browser/ui/browserLogic.ts|url:/;tab:Browser;wait:!!document.querySelector('.browser-tab')
