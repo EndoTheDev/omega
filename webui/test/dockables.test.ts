@@ -18,6 +18,7 @@ import {
   isLockedTab,
   dockableOf,
   chatTabTitle,
+  chatTabDescription,
   dockablesFromPanels,
   seatAllowsIn,
   viewClassOf,
@@ -165,6 +166,14 @@ describe("the dockable registry", () => {
     assert.equal(chatTabTitle(undefined, "deploy notes"), "deploy notes");
     assert.equal(chatTabTitle("saved label", "deploy notes"), "deploy notes");
     assert.equal(chatTabTitle("saved label"), "saved label");
+  });
+
+  it("a chat tab description: pushed description, then the session row's own, else empty", () => {
+    assert.equal(chatTabDescription(undefined), "");
+    assert.equal(chatTabDescription("row summary"), "row summary");
+    assert.equal(chatTabDescription("row summary", "pushed summary"), "pushed summary");
+    assert.equal(chatTabDescription(undefined, "  pushed summary  "), "pushed summary");
+    assert.equal(chatTabDescription("  "), "", "a blank row description hides the line");
   });
 
   it("carries the contract fields: non-empty title, an iconset name, one policy, an area", () => {

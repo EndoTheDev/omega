@@ -102,6 +102,9 @@ func TestRouterServesAgentOwnedSession(t *testing.T) {
 	if err := router.SetSessionTitle(ctx, "sess-scout-2", "Scout session", true); err != nil {
 		t.Fatalf("SetSessionTitle(scout) = %v", err)
 	}
+	if err := router.SetSessionDescription(ctx, "sess-scout-2", "Scout chat summary", 1); err != nil {
+		t.Fatalf("SetSessionDescription(scout) = %v", err)
+	}
 	if err := router.AddSessionTokens(ctx, "sess-scout-2", 10, 20); err != nil {
 		t.Fatalf("AddSessionTokens(scout) = %v", err)
 	}
@@ -121,6 +124,9 @@ func TestRouterServesAgentOwnedSession(t *testing.T) {
 	if coldSession.Label != "Scout session" || coldSession.PromptTokens != 10 || coldSession.CompletionTokens != 20 {
 		t.Fatalf("cold row = label %q, tokens %d/%d; want the routed writes",
 			coldSession.Label, coldSession.PromptTokens, coldSession.CompletionTokens)
+	}
+	if coldSession.Description != "Scout chat summary" || coldSession.DescriptionUserCount != 1 {
+		t.Fatalf("cold description = %q/%d, want the routed write", coldSession.Description, coldSession.DescriptionUserCount)
 	}
 	if n, err := cold.CountMessages(ctx, "sess-scout-2"); err != nil || n != 3 {
 		t.Fatalf("cold message count = %d, %v; want 3", n, err)

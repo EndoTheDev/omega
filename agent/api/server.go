@@ -1620,8 +1620,16 @@ func (s *Server) persistAssistant(ctx context.Context, prov agent.Provider, req 
 		// interleave provisional and final writes - both go through SetSessionTitle's
 		// state-machine guard and last write wins on the label, an accepted cosmetic race
 		// at single-user load.
-		if sess, err := store.GetSession(ctx, req.SessionID); err == nil && sess.TitleState <= 1 {
-			go s.maybeTitleSession(context.WithoutCancel(ctx), prov, req, lastContent, true)
+		if sess, err := store.GetSession(ctx, req.SessionID); err == nil {
+			manual := sess.Label != "" && sess.TitleState == 0
+			if sess.TitleState <= 1 && !manual {
+				// the final title call writes the first description in the same model call
+				go s.maybeTitleSession(context.WithoutCancel(ctx), prov, req, lastContent, true)
+			} else {
+				// title settled (or the label is manual): a chat without a description
+				// gets one, and an old description refreshes every ten operator messages
+				go s.maybeDescribeSession(context.WithoutCancel(ctx), prov, req.SessionID)
+			}
 		}
 	}
 	return nil
@@ -1675,7 +1683,13 @@ func (s *Server) maybeTitleSession(ctx context.Context, prov agent.Provider, req
 	if len(firstUser) > 400 {
 		firstUser = firstUser[:400]
 	}
-	prompt := "Write a conversation title of at most 5 words for this exchange. Reply with ONLY the title, no quotes, no punctuation at the end.\n\nUser: " + firstUser
+	prompt := "Write a conversation title and a short description for this exchange.\n" +
+		"Title: at most 5 words, no quotes, no punctuation at the end.\n" +
+		"Description: at most 50 words in plain words: what the conversation is about and what came out of it.\n" +
+		"Reply with ONLY two lines, the title and the description:\n" +
+		"Title: <the title>\n" +
+		"Description: <the description>\n\n" +
+		"User: " + firstUser
 	if final {
 		prompt += "\nAssistant: " + truncate(lastAssistant, 400)
 	}
@@ -1689,7 +1703,7 @@ func (s *Server) maybeTitleSession(ctx context.Context, prov agent.Provider, req
 	ctx = agent.WithDayStampOff(ctx)
 
 	events := s.agent.RunWithProvider(ctx, prov, []core.Message{core.NewUser(prompt)}, nil)
-	title := ""
+	raw := ""
 	for ev := range events {
 		se, ok := ev.(core.StreamEvent)
 		if !ok {
@@ -1699,14 +1713,14 @@ func (s *Server) maybeTitleSession(ctx context.Context, prov agent.Provider, req
 		if !ok {
 			continue
 		}
-		title += chunk.Content
+		raw += chunk.Content
 	}
-	title = strings.TrimSpace(title)
+	title, description := parseTitleReply(raw)
 	if title == "" {
 		return
 	}
-	if len(title) > 60 {
-		title = title[:60]
+	if r := []rune(title); len(r) > 60 {
+		title = string(r[:60])
 	}
 	if err := store.SetSessionTitle(ctx, req.SessionID, title, final); err != nil {
 		return
@@ -1715,6 +1729,196 @@ func (s *Server) maybeTitleSession(ctx context.Context, prov agent.Provider, req
 	// machine's refusal returns nil, and a title that never landed must not be pushed.
 	if after, err := store.GetSession(ctx, req.SessionID); err == nil && after.Label == title {
 		s.publishSessionTitle(req.SessionID, title)
+	}
+	// The description is made together with the final title, by the same model call. A
+	// write failure never fails the turn: the chat keeps its old description or none.
+	if final && description != "" {
+		userCount := 0
+		if msgs, err := store.GetActiveMessages(ctx, req.SessionID); err == nil {
+			userCount = countOperatorMessages(msgs)
+		}
+		if err := store.SetSessionDescription(ctx, req.SessionID, description, userCount); err == nil {
+			if after, err := store.GetSession(ctx, req.SessionID); err == nil && after.Description == description {
+				s.publishSessionDescription(req.SessionID, description)
+			}
+		}
+	}
+}
+
+// descriptionEvery is the count of new operator messages after which a chat's
+// description is refreshed, and descriptionMaxWords the cap the text is cut to.
+const (
+	descriptionEvery    = 10
+	descriptionMaxWords = 50
+)
+
+// parseTitleReply reads the title+description answer: two labelled lines. A reply with
+// no labels is a title-only answer (the pre-description shape), so an old scripted
+// provider keeps its title.
+func parseTitleReply(raw string) (title, description string) {
+	var desc []string
+	sawTitle, sawDesc, inDesc := false, false, false
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		cleaned := strings.TrimLeft(trimmed, "*#-• ")
+		lower := strings.ToLower(cleaned)
+		switch {
+		case strings.HasPrefix(lower, "title:"):
+			sawTitle = true
+			inDesc = false
+			if title == "" {
+				title = strings.TrimSpace(cleaned[len("title:"):])
+			}
+		case strings.HasPrefix(lower, "description:"):
+			sawDesc = true
+			inDesc = true
+			desc = append(desc, strings.TrimSpace(cleaned[len("description:"):]))
+		default:
+			if inDesc && trimmed != "" {
+				desc = append(desc, trimmed)
+			}
+		}
+	}
+	if !sawTitle && !sawDesc {
+		return cleanGeneratedText(raw), ""
+	}
+	title = cleanGeneratedText(title)
+	if !sawDesc {
+		return title, ""
+	}
+	description = cutWords(cleanGeneratedText(strings.Join(desc, " ")), descriptionMaxWords)
+	return title, description
+}
+
+// cleanGeneratedText trims, collapses whitespace and strips wrapping quotes.
+func cleanGeneratedText(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) >= 2 {
+		first, last := s[0], s[len(s)-1]
+		if first == last && (first == '"' || first == '\'' || first == '`') {
+			s = strings.TrimSpace(s[1 : len(s)-1])
+		}
+	}
+	return s
+}
+
+// cutWords joins at most n words of s with single spaces.
+func cutWords(s string, n int) string {
+	words := strings.Fields(s)
+	if len(words) > n {
+		words = words[:n]
+	}
+	return strings.Join(words, " ")
+}
+
+// countOperatorMessages counts the operator's (user) turns in a conversation.
+func countOperatorMessages(msgs []core.Message) int {
+	n := 0
+	for _, m := range msgs {
+		if _, ok := m.(core.User); ok {
+			n++
+		}
+	}
+	return n
+}
+
+// descriptionTranscript renders the stored conversation for the description prompt: the
+// user and assistant lines, each capped, keeping the head and the tail of a long chat.
+func descriptionTranscript(msgs []core.Message) string {
+	var lines []string
+	for _, m := range msgs {
+		switch v := m.(type) {
+		case core.User:
+			if text := strings.TrimSpace(v.Content); text != "" {
+				lines = append(lines, "User: "+truncate(text, 600))
+			}
+		case core.Assistant:
+			if text := strings.TrimSpace(v.Content); text != "" {
+				lines = append(lines, "Assistant: "+truncate(text, 600))
+			}
+		}
+	}
+	const maxLines = 24
+	if len(lines) > maxLines {
+		kept := make([]string, 0, maxLines)
+		kept = append(kept, lines[:2]...)
+		kept = append(kept, lines[len(lines)-(maxLines-2):]...)
+		lines = kept
+	}
+	return strings.Join(lines, "\n")
+}
+
+// maybeDescribeSession makes or refreshes one chat's short description from a read of
+// the stored conversation: one call when the chat has none yet, and a refresh after
+// every ten new operator messages. Every error path returns without a description, so
+// the reply always stands. The description is kept in the store of the session's owner,
+// whichever agent owns it.
+func (s *Server) maybeDescribeSession(ctx context.Context, prov agent.Provider, sessionID string) {
+	store := s.Store()
+	if store == nil || sessionID == "" {
+		return
+	}
+	ag := s.agent
+	if owner, err := s.runAgentFor(ctx, sessionID); err == nil && owner != nil {
+		ag = owner
+	}
+	if ag == nil {
+		return
+	}
+	if prov == nil {
+		prov = ag.Provider()
+	}
+	if prov == nil {
+		return
+	}
+	if s.titleModel != "" {
+		prov = prov.WithModel(s.titleModel)
+	}
+	sess, err := store.GetSession(ctx, sessionID)
+	if err != nil {
+		return
+	}
+	msgs, err := store.GetActiveMessages(ctx, sessionID)
+	if err != nil {
+		return
+	}
+	userCount := countOperatorMessages(msgs)
+	if userCount == 0 {
+		return
+	}
+	if sess.Description != "" && userCount-sess.DescriptionUserCount < descriptionEvery {
+		return
+	}
+	transcript := descriptionTranscript(msgs)
+	if transcript == "" {
+		return
+	}
+	prompt := "Write a short description of this conversation in plain words: what it is about and what came out of it. " +
+		"At most 50 words. Reply with ONLY the description, no quotes.\n\n" + transcript
+	ctx = agent.WithToolless(ctx)
+	ctx = agent.WithDayStampOff(ctx)
+	events := ag.RunWithProvider(ctx, prov, []core.Message{core.NewUser(prompt)}, nil)
+	raw := ""
+	for ev := range events {
+		se, ok := ev.(core.StreamEvent)
+		if !ok {
+			continue
+		}
+		chunk, ok := se.Event.(core.ResponseChunk)
+		if !ok {
+			continue
+		}
+		raw += chunk.Content
+	}
+	description := cutWords(cleanGeneratedText(raw), descriptionMaxWords)
+	if description == "" {
+		return
+	}
+	if err := store.SetSessionDescription(ctx, sessionID, description, userCount); err != nil {
+		return
+	}
+	if after, err := store.GetSession(ctx, sessionID); err == nil && after.Description == description {
+		s.publishSessionDescription(sessionID, description)
 	}
 }
 
@@ -2000,6 +2204,11 @@ func (s *Server) handleSessionByID(w http.ResponseWriter, r *http.Request) {
 			if err := store.SetSessionRead(r.Context(), id); err != nil {
 				http.Error(w, "read session: "+err.Error(), http.StatusInternalServerError)
 				return
+			}
+			// Opening a chat is the other door to the description: an old chat with none
+			// gets one made from its stored conversation, whichever agent owns it.
+			if sess, err := store.GetSession(r.Context(), id); err == nil && sess.Description == "" {
+				go s.maybeDescribeSession(context.WithoutCancel(r.Context()), nil, id)
 			}
 		}
 		if body.Archived != nil {

@@ -26,13 +26,13 @@ import (
 // that must keep going stay alive. The call counter lives behind a
 // mutex - title generation streams concurrently with the main run.
 type mockProvider struct {
-	modelName string
-	scripts   [][]core.ProviderStreamEvent
-	mu        *sync.Mutex
-	calls     *int
+	modelName     string
+	scripts       [][]core.ProviderStreamEvent
+	mu            *sync.Mutex
+	calls         *int
 	thinkingLevel string
-	seenLevels *[]string
-	seenModels *[]string
+	seenLevels    *[]string
+	seenModels    *[]string
 	// contextWindow is what ModelInfo reports; 0 = "cannot report one", the shape a few
 	// real providers answer and every caller floors at DefaultContextWindow.
 	contextWindow int
@@ -1117,6 +1117,10 @@ func TestSessionPatchRead(t *testing.T) {
 	if err := st.AppendMessage(ctx, "s1", core.NewUser("hi")); err != nil {
 		t.Fatalf("append message: %v", err)
 	}
+	// Park the description so the open hook makes no model call on this session.
+	if err := st.SetSessionDescription(ctx, "s1", "existing description", 1); err != nil {
+		t.Fatalf("park description: %v", err)
+	}
 
 	patch := func(t *testing.T, body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -1467,6 +1471,252 @@ func TestMaybeTitleSessionPublishesChatTitleFrame(t *testing.T) {
 	s.maybeTitleSession(ctx, prov, req2, "", false)
 	s.maybeTitleSession(ctx, prov, req2, "reply", true)
 	expectNoFrame(t, sub)
+}
+
+// newTitleServerWithScript builds a server over an in-memory store whose Stream calls
+// answer the given scripts (the last one repeats), for the description tests.
+func newTitleServerWithScript(t *testing.T, scripts ...[]core.ProviderStreamEvent) (*Server, *store.Store, *captureProvider) {
+	t.Helper()
+	prov := newCaptureProvider(scripts...)
+	a := agent.NewAgent(prov, nil, 0)
+	a.SetLoopProvider(testLoop{})
+	s := NewServer(a, nil, nil, nil, nil, nil)
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	s.store = st
+	return s, st, prov
+}
+
+// TestMaybeTitleSessionWritesDescriptionTogether pins SPEC 1 and SPEC 2: the final title
+// call returns the title and the description in one model answer, the description is cut
+// to at most 50 words, the store keeps both, and the description rides its own frame.
+func TestMaybeTitleSessionWritesDescriptionTogether(t *testing.T) {
+	ctx := context.Background()
+	long := strings.Repeat("word ", 60)
+	s, st, prov := newTitleServerWithScript(t, scripted(
+		core.ResponseChunk{Type: "response_chunk", Content: "Title: nightly runner fix\nDescription: " + long},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	))
+	if err := st.CreateSession(ctx, "s1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "s1", core.NewUser("the nightly runner is red")); err != nil {
+		t.Fatalf("append user: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "s1", core.NewAssistant("fixed the missing chmod on the runner")); err != nil {
+		t.Fatalf("append assistant: %v", err)
+	}
+	sub := s.Sockets().Attach()
+	defer sub.Close()
+	sub.Subscribe([]string{TopicChat})
+
+	req := chatRequest{
+		SessionID: "s1",
+		Messages:  []json.RawMessage{json.RawMessage(`{"role":"user","content":"the nightly runner is red"}`)},
+	}
+	s.maybeTitleSession(ctx, prov, req, "fixed the missing chmod on the runner", true)
+
+	if n := prov.streamPromptCount(); n != 1 {
+		t.Fatalf("model calls = %d, want one call carrying title and description", n)
+	}
+	if p := prov.streamPrompt(0); !strings.Contains(p, "Description: at most 50 words") {
+		t.Fatalf("title prompt never asked for a description: %q", p)
+	}
+	sess, err := st.GetSession(ctx, "s1")
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if sess.Label != "nightly runner fix" || sess.TitleState != 2 {
+		t.Fatalf("title = %q state %d, want nightly runner fix at 2", sess.Label, sess.TitleState)
+	}
+	if got := len(strings.Fields(sess.Description)); got == 0 || got > 50 {
+		t.Fatalf("description words = %d, want 1..50 (%q)", got, sess.Description)
+	}
+	if sess.DescriptionUserCount != 1 {
+		t.Fatalf("description user count = %d, want 1", sess.DescriptionUserCount)
+	}
+
+	titleFrame := recvFrame(t, sub)
+	if titleFrame.Event != sessionTitleEvent {
+		t.Fatalf("first frame = %s, want %s", titleFrame.Event, sessionTitleEvent)
+	}
+	descFrame := recvFrame(t, sub)
+	if descFrame.Topic != TopicChat || descFrame.Session != "s1" || descFrame.Event != sessionDescriptionEvent {
+		t.Fatalf("description frame = %+v, want chat/s1/%s", descFrame, sessionDescriptionEvent)
+	}
+	var got sessionDescriptionFrame
+	if err := json.Unmarshal(descFrame.Data, &got); err != nil {
+		t.Fatalf("decode description frame: %v", err)
+	}
+	if got.SessionID != "s1" || got.Description != sess.Description {
+		t.Fatalf("description frame = %+v, want s1/%q", got, sess.Description)
+	}
+	if keys := rawFrameKeys(t, descFrame); len(keys) != 2 || !keys["session_id"] || !keys["description"] {
+		t.Fatalf("description payload keys = %v, want only session_id and description", keys)
+	}
+}
+
+// failingTitleProvider answers a normal chat turn and a loud error for the metadata
+// (toolless) calls: the reply must stand and the chat keeps no description.
+type failingTitleProvider struct {
+	mockProvider
+}
+
+func (p *failingTitleProvider) Stream(ctx context.Context, msgs []core.Message, tools []llm.ToolSchema) <-chan core.ProviderStreamEvent {
+	if agent.Toolless(ctx) {
+		events := make(chan core.ProviderStreamEvent, 1)
+		events <- core.StreamEnd{Type: "stream_end", FinishReason: "error", Error: "metadata model down"}
+		close(events)
+		return events
+	}
+	return p.mockProvider.Stream(ctx, msgs, tools)
+}
+
+// TestFailingDescriptionCallKeepsTheReply pins SPEC 8: when the title/description call
+// fails, the chat reply still lands and the chat has no description.
+func TestFailingDescriptionCallKeepsTheReply(t *testing.T) {
+	ctx := context.Background()
+	prov := &failingTitleProvider{mockProvider: *newMockProvider("mock",
+		scripted(
+			core.ResponseChunk{Type: "response_chunk", Content: "the reply stands"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		),
+	)}
+	a := agent.NewAgent(prov, nil, 0)
+	a.SetLoopProvider(testLoop{})
+	s := NewServer(a, nil, nil, nil, nil, nil)
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	s.store = st
+	if err := st.CreateSession(ctx, "s1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	if code := postChat(s, "s1"); code != http.StatusOK {
+		t.Fatalf("chat status = %d, want 200 with the metadata call failing", code)
+	}
+	waitFor(t, "the reply to persist", func() bool {
+		msgs, _ := st.GetMessages(ctx, "s1")
+		for _, m := range msgs {
+			if a, ok := m.(core.Assistant); ok && a.Content == "the reply stands" {
+				return true
+			}
+		}
+		return false
+	})
+	time.Sleep(150 * time.Millisecond) // let the detached metadata call unwind
+	sess, err := st.GetSession(ctx, "s1")
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if sess.Description != "" {
+		t.Fatalf("description = %q, want none after a failing metadata call", sess.Description)
+	}
+}
+
+// TestMaybeDescribeSessionRefreshesAfterTenOperatorMessages pins SPEC 3: fewer than ten
+// new operator messages make no call; the tenth new one refreshes the description in
+// one call that reads the stored chat.
+func TestMaybeDescribeSessionRefreshesAfterTenOperatorMessages(t *testing.T) {
+	ctx := context.Background()
+	s, st, prov := newTitleServerWithScript(t, scripted(
+		core.ResponseChunk{Type: "response_chunk", Content: "fresh description of the long chat"},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	))
+	if err := st.CreateSession(ctx, "s1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	if err := st.SetSessionTitle(ctx, "s1", "long chat", true); err != nil {
+		t.Fatalf("title: %v", err)
+	}
+	if err := st.SetSessionDescription(ctx, "s1", "old description", 1); err != nil {
+		t.Fatalf("seed description: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "s1", core.NewUser("turn 1")); err != nil {
+		t.Fatalf("append seed user: %v", err)
+	}
+	for i := 0; i < 9; i++ {
+		if err := st.AppendMessage(ctx, "s1", core.NewUser(fmt.Sprintf("turn %d", i+2))); err != nil {
+			t.Fatalf("append user: %v", err)
+		}
+	}
+	s.maybeDescribeSession(ctx, prov, "s1")
+	if n := prov.streamPromptCount(); n != 0 {
+		t.Fatalf("calls at 9 new messages = %d, want 0", n)
+	}
+	if err := st.AppendMessage(ctx, "s1", core.NewUser("turn 11")); err != nil {
+		t.Fatalf("append tenth new user: %v", err)
+	}
+	sub := s.Sockets().Attach()
+	defer sub.Close()
+	sub.Subscribe([]string{TopicChat})
+	s.maybeDescribeSession(ctx, prov, "s1")
+	if n := prov.streamPromptCount(); n != 1 {
+		t.Fatalf("calls at 10 new messages = %d, want 1", n)
+	}
+	if p := prov.streamPrompt(0); !strings.Contains(p, "User: turn 2") || !strings.Contains(p, "User: turn 11") {
+		t.Fatalf("refresh prompt never read the chat: %q", p)
+	}
+	sess, err := st.GetSession(ctx, "s1")
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if sess.Description != "fresh description of the long chat" || sess.DescriptionUserCount != 11 {
+		t.Fatalf("description = %q/%d, want the refreshed text at 11", sess.Description, sess.DescriptionUserCount)
+	}
+	frame := recvFrame(t, sub)
+	if frame.Event != sessionDescriptionEvent || frame.Session != "s1" {
+		t.Fatalf("frame = %+v, want chat/s1/%s", frame, sessionDescriptionEvent)
+	}
+	// a second pass right away is not due: no new call
+	s.maybeDescribeSession(ctx, prov, "s1")
+	if n := prov.streamPromptCount(); n != 1 {
+		t.Fatalf("calls after refresh = %d, want still 1", n)
+	}
+}
+
+// TestSessionPatchReadDescribesAnOldChat pins SPEC 6: an old chat with no description
+// gets one made from its stored conversation the next time it is opened (the read
+// stamp the shell sends when a chat tab opens).
+func TestSessionPatchReadDescribesAnOldChat(t *testing.T) {
+	ctx := context.Background()
+	s, st, _ := newTitleServerWithScript(t, scripted(
+		core.ResponseChunk{Type: "response_chunk", Content: "old chat about the runner"},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	))
+	if err := st.CreateSession(ctx, "s1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	if err := st.SetSessionTitle(ctx, "s1", "old chat", true); err != nil {
+		t.Fatalf("title: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "s1", core.NewUser("why is the runner red")); err != nil {
+		t.Fatalf("append user: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "s1", core.NewAssistant("a stale lock file")); err != nil {
+		t.Fatalf("append assistant: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPatch, "/sessions/s1", strings.NewReader(`{"read": true}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch status = %d, want 200", rec.Code)
+	}
+	waitFor(t, "the old chat's description", func() bool {
+		sess, err := st.GetSession(ctx, "s1")
+		return err == nil && sess.Description == "old chat about the runner"
+	})
+	sess, _ := st.GetSession(ctx, "s1")
+	if sess.DescriptionUserCount != 1 {
+		t.Fatalf("description user count = %d, want 1", sess.DescriptionUserCount)
+	}
 }
 
 func decodeSessionTitleFrame(t *testing.T, msg SocketMessage) sessionTitleFrame {

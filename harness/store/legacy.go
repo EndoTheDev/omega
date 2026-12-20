@@ -36,6 +36,7 @@ var legacyColumns = []struct {
 	{"pinned", "INTEGER"},
 	{"archived", "INTEGER"},
 	{"title_state", "INTEGER"},
+	{"description", "TEXT"},
 	{"last_read_at", "TEXT"},
 	{"agent", "TEXT"},
 	{"last_run", "TEXT"},
@@ -210,6 +211,7 @@ func legacyReadSession(db *sql.DB, id string) (legacySessionRow, error) {
 		Pinned:           getInt("pinned") != 0,
 		Archived:         getInt("archived") != 0,
 		TitleState:       getInt("title_state"),
+		Description:      get("description"),
 		LastReadAt:       get("last_read_at"),
 		Agent:            get("agent"),
 		Model:            get("model"),
@@ -365,6 +367,9 @@ func migratedChanges(sess core.Session) *changes {
 		v := sess.TitleState
 		ch.TitleState = &v
 	}
+	if sess.Description != "" {
+		ch.Description = &sess.Description
+	}
 	if sess.Model != "" {
 		ch.Model = &sess.Model
 	}
@@ -453,6 +458,7 @@ func compareSession(want, got core.Session) error {
 		{"pinned", want.Pinned, got.Pinned},
 		{"archived", want.Archived, got.Archived},
 		{"title_state", want.TitleState, got.TitleState},
+		{"description", want.Description, got.Description},
 		{"last_read_at", want.LastReadAt, got.LastReadAt},
 		{"agent", want.Agent, got.Agent},
 		{"model", want.Model, got.Model},

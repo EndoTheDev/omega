@@ -110,6 +110,9 @@ func (fakeStore) SetSessionArchived(ctx context.Context, sessionID string, archi
 func (fakeStore) SetSessionTitle(ctx context.Context, sessionID, title string, final bool) error {
 	return nil
 }
+func (fakeStore) SetSessionDescription(ctx context.Context, sessionID, description string, userCount int) error {
+	return nil
+}
 func (fakeStore) SessionModels(ctx context.Context) (map[string]string, error) { return nil, nil }
 
 var emitterSeen noticeEmit

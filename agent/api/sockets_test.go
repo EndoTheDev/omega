@@ -314,6 +314,28 @@ func TestPublishSessionTitleRidesChatTopic(t *testing.T) {
 	expectNoFrame(t, sub)
 }
 
+// TestPublishSessionDescriptionRidesChatTopic: a description write pushes one
+// chat-topic frame with the session id and the description only; an empty id or
+// description pushes nothing.
+func TestPublishSessionDescriptionRidesChatTopic(t *testing.T) {
+	s := NewServer(nil, nil, nil, nil, nil, nil)
+	sub := s.Sockets().Attach()
+	defer sub.Close()
+
+	s.publishSessionDescription("sess-9", "deploy notes: the nightly passes now")
+	msg := recvFrame(t, sub)
+	if msg.Topic != TopicChat || msg.Session != "sess-9" || msg.Event != sessionDescriptionEvent {
+		t.Fatalf("frame = %+v, want chat/sess-9/%s", msg, sessionDescriptionEvent)
+	}
+	if string(msg.Data) != `{"session_id":"sess-9","description":"deploy notes: the nightly passes now"}` {
+		t.Fatalf("payload = %s, want session_id and description only", msg.Data)
+	}
+
+	s.publishSessionDescription("", "description")
+	s.publishSessionDescription("sess-9", "")
+	expectNoFrame(t, sub)
+}
+
 // TestRunStateEdges: taking and releasing a run slot publishes the runs topic's two.
 func TestRunStateEdges(t *testing.T) {
 	s := NewServer(nil, nil, nil, nil, nil, nil)

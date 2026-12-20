@@ -46,6 +46,9 @@ func agentHomeServer(t *testing.T) (home string, srv *Server, ts *httptest.Serve
 	if err := main.SetSessionTitle(ctx, "sess-main", "Main session", true); err != nil {
 		t.Fatalf("title main session: %v", err)
 	}
+	if err := main.SetSessionDescription(ctx, "sess-main", "Main chat description", 0); err != nil {
+		t.Fatalf("describe main session: %v", err)
+	}
 
 	scout, err := store.Open(datadir.DBPath(filepath.Join(home, "agents", "scout"), "omega.db"))
 	if err != nil {
@@ -56,6 +59,9 @@ func agentHomeServer(t *testing.T) (home string, srv *Server, ts *httptest.Serve
 	}
 	if err := scout.SetSessionTitle(ctx, "sess-scout-2", "Scout session", true); err != nil {
 		t.Fatalf("title scout session: %v", err)
+	}
+	if err := scout.SetSessionDescription(ctx, "sess-scout-2", "Scout chat description", 0); err != nil {
+		t.Fatalf("describe scout session: %v", err)
 	}
 	if err := scout.AppendMessage(ctx, "sess-scout-2", core.NewUser("probe one")); err != nil {
 		t.Fatalf("append scout history: %v", err)
@@ -249,6 +255,42 @@ func TestAgentOwnedSessionIgnoresTheDaemonModelPin(t *testing.T) {
 	if sess.Model != "" || sess.ProviderName != "" {
 		t.Fatalf("session pinned model %q / provider %q, want both empty (the home owns them)",
 			sess.Model, sess.ProviderName)
+	}
+}
+
+// TestAgentOwnedChatDescriptionStaysWithItsOwner pins SPEC 5: a description is made and
+// kept for the chat whichever agent owns it - the open hook routes to the owner's home
+// and its agent, never the daemon's.
+func TestAgentOwnedChatDescriptionStaysWithItsOwner(t *testing.T) {
+	ctx := context.Background()
+	_, srv, ts, daemonSeen, scoutSeen := agentHomeServer(t)
+	if err := srv.store.SetSessionDescription(ctx, "sess-scout-2", "", 0); err != nil {
+		t.Fatalf("clear scout description: %v", err)
+	}
+
+	body := bytes.NewReader([]byte(`{"read":true}`))
+	req, err := http.NewRequest(http.MethodPatch, ts.URL+"/sessions/sess-scout-2", body)
+	if err != nil {
+		t.Fatalf("build patch: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("patch read: %v", err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("patch status = %d, want 200", res.StatusCode)
+	}
+	waitFor(t, "the agent-owned chat description", func() bool {
+		sess, err := srv.store.GetSession(ctx, "sess-scout-2")
+		return err == nil && sess.Description == "answer"
+	})
+	if scoutSeen.Provider == nil || scoutSeen.Provider.ModelName() != "scout-model" {
+		t.Fatalf("description call served by %v, want the scout home's agent", scoutSeen.Provider)
+	}
+	if daemonSeen.Provider != nil {
+		t.Fatal("the daemon's agent served the agent-owned description call")
 	}
 }
 

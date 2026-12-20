@@ -19,11 +19,14 @@ import {
   AGENTS_CHANGED_EVENT,
   AGENT_CHATS_PAGE,
   AGENT_FORM_OPEN_EVENT,
+  SESSION_DESCRIPTION_EVENT,
   SESSION_TITLE_EVENT,
   agentChatRows,
   agentChatsHaveLess,
   agentChatsHaveMore,
+  agentSessionDescription,
   agentSessionTitle,
+  applySessionDescription,
   applySessionTitle,
   archivedAgentChats,
   DefaultAgentName,
@@ -31,6 +34,7 @@ import {
   newestAgentChats,
   orderAgentChatGroups,
   pinnedAgentChats,
+  sessionDescriptionFromFrame,
   sessionTitleFromFrame,
   visibleAgentChats,
   type AgentChatGroup,
@@ -311,6 +315,60 @@ describe("the merged list wiring", () => {
     assert.match(sidebarSrc, /@remove="forward\.remove"/);
   });
 
+  it("a chat description rides the session row, the description frame and its window event (SPEC 1/4)", () => {
+    assert.equal(agentSessionDescription({ description: "  what it is about  " }), "what it is about");
+    assert.equal(agentSessionDescription({}), "", "a chat with no description reads empty");
+    const rows = mainAgentChatRows([
+      { id: "m-d", created_at: at("00:00"), description: "what the chat is about and what came out of it" },
+    ]);
+    assert.equal(rows[0]!.description, "what the chat is about and what came out of it", "the main row carries it");
+    const joined = agentChatRows(
+      [{ id: "own-d", created_at: at("00:00"), description: "own chat summary" }],
+      [{ id: "known-d", created_at: at("00:00"), description: "known chat summary" }],
+    );
+    assert.equal(joined.find((r) => r.id === "own-d")!.description, "own chat summary");
+    const frame = sessionDescriptionFromFrame("m-d", {
+      session_id: "m-d",
+      description: "what it is about",
+    });
+    assert.deepEqual(frame, { id: "m-d", description: "what it is about" });
+    assert.equal(sessionDescriptionFromFrame("m-d", { session_id: "m-d", description: "  " }), null, "empty description is no frame");
+    assert.equal(sessionDescriptionFromFrame("m-d", null), null, "malformed payload is no frame");
+    const next = applySessionDescription(rows, frame!.id, frame!.description);
+    assert.equal(next[0]!.description, "what it is about", "the matching row takes the arrived description");
+    assert.equal(SESSION_DESCRIPTION_EVENT, "omega:session-description");
+    const sockets = readFileSync(join(repoRoot, "agent", "api", "sockets.go"), "utf8");
+    const m = sockets.match(/sessionDescriptionEvent\s*=\s*"([a-z_]+)"/);
+    assert.ok(m, "agent/api declares the description event name");
+    assert.equal(m![1], "session_description");
+    assert.ok(
+      sockets.includes("PublishEvent(TopicChat, sessionID, sessionDescriptionEvent"),
+      "one frame on the existing chat topic",
+    );
+  });
+
+  it("the shell and the list wire the description to the tab and the row", () => {
+    assert.match(appSrc, /const SESSION_DESCRIPTION_EVENT_NAME = "session_description";/);
+    assert.match(appSrc, /if \(event === SESSION_DESCRIPTION_EVENT_NAME\)/, "the chat listener branches on it");
+    assert.match(appSrc, /provide\(DOCK_TAB_DESCRIPTION_KEY, \(tab\) => \{/, "the app provides the description resolver");
+    assert.match(appSrc, /return chatTabDescription\(s\?\.description, pushedDescriptions\.value\[tab\.sessionRef\]\);/);
+    assert.match(appSrc, /window\.dispatchEvent\(new CustomEvent\(SESSION_DESCRIPTION_EVENT, \{ detail: frame \}\)\);/);
+    assert.match(listSrc, /window\.addEventListener\(SESSION_DESCRIPTION_EVENT, onSessionDescription\)/, "the list hears the push");
+    assert.match(listSrc, /window\.removeEventListener\(SESSION_DESCRIPTION_EVENT, onSessionDescription\)/, "and unsubscribes on unmount");
+    assert.match(listSrc, /agentChats\[name\] = applySessionDescription\(agentChats\[name\], id, description\)/);
+    assert.match(listSrc, /role="tooltip">\{\{ chatDescription\(c\) \}\}/);
+    assert.match(listSrc, /@mouseenter="showHover\(c\.id\)"/, "the row reports the resting mouse");
+    assert.doesNotMatch(listSrc, /:title="c\.id"/, "the raw chat id tooltip is gone");
+    const pane = src("../webui/app/components/DockPane.vue");
+    assert.match(pane, /class="dock-tab-description"/, "the pane renders the description line");
+    assert.match(pane, /role="note">\{\{ tabDescription \}\}/);
+    assert.match(pane, /const tabDescriptionFor = inject\(DOCK_TAB_DESCRIPTION_KEY, null\);/);
+    const titleAt = pane.indexOf("</TabBand>");
+    const descAt = pane.indexOf('class="dock-tab-description"');
+    const stackAt = pane.indexOf("THE STACK: a container");
+    assert.ok(descAt > titleAt && descAt < stackAt, "the line stands under the title chip, above the content");
+  });
+
   it("app.vue keeps its two AppSidebar mounts - the list lives in the sidebar", () => {
     const mounts = appSrc.match(/<AppSidebar/g) ?? [];
     assert.equal(mounts.length, 2, "desktop + mobile drawer mounts unchanged");
@@ -545,6 +603,10 @@ interface RowState {
   togglePin: (c: AgentChatRow, agent: string) => Promise<void>;
   toggleArchive: (c: AgentChatRow, agent: string) => Promise<void>;
   rowMsg: Record<string, string>;
+  hoverId: string;
+  showHover: (id: string) => void;
+  clearHover: (id: string) => void;
+  chatDescription: (c: AgentChatRow) => string;
   rowMenuFor: (a: OmegaAgent) => unknown[];
   onAgentMenu: (e: MouseEvent, a: OmegaAgent) => void;
   onChatMenu: (e: MouseEvent, c: AgentChatRow, agent: string) => void;
@@ -1374,6 +1436,43 @@ describe("the merged list, mounted", () => {
     await nextTick();
     assert.deepEqual(m.state.pinnedChats.map((c) => c.id), ["m-new"], "the pinned hit stands in Pinned");
     assert.deepEqual(m.state.groups.map((g) => g.agent.name), [], "no unpinned group holds it");
+    m.unmount();
+  });
+
+  it("the description shows after the mouse event on a chat row (SPEC 4)", async () => {
+    const description = "Deploy notes: the nightly failed on a missing chmod; the chmod landed on the runner.";
+    const sessions = [
+      {
+        id: "d-old",
+        label: "deploy notes",
+        description,
+        created_at: "2026-12-18T08:00:00Z",
+        updated_at: "2026-12-18T10:00:00Z",
+        message_count: 2,
+        pinned: false,
+        archived: false,
+      },
+    ];
+    const m = await mountList({ sessions, agentRows: { scout: [] }, activeId: "d-old" });
+    const row = m.state.groups.find((g) => g.agent.name === "default")!.chats[0]!;
+    assert.equal(m.state.chatDescription(row), description, "the row carries its description");
+    assert.equal(m.state.hoverId, "", "no description before the mouse rests on the row");
+    // the row's mouseenter handler is the one the template binds; the stub renderer has no
+    // DOM, so the test drives that handler through setupState and pins the binding in source
+    assert.match(listSrc, /@mouseenter="showHover\(c\.id\)"/, "the row's mouseenter asks for its description");
+    assert.match(
+      listSrc,
+      /<span\s+v-if="hoverId === c\.id && chatDescription\(c\)"\s+class="agentchat-chat-hover"\s+role="tooltip">\{\{ chatDescription\(c\) \}\}<\/span>/,
+      "the description bubble renders while the mouse rests on that row",
+    );
+    m.state.showHover(row.id);
+    await nextTick();
+    assert.equal(m.state.hoverId, "d-old", "the mouse event on the row selects its description");
+    m.state.clearHover("another-chat");
+    assert.equal(m.state.hoverId, "d-old", "leaving another row keeps it");
+    m.state.clearHover(row.id);
+    await nextTick();
+    assert.equal(m.state.hoverId, "", "leaving the row hides the description");
     m.unmount();
   });
 });

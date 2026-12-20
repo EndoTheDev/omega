@@ -474,7 +474,11 @@
   import CronJobs from "../../harness/cron/ui/CronJobs.vue";
   // the developer panel is a SHELL-mounted view too: its tab body is a capsule import
   import DeveloperPanel from "../../harness/developer/ui/developer/DeveloperPanel.vue";
-  import { sessionTitleFromFrame } from "../../harness/agents/ui/agentsRows";
+  import {
+    SESSION_DESCRIPTION_EVENT,
+    sessionDescriptionFromFrame,
+    sessionTitleFromFrame,
+  } from "../../harness/agents/ui/agentsRows";
   import {
     archiveSession,
     branchSession,
@@ -661,11 +665,13 @@
     VIEWER_OPEN_EVENT,
   } from "./composables/viewer";
   import {
+    DOCK_TAB_DESCRIPTION_KEY,
     validViewerRef,
     viewerTabTitle,
     agentFormTabTitle,
     cronFormTabTitle,
     chatTabTitle,
+    chatTabDescription,
     type ViewerRef,
   } from "./composables/dockables";
   import {
@@ -683,6 +689,7 @@
   // harness/agents/ui/agentsRows.ts SESSION_TITLE_EVENT)
   const SESSION_TITLE_EVENT_NAME = "session_title";
   const SESSION_TITLE_EVENT = "omega:session-title";
+  const SESSION_DESCRIPTION_EVENT_NAME = "session_description";
   // the Crons tab's door to the cron form pane (the literal matches
   // harness/cron/ui/edit.ts CRON_FORM_OPEN_EVENT / CRON_FORM_CLOSE_EVENT)
   const CRON_FORM_OPEN_EVENT = "omega:open-cron-form";
@@ -755,6 +762,8 @@
   // titles pushed over the chat topic, by session id: an agent home's session is not in
   // GET /sessions, so this is the only live label the shell holds for it
   const pushedTitles = ref<Record<string, string>>({});
+  // descriptions pushed over the chat topic, by session id: same reasoning as the titles
+  const pushedDescriptions = ref<Record<string, string>>({});
   const drawerOpen = ref(false);
   const inspectorOpen = ref(false);
   const isMobile = ref(false);
@@ -1331,6 +1340,17 @@
     return panel?.dockable?.title ?? null;
   });
 
+  // the description line under the chat tab's title chip: pushed description, else the
+  // session row's own; a draft, an ephemeral tab or a description-less chat answers "".
+  provide(DOCK_TAB_DESCRIPTION_KEY, (tab) => {
+    if (tab.component !== "chat" || !tab.sessionRef) return "";
+    if (tab.sessionRef === EPHEMERAL_DRAFT_REF || tab.sessionRef.startsWith("eph-")) return "";
+    const s = sessions.value.find((x) => x.id === tab.sessionRef) as
+      | (Session & { description?: string })
+      | undefined;
+    return chatTabDescription(s?.description, pushedDescriptions.value[tab.sessionRef]);
+  });
+
   // chat is multi-instance: "new chat" MUST go through the opener (a minted key +
   // openTab), never the raw setComponent - a keyless chat tab would share one state with
   // every other keyless tab in the page.
@@ -1755,6 +1775,11 @@
       sessions.value = list.map((s) =>
         pushed[s.id] !== undefined ? { ...s, label: pushed[s.id] } : s,
       );
+      // the same guard for descriptions: a pushed description outlives an older store read
+      const pushedDesc = pushedDescriptions.value;
+      sessions.value = sessions.value.map((s) =>
+        pushedDesc[s.id] !== undefined ? { ...s, description: pushedDesc[s.id] } : s,
+      );
       host.noteServerActive(list.filter((s) => s.running).map((s) => s.id));
     } catch {
     }
@@ -1797,6 +1822,20 @@
       );
     }
     window.dispatchEvent(new CustomEvent(SESSION_TITLE_EVENT, { detail: frame }));
+  }
+
+  // onSessionDescription folds one session_description chat-topic frame into the shell:
+  // the row of the main list and the line under the open tab's title take it at once.
+  function onSessionDescription(session: string, payload: unknown): void {
+    const frame = sessionDescriptionFromFrame(session, payload);
+    if (!frame) return;
+    pushedDescriptions.value = { ...pushedDescriptions.value, [frame.id]: frame.description };
+    if (sessions.value.some((s) => s.id === frame.id)) {
+      sessions.value = sessions.value.map((s) =>
+        s.id === frame.id ? { ...s, description: frame.description } : s,
+      );
+    }
+    window.dispatchEvent(new CustomEvent(SESSION_DESCRIPTION_EVENT, { detail: frame }));
   }
 
   // onRunEdge folds one runs-topic edge into the shell. A session this page has never seen
@@ -2500,6 +2539,10 @@
         host.noteSocketChat(session, event, payload);
         if (event === SESSION_TITLE_EVENT_NAME) {
           onSessionTitle(session, payload);
+          return;
+        }
+        if (event === SESSION_DESCRIPTION_EVENT_NAME) {
+          onSessionDescription(session, payload);
           return;
         }
         if (

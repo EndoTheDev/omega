@@ -112,11 +112,15 @@ func newStepServer(t *testing.T) (*Server, *stepProvider, *store.Store, *httptes
 
 // muteTitles parks a session at title state 2, so the /chat handler's provisional and
 // final title runs never fire. They share the step provider: a title run would compete
-// for the test's scripted batches and deadlock the run mid-flight.
+// for the test's scripted batches and deadlock the run mid-flight. A stored description
+// parks the description maintenance the same way.
 func muteTitles(t *testing.T, st *store.Store, id string) {
 	t.Helper()
 	if err := st.SetSessionTitle(context.Background(), id, "", true); err != nil {
 		t.Fatalf("mute titles: %v", err)
+	}
+	if err := st.SetSessionDescription(context.Background(), id, "muted description", 0); err != nil {
+		t.Fatalf("mute descriptions: %v", err)
 	}
 }
 

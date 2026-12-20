@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 	pinned INTEGER NOT NULL DEFAULT 0,
 	archived INTEGER NOT NULL DEFAULT 0,
 	title_state INTEGER NOT NULL DEFAULT 0,
+	description TEXT NOT NULL DEFAULT '',
+	description_user_count INTEGER NOT NULL DEFAULT 0,
 	last_read_at TEXT NOT NULL DEFAULT '',
 	agent TEXT NOT NULL DEFAULT 'default',
 	last_run TEXT NOT NULL DEFAULT '',
@@ -145,7 +147,7 @@ func (s *Store) ensureIndexSchema() error {
 	if _, err := s.db.Exec(indexSchema); err != nil {
 		return err
 	}
-	if err := s.ensureSessionModeColumn(); err != nil {
+	if err := s.ensureSessionColumns(); err != nil {
 		return err
 	}
 	// Standalone FTS tables have no 'rebuild': repopulate the label/summary index from
@@ -159,35 +161,39 @@ INSERT INTO sessions_fts(session_id, label, summary) SELECT id, label, summary F
 	return nil
 }
 
-// ensureSessionModeColumn adds sessions.mode to an index the previous binary built.
-// CREATE TABLE IF NOT EXISTS never touches such a file, and every session read selects
-// mode, so the open would otherwise fail with "no such column: mode".
-func (s *Store) ensureSessionModeColumn() error {
+// ensureSessionColumns adds the additive session columns a previous binary's index
+// lacks. CREATE TABLE IF NOT EXISTS never touches such a file, and every session read
+// selects them, so the open would otherwise fail with "no such column".
+func (s *Store) ensureSessionColumns() error {
 	rows, err := s.db.Query(`SELECT name FROM pragma_table_info('sessions')`)
 	if err != nil {
 		return fmt.Errorf("store: inspect sessions columns: %w", err)
 	}
-	present := false
+	have := map[string]bool{}
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
 			rows.Close()
 			return fmt.Errorf("store: inspect sessions columns: %w", err)
 		}
-		if name == "mode" {
-			present = true
-		}
+		have[name] = true
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		return fmt.Errorf("store: inspect sessions columns: %w", err)
 	}
 	rows.Close()
-	if present {
-		return nil
-	}
-	if _, err := s.db.Exec(`ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT ''`); err != nil {
-		return fmt.Errorf("store: add sessions.mode: %w", err)
+	for _, col := range []struct{ name, ddl string }{
+		{"mode", `ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT ''`},
+		{"description", `ALTER TABLE sessions ADD COLUMN description TEXT NOT NULL DEFAULT ''`},
+		{"description_user_count", `ALTER TABLE sessions ADD COLUMN description_user_count INTEGER NOT NULL DEFAULT 0`},
+	} {
+		if have[col.name] {
+			continue
+		}
+		if _, err := s.db.Exec(col.ddl); err != nil {
+			return fmt.Errorf("store: add sessions.%s: %w", col.name, err)
+		}
 	}
 	return nil
 }
@@ -449,6 +455,12 @@ func applyChangesToIndex(ctx context.Context, exec execer, line fileLine) error 
 	}
 	if ch.TitleState != nil {
 		set("title_state", *ch.TitleState)
+	}
+	if ch.Description != nil {
+		set("description", *ch.Description)
+	}
+	if ch.DescriptionUserCount != nil {
+		set("description_user_count", *ch.DescriptionUserCount)
 	}
 	if ch.LastReadAt != nil {
 		set("last_read_at", *ch.LastReadAt)

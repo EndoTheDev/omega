@@ -124,7 +124,9 @@
               :class="{ active: c.id === activeId, archived: c.archived, pinned: c.pinned }"
               :data-session="c.id"
               @click="openChat(c.id)"
-              @contextmenu="onChatMenu($event, c, c.agent)">
+              @contextmenu="onChatMenu($event, c, c.agent)"
+              @mouseenter="showHover(c.id)"
+              @mouseleave="clearHover(c.id)">
               <button
                 class="agentchat-pin"
                 :class="{ pinned: c.pinned }"
@@ -147,8 +149,7 @@
                 @blur="commitRename(c, c.agent)" />
               <span
                 v-else
-                class="agentchat-chat-title"
-                :title="c.id">{{ chatTitle(c) }}</span>
+                class="agentchat-chat-title">{{ chatTitle(c) }}</span>
               <span class="agentchat-chat-agent">{{ c.agent }}</span>
               <span
                 v-if="agentActingModeByName(c.agent)"
@@ -157,6 +158,10 @@
               <span
                 v-if="chatAge(c)"
                 class="agentchat-chat-time">{{ chatAge(c) }}</span>
+              <span
+                v-if="hoverId === c.id && chatDescription(c)"
+                class="agentchat-chat-hover"
+                role="tooltip">{{ chatDescription(c) }}</span>
             </li>
           </ul>
         </li>
@@ -253,7 +258,9 @@
                   :class="{ active: c.id === activeId, archived: c.archived, pinned: c.pinned }"
                   :data-session="c.id"
                   @click="openChat(c.id)"
-                  @contextmenu="onChatMenu($event, c, group.agent.name)">
+                  @contextmenu="onChatMenu($event, c, group.agent.name)"
+                  @mouseenter="showHover(c.id)"
+                  @mouseleave="clearHover(c.id)">
                   <button
                     class="agentchat-pin"
                     :class="{ pinned: c.pinned }"
@@ -276,8 +283,7 @@
                     @blur="commitRename(c, group.agent.name)" />
                   <span
                     v-else
-                    class="agentchat-chat-title"
-                    :title="c.id">{{ chatTitle(c) }}</span>
+                    class="agentchat-chat-title">{{ chatTitle(c) }}</span>
                   <button
                     class="agentchat-archive"
                     :aria-label="c.archived ? 'Unarchive session' : 'Archive session'"
@@ -290,6 +296,10 @@
                   <span
                     v-if="chatAge(c)"
                     class="agentchat-chat-time">{{ chatAge(c) }}</span>
+                  <span
+                    v-if="hoverId === c.id && chatDescription(c)"
+                    class="agentchat-chat-hover"
+                    role="tooltip">{{ chatDescription(c) }}</span>
                 </li>
                 <li
                   v-if="hasMoreChats(group)"
@@ -336,7 +346,9 @@
               :class="{ active: c.id === activeId, archived: true, pinned: c.pinned }"
               :data-session="c.id"
               @click="openChat(c.id)"
-              @contextmenu="onChatMenu($event, c, c.agent)">
+              @contextmenu="onChatMenu($event, c, c.agent)"
+              @mouseenter="showHover(c.id)"
+              @mouseleave="clearHover(c.id)">
               <button
                 class="agentchat-pin"
                 :class="{ pinned: c.pinned }"
@@ -348,8 +360,7 @@
                   :size="12" />
               </button>
               <span
-                class="agentchat-chat-title"
-                :title="c.id">{{ chatTitle(c) }}</span>
+                class="agentchat-chat-title">{{ chatTitle(c) }}</span>
               <span class="agentchat-chat-agent">{{ c.agent }}</span>
               <button
                 class="agentchat-archive"
@@ -363,6 +374,10 @@
               <span
                 v-if="chatAge(c)"
                 class="agentchat-chat-time">{{ chatAge(c) }}</span>
+              <span
+                v-if="hoverId === c.id && chatDescription(c)"
+                class="agentchat-chat-hover"
+                role="tooltip">{{ chatDescription(c) }}</span>
             </li>
           </ul>
         </li>
@@ -393,6 +408,7 @@
   import {
     AGENT_FORM_OPEN_EVENT,
     AGENTS_CHANGED_EVENT,
+    SESSION_DESCRIPTION_EVENT,
     SESSION_TITLE_EVENT,
     agentActingModeLabel,
     agentActingModeOf,
@@ -401,7 +417,9 @@
     agentChatsHaveMore,
     agentDeleteConfirm,
     agentDescriptionText,
+    agentSessionDescription,
     agentSessionTitle,
+    applySessionDescription,
     applySessionTitle,
     archivedAgentChats,
     DefaultAgentName,
@@ -649,6 +667,20 @@
 
   function chatTitle(c: AgentChatRow): string {
     return agentSessionTitle({ id: c.id, label: c.label });
+  }
+
+  /** the chat's short description, "" until one is made: the row's hover bubble reads it. */
+  function chatDescription(c: AgentChatRow): string {
+    return agentSessionDescription({ description: c.description });
+  }
+
+  // the row under the resting mouse: its description renders in a bubble over the list
+  const hoverId = ref("");
+  function showHover(id: string): void {
+    hoverId.value = id;
+  }
+  function clearHover(id: string): void {
+    if (hoverId.value === id) hoverId.value = "";
   }
 
   /** the new-conversation dim: the main agent's plus is the left bar's new-chat door, and
@@ -994,9 +1026,22 @@
     }
   }
 
+  // the shell's description push: an agent home's rows take the arrived description in
+  // place, no second load; the main agent's rows come from the shell's own sessions list.
+  function onSessionDescription(e: Event): void {
+    const d = (e as CustomEvent).detail as { id?: unknown; description?: unknown } | null;
+    const id = typeof d?.id === "string" ? d.id : "";
+    const description = typeof d?.description === "string" ? d.description.trim() : "";
+    if (!id || !description) return;
+    for (const name of Object.keys(agentChats)) {
+      agentChats[name] = applySessionDescription(agentChats[name], id, description);
+    }
+  }
+
   onMounted(() => {
     window.addEventListener(AGENTS_CHANGED_EVENT, onAgentsChanged);
     window.addEventListener(SESSION_TITLE_EVENT, onSessionTitle);
+    window.addEventListener(SESSION_DESCRIPTION_EVENT, onSessionDescription);
     document.addEventListener("keydown", onNewMenuKey);
     document.addEventListener("click", onNewMenuOutside);
     if (!props.storeOff) void load();
@@ -1021,6 +1066,7 @@
   onUnmounted(() => {
     window.removeEventListener(AGENTS_CHANGED_EVENT, onAgentsChanged);
     window.removeEventListener(SESSION_TITLE_EVENT, onSessionTitle);
+    window.removeEventListener(SESSION_DESCRIPTION_EVENT, onSessionDescription);
     document.removeEventListener("keydown", onNewMenuKey);
     document.removeEventListener("click", onNewMenuOutside);
     bandObserver?.disconnect();
@@ -1275,6 +1321,7 @@
     padding: 0;
   }
   .agentchat-chat {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 5px;
@@ -1282,6 +1329,25 @@
     padding: 3px 6px;
     border-radius: 6px;
     cursor: pointer;
+  }
+  /* the description bubble under the row while the mouse rests on it: the chat is
+     found by what it was about without opening it. */
+  .agentchat-chat-hover {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    top: calc(100% + 2px);
+    z-index: 20;
+    padding: 4px 8px;
+    border: 1px solid var(--stroke);
+    border-radius: 6px;
+    background: var(--z1-raised);
+    color: var(--text);
+    font-size: 11px;
+    line-height: 1.35;
+    white-space: normal;
+    pointer-events: none;
+    box-shadow: var(--shadow-1);
   }
   .agentchat-chat:hover,
   .agentchat-chat.active {
