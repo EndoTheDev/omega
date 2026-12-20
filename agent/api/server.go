@@ -1752,27 +1752,27 @@ const (
 	descriptionMaxWords = 50
 )
 
-// parseTitleReply reads the title+description answer: two labelled lines. A reply with
-// no labels is a title-only answer (the pre-description shape), so an old scripted
-// provider keeps its title.
+// parseTitleReply reads the title+description answer: two labelled lines. Markdown
+// emphasis around a label or a value is stripped before the text is stored. A reply
+// with no labels is a title-only answer (the pre-description shape), so an old
+// scripted provider keeps its title.
 func parseTitleReply(raw string) (title, description string) {
 	var desc []string
 	sawTitle, sawDesc, inDesc := false, false, false
 	for _, line := range strings.Split(raw, "\n") {
 		trimmed := strings.TrimSpace(line)
-		cleaned := strings.TrimLeft(trimmed, "*#-• ")
-		lower := strings.ToLower(cleaned)
+		name, value, labelled := titleLineLabel(trimmed)
 		switch {
-		case strings.HasPrefix(lower, "title:"):
+		case labelled && name == "title":
 			sawTitle = true
 			inDesc = false
 			if title == "" {
-				title = strings.TrimSpace(cleaned[len("title:"):])
+				title = value
 			}
-		case strings.HasPrefix(lower, "description:"):
+		case labelled:
 			sawDesc = true
 			inDesc = true
-			desc = append(desc, strings.TrimSpace(cleaned[len("description:"):]))
+			desc = append(desc, value)
 		default:
 			if inDesc && trimmed != "" {
 				desc = append(desc, trimmed)
@@ -1790,13 +1790,33 @@ func parseTitleReply(raw string) (title, description string) {
 	return title, description
 }
 
-// cleanGeneratedText trims, collapses whitespace and strips wrapping quotes.
+// titleLineLabel splits a "Title:" or "Description:" line into its label and value.
+// Leading bullets and headings and the emphasis of a bold label ("**Title:**",
+// "**Title**:") are dropped before the label is matched.
+func titleLineLabel(line string) (name, value string, ok bool) {
+	cleaned := strings.TrimLeft(line, "*#-•_ ")
+	lower := strings.ToLower(cleaned)
+	for _, want := range []string{"title", "description"} {
+		if !strings.HasPrefix(lower, want) {
+			continue
+		}
+		rest := strings.TrimLeft(cleaned[len(want):], "*_ ")
+		if !strings.HasPrefix(rest, ":") {
+			continue
+		}
+		return want, strings.TrimSpace(rest[1:]), true
+	}
+	return "", "", false
+}
+
+// cleanGeneratedText trims, collapses whitespace and strips wrapping markdown
+// emphasis and quotes.
 func cleanGeneratedText(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Trim(strings.Join(strings.Fields(s), " "), "*_ ")
 	if len(s) >= 2 {
 		first, last := s[0], s[len(s)-1]
 		if first == last && (first == '"' || first == '\'' || first == '`') {
-			s = strings.TrimSpace(s[1 : len(s)-1])
+			s = strings.Trim(strings.TrimSpace(s[1:len(s)-1]), "*_ ")
 		}
 	}
 	return s

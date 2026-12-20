@@ -1559,6 +1559,82 @@ func TestMaybeTitleSessionWritesDescriptionTogether(t *testing.T) {
 	}
 }
 
+// TestParseTitleReply pins the answer parser: the plain two-line shape, markdown
+// emphasis around a label or a value (a small title model's usual shape), the
+// title-only pre-description reply, quotes and the 50-word cut.
+func TestParseTitleReply(t *testing.T) {
+	long := strings.Repeat("word ", 60)
+	cases := []struct {
+		name    string
+		raw     string
+		title   string
+		wantDes string
+	}{
+		{
+			name:    "plain two lines",
+			raw:     "Title: nightly runner fix\nDescription: the nightly was red on a missing chmod.",
+			title:   "nightly runner fix",
+			wantDes: "the nightly was red on a missing chmod.",
+		},
+		{
+			name:    "bold label and value",
+			raw:     "**Title:** nightly runner fix\n**Description:** the nightly was red",
+			title:   "nightly runner fix",
+			wantDes: "the nightly was red",
+		},
+		{
+			name:    "bold label before the colon",
+			raw:     "**Title**: nightly runner fix\n**Description**: the nightly was red",
+			title:   "nightly runner fix",
+			wantDes: "the nightly was red",
+		},
+		{
+			name:    "bold value after the colon",
+			raw:     "Title: **nightly runner fix**\nDescription: **the nightly was red**",
+			title:   "nightly runner fix",
+			wantDes: "the nightly was red",
+		},
+		{
+			name:    "underscore emphasis and bullet",
+			raw:     "- __Title:__ nightly runner fix\n- __Description:__ the nightly was red",
+			title:   "nightly runner fix",
+			wantDes: "the nightly was red",
+		},
+		{
+			name:    "quoted title",
+			raw:     "Title: \"nightly runner fix\"\nDescription: \"the nightly was red\"",
+			title:   "nightly runner fix",
+			wantDes: "the nightly was red",
+		},
+		{
+			name:    "wrapped quote inside emphasis",
+			raw:     "Title: **\"nightly runner fix\"**\nDescription: the nightly was red",
+			title:   "nightly runner fix",
+			wantDes: "the nightly was red",
+		},
+		{
+			name:    "title only keeps the old shape",
+			raw:     "**nightly runner fix**",
+			title:   "nightly runner fix",
+			wantDes: "",
+		},
+		{
+			name:    "description cut at 50 words",
+			raw:     "Title: nightly runner fix\nDescription: " + long,
+			title:   "nightly runner fix",
+			wantDes: strings.TrimSpace(strings.Repeat("word ", 50)),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			title, desc := parseTitleReply(tc.raw)
+			if title != tc.title || desc != tc.wantDes {
+				t.Fatalf("parseTitleReply(%q) = %q / %q, want %q / %q", tc.raw, title, desc, tc.title, tc.wantDes)
+			}
+		})
+	}
+}
+
 // failingTitleProvider answers a normal chat turn and a loud error for the metadata
 // (toolless) calls: the reply must stand and the chat keeps no description.
 type failingTitleProvider struct {

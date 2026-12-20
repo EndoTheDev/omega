@@ -123,10 +123,13 @@
               class="agentchat-chat agentchat-pinned-row"
               :class="{ active: c.id === activeId, archived: c.archived, pinned: c.pinned }"
               :data-session="c.id"
+              :aria-describedby="hoverDescLink(c)"
               @click="openChat(c.id)"
               @contextmenu="onChatMenu($event, c, c.agent)"
-              @mouseenter="showHover(c.id)"
-              @mouseleave="clearHover(c.id)">
+              @mouseenter="showHover(c.id, $event)"
+              @mouseleave="clearHover(c.id)"
+              @focusin="showHover(c.id, $event)"
+              @focusout="clearHover(c.id)">
               <button
                 class="agentchat-pin"
                 :class="{ pinned: c.pinned }"
@@ -160,7 +163,9 @@
                 class="agentchat-chat-time">{{ chatAge(c) }}</span>
               <span
                 v-if="hoverId === c.id && chatDescription(c)"
+                :id="hoverDescId(c)"
                 class="agentchat-chat-hover"
+                :class="{ above: hoverAbove }"
                 role="tooltip">{{ chatDescription(c) }}</span>
             </li>
           </ul>
@@ -257,10 +262,13 @@
                   class="agentchat-chat"
                   :class="{ active: c.id === activeId, archived: c.archived, pinned: c.pinned }"
                   :data-session="c.id"
+                  :aria-describedby="hoverDescLink(c)"
                   @click="openChat(c.id)"
                   @contextmenu="onChatMenu($event, c, group.agent.name)"
-                  @mouseenter="showHover(c.id)"
-                  @mouseleave="clearHover(c.id)">
+                  @mouseenter="showHover(c.id, $event)"
+                  @mouseleave="clearHover(c.id)"
+                  @focusin="showHover(c.id, $event)"
+                  @focusout="clearHover(c.id)">
                   <button
                     class="agentchat-pin"
                     :class="{ pinned: c.pinned }"
@@ -298,7 +306,9 @@
                     class="agentchat-chat-time">{{ chatAge(c) }}</span>
                   <span
                     v-if="hoverId === c.id && chatDescription(c)"
+                    :id="hoverDescId(c)"
                     class="agentchat-chat-hover"
+                    :class="{ above: hoverAbove }"
                     role="tooltip">{{ chatDescription(c) }}</span>
                 </li>
                 <li
@@ -345,10 +355,13 @@
               class="agentchat-chat agentchat-archived-row"
               :class="{ active: c.id === activeId, archived: true, pinned: c.pinned }"
               :data-session="c.id"
+              :aria-describedby="hoverDescLink(c)"
               @click="openChat(c.id)"
               @contextmenu="onChatMenu($event, c, c.agent)"
-              @mouseenter="showHover(c.id)"
-              @mouseleave="clearHover(c.id)">
+              @mouseenter="showHover(c.id, $event)"
+              @mouseleave="clearHover(c.id)"
+              @focusin="showHover(c.id, $event)"
+              @focusout="clearHover(c.id)">
               <button
                 class="agentchat-pin"
                 :class="{ pinned: c.pinned }"
@@ -376,7 +389,9 @@
                 class="agentchat-chat-time">{{ chatAge(c) }}</span>
               <span
                 v-if="hoverId === c.id && chatDescription(c)"
+                :id="hoverDescId(c)"
                 class="agentchat-chat-hover"
+                :class="{ above: hoverAbove }"
                 role="tooltip">{{ chatDescription(c) }}</span>
             </li>
           </ul>
@@ -674,13 +689,32 @@
     return agentSessionDescription({ description: c.description });
   }
 
-  // the row under the resting mouse: its description renders in a bubble over the list
+  // the row under the resting mouse or the focus: its description renders in a bubble
+  // over the list, and the row points at it with aria-describedby while it shows.
   const hoverId = ref("");
-  function showHover(id: string): void {
+  const hoverAbove = ref(false);
+  // a row closer than this to the list's bottom edge flips the bubble above: the scroll
+  // container clips anything below it.
+  const HOVER_FLIP_PX = 72;
+  function hoverDescId(c: AgentChatRow): string {
+    return `agentchat-chat-desc-${c.id}`;
+  }
+  function hoverDescLink(c: AgentChatRow): string | undefined {
+    return hoverId.value === c.id && chatDescription(c) ? hoverDescId(c) : undefined;
+  }
+  function showHover(id: string, ev?: Event): void {
     hoverId.value = id;
+    hoverAbove.value = false;
+    const row = (ev?.currentTarget as HTMLElement | null) ?? null;
+    const list = row?.closest?.(".agentchat-list") as HTMLElement | null;
+    if (!row || !list) return;
+    const clearance = list.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom;
+    hoverAbove.value = clearance < HOVER_FLIP_PX;
   }
   function clearHover(id: string): void {
-    if (hoverId.value === id) hoverId.value = "";
+    if (hoverId.value !== id) return;
+    hoverId.value = "";
+    hoverAbove.value = false;
   }
 
   /** the new-conversation dim: the main agent's plus is the left bar's new-chat door, and
@@ -1348,6 +1382,12 @@
     white-space: normal;
     pointer-events: none;
     box-shadow: var(--shadow-1);
+  }
+  /* a row near the list's bottom edge flips the bubble above it: the scroll container
+     clips anything below the last row. */
+  .agentchat-chat-hover.above {
+    top: auto;
+    bottom: calc(100% + 2px);
   }
   .agentchat-chat:hover,
   .agentchat-chat.active {

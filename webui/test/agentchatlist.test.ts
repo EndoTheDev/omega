@@ -357,7 +357,7 @@ describe("the merged list wiring", () => {
     assert.match(listSrc, /window\.removeEventListener\(SESSION_DESCRIPTION_EVENT, onSessionDescription\)/, "and unsubscribes on unmount");
     assert.match(listSrc, /agentChats\[name\] = applySessionDescription\(agentChats\[name\], id, description\)/);
     assert.match(listSrc, /role="tooltip">\{\{ chatDescription\(c\) \}\}/);
-    assert.match(listSrc, /@mouseenter="showHover\(c\.id\)"/, "the row reports the resting mouse");
+    assert.match(listSrc, /@mouseenter="showHover\(c\.id, \$event\)"/, "the row reports the resting mouse with its element");
     assert.doesNotMatch(listSrc, /:title="c\.id"/, "the raw chat id tooltip is gone");
     const pane = src("../webui/app/components/DockPane.vue");
     assert.match(pane, /class="dock-tab-description"/, "the pane renders the description line");
@@ -1459,11 +1459,18 @@ describe("the merged list, mounted", () => {
     assert.equal(m.state.hoverId, "", "no description before the mouse rests on the row");
     // the row's mouseenter handler is the one the template binds; the stub renderer has no
     // DOM, so the test drives that handler through setupState and pins the binding in source
-    assert.match(listSrc, /@mouseenter="showHover\(c\.id\)"/, "the row's mouseenter asks for its description");
+    assert.match(listSrc, /@mouseenter="showHover\(c\.id, \$event\)"/, "the row's mouseenter asks for its description");
+    assert.match(listSrc, /@focusin="showHover\(c\.id, \$event\)"/, "a focused row shows it too");
     assert.match(
       listSrc,
-      /<span\s+v-if="hoverId === c\.id && chatDescription\(c\)"\s+class="agentchat-chat-hover"\s+role="tooltip">\{\{ chatDescription\(c\) \}\}<\/span>/,
+      /<span\s+v-if="hoverId === c\.id && chatDescription\(c\)"\s+:id="hoverDescId\(c\)"\s+class="agentchat-chat-hover"\s+:class="\{ above: hoverAbove \}"\s+role="tooltip">\{\{ chatDescription\(c\) \}\}<\/span>/,
       "the description bubble renders while the mouse rests on that row",
+    );
+    assert.match(listSrc, /:aria-describedby="hoverDescLink\(c\)"/, "the row points at the bubble while it shows");
+    assert.match(
+      listSrc,
+      /\.agentchat-chat-hover\.above\s*\{[^}]*bottom:\s*calc\(100% \+ 2px\)/,
+      "the bubble flips above a row at the list's bottom edge",
     );
     m.state.showHover(row.id);
     await nextTick();

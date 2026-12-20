@@ -188,6 +188,9 @@ one list.
   its age; a click opens the chat in a tab. Resting the mouse on a chat row
   shows the chat's short description in a bubble under the row (a chat with no
   description yet shows none), so the right chat is found without opening it.
+  A row near the list's bottom edge flips the bubble above it, keyboard focus
+  on the row shows the bubble too, and the row points at it with
+  `aria-describedby` while it shows.
 - **The chat tab shows the description under its title.** The open chat's pane
   carries the chat's short description in one line directly under the tab's
   title chip, from the session row's `description` or the pushed
