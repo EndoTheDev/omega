@@ -696,11 +696,11 @@ Everything else animates through `transition`, not keyframes.
   survives, the other edge gives way. Reveal and resize read the same
   formula, so "no room" never fires while a give-away could seat the
   pane.
-- **Sessions panel order**:
-  the head row IS the universal band - tab title left, the search seats
-  IN the band top right (band-tool slot, on the band's own 22px row;
-  the separate search row below the band is dead), and the new-session
-  control keeps its own full-width row under the band.
+- **Chats panel order**:
+  the head row IS the universal band - tab title left (`Chats`), the search
+  seats IN the band top right (band-tool slot, on the band's own 22px row;
+  the separate search row below the band is dead), and the New button with
+  its list of agents keeps its own full-width row under the band.
 - **Tab drag-and-drop** moves tabs between panes (edge zones split,
   see the geometry section); sessions stay in the sidebar. The desktop
   window runs the same gesture: its WebView2 is windowed-hosted, so the
@@ -1001,10 +1001,11 @@ default, so a title inside it drifts to the middle.
   `toolStatus.ts` and every consumer inherits the answer; no surface
   spells the set inline, and a caller that needs a narrower half names
   the predicate and says why at the call site.
-- Sessions: `AppSidebar` (band head with the in-band search, the
-  full-width new-session row, pinned section, day buckets, per-row
-  pin/status affordance, archive/trash hover actions,
-  branch/rename/export row actions, archived group, order law above).
+- Chats: `AppSidebar` + `AgentChatList` (band head with the in-band search,
+  the New button and its list of agents, the Pinned group with its chevron,
+  the agent rows with their hover-revealed plus, the `Show archived chats (N)`
+  line and the Archived group, the row menus for branch/rename/export/archive,
+  order law above).
 - Files: `FileTree` + `FilesTab` + `InspectorPanel` (module panels slot
   in). The band's four action seats ride the kit's `BandButton`, the
   tree declares its row verbs through the injected `CONTEXT_MENU_KEY`

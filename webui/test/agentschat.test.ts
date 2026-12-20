@@ -56,10 +56,15 @@ test("the main agent is included and marked, not filtered out", () => {
   assert.equal(agentIsMain({ name: "default" }), true);
   assert.equal(agentIsMain({ name: "scout" }), false);
   // the list renders every agent it gets, main first in the payload.
-  assert.match(listSrc, /agents\.value\.map\(/, "no filter drops the main row");
-  assert.ok(
-    !/agents\.value\.filter\(/.test(listSrc),
+  assert.match(
+    listSrc,
+    /const orderedGroups = computed<AgentChatGroup\[\]>\(\(\) =>\s*orderAgentChatGroups\(\s*agents\.value\.map\(\(agent\) => \(\{ agent, chats: chatsFor\(agent\.name\) \}\)\),\s*\)/,
     "the groups are the whole profile list - no row is filtered out",
+  );
+  assert.match(
+    listSrc,
+    /const otherAgents = computed\(\(\) => agents\.value\.filter\(\(a\) => a\.name !== DefaultAgentName\)\);/,
+    "only the New list leaves the main agent out: it has its own first entry",
   );
   assert.match(
     listSrc,

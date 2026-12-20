@@ -125,11 +125,11 @@ export interface DockableComponent {
   minPx: number;
 }
 
-// THE pinned identity: sidebar = the sessions pane.
+// THE pinned identity: sidebar = the chats pane.
 export const DOCKABLE_INVENTORY: readonly (Omit<DockableComponent, "minPx" | "area">)[] = [
   {
     id: "sidebar",
-    title: "Sessions",
+    title: "Chats",
     icon: "sidebar",
     policy: "singleton",
     class: "primary-sidebar",

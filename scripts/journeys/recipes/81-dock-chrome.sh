@@ -3,7 +3,7 @@
 # round 2). Asserts the closed-chrome rulings live in the browser - the
 # family the unit gates cannot see (rendered buttons, measured boxes):
 #
-#   sessions  - the primary sidebar's tab reads "Sessions" (capital S).
+#   chats     - the primary sidebar's tab reads "Chats" (capital C).
 #   no-plus   - the pinned shells (both sidebars AND the bottom panel)
 #               carry NO '+' on their tab bars; the main pane keeps one.
 #   aligned   - the bottom panel's width matches the main panes' box
@@ -23,16 +23,16 @@ panes=$(jsq 'document.querySelectorAll("[data-pane-id]").length')
 [ "$panes" -ge 3 ] 2>/dev/null || die "default dock tree did not render ($panes panes)"
 step "ok: dock tree renders ($panes panes)"
 
-# item 3: the primary sidebar header reads Sessions (capital S).
+# item 3: the primary sidebar header reads Chats (capital C).
 # card t_502b8e81: edge shells render ICON-ONLY chips - the name rides
 # aria-label (no .dock-tab-title); the chip is the header.
 sess=$(jsq '(()=>{const name=(t)=>((t.getAttribute("aria-label")||"")||t.title||((t.querySelector(".dock-tab-title")||{textContent:""}).textContent)).trim();
  const left=[...document.querySelectorAll(".dock-pane.pinned:not(.edge-bottom)")].find((p)=>p.querySelector(".agentchat-list"));
  if(!left) return 0;
- const chip=[...left.querySelectorAll(".dock-tab")].find((t)=>/sessions/i.test(name(t)));
+ const chip=[...left.querySelectorAll(".dock-tab")].find((t)=>/chats/i.test(name(t)));
  return chip?name(chip):0})()')
 sess=${sess#\"}; sess=${sess%\"} # jsq returns JSON strings quoted
-assert_eq "$sess" "Sessions" "primary sidebar header reads Sessions"
+assert_eq "$sess" "Chats" "primary sidebar header reads Chats"
 
 # items 2+5: the pinned shells carry no '+'; the main pane keeps one
 plus=$(jsq '(()=>{const pinned=[...document.querySelectorAll(".dock-pane.pinned")];
@@ -133,4 +133,4 @@ back=$(jsq 'document.querySelector(".sessions .agentchat-list")?1:0')
 assert_eq "$back" "1" "the reopen persists too (state the user left)"
 step "ok: sidebar closure persists across reload (t_aa9dbada)"
 
-step "done: dock chrome holds - Sessions, closed pinned bars, aligned bottom panel"
+step "done: dock chrome holds - Chats, closed pinned bars, aligned bottom panel"

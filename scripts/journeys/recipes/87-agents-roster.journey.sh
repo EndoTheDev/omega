@@ -233,7 +233,7 @@ dock_newchat() {
 # then click its chat row. Polls until the click lands (the group's chats
 # load from the agent's own /sessions read after the group opens).
 open_agent_row() {
-  poll_js_value "(()=>{const g=document.querySelector('.agentchat-agent[data-agent=\"$1\"]');if(!g)return 0;if(!g.classList.contains('open')){const r=g.querySelector('.agentchat-row');if(!r)return 0;r.click();return 0}const c=g.querySelector('.agentchat-chat[data-session=\"$2\"]');if(!c)return 0;c.click();return 1})()" -eq 1
+  poll_js_value "(()=>{const g=document.querySelector('.agentchat-agent[data-agent=\"$1\"]');if(!g)return 0;if(!g.classList.contains('open')){const r=g.querySelector('button.agentchat-chevron');if(!r)return 0;r.click();return 0}const c=g.querySelector('.agentchat-chat[data-session=\"$2\"]');if(!c)return 0;c.click();return 1})()" -eq 1
 }
 
 tabs0=$(dock_tabs)

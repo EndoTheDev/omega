@@ -1,7 +1,7 @@
 // omega webui: the left bar's ruled top-to-bottom order. The merged agents-and-chats
 // list replaced the old chats list (the switch is gone): AppSidebar is the pane and the
 // list is AgentChatList.
-//   band [title + search] -> agent rows (each with its plus) -> chat rows
+//   band [title + search] -> New button row -> agent rows -> chat rows
 // The band's 8px inset is the single inset for the whole stack. The node suite has no
 // DOM, so the order AND the geometry are pinned structurally on the source - the same
 // contract style tabband.test.ts uses. The mobile drawer renders the SAME component
@@ -44,31 +44,50 @@ describe("AppSidebar: the merged list is the left bar's only list", () => {
 });
 
 describe("AgentChatList: the ruled panel order", () => {
-  it("renders band [Sessions + search] -> agent rows -> chat rows, top to bottom", () => {
-    const band = indexOf(/<TabBand title="Sessions">/);
+  it("renders band [Chats + search] -> New row -> agent rows -> chat rows, top to bottom", () => {
+    const band = indexOf(/<TabBand title="Chats">/);
     const search = indexOf(/<SearchInput/);
+    const newbar = indexOf(/class="agentchat-newbar"/);
     const listAt = indexOf(/<ul class="agentchat-list">/);
     const agent = indexOf(/class="agentchat-agent"/);
     const chat = indexOf(/class="agentchat-chat"/);
     assert.ok(band >= 0, "the band renders");
     assert.ok(search >= 0, "the search renders");
+    assert.ok(newbar >= 0, "the New button row renders");
     assert.ok(listAt >= 0, "the rows render");
     assert.ok(agent >= 0 && chat >= 0, "an agent row opens to its chat rows");
     assert.ok(band < search, "the band comes FIRST");
     assert.ok(search < listAt, "the search seats INSIDE the band, before the list");
+    assert.ok(band < newbar, "the New row stands under the band");
+    assert.ok(newbar < listAt, "the New row stands above the list");
     assert.ok(listAt < agent, "the band comes BEFORE the rows");
     assert.ok(agent < chat, "the chats render under their agent's row");
   });
 
   it("the search seats IN the band's top right (the band-tool slot)", () => {
-    const bandStart = list.indexOf('<TabBand title="Sessions">');
+    const bandStart = list.indexOf('<TabBand title="Chats">');
     const bandEnd = list.indexOf("</TabBand>", bandStart);
     assert.ok(bandEnd > bandStart, "the band is not self-closing - it owns a slot");
     const bandChunk = list.slice(bandStart, bandEnd);
     assert.match(bandChunk, /class="band-search"/, "the shared seat wrapper");
     assert.match(bandChunk, /<SearchInput/, "the shared search input lives in the band");
     assert.match(bandChunk, /v-model="query"/, "the query ref binds in-band");
-    assert.match(bandChunk, /placeholder="Search sessions"/, "the sessions search voice");
+    assert.match(bandChunk, /placeholder="Search chats"/, "the chats search voice");
+  });
+
+  it("the New button stands in the row under the tab, with its arrow and list", () => {
+    const bandEnd = list.indexOf("</TabBand>");
+    const newbarStart = list.indexOf('class="agentchat-newbar"');
+    const listAt = list.indexOf('<ul class="agentchat-list">');
+    assert.ok(bandEnd >= 0 && newbarStart > bandEnd && newbarStart < listAt, "the New row sits between the band and the list");
+    const chunk = list.slice(newbarStart, listAt);
+    assert.match(chunk, /class="agentchat-new"/, "the New button");
+    assert.match(chunk, /\bNew\b/, "the button reads New");
+    assert.match(chunk, /class="agentchat-new-caret"/, "the small arrow of the button");
+    assert.match(chunk, /class="agentchat-newmenu"/, "the list opens under the button");
+    assert.match(chunk, /@click="newChat\(DefaultAgentName\)"/, "a click on New starts the main agent's chat");
+    assert.match(chunk, /New chat with \{\{ a\.name \}\}/, "one entry per other agent");
+    assert.match(chunk, /New ephemeral chat/, "the ephemeral entry stands last");
   });
 
   it("the search reads the store's FTS door and narrows the rows", () => {

@@ -146,26 +146,38 @@ resolution mirror the one command law every surface follows:
 ## The left bar's agents-and-chats list
 
 The Agents tab is gone: the dock carries no `agents` view, and the left bar
-(`Sessions`, the locked `sidebar` view) is the one list.
+(`Chats`, the locked `sidebar` view; the id stays for stored layouts) is the
+one list.
 
-- **The pinned group comes first.** A `Pinned` group stands at the top of the
-  list, before the first agent, holding every pinned chat from every agent
-  together, newest first. Each row shows its title, its agent's name, its age
-  and its star; the star unpins the chat. A pinned chat stands in this group
-  only and leaves its agent's group; unpinning moves it back. All pinned chats
-  show (no `Show 5 more` line), the group is absent while no chat is pinned, a
-  search hit in a pinned chat shows here, and the open chat is marked in the
-  group where it stands.
+- **The New row comes first.** Under the `Chats` band stands a `New` button
+  and its small arrow. A click on `New` starts a new chat with the main agent
+  (the same intent the main agent's row plus sends). The arrow opens a list:
+  `New chat` for the main agent, then one entry per other agent
+  (`New chat with <name>`), then `New ephemeral chat`. A click outside the
+  list or `Escape` closes it.
+- **The pinned group comes first in the list.** A `Pinned` group stands at the
+  top of the list, before the first agent, holding every pinned chat from
+  every agent together, newest first. Its head carries the same chevron as the
+  agent rows and opens and closes the group; it starts open. Each row shows
+  its title, its agent's name, its age and its star; the star unpins the chat.
+  A pinned chat stands in this group only and leaves its agent's group;
+  unpinning moves it back. An archived chat stands in `Archived` only, never in
+  `Pinned`. All pinned chats show (no `Show 5 more` line), the group is absent
+  while no chat is pinned, a search hit in a pinned chat shows here, and the
+  open chat is marked in the group where it stands.
 - **The agents come next.** `harness/store/ui/AgentChatList.vue` renders one
   row per agent home over `GET /agents`, the main agent included (its row
   carries the `main` badge beside the name). A closed row shows the name, the
   agent's acting mode in one word (`act`, `explain-only` or `dry-run`) and the
-  agent's description. A click on the name opens the newest chat with that
-  agent (or brings its open tab to the front); an agent with no chat starts a
-  new chat with that agent. The click never opens or closes the group - the
-  arrow beside the name does that. The agent of the chat that is open is
-  always open; the other agents stay closed. Agents with chats come first, in
-  the order of last use; agents without a chat follow in roster order.
+  agent's description. A click anywhere on the row opens the newest chat with
+  that agent (or brings its open tab to the front); an agent with no chat
+  starts a new chat with that agent. The row click never opens or closes the
+  group - the arrow at the left of the row, and only the arrow, does that. The
+  name is plain text with no click of its own; the plus and the menu keep
+  their own clicks. The agent of the chat that is open is always open; the
+  other agents stay closed. Agents with chats come first, in the order of last
+  use; agents without a chat follow in roster order. The row's plus is hidden
+  until the mouse is over the row.
 - **An opened agent shows its chats, five at a time.** The unpinned rows come
   from `GET /agents/{name}/sessions` for a named agent, and from the shell's
   own session list for the main agent; the two are joined on session id so
@@ -174,8 +186,16 @@ The Agents tab is gone: the dock carries no `agents` view, and the left bar
   back while more than five show, and a group of five or fewer renders neither
   line. Each chat row carries its pin star, its archive toggle, its title and
   its age; a click opens the chat in a tab.
-- **The band search.** The `Sessions` band carries the shared `SearchInput` in
-  its band-tool seat. The query rides the store's own `/sessions/search`
+- **Archived chats hide behind a line.** Archived chats are hidden by default
+  and stay out of the agent groups and `Pinned`. With no archived chat the
+  line is absent. At the end of the list stands `Show archived chats (N)`,
+  where `N` is the number of archived chats. A click on the line shows the
+  archived chats in an `Archived` group at the end of the list, newest first,
+  each row carrying its agent's name; a second click hides them again. An
+  archived chat opens in a tab like any other row.
+- **The band search.** The `Chats` band carries the shared `SearchInput` in
+  its band-tool seat; its placeholder reads `Search chats`. The query rides the
+  store's own `/sessions/search`
   (debounced, the same FTS door the old chats list used) and the list narrows
   to the chats the search answers; a cleared query restores the full list.
   The band stacks its search row under the title when the list measures under
@@ -188,7 +208,7 @@ The Agents tab is gone: the dock carries no `agents` view, and the left bar
   `Export`, `Copy id`, `Archive`, `Delete`, and `Stop` while the run is live).
   A right-click on the list's empty space offers `New agent`, then
   `New session`, then `New ephemeral chat`. The row's plus starts a new chat
-  with that agent; the main
+  with that agent, the same chat `New` starts for the main agent; the main
   agent's plus is the shell's new-conversation intent, and it dims while the
   draft conversation holds the focus.
 - **Delete = delete the home.** The confirm names the session count

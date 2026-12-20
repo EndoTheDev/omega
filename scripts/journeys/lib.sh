@@ -674,12 +674,12 @@ dock_tab_match_js() {
 
 # expand_default_agent [timeout_s]: open the default agent's group in the
 # merged chats list when it is closed. Idempotent: an open group is left alone
-# (a click on an open .agentchat-row toggles it shut).
+# (the chevron toggles the group; a click on the row opens the newest chat).
 expand_default_agent() {
   local i=0 t out
   t="$(journey_budget "${1:-15}")"
   while [ "$i" -lt $((t * 2)) ]; do
-    out=$(jsq '(()=>{const g=document.querySelector(".agentchat-agent[data-agent=\"default\"]");if(!g)return 0;if(g.classList.contains("open"))return 1;const r=g.querySelector(".agentchat-row");if(!r)return 0;r.click();return 1})()' 2>&1 | tail -1 | tr -d '"')
+    out=$(jsq '(()=>{const g=document.querySelector(".agentchat-agent[data-agent=\"default\"]");if(!g)return 0;if(g.classList.contains("open"))return 1;const r=g.querySelector("button.agentchat-chevron");if(!r)return 0;r.click();return 1})()' 2>&1 | tail -1 | tr -d '"')
     [ "$out" = "1" ] && return 0
     sleep 0.5
     i=$((i + 1))
@@ -704,7 +704,7 @@ open_journey_row() {
   local label="$1" i=0 before after clicked opened
   before=$(jsq 'location.pathname' 2>&1 | tail -1 | tr -d '"')
   while [ "$i" -lt 30 ]; do
-    clicked=$(jsq "(()=>{const g=document.querySelector('.agentchat-agent[data-agent=\"default\"]');if(!g)return 0;if(!g.classList.contains('open')){const r=g.querySelector('.agentchat-row');if(!r)return 0;r.click();return 2}const rows=[...g.querySelectorAll('.agentchat-chat')];const r=rows.find(x=>(x.innerText||'').includes(\"$label\"));if(r){r.click();return 1}const more=g.querySelector('.agentchat-more');if(more&&(more.innerText||'').includes('Show 5 more')){more.click();return 2}return 0})()" 2>&1 | tail -1)
+    clicked=$(jsq "(()=>{const g=document.querySelector('.agentchat-agent[data-agent=\"default\"]');if(!g)return 0;if(!g.classList.contains('open')){const r=g.querySelector('button.agentchat-chevron');if(!r)return 0;r.click();return 2}const rows=[...g.querySelectorAll('.agentchat-chat')];const r=rows.find(x=>(x.innerText||'').includes(\"$label\"));if(r){r.click();return 1}const more=g.querySelector('.agentchat-more');if(more&&(more.innerText||'').includes('Show 5 more')){more.click();return 2}return 0})()" 2>&1 | tail -1)
     if [ "$clicked" = "1" ]; then
       opened=$(jsq 'location.pathname.startsWith("/chat/") ? 1 : 0' 2>&1 | tail -1)
       if [ "$opened" = "1" ]; then

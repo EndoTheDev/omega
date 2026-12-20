@@ -56,10 +56,10 @@ rows=$(poll_js_value '(()=>{const lis=Array.from(document.querySelectorAll(".age
 
 # the search seat rides the band of the merged list; the search input is a hard
 # contract of the list, so an absent input reds here instead of skipping the pin
-wait_js '!!document.querySelector("input[placeholder=\"Search sessions\"]")' 10 \
-  || die "the merged list carries no Search sessions input"
+wait_js '!!document.querySelector("input[placeholder=\"Search chats\"]")' 10 \
+  || die "the merged list carries no Search chats input"
 before=$rows
-ab type 'input[placeholder="Search sessions"]' "sessions-reload $TAG" >/dev/null
+ab type 'input[placeholder="Search chats"]' "sessions-reload $TAG" >/dev/null
 # the filter's effect IS the observable: poll for the visible row count to drop
 poll_js "(()=>{const lis=Array.from(document.querySelectorAll('.agentchat-chat')).filter(li=>li.getClientRects().length>0);return lis.length<$before})()" 10 \
   || die "the search never narrowed the list (rows before=$before)"

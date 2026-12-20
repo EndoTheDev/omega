@@ -139,7 +139,7 @@ describe("the dockable registry", () => {
   it("tab labels ride the Title Case siblings (card t_556ee727)", () => {
     for (const d of DOCKABLES) {
       assert.ok(
-        d.title === "Sessions" && d.id === "sidebar" ||
+        d.title === "Chats" && d.id === "sidebar" ||
           d.title === "Files" && d.id === "files" ||
           d.title === "Git" && d.id === "git" ||
           d.title === "Settings" && d.id === "settings" ||
@@ -372,8 +372,8 @@ describe("the dockable registry", () => {
     );
   });
 
-  it("Sessions is locked: openSingleton refuses its only open path (t_d6b657a7)", async () => {
-    assert.equal(isLockedTab("sidebar"), true, "sessions is the locked component");
+  it("Chats is locked: openSingleton refuses its only open path (t_d6b657a7)", async () => {
+    assert.equal(isLockedTab("sidebar"), true, "the sidebar tab is the locked component");
     for (const id of ["sidebar"] as const) {
       const t: DockNode = chatOnlyTree();
       const res = openSingleton(t, panes(t)[0]!.id, id);
@@ -428,7 +428,7 @@ describe("the dockable registry", () => {
       "browser",
       "state",
     ]);
-    assert.equal(COMPONENT_TITLES.sidebar, "Sessions");
+    assert.equal(COMPONENT_TITLES.sidebar, "Chats");
     assert.equal(COMPONENT_TITLES.insights, "Insights");
   });
 
