@@ -121,13 +121,15 @@ while [ "$guard" -lt 20 ]; do
   sleep 0.5; guard=$((guard + 1))
 done
 [ "$seedopen" = "1" ] || die "the seeded session never opened in the pane"
-# 2) close the boot draft tab (title "new chat", unsaved) - it now shares
-# the pane with the session tab, so its X renders
-draftclosed=$(jsq '(()=>{const ps=[...document.querySelectorAll(".dock-pane")];const hit=ps.find(p=>!p.classList.contains("pinned")&&[...p.querySelectorAll(".dock-tab-title")].some(t=>/^new chat$/i.test((t.textContent||"").trim())));if(!hit) return 0;const t=[...hit.querySelectorAll(".dock-tab-title")].findIndex(x=>/^new chat$/i.test((x.textContent||"").trim()));if(t<0) return 0;const x=hit.querySelectorAll(".dock-tab-close")[t];if(!x) return 0;x.click();return 1})()')
+# 2) close the boot draft tab (title "new chat" lower-case, unsaved) - it now
+# shares the pane with the session tab, so its X renders. EXACT case: an
+# untitled saved session reads "New chat" (capital N, chatTabTitle fallback),
+# so a case-insensitive match cannot tell the draft from the seeded tab.
+draftclosed=$(jsq '(()=>{const ps=[...document.querySelectorAll(".dock-pane")];const hit=ps.find(p=>!p.classList.contains("pinned")&&[...p.querySelectorAll(".dock-tab-title")].some(t=>(t.textContent||"").trim()==="new chat"));if(!hit) return 0;const t=[...hit.querySelectorAll(".dock-tab-title")].findIndex(x=>(x.textContent||"").trim()==="new chat");if(t<0) return 0;const x=hit.querySelectorAll(".dock-tab-close")[t];if(!x) return 0;x.click();return 1})()')
 assert_eq "$draftclosed" "1" "boot draft chat tab closed"
 draftgone=0; guard=0
 while [ "$guard" -lt 20 ]; do
-  left=$(jsq '(()=>{const ps=[...document.querySelectorAll(".dock-pane")];const hit=ps.find(p=>!p.classList.contains("pinned"));return hit?[...hit.querySelectorAll(".dock-tab-title")].filter(t=>/^new chat$/i.test((t.textContent||"").trim())).length:0})()')
+  left=$(jsq '(()=>{const ps=[...document.querySelectorAll(".dock-pane")];const hit=ps.find(p=>!p.classList.contains("pinned"));return hit?[...hit.querySelectorAll(".dock-tab-title")].filter(t=>(t.textContent||"").trim()==="new chat").length:0})()')
   [ "$left" = "0" ] && draftgone=1 && break
   sleep 0.5; guard=$((guard + 1))
 done
