@@ -140,6 +140,9 @@ func TestBootRecoveryDoesNotReattachPendingShell(t *testing.T) {
 	if rows := st2.All(); len(rows) != 1 || rows[0].ToolName != "shell.run" {
 		t.Fatalf("pending_calls across the restart = %+v, want the one shell.run row", rows)
 	}
+	// Park the title state: persistAssistant otherwise spawns a detached maybeTitleSession
+	// whose store read runs past the run slot and races t.TempDir's RemoveAll.
+	muteTitles(t, st2, "s1")
 
 	prov := newWakeScripted("step", [][]core.ProviderStreamEvent{finalStep("recovering")})
 	a := agent.NewAgent(prov, nil, 0)
@@ -166,7 +169,29 @@ func TestBootRecoveryDoesNotReattachPendingShell(t *testing.T) {
 		}
 		return false
 	})
-	waitFor(t, "resume run finished", func() bool { return !s.runs.active("s1") })
+	// The run goroutine's defers run LIFO: runs.finish clears the slot before
+	// publishRunState, steers.returnInflight and drainWakes (declared first, so it runs
+	// last and is the queued-work launcher). Wait on the drain tail, not the slot: the
+	// slot frees while those are still pending. Acquiring drainMu proves no drain is in
+	// flight, and the queues are read under it.
+	waitFor(t, "resume run and its drain tail finished", func() bool {
+		if s.runs.active("s1") {
+			return false
+		}
+		if !s.wakes.drainMu.TryLock() {
+			return false
+		}
+		s.wakes.mu.Lock()
+		queuedWakes := len(s.wakes.byID["s1"])
+		s.wakes.mu.Unlock()
+		active := s.runs.active("s1")
+		queuedSteers := len(s.steers.list("s1"))
+		s.wakes.drainMu.Unlock()
+		return !active && queuedWakes == 0 && queuedSteers == 0
+	})
+	if n := s.wakeLaunchCount("s1"); n != 1 {
+		t.Fatalf("resume launches after the run = %d, want 1 - the drain launched a second turn", n)
+	}
 }
 
 // TestWakeSliceEndToEnd: the scripted slice (dispatch, turn end, re-entry wake).
