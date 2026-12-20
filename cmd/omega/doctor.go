@@ -7,9 +7,11 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -189,6 +191,9 @@ func doctorCheckModel(cfg Config, cfgErr error) doctorCheck {
 		typ = "ollama"
 	}
 	host := strings.TrimSpace(inst.Host)
+	if host == "" && typ == "ollama" {
+		host = strings.TrimSpace(os.Getenv("OLLAMA_HOST"))
+	}
 	if host == "" {
 		host = doctorDefaultHost(typ)
 	}
@@ -292,13 +297,21 @@ func doctorCheckVersion() doctorCheck {
 	tag, err := doctorNewestRelease()
 	if err != nil {
 		c.State = doctorMissing
-		c.Detail = fmt.Sprintf("could not read the newest version (%v).", err)
+		c.Detail = fmt.Sprintf("could not read the newest version: %v.", err)
 		c.Fix = "Check the network and run `omega doctor` again."
 		return c
 	}
 	current := strings.TrimSpace(omegaVersion)
 	cmp, ok := compareVersions(tag, trimBuildHash(current))
-	if !ok || cmp > 0 {
+	if !ok {
+		// An unparseable stamp (a dev build) proves no direction: the line says so
+		// and still points at the release the version service offers.
+		c.State = doctorOld
+		c.Detail = fmt.Sprintf("running %s with no release stamp, newest is %s.", current, tag)
+		c.Fix = fmt.Sprintf("Install the release with `omega update` (%s).", tag)
+		return c
+	}
+	if cmp > 0 {
 		c.State = doctorOld
 		c.Detail = fmt.Sprintf("running %s, newest is %s.", current, tag)
 		c.Fix = fmt.Sprintf("Run `omega update` to install %s.", tag)
@@ -318,7 +331,13 @@ func doctorNewestRelease() (string, error) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Get(base + "/repos/" + repoSlug + "/releases/latest")
 	if err != nil {
-		return "", err
+		// The transport error (URL, socket text) stays out of the answer line: the
+		// user needs to know the service was unreachable, not read a Go error.
+		var ue *url.Error
+		if errors.As(err, &ue) && ue.Timeout() {
+			return "", fmt.Errorf("the version service took too long to answer")
+		}
+		return "", fmt.Errorf("the version service did not answer")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -349,18 +368,31 @@ func desktopAppForProcess() (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	return exe, isDesktopInstall(exe)
+}
+
+// isDesktopInstall reports whether exe sits in the installed desktop app's folder.
+func isDesktopInstall(exe string) bool {
 	if runtime.GOOS == "windows" {
-		if local := os.Getenv("LOCALAPPDATA"); local != "" {
-			dir := filepath.Join(local, "Programs", "omega")
-			if strings.EqualFold(canonPath(filepath.Dir(exe)), canonPath(dir)) {
-				return exe, true
-			}
+		if dir := windowsDesktopDir(); dir != "" {
+			return strings.EqualFold(canonPath(filepath.Dir(exe)), canonPath(dir))
 		}
+		return false
 	}
-	if isAppBundleInstall(filepath.Dir(exe)) {
-		return exe, true
+	return isAppBundleInstall(filepath.Dir(exe))
+}
+
+// windowsDesktopDir is the folder the Windows installer copies the app into:
+// OMEGA_INSTALL_DIR when set (desktop-package.ps1 honours it), else the default
+// %LOCALAPPDATA%\Programs\omega.
+func windowsDesktopDir() string {
+	if dir := strings.TrimSpace(os.Getenv("OMEGA_INSTALL_DIR")); dir != "" {
+		return dir
 	}
-	return exe, false
+	if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" {
+		return filepath.Join(local, "Programs", "omega")
+	}
+	return ""
 }
 
 // doctorCheckDesktop checks the desktop app's permissions when omega runs on the

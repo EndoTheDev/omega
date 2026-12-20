@@ -61,11 +61,21 @@ func main() {
 		exeDir = filepath.Dir(exe)
 	}
 	printRepoHomeHint(home, exeDir)
-	bootstrapHome(home)
+	if bootstrapWanted(os.Args[1:]) {
+		bootstrapHome(home)
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "omega:", err)
 		os.Exit(exitCodeOf(err))
 	}
+}
+
+// bootstrapWanted reports whether this invocation may seed the home with the example
+// configs. `omega doctor` answers what is missing without changing anything, so the
+// seed stays off for it even on a fresh home; every other command keeps the seed.
+func bootstrapWanted(args []string) bool {
+	sub, _ := splitSubcommand(args)
+	return sub != "doctor"
 }
 
 // repoHomeHint is the first-user stray guard (finding C5). The default resolution stays
@@ -100,12 +110,16 @@ func run(args []string) error {
 	home := omegaHome()
 	os.Setenv("OMEGA_HOME", home)
 	// Agent-home migration: the retired agents/default profile's persona files move UP.
-	// Exactly once, before anything reads them.
-	if err := agent.MigrateAgentHomes(home); err != nil {
-		return err
-	}
-	if err := migrateAgentStores(home); err != nil {
-		return err
+	// Exactly once, before anything reads them. Doctor stays read-only: it skips both
+	// migrations so every file in the home is left as it was.
+	sub, rest := splitSubcommand(args)
+	if sub != "doctor" {
+		if err := agent.MigrateAgentHomes(home); err != nil {
+			return err
+		}
+		if err := migrateAgentStores(home); err != nil {
+			return err
+		}
 	}
 	// Set OMEGA_SKILLS_DIR so the skills extension can read skills.
 	os.Setenv("OMEGA_SKILLS_DIR", home+"/skills")
@@ -120,7 +134,6 @@ func run(args []string) error {
 			break
 		}
 	}
-	sub, rest := splitSubcommand(args)
 	// The --json switch: one switch for every command. A built-in is dispatched by the
 	// host, so the host strips it here and no handler parses a flag it does not know; a
 	// module subcommand owns its whole argv, so its capsule answers the switch itself.

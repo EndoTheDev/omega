@@ -7,14 +7,17 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -303,6 +306,15 @@ func TestDoctorChangesNothing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "memory.md"), []byte("notes\n"), 0o644); err != nil {
 		t.Fatalf("write memory.md: %v", err)
 	}
+	// A legacy persona file the boot migration would move up to the home root: doctor
+	// must leave it where it sits, not migrate it.
+	legacy := filepath.Join(home, "agents", "default", "user.md")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
+		t.Fatalf("mkdir legacy agent home: %v", err)
+	}
+	if err := os.WriteFile(legacy, []byte("who\n"), 0o644); err != nil {
+		t.Fatalf("write legacy persona: %v", err)
+	}
 	prev := omegaVersion
 	omegaVersion = "v0.19.9-abc12345"
 	t.Cleanup(func() { omegaVersion = prev })
@@ -322,6 +334,147 @@ func TestDoctorChangesNothing(t *testing.T) {
 		t.Fatalf("doctor left port %d bound: %v", port, err)
 	}
 	_ = probe.Close()
+}
+
+// TestBootstrapWantedSkipsDoctor holds the boot-side gate: the example-config seed and
+// the home migrations run for every command except doctor, wherever its flags sit.
+func TestBootstrapWantedSkipsDoctor(t *testing.T) {
+	cases := []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"doctor"}, false},
+		{[]string{"doctor", "--json"}, false},
+		{[]string{"--json", "doctor"}, false},
+		{[]string{"doctor", "--config", "x"}, false},
+		{[]string{"health"}, true},
+		{[]string{"setup"}, true},
+		{[]string{"serve", "--config", "x"}, true},
+		{[]string{}, true},
+	}
+	for _, c := range cases {
+		if got := bootstrapWanted(c.args); got != c.want {
+			t.Errorf("bootstrapWanted(%q) = %v, want %v", c.args, got, c.want)
+		}
+	}
+}
+
+// TestDoctorMainLeavesAFreshHomeEmpty runs the real entry point (main) on an empty
+// home: the binary must not seed config/ or its example files - the gate is proven at
+// the level where the write happens, not below it.
+func TestDoctorMainLeavesAFreshHomeEmpty(t *testing.T) {
+	if os.Getenv("OMEGA_DOCTOR_MAIN_HELPER") == "1" {
+		os.Args = []string{"omega", "doctor"}
+		main()
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	home := t.TempDir()
+	cmd := exec.Command(exe, "-test.run=^TestDoctorMainLeavesAFreshHomeEmpty$")
+	cmd.Env = append(os.Environ(),
+		"OMEGA_DOCTOR_MAIN_HELPER=1",
+		"OMEGA_HOME="+home,
+		"OMEGA_UPDATE_API_BASE=http://127.0.0.1:1",
+	)
+	out, runErr := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(runErr, &exitErr) || exitErr.ExitCode() != 1 {
+		t.Fatalf("fresh-home doctor exit = %v, want exit status 1\n%s", runErr, out)
+	}
+	if !strings.Contains(string(out), "missing settings file") {
+		t.Errorf("fresh-home doctor did not name the settings file:\n%s", out)
+	}
+	if entries := treeSnapshot(t, home); len(entries) > 1 {
+		t.Errorf("doctor wrote into an empty home: %v", entries)
+	}
+}
+
+// TestDoctorVersionServiceDownIsPlainWords holds the missing-version line: no Go
+// transport error in the answer, just the plain words and the fix.
+func TestDoctorVersionServiceDownIsPlainWords(t *testing.T) {
+	t.Setenv("OMEGA_UPDATE_API_BASE", "http://127.0.0.1:1")
+	c := doctorCheckVersion()
+	if c.State != doctorMissing {
+		t.Fatalf("state = %s, want missing (detail %q)", c.State, c.Detail)
+	}
+	if c.Fix == "" {
+		t.Error("missing version line carries no fix")
+	}
+	for _, raw := range []string{"dial", "connectex", "http://", "Get ", "127.0.0.1"} {
+		if strings.Contains(c.Detail, raw) {
+			t.Errorf("version detail carries raw transport text %q: %q", raw, c.Detail)
+		}
+	}
+}
+
+// TestDoctorVersionNoReleaseStamp holds the dev-build line: an unparseable running
+// version says the stamp is missing instead of claiming a stale release.
+func TestDoctorVersionNoReleaseStamp(t *testing.T) {
+	apiBase, _ := doctorReleaseServer(t, "v0.20.0")
+	t.Setenv("OMEGA_UPDATE_API_BASE", apiBase)
+	prev := omegaVersion
+	omegaVersion = "dev"
+	t.Cleanup(func() { omegaVersion = prev })
+
+	c := doctorCheckVersion()
+	if c.State != doctorOld {
+		t.Fatalf("state = %s, want old (detail %q)", c.State, c.Detail)
+	}
+	if !strings.Contains(c.Detail, "no release stamp") {
+		t.Errorf("detail does not say the stamp is missing: %q", c.Detail)
+	}
+	if !strings.Contains(c.Fix, "omega update") {
+		t.Errorf("fix does not point at omega update: %q", c.Fix)
+	}
+}
+
+// TestDoctorOllamaHostFallback holds the provider's OLLAMA_HOST step: an empty ollama
+// host reads the env var before the local default, so an Ollama Cloud host named in
+// the env still demands a key.
+func TestDoctorOllamaHostFallback(t *testing.T) {
+	t.Setenv("OLLAMA_API_KEY", "")
+	mk := func() Config {
+		cfg := DefaultConfig()
+		cfg.Provider.ModelName = "m"
+		cfg.Provider.Serving = "default"
+		cfg.Provider.Instances = []ProviderInstance{{Name: "default", Type: "ollama"}}
+		return cfg
+	}
+
+	t.Setenv("OLLAMA_HOST", "https://ollama.com")
+	if c := doctorCheckModel(mk(), nil); c.State != doctorMissing {
+		t.Errorf("OLLAMA_HOST=ollama.com: state = %s, want missing (detail %q)", c.State, c.Detail)
+	}
+	t.Setenv("OLLAMA_HOST", "http://localhost:11434")
+	if c := doctorCheckModel(mk(), nil); c.State != doctorFound {
+		t.Errorf("OLLAMA_HOST=localhost: state = %s, want found (detail %q)", c.State, c.Detail)
+	}
+}
+
+// TestDoctorInstallDir holds the desktop folder resolution: OMEGA_INSTALL_DIR wins
+// (desktop-package.ps1 honours it), then %LOCALAPPDATA%\Programs\omega.
+func TestDoctorInstallDir(t *testing.T) {
+	custom := t.TempDir()
+	t.Setenv("OMEGA_INSTALL_DIR", custom)
+	if got := windowsDesktopDir(); got != custom {
+		t.Errorf("windowsDesktopDir() = %q, want %q", got, custom)
+	}
+	if runtime.GOOS == "windows" {
+		if !isDesktopInstall(filepath.Join(custom, "omega.exe")) {
+			t.Error("exe inside OMEGA_INSTALL_DIR is not reported as the desktop app")
+		}
+		if isDesktopInstall(filepath.Join(t.TempDir(), "omega.exe")) {
+			t.Error("exe outside the desktop folder is reported as the desktop app")
+		}
+	}
+	t.Setenv("OMEGA_INSTALL_DIR", "")
+	t.Setenv("LOCALAPPDATA", `C:\Users\example\AppData\Local`)
+	if got, want := windowsDesktopDir(), filepath.Join(`C:\Users\example\AppData\Local`, "Programs", "omega"); got != want {
+		t.Errorf("windowsDesktopDir() = %q, want %q", got, want)
+	}
 }
 
 // TestDoctorDesktopPermissionsWhenOnDesktop drives the desktop check through its seam:
