@@ -257,6 +257,71 @@ func (g *Gate) ApproveWrite(ctx context.Context, caller, subject, detail string)
 	return outcomeError(resolved)
 }
 
+// DryRunPlanStep names the dry-run plan decision's step (the audit row's step column).
+const DryRunPlanStep = "dry_run_plan"
+
+// ApprovePlan is the dry-run plan consult: the gate shows the plan and the commands it
+// would run on a card and blocks until the operator starts it with one click. Approve is
+// the only resolution that returns nil; the loop then runs every planned call through the
+// ordinary Gate check, so the approval check guards each step. Deny, typed guidance,
+// expiry, skip, a background origin and a dead verdicts seam all refuse the plan, so
+// nothing runs.
+func (g *Gate) ApprovePlan(ctx context.Context, plan string) error {
+	start := time.Now()
+	if g.mode() == ModeOff {
+		return fmt.Errorf("approval gate is off: a dry-run plan cannot be started without the gate")
+	}
+	origin := core.RunOriginFromContext(ctx)
+	session := agent.SessionIDFromContext(ctx)
+	outcome := Outcome{VerdictEscalate, DryRunPlanStep, plan}
+	record := func(resolved Outcome, decidedBy string, fromCard bool, cardErr error) {
+		g.audit.Append(g.row(rowInput{
+			mode: g.mode(), origin: origin, session: session, tool: "plan",
+			command: plan, outcome: resolved, decidedBy: decidedBy, fromCard: fromCard,
+			cardErr: cardErr, executed: resolved.Verdict == VerdictApprove,
+			latency: time.Since(start),
+		}))
+	}
+	if !mayAskHuman(ctx, g.config().Home) {
+		g.notifyEscalation(session, origin, "dry run plan", outcome)
+		record(outcome, "background", false, nil)
+		return fmt.Errorf("dry run plan not started: a person was needed to start the plan (%s) and this run cannot ask; nothing ran", outcome.Step)
+	}
+	hub := g.verdicts()
+	if hub == nil {
+		fail := Outcome{VerdictEscalate, "card_failure", "no verdicts seam mounted"}
+		record(fail, "card_failure", false, nil)
+		return fmt.Errorf("dry run plan not started: no verdicts seam mounted")
+	}
+	card := core.QuestionPrompt{
+		SessionID: session,
+		Kind:      core.QuestionKindApproval,
+		Title:     "dry run plan",
+		Body:      plan,
+		Options: []core.QuestionOption{
+			{Label: "approve", Description: "start the plan - every step runs under the approval check"},
+			{Label: "deny", Description: "do not run the plan"},
+		},
+		AllowText: true,
+	}
+	verdict, err := hub.Ask(ctx, card)
+	if err != nil {
+		fail := Outcome{VerdictEscalate, "card_failure", err.Error()}
+		record(fail, "card_failure", false, err)
+		return fmt.Errorf("dry run plan not started: %v", err)
+	}
+	resolved, guidance := g.humanAnswer(verdict)
+	record(resolved, "human_card", true, nil)
+	if resolved.Verdict == VerdictApprove {
+		return nil
+	}
+	reason := resolved.Reason
+	if guidance != "" {
+		reason = followUpReasonPrefix + truncTo(guidance, 400)
+	}
+	return fmt.Errorf("dry run plan not started (%s): %s", resolved.Step, reason)
+}
+
 // decide is the one decision path: the legacy shell lane (parse, reviewer, ladder) plus the
 // safeagents lane (request-only detectors, severity tiers). The tiered lane decides first
 // when it fires; the legacy lane decides everything it does not claim. Both end in the same

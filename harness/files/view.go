@@ -44,7 +44,8 @@ func (p *FileProvider) ViewTool() core.Tool {
 		Parameters: object(map[string]any{
 			"path": prop("string", "Path of the file, relative to the workspace or absolute inside it."),
 		}, "path"),
-		Run: p.RunView,
+		Run:      p.RunView,
+		ReadOnly: true,
 	}
 }
 

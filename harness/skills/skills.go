@@ -299,7 +299,8 @@ func (sp *SkillsProvider) Tools() map[string]core.Tool {
 			Parameters: object(map[string]any{
 				"name": prop("string", "The skill name to load."),
 			}, "name"),
-			Run: sp.runRead,
+			Run:      sp.runRead,
+			ReadOnly: true,
 		},
 		"skills.write": {
 			Description: "Create a new skill: a <dir>/<name>/SKILL.md folder with YAML frontmatter (description, author: agent) over the body. The frontmatter shape must parse exactly the way the loader parses it.",

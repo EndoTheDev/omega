@@ -45,6 +45,11 @@ type Tool struct {
 	// model is never told - the registry decides silently; no prompt, schema, or
 	// description change of any kind.
 	Yield bool
+
+	// ReadOnly marks a tool that only reads: it changes nothing on disk, on the network
+	// or in any store. An agent in explain-only acting mode keeps only these tools on
+	// the wire; every other tool (including an unmarked one) counts as a change.
+	ReadOnly bool
 }
 
 // ToolOriginMCP is the Origin value an MCP-bridge-registered tool carries. The only

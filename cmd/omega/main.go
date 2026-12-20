@@ -361,6 +361,9 @@ func mountRegistry(cfg Config) (*agent.Registry, *agent.Context, error) {
 		// The disabled.tools fold rides the borrowed mount exactly as it rides the serve.
 		DisabledTools: cfg.Disabled.Tools,
 		AgentMode:     cfg.Mode,
+		// The acting mode rides the same mount: every agent built off this Context
+		// runs in the same mode of acting.
+		AgentActingMode: cfg.ActingMode,
 		// The description overrides ride the same mount: the loop applies them to the
 		// manifest it materialises for this process's agent.
 		ToolDescriptions: cfg.ToolDescriptions,
@@ -627,10 +630,11 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 		return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fmt.Errorf("shell: %w", err)
 	}
 	ctx := &agent.Context{
-		CWD:           cwd(),
-		Configs:       agent.RouteConfigs(plugins, cfg),
-		DisabledTools: cfg.Disabled.Tools,
-		AgentMode:     cfg.Mode,
+		CWD:             cwd(),
+		Configs:         agent.RouteConfigs(plugins, cfg),
+		DisabledTools:   cfg.Disabled.Tools,
+		AgentMode:       cfg.Mode,
+		AgentActingMode: cfg.ActingMode,
 		// The secondary agent home's folder name; empty for main, whose prompt keeps
 		// its main opening line.
 		AgentName: cfg.agentName,
@@ -750,6 +754,7 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 	// toggled off in the running process offers nothing on the next run.
 	ag.SetModuleStateSource(reg.MountState)
 	ag.SetMode(agent.ModeOrDefault(cfg.Mode))
+	ag.SetActingMode(agent.ActingModeOrDefault(cfg.ActingMode))
 
 	// setAgentConfig is the runtime-knob hot hook: ONE closure covers BOTH agents a
 	// settings save of system_prompt / max_turns must reach - the host-owned agent here

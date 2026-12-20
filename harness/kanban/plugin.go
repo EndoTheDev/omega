@@ -222,7 +222,8 @@ func (p *ToolProvider) Tools() map[string]core.Tool {
 				"board":  board,
 				"status": prop("string", "Filter by status: omit = active only (archived hidden), 'archived' lists the archive, 'all' includes it."),
 			}),
-			Run: p.verbRunner("list"),
+			Run:      p.verbRunner("list"),
+			ReadOnly: true,
 		},
 		"kanban.create": {
 			Description: "Create a board task (title is the short name, body carries the full spec; priority higher = more urgent, 0 = normal).",

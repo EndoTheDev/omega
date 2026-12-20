@@ -169,6 +169,7 @@ desktop launched from that home reads at its next launch.
 | `disabled`                        | -                                                 | (empty)                                                 | Toggleable capsules to keep off (e.g. `- kanban`). The webui MODULES pane writes the same key; an unknown name fails the boot. Legacy `omega.json` sidecars fold into this key on first boot and are deleted                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `tool_descriptions`               | -                                                 | (empty)                                                 | Per-tool description overrides for this agent's manifest: tool name -> replacement text. Unmapped tools keep the text their capsule registered, and a name the run never carries is dropped. Rides the agent definition layer like every sibling field, so a secondary agent's `config/config.yaml` shapes that agent only; `PUT /agents/{name}` writes the same key. See [Tool description overrides](#tool-description-overrides)                                                                                                                                                                                                                                                                    |
 | `mode`                            | -                                                 | `normal`                                                | The agent mode: `normal` (many tools) or `one-tool` (the shell tool family alone, plus the generated command-line skills). The field lives on the agent definition layer; an agent without it is normal. See [Agent modes and feature switches](#agent-modes-and-feature-switches)                                                                                                                                                                                                                                                                                                                                                                                            |
+| `acting_mode`                     | -                                                 | `act`                                                   | The agent's mode of acting: `act` (acts; the approval check guards as today), `explain-only` (answers in words, only read-only tools may run) or `dry-run` (shows the plan; nothing runs until the operator starts it, then the approval check guards each step). A second field beside `mode`, never an overload of it; absent means `act`, so every existing agent keeps its behaviour. See [Modes of acting](#modes-of-acting)                                                                                                                                                                                                                                    |
 | `switches`                        | -                                                 | (empty)                                                 | Per-feature switches block: feature name -> `true`/`false`. Absent means on unless a stronger level (the settings file's `disabled.features` / `disabled.modules`) says off. One entry per name in `appFeatures`; an unknown feature name is refused on write. See [Agent modes and feature switches](#agent-modes-and-feature-switches)                                                                                                                                                                                                                                                                                                                                   |
 | `agents.wake_turn_budget`         | -                                                 | `0`                                                     | Per-wake turn budget a wake agent's spawned loop gets (mapped onto `OMEGA_MAX_TURNS` in the child). 0 = the config's own `max_turns` (ruling 17: the ONLY budget - no daily cap, no wallet)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `agents.wake_timeout_seconds`     | -                                                 | `1800`                                                  | Wall-clock fence per wake subprocess: a wedged wake is killed, never queued (crash isolation ruling 9)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -231,6 +232,37 @@ Skills marked `author: generated` in their SKILL.md frontmatter are command-line
 skills. In `one-tool` mode they load even when the agent's skills allowlist is
 empty or does not name them; in `normal` mode they are off for the run. Ordinary
 skills keep following the allowlist rules in both modes.
+
+## Modes of acting
+
+`acting_mode` in the agent definition layer says how much an agent may do on its
+own. It is a second field beside `mode` (the tool-set shape) and never an overload
+of it: the two settings resolve independently.
+
+- `act` (the default when the field is absent): the agent acts, and the approval
+  check guards every tool call as it does today. Every existing agent and every
+  new agent starts here.
+- `explain-only`: the agent answers in words. Only tools that declare themselves
+  read-only (file reads, search, the view tool, shell log reads, web reads, the
+  board/session/skill/delegate read verbs) stay on the wire. A call that would
+  change something never runs and answers with the reason, and the agent is told
+  to say so when it cannot act.
+- `dry-run`: the agent shows its plan and the commands it would run. Nothing
+  runs: the run's plan is held behind one plan card, and the operator starts
+  it with one click (approve). After that click every step of the run goes
+  through the approval check of today; a later batch in the same run raises no
+  second card. The latch is per run, not per chat: a run that yields to a
+  background dispatch re-enters as a fresh run and asks for its plan once more.
+  Deny, typed guidance, expiry, skip, a
+  scheduled or delegated run, and an unmounted or switched-off approval gate all
+  leave the plan unstarted and nothing runs (fail-closed).
+
+The agent form in the webui shows the acting mode beside the one-tool switch
+(`harness/agents/ui/AgentsPanel.vue`). The left bar shows the agent's mode in one
+word beside its name (`harness/store/ui/AgentChatList.vue`): `act`,
+`explain-only` or `dry-run`. A secondary agent never inherits the main agent's
+acting mode: an absent key is `act`. The field is separate from a chat's recorded
+`mode` snapshot - the acting mode is a property of the agent, not of one chat.
 
 ### Feature switches
 

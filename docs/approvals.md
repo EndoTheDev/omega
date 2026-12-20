@@ -212,6 +212,16 @@ that would raise a question is refused at once with its reason.
 
 ## Escalation
 
+A dry-run agent's plan is one more question the gate raises: its card is titled
+`dry run plan`, its body lists the calls and commands the agent would run, and
+`approve` starts the plan (one click per run). A started plan is not a standing
+verdict: each call then passes the ordinary decision order below, so every step
+of the run is guarded by today's approval check and no second plan card is
+raised for later steps. A scheduled or delegated run never reaches a person,
+so its dry-run plan is refused at once; an approval gate that is off (`mode: off`
+at boot, or the trust module off) mounts no gate seam, so a dry-run plan cannot
+be started and nothing runs.
+
 - Interactive: an approve/deny/follow-up verdict card (title = the
   command, body = the fired step and why). Approve
   runs it, deny skips it, follow-up prompt denies it AND carries the

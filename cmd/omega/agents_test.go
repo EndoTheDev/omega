@@ -682,3 +682,47 @@ func TestRunUsesTheChatRecordedMode(t *testing.T) {
 		t.Errorf("one-shot run = mode %q, want the agent's normal", loop.mode)
 	}
 }
+
+// TestApplyAgentLayerActingMode pins the acting mode landing on the run config: an agent
+// layer's acting_mode applies, an absent one means act (never main's setting), and an
+// invalid value stops the wake loudly.
+func TestApplyAgentLayerActingMode(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	if err := agent.ScaffoldAgent(home, "scout", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agent.AgentConfigPath(home, "scout"), []byte("acting_mode: dry-run\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := agentLayerBase()
+	if err := ApplyAgentLayer(&cfg, home, "scout"); err != nil {
+		t.Fatalf("apply layer: %v", err)
+	}
+	if cfg.ActingMode != agent.ActingDryRun {
+		t.Errorf("cfg.ActingMode = %q, want dry-run", cfg.ActingMode)
+	}
+	if cfg.Mode != "" {
+		t.Errorf("acting_mode changed cfg.Mode to %q, want empty", cfg.Mode)
+	}
+
+	// A secondary agent without an acting mode never inherits main's: absent is act.
+	mainCfg := agentLayerBase()
+	mainCfg.ActingMode = agent.ActingExplainOnly
+	if err := agent.ScaffoldAgent(home, "plain", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyAgentLayer(&mainCfg, home, "plain"); err != nil {
+		t.Fatalf("apply layer plain: %v", err)
+	}
+	if mainCfg.ActingMode != "" || agent.ActingModeOrDefault(mainCfg.ActingMode) != agent.ActingAct {
+		t.Errorf("secondary agent absent acting_mode = %q, want the act default (not main's)", mainCfg.ActingMode)
+	}
+
+	if err := os.WriteFile(agent.AgentConfigPath(home, "scout"), []byte("acting_mode: bogus\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyAgentLayer(&cfg, home, "scout"); err == nil {
+		t.Error("invalid acting_mode in the layer was accepted")
+	}
+}

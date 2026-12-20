@@ -94,6 +94,11 @@ type LoopOptions struct {
 	// Mode is the run's agent mode (normal or one-tool). One-tool cuts the finished
 	// tool set to the shell family after the deny and gate cuts.
 	Mode string
+	// ActingMode is the run's mode of acting (act, explain-only or dry-run). Empty
+	// means act. Explain-only keeps only read-only tools on the wire and refuses a
+	// call that changes anything; dry-run asks the gate to show the plan and waits
+	// for the operator's one click before running it under the normal approval check.
+	ActingMode string
 	// Captioner is the run's image captioner (the vision_model knob). A blind main model
 	// with an active captioner gets each view-staged image described instead of pixels;
 	// nil or switched off leaves images untouched.
@@ -350,6 +355,14 @@ type ApprovalProvider interface {
 // A gate that does not implement this keeps the plain consult, the documented floor.
 type GateProvenance interface {
 	GateWithConversation(ctx context.Context, toolName string, args map[string]any, conversation []core.Message) (string, error)
+}
+
+// PlanApprover is the optional upgrade to ApprovalProvider a dry-run agent needs: the
+// gate shows the plan and blocks until the operator starts it with one click, then the
+// loop runs the calls through the ordinary approval check. A gate that does not implement
+// it leaves a dry-run plan unstarted - nothing runs.
+type PlanApprover interface {
+	ApprovePlan(ctx context.Context, plan string) error
 }
 
 // bindNeed resolves one offer under key and asserts the consumer face against it. Absence

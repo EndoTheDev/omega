@@ -105,7 +105,7 @@ test("a scaffold create posts to /agents with its name, description and mode", (
   const req = createRequest(draft({ kind: "scaffold", description: "patrols" }));
   assert.ok(req);
   assert.equal(req!.path, "/agents");
-  assert.deepEqual(req!.body, { name: "scout", description: "patrols", mode: "normal" });
+  assert.deepEqual(req!.body, { name: "scout", description: "patrols", mode: "normal", acting_mode: "act" });
   assert.equal(req!.body.inherit_from, undefined, "no clone source on a scaffold");
   assert.equal(req!.body.directive, undefined, "no wake fields on a scaffold");
   assert.equal(req!.body.model_name, undefined, "an empty model inherits main's");
@@ -128,6 +128,7 @@ test("a create carries the model, the mode and the OFF switches the pane set", (
     name: "pilot",
     description: "one tool",
     mode: "one-tool",
+    acting_mode: "act",
     model_name: "glm-5.3",
     switches: { web: false, "the board": false },
   });
@@ -159,6 +160,7 @@ test("a wake create posts to /agents/wake and rides its definition fields on the
   assert.equal(follow!.path, "/agents/scout");
   assert.deepEqual(follow!.body, {
     mode: "one-tool",
+    acting_mode: "act",
     model_name: "glm-5.3",
     description: "patrol duty",
     switches: { memory: false },
@@ -182,7 +184,7 @@ test("a clone create posts the inherited-create door (ruling 6)", () => {
   const req = createRequest(draft({ kind: "clone", inherit_from: "default" }));
   assert.ok(req);
   assert.equal(req!.path, "/agents");
-  assert.deepEqual(req!.body, { name: "scout", description: "", inherit_from: "default", mode: "normal" });
+  assert.deepEqual(req!.body, { name: "scout", description: "", inherit_from: "default", mode: "normal", acting_mode: "act" });
 });
 
 test("an incomplete form is refused before it reaches the wire", () => {

@@ -163,6 +163,7 @@ func mountPSSources(cfg Config) (psSources, func(), error) {
 		Configs:          agent.RouteConfigs(plugins, cfg),
 		DisabledTools:    cfg.Disabled.Tools,
 		AgentMode:        cfg.Mode,
+		AgentActingMode:  cfg.ActingMode,
 		ToolDescriptions: cfg.ToolDescriptions,
 	}
 	reg, err := agent.MountAllAPI(plugins, pctx, nil, cfg.Disabled.Modules)

@@ -122,6 +122,19 @@
             </div>
             <p class="agents-field-note">off means the normal mode with the selected tools</p>
           </div>
+          <label class="agents-editor-field">
+            <span class="agents-field-label">acting mode</span>
+            <select
+              v-model="create.acting_mode"
+              class="agents-edit-input"
+              aria-label="acting mode">
+              <option
+                v-for="m in AGENT_ACTING_MODES"
+                :key="m"
+                :value="m">{{ agentActingModeLabel(m) }}</option>
+            </select>
+            <p class="agents-field-note">explain only answers in words; dry run shows the plan first</p>
+          </label>
           <div class="agents-editor-field agents-editor-wide">
             <div class="agents-field-head">
               <span class="agents-field-label">features</span>
@@ -381,6 +394,20 @@
               <p class="agents-field-note">off means the normal mode with the selected tools</p>
             </div>
 
+            <label class="agents-editor-field">
+              <span class="agents-field-label">acting mode</span>
+              <select
+                v-model="editDraft[formName].acting_mode"
+                class="agents-edit-input"
+                aria-label="acting mode">
+                <option
+                  v-for="m in AGENT_ACTING_MODES"
+                  :key="m"
+                  :value="m">{{ agentActingModeLabel(m) }}</option>
+              </select>
+              <p class="agents-field-note">explain only answers in words; dry run shows the plan first</p>
+            </label>
+
             <!-- one switch per feature: off removes the feature from this agent -->
             <div class="agents-editor-field agents-editor-wide">
               <div class="agents-field-head">
@@ -531,10 +558,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import {
+  AGENT_ACTING_MODES,
   AGENT_FORM_CLOSE_EVENT,
   AGENT_INHERIT_KINDS,
   AGENT_KINDS,
   AGENTS_CHANGED_EVENT,
+  agentActingModeLabel,
   agentCopyNote,
   agentCountLine,
   agentDeleteConfirm,
