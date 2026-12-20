@@ -20,6 +20,11 @@ type Context struct {
 	// from the agent layer so every agent built off this Context runs in the same mode.
 	AgentMode string
 
+	// AgentName is the secondary agent home's folder name. The host sets it from the
+	// applied agent layer; empty is the main agent (the home root), whose prompt keeps
+	// its main opening line.
+	AgentName string
+
 	// ToolDescriptions is the agent config's tool_descriptions map: name -> description
 	// overrides applied where the manifest is materialised, so unmapped tools keep the text
 	// their capsule registered. Empty = every tool speaks its registered text.

@@ -631,6 +631,9 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 		Configs:       agent.RouteConfigs(plugins, cfg),
 		DisabledTools: cfg.Disabled.Tools,
 		AgentMode:     cfg.Mode,
+		// The secondary agent home's folder name; empty for main, whose prompt keeps
+		// its main opening line.
+		AgentName: cfg.agentName,
 		// The same per-agent manifest edit the CLI dispatch carries.
 		ToolDescriptions: cfg.ToolDescriptions,
 		// The prompt's environment line names the shell shell.run actually spawns: the

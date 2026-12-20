@@ -964,13 +964,15 @@ func TestRunNonNilWhileRunActive(t *testing.T) {
 
 // modeCaptureLoop records the mode and tool list a run was offered.
 type modeCaptureLoop struct {
-	mode  string
-	tools map[string]core.Tool
+	mode      string
+	tools     map[string]core.Tool
+	agentName string
 }
 
 func (l *modeCaptureLoop) Run(_ context.Context, opts LoopOptions) error {
 	l.mode = opts.Mode
 	l.tools = opts.Tools
+	l.agentName = opts.AgentName
 	opts.Events <- core.AgentStart{Type: "agent_start"}
 	opts.Events <- core.AgentEnd{Type: "agent_end", FinishReason: "stop"}
 	return nil
@@ -1042,5 +1044,34 @@ func TestNewFromContextCarriesTheAgentMode(t *testing.T) {
 	absent := NewFromContext(&Context{}, AgentOptions{})
 	if absent.Mode() != ModeNormal {
 		t.Errorf("absent Context AgentMode -> agent mode %q, want normal", absent.Mode())
+	}
+}
+
+// TestNewFromContextCarriesTheAgentName pins the name ride: the host stamps the secondary
+// agent home's folder name on the Context, the agent carries it, and the run hands it to
+// the loop so the prompt can open with it. An empty name stays empty for the main agent.
+func TestNewFromContextCarriesTheAgentName(t *testing.T) {
+	scout := NewFromContext(&Context{AgentName: "scout"}, AgentOptions{})
+	if scout.AgentName() != "scout" {
+		t.Errorf("Context AgentName -> agent name %q, want scout", scout.AgentName())
+	}
+	mainAg := NewFromContext(&Context{}, AgentOptions{})
+	if mainAg.AgentName() != "" {
+		t.Errorf("absent Context AgentName -> agent name %q, want empty", mainAg.AgentName())
+	}
+
+	loop := &modeCaptureLoop{}
+	scout.SetLoopProvider(loop)
+	collect(t, scout.RunWithProvider(context.Background(), NewFakeProvider("fake"),
+		[]core.Message{core.NewUser("hi")}, nil))
+	if loop.agentName != "scout" {
+		t.Errorf("run handed the loop agent name %q, want scout", loop.agentName)
+	}
+	mainLoop := &modeCaptureLoop{}
+	mainAg.SetLoopProvider(mainLoop)
+	collect(t, mainAg.RunWithProvider(context.Background(), NewFakeProvider("fake"),
+		[]core.Message{core.NewUser("hi")}, nil))
+	if mainLoop.agentName != "" {
+		t.Errorf("main run handed the loop agent name %q, want empty", mainLoop.agentName)
 	}
 }

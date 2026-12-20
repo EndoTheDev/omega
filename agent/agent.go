@@ -43,6 +43,7 @@ type Agent struct {
 	promptCustom     string
 	promptAppend     []string
 	promptContext    string
+	agentName        string // secondary agent home's folder name; empty = main
 	promptBuilder    PromptBuilder
 	extensionInfos   []core.ExtensionInfo
 	captioner        core.Captioner
@@ -141,6 +142,17 @@ func (a *Agent) SetPromptCustom(s string) {
 	a.tpMu.Lock()
 	defer a.tpMu.Unlock()
 	a.promptCustom = s
+}
+
+// SetAgentName names the secondary agent home this agent runs as. Empty = main: the
+// prompt keeps the main agent's opening line.
+func (a *Agent) SetAgentName(name string) {
+	a.agentName = name
+}
+
+// AgentName returns the secondary agent home's folder name, or empty for main.
+func (a *Agent) AgentName() string {
+	return a.agentName
 }
 
 // PromptCustom returns the live custom prompt snapshot.
@@ -678,6 +690,7 @@ type AgentOptions struct {
 func NewFromContext(ctx *Context, opts AgentOptions) *Agent {
 	ag := NewAgent(bindNeed[Provider](ctx, "provider"), nil, opts.MaxTurns)
 	ag.SetMode(ModeOrDefault(ctx.AgentMode))
+	ag.SetAgentName(ctx.AgentName)
 	ag.SetToolProviders(ctx.ToolProviders)
 	ag.SetDisabledTools(ctx.DisabledTools)
 	ag.SetToolDescriptions(ctx.ToolDescriptions)
@@ -939,6 +952,7 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 			PromptCustom:   promptCustom,
 			PromptAppend:   a.promptAppend,
 			PromptContext:  runPromptContext,
+			AgentName:      a.agentName,
 			Events:         inner,
 			UserInput:      a.userInput,
 			Approvals:      approvals,

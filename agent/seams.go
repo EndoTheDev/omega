@@ -107,6 +107,7 @@ type LoopOptions struct {
 	PromptCustom       string
 	PromptAppend       []string
 	PromptContext      string // trust-gated AGENTS.md project context
+	AgentName          string // secondary agent home's folder name; empty = main
 	Events             chan<- core.Event
 	// UserInput is the user messages while running (nil for one-shot mode).
 	UserInput <-chan string

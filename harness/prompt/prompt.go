@@ -157,10 +157,15 @@ func partName(sec core.PromptSection) string {
 	return "untitled section"
 }
 
-// posture is the prompt's opening line. It never claims a capability the run cannot
-// execute: a fold that leaves no callable tool drops the "access to tools" claim and
-// states only who the agent is.
+// posture is the prompt's opening line. A secondary agent opens with its own name and
+// stands before the posture of the main agent; the named line claims no tool access, so
+// it is true with tools and without. The unnamed posture never claims a capability the
+// run cannot execute: a fold that leaves no callable tool drops the "access to tools"
+// claim and states only who the agent is.
 func posture(opts core.PromptBuildOptions) string {
+	if opts.AgentName != "" {
+		return "You are " + opts.AgentName + ", an agent of Endo, running on omega. You are an AI assistant and coding agent.\n"
+	}
 	if opts.HasTools() {
 		return "You are an AI coding agent with access to tools.\n"
 	}

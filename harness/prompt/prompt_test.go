@@ -497,3 +497,110 @@ func TestPromptStableAcrossDays(t *testing.T) {
 		t.Errorf("day 2 message = %q, want the day-2 stamp", user2)
 	}
 }
+
+// TestPostureSecondaryAgentNamesTheAgent pins the secondary agent's opening line: its
+// own name from the folder, before the operator's own prompt.
+func TestPostureSecondaryAgentNamesTheAgent(t *testing.T) {
+	b := NewPromptBuilder(&core.Context{})
+	const named = "You are bob, an agent of Endo, running on omega. You are an AI assistant and coding agent."
+	withTools := core.PromptBuildOptions{
+		CWD:        "/test/cwd",
+		AgentName:  "bob",
+		Custom:     "Operator prompt lines.",
+		Extensions: []core.ExtensionInfo{{Name: "tools", ToolList: []core.ToolInfo{{Name: "files.read", Description: "Read a file."}}}},
+	}
+	prompt, ok := b.BuildPrompt(context.Background(), withTools)
+	if !ok {
+		t.Fatal("BuildPrompt returned ok=false")
+	}
+	if !strings.HasPrefix(prompt, named+"\n") {
+		t.Fatalf("secondary agent prompt does not open with its name:\n%s", prompt)
+	}
+	customAt := strings.Index(prompt, "Operator prompt lines.")
+	if customAt < 0 {
+		t.Fatalf("operator prompt missing:\n%s", prompt)
+	}
+	if customAt < strings.Index(prompt, named) {
+		t.Fatalf("operator prompt stands before the named sentence:\n%s", prompt)
+	}
+
+	noTools := withTools
+	noTools.ToolsOff = true
+	off, ok := b.BuildPrompt(context.Background(), noTools)
+	if !ok {
+		t.Fatal("BuildPrompt returned ok=false")
+	}
+	if !strings.HasPrefix(off, named+"\n") {
+		t.Fatalf("toolless secondary agent prompt does not open with its name:\n%s", off)
+	}
+	if strings.Contains(off, "access to tools") {
+		t.Fatalf("toolless secondary agent prompt claims tool access:\n%s", off)
+	}
+}
+
+// TestPostureMainAgentStaysUnchanged pins the main agent's opening line with and without
+// tools: an empty agent name keeps today's exact sentence.
+func TestPostureMainAgentStaysUnchanged(t *testing.T) {
+	b := NewPromptBuilder(&core.Context{})
+	withTools, ok := b.BuildPrompt(context.Background(), core.PromptBuildOptions{
+		CWD:        "/test/cwd",
+		Extensions: []core.ExtensionInfo{{Name: "tools", ToolList: []core.ToolInfo{{Name: "files.read", Description: "Read a file."}}}},
+	})
+	if !ok {
+		t.Fatal("BuildPrompt returned ok=false")
+	}
+	if !strings.HasPrefix(withTools, "You are an AI coding agent with access to tools.\n") {
+		t.Fatalf("main agent prompt opening moved:\n%s", withTools)
+	}
+	noTools, ok := b.BuildPrompt(context.Background(), core.PromptBuildOptions{CWD: "/test/cwd", ToolsOff: true})
+	if !ok {
+		t.Fatal("BuildPrompt returned ok=false")
+	}
+	if !strings.HasPrefix(noTools, "You are omega, an AI assistant and coding agent.\n") {
+		t.Fatalf("main toolless prompt opening moved:\n%s", noTools)
+	}
+}
+
+// TestLoopCarriesTheAgentNameToThePrompt pins the ride through the loop: the run's
+// agent name reaches the prompt builder's opening sentence for a secondary agent, and an
+// empty name keeps the main agent's sentence.
+func TestLoopCarriesTheAgentNameToThePrompt(t *testing.T) {
+	b := NewPromptBuilder(&core.Context{})
+	run := func(name, custom string) string {
+		provider := testutil.New[agent.Provider]("test",
+			core.ResponseChunk{Type: "response_chunk", Content: "ok"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		)
+		events := make(chan core.Event, 64)
+		go func() {
+			defer close(events)
+			loop.Loop{}.Run(context.Background(), agent.LoopOptions{
+				Provider:      provider,
+				Messages:      []core.Message{core.NewUser("hi.")},
+				PromptBuilder: b,
+				AgentName:     name,
+				PromptCustom:  custom,
+				Events:        events,
+			})
+		}()
+		for range events {
+		}
+		sys, ok := provider.LastMessages[0].(core.System)
+		if !ok {
+			t.Fatalf("first message = %T, want core.System", provider.LastMessages[0])
+		}
+		return sys.Content
+	}
+	const want = "You are bob, an agent of Endo, running on omega. You are an AI assistant and coding agent.\n"
+	bob := run("bob", "Operator prompt.")
+	if !strings.HasPrefix(bob, want) {
+		t.Fatalf("named run opening = %q, want the named sentence", bob[:min(len(bob), 120)])
+	}
+	if strings.Index(bob, "Operator prompt.") < len(want) {
+		t.Errorf("operator prompt stands before the named sentence:\n%s", bob)
+	}
+	main := run("", "Operator prompt.")
+	if !strings.HasPrefix(main, "You are an AI coding agent with access to tools.\n") {
+		t.Fatalf("main run opening moved:\n%s", main)
+	}
+}

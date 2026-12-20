@@ -257,6 +257,9 @@ func TestApplyAgentLayerMainLayersNothing(t *testing.T) {
 	if cfg.Memory.File != filepath.Join(home, "memory.md") {
 		t.Errorf("main persona file moved: %q (main = the home root, ruling 1)", cfg.Memory.File)
 	}
+	if cfg.agentName != "" {
+		t.Errorf("main agent layer named the agent %q, want empty (main keeps its own opening line)", cfg.agentName)
+	}
 }
 
 func TestHelpMentionsAgents(t *testing.T) {

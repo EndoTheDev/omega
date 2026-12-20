@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -361,4 +362,103 @@ func TestAgentRunsReleaseClosesOneHome(t *testing.T) {
 	if _, err := os.Stat(agent.AgentDir(home, "scout")); !os.IsNotExist(err) {
 		t.Fatalf("scout home survived the delete (err = %v)", err)
 	}
+}
+
+// systemContentOf returns the first system message the provider saw: the prompt the run
+// built for it.
+func systemContentOf(t *testing.T, msgs []core.Message) string {
+	t.Helper()
+	for _, m := range msgs {
+		if s, ok := m.(core.System); ok {
+			return s.Content
+		}
+	}
+	t.Fatal("the provider request carried no system message")
+	return ""
+}
+
+// TestSecondaryAgentPromptNamesTheAgent pins the prompt a secondary agent receives on the
+// chat path: its opening sentence is its own folder name, before its operator prompt. The
+// main agent's mount keeps today's opening sentence byte for byte.
+func TestSecondaryAgentPromptNamesTheAgent(t *testing.T) {
+	_, configPath := scoutTestHome(t)
+	ctx := context.Background()
+
+	build := &agentRuns{}
+	scout, err := build.agent(ctx, "scout")
+	if err != nil {
+		t.Fatalf("build scout agent: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := build.close(); err != nil {
+			t.Errorf("close agent mounts: %v", err)
+		}
+	})
+
+	scoutProv := testutil.New[agent.Provider]("scout-model",
+		core.ResponseChunk{Type: "response_chunk", Content: "Hi."},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	)
+	for range scout.RunWithProvider(ctx, scoutProv, []core.Message{core.NewUser("hi.")}, nil) {
+	}
+	scoutSys := systemContentOf(t, scoutProv.LastMessages)
+	const wantScout = "You are scout, an agent of Endo, running on omega. You are an AI assistant and coding agent."
+	if !strings.HasPrefix(scoutSys, wantScout+"\n") {
+		t.Fatalf("scout prompt opening = %q, want %q", firstLine(scoutSys), wantScout)
+	}
+	customAt := strings.Index(scoutSys, "scout prompt")
+	if customAt < 0 {
+		t.Fatalf("scout prompt missing the operator's system_prompt:\n%s", scoutSys)
+	}
+	if customAt < len(wantScout) {
+		t.Fatalf("scout operator prompt stands before the named sentence:\n%s", scoutSys)
+	}
+
+	cfg, err := LoadConfig(configPath)
+	if err != nil {
+		t.Fatalf("load daemon config: %v", err)
+	}
+	if err := resolveHomePaths(&cfg); err != nil {
+		t.Fatalf("resolve home paths: %v", err)
+	}
+	mainAg, st, logger, pctx, reg, _, _, _, _, _, err := newAgent(cfg, configPath, nil, trustFlags{})
+	if err != nil {
+		t.Fatalf("mount daemon: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = agent.DismountAll(reg, pctx)
+		if logger != nil {
+			logger.Close()
+		}
+		if st != nil {
+			_ = st.Close()
+		}
+	})
+	if got := mainAg.AgentName(); got != "" {
+		t.Fatalf("main agent name = %q, want empty", got)
+	}
+	mainProv := testutil.New[agent.Provider]("daemon-model",
+		core.ResponseChunk{Type: "response_chunk", Content: "Hi."},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	)
+	for range mainAg.RunWithProvider(ctx, mainProv, []core.Message{core.NewUser("hi.")}, nil) {
+	}
+	mainSys := systemContentOf(t, mainProv.LastMessages)
+	if !strings.HasPrefix(mainSys, "You are an AI coding agent with access to tools.\n") {
+		t.Fatalf("main prompt opening = %q, want today's sentence", firstLine(mainSys))
+	}
+	if strings.Contains(mainSys, "an agent of Endo") {
+		t.Fatalf("main prompt claimed a secondary agent name:\n%s", mainSys)
+	}
+	if !strings.Contains(mainSys, "daemon prompt") {
+		t.Fatalf("main prompt missing the operator's system_prompt:\n%s", mainSys)
+	}
+}
+
+// firstLine returns the opening line of a prompt for failure messages.
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
 }
