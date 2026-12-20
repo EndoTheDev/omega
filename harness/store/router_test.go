@@ -306,6 +306,77 @@ func TestForgetHomeReleasesTheHandle(t *testing.T) {
 	}
 }
 
+// TestRouterRoutesCapturesToTheOwningHome pins the record read across homes: one store
+// handle answers each chat's own durable records, never another home's.
+func TestRouterRoutesCapturesToTheOwningHome(t *testing.T) {
+	ctx := context.Background()
+	home, mainDSN, scoutDSN := agentHomeFixture(t)
+	appendCap := func(dsn, sessionID, capID string) {
+		t.Helper()
+		st, err := Open(dsn)
+		if err != nil {
+			t.Fatalf("open %s store: %v", sessionID, err)
+		}
+		capture := core.ModelCapture{
+			ID: capID, Session: sessionID, At: core.NowISO(), Status: "ok",
+			Sections: []core.CaptureSection{{Name: "history", Text: "hello " + capID, Bytes: 10}},
+		}
+		if err := st.AppendCapture(ctx, sessionID, capture); err != nil {
+			st.Close()
+			t.Fatalf("append capture %s: %v", capID, err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatalf("close %s store: %v", sessionID, err)
+		}
+	}
+	appendCap(scoutDSN, "sess-scout-2", "cap-scout")
+	appendCap(mainDSN, "sess-main", "cap-main")
+
+	router, err := Open(mainDSN)
+	if err != nil {
+		t.Fatalf("open router: %v", err)
+	}
+	router.SetHome(home)
+	defer router.Close()
+
+	scout, err := router.Captures(ctx, "sess-scout-2", 0)
+	if err != nil {
+		t.Fatalf("Captures(scout) = %v, want the agent home's records", err)
+	}
+	if len(scout) != 1 || scout[0].ID != "cap-scout" || scout[0].Session != "sess-scout-2" {
+		t.Fatalf("Captures(scout) = %+v, want the scout home's one record", scout)
+	}
+	main, err := router.Captures(ctx, "sess-main", 0)
+	if err != nil {
+		t.Fatalf("Captures(main) = %v", err)
+	}
+	if len(main) != 1 || main[0].ID != "cap-main" {
+		t.Fatalf("Captures(main) = %+v, want the main home's one record", main)
+	}
+	if _, err := router.Captures(ctx, "sess-ghost", 0); err == nil {
+		t.Fatal("Captures(unknown) answered records for a chat no store holds")
+	}
+
+	// A routed append lands in the owning home's records file, not the daemon's.
+	routed := core.ModelCapture{
+		ID: "cap-routed", Session: "sess-scout-2", At: core.NowISO(), Status: "ok",
+		Sections: []core.CaptureSection{{Name: "history", Text: "routed", Bytes: 6}},
+	}
+	if err := router.AppendCapture(ctx, "sess-scout-2", routed); err != nil {
+		t.Fatalf("AppendCapture(scout) = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(recordsDirFor(scoutDSN), "sess-scout-2.jsonl")); err != nil {
+		t.Fatalf("the routed append wrote no records file in the scout home: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(recordsDirFor(mainDSN), "sess-scout-2.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("the routed append wrote into the daemon home: %v", err)
+	}
+	after, err := router.Captures(ctx, "sess-scout-2", 0)
+	if err != nil || len(after) != 2 || after[1].ID != "cap-routed" {
+		t.Fatalf("Captures(scout) after routed append = %+v, %v; want both records", after, err)
+	}
+}
+
 func TestRouterOffWithoutHome(t *testing.T) {
 	ctx := context.Background()
 	home, mainDSN, _ := agentHomeFixture(t)

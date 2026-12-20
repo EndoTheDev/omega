@@ -57,9 +57,29 @@ func (c *agentRuns) agent(_ context.Context, name string) (*agent.Agent, error) 
 	if err := ApplyAgentLayer(&cfg, omegaHome(), name); err != nil {
 		return nil, fmt.Errorf("agent layer %s: %w", name, err)
 	}
-	ag, _, logger, pctx, reg, _, _, _, _, _, err := newAgent(cfg, c.configPath, c.appendPrompts, c.trust)
+	ag, st, logger, pctx, reg, _, _, _, _, _, err := newAgent(cfg, c.configPath, c.appendPrompts, c.trust)
 	if err != nil {
 		return nil, fmt.Errorf("mount agent %s: %w", name, err)
+	}
+	// The fence: only the observability capture writer starts here. A capsule's own
+	// handle (cron's runner, terminal's sessions) belongs to the daemon boot: some
+	// resolve process-wide homes and would run a second copy beside the daemon's.
+	if err := pctx.RunGroup().StartAll(context.Background(), core.StartDeps{
+		Ctx:   pctx,
+		Agent: ag,
+		Store: st,
+		Run:   context.Background(),
+	}, "observability"); err != nil {
+		_ = agent.DismountAll(reg, pctx)
+		if logger != nil {
+			logger.Close()
+		}
+		if st != nil && pctx.Services().Owner("store") == "host" {
+			if closer, ok := st.(interface{ Close() error }); ok {
+				_ = closer.Close()
+			}
+		}
+		return nil, fmt.Errorf("start agent %s module lifecycle: %w", name, err)
 	}
 	if c.built == nil {
 		c.built = map[string]*agentHomeRun{}
@@ -130,6 +150,11 @@ func (c *agentRuns) close() error {
 	defer c.mu.Unlock()
 	var first error
 	for name, run := range c.built {
+		if run.ctx != nil {
+			if err := run.ctx.RunGroup().StopAll("observability"); err != nil && first == nil {
+				first = fmt.Errorf("stop agent %s module lifecycle: %w", name, err)
+			}
+		}
 		if err := agent.DismountAll(run.reg, run.ctx); err != nil && first == nil {
 			first = fmt.Errorf("dismount agent %s: %w", name, err)
 		}
