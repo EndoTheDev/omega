@@ -1749,7 +1749,12 @@
   async function refreshSessions() {
     try {
       const list = await fetchSessions();
-      sessions.value = list;
+      // a refetch can land after a session_title frame with the store's older label -
+      // the pushed title wins, so the row never falls back to the id-free placeholder
+      const pushed = pushedTitles.value;
+      sessions.value = list.map((s) =>
+        pushed[s.id] !== undefined ? { ...s, label: pushed[s.id] } : s,
+      );
       host.noteServerActive(list.filter((s) => s.running).map((s) => s.id));
     } catch {
     }
@@ -2314,7 +2319,7 @@
   function askDelete(id: string) {
     const s = sessions.value.find((x) => x.id === id);
     deleteId.value = s ? s.id : "";
-    deleteLabel.value = (s?.label || s?.id || "").slice(0, 80);
+    deleteLabel.value = (s?.label || "New chat").slice(0, 80);
   }
   function cancelDelete() {
     deleteId.value = null;

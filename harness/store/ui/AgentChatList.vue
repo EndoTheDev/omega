@@ -594,7 +594,7 @@
   const renameDraft = ref("");
   function startRename(c: AgentChatRow): void {
     renamingId.value = c.id;
-    renameDraft.value = c.label || c.id;
+    renameDraft.value = c.label || "";
   }
   async function commitRename(c: AgentChatRow, agent: string): Promise<void> {
     if (renamingId.value !== c.id) return;

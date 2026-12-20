@@ -338,6 +338,12 @@ describe("the merged list wiring", () => {
     const handler = listSrc.slice(listSrc.indexOf("function onSessionTitle"), listSrc.indexOf("onMounted("));
     assert.ok(!handler.includes("load("), "the frame updates in place, never refetches");
     assert.ok(!handler.includes("fetch("), "the frame updates in place, never refetches");
+    assert.match(
+      appSrc,
+      /pushed\[s\.id\] !== undefined \? \{ \.\.\.s, label: pushed\[s\.id\] \} : s/,
+      "a refetch keeps the pushed title over the store's older label",
+    );
+    assert.match(listSrc, /renameDraft\.value = c\.label \|\| "";/, "the rename field never prefills an id");
   });
 });
 

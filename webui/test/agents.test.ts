@@ -32,6 +32,17 @@ test("agent session title: label, else the untitled name - never a cut id", () =
   assert.equal(agentSessionTitle({ id: "abcdef1234567890" }), "New chat");
 });
 
+test("the delete confirm names an untitled chat New chat - never its session id", () => {
+  const app = read("webui", "app", "app.vue");
+  const at = app.indexOf("function askDelete(");
+  assert.ok(at >= 0, "askDelete lives in app.vue");
+  const body = app.slice(at, app.indexOf("\n  }", at));
+  const line = body.split("\n").find((l) => l.includes("deleteLabel.value"));
+  assert.ok(line, "askDelete sets the confirm label");
+  assert.match(line!, /s\?\.label \|\| "New chat"/, "the label falls back to the untitled name");
+  assert.ok(!line!.includes(".id"), "the session id never becomes the visible name");
+});
+
 test("agents list is never empty by construction: default exists", () => {
   const one = [{ name: "default", skill_count: 0, memory_size: 0 }];
   assert.equal(agentsListIsEmpty(one), false, "a default-only home renders one row");
