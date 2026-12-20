@@ -32,11 +32,6 @@ type agentRuns struct {
 	trust         trustFlags
 }
 
-// agentRunFactory returns the AgentRunFactory closure the api server holds.
-func agentRunFactory(configPath string, appendPrompts []string, trust trustFlags) func(context.Context, string) (*agent.Agent, error) {
-	return newAgentRuns(configPath, appendPrompts, trust).agent
-}
-
 // newAgentRuns builds the per-name cache. The host wires both its run factory and its
 // one-name release (the delete route's hook) from one cache.
 func newAgentRuns(configPath string, appendPrompts []string, trust trustFlags) *agentRuns {
