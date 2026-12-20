@@ -474,6 +474,7 @@
   import CronJobs from "../../harness/cron/ui/CronJobs.vue";
   // the developer panel is a SHELL-mounted view too: its tab body is a capsule import
   import DeveloperPanel from "../../harness/developer/ui/developer/DeveloperPanel.vue";
+  import { sessionTitleFromFrame } from "../../harness/agents/ui/agentsRows";
   import {
     archiveSession,
     branchSession,
@@ -664,6 +665,7 @@
     viewerTabTitle,
     agentFormTabTitle,
     cronFormTabTitle,
+    chatTabTitle,
     type ViewerRef,
   } from "./composables/dockables";
   import {
@@ -677,6 +679,10 @@
   // literal matches harness/agents/ui/agentsRows.ts AGENT_FORM_OPEN_EVENT)
   const AGENT_FORM_OPEN_EVENT = "omega:open-agent-form";
   const AGENT_FORM_CLOSE_EVENT = "omega:close-agent-form";
+  // the chat topic's title frame and the shell -> list seam (the literals match
+  // harness/agents/ui/agentsRows.ts SESSION_TITLE_EVENT)
+  const SESSION_TITLE_EVENT_NAME = "session_title";
+  const SESSION_TITLE_EVENT = "omega:session-title";
   // the Crons tab's door to the cron form pane (the literal matches
   // harness/cron/ui/edit.ts CRON_FORM_OPEN_EVENT / CRON_FORM_CLOSE_EVENT)
   const CRON_FORM_OPEN_EVENT = "omega:open-cron-form";
@@ -746,6 +752,9 @@
     else localStorage.setItem("omega.thinking-level", v);
   });
   const sessions = ref<Session[]>([]);
+  // titles pushed over the chat topic, by session id: an agent home's session is not in
+  // GET /sessions, so this is the only live label the shell holds for it
+  const pushedTitles = ref<Record<string, string>>({});
   const drawerOpen = ref(false);
   const inspectorOpen = ref(false);
   const isMobile = ref(false);
@@ -1302,10 +1311,9 @@
         return st?.ephemeral ? "not saved" : "new chat";
       }
       const s = sessions.value.find((x) => x.id === tab.sessionRef);
-      // a session the SIDEBAR list does not carry (an agent home's - the Agents roster is
-      // its only door) has no label: the id prefix names the tab, so two agent chats never
-      // render as two identical "chat" chips.
-      return s?.label || `${tab.sessionRef.slice(0, 8)}...`;
+      // a session the SIDEBAR list does not carry (an agent home's) has no label; the title
+      // pushed over the chat topic names it live, and its id is never shown
+      return chatTabTitle(s?.label, pushedTitles.value[tab.sessionRef]);
     }
     // the viewer tab is named by its CONTENT (the file base name / the skill name)
     if (tab.component === "viewer" && tab.viewer) {
@@ -1769,6 +1777,21 @@
       notificationsHint = null;
       void refreshNotifications();
     }, 1500);
+  }
+
+  // onSessionTitle folds one session_title chat-topic frame into the shell: the row of the
+  // main list and the open tab take the title at once (no refetch), and the chats list
+  // hears the same title over SESSION_TITLE_EVENT for an agent home's rows.
+  function onSessionTitle(session: string, payload: unknown): void {
+    const frame = sessionTitleFromFrame(session, payload);
+    if (!frame) return;
+    pushedTitles.value = { ...pushedTitles.value, [frame.id]: frame.title };
+    if (sessions.value.some((s) => s.id === frame.id)) {
+      sessions.value = sessions.value.map((s) =>
+        s.id === frame.id ? { ...s, label: frame.title } : s,
+      );
+    }
+    window.dispatchEvent(new CustomEvent(SESSION_TITLE_EVENT, { detail: frame }));
   }
 
   // onRunEdge folds one runs-topic edge into the shell. A session this page has never seen
@@ -2269,6 +2292,11 @@
   async function renameChatSession(id: string, label: string): Promise<boolean> {
     const updateList = (list: Session[]) =>
       list.map((s) => (s.id === id ? { ...s, label } : s));
+    if (pushedTitles.value[id] !== undefined) {
+      const next = { ...pushedTitles.value };
+      delete next[id];
+      pushedTitles.value = next;
+    }
     const before = sessions.value;
     sessions.value = updateList(sessions.value);
     try {
@@ -2465,6 +2493,10 @@
       chips: (_session, frame) => ingestChipFrame(frame),
       chat: (session, event, payload) => {
         host.noteSocketChat(session, event, payload);
+        if (event === SESSION_TITLE_EVENT_NAME) {
+          onSessionTitle(session, payload);
+          return;
+        }
         if (
           event === "tool_call" ||
           event === "tool_result" ||

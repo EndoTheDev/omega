@@ -27,9 +27,9 @@ function read(...parts: string[]): string {
 
 // agentsRows.ts: display contracts
 
-test("agent session title: label, else truncated id (sessions-sidebar voice)", () => {
+test("agent session title: label, else the untitled name - never a cut id", () => {
   assert.equal(agentSessionTitle({ id: "abcdef1234567890", label: "nightly probe" }), "nightly probe");
-  assert.equal(agentSessionTitle({ id: "abcdef1234567890" }), "abcdef123456...");
+  assert.equal(agentSessionTitle({ id: "abcdef1234567890" }), "New chat");
 });
 
 test("agents list is never empty by construction: default exists", () => {

@@ -48,9 +48,9 @@ export function agentsListIsEmpty(profiles: readonly OmegaAgent[]): boolean {
   return profiles.length === 0;
 }
 
-/** the same label rule the sessions sidebar uses: label, else a short id. */
+/** a chat with no title keeps the name "New chat": a technical id is never a title. */
 export function agentSessionTitle(s: OmegaAgentSession): string {
-  return s.label || s.id.slice(0, 12) + "...";
+  return s.label || "New chat";
 }
 
 /** the default agent can never be disabled: the fold is filtered of it on display, so a stale persisted entry never renders. */
@@ -140,6 +140,10 @@ export const AGENTS_CHANGED_EVENT = "omega:agents-changed";
 
 /** the pane -> shell seam after a create: close the agent form pane the shell opened. */
 export const AGENT_FORM_CLOSE_EVENT = "omega:close-agent-form";
+
+// the shell -> list seam: a generated title arrived on the chat topic (detail: {id, title}).
+// The literal matches app.vue's copy, because module UI imports no shell code.
+export const SESSION_TITLE_EVENT = "omega:session-title";
 
 /** the routing reads only the fields its kind owns - an unused field is never sent. */
 export interface AgentCreateDraft {
@@ -580,6 +584,34 @@ export interface AgentChatKnownRow {
   pinned?: boolean;
   archived?: boolean;
   running?: boolean;
+}
+
+/** the session_title chat-topic frame: the session id and the new title, nothing else. */
+export interface SessionTitleFrame {
+  id: string;
+  title: string;
+}
+
+/** reads one session_title frame; a malformed or empty payload is null. The envelope's
+ *  session is the fallback for the id, never a substitute for the title. */
+export function sessionTitleFromFrame(session: string, payload: unknown): SessionTitleFrame | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const f = payload as Record<string, unknown>;
+  const title = typeof f.title === "string" ? f.title.trim() : "";
+  if (!title) return null;
+  const id = typeof f.session_id === "string" && f.session_id ? f.session_id : session;
+  if (!id) return null;
+  return { id, title };
+}
+
+/** one arrived title applied to the rows: the matching row takes the label, the rest stay. */
+export function applySessionTitle(
+  rows: readonly AgentChatRow[],
+  id: string,
+  title: string,
+): AgentChatRow[] {
+  if (!id || !title) return [...rows];
+  return rows.map((r) => (r.id === id ? { ...r, label: title } : r));
 }
 
 /** one page of chats under an opened agent: "Show 5 more" adds this many, "Show 5 less" hides this many. */

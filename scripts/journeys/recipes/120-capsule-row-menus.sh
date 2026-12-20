@@ -388,7 +388,7 @@ fi
 step "ok: Open mints the viewer tab"
 
 # --- 5. notifications ------------------------------------------------------
-chip_click "Notifications"
+chip_click "Inbox"
 wait_js '(() => document.querySelectorAll(".notif-list .notif-row").length > 0)()' 15 \
   || die "the notification feed rendered no record row"
 right_click_js '(() => {const row=document.querySelector(".notif-list .notif-row"); if(!row) return ""; const r=row.getBoundingClientRect(); return Math.round(r.x+r.width/2)+" "+Math.round(r.y+r.height/2);})()'

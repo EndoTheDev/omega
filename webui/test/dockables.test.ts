@@ -17,6 +17,7 @@ import {
   isClosableTab,
   isLockedTab,
   dockableOf,
+  chatTabTitle,
   dockablesFromPanels,
   seatAllowsIn,
   viewClassOf,
@@ -145,7 +146,7 @@ describe("the dockable registry", () => {
           d.title === "Insights" && d.id === "insights" ||
           d.title === "MCP" && d.id === "mcp" ||
           d.title === "Browser" && d.id === "browser" ||
-          d.title === "Notifications" && d.id === "notifications" ||
+          d.title === "Inbox" && d.id === "notifications" ||
           d.title === "Terminal" && d.id === "terminal" ||
           d.title === "Logs" && d.id === "observability" ||
           d.title === "Developer" && d.id === "developer" ||
@@ -157,6 +158,13 @@ describe("the dockable registry", () => {
         `${d.id}: unexpected label "${d.title}"`,
       );
     }
+  });
+
+  it("a chat tab chip: pushed title, then the session label, else New chat - never an id", () => {
+    assert.equal(chatTabTitle(undefined), "New chat");
+    assert.equal(chatTabTitle(undefined, "deploy notes"), "deploy notes");
+    assert.equal(chatTabTitle("saved label", "deploy notes"), "deploy notes");
+    assert.equal(chatTabTitle("saved label"), "saved label");
   });
 
   it("carries the contract fields: non-empty title, an iconset name, one policy, an area", () => {

@@ -19,12 +19,16 @@ import {
   AGENTS_CHANGED_EVENT,
   AGENT_CHATS_PAGE,
   AGENT_FORM_OPEN_EVENT,
+  SESSION_TITLE_EVENT,
   agentChatRows,
   agentChatsHaveLess,
   agentChatsHaveMore,
+  agentSessionTitle,
+  applySessionTitle,
   mainAgentChatRows,
   newestAgentChats,
   orderAgentChatGroups,
+  sessionTitleFromFrame,
   visibleAgentChats,
   type AgentChatGroup,
   type AgentChatRow,
@@ -34,6 +38,7 @@ import {
 import { agentMenuItems } from "../../harness/agents/ui/agentMenu.ts";
 import { sessionMenuItems } from "../../harness/store/ui/sessionMenu.ts";
 import { SESSION_SEARCH_DEBOUNCE_MS } from "../app/composables/omega.ts";
+import { chatTabTitle } from "../app/composables/dockables.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -195,6 +200,33 @@ describe("the merged list, pure: join, order, page", () => {
     assert.equal(agentChatsHaveMore(five, 1), false);
     assert.equal(agentChatsHaveLess(five, 1), false, "five or fewer: no line at all");
   });
+
+  it("a title frame feeds the row and the tab at once, no new load (SPEC 5)", () => {
+    const rows = mainAgentChatRows([{ id: "m-un", created_at: at("00:00") }]);
+    assert.equal(agentSessionTitle(rows[0]!), "New chat", "an untitled chat is New chat, never a cut id");
+    const frame = sessionTitleFromFrame("m-un", { session_id: "m-un", title: "deploy notes" });
+    assert.deepEqual(frame, { id: "m-un", title: "deploy notes" });
+    assert.equal(sessionTitleFromFrame("m-un", { session_id: "m-un", title: "  " }), null, "an empty title is no frame");
+    assert.equal(sessionTitleFromFrame("m-un", null), null, "a malformed payload is no frame");
+    const next = applySessionTitle(rows, frame!.id, frame!.title);
+    assert.equal(agentSessionTitle(next[0]!), "deploy notes", "the row takes the arrived title");
+    assert.equal(chatTabTitle(undefined, frame!.title), "deploy notes", "the tab takes the arrived title");
+    assert.equal(chatTabTitle(undefined), "New chat", "an untitled chat tab is New chat, never an id prefix");
+    // provisional then final: the last frame wins
+    const final = sessionTitleFromFrame("m-un", { session_id: "m-un", title: "final title" });
+    const again = applySessionTitle(next, final!.id, final!.title);
+    assert.equal(agentSessionTitle(again[0]!), "final title");
+    assert.equal(chatTabTitle(undefined, final!.title), "final title");
+  });
+
+  it("a title frame updates a secondary agent's own rows the same way", () => {
+    const own: OmegaAgentSession[] = [{ id: "sc-1", updated_at: at("01:00") }];
+    const rows = agentChatRows(own, []);
+    assert.equal(agentSessionTitle(rows[0]!), "New chat");
+    const frame = sessionTitleFromFrame("sc-1", { session_id: "sc-1", title: "scout title" });
+    const next = applySessionTitle(rows, frame!.id, frame!.title);
+    assert.equal(agentSessionTitle(next[0]!), "scout title");
+  });
 });
 
 // the wiring pins ----------------------------------------------------
@@ -272,6 +304,40 @@ describe("the merged list wiring", () => {
       "session:archive",
       "session:delete",
     ]);
+  });
+
+  it("the shell and the list follow the session_title chat frame - no poll, no new topic", () => {
+    assert.equal(SESSION_TITLE_EVENT, "omega:session-title");
+    assert.ok(
+      appSrc.includes('const SESSION_TITLE_EVENT_NAME = "session_title"'),
+      "app.vue names the chat frame",
+    );
+    assert.match(appSrc, /if \(event === SESSION_TITLE_EVENT_NAME\)/, "the chat listener branches on it");
+    assert.match(
+      appSrc,
+      /return chatTabTitle\(s\?\.label, pushedTitles\.value\[tab\.sessionRef\]\)/,
+      "the open tab takes the pushed title",
+    );
+    assert.match(listSrc, /window\.addEventListener\(SESSION_TITLE_EVENT, onSessionTitle\)/, "the list hears the push");
+    assert.match(
+      listSrc,
+      /agentChats\[name\] = applySessionTitle\(agentChats\[name\], id, title\)/,
+      "an agent home's rows update in place",
+    );
+    // cross-language name agreement: the Go constant is the same event name
+    const sockets = readFileSync(join(repoRoot, "agent", "api", "sockets.go"), "utf8");
+    const m = sockets.match(/sessionTitleEvent\s*=\s*"([a-z_]+)"/);
+    assert.ok(m, "agent/api declares the title event name");
+    assert.equal(m![1], "session_title");
+    assert.ok(
+      sockets.includes("PublishEvent(TopicChat, sessionID, sessionTitleEvent"),
+      "one frame on the existing chat topic",
+    );
+    assert.ok(!/TopicTitle|TopicSession\b/.test(sockets), "no new socket topic");
+    // the list does not fetch in a loop for the title
+    const handler = listSrc.slice(listSrc.indexOf("function onSessionTitle"), listSrc.indexOf("onMounted("));
+    assert.ok(!handler.includes("load("), "the frame updates in place, never refetches");
+    assert.ok(!handler.includes("fetch("), "the frame updates in place, never refetches");
   });
 });
 

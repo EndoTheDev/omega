@@ -1708,7 +1708,14 @@ func (s *Server) maybeTitleSession(ctx context.Context, prov agent.Provider, req
 	if len(title) > 60 {
 		title = title[:60]
 	}
-	_ = store.SetSessionTitle(ctx, req.SessionID, title, final)
+	if err := store.SetSessionTitle(ctx, req.SessionID, title, final); err != nil {
+		return
+	}
+	// The frame reports what the store holds, not what the call asked for: the state
+	// machine's refusal returns nil, and a title that never landed must not be pushed.
+	if after, err := store.GetSession(ctx, req.SessionID); err == nil && after.Label == title {
+		s.publishSessionTitle(req.SessionID, title)
+	}
 }
 
 // truncate cuts s at n runes, appending an ellipsis marker when cut.

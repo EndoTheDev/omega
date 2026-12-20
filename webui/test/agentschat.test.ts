@@ -161,15 +161,19 @@ test("a chat tab bound to the session is found wherever it lives (one tab per se
 
 test("an agent-bound tab is named by its session, never a generic chat chip", () => {
   // the sidebar list carries DEFAULT-agent sessions only, so the title
-  // resolver finds nothing for a named agent's chat - the id
-  // prefix names the tab (two agent chats must not look alike)
+  // resolver finds nothing for a named agent's chat - the title pushed
+  // over the chat topic names the tab, else "New chat" (never a cut id)
   assert.match(
     appSrc,
-    /return s\?\.label \|\| `\$\{tab\.sessionRef\.slice\(0, 8\)\}\.\.\.`;/,
+    /return chatTabTitle\(s\?\.label, pushedTitles\.value\[tab\.sessionRef\]\);/,
   );
   assert.ok(
     !/return s\?\.label \|\| "chat";/.test(appSrc),
     "the generic fallback is gone",
+  );
+  assert.ok(
+    !appSrc.includes("tab.sessionRef.slice(0, 8)"),
+    "no cut id prefix names a chat tab",
   );
 });
 

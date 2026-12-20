@@ -143,7 +143,8 @@
                     @blur="commitRename(c, group.agent.name)" />
                   <span
                     v-else
-                    class="agentchat-chat-title">{{ chatTitle(c) }}</span>
+                    class="agentchat-chat-title"
+                    :title="c.id">{{ chatTitle(c) }}</span>
                   <button
                     class="agentchat-archive"
                     :aria-label="c.archived ? 'Unarchive session' : 'Archive session'"
@@ -206,12 +207,14 @@
   import {
     AGENT_FORM_OPEN_EVENT,
     AGENTS_CHANGED_EVENT,
+    SESSION_TITLE_EVENT,
     agentChatRows,
     agentChatsHaveLess,
     agentChatsHaveMore,
     agentDeleteConfirm,
     agentDescriptionText,
     agentSessionTitle,
+    applySessionTitle,
     DefaultAgentName,
     mainAgentChatRows,
     orderAgentChatGroups,
@@ -605,6 +608,10 @@
     overrides[c.id] = { ...overrides[c.id], label };
     try {
       await renameSession(c.id, label);
+      // the shell's pushed-title map follows the manual rename too
+      window.dispatchEvent(
+        new CustomEvent(SESSION_TITLE_EVENT, { detail: { id: c.id, title: label } }),
+      );
     } catch (e) {
       overrides[c.id] = { ...overrides[c.id], label: c.label };
       rowMsg[agent] = `rename failed: ${e instanceof Error ? e.message : String(e)}`;
@@ -698,8 +705,22 @@
     void load(true);
   }
 
+  // the shell's title push: an agent home's session rows are loaded here, so the row takes
+  // the arrived title in place, with no second load. The main agent's rows come from the
+  // shell's own sessions list, already updated by the same frame.
+  function onSessionTitle(e: Event): void {
+    const d = (e as CustomEvent).detail as { id?: unknown; title?: unknown } | null;
+    const id = typeof d?.id === "string" ? d.id : "";
+    const title = typeof d?.title === "string" ? d.title.trim() : "";
+    if (!id || !title) return;
+    for (const name of Object.keys(agentChats)) {
+      agentChats[name] = applySessionTitle(agentChats[name], id, title);
+    }
+  }
+
   onMounted(() => {
     window.addEventListener(AGENTS_CHANGED_EVENT, onAgentsChanged);
+    window.addEventListener(SESSION_TITLE_EVENT, onSessionTitle);
     if (!props.storeOff) void load();
     else loaded.value = true;
     const node = rootEl.value;
@@ -721,6 +742,7 @@
   });
   onUnmounted(() => {
     window.removeEventListener(AGENTS_CHANGED_EVENT, onAgentsChanged);
+    window.removeEventListener(SESSION_TITLE_EVENT, onSessionTitle);
     bandObserver?.disconnect();
     bandObserver = null;
     searchScheduler.cancel();

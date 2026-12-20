@@ -378,6 +378,12 @@ the store does the rest.
   chats five at a time: five show at first, the Show 5 more line adds
   five and stays while chats hide, the Show 5 less line hides five while
   more than five show, and five or fewer chats show no line at all.
+  A chat with no title reads "New chat" in the list and in its tab: a
+  technical id never stands in for a title (a row's `title` attribute
+  still carries the id). A generated title arrives on the chat topic's
+  `session_title` frame; the shell hands it to the list and the open
+  tab, so the row and the tab show the new title at once with no page
+  reload, for the main agent's chats and for an agent home's alike.
   Every row is an existing verb - a route or a client intent the surface
   already carried - so the menu is a second door to the same paths.
   `RegistryList` takes the builder as `row-menu`; a row surface that
@@ -501,7 +507,7 @@ Everything else animates through `transition`, not keyframes.
 - **Pane model**: left sidebar = sessions pane (pinned singleton, no
   X); right sidebar = inspector pane with the fixed module tabs (Files,
   Git, Cron, Skills, Tools, Agents, Settings, Kanban, Modules, Insights,
-  MCP, Notifications - no X); the bottom panel under the main pane
+  MCP, Inbox - no X); the bottom panel under the main pane
   hosts the Logs tab (the structured event stream over a raw-tail
   chip; named "Logs" since the old raw-tail pane retired) and the
   Terminal, and its band carries its own close (the same X the strip
@@ -629,7 +635,7 @@ Everything else animates through `transition`, not keyframes.
   (bottom host,
   unclosable), the Logs tab (bottom host, unclosable - the
   structured run-event stream over the raw log tail; see its own
-  section), the notifications feed (right pane, unclosable,
+  section), the Inbox tab (the notifications feed; right pane, unclosable,
   inbox glyph - the bell died). The `newtab` placeholder left the registry
   under a legacy id (persisted seats are retired on boot). `inspector` is
   legacy
@@ -675,7 +681,7 @@ Everything else animates through `transition`, not keyframes.
   a reload with a module disabled never paints its chip. Panes no capsule
   ships (chat, viewer, settings) have no owner and are never gated; the
   always-on tier keeps its chip because it can never be off (Logs, and
-  Notifications, which is not switchable). A terminal pane closed this way
+  Inbox, which is not switchable). A terminal pane closed this way
   takes no live command with it as a pane bug: the module's own stop kills
   every shell (`Store.Stop` -> `Session.remove`), and the pane unmounts in the
   same tick.

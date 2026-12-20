@@ -223,7 +223,7 @@ that would raise a question is refused at once with its reason.
   nothing ran; with `trust.verdict.timeout_s: 0` the card simply waits
   for a human.
 - Answerable from two surfaces: the chat transcript (full three-option
-  card at the escalated tool call row) and the notifications tab
+  card at the escalated tool call row) and the Inbox tab
   (approve/deny only; the row click still jumps to the session). Both
   answer the SAME pending card through the SAME verdict endpoint; first
   resolution wins, every other surface collapses. A run with a terminal

@@ -292,6 +292,28 @@ func TestWakeFillPublishesChipFrame(t *testing.T) {
 	}
 }
 
+// TestPublishSessionTitleRidesChatTopic: a title write pushes one chat-topic frame with
+// the session id and the title only; an empty id or title pushes nothing.
+func TestPublishSessionTitleRidesChatTopic(t *testing.T) {
+	s := NewServer(nil, nil, nil, nil, nil, nil)
+	sub := s.Sockets().Attach()
+	defer sub.Close()
+
+	s.publishSessionTitle("sess-9", "deploy notes")
+	msg := recvFrame(t, sub)
+	if msg.Topic != TopicChat || msg.Session != "sess-9" || msg.Event != sessionTitleEvent {
+		t.Fatalf("frame = %+v, want chat/sess-9/%s", msg, sessionTitleEvent)
+	}
+	if string(msg.Data) != `{"session_id":"sess-9","title":"deploy notes"}` {
+		t.Fatalf("payload = %s, want session_id and title only", msg.Data)
+	}
+
+	// an empty id or title is no title at all: nothing is pushed
+	s.publishSessionTitle("", "title")
+	s.publishSessionTitle("sess-9", "")
+	expectNoFrame(t, sub)
+}
+
 // TestRunStateEdges: taking and releasing a run slot publishes the runs topic's two.
 func TestRunStateEdges(t *testing.T) {
 	s := NewServer(nil, nil, nil, nil, nil, nil)
