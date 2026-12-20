@@ -10,12 +10,15 @@ import {
   GENERAL_SUBGROUP,
   KNOB_SUBGROUPS,
   NAV_STORAGE_KEY,
+  SENDS_CATEGORY,
   SETTINGS_SECTION_PARAM,
   SUBGROUP_LABELS,
   SURFACE_BACKEND,
   SURFACE_FRONTEND,
+  SURFACE_SENDS,
   anchorSelection,
   buildNav,
+  categoryCount,
   categorySurface,
   clampEndFollow,
   clampedRange,
@@ -33,6 +36,7 @@ import {
   sectionFilter,
   selectionId,
   selectionLost,
+  sendsNavCategory,
   spyAnchorMayWrite,
   spyTargetIds,
   subgroupLabel,
@@ -1595,4 +1599,92 @@ test("the structures the kit does not model stay native and named", () => {
   assert.match(pane, /class="settings-nav-cat"/);
   // the anchored config menu names the document it writes above its verbs
   assert.match(pane, /class="settings-config-target"/);
+});
+
+// the page "What omega sends" ------------------------------------------
+
+test("the What omega sends entry is a jump target, never a knob section", () => {
+  assert.equal(SENDS_CATEGORY, "sends");
+  const cat = sendsNavCategory(8);
+  assert.equal(cat.id, SENDS_CATEGORY, "the category is the jump target's id");
+  assert.equal(cat.label, "What omega sends", "the page keeps its name in the nav");
+  assert.equal(cat.flat, true, "no child jump links: the page has no subgroups");
+  assert.deepEqual(cat.knobs, [], "its rows are NOT knobs");
+  assert.deepEqual(cat.subgroups, []);
+  assert.equal(categoryCount(cat), 8, "the nav prints the live row count");
+  assert.equal(cat.surface, SURFACE_SENDS);
+  assert.equal(categorySurface(SENDS_CATEGORY), SURFACE_SENDS);
+  const sections = documentFor([sendsNavCategory(8), ...buildNav([providerGroup()])]);
+  assert.ok(!sections.some((s) => s.id === SENDS_CATEGORY), "documentFor walks knobs only");
+});
+
+test("the pane appends the What omega sends page beside MODULES and mounts it", () => {
+  assert.match(tab, /import WhatOmegaSends from "\.\/WhatOmegaSends\.vue"/);
+  assert.match(tab, /<WhatOmegaSends/, "the page body is mounted");
+  assert.match(
+    tab,
+    /class="settings-category settings-sends-category"[\s\S]{0,160}data-section="sends"/,
+    "the section carries the category + data-section the spy and the clamp read",
+  );
+  assert.match(tab, /sendsNavCategory\(sendsCount\.value\)/, "the page is appended to the nav");
+  assert.match(tab, /sendsCount = \$event/, "the page reports its row count");
+  assert.match(tab, /<WhatOmegaSends[\s\S]{0,120}:narrow="narrow"/, "the pane passes its measurement down");
+  assert.match(tab, /const sendsShown = computed\(/, "one truth for the page's visibility");
+  assert.match(tab, /v-if="sendsShown"/, "the section is gated on it");
+  assert.match(
+    tab,
+    /!modulesShown && !sendsShown/,
+    "the empty state accounts for the page as it does for the module rows",
+  );
+  assert.match(
+    tab,
+    /if \(id === SENDS_CATEGORY && !sendsShown\.value\) return false;/,
+    "a palette jump never lands on a hidden page",
+  );
+});
+
+test("the page rows are the code's outbound census, one row per service", () => {
+  const page = read("app/components/settings/WhatOmegaSends.vue");
+  const goSettings = readFileSync(`${root}/../cmd/omega/settings.go`, "utf8");
+
+  // the page's table: key, what leaves, which service gets it, when
+  const tableStart = page.indexOf("const SENDS_ROWS");
+  assert.ok(tableStart > 0, "the page carries a SENDS_ROWS table");
+  const table = page.slice(tableStart, page.indexOf("];", tableStart));
+  const rowRe =
+    /\{\s*key:\s*"([a-z0-9_-]+)",\s*what:\s*"((?:[^"\\]|\\.)+)",\s*service:\s*"((?:[^"\\]|\\.)+)",\s*when:\s*"((?:[^"\\]|\\.)+)",\s*\}/g;
+  const rows = [...table.matchAll(rowRe)].map((m) => ({
+    key: m[1]!,
+    what: m[2]!,
+    service: m[3]!,
+    when: m[4]!,
+  }));
+  assert.ok(rows.length > 0, "the table parses");
+
+  // the Go table: the census in cmd/omega/settings.go
+  const goStart = goSettings.indexOf("func whatOmegaSends()");
+  assert.ok(goStart > 0, "whatOmegaSends lives in cmd/omega/settings.go");
+  const goBody = goSettings.slice(goStart, goSettings.indexOf("\n}\n", goStart));
+  const goKeys = [...goBody.matchAll(/Key:\s*"([a-z0-9_-]+)"/g)].map((m) => m[1]!);
+
+  assert.deepEqual(
+    rows.map((r) => r.key).sort(),
+    [...goKeys].sort(),
+    "every row of the Go census has a row on the page, and no row is invented",
+  );
+
+  for (const row of rows) {
+    assert.ok(row.what.trim().length > 0, `${row.key}: what leaves is named`);
+    assert.ok(row.service.trim().length > 0, `${row.key}: the service is named`);
+    assert.ok(row.when.trim().length > 0, `${row.key}: when is named`);
+    assert.doesNotMatch(row.what + row.service + row.when, /[\u2013\u2014]/, `${row.key}: plain hyphens, no long dashes`);
+  }
+
+  // the page names what stays here by rule, including the approval check's true promise
+  const staysStart = page.indexOf("const SENDS_STAYS");
+  assert.ok(staysStart > 0, "the page carries the stays-on-this-computer list");
+  const stays = page.slice(staysStart, page.indexOf("];", staysStart));
+  assert.ok([...stays.matchAll(/^\s{4}"[^"]+",$/gm)].length >= 3, "the stays list has its lines");
+  assert.match(stays, /approval check masks/, "the approval rule is the documented one, not a promise of silence");
+  assert.match(stays, /never sends the agent's reasoning/);
 });

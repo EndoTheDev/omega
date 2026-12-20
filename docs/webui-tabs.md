@@ -633,6 +633,19 @@ dot, reset link, draft star, live note).
   `config.yaml`) plus the one-line reason, the same split `desktop.instances`
   already carries. Pinned by `webui/test/settingspane.test.ts` (the row
   census, the checked state following the door's answer, the pane's handoff).
+- **The What omega sends page.** The pane appends a `sends` category
+  (`sendsNavCategory`, like MODULES: a jump target with no knob rows) just
+  before MODULES, rendering `app/components/settings/WhatOmegaSends.vue`.
+  One row per service names what leaves the computer, which service gets it
+  and when; the list below names the rules that keep the rest on this
+  computer. The rows are the page's own table (`SENDS_ROWS`); their keys are
+  the rows of `whatOmegaSends` in `cmd/omega/settings.go`, which the outbound
+  census holds against the code: a non-test Go file with an outbound HTTP
+  call or websocket dial that no row's `Sources` names (and `localOnlyCalls`
+  does not allowlist with a reason) fails `TestEveryOutboundCallHasARow`, and
+  `TestThePageListsEveryRow` fails until the page carries a row for it. A
+  live query or `modified only` hides the page as it hides MODULES. Pinned
+  by `webui/test/settingsnav.test.ts` and `webui/test/settingssurface.test.ts`.
 - **The connections editor proves the address before the row lands.**
   The `desktop.instances` knob renders `InstancesField.vue`: one row per
   saved connection, plus a draft row for the add. The add is a COMMITMENT,

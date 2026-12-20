@@ -30,11 +30,13 @@ import {
   SURFACE_FRONTEND,
   SURFACE_MODULES,
   SURFACE_ORDER,
+  SURFACE_SENDS,
   buildNav,
   categorySurface,
   documentFor,
   groupBySurface,
   modulesNavCategory,
+  sendsNavCategory,
   withSubgroups,
 } from "../app/components/settings/settingsNav.ts";
 
@@ -80,11 +82,11 @@ const flatten = <T>(groups: { items: T[] }[]): T[] => groups.flatMap((g) => g.it
 
 // 1.
 
-test("SURFACE_ORDER is curated, frontend, backend, modules - and only the two schema bands carry a header", () => {
+test("SURFACE_ORDER is curated, frontend, backend, sends, modules - and only the two schema bands carry a header", () => {
   assert.deepEqual(
     SURFACE_ORDER.map((s) => s.id),
-    [SURFACE_CURATED, SURFACE_FRONTEND, SURFACE_BACKEND, SURFACE_MODULES],
-    "the render order: the curated all-view heads the pane, MODULES closes it",
+    [SURFACE_CURATED, SURFACE_FRONTEND, SURFACE_BACKEND, SURFACE_SENDS, SURFACE_MODULES],
+    "the render order: the curated all-view heads the pane, the What omega sends page precedes MODULES, which closes it",
   );
   const headed = SURFACE_ORDER.filter((s) => s.header).map((s) => s.id);
   assert.deepEqual(headed, [SURFACE_FRONTEND, SURFACE_BACKEND], "exactly two group headers");
@@ -132,6 +134,7 @@ test("buildNav and modulesNavCategory stamp the surface class", () => {
   assert.equal(byId.get("provider"), SURFACE_BACKEND);
   assert.equal(byId.get(COMMON_CATEGORY), SURFACE_CURATED);
   assert.equal(modulesNavCategory(2).surface, SURFACE_MODULES);
+  assert.equal(sendsNavCategory(2).surface, SURFACE_SENDS);
 });
 
 // 2.
@@ -272,8 +275,8 @@ test("the nav and the document both render the groups, in one order", () => {
 test("MODULES is appended last - the nav entry AND the document block", () => {
   assert.match(
     tab,
-    /\[\s*\.\.\.buildNav\(withSubgroups\(allGroups\.value\)\),\s*modulesNavCategory\(moduleCount\.value\),\s*\]/,
-    "the module entry is the LAST element of the nav input",
+    /\[\s*\.\.\.buildNav\(withSubgroups\(allGroups\.value\)\),\s*sendsNavCategory\(sendsCount\.value\),\s*modulesNavCategory\(moduleCount\.value\),\s*\]/,
+    "the module entry is the LAST element of the nav input, the What omega sends page just before it",
   );
   // the modules section body is rendered by its own block (documentFor walks
   // knobs only), and it must sit AFTER the surface groups
@@ -289,8 +292,8 @@ test("MODULES is appended last - the nav entry AND the document block", () => {
 test("the scroll-spy resolves MODULES last, where the section now sits", () => {
   assert.match(
     tab,
-    /const spyOrder = computed<string\[\]>\(\(\) => \[\s*\.\.\.spyTargetIds\(docSections\.value\),\s*\.\.\.\(modulesShown\.value \? \[MODULES_CATEGORY\] : \[\]\),/,
-    "the document sections ride in document order, MODULES last",
+    /const spyOrder = computed<string\[\]>\(\(\) => \[\s*\.\.\.spyTargetIds\(docSections\.value\),\s*\.\.\.\(sendsShown\.value \? \[SENDS_CATEGORY\] : \[\]\),\s*\.\.\.\(modulesShown\.value \? \[MODULES_CATEGORY\] : \[\]\),/,
+    "the document sections ride in document order, the What omega sends page then MODULES last",
   );
 });
 

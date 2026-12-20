@@ -194,6 +194,94 @@ func shellGroup(cfg *Config, choices []terminal.ShellChoice) core.SettingsGroup 
 	}
 }
 
+// sendsRow is one row on the settings page "What omega sends": one service that
+// receives data from this computer. The page's own words live beside its rendering
+// (webui/app/components/settings/WhatOmegaSends.vue); this table is what the
+// first-start question prints (Short) and what the outbound census holds against the
+// code (Sources). Key is the row's id, shared with the page's table.
+type sendsRow struct {
+	Key     string
+	Short   string
+	Sources []string
+}
+
+// whatOmegaSends lists every place omega sends data off this computer, one row per
+// service. TestEveryOutboundCallHasARow fails when a Go file with an outbound HTTP
+// call is named by neither a row's Sources nor localOnlyCalls, and when a row names a
+// file that makes no outbound call any more.
+func whatOmegaSends() []sendsRow {
+	return []sendsRow{
+		{
+			Key:   "model",
+			Short: "your messages, the files the agent reads and the system prompt go to the model provider you configured",
+			Sources: []string{
+				"harness/provider/openai.go",
+				"harness/provider/anthropic.go",
+				"harness/provider/ollama.go",
+				"harness/provider/provider.go",
+			},
+		},
+		{
+			Key:   "approval",
+			Short: "a flagged command and your operator policy go to the approval check's decision model, credentials masked",
+			Sources: []string{
+				"harness/trust/approval/reviewer.go",
+				"harness/trust/approval/judge.go",
+			},
+		},
+		{
+			Key:     "web",
+			Short:   "a web search query or a page address goes to the web tools host you configured",
+			Sources: []string{"harness/web/web_tools.go"},
+		},
+		{
+			Key:     "browser",
+			Short:   "a page address you open in the browser pane gets one request from omega",
+			Sources: []string{"harness/browser/browser.go"},
+		},
+		{
+			Key:     "mcp",
+			Short:   "a tool call to an HTTP MCP server you added goes to that server",
+			Sources: []string{"harness/mcp/mcp.go"},
+		},
+		{
+			Key:   "updates",
+			Short: "an update check or install talks to github.com",
+			Sources: []string{
+				"cmd/omega/update.go",
+				"cmd/omega/update_stage.go",
+				"cmd/omega/checksum.go",
+			},
+		},
+		{
+			Key:     "attach",
+			Short:   "an image address you paste is fetched from that address",
+			Sources: []string{"agent/api/server_images.go"},
+		},
+		{
+			Key:   "instances",
+			Short: "a saved omega connection gets a health request; the desktop tray keeps one live socket to the instance the window shows, and a window switched to a saved remote sends its chats and tool runs there",
+			Sources: []string{
+				"agent/api/server_instances.go",
+				"cmd/omega/desktop_notify.go",
+			},
+		},
+	}
+}
+
+// localOnlyCalls names the non-test Go files that make HTTP calls on this computer
+// only: omega's own server on loopback, and the shared client the rows above ride.
+// Nothing leaves through them, so no row carries them. The map is the census's
+// allowlist; a file earns its line by its reason.
+var localOnlyCalls = map[string]string{
+	"cmd/omega/main.go":            "the boot health poll and `omega health`, to the omega server on this computer",
+	"cmd/omega/desktop.go":         "the desktop window's health read of the home's own server",
+	"cmd/omega/desktop_updates.go": "the tray's read of the home's own /updates channel",
+	"cmd/omega/update_finalize.go": "the updater's own /updates/status read on the computer that runs it",
+	"llm/provider.go":              "the shared HTTP client every row rides; it makes no call of its own",
+	"llm/retry.go":                 "the shared retry wrapper every row rides; it makes no call of its own",
+}
+
 // settingGroups builds the full knob inventory from a config.
 func settingGroups(cfg *Config) []core.SettingsGroup {
 	def := defaultConfig()

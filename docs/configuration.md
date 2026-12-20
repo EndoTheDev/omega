@@ -72,6 +72,21 @@ an instance with the `/chat` `provider` field (see [api.md](api.md)). A
 provider save re-points the running server on the spot - the list and the
 pick are live, no restart.
 
+## The first-start question (sends.yaml)
+
+`omega setup` shows the short list of what omega sends (`whatOmegaSends` in
+`cmd/omega/settings.go`) and asks once: is that all right? The question comes
+before the provider prompts, because the provider's live model list is the
+first thing that sends the API key off this computer. The answer lands in
+`<home>/config/sends.yaml`:
+
+    answer: yes
+    at: 2026-01-01T00:00:00Z
+
+The file's presence is the record: a home that carries it is not asked again,
+whatever the answer. The question sends nothing. The full page is in the
+settings pane: What omega sends.
+
 ## Module toggles
 
 The opinionated capsules (kanban, cron, delegate, mcp, trust,

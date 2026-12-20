@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/EndoTheDev/omega/harness/provider"
 )
@@ -68,8 +69,12 @@ func cmdSetup() error {
 	return s.Run()
 }
 
-// Run drives the whole wizard.
+// Run drives the whole wizard. The question about what omega sends comes first: the
+// provider's live model list is the first thing that sends the key off this computer.
 func (s *setupSession) Run() error {
+	if err := s.askWhatOmegaSends(); err != nil {
+		return err
+	}
 	pick, err := s.pickProvider()
 	if err != nil {
 		return err
@@ -218,6 +223,55 @@ func (s *setupSession) ask(prompt, def string) string {
 		return def
 	}
 	return line
+}
+
+// The first-start question about what omega sends. It is asked once: the answer lands
+// in <home>/config/sends.yaml, and a home that carries the file is not asked again.
+
+// sendsRecordPath is the answer's file, beside config.yaml.
+func sendsRecordPath() string { return omegaHome() + "/config/sends.yaml" }
+
+// sendsAsked reports whether the operator has answered the question in this home.
+func sendsAsked() bool {
+	_, err := os.Stat(sendsRecordPath())
+	return err == nil
+}
+
+// askWhatOmegaSends prints the short list and asks once. An end of input with no line
+// records nothing, so the question waits for the next start.
+func (s *setupSession) askWhatOmegaSends() error {
+	if sendsAsked() {
+		return nil
+	}
+	fmt.Fprintf(s.out, "\nwhat omega sends\n")
+	for _, row := range whatOmegaSends() {
+		fmt.Fprintf(s.out, "  - %s\n", row.Short)
+	}
+	fmt.Fprintf(s.out, "everything else stays on this computer. the full page is in settings: \"What omega sends\"\n")
+	fmt.Fprintf(s.out, "is that all right? [y/N]: ")
+	line, readErr := s.in.ReadString('\n')
+	answer := strings.ToLower(strings.TrimSpace(line))
+	if answer == "" && readErr != nil {
+		return nil
+	}
+	verdict := "no"
+	if answer == "y" || answer == "yes" {
+		verdict = "yes"
+	}
+	if err := os.MkdirAll(omegaHome()+"/config", 0o755); err != nil {
+		return fmt.Errorf("create config dir: %w", err)
+	}
+	record := "# written once by `omega setup`: the answer to the question about what omega sends\n" +
+		"answer: " + verdict + "\n" +
+		"at: " + time.Now().UTC().Format(time.RFC3339) + "\n"
+	if err := os.WriteFile(sendsRecordPath(), []byte(record), 0o600); err != nil {
+		return fmt.Errorf("write the sends answer: %w", err)
+	}
+	fmt.Fprintf(s.out, "recorded: %s\n", verdict)
+	if verdict == "no" {
+		fmt.Fprintf(s.out, "omega has no switch to turn a sending part off; the page in settings names each one.\n")
+	}
+	return nil
 }
 
 // writeSetupConfig writes the fresh config.yaml under the home's
