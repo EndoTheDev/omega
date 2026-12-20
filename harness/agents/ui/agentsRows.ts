@@ -122,11 +122,6 @@ export function agentActingModeLabel(mode: ActingMode): string {
   }
 }
 
-/** the one-word badge the chat shows beside the agent's name (the mode token). */
-export function agentActingBadge(a: Pick<OmegaAgent, "acting_mode">): string {
-  return agentActingModeOf(a);
-}
-
 /** the feature list a switch renders: the roster row's features, deduped in order. */
 export function agentFeatures(a: Pick<OmegaAgent, "features">): string[] {
   return [...new Set(a.features ?? [])];

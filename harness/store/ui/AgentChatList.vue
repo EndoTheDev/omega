@@ -73,8 +73,9 @@
                 :title="c.id">{{ chatTitle(c) }}</span>
               <span class="agentchat-chat-agent">{{ c.agent }}</span>
               <span
+                v-if="agentActingModeByName(c.agent)"
                 class="agentchat-acting"
-                :title="`acting mode: ${agentActingModeLabel(agentActingModeOfByName(c.agent))}`">{{ agentActingBadgeByName(c.agent) }}</span>
+                :title="`acting mode: ${agentActingModeLabel(agentActingModeByName(c.agent) as ActingMode)}`">{{ agentActingModeByName(c.agent) }}</span>
               <span
                 v-if="chatAge(c)"
                 class="agentchat-chat-time">{{ chatAge(c) }}</span>
@@ -111,7 +112,7 @@
               </button>
               <span
                 class="agentchat-acting"
-                :title="`acting mode: ${agentActingModeLabel(agentActingModeOf(group.agent))}`">{{ agentActingBadge(group.agent) }}</span>
+                :title="`acting mode: ${agentActingModeLabel(agentActingModeOf(group.agent))}`">{{ agentActingModeOf(group.agent) }}</span>
               <span
                 v-if="group.agent.name === DefaultAgentName"
                 class="agentchat-main-badge"
@@ -263,7 +264,6 @@
     AGENT_FORM_OPEN_EVENT,
     AGENTS_CHANGED_EVENT,
     SESSION_TITLE_EVENT,
-    agentActingBadge,
     agentActingModeLabel,
     agentActingModeOf,
     agentChatRows,
@@ -278,6 +278,7 @@
     orderAgentChatGroups,
     pinnedAgentChats,
     visibleAgentChats,
+    type ActingMode,
     type AgentChatGroup,
     type AgentChatRow,
     type OmegaAgent,
@@ -350,12 +351,10 @@
     return rows.map(applyOverride);
   }
 
-  /** the roster row's acting mode, read from the loaded agent list. */
-  function agentActingModeOfByName(name: string) {
-    return agentActingModeOf(agents.value.find((a) => a.name === name) ?? {});
-  }
-  function agentActingBadgeByName(name: string): string {
-    return agentActingBadge({ acting_mode: agentActingModeOfByName(name) });
+  /** the roster row's acting mode, or null until the agent list loads. */
+  function agentActingModeByName(name: string): ActingMode | null {
+    const row = agents.value.find((a) => a.name === name);
+    return row ? agentActingModeOf(row) : null;
   }
 
   const orderedGroups = computed<AgentChatGroup[]>(() =>

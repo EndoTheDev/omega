@@ -118,6 +118,7 @@ type planGate struct {
 	asked     chan string
 	release   chan bool
 	gateCalls int32
+	planCalls int32
 	mu        sync.Mutex
 	plan      string
 }
@@ -128,6 +129,7 @@ func (g *planGate) Gate(context.Context, string, map[string]any) (string, error)
 }
 
 func (g *planGate) ApprovePlan(_ context.Context, plan string) error {
+	atomic.AddInt32(&g.planCalls, 1)
 	g.mu.Lock()
 	g.plan = plan
 	g.mu.Unlock()
@@ -225,6 +227,93 @@ func TestDryRunShowsPlanAndRunsOnlyAfterTheClick(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestDryRunOneClickStartsTheWholeRun: a run whose plan spans two tool-call batches asks
+// the operator once. After the one click both batches run, and the ordinary approval
+// check guards every call; no second plan card is raised.
+func TestDryRunOneClickStartsTheWholeRun(t *testing.T) {
+	var ranMut, ranRead int32
+	provider := testutil.NewScripts[agent.Provider]("fake",
+		[]core.ProviderStreamEvent{
+			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "shell.run", Arguments: map[string]any{"command": "echo one"}}},
+			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
+		},
+		[]core.ProviderStreamEvent{
+			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c2", Name: "shell.run", Arguments: map[string]any{"command": "echo two"}}},
+			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "both steps ran"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+	)
+	gate := &planGate{asked: make(chan string, 2), release: make(chan bool, 1)}
+	events := make(chan core.Event, 256)
+	done := make(chan struct{})
+	go func() {
+		defer close(events)
+		defer close(done)
+		Loop{}.Run(context.Background(), agent.LoopOptions{
+			Provider:   provider,
+			Messages:   []core.Message{core.NewUser("say one then two")},
+			Tools:      actingTools(&ranMut, &ranRead),
+			ActingMode: agent.ActingDryRun,
+			Approvals:  gate,
+			Events:     events,
+		})
+	}()
+
+	var plan string
+	select {
+	case plan = <-gate.asked:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("the dry-run plan never reached the operator")
+	}
+	if !strings.Contains(plan, "echo one") {
+		t.Errorf("plan = %q, want the first step's command", plan)
+	}
+	if atomic.LoadInt32(&ranMut) != 0 {
+		t.Fatalf("a dry-run call ran before the operator's click")
+	}
+	gate.release <- true
+
+	var results []core.ToolResult
+	deadline := time.After(testWaitTimeout)
+drain:
+	for {
+		select {
+		case e, ok := <-events:
+			if !ok {
+				break drain
+			}
+			if tr, ok := e.(core.ToolResultEvent); ok {
+				results = append(results, tr.Message)
+			}
+		case extra := <-gate.asked:
+			t.Errorf("a second plan card was raised in the same run: %q", extra)
+			gate.release <- false
+		case <-deadline:
+			t.Fatal("the run never finished after the plan was approved")
+		}
+	}
+	<-done
+
+	if got := atomic.LoadInt32(&gate.planCalls); got != 1 {
+		t.Errorf("plan cards raised = %d, want 1 for the whole run", got)
+	}
+	if atomic.LoadInt32(&ranMut) != 2 {
+		t.Errorf("commands ran %d time(s) after the one click, want 2", ranMut)
+	}
+	if got := atomic.LoadInt32(&gate.gateCalls); got != 2 {
+		t.Errorf("approval gate guarded %d call(s), want 2 - one per step", got)
+	}
+	if len(results) != 2 {
+		t.Fatalf("tool results = %d, want 2", len(results))
+	}
+	if results[0].Content != "ran echo one" || results[1].Content != "ran echo two" {
+		t.Errorf("results = [%q, %q], want both commands' output", results[0].Content, results[1].Content)
 	}
 }
 

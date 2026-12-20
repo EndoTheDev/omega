@@ -248,9 +248,10 @@ of it: the two settings resolve independently.
   change something never runs and answers with the reason, and the agent is told
   to say so when it cannot act.
 - `dry-run`: the agent shows its plan and the commands it would run. Nothing
-  runs: every tool-call batch is held behind a plan card, and the operator starts
-  it with one click (approve). After that click each call runs through the
-  approval check of today, step by step. Deny, typed guidance, expiry, skip, a
+  runs: the run's plan is held behind one plan card, and the operator starts
+  it with one click (approve). After that click every step of the run goes
+  through the approval check of today; a later batch in the same run raises no
+  second card. Deny, typed guidance, expiry, skip, a
   scheduled or delegated run, and an unmounted or switched-off approval gate all
   leave the plan unstarted and nothing runs (fail-closed).
 

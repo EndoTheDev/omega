@@ -143,6 +143,9 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 	// declare themselves read-only. Every cut name rides the prompt fold, and a call
 	// naming one still answers the mode's refusal instead of "unknown tool".
 	acting := agent.ActingModeOrDefault(opts.ActingMode)
+	// One click per run: the first approved plan latches, so later batches of the same
+	// run go straight through the ordinary approval check instead of raising a new card.
+	dryRunApproved := false
 	var actingFold []string
 	var actingCut map[string]bool
 	if acting == agent.ActingExplainOnly {
@@ -333,7 +336,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 				opts.Logger.Printf("resume: landing %d unanswered call(s) from the saved wire", len(calls))
 			}
 			var landed, outstanding int
-			messages, landed, outstanding = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: calls, pre: plans}, newPhaseMeter(), messages, turns, actingCut)
+			messages, landed, outstanding = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: calls, pre: plans}, newPhaseMeter(), messages, turns, actingCut, &dryRunApproved)
 			if landed == 0 && outstanding > 0 {
 				// Every call converted to a background dispatch: this run re-enters when the
 				// first result settles, exactly like a live turn whose calls all flipped.
@@ -513,7 +516,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		opts.Events <- assistantEvent
 
 		var landed, outstanding int
-		messages, landed, outstanding = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: toolCalls}, meter, messages, turns, actingCut)
+		messages, landed, outstanding = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: toolCalls}, meter, messages, turns, actingCut, &dryRunApproved)
 
 		if landed == 0 {
 			// The turn produced no calls to re-enter on, so this is the run's natural end -
@@ -565,7 +568,7 @@ type callBatch struct {
 // turn re-enters on nothing) and how many are still pending (converted or dispatched). The
 // approval gate reads this turn's conversation snapshot: a detector judging CALL PROVENANCE
 // needs the human's own words, and this is the one place that has them.
-func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSink, tools map[string]core.Tool, gated map[string]string, sessionID string, yieldReady bool, batch callBatch, meter *phaseMeter, messages []core.Message, turn int, actingCut map[string]bool) ([]core.Message, int, int) {
+func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSink, tools map[string]core.Tool, gated map[string]string, sessionID string, yieldReady bool, batch callBatch, meter *phaseMeter, messages []core.Message, turn int, actingCut map[string]bool, dryRunApproved *bool) ([]core.Message, int, int) {
 	acting := agent.ActingModeOrDefault(opts.ActingMode)
 	toolCalls := batch.calls
 	conversation := conversationSnapshot(messages)
@@ -575,8 +578,9 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 	// Dry run: show the plan and wait for the operator's one click before any call
 	// runs. A refused plan fills every planned call's result with the refusal (the
 	// lane-1 pre path) so nothing executes and the run still answers; a started plan
-	// falls through to the ordinary path where the approval gate guards every step.
-	if acting == agent.ActingDryRun {
+	// latches for the run and falls through to the ordinary path where the approval
+	// gate guards every step.
+	if acting == agent.ActingDryRun && (dryRunApproved == nil || !*dryRunApproved) {
 		var planned []core.ToolCall
 		var plannedIdx []int
 		for i, call := range toolCalls {
@@ -605,6 +609,8 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 				if opts.Logger != nil {
 					opts.Logger.Printf("dry-run plan not started: %v", planErr)
 				}
+			} else if dryRunApproved != nil {
+				*dryRunApproved = true
 			}
 		}
 	}

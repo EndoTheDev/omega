@@ -4,9 +4,9 @@ package store
 import (
 	"context"
 	"fmt"
-	"github.com/EndoTheDev/omega/agent"
 	"strings"
 
+	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
 )
 

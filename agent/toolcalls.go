@@ -385,7 +385,13 @@ func (b *YieldBoard) Tools() map[string]core.Tool {
 		if run == nil {
 			continue
 		}
-		out[spec.Name] = core.Tool{Description: spec.Description, Parameters: params, Run: run}
+		out[spec.Name] = core.Tool{
+			Description: spec.Description,
+			Parameters:  params,
+			Run:         run,
+			// list and get only read the ledger; wait blocks and cancel changes a call.
+			ReadOnly: spec.Name == "toolcalls.list" || spec.Name == "toolcalls.get",
+		}
 	}
 	return out
 }

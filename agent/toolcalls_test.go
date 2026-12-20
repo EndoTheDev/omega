@@ -20,6 +20,23 @@ import (
 // testWaitTimeout bounds poll-until-true waits: it catches a HANG, not a slow machine.
 const testWaitTimeout = 30 * time.Second
 
+// TestToolcallListAndGetAreReadOnly: list and get only read the ledger; wait blocks and
+// cancel changes a call, so they are not marked read-only.
+func TestToolcallListAndGetAreReadOnly(t *testing.T) {
+	board := agent.NewYieldBoard(agent.NewMemYieldLedger())
+	tools := board.Tools()
+	for name, want := range map[string]bool{
+		"toolcalls.list":   true,
+		"toolcalls.get":    true,
+		"toolcalls.wait":   false,
+		"toolcalls.cancel": false,
+	} {
+		if got := tools[name].ReadOnly; got != want {
+			t.Errorf("%s ReadOnly = %v, want %v", name, got, want)
+		}
+	}
+}
+
 // TestToolcallsWaitReturnsSettledSubset: wait returns what settled and names what still
 // runs; it holds the line until the timeout when a call has not settled yet.
 func TestToolcallsWaitReturnsSettledSubset(t *testing.T) {
