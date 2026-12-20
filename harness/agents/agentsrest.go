@@ -271,7 +271,7 @@ func (ar *agentRoutes) handleAgents(w http.ResponseWriter, r *http.Request) {
 			}
 			if err := agent.UpdateAgentConfigLayer(ar.home, name, updates); err != nil {
 				// A failed save changes nothing: the half-built home goes with the error.
-				_ = os.RemoveAll(agent.AgentDir(ar.home, name))
+				_ = agent.RemoveAgentDir(agent.AgentDir(ar.home, name))
 				httpError(w, http.StatusConflict, "create agent: %v", err)
 				return
 			}
@@ -326,7 +326,7 @@ func (ar *agentRoutes) cloneAgent(from, to, description string) error {
 	}
 	if err := ar.retagClonedSessions(from, to); err != nil {
 		dir := agent.AgentDir(ar.home, to)
-		if rmErr := os.RemoveAll(dir); rmErr != nil {
+		if rmErr := agent.RemoveAgentDir(dir); rmErr != nil {
 			return fmt.Errorf("%w: %v (and the half-built %s could not be removed: %v - delete it by hand, folder presence registers an agent)", errCloneStoreTag, err, dir, rmErr)
 		}
 		return fmt.Errorf("%w: %v", errCloneStoreTag, err)
@@ -449,7 +449,16 @@ func (ar *agentRoutes) handleAgentDelete(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	sessions := ar.sessionCount(r.Context(), name)
-	// release the home's cached store handle BEFORE the removal.
+	// close everything omega holds on this home BEFORE the removal: the wake child, the
+	// host's run cache (the agent's store and log writer), then the router's cached
+	// store handle.
+	if ar.machine != nil {
+		ar.machine.StopForDelete(name)
+		if err := ar.machine.releaseRuns(name); err != nil {
+			httpError(w, http.StatusInternalServerError, "delete agent: %v", err)
+			return
+		}
+	}
 	if forget, ok := ar.mountedStore().(agent.AgentHomeForgetter); ok {
 		forget.ForgetHome(name)
 	}
@@ -458,6 +467,8 @@ func (ar *agentRoutes) handleAgentDelete(w http.ResponseWriter, r *http.Request)
 		switch {
 		case errors.Is(err, agent.ErrAgentHomeLocked):
 			httpError(w, http.StatusConflict, "%s", err.Error())
+		case errors.Is(err, agent.ErrAgentHomeInUse):
+			httpError(w, http.StatusConflict, "%v", err)
 		case errors.Is(err, agent.ErrAgentNotExist):
 			httpError(w, http.StatusNotFound, "unknown agent")
 		case errors.As(err, &scaffold):

@@ -115,6 +115,14 @@ func (p *Plugin) SetDisabledAgents(names []string) {
 	}
 }
 
+// SetRunReleaser installs the host's one-name run-cache release (the host holds the
+// per-agent store and log handles). Before Mount it is a no-op.
+func (p *Plugin) SetRunReleaser(fn func(string) error) {
+	if p.machine != nil {
+		p.machine.SetRunReleaser(fn)
+	}
+}
+
 // Dismount releases the mounted evidence ledger. The mount keeps the ledger's database
 // open for the process's lifetime - beyond-Context state the journal cannot see.
 // Nil-safe: Close before a mount (or twice) closes nothing.

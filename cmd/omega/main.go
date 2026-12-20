@@ -677,9 +677,14 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 	var setTerminalWorkspace func(string)
 	// setAgentPromptHook is the HTTP channel plugin's serving-agent hot knob.
 	var setAgentPromptHook func(string, int)
+	// The host's per-agent run cache: the api server builds each home's run through it,
+	// and the agents capsule releases one name through it before a delete removes the
+	// home's folder (the cache holds the store and log handles).
+	runs := newAgentRuns(configPath, appendPrompts, trust)
 	for _, p := range plugins {
 		if cp, ok := p.(*agents.Plugin); ok {
 			setAgents = cp.SetDisabledAgents
+			cp.SetRunReleaser(runs.release)
 		}
 		if fp, ok := p.(*files.Plugin); ok {
 			setFilesWorkspace = fp.SetDefaultWorkspace
@@ -687,7 +692,7 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 		if hp, ok := p.(*api.Plugin); ok {
 			setChannelWorkspace = hp.SetDefaultWorkspace
 			setAgentPromptHook = hp.SetAgentPromptConfig
-			hp.SetAgentRunFactory(agentRunFactory(configPath, appendPrompts, trust))
+			hp.SetAgentRunFactory(runs.agent)
 		}
 		if tp, ok := p.(*terminal.Plugin); ok {
 			setTerminalWorkspace = tp.SetDefaultWorkspace

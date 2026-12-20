@@ -305,3 +305,60 @@ func TestScoutCapturesReachTheDeveloperRoute(t *testing.T) {
 		t.Fatalf("an unknown session answered %d records, want none", ghost.Returned)
 	}
 }
+
+// TestAgentRunsReleaseClosesOneHome pins the delete route's one-name release: after
+// release, that home's store and log writer are closed and the folder removes on
+// Windows, while another cached home stays built.
+func TestAgentRunsReleaseClosesOneHome(t *testing.T) {
+	home, configPath := scoutTestHome(t)
+	if err := os.WriteFile(configPath, []byte(
+		"provider:\n  type: ollama\n  model_name: daemon-model\n"+
+			"system_prompt: daemon prompt\nmax_turns: 3\nserver:\n  port: 8099\n"+
+			"logging:\n  enabled: true\n",
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.ScaffoldAgent(home, "pilot", "second duty"); err != nil {
+		t.Fatalf("scaffold pilot: %v", err)
+	}
+	if err := os.WriteFile(agent.AgentConfigPath(home, "pilot"), []byte(
+		"provider:\n  model_name: pilot-model\nsystem_prompt: pilot prompt\nmax_turns: 4\n",
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	build := &agentRuns{}
+	if _, err := build.agent(context.Background(), "scout"); err != nil {
+		t.Fatalf("build scout: %v", err)
+	}
+	if _, err := build.agent(context.Background(), "pilot"); err != nil {
+		t.Fatalf("build pilot: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := build.close(); err != nil {
+			t.Errorf("close agent mounts: %v", err)
+		}
+	})
+	// The built scout holds its own store and log writer open.
+	for _, rel := range []string{"data/omega.db", "scout.log"} {
+		if _, err := os.Stat(filepath.Join(agent.AgentDir(home, "scout"), filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("built scout holds no %s: %v", rel, err)
+		}
+	}
+
+	if err := build.release("scout"); err != nil {
+		t.Fatalf("release scout: %v", err)
+	}
+	if _, ok := build.built["scout"]; ok {
+		t.Fatal("release left the scout entry in the cache")
+	}
+	if _, ok := build.built["pilot"]; !ok {
+		t.Fatal("release dropped an unrelated cached agent")
+	}
+	if err := agent.DeleteAgentHome(home, "scout"); err != nil {
+		t.Fatalf("delete scout after release: %v (a handle stayed open)", err)
+	}
+	if _, err := os.Stat(agent.AgentDir(home, "scout")); !os.IsNotExist(err) {
+		t.Fatalf("scout home survived the delete (err = %v)", err)
+	}
+}

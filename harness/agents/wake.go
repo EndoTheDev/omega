@@ -92,9 +92,12 @@ func (m *Machine) Wake(name, message, model string) error {
 		m.mu.Unlock()
 		return ErrAwake
 	}
-	m.live[name] = func() {} // placeholder replaced when the child arms
+	// Arm the real cancel BEFORE the goroutine starts, so a Sleep racing the spawn
+	// still stops the wake.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(m.cfg.Timeout())*time.Second)
+	m.live[name] = cancel
 	m.mu.Unlock()
-	go m.runWake(p, message, model)
+	go m.runWake(ctx, cancel, p, message, model)
 	return nil
 }
 
@@ -107,8 +110,23 @@ func (m *Machine) Sleep(name string) {
 	}
 }
 
-func (m *Machine) runWake(p agent.Profile, message, model string) {
+// wakeStopTimeout bounds how long a delete waits for a killed wake child to exit and
+// drop its handles on the agent home.
+const wakeStopTimeout = 5 * time.Second
+
+// StopForDelete ends the agent's wake child and waits (bounded) for it to exit, so the
+// child's store and log handles are closed before the home folder is removed.
+func (m *Machine) StopForDelete(name string) {
+	m.Sleep(name)
+	deadline := time.Now().Add(wakeStopTimeout)
+	for m.LiveWake(name) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (m *Machine) runWake(ctx context.Context, cancel context.CancelFunc, p agent.Profile, message, model string) {
 	defer func() {
+		cancel()
 		m.mu.Lock()
 		delete(m.live, p.Name)
 		m.mu.Unlock()
@@ -127,8 +145,6 @@ func (m *Machine) runWake(p agent.Profile, message, model string) {
 		args = append(args, message)
 	}
 	timeout := time.Duration(m.cfg.Timeout()) * time.Second
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Dir = p.Dir
 	// Environment: the ROOT home.
@@ -149,9 +165,6 @@ func (m *Machine) runWake(p agent.Profile, message, model string) {
 		cmd.Stdout = log
 		cmd.Stderr = log
 	}
-	m.mu.Lock()
-	m.live[p.Name] = cancel
-	m.mu.Unlock()
 
 	cmd.Cancel = func() error { // sleep button + timeout fence: terminate
 		if cmd.Process != nil {
