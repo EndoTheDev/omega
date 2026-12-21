@@ -108,9 +108,21 @@ task_by_title() {
 
 # js_click <selector>: one DOM click on the first match (selectors use
 # UNQUOTED attribute values - the printf lands inside a JS double
-# quoted string).
+# quoted string). Returns non-zero when the selector matched nothing:
+# a click that never landed must not read as "the drawer stayed".
+# JS_CLICK_SEL names the selector a caller's miss line reports.
 js_click() {
-  js "$(printf '(()=>{const e=document.querySelector("%s");if(!e) return 0;e.click();return 1})()' "$1")" >/dev/null
+  local hit
+  JS_CLICK_SEL="$1"
+  hit=$(js "$(printf '(()=>{const e=document.querySelector("%s");if(!e) return 0;e.click();return 1})()' "$1")" 2>&1 \
+    | tail -1 | tr -d '"\r')
+  [ "$hit" = "1" ]
+}
+
+# js_line <script>: one eval whose LAST output line is printed unquoted
+# (the diagnostic reader; never dies).
+js_line() {
+  js "$1" 2>&1 | tail -1 | tr -d '\r' | sed 's/^"//; s/"$//'
 }
 
 # js_click_card <id>: click the card with the id (the click trails a
@@ -229,18 +241,50 @@ wait_js '(()=>{const k=[...document.querySelectorAll(".event-row .event-kind")].
 step "ok: comment posted, event trail renders created/edited/comment"
 
 # ---- d: DELETE - the drawer's danger zone, card gone everywhere -------------
+# drawer_close_dump <arm_ms> <confirm_ms>: one diagnosis block on stderr for a
+# red at the drawer-close wait. The bare timeout named only "(last: false)":
+# a confirm click that never landed, a confirm that disarmed, and a drawer
+# that stayed all read the same. The arm -> confirm gap is load-bearing (the
+# drawer's confirm disarms after 6000 ms), and a fresh GET of the row splits
+# the wire from the paint (404 = the delete landed, 200 = it never left).
+drawer_close_dump() {
+  local arm_ms="$1" confirm_ms="$2" out
+  printf '%s [journey] drawer-close diagnostics: arm->confirm gap %sms (disarm timer 6000ms)\n' \
+    "$(date +%H:%M:%S)" "$((confirm_ms - arm_ms))" >&2
+  printf '%s [journey]   .drawer: %s\n' "$(date +%H:%M:%S)" \
+    "$(js_line '(()=>{const d=document.querySelector(".drawer");return d?("present class=["+(d.className||"")+"]"):"absent"})()')" >&2
+  printf '%s [journey]   confirm strip: %s\n' "$(date +%H:%M:%S)" \
+    "$(js_line '(()=>{const a=!!document.querySelector(".drawer-confirm-actions");const t=document.querySelector(".drawer-confirm-text");return "confirm-actions="+a+" confirm-text="+(t?("["+(t.textContent||"").trim()+"]"):"<absent>")})()')" >&2
+  printf '%s [journey]   card %s still in the document: %s\n' "$(date +%H:%M:%S)" "$A" \
+    "$(js_line "(()=>{return [...document.querySelectorAll('.card')].some(x=>x.dataset.id==='$A')})()")" >&2
+  out=$(curl -s -w '\n%{http_code}' "${JOURNEY_BASE_URL}/tasks/${A}?board=${BOARD}" 2>&1)
+  printf '%s [journey]   GET /tasks/%s?board=%s -> %s body: %s\n' "$(date +%H:%M:%S)" "$A" "$BOARD" \
+    "$(printf '%s' "$out" | tail -1)" "$(printf '%s' "$out" | sed '$d' | tr -d '\r' | cut -c1-160)" >&2
+  printf '%s [journey]   visible toast/notice: %s\n' "$(date +%H:%M:%S)" \
+    "$(js_line '(()=>{const els=[...document.querySelectorAll(".notif-toast, .board-notice, [role=status]")];return els.map(e=>(e.textContent||"").trim()).filter(Boolean).join(" | ")||"<none>"})()')" >&2
+  printf '%s [journey]   console record:\n' "$(date +%H:%M:%S)" >&2
+  ab console 2>&1 | sed -n '1,40s/^/    /p' >&2
+}
+
 # card t_5a638160: the control no longer hides inside the body editor. It is
 # a drawer-level button; the confirm strip NAMES the card (id + title) and its
 # own button is the trigger. No undo exists, so the confirm is the safety.
 wait_js "(()=>{return !!document.querySelector('.drawer-danger .drawer-delete')})()" 8 ||
   die "the drawer never shows its delete control"
 step "ok: the drawer-level delete control renders without opening the body editor"
-js_click '.drawer-danger .drawer-delete'
+ARM_AT="$(date +%s%3N)"
+js_click '.drawer-danger .drawer-delete' ||
+  die "arm click missed: '$JS_CLICK_SEL' matched nothing in the document (the drawer never showed its delete control)"
 wait_js "(()=>{const t=(document.querySelector('.drawer-confirm-text')||{}).textContent||'';return t.includes('$A')&&t.includes('$NEW_TITLE')})()" 5 ||
   die "the confirm does not name the card (want id $A and title $NEW_TITLE)"
 step "ok: the confirm names the card ($A + its title)"
-js_click '.drawer-confirm-actions .drawer-delete'
-wait_js "(()=>{return !document.querySelector('.drawer')})()" 8
+CONFIRM_AT="$(date +%s%3N)"
+js_click '.drawer-confirm-actions .drawer-delete' ||
+  die "confirm click missed: '$JS_CLICK_SEL' matched nothing in the document (the confirm strip was gone $((CONFIRM_AT - ARM_AT))ms after the arm click)"
+if ! poll_js "(()=>{return !document.querySelector('.drawer')})()" 8; then
+  drawer_close_dump "$ARM_AT" "$CONFIRM_AT"
+  die "the drawer stayed open after the confirm click (the diagnostics block above names which side)"
+fi
 wait_js "(()=>{return ![...document.querySelectorAll('.card')].some(x=>x.dataset.id==='$A')})()" 8
 # the DELETE is a write the server applies: poll its own answer, never a
 # guessed second (card t_fdd12843)
