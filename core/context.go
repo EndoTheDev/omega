@@ -67,6 +67,72 @@ type Context struct {
 	// (ctxApply/ctxUndo) and a runtime re-stamp - so it carries its own lock; read it
 	// through Inventory, never as a field.
 	inv *infoLedger
+
+	// bgDrains is the register of background-work hooks a channel spawns past its
+	// request. The host drains them before DismountAll rewrites the contribution lists.
+	bgDrains *backgroundDrains
+}
+
+// backgroundDrains guards the Context's background-work hooks: one drain per owner
+// (the channel server that spawns detached title and description goroutines). The hooks
+// cancel the work and wait for it to return; DrainBackground runs them once.
+type backgroundDrains struct {
+	mu     sync.Mutex
+	closed bool
+	hooks  map[any]func()
+}
+
+// InitBackgroundDrains allocates the background-drain ledger. MountAllAPI calls it
+// before the first mount, so a channel registering its drain later lands on the ledger
+// the host drains at shutdown.
+func (c *Context) InitBackgroundDrains() {
+	if c.bgDrains == nil {
+		c.bgDrains = &backgroundDrains{hooks: map[any]func(){}}
+	}
+}
+
+// RegisterBackgroundDrain records one owner's drain hook: the call cancels and waits for
+// the background goroutines that read this Context after their request ended. A repeated
+// register under the same key replaces (the clean-idempotent rewire).
+func (c *Context) RegisterBackgroundDrain(key any, drain func()) {
+	if drain == nil {
+		return
+	}
+	b := c.bgDrains
+	if b == nil {
+		c.InitBackgroundDrains()
+		b = c.bgDrains
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return
+	}
+	if b.hooks == nil {
+		b.hooks = map[any]func(){}
+	}
+	b.hooks[key] = drain
+}
+
+// DrainBackground closes the drain set and runs every registered hook. The host calls
+// it at shutdown before DismountAll: a detached goroutine still reading the Context
+// would otherwise race the undo closures rewriting the contribution lists.
+func (c *Context) DrainBackground() {
+	b := c.bgDrains
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.closed = true
+	hooks := make([]func(), 0, len(b.hooks))
+	for _, drain := range b.hooks {
+		hooks = append(hooks, drain)
+	}
+	b.hooks = nil
+	b.mu.Unlock()
+	for _, drain := range hooks {
+		drain()
+	}
 }
 
 // infoLedger is the guarded extension inventory: one mutex for the whole slice, so a

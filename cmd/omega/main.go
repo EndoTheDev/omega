@@ -1149,6 +1149,10 @@ func (rt *serveRuntime) shutdown() {
 					fmt.Fprintf(os.Stderr, "omega: cron stop error: %v\n", err)
 				}
 			}
+			// Drain the channels' detached work before the dismount rewrites the Context
+			// contribution lists: the background goroutines outlive their request and
+			// still read those lists.
+			rt.pctx.DrainBackground()
 			if rt.reg != nil {
 				if err := agent.DismountAll(rt.reg, rt.pctx); err != nil {
 					fmt.Fprintf(os.Stderr, "omega: dismount error: %v\n", err)

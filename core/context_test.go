@@ -58,3 +58,23 @@ func TestScopedServicesIsolateProxy(t *testing.T) {
 		t.Fatal("the proxy offer did not land on the proxy")
 	}
 }
+
+// TestDrainBackgroundRunsHooksBeforeReturning pins the shutdown order: the host drains
+// every channel's background work before DismountAll rewrites the contribution lists,
+// and the drain closes the set so a late register is refused.
+func TestDrainBackgroundRunsHooksBeforeReturning(t *testing.T) {
+	ctx := &Context{}
+	ctx.InitBackgroundDrains()
+	ran := false
+	ctx.RegisterBackgroundDrain(new(int), func() { ran = true })
+	ctx.DrainBackground()
+	if !ran {
+		t.Fatal("DrainBackground returned without running the registered drain")
+	}
+	late := false
+	ctx.RegisterBackgroundDrain(new(int), func() { late = true })
+	ctx.DrainBackground()
+	if late {
+		t.Fatal("a drain registered after DrainBackground ran")
+	}
+}

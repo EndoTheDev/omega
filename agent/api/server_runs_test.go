@@ -760,3 +760,33 @@ func TestRunHubCutSlowSubscriber(t *testing.T) {
 	// unsubscribe on an unknown channel must not panic
 	h.unsubscribe(run, make(chan runFrame))
 }
+
+// TestDrainDetachedCancelsAndWaitsAtShutdown pins the server lifetime: detached session
+// work (title and description calls) is cancelled and waited for before the host
+// dismounts the Context, and once the drain begins no new detached work is admitted.
+func TestDrainDetachedCancelsAndWaitsAtShutdown(t *testing.T) {
+	var s Server
+	started := make(chan struct{})
+	finished := make(chan struct{})
+	s.goDetached(context.Background(), func(ctx context.Context) {
+		close(started)
+		<-ctx.Done()
+		close(finished)
+	})
+	select {
+	case <-started:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("detached goroutine never started")
+	}
+
+	s.DrainDetached()
+
+	select {
+	case <-finished:
+	default:
+		t.Fatal("DrainDetached returned while the detached goroutine was still running")
+	}
+	if _, _, ok := s.trackDetached(context.Background()); ok {
+		t.Fatal("detached work was admitted after the drain began")
+	}
+}

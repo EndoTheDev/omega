@@ -78,6 +78,16 @@ type Server struct {
 
 	titleModel string
 
+	// Background lifetime: the title and description goroutines outlive the request
+	// that spawned them (WithoutCancel) yet read the Context they were built on.
+	// trackDetached registers each one so DrainDetached can cancel it and wait for it
+	// before the host dismounts the Context. bgClosing closes the gate for new work.
+	bgMu      sync.Mutex
+	bgClosing bool
+	bgSeq     uint64
+	bgWG      sync.WaitGroup
+	bgCancels map[uint64]context.CancelFunc
+
 	// newSessionID mints the /sessions and /chat auto-create ids. Nil = agent.NewSessionID;
 	// a test swaps it to force the mint-failure path.
 	newSessionID func() (string, error)
@@ -175,6 +185,8 @@ func (s *Server) RewireSeams(ctx *core.Context, modmux *http.ServeMux, roots map
 	s.seams.commands = append([]core.ExtensionCommand(nil), ctx.Commands...)
 	s.seams.commandHandler = ctx.CommandHandler
 	s.seams.mu.Unlock()
+	// The host drains this server's detached work through the Context before DismountAll.
+	ctx.RegisterBackgroundDrain(s, s.DrainDetached)
 	s.subscribeVerdictCards(ctx)
 	if s.agent != nil {
 		s.agent.RefreshToolProviders(ctx)
@@ -223,6 +235,61 @@ func NewServer(a *agent.Agent, tools map[string]core.Tool, store agent.StoreProv
 		s.recoverInterruptedRuns()
 	}
 	return s
+}
+
+// trackDetached registers one detached goroutine with the server's lifetime and returns a
+// context that keeps ctx's values without its cancellation. ok is false once the drain
+// started: the caller must start nothing. release must be called when the goroutine
+// finishes.
+func (s *Server) trackDetached(ctx context.Context) (dctx context.Context, release func(), ok bool) {
+	dctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	s.bgMu.Lock()
+	if s.bgClosing {
+		s.bgMu.Unlock()
+		cancel()
+		return nil, func() {}, false
+	}
+	if s.bgCancels == nil {
+		s.bgCancels = map[uint64]context.CancelFunc{}
+	}
+	s.bgSeq++
+	id := s.bgSeq
+	s.bgCancels[id] = cancel
+	s.bgWG.Add(1)
+	s.bgMu.Unlock()
+	release = func() {
+		s.bgWG.Done()
+		cancel()
+		s.bgMu.Lock()
+		delete(s.bgCancels, id)
+		s.bgMu.Unlock()
+	}
+	return dctx, release, true
+}
+
+// goDetached spawns one tracked detached goroutine. It is refused once the drain began.
+func (s *Server) goDetached(ctx context.Context, fn func(context.Context)) {
+	dctx, release, ok := s.trackDetached(ctx)
+	if !ok {
+		return
+	}
+	go func() {
+		defer release()
+		fn(dctx)
+	}()
+}
+
+// DrainDetached closes the detached-work gate, cancels every running detached call and
+// waits for them to return. The host calls it before DismountAll so no background reader
+// is still walking the Context's contribution lists when the undo closures rewrite them.
+func (s *Server) DrainDetached() {
+	s.bgMu.Lock()
+	s.bgClosing = true
+	for _, cancel := range s.bgCancels {
+		cancel()
+	}
+	s.bgMu.Unlock()
+	s.bgWG.Wait()
 }
 
 // Mux exposes the shared route table so the shell can register its composition routes.
@@ -933,7 +1000,10 @@ func (s *Server) prepareRun(ctx context.Context, req *chatRequest, incoming []co
 	// Provisional title: the cheap state-machine check rides the same row (no second. A
 	// WAKE launch never fires it (agent-speech, not a conversation start).
 	if sessionKnown && sess.TitleState == 0 && !req.wake {
-		go s.maybeTitleSession(context.WithoutCancel(ctx), prov, *req, "", false)
+		titleProv, titleReq := prov, *req
+		s.goDetached(ctx, func(dctx context.Context) {
+			s.maybeTitleSession(dctx, titleProv, titleReq, "", false)
+		})
 	}
 
 	tools := s.tools
@@ -1625,11 +1695,15 @@ func (s *Server) persistAssistant(ctx context.Context, prov agent.Provider, req 
 			manual := sess.Label != "" && sess.TitleState == 0
 			if sess.TitleState <= 1 && !manual {
 				// the final title call writes the first description in the same model call
-				go s.maybeTitleSession(context.WithoutCancel(ctx), prov, req, lastContent, true)
+				s.goDetached(ctx, func(dctx context.Context) {
+					s.maybeTitleSession(dctx, prov, req, lastContent, true)
+				})
 			} else {
 				// title settled (or the label is manual): a chat without a description
 				// gets one, and an old description refreshes every ten operator messages
-				go s.maybeDescribeSession(context.WithoutCancel(ctx), prov, req.SessionID)
+				s.goDetached(ctx, func(dctx context.Context) {
+					s.maybeDescribeSession(dctx, prov, req.SessionID)
+				})
 			}
 		}
 	}
@@ -2229,7 +2303,9 @@ func (s *Server) handleSessionByID(w http.ResponseWriter, r *http.Request) {
 			// Opening a chat is the other door to the description: an old chat with none
 			// gets one made from its stored conversation, whichever agent owns it.
 			if sess, err := store.GetSession(r.Context(), id); err == nil && sess.Description == "" {
-				go s.maybeDescribeSession(context.WithoutCancel(r.Context()), nil, id)
+				s.goDetached(r.Context(), func(dctx context.Context) {
+					s.maybeDescribeSession(dctx, nil, id)
+				})
 			}
 		}
 		if body.Archived != nil {
