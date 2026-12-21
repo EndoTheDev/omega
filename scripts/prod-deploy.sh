@@ -297,7 +297,9 @@ done
 
 bin="$DEPLOY_STAGE/omega-$DEPLOY_VERSION-$DEPLOY_PLATFORM/omega"
 [ -x "$bin" ] || { echo "copy-boot: staged binary missing: $bin" >&2; exit 1; }
-OMEGA_HOME="$copy" OMEGA_PORT="$DEPLOY_COPY_PORT" "$bin" serve >"$log" 2>&1 &
+# The copy carries the live home's clean-stop marker: the boot must not resume the runs it
+# names, or the session files below change and the gate trips on a healthy release.
+OMEGA_HOME="$copy" OMEGA_PORT="$DEPLOY_COPY_PORT" OMEGA_RESUME_ON_START=0 "$bin" serve >"$log" 2>&1 &
 boot_pid=$!
 
 deadline=$((SECONDS + DEPLOY_COPY_TIMEOUT))

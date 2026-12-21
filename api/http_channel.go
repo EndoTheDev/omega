@@ -165,6 +165,9 @@ func (c *HTTPChannel) wire(deps core.ChannelDeps) error {
 	if c.chat != nil {
 		c.chat.PinServer(c.srv.Server)
 	}
+	// The boot resume runs LAST, once the hub is bound and every knob is set: a run launched
+	// for a session the clean stop named starts on the wired server.
+	c.srv.BootResume()
 	return nil
 }
 
@@ -192,8 +195,12 @@ func (c *HTTPChannel) SetTitleModel(configured string) {
 	}
 }
 
-// Stop shuts the HTTP server down.
+// Stop shuts the HTTP server down. Before the process ends the runs it writes the
+// clean-stop marker naming the live sessions, so the next start resumes them.
 func (c *HTTPChannel) Stop() error {
+	if c.srv != nil {
+		c.srv.CleanStop()
+	}
 	return nil
 }
 

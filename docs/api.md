@@ -412,7 +412,20 @@ survive a server restart.
 
 ### GET/POST /sessions/{id}/resume
 
-The restart lane. A boot of omega changes no chat file, starts no run, makes no
+The restart lane. A clean stop writes one marker in the omega home
+(`<home>/live-runs.json`) naming the sessions that held a live run at that
+moment; the next start reads it, removes it, and resumes those sessions' cut
+runs by themselves through the Continue path below: the lost results land
+first, the resume note lands, and the agent decides. Ephemeral sessions never
+resume, and a session named in the marker that holds no cut run gets nothing.
+Every other cut run waits for the Continue click, and a start without the
+marker (a crash, a power cut, a kill) resumes nothing. The boot log names
+every session that goes on by itself and every session that waits.
+`OMEGA_RESUME_ON_START=0` (or `false`/`off`/`no`) turns the resuming off for
+one start, for the deploy script's copy-boot step: the sessions in the marker
+are found, nothing starts, and one log line says so.
+
+A boot without the marker changes no chat file, starts no run, makes no
 model call and settles no ledger row. The chat asks the read-only question
 `GET /sessions/{id}/resume`, which answers `{"cut_run": true|false}` from the
 same traces the boot sweep reads: rows of the pending-calls ledger, calls at

@@ -80,6 +80,7 @@ bin/              Build output + local runtime (gitignored; skills/ templates tr
   data/           Databases (boot migration moves legacy home-root dbs here)
     omega.db      Session database (gitignored)
     kanban.db      Task board database (gitignored)
+  live-runs.json  Clean-stop marker: the sessions that held a live run (one-shot; the next start resumes them)
   user.md/memory.md/soul.md  Main persona files (the home root IS the main agent)
   skills/         Skill files
   agents/         Wake-agent homes (folder presence = registration)
@@ -281,9 +282,19 @@ input message through the serving shell's wake path
 (`agent/api/wakes.go`): per-home FIFO, wake on each arrival, the
 runaway guard parks a home after 25 consecutive synthetic wakes (a
 user message resets); a result whose `eph-` home closed or restarted
-away is dropped, never re-queued. The boot sweep finds the sessions a restart
-cut off and writes nothing (`agent/api/resume.go`): no chat row, no ledger row
-and no run. The chat asks `GET /sessions/{id}/resume` (`{"cut_run": bool}`)
+away is dropped, never re-queued. The clean stop writes one marker in the
+omega home (`<home>/live-runs.json`): the ids of the sessions that held a live
+run at that moment (the server's hub), replaced at every stop before the runs
+end. The next start reads it and removes it (`agent/api/resume.go`): the named
+sessions that hold a cut run go on by themselves through the Continue path -
+the lost results land first, the note lands, and the agent decides - and the
+boot logs one line naming every session that goes on by itself and every
+session that waits. A start without the marker (a crash, a power cut, a kill)
+resumes nothing: every cut run waits, and the boot writes no chat row, no
+ledger row and starts no run. `OMEGA_RESUME_ON_START=0` turns the resuming off
+for one start (the deploy script's copy-boot step sets it) and logs one line
+that says so. Ephemeral sessions never resume. The chat asks
+`GET /sessions/{id}/resume` (`{"cut_run": bool}`)
 from the same traces - the pending-calls ledger, the last assistant message's
 calls that no result answered, and the question cards; a question that waits
 for an answer alone makes no line, and an ephemeral chat gets none. The

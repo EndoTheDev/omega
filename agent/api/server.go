@@ -231,9 +231,6 @@ func NewServer(a *agent.Agent, tools map[string]core.Tool, store agent.StoreProv
 	}
 	s.registerRoutes(s.mux)
 	s.serve = http.HandlerFunc(s.serveModuleRescue)
-	if a != nil {
-		s.recoverInterruptedRuns()
-	}
 	return s
 }
 
