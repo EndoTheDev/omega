@@ -228,8 +228,9 @@ func (s *Server) planResume(sessionID string, pending []agent.PendingCall, quest
 	return out
 }
 
-// applyResumePlan applies a started Continue's ledger writes: the consumed rows leave and an
-// inline waiting question's call stays pending for the answering path.
+// applyResumePlan applies a Continue's ledger writes once the run slot is taken, before
+// the run starts: the consumed rows leave and an inline waiting question's call stays
+// pending for the answering path.
 func (s *Server) applyResumePlan(sessionID string, plan resumePlan) {
 	lgr := s.Logger()
 	for _, pc := range plan.settle {
@@ -294,7 +295,8 @@ func (s *Server) continueRun(w http.ResponseWriter, id string) {
 	// The note rides the run: queued before launch so it lands at the first turn boundary,
 	// after the lost results the run's first turn persists.
 	s.steers.push(id, queuedWake, []core.Message{core.NewUser(resumeNoteText)})
-	if _, err := s.launchResume(id, plan.calls); err != nil {
+	settle := func() { s.applyResumePlan(id, plan) }
+	if _, err := s.launchResume(id, plan.calls, settle); err != nil {
 		var re *runError
 		if errors.As(err, &re) {
 			http.Error(w, re.msg, re.code)
@@ -303,7 +305,6 @@ func (s *Server) continueRun(w http.ResponseWriter, id string) {
 		}
 		return
 	}
-	s.applyResumePlan(id, plan)
 	writeJSON(w, http.StatusOK, map[string]any{"started": true})
 }
 
@@ -356,7 +357,12 @@ func (s *Server) resumeAnswered(card core.QuestionPrompt, _ core.QuestionAnswer)
 		return
 	}
 	s.steers.push(card.SessionID, queuedWake, []core.Message{core.NewUser(resumeNoteText)})
-	if _, err := s.launchResume(card.SessionID, []agent.ResumeCall{{ToolCall: call}}); err != nil {
+	settle := func() {
+		if err := s.yieldLedger.Settle(card.SessionID, card.CallID); err != nil && lgr != nil {
+			lgr.Errorf("answer settle %s (%s): %v", call.Name, call.ID, err)
+		}
+	}
+	if _, err := s.launchResume(card.SessionID, []agent.ResumeCall{{ToolCall: call}}, settle); err != nil {
 		// The decision did not start: say it in the chat and keep the ledger row, so the next
 		// boot still owns the call instead of the answer vanishing into a log line.
 		s.steers.push(card.SessionID, queuedWake, []core.Message{core.NewUser(answerNotStartedText)})
@@ -365,18 +371,23 @@ func (s *Server) resumeAnswered(card core.QuestionPrompt, _ core.QuestionAnswer)
 		}
 		return
 	}
-	if err := s.yieldLedger.Settle(card.SessionID, card.CallID); err != nil && lgr != nil {
-		lgr.Errorf("answer settle %s (%s): %v", call.Name, call.ID, err)
-	}
 }
 
-// launchResume starts a run from the saved wire whose first turn executes plans.
-func (s *Server) launchResume(sessionID string, plans []agent.ResumeCall) (bool, error) {
+// launchResume starts a run from the saved wire whose first turn executes plans. settle
+// (nil = none) runs once the run slot is taken and BEFORE the run starts: the run's first
+// result write and a handler write are two SQLite writers on one store file, and concurrent
+// they lose with SQLITE_BUSY under WAL (the result line is rolled back and the turn's
+// result vanishes). A prepare that fails writes nothing, so the ledger rows stay pending
+// for the next boot.
+func (s *Server) launchResume(sessionID string, plans []agent.ResumeCall, settle func()) (bool, error) {
 	ctx := context.WithoutCancel(s.bootCtx)
 	req := chatRequest{SessionID: sessionID, wake: true, resumeCalls: plans}
 	cr, err := s.prepareRun(ctx, &req, nil)
 	if err != nil {
 		return false, err
+	}
+	if settle != nil {
+		settle()
 	}
 	s.launchRun(ctx, cr.run, cr.prov, cr.messages, cr.tools, req)
 	return true, nil
