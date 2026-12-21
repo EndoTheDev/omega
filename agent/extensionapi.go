@@ -54,6 +54,7 @@ func MountAllAPI(plugins []Plugin, ctx *Context, refusals core.RefusalSink, disa
 	}
 	ctx.InitInventory()
 	ctx.InitServices()
+	ctx.InitBackgroundDrains()
 	enabled, err := filterDisabled(plugins, disabled)
 	if err != nil {
 		return nil, err
