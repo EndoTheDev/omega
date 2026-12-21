@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,10 +46,11 @@ func TestWakeGuardParksAt25AndResets(t *testing.T) {
 	}
 }
 
-// TestBootRecoveryInjectsTimeoutResults: the simulated restart. A ledger row with no
-// question behind it cannot know whether the call ran, so the resume run lands the
-// interrupted result - the run continues from the saved wire and the agent decides.
-func TestBootRecoveryInjectsTimeoutResults(t *testing.T) {
+// TestBootSweepLeavesAPendingCallWaitingForContinue: the simulated restart. A ledger row
+// with no question behind it cannot know whether the call ran, and the boot sweep changes
+// nothing: the row stays, no run starts and the chat stays byte-identical. The operator's
+// Continue click starts the run, which lands the interrupted result and the one note.
+func TestBootSweepLeavesAPendingCallWaitingForContinue(t *testing.T) {
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -69,14 +71,32 @@ func TestBootRecoveryInjectsTimeoutResults(t *testing.T) {
 	a := agent.NewAgent(prov, nil, 0)
 	a.SetLoopProvider(loop.Loop{})
 	s := NewServer(a, nil, st, nil, nil, nil)
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
 
-	// The sweep runs synchronously inside NewServer. Both facts are read as RECORDS, never
-	// polled - the resume run's live slot measures 2-4ms, shorter than any poll interval.
-	if left := s.yieldLedger.All(); len(left) != 0 {
-		t.Fatalf("boot sweep left entries: %+v", left)
+	// The sweep is synchronous inside NewServer: read the records, never poll.
+	if left := s.yieldLedger.All(); len(left) != 1 || left[0].CallID != "cLost" {
+		t.Fatalf("boot sweep changed the ledger: %+v, want the one cLost row untouched", left)
+	}
+	if n := s.wakeLaunchCount("s1"); n != 0 {
+		t.Fatalf("boot sweep launched %d runs, want 0 until Continue", n)
+	}
+	if got := prov.calls.Load(); got != 0 {
+		t.Fatalf("boot sweep made %d model calls, want 0", got)
+	}
+	if !s.cutRun("s1") {
+		t.Fatal("the sweep's cut-run answer is false after boot")
+	}
+
+	code, body := postContinue(t, ts, "s1")
+	if code != 200 {
+		t.Fatalf("POST /sessions/s1/resume answered %d %q, want 200", code, body)
 	}
 	if n := s.wakeLaunchCount("s1"); n != 1 {
-		t.Fatalf("boot recovery launched %d resume runs, want 1 - the run never resumed", n)
+		t.Fatalf("Continue launched %d runs, want 1", n)
+	}
+	if left := s.yieldLedger.All(); len(left) != 0 {
+		t.Fatalf("ledger after Continue = %+v, want the row settled", left)
 	}
 	waitFor(t, "the interrupted result persists", func() bool {
 		msgs, err := st.GetMessages(context.Background(), "s1")
@@ -99,21 +119,15 @@ func TestBootRecoveryInjectsTimeoutResults(t *testing.T) {
 		if err != nil {
 			return false
 		}
-		n := 0
-		for _, m := range msgs {
-			if u, ok := m.(core.User); ok && strings.Contains(u.Content, resumeNoteText) {
-				n++
-			}
-		}
-		return n == 1
+		return countResumeNotes(msgs) == 1
 	})
 }
 
-// TestBootRecoveryDoesNotReattachPendingShell is the shell-unification probe pin. The
-// row is durable (a real file-backed pending_calls table, re-read by a fresh store
-// handle = the restart), and boot recovery SETTLES it and injects the interrupted
-// result - the wake path never rejoins the call.
-func TestBootRecoveryDoesNotReattachPendingShell(t *testing.T) {
+// TestBootSweepDoesNotReattachPendingShell is the shell-unification probe pin. The row is
+// durable (a real file-backed pending_calls table, re-read by a fresh store handle = the
+// restart). The boot sweep leaves the row as it is and starts nothing; Continue settles it
+// and injects the interrupted result - the wake path never rejoins the call.
+func TestBootSweepDoesNotReattachPendingShell(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "omega.db")
 	st, err := store.Open(dsn)
 	if err != nil {
@@ -144,16 +158,36 @@ func TestBootRecoveryDoesNotReattachPendingShell(t *testing.T) {
 	// whose store read runs past the run slot and races t.TempDir's RemoveAll.
 	muteTitles(t, st2, "s1")
 
+	var ran atomic.Int32
+	tools := map[string]core.Tool{"shell.run": {Description: "runs", Run: func(context.Context, map[string]any) (string, error) {
+		ran.Add(1)
+		return "unreachable", nil
+	}}}
 	prov := newWakeScripted("step", [][]core.ProviderStreamEvent{finalStep("recovering")})
 	a := agent.NewAgent(prov, nil, 0)
 	a.SetLoopProvider(loop.Loop{})
-	s := NewServer(a, nil, st2, nil, nil, nil)
+	s := NewServer(a, tools, st2, nil, nil, nil)
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
 
-	waitFor(t, "boot sweep settles the pending shell call", func() bool {
-		return len(s.yieldLedger.All()) == 0
-	})
-	// . and what re-enters is the interrupted result, not the shell's live output - the
-	// resume run never reaches the call again.
+	if rows := s.yieldLedger.All(); len(rows) != 1 || rows[0].CallID != "cShell" {
+		t.Fatalf("boot sweep changed the ledger: %+v, want the one cShell row untouched", rows)
+	}
+	if n := s.wakeLaunchCount("s1"); n != 0 {
+		t.Fatalf("boot sweep launched %d runs, want 0 until Continue", n)
+	}
+	if msgs, err := st2.GetMessages(context.Background(), "s1"); err == nil {
+		for _, m := range msgs {
+			if r, ok := m.(core.ToolResult); ok && r.ToolCallID == "cShell" {
+				t.Fatalf("the boot sweep landed a result for the pending shell call: %+v", r)
+			}
+		}
+	}
+
+	code, body := postContinue(t, ts, "s1")
+	if code != 200 {
+		t.Fatalf("POST /sessions/s1/resume answered %d %q, want 200", code, body)
+	}
 	waitFor(t, "the interrupted result persists", func() bool {
 		msgs, err := st2.GetMessages(context.Background(), "s1")
 		if err != nil {
@@ -169,6 +203,9 @@ func TestBootRecoveryDoesNotReattachPendingShell(t *testing.T) {
 		}
 		return false
 	})
+	if got := ran.Load(); got != 0 {
+		t.Fatalf("the pending shell call ran %d time(s), want 0", got)
+	}
 	// The run goroutine's defers run LIFO: runs.finish clears the slot before
 	// publishRunState, steers.returnInflight and drainWakes (declared first, so it runs
 	// last and is the queued-work launcher). Wait on the drain tail, not the slot: the
@@ -191,6 +228,9 @@ func TestBootRecoveryDoesNotReattachPendingShell(t *testing.T) {
 	})
 	if n := s.wakeLaunchCount("s1"); n != 1 {
 		t.Fatalf("resume launches after the run = %d, want 1 - the drain launched a second turn", n)
+	}
+	if rows := s.yieldLedger.All(); len(rows) != 0 {
+		t.Fatalf("ledger after Continue = %+v, want the row settled", rows)
 	}
 }
 
@@ -572,10 +612,11 @@ type wakeScripted struct {
 	mu        sync.Mutex
 	idx       int
 	scripts   [][]core.ProviderStreamEvent
+	calls     *atomic.Int32
 }
 
 func newWakeScripted(modelName string, scripts [][]core.ProviderStreamEvent) *wakeScripted {
-	return &wakeScripted{modelName: modelName, scripts: scripts}
+	return &wakeScripted{modelName: modelName, scripts: scripts, calls: new(atomic.Int32)}
 }
 
 func (p *wakeScripted) ModelName() string { return p.modelName }
@@ -586,7 +627,7 @@ func (p *wakeScripted) SetThinkingLevel(level string) {}
 func (p *wakeScripted) nextCopy() *wakeScripted {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return &wakeScripted{modelName: p.modelName, scripts: p.scripts, idx: p.idx}
+	return &wakeScripted{modelName: p.modelName, scripts: p.scripts, idx: p.idx, calls: p.calls}
 }
 
 func (p *wakeScripted) WithThinkingLevel(level string) agent.Provider {
@@ -608,6 +649,9 @@ func (p *wakeScripted) ModelInfo() (llm.ModelInfo, error) {
 }
 
 func (p *wakeScripted) Stream(_ context.Context, _ []core.Message, _ []llm.ToolSchema) <-chan core.ProviderStreamEvent {
+	if p.calls != nil {
+		p.calls.Add(1)
+	}
 	p.mu.Lock()
 	i := p.idx
 	if i < len(p.scripts) {

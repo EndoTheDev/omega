@@ -220,12 +220,12 @@ func TestSessionTypedLedgerRoutesByNamespace(t *testing.T) {
 	}
 }
 
-// TestBootRecoveryDropsEphemeralResidue: the restart-loss contract. The eph lane is
-// memory-backed, so a boot never carries its entries; the one durable shape that can
-// still name an `eph-` session is upgrade residue from a pre-split build. The sweep
-// settles that row and never wakes it - its home died with the restart - while the
-// durable sibling row gets its injected timeout wake as always.
-func TestBootRecoveryDropsEphemeralResidue(t *testing.T) {
+// TestBootSweepLeavesEphemeralResidue: the restart-loss contract. The eph lane is
+// memory-backed, so a boot never carries its entries; the one durable shape that can still
+// name an `eph-` session is upgrade residue from a pre-split build. The sweep changes
+// nothing at all: both ledger rows stay as they are, no run starts, the eph id answers no
+// cut run and no eph home wakes.
+func TestBootSweepLeavesEphemeralResidue(t *testing.T) {
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -247,16 +247,31 @@ func TestBootRecoveryDropsEphemeralResidue(t *testing.T) {
 	a.SetLoopProvider(loop.Loop{})
 	s := NewServer(a, nil, st, nil, nil, nil)
 
-	if left := s.yieldLedger.All(); len(left) != 0 {
-		t.Fatalf("boot sweep left entries: %+v", left)
+	left := s.yieldLedger.All()
+	if len(left) != 2 {
+		t.Fatalf("boot sweep changed the ledger: %+v, want both rows untouched", left)
 	}
-	if n := s.wakeLaunchCount("s1"); n != 1 {
-		t.Errorf("boot recovery launched %d durable wake runs, want 1", n)
+	seen := map[string]bool{}
+	for _, pc := range left {
+		seen[pc.SessionID+"\x00"+pc.CallID] = true
 	}
-	waitFor(t, "durable wake finished", func() bool { return !s.runs.active("s1") })
+	if !seen["eph-residue\x00cE"] || !seen["s1\x00cD"] {
+		t.Errorf("boot sweep rows = %+v, want eph-residue/cE and s1/cD", left)
+	}
+	if n := s.wakeLaunchCount("s1"); n != 0 {
+		t.Errorf("boot sweep launched %d durable wake runs, want 0 until Continue", n)
+	}
+	if got := prov.calls.Load(); got != 0 {
+		t.Errorf("boot sweep made %d model calls, want 0", got)
+	}
+	if s.cutRun("eph-residue") {
+		t.Error("an ephemeral session answered a cut run - its chat gets no Continue line")
+	}
+	if !s.cutRun("s1") {
+		t.Error("the durable sibling answered no cut run")
+	}
 
-	// The residue never woke: no run ever took its id, and - the pin
-	// the pre-split ghost could not hold - nothing sits re-queued in
+	// The residue never woke: no run ever took its id, and nothing sits re-queued in
 	// its FIFO waiting for a home that will never exist.
 	s.wakes.mu.Lock()
 	ghost := s.wakes.byID["eph-residue"]

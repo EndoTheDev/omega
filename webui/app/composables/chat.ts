@@ -11,6 +11,7 @@ import {
   postCanvasAction,
   postVariantSelect,
   isVerdictTool,
+  postContinueRun,
   renderTranscriptItems,
   createRestoreTranscript,
   transcriptAddress,
@@ -334,6 +335,9 @@ export interface ChatHost {
   /** run a "/" command: shell commands go local, module commands and /<skill-name> to POST /commands/dispatch - never the agent loop. */
   command(key: string, text: string, send?: CommandSend): Promise<boolean>;
   retry(key: string): Promise<boolean>;
+  /** Continue: start the run a restart cut off (POST /sessions/{id}/resume); false with the
+      server's reason in statusLine when a live run holds the chat or nothing is cut off. */
+  continueRun(key: string): Promise<boolean>;
   composerBusy(key: string): boolean;
   /** drop one queued steer row before the live turn's boundary reaches it */
   deleteQueued(key: string, id: string): Promise<boolean>;
@@ -1228,6 +1232,27 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
     st.forkFrom = messageId;
   }
 
+  // continueRun is the operator's Continue click: the server starts the cut run detached,
+  // so the tab attaches to its live stream and re-reads the rows once it ends.
+  async function continueRun(key: string): Promise<boolean> {
+    const st = ensureState(key);
+    const sid = st.sessionId;
+    if (!sid || st.ephemeral) return false;
+    try {
+      await postContinueRun(sid);
+    } catch (e) {
+      st.statusLine = e instanceof Error ? e.message : String(e);
+      return false;
+    }
+    st.statusLine = "";
+    if (!st.attached) {
+      st.attached = true;
+      await runStream(st, (handlers) => attachSession(sid, handlers));
+    }
+    await Promise.all([deps.canvasRefresh?.() ?? Promise.resolve(), load(key, sid, true)]);
+    return true;
+  }
+
   async function replayFork(
     key: string,
     messageId: string,
@@ -1368,6 +1393,7 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
     setFork,
     replayFork,
     retry,
+    continueRun,
     selectVariant,
     cancel,
     composerBusy,

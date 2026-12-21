@@ -917,6 +917,49 @@ export async function postVerdict(
 }
 
 
+// The restart lane's Continue line: the server's read-only answer (GET
+// /sessions/{id}/resume) asks whether this chat holds a run a restart cut off.
+export const RESTART_CUT_LINE = "This run was cut off by a restart.";
+export const CONTINUE_LABEL = "Continue";
+
+// parseCutRun reads GET /sessions/{id}/resume: only a literal true is a cut run.
+export function parseCutRun(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object") return false;
+  return (raw as { cut_run?: unknown }).cut_run === true;
+}
+
+// cutRunLineVisible decides whether the Continue line renders: a saved chat whose read-only
+// cut-run answer is true. An ephemeral chat never shows it.
+export function cutRunLineVisible(
+  cut: boolean,
+  ephemeral: boolean,
+  hasSession: boolean,
+): boolean {
+  return cut && !ephemeral && hasSession;
+}
+
+export async function fetchCutRun(sessionId: string): Promise<boolean> {
+  const r = await fetch(`/sessions/${encodeURIComponent(sessionId)}/resume`);
+  if (r.status === 404 || r.status === 501) return false;
+  if (!r.ok) throw new Error(`resume: ${r.status}`);
+  return parseCutRun(await r.json());
+}
+
+// postContinueRun is the operator's Continue click: it starts the run a restart cut off, or
+// throws the server's reason (a live run already holds the chat, or nothing is cut off).
+export async function postContinueRun(sessionId: string): Promise<void> {
+  const r = await fetch(`/sessions/${encodeURIComponent(sessionId)}/resume`, { method: "POST" });
+  if (r.ok) return;
+  let msg = `continue: ${r.status}`;
+  try {
+    const text = (await r.text()).trim();
+    if (text) msg = text;
+  } catch {
+    // the status-code message stands
+  }
+  throw new Error(msg);
+}
+
 export function approveDenyOptions(
   options: VerdictOptionItem[] | undefined,
 ): { approve: number; deny: number } | null {

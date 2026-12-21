@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -70,9 +71,10 @@ func TestWakeBatchesSettledResults(t *testing.T) {
 	}
 }
 
-// TestBootRecoveryBatchesOneWake: a restart that carried two lost calls of one home
-// re-enters them in ONE wake run - the boot sweep is the same batched lane.
-func TestBootRecoveryBatchesOneWake(t *testing.T) {
+// TestContinueBatchesOneWake: a restart that carried two lost calls of one home waits at
+// boot (the ledger rows stay, no run starts) and the operator's Continue re-enters both in
+// ONE wake run - the resume lane is the same batched lane.
+func TestContinueBatchesOneWake(t *testing.T) {
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -95,9 +97,20 @@ func TestBootRecoveryBatchesOneWake(t *testing.T) {
 	a := agent.NewAgent(prov, nil, 0)
 	a.SetLoopProvider(loop.Loop{})
 	s := NewServer(a, nil, st, nil, nil, nil)
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
 
+	if n := s.wakeLaunchCount("s1"); n != 0 {
+		t.Fatalf("boot sweep launched %d wakes, want 0 until Continue", n)
+	}
+	if left := s.yieldLedger.All(); len(left) != 2 {
+		t.Fatalf("boot sweep changed the ledger: %+v, want both rows untouched", left)
+	}
+	if code, body := postContinue(t, ts, "s1"); code != 200 {
+		t.Fatalf("POST /sessions/s1/resume answered %d %q, want 200", code, body)
+	}
 	if n := s.wakeLaunchCount("s1"); n != 1 {
-		t.Fatalf("boot recovery launched %d wakes, want 1 - the lost calls batch into one turn", n)
+		t.Fatalf("Continue launched %d wakes, want 1 - the lost calls batch into one turn", n)
 	}
 	waitFor(t, "both interrupted rows in the one resume turn", func() bool {
 		msgs, err := st.GetMessages(context.Background(), "s1")
@@ -107,6 +120,9 @@ func TestBootRecoveryBatchesOneWake(t *testing.T) {
 		return hasInterruptedResult(msgs, "cLost1") && hasInterruptedResult(msgs, "cLost2")
 	})
 	waitFor(t, "resume run finished", func() bool { return !s.runs.active("s1") })
+	if left := s.yieldLedger.All(); len(left) != 0 {
+		t.Fatalf("ledger after Continue = %+v, want both rows settled", left)
+	}
 }
 
 // hasInterruptedResult reports whether the wire holds the interrupted result for callID.
