@@ -94,6 +94,10 @@ func agentHomeServer(t *testing.T) (home string, srv *Server, ts *httptest.Serve
 	})
 	ts = httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
+	// Declared AFTER ts.Close so LIFO runs the drain first: a detached title or
+	// description writer still holding the scout home's store would otherwise outlive
+	// main.Close and reopen agents/scout/data/omega.db under t.TempDir's RemoveAll.
+	t.Cleanup(srv.DrainDetached)
 	return home, srv, ts, daemonSeen, scoutSeen
 }
 
@@ -327,9 +331,22 @@ func postChatAndWait(t *testing.T, srv *Server, ts *httptest.Server, sessionID s
 // usage and last-run stats and before the goroutine's deferred hub release - so a test
 // that returns on the last frame leaves that write in flight, and t.TempDir's RemoveAll
 // can hit the home's data dir mid-write: "directory not empty" on a cold runner.
+// The run slot frees right after the persistence epilogue, but persistAssistant spawns
+// the detached title/description call inside it (goDetached, server.go), and that writer
+// outlives the slot: the wait also covers every tracked background call, so a returned
+// test has no writer left that could open the agent home's store after cleanup closes it.
 func waitRunSettled(t *testing.T, srv *Server, sessionID string) {
 	t.Helper()
 	waitFor(t, "the run to finish persisting (session "+sessionID+")", func() bool {
-		return !srv.runs.active(sessionID)
+		return !srv.runs.active(sessionID) && !detachedActive(srv)
 	})
+}
+
+// detachedActive reports whether the server still has a tracked background call
+// (title/description) running. trackDetached records every one before its goroutine
+// starts, so a zero count means no detached writer can still touch a store.
+func detachedActive(srv *Server) bool {
+	srv.bgMu.Lock()
+	defer srv.bgMu.Unlock()
+	return len(srv.bgCancels) > 0
 }
