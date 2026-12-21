@@ -13,8 +13,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/agent/loop"
@@ -719,5 +721,94 @@ func TestContinueStartsARunCutInsideAnInlineCall(t *testing.T) {
 	}
 	if notes := countResumeNotes(msgs); notes != 1 {
 		t.Errorf("resume notes = %d, want one", notes)
+	}
+}
+
+// settleOrderStore wraps a file-backed store and flags a run's first result write that
+// lands while the Continue click's ledger settle is in flight. The settle holds for a
+// short window: an ordered launch never writes during that hold, so the window runs out.
+type settleOrderStore struct {
+	*store.Store
+	settling   atomic.Bool
+	overlap    atomic.Bool
+	appendSeen chan struct{}
+	appendOnce sync.Once
+}
+
+// settleOverlapWindow bounds the settle's hold: the unordered run's first write lands in
+// milliseconds and ends the hold early.
+const settleOverlapWindow = 300 * time.Millisecond
+
+func (p *settleOrderStore) Settle(sessionID, callID string) error {
+	p.settling.Store(true)
+	defer p.settling.Store(false)
+	select {
+	case <-p.appendSeen:
+	case <-time.After(settleOverlapWindow):
+	}
+	return p.Store.Settle(sessionID, callID)
+}
+
+func (p *settleOrderStore) AppendMessage(ctx context.Context, sessionID string, msg core.Message) error {
+	if r, ok := msg.(core.ToolResult); ok && r.ToolCallID == "cShell" {
+		if p.settling.Load() {
+			p.overlap.Store(true)
+		}
+		p.appendOnce.Do(func() { close(p.appendSeen) })
+	}
+	return p.Store.AppendMessage(ctx, sessionID, msg)
+}
+
+// TestContinueSettlesTheLedgerBeforeTheRunWrites: the Continue click's ledger settle and
+// the resume run's first result write are two writers on one file-backed store. Concurrent,
+// the index write loses with SQLITE_BUSY under WAL on Linux and the result line rolls back
+// with it. The settle therefore lands before the run starts, so the result always persists.
+func TestContinueSettlesTheLedgerBeforeTheRunWrites(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "omega.db")
+	base, err := store.Open(dsn)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { base.Close() })
+	seedCutChat(t, base, "s1", cutChatSeed{
+		ledger: core.ToolCall{ID: "cShell", Name: "shell.run"},
+	})
+	probe := &settleOrderStore{Store: base, appendSeen: make(chan struct{})}
+	var ran atomic.Int32
+	tools := map[string]core.Tool{"shell.run": {Description: "runs", Run: func(context.Context, map[string]any) (string, error) {
+		ran.Add(1)
+		return "unreachable", nil
+	}}}
+	prov := newWakeScripted("step", [][]core.ProviderStreamEvent{finalStep("recovered")})
+	a := agent.NewAgent(prov, nil, 0)
+	a.SetLoopProvider(loop.Loop{})
+	s := NewServer(a, tools, probe, nil, nil, nil)
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+
+	if code, body := postContinue(t, ts, "s1"); code != http.StatusOK {
+		t.Fatalf("POST /sessions/s1/resume answered %d %q, want 200", code, body)
+	}
+	waitFor(t, "the resume run finished", func() bool { return !s.runs.active("s1") })
+	waitFor(t, "the interrupted result persists", func() bool {
+		msgs, err := base.GetMessages(context.Background(), "s1")
+		if err != nil {
+			return false
+		}
+		for _, m := range msgs {
+			if r, ok := m.(core.ToolResult); ok && r.ToolCallID == "cShell" {
+				if !r.IsError || !strings.Contains(r.Content, "interrupted") {
+					t.Errorf("recovered result = %+v, want the interrupted shape", r)
+				}
+				return true
+			}
+		}
+		return false
+	})
+	if probe.overlap.Load() {
+		t.Error("the run's first result write landed while the Continue ledger settle was in flight")
+	}
+	if got := ran.Load(); got != 0 {
+		t.Errorf("the cut call ran %d time(s), want 0", got)
 	}
 }
