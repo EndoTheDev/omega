@@ -330,7 +330,9 @@ chk "A4: copy-boot payload does not poll the copy port" \
 chk "A4: copy-boot payload does not bound its health wait" \
 	has "$(payload copyboot)" 'deadline=$((SECONDS + DEPLOY_COPY_TIMEOUT))'
 chk "A4: copy-boot payload boots before the home is touched" \
-	has "$(payload copyboot)" 'OMEGA_HOME="$copy" OMEGA_PORT="$DEPLOY_COPY_PORT" "$bin" serve'
+	has "$(payload copyboot)" 'OMEGA_HOME="$copy" OMEGA_PORT="$DEPLOY_COPY_PORT" OMEGA_RESUME_ON_START=0 "$bin" serve'
+chk "A4: copy-boot payload does not turn the boot resume off" \
+	has "$(payload copyboot)" 'OMEGA_RESUME_ON_START=0'
 
 # --- A5: health never reports the new version -> bounded timeout, nonzero ----
 HEALTH_TO=1

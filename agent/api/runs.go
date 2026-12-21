@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -151,6 +152,18 @@ func (h *RunHub) count() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.runs)
+}
+
+// sessionIDs returns the sessions that hold a live run, sorted.
+func (h *RunHub) sessionIDs() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ids := make([]string, 0, len(h.runs))
+	for id := range h.runs {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // setTail stores the run's live transcript tail.

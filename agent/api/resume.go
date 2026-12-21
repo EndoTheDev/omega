@@ -30,6 +30,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -41,6 +43,21 @@ import (
 // back up. One note per restart, never a note per call.
 const resumeNoteText = "[the run resumed after a restart]"
 
+// liveRunsFileName is the clean-stop marker in the omega home: the ids of the sessions
+// that held a live run when omega stopped. The next start reads it and removes it - one
+// stop, one start. A start without the file (a crash, a power cut, a kill) resumes nothing.
+const liveRunsFileName = "live-runs.json"
+
+// resumeOnStartEnv turns the boot resume off for one start (0, false, off or no). The
+// deploy script's copy-boot step sets it so a boot against a copy of the live data changes
+// no chat file.
+const resumeOnStartEnv = "OMEGA_RESUME_ON_START"
+
+// liveRunsMarker is the clean-stop file's shape.
+type liveRunsMarker struct {
+	Sessions []string `json:"sessions"`
+}
+
 // interruptedText is the result a call whose answer was lost gets. The wording is the boot
 // recovery sweep's long-standing contract - the agent is told the truth and decides.
 const interruptedText = "[interrupted: the tool result was lost to a restart - the call never reported; inspect its effects and retry if needed]"
@@ -50,16 +67,157 @@ const interruptedText = "[interrupted: the tool result was lost to a restart - t
 // the decision.
 const answerNotStartedText = "[the answer could not start the interrupted run: the chat is busy with another run - the call stays pending]"
 
-// recoverInterruptedRuns is the boot sweep. It finds the sessions whose run the restart cut
-// off and logs them; it starts no run and writes no chat row and no ledger row. The operator's
-// Continue click starts the work.
-func (s *Server) recoverInterruptedRuns() {
+// liveRunsFilePath resolves <home>/live-runs.json from OMEGA_HOME, which the binary
+// exports before any command runs. A process with no OMEGA_HOME (an embedding, a unit
+// test) writes and reads no marker.
+func liveRunsFilePath() string {
+	home := os.Getenv("OMEGA_HOME")
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, liveRunsFileName)
+}
+
+// resumeOnStart reports whether this start resumes the sessions the clean stop named.
+func resumeOnStart() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(resumeOnStartEnv))) {
+	case "0", "false", "off", "no":
+		return false
+	}
+	return true
+}
+
+// CleanStop is the clean stop's hook, called before the runs end: it writes the marker
+// naming the sessions that hold a live run now, replacing the file an earlier stop wrote.
+// It does not cancel the runs - the process ending is what ends them. A cancelled run lands
+// a result for the call it was inside, and the next start would find nothing to resume.
+func (s *Server) CleanStop() {
 	lgr := s.Logger()
-	for _, sessionID := range s.cutRunSessions() {
+	ids := s.runs.sessionIDs()
+	path := liveRunsFilePath()
+	if path == "" {
+		return
+	}
+	data, err := json.Marshal(liveRunsMarker{Sessions: ids})
+	if err != nil {
 		if lgr != nil {
-			lgr.Printf("boot recovery: session %s holds a run cut off by a restart - waiting for Continue", sessionID)
+			lgr.Errorf("clean stop: encode %s: %v", liveRunsFileName, err)
+		}
+		return
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		if lgr != nil {
+			lgr.Errorf("clean stop: write %s: %v", path, err)
+		}
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		if lgr != nil {
+			lgr.Errorf("clean stop: replace %s: %v", path, err)
+		}
+		return
+	}
+	if lgr != nil && len(ids) > 0 {
+		lgr.Printf("clean stop: marked %d live session(s) for the next start: %s", len(ids), joinSessions(ids))
+	}
+}
+
+// takeLiveRuns reads the clean-stop marker and removes it: the file is used once, so a
+// later start finds none. The rename is the claim - two binds starting together race for
+// one file and only one wins. It reports whether the marker existed.
+func (s *Server) takeLiveRuns() ([]string, bool) {
+	lgr := s.Logger()
+	path := liveRunsFilePath()
+	if path == "" {
+		return nil, false
+	}
+	claimed := path + ".take"
+	if err := os.Rename(path, claimed); err != nil {
+		if !os.IsNotExist(err) && lgr != nil {
+			lgr.Errorf("boot recovery: claim %s: %v", path, err)
+		}
+		return nil, false
+	}
+	defer os.Remove(claimed)
+	data, err := os.ReadFile(claimed)
+	if err != nil {
+		if lgr != nil {
+			lgr.Errorf("boot recovery: read %s: %v", claimed, err)
+		}
+		return nil, true
+	}
+	var m liveRunsMarker
+	if err := json.Unmarshal(data, &m); err != nil {
+		if lgr != nil {
+			lgr.Errorf("boot recovery: decode %s: %v", path, err)
+		}
+		return nil, true
+	}
+	return m.Sessions, true
+}
+
+// BootResume is the start's one recovery step: read the clean-stop marker and remove it,
+// resume the named sessions that hold a cut run by themselves through the Continue path,
+// and log one line naming every session that goes on by itself and every session that
+// waits. Every other cut run waits for the operator's Continue click; an ephemeral session
+// never resumes, and a session with no cut run gets nothing.
+func (s *Server) BootResume() {
+	lgr := s.Logger()
+	live, hadMarker := s.takeLiveRuns()
+	allCut := s.cutRunSessions()
+
+	if !resumeOnStart() {
+		if lgr != nil && (hadMarker || len(allCut) > 0) {
+			lgr.Printf("boot recovery: %s is set - resumed by themselves: none (the clean stop named %s); waiting for Continue: %s",
+				resumeOnStartEnv, joinSessions(live), joinSessions(allCut))
+		}
+		return
+	}
+
+	cut := make(map[string]bool, len(allCut))
+	for _, id := range allCut {
+		cut[id] = true
+	}
+	var resumed []string
+	seen := map[string]bool{}
+	for _, id := range live {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if isEphemeralID(id) || !cut[id] || s.runs.active(id) {
+			continue
+		}
+		if err := s.startResume(id); err != nil {
+			if lgr != nil {
+				lgr.Errorf("boot recovery: resume %s: %v", id, err)
+			}
+			continue
+		}
+		resumed = append(resumed, id)
+		delete(cut, id)
+	}
+	if lgr == nil || (len(resumed) == 0 && len(cut) == 0 && !hadMarker) {
+		return
+	}
+	var waiting []string
+	for _, id := range allCut {
+		if cut[id] {
+			waiting = append(waiting, id)
 		}
 	}
+	lgr.Printf("boot recovery: resumed after the clean stop: %s; waiting for Continue: %s",
+		joinSessions(resumed), joinSessions(waiting))
+}
+
+// joinSessions renders a session list for the log: comma-separated, "none" when empty.
+func joinSessions(ids []string) string {
+	if len(ids) == 0 {
+		return "none"
+	}
+	return strings.Join(ids, ", ")
 }
 
 // cutRunSessions lists the saved sessions that hold a cut run, in discovery order: the
@@ -273,30 +431,7 @@ func (s *Server) handleSessionResume(w http.ResponseWriter, r *http.Request) {
 // continueRun starts the cut run on the operator's Continue click: launchResume lands the
 // lost results first and the queued note reaches the agent at the run's first turn boundary.
 func (s *Server) continueRun(w http.ResponseWriter, id string) {
-	lgr := s.Logger()
-	if isEphemeralID(id) {
-		http.Error(w, "ephemeral sessions hold no interrupted run", http.StatusNotFound)
-		return
-	}
-	// A live run holds the session: the click does nothing and says so before any ledger
-	// write, so a refused click leaves the ledger as it was.
-	if s.runs.active(id) {
-		http.Error(w, "session already running", http.StatusConflict)
-		return
-	}
-	plan := s.planResume(id, s.yieldLedger.Pending(id), s.durableQuestions())
-	if len(plan.calls) == 0 {
-		http.Error(w, "no interrupted run to continue", http.StatusConflict)
-		return
-	}
-	if lgr != nil {
-		lgr.Printf("resume: session %s continues %d cut call(s)", id, len(plan.calls))
-	}
-	// The note rides the run: queued before launch so it lands at the first turn boundary,
-	// after the lost results the run's first turn persists.
-	s.steers.push(id, queuedWake, []core.Message{core.NewUser(resumeNoteText)})
-	settle := func() { s.applyResumePlan(id, plan) }
-	if _, err := s.launchResume(id, plan.calls, settle); err != nil {
+	if err := s.startResume(id); err != nil {
 		var re *runError
 		if errors.As(err, &re) {
 			http.Error(w, re.msg, re.code)
@@ -306,6 +441,38 @@ func (s *Server) continueRun(w http.ResponseWriter, id string) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"started": true})
+}
+
+// startResume starts one session's cut run through the Continue path: the lost results
+// land first, the note lands at the first turn boundary, and the ledger settles once the
+// run slot is taken and before the run starts. The Continue click and the boot resume
+// share it.
+func (s *Server) startResume(id string) error {
+	lgr := s.Logger()
+	if isEphemeralID(id) {
+		return &runError{http.StatusNotFound, "ephemeral sessions hold no interrupted run"}
+	}
+	// A live run holds the session: nothing starts and nothing is written.
+	if s.runs.active(id) {
+		return &runError{http.StatusConflict, "session already running"}
+	}
+	plan := s.planResume(id, s.yieldLedger.Pending(id), s.durableQuestions())
+	if len(plan.calls) == 0 {
+		return &runError{http.StatusConflict, "no interrupted run to continue"}
+	}
+	if lgr != nil {
+		lgr.Printf("resume: session %s continues %d cut call(s)", id, len(plan.calls))
+	}
+	// The note rides the run: queued once the run slot is taken and before the run starts,
+	// so it lands at the first turn boundary, after the lost results the first turn persists.
+	settle := func() {
+		s.steers.push(id, queuedWake, []core.Message{core.NewUser(resumeNoteText)})
+		s.applyResumePlan(id, plan)
+	}
+	if _, err := s.launchResume(id, plan.calls, settle); err != nil {
+		return err
+	}
+	return nil
 }
 
 // resumeCallFor locates the call a stale answer belongs to: the pending-calls ledger first,

@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/EndoTheDev/omega/agent"
 	agentapi "github.com/EndoTheDev/omega/agent/api"
+	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/store"
 )
@@ -340,5 +343,100 @@ func readFrameTopic(t *testing.T, conn *websocket.Conn, topic string) agentapi.S
 		if msg.Topic == topic {
 			return msg
 		}
+	}
+}
+
+// TestWireResumesTheCleanStopMarker pins both halves of the clean stop on the real wire: a
+// start reads the marker, resumes the named session's cut run by itself (lost result
+// first, note after) and removes the marker; the channel's Stop writes the marker again.
+func TestWireResumesTheCleanStopMarker(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	dsn := filepath.Join(home, "data", "omega.db")
+	st, err := store.Open(dsn)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+	if err := st.CreateSession(ctx, "s1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	if err := st.SetSessionTitle(ctx, "s1", "", true); err != nil {
+		t.Fatalf("mute title: %v", err)
+	}
+	if err := st.SetSessionDescription(ctx, "s1", "muted description", 0); err != nil {
+		t.Fatalf("mute description: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "s1", core.NewUser("run the checks")); err != nil {
+		t.Fatalf("append user: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "s1", core.Assistant{ToolCalls: []core.ToolCall{{ID: "cCut", Name: "probe.cut"}}}); err != nil {
+		t.Fatalf("append assistant: %v", err)
+	}
+	marker := filepath.Join(home, "live-runs.json")
+	if err := os.WriteFile(marker, []byte(`{"sessions":["s1"]}`), 0o600); err != nil {
+		t.Fatalf("write marker: %v", err)
+	}
+
+	prov := newMockProvider("step", scripted(
+		core.ResponseChunk{Type: "response_chunk", Content: "continued"},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	))
+	plugin := NewPlugin()
+	sctx := &core.Context{Configs: map[string]any{"server": Config{Port: 1}}}
+	sctx.ApplyOffer("provider", "test", prov)
+	sctx.ApplyOffer("loop", "test", loop.Loop{})
+	sctx.ApplyOffer("store", "test", st)
+	if _, err := agent.MountAllAPI([]agent.Plugin{plugin}, sctx, nil, nil); err != nil {
+		t.Fatalf("mount: %v", err)
+	}
+	ch, ok := plugin.mounted[0].(*HTTPChannel)
+	if !ok {
+		t.Fatalf("mounted channel %T is not an HTTPChannel", plugin.mounted[0])
+	}
+	if err := ch.wire(core.ChannelDeps{Ctx: sctx, Store: st, Version: "test"}); err != nil {
+		t.Fatalf("wire: %v", err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Errorf("the clean-stop marker survived the wire start (stat err %v)", err)
+	}
+	waitFor(t, "the resumed run lands its result and note", func() bool {
+		msgs, err := st.GetMessages(context.Background(), "s1")
+		if err != nil {
+			return false
+		}
+		result, note := false, false
+		for _, m := range msgs {
+			switch v := m.(type) {
+			case core.ToolResult:
+				if v.ToolCallID == "cCut" && strings.Contains(v.Content, "interrupted") {
+					result = true
+				}
+			case core.User:
+				if strings.Contains(v.Content, "[the run resumed after a restart]") {
+					note = true
+				}
+			}
+		}
+		return result && note
+	})
+	waitFor(t, "the resumed run released its slot", func() bool { return ch.srv.ActiveRuns() == 0 })
+
+	if err := ch.Stop(); err != nil {
+		t.Fatalf("channel stop: %v", err)
+	}
+	data, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatalf("the clean stop wrote no marker: %v", err)
+	}
+	var got struct {
+		Sessions []string `json:"sessions"`
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("decode marker: %v (%s)", err, data)
+	}
+	if len(got.Sessions) != 0 {
+		t.Errorf("marker after a clean stop with no live run = %v, want empty", got.Sessions)
 	}
 }

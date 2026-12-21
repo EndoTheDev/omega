@@ -812,3 +812,432 @@ func TestContinueSettlesTheLedgerBeforeTheRunWrites(t *testing.T) {
 		t.Errorf("the cut call ran %d time(s), want 0", got)
 	}
 }
+
+// liveStopLoop is a run live at a clean stop: the assistant message with one tool call is
+// on the wire, the call is running, and the loop waits. It never cancels or unwinds - a
+// clean stop ends a live run by the process ending, never by a result landing.
+type liveStopLoop struct {
+	mu      sync.Mutex
+	started map[string]chan struct{}
+	release chan struct{}
+}
+
+func newLiveStopLoop(sessions ...string) *liveStopLoop {
+	l := &liveStopLoop{started: map[string]chan struct{}{}, release: make(chan struct{})}
+	for _, id := range sessions {
+		l.started[id] = make(chan struct{})
+	}
+	return l
+}
+
+func (l *liveStopLoop) Run(ctx context.Context, opts agent.LoopOptions) error {
+	sessionID := agent.SessionIDFromContext(ctx)
+	call := core.ToolCall{ID: "cLive", Name: "probe.hang", Arguments: map[string]any{"n": "1"}}
+	opts.Events <- core.AgentStart{Type: "agent_start"}
+	opts.Events <- core.TurnStart{Type: "turn_start", Turn: 1}
+	opts.Events <- core.StreamEvent{Event: core.ResponseChunk{Type: "response_chunk", Content: "working"}}
+	opts.Events <- core.StreamEvent{Event: core.ToolCallEvent{Type: "tool_call", ToolCall: call}}
+	opts.Events <- core.StreamEvent{Event: core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"}}
+	if sink := agent.RunTurnSink(ctx); sink != nil {
+		persistCtx := context.WithoutCancel(ctx)
+		for _, msg := range agent.PersistInput(ctx) {
+			_ = sink.AppendTurnMessage(persistCtx, msg)
+		}
+		_ = sink.AppendTurnMessage(persistCtx, core.Assistant{Content: "working", ToolCalls: []core.ToolCall{call}})
+	}
+	l.mu.Lock()
+	ch := l.started[sessionID]
+	l.mu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+	<-l.release
+	return nil
+}
+
+func (l *liveStopLoop) waitStarted(t *testing.T, sessionID string) {
+	t.Helper()
+	l.mu.Lock()
+	ch := l.started[sessionID]
+	l.mu.Unlock()
+	if ch == nil {
+		t.Fatalf("liveStopLoop has no start channel for %s", sessionID)
+	}
+	select {
+	case <-ch:
+	case <-time.After(testWaitTimeout):
+		t.Fatalf("timed out waiting for the live run on %s", sessionID)
+	}
+}
+
+// readLiveRuns decodes the clean-stop marker (nil when the file is absent).
+func readLiveRuns(t *testing.T, home string) *liveRunsMarker {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(home, liveRunsFileName))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatalf("read %s: %v", liveRunsFileName, err)
+	}
+	var m liveRunsMarker
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatalf("decode %s: %v (%s)", liveRunsFileName, err, data)
+	}
+	return &m
+}
+
+// writeLiveRuns writes the clean-stop marker a clean stop leaves in the home.
+func writeLiveRuns(t *testing.T, home string, sessions ...string) {
+	t.Helper()
+	data, err := json.Marshal(liveRunsMarker{Sessions: sessions})
+	if err != nil {
+		t.Fatalf("encode marker: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(home, liveRunsFileName), data, 0o600); err != nil {
+		t.Fatalf("write marker: %v", err)
+	}
+}
+
+// markerGone reports whether the clean-stop marker file is gone.
+func markerGone(home string) bool {
+	_, err := os.Stat(filepath.Join(home, liveRunsFileName))
+	return os.IsNotExist(err)
+}
+
+// startLiveRuns opens the clean-stop test's store and home, starts one chat run per
+// session on a live loop, and leaves every run mid-tool on the wire.
+func startLiveRuns(t *testing.T, home string, sessions ...string) (*store.Store, *Server, *liveStopLoop) {
+	t.Helper()
+	t.Setenv("OMEGA_HOME", home)
+	dsn := filepath.Join(home, "data", "omega.db")
+	st, err := store.Open(dsn)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	live := newLiveStopLoop(sessions...)
+	prov := newStepProvider("step")
+	a := agent.NewAgent(prov, nil, 0)
+	a.SetLoopProvider(live)
+	ran := map[string]*atomic.Int32{}
+	tools := probeTools(ran, "probe.hang")
+	s := NewServer(a, tools, st, nil, nil, nil)
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+
+	var chans []struct {
+		cancel context.CancelFunc
+		resp   *http.Response
+	}
+	for _, id := range sessions {
+		if err := st.CreateSession(context.Background(), id, "", ""); err != nil {
+			t.Fatalf("create session %s: %v", id, err)
+		}
+		muteTitles(t, st, id)
+		resp, cancel, _ := postChatStream(t, ts, id)
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			cancel()
+			t.Fatalf("chat %s status = %d, want 200", id, resp.StatusCode)
+		}
+		live.waitStarted(t, id)
+		chans = append(chans, struct {
+			cancel context.CancelFunc
+			resp   *http.Response
+		}{cancel, resp})
+	}
+	for _, c := range chans {
+		detachClient(c.cancel, c.resp)
+	}
+	for _, id := range sessions {
+		waitFor(t, "run live in the hub for "+id, func() bool { return s.runs.active(id) })
+		if !s.cutRun(id) {
+			t.Fatalf("session %s holds no cut run on the wire after its live run started", id)
+		}
+	}
+	return st, s, live
+}
+
+// TestCleanStopResumesTheLiveRunsAndAnotherCutChatWaits: a clean stop names the sessions
+// that held a live run; the next start resumes them by themselves through the Continue
+// path (the lost results land first, the note lands, the model decides), the marker is gone
+// and a chat the stop did not name keeps its Continue line and runs nothing.
+func TestCleanStopResumesTheLiveRunsAndAnotherCutChatWaits(t *testing.T) {
+	home := t.TempDir()
+	st, s1, _ := startLiveRuns(t, home, "s1", "s2")
+	seedCutChat(t, st, "s3", cutChatSeed{
+		inline: core.ToolCall{ID: "cOld", Name: "probe.old", Arguments: map[string]any{"n": "9"}},
+	})
+	chatFile := filepath.Join(home, "data", "sessions", "s3.jsonl")
+	s3Before, err := os.ReadFile(chatFile)
+	if err != nil {
+		t.Fatalf("read s3 chat file: %v", err)
+	}
+
+	s1.CleanStop()
+	marker := readLiveRuns(t, home)
+	if marker == nil {
+		t.Fatalf("clean stop wrote no %s marker", liveRunsFileName)
+	}
+	if len(marker.Sessions) != 2 || marker.Sessions[0] != "s1" || marker.Sessions[1] != "s2" {
+		t.Fatalf("clean-stop marker = %v, want the two live sessions [s1 s2]", marker.Sessions)
+	}
+
+	// The start after the stop: a fresh server over the same store and home.
+	ran := map[string]*atomic.Int32{}
+	tools := probeTools(ran, "probe.hang", "probe.old")
+	prov := newWakeScripted("step", [][]core.ProviderStreamEvent{finalStep("continued"), finalStep("continued")})
+	a := agent.NewAgent(prov, nil, 0)
+	a.SetLoopProvider(loop.Loop{})
+	s2 := NewServer(a, tools, st, nil, nil, nil)
+	logs := &captureLogger{}
+	s2.BindInspectSeams(logs)
+	s2.BootResume()
+
+	if !markerGone(home) {
+		t.Errorf("the clean-stop marker survived the start - it is used once")
+	}
+	waitFor(t, "both resumed runs finished", func() bool {
+		return s2.wakeLaunchCount("s1") == 1 && s2.wakeLaunchCount("s2") == 1 &&
+			!s2.runs.active("s1") && !s2.runs.active("s2")
+	})
+	for _, id := range []string{"s1", "s2"} {
+		id := id
+		waitFor(t, "the resume note persisted in "+id, func() bool {
+			msgs, err := st.GetMessages(context.Background(), id)
+			return err == nil && countResumeNotes(msgs) == 1
+		})
+		msgs, err := st.GetMessages(context.Background(), id)
+		if err != nil {
+			t.Fatalf("read %s messages: %v", id, err)
+		}
+		firstResult, note := -1, -1
+		results := 0
+		for i, m := range msgs {
+			switch v := m.(type) {
+			case core.ToolResult:
+				if v.ToolCallID != "cLive" {
+					continue
+				}
+				results++
+				if firstResult == -1 {
+					firstResult = i
+				}
+				if !strings.Contains(v.Content, "interrupted") {
+					t.Errorf("%s lost result = %q, want the interrupted wording", id, v.Content)
+				}
+			case core.User:
+				if note == -1 && strings.Contains(v.Content, resumeNoteText) {
+					note = i
+				}
+			}
+		}
+		if results != 1 {
+			t.Errorf("%s lost results for cLive = %d, want 1", id, results)
+		}
+		if firstResult == -1 || note == -1 || note < firstResult {
+			t.Errorf("%s order: first lost result at %d, note at %d - the lost results land first", id, firstResult, note)
+		}
+	}
+	if got := prov.calls.Load(); got != 2 {
+		t.Errorf("model calls after the start = %d, want 2 (one per resumed run)", got)
+	}
+	for name, counter := range ran {
+		if got := counter.Load(); got != 0 {
+			t.Errorf("tool %s ran %d time(s), want 0", name, got)
+		}
+	}
+
+	// The chat the clean stop did not name: the Continue line, nothing run, same chat file.
+	if s2.wakeLaunchCount("s3") != 0 {
+		t.Errorf("the unnamed cut chat launched %d runs, want 0", s2.wakeLaunchCount("s3"))
+	}
+	if !s2.cutRun("s3") {
+		t.Errorf("the unnamed cut chat lost its Continue line")
+	}
+	if msgs, err := st.GetMessages(context.Background(), "s3"); err == nil && countResumeNotes(msgs) != 0 {
+		t.Errorf("the unnamed cut chat got %d resume notes, want 0", countResumeNotes(msgs))
+	}
+	s3After, err := os.ReadFile(chatFile)
+	if err != nil {
+		t.Fatalf("read s3 chat file after the start: %v", err)
+	}
+	if !bytes.Equal(s3Before, s3After) {
+		t.Errorf("the start changed the unnamed cut chat's file (%d -> %d bytes)", len(s3Before), len(s3After))
+	}
+	line := logs.lines()
+	if !strings.Contains(line, "resumed after the clean stop: s1, s2") {
+		t.Errorf("boot log does not name both resumed sessions: %s", line)
+	}
+	if !strings.Contains(line, "waiting for Continue: s3") {
+		t.Errorf("boot log does not name the waiting session: %s", line)
+	}
+}
+
+// TestBootResumeWithoutTheMarkerResumesNothing: a start with no clean-stop marker (a
+// crash, a power cut, a kill) starts nothing; every cut chat keeps its Continue line.
+func TestBootResumeWithoutTheMarkerResumesNothing(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	dsn := filepath.Join(home, "data", "omega.db")
+	st, err := store.Open(dsn)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	seedCutChat(t, st, "s1", cutChatSeed{
+		inline: core.ToolCall{ID: "cCut", Name: "probe.inline"},
+	})
+	ran := map[string]*atomic.Int32{}
+	tools := probeTools(ran, "probe.inline")
+	prov := newWakeScripted("step", [][]core.ProviderStreamEvent{finalStep("continued")})
+	a := agent.NewAgent(prov, nil, 0)
+	a.SetLoopProvider(loop.Loop{})
+	s := NewServer(a, tools, st, nil, nil, nil)
+	logs := &captureLogger{}
+	s.BindInspectSeams(logs)
+
+	s.BootResume()
+
+	if got := s.wakeLaunchCount("s1"); got != 0 {
+		t.Errorf("a start with no marker launched %d run(s), want 0", got)
+	}
+	if got := prov.calls.Load(); got != 0 {
+		t.Errorf("a start with no marker made %d model call(s), want 0", got)
+	}
+	if got := ran["probe.inline"].Load(); got != 0 {
+		t.Errorf("a start with no marker ran the cut tool %d time(s), want 0", got)
+	}
+	if !s.cutRun("s1") {
+		t.Error("the cut chat lost its Continue line")
+	}
+	if msgs, err := st.GetMessages(context.Background(), "s1"); err == nil && countResumeNotes(msgs) != 0 {
+		t.Errorf("the cut chat got %d resume note(s), want 0", countResumeNotes(msgs))
+	}
+	if line := logs.lines(); !strings.Contains(line, "resumed after the clean stop: none") || !strings.Contains(line, "waiting for Continue: s1") {
+		t.Errorf("boot log does not name the waiting session: %s", line)
+	}
+}
+
+// TestBootResumeOffSettingStartsNothing: the start setting turns the resuming off for one
+// start. The sessions in the marker are found, nothing runs, no model call and no tool
+// happens, every chat file keeps its bytes, and one log line says so.
+func TestBootResumeOffSettingStartsNothing(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	t.Setenv(resumeOnStartEnv, "0")
+	dsn := filepath.Join(home, "data", "omega.db")
+	st, err := store.Open(dsn)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	seedCutChat(t, st, "s1", cutChatSeed{
+		inline: core.ToolCall{ID: "cOne", Name: "probe.inline"},
+	})
+	seedCutChat(t, st, "s2", cutChatSeed{
+		ledger: core.ToolCall{ID: "cTwo", Name: "probe.ledger"},
+	})
+	writeLiveRuns(t, home, "s1", "s2")
+	sessions := filepath.Join(home, "data", "sessions")
+	before := map[string][]byte{}
+	for _, id := range []string{"s1", "s2"} {
+		b, err := os.ReadFile(filepath.Join(sessions, id+".jsonl"))
+		if err != nil {
+			t.Fatalf("read %s chat file: %v", id, err)
+		}
+		before[id] = b
+	}
+
+	ran := map[string]*atomic.Int32{}
+	tools := probeTools(ran, "probe.inline", "probe.ledger")
+	prov := newWakeScripted("step", [][]core.ProviderStreamEvent{finalStep("continued")})
+	a := agent.NewAgent(prov, nil, 0)
+	a.SetLoopProvider(loop.Loop{})
+	s := NewServer(a, tools, st, nil, nil, nil)
+	logs := &captureLogger{}
+	s.BindInspectSeams(logs)
+
+	s.BootResume()
+
+	if !markerGone(home) {
+		t.Error("the marker survived the start with the resuming off - it is used once")
+	}
+	for _, id := range []string{"s1", "s2"} {
+		if got := s.wakeLaunchCount(id); got != 0 {
+			t.Errorf("%s launched %d run(s) with the resuming off, want 0", id, got)
+		}
+		after, err := os.ReadFile(filepath.Join(sessions, id+".jsonl"))
+		if err != nil {
+			t.Fatalf("read %s chat file after the start: %v", id, err)
+		}
+		if !bytes.Equal(before[id], after) {
+			t.Errorf("%s chat file changed with the resuming off (%d -> %d bytes)", id, len(before[id]), len(after))
+		}
+	}
+	if got := prov.calls.Load(); got != 0 {
+		t.Errorf("the setting made %d model call(s), want 0", got)
+	}
+	for name, counter := range ran {
+		if got := counter.Load(); got != 0 {
+			t.Errorf("tool %s ran %d time(s) with the resuming off, want 0", name, got)
+		}
+	}
+	line := logs.lines()
+	if !strings.Contains(line, resumeOnStartEnv) || !strings.Contains(line, "resumed by themselves: none") {
+		t.Errorf("the boot log does not say the resuming is off: %s", line)
+	}
+}
+
+// TestBootResumeNeverResumesAnEphemeralSession: an ephemeral id in the marker never
+// resumes; the marker is still read and removed at the start.
+func TestBootResumeNeverResumesAnEphemeralSession(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	dsn := filepath.Join(home, "data", "omega.db")
+	st, err := store.Open(dsn)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	writeLiveRuns(t, home, "eph-run", "sNotCut")
+
+	prov := newWakeScripted("step", [][]core.ProviderStreamEvent{finalStep("continued")})
+	a := agent.NewAgent(prov, nil, 0)
+	a.SetLoopProvider(loop.Loop{})
+	s := NewServer(a, nil, st, nil, nil, nil)
+	s.BootResume()
+
+	if got := s.wakeLaunchCount("eph-run"); got != 0 {
+		t.Errorf("the ephemeral session launched %d run(s), want 0", got)
+	}
+	if got := prov.calls.Load(); got != 0 {
+		t.Errorf("the ephemeral marker entry made %d model call(s), want 0", got)
+	}
+	if s.runs.count() != 0 {
+		t.Errorf("the start left %d live run(s), want 0", s.runs.count())
+	}
+	if !markerGone(home) {
+		t.Error("the marker survived the start")
+	}
+}
+
+// TestCleanStopReplacesAnEarlierMarker: the marker is replaced at every stop, so a stop
+// with no live run never leaves an older stop's sessions behind.
+func TestCleanStopReplacesAnEarlierMarker(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	writeLiveRuns(t, home, "sOld")
+	s := NewServer(nil, nil, nil, nil, nil, nil)
+
+	s.CleanStop()
+
+	marker := readLiveRuns(t, home)
+	if marker == nil {
+		t.Fatalf("clean stop wrote no %s marker", liveRunsFileName)
+	}
+	if len(marker.Sessions) != 0 {
+		t.Errorf("marker after a stop with no live run = %v, want empty", marker.Sessions)
+	}
+}
