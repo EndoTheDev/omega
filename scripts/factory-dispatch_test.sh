@@ -2079,6 +2079,8 @@ case "${1:-} ${2:-}" in
               printf '%s\n' "${GH_STUB_LIST:-}" ;;
   'run view') [ "${GH_STUB_FAIL:-}" = view ] && exit 1
               printf '%s\n' "${GH_STUB_JOBS:-}" ;;
+  'run rerun') [ "${GH_STUB_FAIL:-}" = rerun ] && exit 1
+              exit 0 ;;
   *) exit 1 ;;
 esac
 GHSTUB
@@ -2093,15 +2095,23 @@ git -C "$TIPROOT_N" add -A
 git -C "$TIPROOT_N" commit -qm base
 git -C "$TIPROOT_N" branch -M dev
 TIPSHOW=$(git -C "$TIPROOT_N" rev-parse dev)
-JOB_RED="$(printf 'Journeys regression (CI-owned: the merge gate)\tcompleted\tfailure')"
-JOB_DONE="$(printf 'Journeys regression (CI-owned: the merge gate)\tcompleted\tsuccess')"
-JOB_RUN="$(printf 'Journeys regression (CI-owned: the merge gate)\tin_progress\t')"
+# The stub prints what the guard's --jq already reduced: attempt, name, status,
+# step count, conclusion.
+JOB_RED="$(printf '1\tJourneys regression (CI-owned: the merge gate)\tcompleted\t4\tfailure')"
+JOB_DONE="$(printf '1\tJourneys regression (CI-owned: the merge gate)\tcompleted\t5\tsuccess')"
+JOB_RUN="$(printf '1\tJourneys regression (CI-owned: the merge gate)\tin_progress\t0\t')"
 # The union legs below add the OTHER ci.yml job (`test`, the tree leg) and a
 # third job that is not part of the merge gate at all, one row each.
-JOB_TEST_FAIL="$(printf 'test\tcompleted\tfailure')"
-JOB_TEST_OK="$(printf 'test\tcompleted\tsuccess')"
-JOB_TEST_RUN="$(printf 'test\tin_progress\t')"
-JOB_SOAK_RED="$(printf 'post-merge soak\tcompleted\tfailure')"
+JOB_TEST_FAIL="$(printf '1\ttest\tcompleted\t4\tfailure')"
+JOB_TEST_OK="$(printf '1\ttest\tcompleted\t4\tsuccess')"
+JOB_TEST_RUN="$(printf '1\ttest\tin_progress\t0\t')"
+JOB_SOAK_RED="$(printf '1\tpost-merge soak\tcompleted\t2\tfailure')"
+# A starved leg: the runner never acquired the job (cancelled, zero steps).
+JOB_STARVED="$(printf '1\ttest (macos-latest)\tcompleted\t0\tcancelled')"
+tip_at_attempt() { printf '%s\t%s' "$1" "${2#*$'\t'}"; }
+gh_rerun_calls() {
+  grep -c '^run rerun 12345 --failed$' "$GH_STUB_LOG" 2>/dev/null || true
+}
 GUARD_SAVED="$GUARD"
 GUARD="$TIPGUARD"
 export FD_GH="$GHTIP"
@@ -2216,6 +2226,95 @@ grep -qF 'tip CI: red' <<<"$out" \
 grep -qF '"post-merge soak" failure' <<<"$out" \
 	&& ok || bad "T29j: the red verdict must name the undeclared job (out: $out)"
 grep -qF 'Spawned' <<<"$out" && bad "T29j: a card spawned past an undeclared red job (out: $out)" || ok
+
+# T29k (card t_73dde187): a STARVED leg. A completed job the runner never
+# acquired (cancelled, zero steps) judged nothing; when it is the only
+# non-success row at attempt 1 the guard reruns the failed job ONCE and reads
+# green-pending, so the pass proceeds like a green tip with no hold.
+GH_STUB_FAIL=""
+GH_STUB_LIST=12345
+GH_STUB_JOBS="$(printf '%s\n%s\n%s' "$JOB_TEST_OK" "$JOB_DONE" "$JOB_STARVED")"
+export GH_STUB_LIST GH_STUB_JOBS GH_STUB_FAIL
+: >"$GH_STUB_LOG"
+out=$(SPAWNRUN tip-starved "$TIPSEED" --max 1)
+grep -qF "tip CI: green-pending - dev ${TIPSHOW:0:12}" <<<"$out" \
+	&& ok || bad "T29k: a cancelled-only starved leg must read green-pending (out: $out)"
+grep -qF '"test (macos-latest)" cancelled with 0 steps at attempt 1 (run 12345)' <<<"$out" \
+	&& ok || bad "T29k: the green-pending line must name the starved leg and the run (out: $out)"
+grep -qF 'run rerun 12345 --failed' <<<"$out" \
+	&& ok || bad "T29k: the green-pending line must name the retry (out: $out)"
+grep -qF 'HOLD' <<<"$out" && bad "T29k: green-pending printed a hold (out: $out)" || ok
+grep -qF 'tip CI: red' <<<"$out" && bad "T29k: green-pending also read red (out: $out)" || ok
+grep -qF 'Spawned: 1 (t_tip)' <<<"$out" \
+	&& ok || bad "T29k: green-pending must proceed like a green tip and spawn (out: $out)"
+grep -qxF 'kanban dispatch --max 1' "$(splog tip-starved)" \
+	&& ok || bad "T29k: the inner dispatcher was not invoked on a green-pending pass (log: $(tr '\n' ';' <"$(splog tip-starved)"))"
+nrerun=$(gh_rerun_calls)
+[ "$nrerun" = "1" ] && ok || bad "T29k: expected exactly one gh run rerun call (calls: $nrerun, log: $(tr '\n' ';' <"$GH_STUB_LOG"))"
+
+# T29l: the same starved row at attempt 2 -> plain red. The one rerun per run
+# is spent, so a runner that starves twice cannot loop the guard.
+GH_STUB_JOBS="$(printf '%s\n%s\n%s' "$(tip_at_attempt 2 "$JOB_TEST_OK")" "$(tip_at_attempt 2 "$JOB_DONE")" "$(tip_at_attempt 2 "$JOB_STARVED")")"
+export GH_STUB_JOBS
+: >"$GH_STUB_LOG"
+out=$(SPAWNRUN tip-starved-a2 "$TIPSEED" --max 1)
+grep -qF "tip CI: red - dev ${TIPSHOW:0:12}" <<<"$out" \
+	&& ok || bad "T29l: a starved leg at attempt 2 must read red (out: $out)"
+grep -qF 'tip CI: HOLD' <<<"$out" \
+	&& ok || bad "T29l: a starved leg at attempt 2 must print the hold (out: $out)"
+grep -qF 'Spawned' <<<"$out" && bad "T29l: a card spawned onto an attempt-2 starved tip (out: $out)" || ok
+nrerun=$(gh_rerun_calls)
+[ "$nrerun" = "0" ] && ok || bad "T29l: attempt 2 must not rerun (calls: $nrerun, log: $(tr '\n' ';' <"$GH_STUB_LOG"))"
+[ ! -s "$(splog tip-starved-a2)" ] || bad "T29l: the inner dispatcher was invoked on a held pass"
+
+# T29m: a failed job that executed steps is a judged red and never reruns.
+GH_STUB_JOBS="$(printf '%s\n%s' "$JOB_TEST_FAIL" "$JOB_DONE")"
+export GH_STUB_JOBS
+: >"$GH_STUB_LOG"
+out=$(SPAWNRUN tip-judged-red "$TIPSEED" --max 1)
+grep -qF 'tip CI: red' <<<"$out" \
+	&& ok || bad "T29m: a failed job with steps must read red (out: $out)"
+grep -qF '"test" failure' <<<"$out" \
+	&& ok || bad "T29m: the red verdict must name the failed job (out: $out)"
+grep -qF 'tip CI: HOLD' <<<"$out" \
+	&& ok || bad "T29m: a judged red must print the hold (out: $out)"
+grep -qF 'Spawned' <<<"$out" && bad "T29m: a card spawned onto a judged red tip (out: $out)" || ok
+nrerun=$(gh_rerun_calls)
+[ "$nrerun" = "0" ] && ok || bad "T29m: a judged red job must not rerun (calls: $nrerun, log: $(tr '\n' ';' <"$GH_STUB_LOG"))"
+
+# T29n: a starved leg beside a judged red is still red - one failed job with
+# steps keeps the hold and the rerun is never asked for.
+GH_STUB_JOBS="$(printf '%s\n%s\n%s\n%s' "$JOB_TEST_OK" "$JOB_DONE" "$JOB_STARVED" "$JOB_TEST_FAIL")"
+export GH_STUB_JOBS
+: >"$GH_STUB_LOG"
+out=$(SPAWNRUN tip-starved-and-red "$TIPSEED" --max 1)
+grep -qF 'tip CI: red' <<<"$out" \
+	&& ok || bad "T29n: a starved leg beside a judged red must read red (out: $out)"
+grep -qF '"test" failure' <<<"$out" \
+	&& ok || bad "T29n: the red verdict must name the failed job (out: $out)"
+grep -qF 'tip CI: HOLD' <<<"$out" \
+	&& ok || bad "T29n: a mixed red must print the hold (out: $out)"
+grep -qF 'Spawned' <<<"$out" && bad "T29n: a card spawned onto a mixed red tip (out: $out)" || ok
+nrerun=$(gh_rerun_calls)
+[ "$nrerun" = "0" ] && ok || bad "T29n: a mixed starved+failed run must not rerun (calls: $nrerun, log: $(tr '\n' ';' <"$GH_STUB_LOG"))"
+
+# T29o: the rerun command itself fails -> red and the hold stands; a failed
+# retry is never swallowed into green-pending.
+GH_STUB_FAIL=rerun
+GH_STUB_JOBS="$(printf '%s\n%s\n%s' "$JOB_TEST_OK" "$JOB_DONE" "$JOB_STARVED")"
+export GH_STUB_JOBS GH_STUB_FAIL
+: >"$GH_STUB_LOG"
+out=$(SPAWNRUN tip-rerun-fail "$TIPSEED" --max 1)
+grep -qF "tip CI: red - dev ${TIPSHOW:0:12}" <<<"$out" \
+	&& ok || bad "T29o: a failed rerun must read red (out: $out)"
+grep -qF 'tip CI: HOLD' <<<"$out" \
+	&& ok || bad "T29o: a failed rerun must print the hold (out: $out)"
+grep -qF 'run rerun 12345 --failed failed (rc=1)' <<<"$out" \
+	&& ok || bad "T29o: a failed rerun must print its failure line (out: $out)"
+grep -qF 'Spawned' <<<"$out" && bad "T29o: a card spawned past a failed rerun (out: $out)" || ok
+nrerun=$(gh_rerun_calls)
+[ "$nrerun" = "1" ] && ok || bad "T29o: the failed rerun must be attempted exactly once (calls: $nrerun, log: $(tr '\n' ';' <"$GH_STUB_LOG"))"
+GH_STUB_FAIL=""
 # T30: the verdict has THREE states, not two. `absent` is
 # GitHub ANSWERING with no run, so the guard may stand down. A read that never
 # reached GitHub - curl exit nonzero, the bounded timeout firing, a body gh
