@@ -136,10 +136,13 @@ FD_GH names the gh binary the tip-CI verdict reads through (default `gh`;
 the test suite's seam). The pass prints one `tip CI:` line every run and
 holds the spawn while the dev tip's ci.yml run is red or in flight across
 ANY of its jobs - the verdict is the union of the run's job rows (the
-merge-before-dispatch law) - docs/pipeline.md. Three verdict
-states, never two: `absent` is GitHub ANSWERING with no run, so the guard
-stands down; a read that never reached GitHub is `unknown` and proceeds
-with a `tip CI: WARN` line, because a failed read is not a green tip. The
+merge-before-dispatch law) - docs/pipeline.md. A run whose only non-success
+jobs are legs the runner never acquired (cancelled with zero steps) reads
+`green-pending` at attempt 1: the guard asks GitHub for one rerun and the
+pass proceeds. Three verdict states, never two: `absent` is GitHub ANSWERING
+with no run, so the guard stands down; a read that never reached GitHub is
+`unknown` and proceeds with a `tip CI: WARN` line, because a failed read is
+not a green tip. The
 hold carries TWO doors. The SURFACE door: a ready card whose whole declared
 `FILES:` surface sits in the door's classes - a journey recipe, a shell test
 suite under scripts/, or the fixture data such a suite owns - still spawns,
@@ -1512,7 +1515,11 @@ fi
 # whose `test` job was RED printed `tip CI: green` and three tips carried a red
 # tree leg through dispatch passes. Precedence: any job not `completed` ->
 # `inflight`; else any completed job whose conclusion is neither `success` nor
-# `skipped` -> `red`; else `green`. The `why` names the jobs behind the verdict
+# `skipped` -> `red`; else `green`. A completed `cancelled` job with zero steps
+# was never acquired by a runner (a STARVED leg), so when those are the only
+# non-success rows at attempt 1 the guard asks GitHub for one rerun and reads
+# `green-pending`; a starved leg at a later attempt, or a failed rerun, is
+# plain `red`. The `why` names the jobs behind the verdict
 # (all of them on green), so a reader can see the union is real. `absent` means
 # GitHub answered with NO RUN for that sha (a docs-only push) and keeps exactly
 # that one meaning. An unreadable verdict (no gh, no auth, no dev ref, a failed
@@ -1578,7 +1585,7 @@ gh_call() {
 }
 
 tip_ci_verdict() {
-  local sha runid jobs jname jstatus jconcl rc
+  local sha runid jobs jatt jname jstatus jsteps jconcl rc
   # Sets TIP_VERDICT / TIP_SHA / TIP_WHY directly: a command substitution would
   # run this in a subshell and throw all three away.
   sha="$(git rev-parse -q --verify dev 2>/dev/null || true)"
@@ -1611,8 +1618,11 @@ tip_ci_verdict() {
     return 0
   fi
   rc=0
-  jobs="$(gh_call run view "$runid" --json jobs \
-    --jq '.jobs[] | [.name, .status, (.conclusion // "")] | @tsv' 2>/dev/null)" || rc=$?
+  # The attempt number rides every row so the starved-leg retry is bounded to
+  # one per run without a second gh call. Column order keeps the possibly-empty
+  # conclusion last: a tab in IFS is whitespace and collapses empty neighbours.
+  jobs="$(gh_call run view "$runid" --json jobs,attempt \
+    --jq '.attempt as $a | .jobs[] | [$a, .name, .status, ((.steps // []) | length), (.conclusion // "")] | @tsv' 2>/dev/null)" || rc=$?
   if [ "$rc" -ne 0 ]; then
     TIP_WHY="$FD_GH run view $runid failed (rc=$rc): the read never reached GitHub"
     TIP_VERDICT="unknown"
@@ -1623,9 +1633,10 @@ tip_ci_verdict() {
     TIP_VERDICT="unknown"
     return 0
   fi
-  local gated=() inflight=() failed=() excluded=() reason joined
-  while IFS=$'\t' read -r jname jstatus jconcl; do
+  local gated=() inflight=() failed=() excluded=() starved=() reason joined runatt=""
+  while IFS=$'\t' read -r jatt jname jstatus jsteps jconcl; do
     [ -n "$jname" ] || continue
+    [ -n "$runatt" ] || runatt="$jatt"
     if reason="$(tip_ci_excluded "$jname")"; then
       excluded+=("\"$jname\" ($reason)")
       continue
@@ -1637,6 +1648,13 @@ tip_ci_verdict() {
     fi
     case "$jconcl" in
       success|skipped) ;;
+      cancelled)
+        if [ "${jsteps:-0}" = "0" ]; then
+          starved+=("\"$jname\"")
+        else
+          failed+=("\"$jname\" $jconcl")
+        fi
+        ;;
       *) failed+=("\"$jname\" $jconcl") ;;
     esac
   done <<<"$jobs"
@@ -1653,6 +1671,22 @@ tip_ci_verdict() {
     joined="$(tip_ci_join ', ' "${failed[@]}")"
     TIP_WHY="job $joined (run $runid)"
     TIP_VERDICT="red"
+  elif [ "${#starved[@]}" -gt 0 ]; then
+    joined="$(tip_ci_join ', ' "${starved[@]}")"
+    if [ "$runatt" = "1" ]; then
+      rc=0
+      gh_call run rerun "$runid" --failed >/dev/null 2>&1 || rc=$?
+      if [ "$rc" -eq 0 ]; then
+        TIP_WHY="job $joined cancelled with 0 steps at attempt 1 (run $runid) - never acquired by a runner; rerun requested: $FD_GH run rerun $runid --failed"
+        TIP_VERDICT="green-pending"
+      else
+        TIP_WHY="job $joined cancelled with 0 steps at attempt 1 (run $runid) - $FD_GH run rerun $runid --failed failed (rc=$rc), the hold stands"
+        TIP_VERDICT="red"
+      fi
+    else
+      TIP_WHY="job $joined cancelled with 0 steps at attempt ${runatt:-?} (run $runid) - the one rerun is spent, no retry attempted"
+      TIP_VERDICT="red"
+    fi
   else
     joined="$(tip_ci_join ', ' "${gated[@]}")"
     TIP_WHY="all ${#gated[@]} job(s) green: $joined (run $runid)"

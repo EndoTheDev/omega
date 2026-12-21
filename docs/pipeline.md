@@ -493,10 +493,16 @@ suite's seam).
 Three verdict states, never two. `absent` means GitHub answered and there is
 no run; a read that never reached GitHub (curl exit nonzero, the bounded
 timeout firing, a body `gh` cannot parse) is `unknown` - it proceeds with its
-own `tip CI: WARN` line, because a failed read is not a green tip. The
-verdict's `why` names the jobs behind it (every job read, on green), so a
-reader can see the union is real. The hold itself carries two doors. The
-surface door is two-ended: a card whose declared `FILES:` surface is entirely
+own `tip CI: WARN` line, because a failed read is not a green tip. A job the
+runner never acquired - completed `cancelled` with zero executed steps - judged
+nothing: when those are the only non-success jobs at attempt 1, the guard runs
+`gh run rerun <id> --failed` once and reads `green-pending`, so the pass
+proceeds like a green tip. A starved leg at attempt 2 or later, a failed job
+that ran steps, or a failed rerun stays `red` (HOLD), so a runner that starves
+twice does not loop the guard. The verdict's `why` names the jobs behind it
+(every job read, on green), so a reader can see the union is real. The hold
+itself carries two doors. The surface door is two-ended: a card whose
+declared `FILES:` surface is entirely
 inside the door's classes - a journey recipe (`scripts/journeys/recipes/`), a
 shell test suite under scripts/ (`*_test.sh`), or the fixture data such a suite
 owns (`*_testdata/`) - may still spawn while the tip is red, and a card of the
