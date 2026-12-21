@@ -27,6 +27,14 @@ Rules for the text:
 - Do not restate the stats line - the script prints it from the commit log.
 - User-facing omega changes only (Endo 2026-11-23): factory, pipeline and internal-hygiene lines stay out of the hook and the bullets; the mechanical changelog block stays complete.
 
+## v0.19.7
+
+hook: Your chats and your agents live in one list called Chats, every chat carries a short description, and you decide how an agent acts before it runs.
+- one list called Chats: a click on an agent opens its latest chat, pinned chats sit together at the top, archived chats wait behind one line, and a New button starts a chat with any agent or an ephemeral chat
+- every chat gets a short description of what it is about, made together with its title; you see it when the mouse rests on a chat and under the title of the open chat
+- an agent acts in one of three ways: explain only, plan first and act after your click, or act on its own; a new page in the settings, "What omega sends", lists what leaves your computer and to whom
+- `omega doctor` checks what omega needs and says in one sentence how to fix what is missing
+- a chat keeps a record of each model call with the cache savings, an agent runs in the background and asks you when it is unsure, and your questions and unfinished runs survive a restart of omega
 ## v0.19.6
 
 hook: The control round: every omega module now has one switch for its whole feature, long chats stay readable, and the interface gains stacked tabs.
