@@ -13,14 +13,17 @@
 #      and its issued time, and the command has NOT run while the card waits;
 #   b. the process is killed HARD while the run waits and booted again on the same home: the
 #      card is back with the SAME id and the SAME issued time and carries no expiry - a
-#      question that survived a restart never expires;
+#      question that survived a restart never expires - and the restarted lane starts no run
+#      by itself (a waiting question alone answers no Continue line);
 #   c. the answer runs exactly that command, once (the marker file holds one line), the agent
 #      continues by itself, the card settles, and the chat holds one resume note;
 #   d. the same for a verdict card: asked, killed, re-shown, answered - the tool result
 #      carries the recorded answer and the agent continues;
-#   e. a kill AFTER the answer, while the approved command is still running: the restart
-#      lands the interrupted result carrying the decision, and the command does not run a
-#      second time (the marker file still holds one line).
+#   e. a kill AFTER the answer, while the approved command is still running: the restarted
+#      lane starts no run by itself; the read-only cut-run question answers true and the
+#      Continue click (POST /sessions/{id}/resume) lands the interrupted result carrying the
+#      decision with the resume note, and the command does not run a second time (the marker
+#      file still holds one line).
 #
 # The kill is SIGKILL on purpose: a graceful stop cancels the waiting turn and persists a
 # failed result (the pre-change behavior), so only a crash reproduces the gap this round
@@ -157,6 +160,16 @@ SERVE_PID=""
 boot_lane "$PORT" 0 || die "the lane did not come back on port $PORT after the kill (log: $LOG)"
 step "ok: the lane came back on the same home after a hard kill"
 
+# The restarted lane starts no run by itself: the waiting question is the only trace, so it
+# answers no Continue line and the chat gains no resume note or interrupted result.
+poll_http "$BASE/sessions/$SID/resume" '"cut_run":false' 30 \
+  || die "a waiting question alone answered a Continue line (log: $LOG)"
+curl -s -m 5 "$BASE/sessions/$SID" | grep -q '"running":false' \
+  || die "the restarted lane started a run by itself after the hard kill (log: $LOG)"
+if curl -s -m 5 "$BASE/sessions/$SID/transcript" | grep -q "the run resumed after a restart"; then
+  die "the restarted lane wrote a resume note before any answer or Continue (log: $LOG)"
+fi
+
 poll_http "$BASE/sessions/$SID/verdicts" "omega-approve-$TAG" 30 \
   || die "the question did not survive the restart (log: $LOG)"
 CARDS="$(curl -s -m 5 "$BASE/sessions/$SID/verdicts")"
@@ -269,12 +282,30 @@ serve_kill_hard
 SERVE_PID=""
 boot_lane "$PORT" 0 || die "the lane did not come back after the kill inside the command (log: $LOG)"
 
+# The restarted lane starts no run by itself: the cut run waits for the operator's Continue
+# click, reached through the read-only cut-run question and the POST route.
+curl -s -m 5 "$BASE/sessions/$SID3" | grep -q '"running":false' \
+  || die "the restarted lane started a run by itself after the kill inside the command (log: $LOG)"
+if curl -s -m 5 "$BASE/sessions/$SID3/transcript" | grep -q "interrupted"; then
+  die "the restarted lane landed an interrupted result before Continue (log: $LOG)"
+fi
+if curl -s -m 5 "$BASE/sessions/$SID3/transcript" | grep -q "the run resumed after a restart"; then
+  die "the restarted lane wrote a resume note before Continue (log: $LOG)"
+fi
+poll_http "$BASE/sessions/$SID3/resume" '"cut_run":true' 30 \
+  || die "the cut run answered no cut_run line before Continue (log: $LOG)"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/sessions/$SID3/resume")
+case "$code" in 200) ;; *) die "POST /sessions/$SID3/resume (Continue) answered $code" ;; esac
+step "ok: the restarted lane stayed quiet until the Continue click"
+
 poll_http "$BASE/sessions/$SID3/transcript" "interrupted" 30 \
-  || die "the restarted run landed no interrupted result for the decided call (log: $LOG)"
+  || die "Continue landed no interrupted result for the decided call (log: $LOG)"
 poll_http "$BASE/sessions/$SID3/transcript" "the run resumed after a restart" 30 \
   || die "the kill-after-answer run left no resume note"
 poll_http "$BASE/sessions/$SID3/transcript" '"running":false' 30 \
   || die "the kill-after-answer run never finished"
+poll_http "$BASE/sessions/$SID3/resume" '"cut_run":false' 30 \
+  || die "the cut-run line survived Continue"
 LINES3=$(grep -c "omega-answer-kill-$TAG" "$MARKER3" 2>/dev/null || true)
 assert_eq "${LINES3:-0}" "1" "the decided command ran exactly once across the kill"
 case "$(curl -s -m 5 "$BASE/sessions/$SID3/verdicts")" in

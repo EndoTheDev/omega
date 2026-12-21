@@ -168,6 +168,17 @@
       v-if="notSavedNotice"
       class="not-saved"
       role="status">{{ notSavedNotice }}</div>
+    <div
+      v-if="showResumeLine"
+      class="resume-line"
+      role="status">
+      <span class="resume-text">{{ RESTART_CUT_LINE }}</span>
+      <button
+        class="resume-continue"
+        type="button"
+        :disabled="continueBusy"
+        @click="onResumeContinue">{{ CONTINUE_LABEL }}</button>
+    </div>
 
     <AppComposer
       ref="composerEl"
@@ -246,6 +257,10 @@
     transcriptHasPending,
     variantAnchors,
     fetchSessionContext,
+    fetchCutRun,
+    cutRunLineVisible,
+    RESTART_CUT_LINE,
+    CONTINUE_LABEL,
     type Appearance,
     type Session,
     type TranscriptItem,
@@ -577,6 +592,52 @@
   const liveCompact = computed(() =>
     liveCompactOf(state.value?.compact ?? null, transcriptItems.value),
   );
+  // The restart lane's Continue line: the server's read-only cut-run answer for this chat.
+  // An ephemeral chat never asks and never shows it.
+  const cutRun = ref(false);
+  const continueBusy = ref(false);
+  const showResumeLine = computed(() =>
+    cutRunLineVisible(cutRun.value, isEphemeral || !!state.value?.ephemeral, !!sessionId.value),
+  );
+  async function refreshCutRun(): Promise<void> {
+    const id = sessionId.value;
+    if (!id || isEphemeral || state.value?.ephemeral) {
+      cutRun.value = false;
+      return;
+    }
+    try {
+      const cut = await fetchCutRun(id);
+      if (sessionId.value === id) cutRun.value = cut;
+    } catch {
+      // the read is advisory: a fault leaves the line as it was
+    }
+  }
+  watch(
+    sessionId,
+    (id) => {
+      if (!id) {
+        cutRun.value = false;
+        return;
+      }
+      void refreshCutRun();
+    },
+    { immediate: true },
+  );
+  // a run's end is when a restart cut can appear (a reload, a wake) or disappear (Continue ran)
+  watch(busy, (live) => {
+    if (!live) void refreshCutRun();
+  });
+  async function onResumeContinue(): Promise<void> {
+    if (continueBusy.value) return;
+    continueBusy.value = true;
+    try {
+      if (await host.continueRun(stateKey)) cutRun.value = false;
+      else await refreshCutRun();
+    } finally {
+      continueBusy.value = false;
+    }
+  }
+
   // the canvas panel carries the store's rows without a load: latch the live block dead as
   // soon as its twin is drawn there, so a window that slides the row out cannot bring it back.
   watch([transcriptItems, () => state.value?.compact?.summary], ([items]) => {
@@ -1123,5 +1184,37 @@
     padding-left: 4px;
     font-size: 11.5px;
     color: var(--warn);
+  }
+  /* the restart line: one line over the composer with the Continue button. */
+  .resume-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0 12px 4px;
+    padding: 6px 8px;
+    border: 1px solid var(--stroke);
+    border-radius: var(--r-card);
+    background: var(--z1-raised);
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+  .resume-continue {
+    flex: none;
+    padding: 3px 10px;
+    border: 1px solid var(--stroke);
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+  .resume-continue:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .resume-continue:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
 </style>

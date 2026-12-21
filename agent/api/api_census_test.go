@@ -29,7 +29,7 @@ var censusPin = map[string]string{
 	"server_variants.go":    "chat - message variants on the live run (regenerate/branch selection)",
 	"steer.go":              "chat - the steer queue: the live turn's mid-turn input (session-held rows, the boundary drain, the 202 queue surfaces and the delete-before-delivery route)",
 	"wakes.go":              "chat - the yield harness's wake path (async agent loop t_f3f953d0): settled re-entry launches through the home input path, the per-home FIFO drain, the runaway guard and boot recovery",
-	"resume.go":             "chat - the restart lane: a question and an unfinished run survive a restart (the boot sweep over the durable cards + the pending-calls ledger, the resume launch from the saved wire, and the answer that runs the command the human was shown)",
+	"resume.go":             "chat - the restart lane: the read-only boot sweep, the cut-run question and Continue route, the resume launch from the saved wire, and the answer that runs the command the human was shown",
 }
 
 // the cross-cutting test files. Anything else must ride a pinned production file's name

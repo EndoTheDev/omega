@@ -63,6 +63,7 @@ rebinding attacker's Host is its own domain, not the machine's name.
 | `/sessions/{id}/events`                    | GET                | SSE reattach to a live run                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `/sessions/{id}/stop`                      | POST               | hard stop: cancel the run, kill its spawned shells, abandon its pending calls                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `/sessions/{id}/transcript`                | GET                | render-ready items (restore + live contract)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `/sessions/{id}/resume`                    | GET, POST          | the restart lane: the read-only cut-run question (`{"cut_run": bool}`) / Continue: start the cut run from the saved wire                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `/sessions/{id}/variants`                  | GET, POST, PATCH   | branch points + active-variant select                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `/sessions/{id}/queue`                     | GET                | the live turn's waiting steer rows (`{"queued": [{id, content, at}]}`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `/sessions/{id}/queue/{row}`               | DELETE             | drop one queued row before delivery (204; 404 when it is unknown or already delivered)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -408,6 +409,26 @@ as one post-turn row ("N files changed" + `view diff`, which opens the
 git pane scoped to exactly those paths). The record describes a working
 tree, not history: the next run's start clears it, and it does not
 survive a server restart.
+
+### GET/POST /sessions/{id}/resume
+
+The restart lane. A boot of omega changes no chat file, starts no run, makes no
+model call and settles no ledger row. The chat asks the read-only question
+`GET /sessions/{id}/resume`, which answers `{"cut_run": true|false}` from the
+same traces the boot sweep reads: rows of the pending-calls ledger, calls at
+the end of the wire without a result, and the session's question cards. A
+question that waits for an answer alone is no cut run, and an ephemeral chat
+answers false. The read writes nothing.
+
+`POST /sessions/{id}/resume` is the operator's Continue click. It starts the
+cut run through `launchResume` from the saved wire: the lost results land
+first, the resume note lands at the first turn boundary, and the agent decides
+what to do next. A call the human decided before the restart lands its decision
+as an interrupted result and never runs a second time; the ledger rows the plan
+consumes settle once the run has started. It answers `200 {"started": true}`,
+or `409` with `session already running` when a live run holds the chat (nothing
+starts and nothing is written), or `409` with `no interrupted run to continue`
+when nothing is cut off.
 
 ### GET /sessions/{id}/variants (+ POST/PATCH)
 

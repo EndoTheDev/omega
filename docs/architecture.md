@@ -281,25 +281,30 @@ input message through the serving shell's wake path
 (`agent/api/wakes.go`): per-home FIFO, wake on each arrival, the
 runaway guard parks a home after 25 consecutive synthetic wakes (a
 user message resets); a result whose `eph-` home closed or restarted
-away is dropped, never re-queued. Boot recovery resumes the run from the
-saved wire (`agent/api/resume.go`, `agent.ResumeCall`): the calls of
-the transcript's last assistant message that no result answered
-execute as the resume run's first turn - a call that already ran is
-not in the batch, so nothing runs twice. Two shapes of unanswered call
-are never executed again: one the human already answered (the record
-persists before the gate wakes, so the work may have run once) and one
-with no card at all (an inline call the process died inside); both land
-the interrupted result instead, and the answered one carries the
-decision it stands on. A call whose question card the human has not
-answered keeps its ledger row and waits; the card survives the restart
-with its original time and no timer, and answering it runs the command
-the human was shown. One `[the run resumed after a restart]` note lands
-in the chat where the run continues. A turn with pending calls
-is never folded (the compactor's never-compact law). A host without the
-harness runs every tool loop-back: nil-safe by construction. The
-pending marker the model sees on a still-pending call is unmistakable:
-it names the tool and forbids
-re-running, re-dispatching, or working around it.
+away is dropped, never re-queued. The boot sweep finds the sessions a restart
+cut off and writes nothing (`agent/api/resume.go`): no chat row, no ledger row
+and no run. The chat asks `GET /sessions/{id}/resume` (`{"cut_run": bool}`)
+from the same traces - the pending-calls ledger, the last assistant message's
+calls that no result answered, and the question cards; a question that waits
+for an answer alone makes no line, and an ephemeral chat gets none. The
+operator's Continue click (`POST /sessions/{id}/resume`) starts the run from
+the saved wire (`agent.ResumeCall`): the calls of the transcript's last
+assistant message that no result answered land first as the resume run's first
+turn, so nothing runs twice, and a click while a live run holds the chat
+answers 409 and starts nothing. Two shapes of unanswered call are never
+executed again: one the human already answered (the record persists before the
+gate wakes, so the work may have run once) and one with no card at all (an
+inline call the process died inside); both land the interrupted result
+instead, and the answered one carries the decision it stands on. A call whose
+question card the human has not answered waits; the card survives the restart
+with its original time and no timer, and answering it runs the command the
+human was shown (the answer reads the call from the wire when no ledger row
+exists). One `[the run resumed after a restart]` note lands in the chat where
+the run continues. A turn with pending calls is never folded (the compactor's
+never-compact law). A host without the harness runs every tool loop-back:
+nil-safe by construction. The pending marker the model sees on a still-pending
+call is unmistakable: it names the tool and forbids re-running, re-dispatching,
+or working around it.
 
 The async lane is navigable while it runs. Every flip answers its call
 with that one ephemeral marker row (never persisted: the settled result
