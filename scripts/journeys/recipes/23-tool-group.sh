@@ -1,13 +1,17 @@
 #!/bin/bash
-# 23-tool-group - the RENDERING law (card t_e4280de7): a run with 3+
-# tool calls renders its consecutive rows as ONE collapsible group. The
-# recipe drives a real run that issues three tool calls in a row (no
-# prose between), then asserts:
-#   1. the run's rows render inside a details.toolgroup (grouped);
-#   2. auto mode has the settled group collapsed (the vertical-noise win);
-#   3. clicking the summary expands it (rows visible) and re-collapses;
-#   4. the persisted display mode (omega.tool-display) drives the group
-#      across a reload - collapsed keeps it shut, expanded opens it.
+# 23-tool-group - the RENDERING law (card t_e4280de7, reshaped by the round fold):
+# a finished round folds all its steps into ONE grey line above the answer, and the
+# steps open on a click, one line each. The recipe drives a real run that issues three
+# tool calls in a row (no prose between), then asserts:
+#   1. the settled round is folded into one details.roundfold line reading
+#      "Worked for <time>, N steps", closed at rest;
+#   2. a click on the line opens the steps; a run of >=2 consecutive calls stands in
+#      ONE command line carrying the count of the others (the tool group);
+#   3. a click on the command line shows each call (one line each);
+#   4. a second click on the round line closes it, and the fold state is remembered
+#      per chat across a reload (opened stays opened, closed stays closed);
+#   5. the omega.tool-display knob drives the LIVE rows only - a settled round keeps
+#      its own persisted fold pin.
 JOURNEY_NEEDS_MODEL=1
 . "${JROOT:?run must export JROOT}/lib.sh"
 
@@ -22,7 +26,7 @@ open_journey_row "(journey) tool-group $TAG"
 step "ok: opened throwaway session $SID"
 
 panejs() {
-  jsq "(()=>{const panes=[...document.querySelectorAll('.dock-pane')];const p=panes.find(x=>[...x.querySelectorAll('.dock-tab')].some(d=>d.getAttribute('aria-selected')==='true' && (d.querySelector('.dock-tab-title')||{textContent:''}).textContent.includes('(journey) tool-group')));if(!p)return 'NO_PANE';return ''+($1);})()" 2>&1 | tail -1 | sed -e 's/^"//' -e 's/"$//' -e 's/\\"/"/g'
+  jsq "(()=>{const panes=[...document.querySelectorAll('.dock-pane')];const p=panes.find(x=>[...x.querySelectorAll('.dock-tab')].some(d=>d.getAttribute('aria-selected')==='true' && (d.querySelector('.dock-tab-title')||{textContent:''}).textContent.includes('(journey) tool-group')));if(!p)return 'NO_PANE';return ''+($1);})()" 2>&1 | tail -1 | sed -e 's/^"//' -e 's/"$//' -e 's/\\\\"/"/g'
 }
 
 # panejs_expr <expr over p>: the same pane-scoped expression, for a poll.
@@ -141,65 +145,98 @@ case "$RUNLEN" in
 esac
 step "transcript tool runs: $RUNLEN"
 
-# the DOM must fold EXACTLY the server's runs: every >=2 run renders
-# inside a details.toolgroup, every length-1 run stays in flow
-groups=$(panejs 'p.querySelectorAll("details.toolgroup").length')
-ingrp=$(panejs '[...p.querySelectorAll("details.toolgroup")].reduce((n,g)=>n+g.querySelectorAll(".toolcall").length,0)')
-flat=$(panejs '[...p.querySelectorAll(".toolcall")].filter(r=>!r.closest("details.toolgroup")).length')
-case "${groups:-x}|${ingrp:-x}|${flat:-x}" in *x*) die "group/row counts unreadable in the pane" ;; esac
-EXPECT_GROUPS=$(python -c "import sys; runs=eval(sys.argv[1]); print(sum(1 for n in runs if n>=2))" "$RUNLEN")
-EXPECT_INGRP=$(python -c "import sys; runs=eval(sys.argv[1]); print(sum(n for n in runs if n>=2))" "$RUNLEN")
-EXPECT_FLAT=$(python -c "import sys; runs=eval(sys.argv[1]); print(sum(n for n in runs if n==1))" "$RUNLEN")
-assert_eq "$groups" "$EXPECT_GROUPS" "group count matches the transcript's runs ($RUNLEN)"
-assert_eq "$ingrp" "$EXPECT_INGRP" "rows inside groups match the transcript"
-assert_eq "$flat" "$EXPECT_FLAT" "flat rows match the transcript's length-1 runs"
+# 1. the round ended: all its steps fold into ONE grey line above the answer
+folds=$(panejs 'p.querySelectorAll("details.roundfold").length')
+assert_eq "$folds" "1" "the ended round folds into one grey line"
+openv=$(panejs 'p.querySelector("details.roundfold").open')
+assert_eq "$openv" "false" "a settled round starts closed"
+line=$(panejs '(p.querySelector("details.roundfold > summary")||{textContent:""}).textContent.trim()')
+case "$line" in
+  "Worked for "*", "*" steps") ;;
+  *) die "round line reads [$line], want 'Worked for <time>, N steps'" ;;
+esac
+step "ok: round line reads $line"
 
-# the law's own words: a >=3-run must exist, grouped, in ONE block
+# 2. a click opens the steps, one line each; a >=2 run is ONE command line
+panejs 'p.querySelector("details.roundfold > summary").click(), 1' >/dev/null 2>&1
+sleep 0.3
+openv=$(panejs 'p.querySelector("details.roundfold").open')
+assert_eq "$openv" "true" "a click on the round line opens the steps"
+
+groups=$(panejs 'p.querySelectorAll("details.roundfold details.roundstep-group").length')
+children=$(panejs 'p.querySelectorAll("details.roundfold details.roundstep-child").length')
+flat=$(panejs 'p.querySelectorAll("details.roundfold details.roundstep:is(.kind-command, .kind-file):not(.roundstep-group):not(.roundstep-child)").length')
+case "${groups:-x}|${children:-x}|${flat:-x}" in *x*) die "step counts unreadable in the pane" ;; esac
+EXPECT_GROUPS=$(python -c "import sys; runs=eval(sys.argv[1]); print(sum(1 for n in runs if n>=2))" "$RUNLEN")
+EXPECT_CHILDREN=$(python -c "import sys; runs=eval(sys.argv[1]); print(sum(n for n in runs if n>=2))" "$RUNLEN")
+EXPECT_FLAT=$(python -c "import sys; runs=eval(sys.argv[1]); print(sum(n for n in runs if n==1))" "$RUNLEN")
+assert_eq "$groups" "$EXPECT_GROUPS" "command group lines match the transcript's runs ($RUNLEN)"
+assert_eq "$children" "$EXPECT_CHILDREN" "grouped calls match the transcript's runs"
+assert_eq "$flat" "$EXPECT_FLAT" "lone command lines match the transcript's length-1 runs"
+
+# the law's own words: a >=3-run must exist, and it stands in ONE command line
 HASTHREES=$(python -c "import sys; runs=eval(sys.argv[1]); print(1 if any(n>=3 for n in runs) else 0)" "$RUNLEN")
 [ "$HASTHREES" = "1" ] || die "premise unmet: no >=3 consecutive tool run in the transcript ($RUNLEN) - the model interleaved non-tool items, the DOM half of the law is untestable this run"
-[ "$groups" -ge 1 ] 2>/dev/null || die "3+ consecutive tool rows rendered UNgrouped - the rendering law is broken"
-g3=$(panejs '[...p.querySelectorAll("details.toolgroup")].some(g=>g.querySelectorAll(".toolcall").length>=3)')
-assert_eq "$g3" "true" "a >=3-row run renders inside ONE group"
+g3=$(panejs '[...p.querySelectorAll("details.roundfold details.roundstep-group")].some(g=>g.querySelectorAll("details.roundstep-child").length>=3)')
+assert_eq "$g3" "true" "a >=3-row run stands in ONE command line"
 
-# 2. auto: a SETTLED group collapses (the vertical-noise reduction)
-openv=$(panejs 'p.querySelector("details.toolgroup").open')
-assert_eq "$openv" "false" "settled group auto-collapses"
+# the command line carries the count of the others
+gtxt=$(panejs '[...p.querySelectorAll("details.roundfold details.roundstep-group > summary")].map(s=>s.textContent).join(" | ")')
+case "$gtxt" in
+  *"+ "*" commands"*) ;;
+  *) die "the grouped command line carries the count of the others: [$gtxt]" ;;
+esac
 
-# 3. expands on click; the rows render; collapses again on click
-panejs 'p.querySelector("details.toolgroup").querySelector("summary").click(), 1' >/dev/null 2>&1
+# 3. a click on the command line shows each call
+panejs 'p.querySelector("details.roundfold details.roundstep-group > summary").click(), 1' >/dev/null 2>&1
 sleep 0.3
-openv=$(panejs 'p.querySelector("details.toolgroup").open')
-assert_eq "$openv" "true" "summary click expands the group"
-panejs 'p.querySelector("details.toolgroup").querySelector("summary").click(), 1' >/dev/null 2>&1
-sleep 0.3
-openv=$(panejs 'p.querySelector("details.toolgroup").open')
-assert_eq "$openv" "false" "second click collapses the group"
+gopen=$(panejs 'p.querySelector("details.roundfold details.roundstep-group").open')
+assert_eq "$gopen" "true" "a click on the command line shows each call"
 
-# 4. the persisted mode drives the group across a reload - write the
-# SAME localStorage key the settings knob writes (omega.tool-display),
-# reload, and the group mounts in the persisted state.
-jsq 'localStorage.setItem("omega.tool-display","collapsed"), true' >/dev/null 2>&1
+# 4. second click closes the round; the state is remembered per chat across reloads
+panejs 'p.querySelector("details.roundfold > summary").click(), 1' >/dev/null 2>&1
+sleep 0.3
+openv=$(panejs 'p.querySelector("details.roundfold").open')
+assert_eq "$openv" "false" "a second click closes the round"
+
 ab reload >/dev/null 2>&1
 sleep 2
 waits=0
-until panejs 'p.querySelector("details.toolgroup") ? 1 : 0' 2>/dev/null | tail -1 | grep -q '^1$'; do
+until panejs 'p.querySelector("details.roundfold") ? 1 : 0' 2>/dev/null | tail -1 | grep -q '^1$'; do
   waits=$((waits + 1))
-  [ "$waits" -gt 15 ] && die "group never rendered after reload (persisted collapsed check)"
+  [ "$waits" -gt 15 ] && die "round line never rendered after reload (closed check)"
   sleep 1
 done
-openv=$(panejs 'p.querySelector("details.toolgroup").open')
-assert_eq "$openv" "false" "persisted collapsed mode survives the reload"
+openv=$(panejs 'p.querySelector("details.roundfold").open')
+assert_eq "$openv" "false" "a closed round stays closed after a reload"
 
+panejs 'p.querySelector("details.roundfold > summary").click(), 1' >/dev/null 2>&1
+sleep 0.3
+ab reload >/dev/null 2>&1
+sleep 2
+waits=0
+until panejs 'p.querySelector("details.roundfold") ? 1 : 0' 2>/dev/null | tail -1 | grep -q '^1$'; do
+  waits=$((waits + 1))
+  [ "$waits" -gt 15 ] && die "round line never rendered after reload (open check)"
+  sleep 1
+done
+openv=$(panejs 'p.querySelector("details.roundfold").open')
+assert_eq "$openv" "true" "an opened round stays opened after a reload"
+
+# 5. the tool-display knob drives the LIVE rows only - a settled round keeps its pin
 jsq 'localStorage.setItem("omega.tool-display","expanded"), true' >/dev/null 2>&1
+panejs 'p.querySelector("details.roundfold > summary").click(), 1' >/dev/null 2>&1
+sleep 0.3
 ab reload >/dev/null 2>&1
 sleep 2
 waits=0
-until panejs 'p.querySelector("details.toolgroup") ? 1 : 0' 2>/dev/null | tail -1 | grep -q '^1$'; do
+until panejs 'p.querySelector("details.roundfold") ? 1 : 0' 2>/dev/null | tail -1 | grep -q '^1$'; do
   waits=$((waits + 1))
-  [ "$waits" -gt 15 ] && die "group never rendered after reload (persisted expanded check)"
+  [ "$waits" -gt 15 ] && die "round line never rendered after reload (knob check)"
   sleep 1
 done
-openv=$(panejs 'p.querySelector("details.toolgroup").open')
-assert_eq "$openv" "true" "persisted expanded mode survives the reload"
+openv=$(panejs 'p.querySelector("details.roundfold").open')
+assert_eq "$openv" "false" "a closed round stays closed under the expanded tool-display knob"
+jsq 'localStorage.setItem("omega.tool-display","auto"), true' >/dev/null 2>&1
 
 assert_no_console_errors

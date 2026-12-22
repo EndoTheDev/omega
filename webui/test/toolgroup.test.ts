@@ -148,19 +148,23 @@ test("identity ladder: call id, then store row id, then the slot", () => {
 
 // structural wiring: the card's must-haves
 
-test("ChatTab renders the group at BOTH sites and keys on item identity", () => {
+test("ChatTab folds rounds and groups at BOTH sites, keyed on item identity", () => {
   const t = src("components/ChatTab.vue");
   // the grouping rides the transcript level (render-site view), never
-  // a transcript mutation
-  assert.match(t, /import \{ groupToolRuns, isToolRun, foldAddress, type ChatEntry \}/);
-  assert.match(t, /groupToolRuns\(transcriptItems\.value, variantOfItem\)/);
-  assert.match(t, /groupToolRuns\(block, variantOfItem\)/);
-  assert.doesNotMatch(t, /groupToolRuns\(liveRun\.value\.body/);
-  // the group's key is its HEAD ROW's key.
+  // a transcript mutation; both sites run the one round derivation, which
+  // folds a finished round's steps into one grey line (RoundFold.vue)
+  assert.match(t, /import \{ isToolRun, foldAddress \} from "\.\.\/composables\/toolGroup"/);
+  assert.match(t, /import \{ foldRounds, isRoundFold, type RoundEntry \} from "\.\.\/composables\/roundFold"/);
+  assert.match(t, /foldRounds\(transcriptItems\.value, roundOptions\(\)\)/);
+  assert.match(t, /foldRounds\(block, roundOptions\(\)\)/);
+  assert.doesNotMatch(t, /foldRounds\(liveRun\.value\.body/);
+  // the group's key is its HEAD ROW's key; a round line rides its first step's.
   assert.match(t, /return isToolRun\(entry\) \? itemKey\(entry\.items\[0\]!\) : itemKey\(entry\)/);
+  assert.match(t, /return isToolRun\(first\) \? itemKey\(first\.items\[0\]!\) : itemKey\(first\)/);
   // the live gate rides the busy slot so auto stays open across the whole run.
   assert.match(t, /:live="busy"/);
   assert.equal(t.match(/<ToolGroup(?![\w-])/g)?.length, 2, "one render per site");
+  assert.equal(t.match(/<RoundFold(?![\w-])/g)?.length, 2, "one round line per site");
 });
 
 test("ToolGroup mirrors the row/block fold: shared mode, pin click, child passthrough", () => {

@@ -38,6 +38,10 @@
                   :session-id="sessionId"
                   :fold-key="groupFoldKey(entry.items)"
                   :live="busy" />
+                <RoundFold
+                  v-else-if="isRoundFold(entry)"
+                  :entry="entry"
+                  :session-id="sessionId" />
                 <div
                   v-else-if="pinnedSlot(block, index)"
                   class="live-pin">
@@ -88,6 +92,10 @@
               :session-id="sessionId"
               :fold-key="groupFoldKey(entry.items)"
               :live="busy" />
+            <RoundFold
+              v-else-if="isRoundFold(entry)"
+              :entry="entry"
+              :session-id="sessionId" />
             <ChatItem
               v-else
               :item="entry"
@@ -289,7 +297,8 @@
   import { closeContextMenu, CONTEXT_MENU_KEY, type ContextMenuEntry } from "../composables/contextMenu";
   import { copyText, readClipboardText } from "../composables/clipboard";
   import { DOCK_CHAT_OPEN_KEY, type DockTab } from "../composables/dock";
-  import { groupToolRuns, isToolRun, foldAddress, type ChatEntry } from "../composables/toolGroup";
+  import { isToolRun, foldAddress } from "../composables/toolGroup";
+  import { foldRounds, isRoundFold, type RoundEntry } from "../composables/roundFold";
   import { stripDayStamp, userDayStamp } from "../composables/datestamp";
   import { modulesOff } from "../composables/moduleState";
   import { pendingVerdictList, refreshNotifications } from "./shell/notificationFeed";
@@ -298,6 +307,7 @@
   import CompactBlock from "./chat/CompactBlock.vue";
   import GateCard from "./chat/GateCard.vue";
   import ModelSwitchDialog from "./chat/ModelSwitchDialog.vue";
+  import RoundFold from "./chat/RoundFold.vue";
   import ToolGroup from "./chat/ToolGroup.vue";
 
   const props = defineProps<{
@@ -564,7 +574,7 @@
   const itemKey = createItemKeySource();
   const blocks = computed(() => splitBlocks(transcriptItems.value));
   // the outer key rides the block's first ENTRY.
-  function blockKey(block: ChatEntry[]): number {
+  function blockKey(block: RoundEntry[]): number {
     const first = block[0];
     return first ? entryKey(first) : -1;
   }
@@ -695,7 +705,7 @@
   // the head row of the LAST block while that block is the live turn. Every other row
   // renders in flow, so the scrollport keeps the full history: a mid-stream scroll-up
   // reaches it, where rendering the run body alone made scrollTop 0 the top of the world.
-  function pinnedSlot(block: ChatEntry[], index: number): boolean {
+  function pinnedSlot(block: RoundEntry[], index: number): boolean {
     if (!liveLayout.value || index !== 0) return false;
     return block === groupedBlocks.value[groupedBlocks.value.length - 1];
   }
@@ -952,26 +962,40 @@
     return variantAnchorMap.value.get(id) ?? null;
   }
 
-  // consecutive tool rows fold into collapsible group blocks; a variant-anchored row stays
-  // in flow so its switcher stays visible
-  const groupedTranscript = computed(() => groupToolRuns(transcriptItems.value, variantOfItem));
+  // A finished round folds its steps into one grey line (the steps open on a click);
+  // a round with a waiting question or a branch anchor on a step stays in flow, and the
+  // live round renders exactly as it always did. The boundary is the turn-total law's:
+  // a round opens at a user row and ends at the answer that carries its turn total.
+  function roundOptions() {
+    return {
+      showThinking: props.showThinking,
+      hasVariant: (item: TranscriptItem) => variantOfItem(item) !== null,
+      hasGateCard: (item: TranscriptItem) => gateCardForItem(item) !== null,
+    };
+  }
+  const groupedTranscript = computed(() => foldRounds(transcriptItems.value, roundOptions()));
   const groupedBlocks = computed(() =>
-    blocks.value.map((block) => groupToolRuns(block, variantOfItem)),
+    blocks.value.map((block) => foldRounds(block, roundOptions())),
   );
   // entry keys ride ITEM identity.
-  function entryKey(entry: ChatEntry): number {
+  function entryKey(entry: RoundEntry): number {
+    if (isRoundFold(entry)) {
+      const first = entry.steps[0];
+      if (!first) return itemKey(entry);
+      return isToolRun(first) ? itemKey(first.items[0]!) : itemKey(first);
+    }
     return isToolRun(entry) ? itemKey(entry.items[0]!) : itemKey(entry);
   }
 
   // The day divider's datum IS the wire's stamp: one stamped user message opens each
   // day, so the divider rides that row (flat) or its block's head entry (stacked). Row
   // timestamps are never a second source of truth.
-  function entryDay(entry: ChatEntry | undefined): string | null {
-    if (!entry || isToolRun(entry)) return null;
+  function entryDay(entry: RoundEntry | undefined): string | null {
+    if (!entry || isToolRun(entry) || isRoundFold(entry)) return null;
     if (entry.kind !== "message" || entry.role !== "user") return null;
     return userDayStamp(entry.content);
   }
-  function blockDay(block: ChatEntry[]): string | null {
+  function blockDay(block: RoundEntry[]): string | null {
     return entryDay(block[0]);
   }
 
@@ -1013,8 +1037,8 @@
     }
     return map;
   });
-  function entryPrevId(entry: ChatEntry): string | undefined {
-    return isToolRun(entry) ? undefined : prevIds.value.get(entry.id ?? "");
+  function entryPrevId(entry: RoundEntry): string | undefined {
+    return isToolRun(entry) || isRoundFold(entry) ? undefined : prevIds.value.get(entry.id ?? "");
   }
 
   function openRows(rows: readonly ContextMenuEntry[], at: MouseEvent): void {
@@ -1082,7 +1106,7 @@
       return;
     }
     // tool output is content, not a message: it copies like a code block
-    const tool = target?.closest(".toolgroup, .toolcall");
+    const tool = target?.closest(".toolgroup, .toolcall, .roundfold");
     if (tool) {
       const source = (tool.textContent ?? "").trim();
       openRows(codeMenuItems({ language: "text", source }), e);
