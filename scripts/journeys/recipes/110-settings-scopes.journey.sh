@@ -1,44 +1,24 @@
 #!/bin/bash
 # 110-settings-scopes - the settings SCOPE TABS (settings tier 3b, card
-# t_04eb11d6) as they read under the ONE-DOCUMENT pane (card t_8b464090,
-# which supersedes the master-detail bones of t_af7e1150: every category is
-# a section of one scrollable document, and the nav is a set of jump links -
-# so this recipe CLICKS a nav entry to bring its rows on screen instead of
-# drilling into a category).
+# t_04eb11d6) over the settings page end state (the left column: the four groups of
+# omega and every module; the right side: the picked group, module or page).
 #
-#   strip    - an agent home on the lane materializes the VSCode tab row at
-#              the head of the CONTENT pane (tier-4 ruling 11), structurally
+#   strip    - an agent home on the lane materializes the VSCode tab row at the
+#              head of the CONTENT pane (tier-4 ruling 11), structurally
 #              outside the scrollport; it is the same list the payload's
 #              scopes carry (R6 placement, re-seated by tier 4).
-#   render   - clicking the agent tab switches the WHOLE pane: the nav
-#              carries exactly the four overridable categories (provider,
-#              system prompt, description, max turns) - no Commonly Used,
-#              no chat client state, no other registry domain (R3) - then
-#              the APPENDED document entries in the pane's tail: modules,
-#              then the What omega sends page.
-#              The appended entries are document sections, not knob
-#              domains: the module toggles are configuration over persisted
-#              module state and the sends page is a reference, so they exist
-#              on EVERY tab, carry their own data-section, and their nav
-#              entries are jump links like any other. modules rides before
-#              the sends page - they close the pane, never head it.
-#              Assert the SHAPE, never a bare count: the four overridable
-#              categories first, the appended entries after them, each
-#              named in the pane's own order. A count reds on the next
-#              appended section while naming nothing, so a stale pin reads
-#              exactly like a render break.
+#   render   - clicking the agent tab switches the WHOLE pane: the column carries
+#              the four overridable pages (provider, system prompt, description,
+#              max turns) then the appended pages modules and the What omega
+#              sends page - no Commonly Used, no chat client state, no other
+#              registry domain (R3).
 #   dots     - a knob the agent's own layer names carries the dot AND the
-#              reset affordance, and the dot names its base as MAIN; a
-#              knob the layer does not name inherits main and carries
-#              neither (the seam ruling: differs-from-main, reset =
-#              override removal).
-#   search   - the filter on an agent tab narrows the KNOB document to the
-#              four categories only (R7) and GREYS every nav entry with no
-#              hit (tier-4 ruling 6); the appended modules and sends sections
-#              HIDE under a live query (a non-knob section has no hit to
-#              narrow to), and Main keeps its own query.
-#   main     - back on Main the pane is untouched: the curated Commonly
-#              Used category and the chat category are in the nav.
+#              reset affordance, and the dot names its base as MAIN; a knob the
+#              layer does not name inherits main and carries neither.
+#   search   - the column's search on an agent tab lists the hits of the scope's
+#              four groups only (R7); a hit opens the page that holds it.
+#   main     - back on Main the column is the four omega groups and every module;
+#              its query is its own (empty).
 #
 # Residue-free: the seeded home carries the jrn- prefix, so the suite's
 # own reaper (cleanup_journey_residue, card t_a99ffcd7) owns it; the EXIT
@@ -78,16 +58,7 @@ cleanup_seed() {
 }
 trap 'cleanup_seed; cleanup_journey_residue' EXIT
 
-# --- seed: one agent home whose layer names exactly two of the four
-# knobs. Folder presence IS the registration (the roster scan); the layer
-# file is the override. max_turns and system_prompt stay absent, so they
-# answer the inherited main value with overridden=false - the receipt's
-# "inherited knob (no dot)".
-#
-# ORDER MATTERS: the pane is opened BEFORE the seed so a lane that carries
-# no agent home can also prove R8 live (zero scopes = no strip at all).
-# The wire is the guard, not an assumption - a lane with real agents skips
-# the empty-world step loudly instead of asserting a lie.
+# --- seed: one agent home whose layer names exactly two of the four knobs ----
 pre_scopes=$(curl -s "$JOURNEY_BASE_URL/settings" | grep -o '"scopes":\[[^]]*\]' | head -1)
 step "pre-seed wire: ${pre_scopes:-<none>}"
 
@@ -102,8 +73,8 @@ step "ok: Settings opens from the menubar gear"
 
 case "${pre_scopes:-}" in
   '"scopes":[]')
-    if ! poll_js '(()=>{return !!document.querySelector(".settings-filterbar input")})()' 15; then
-      die "settings pane never rendered its filter bar"
+    if ! poll_js '(()=>{return !!document.querySelector(".settings-nav-search input")})()' 15; then
+      die "settings pane never rendered its column search"
     fi
     empty=$(jsq '(()=>{return document.querySelector(".settings-scopes")?1:0})()' 2>&1 | tr -d '"')
     assert_eq "$empty" "0" "R8 empty world: zero scopes renders NO strip at all"
@@ -125,19 +96,12 @@ YAML
 [ -f "$SEED_DIR/config/config.yaml" ] || die "seed layer file never landed"
 step "ok: seeded agent home $SEED_DIR"
 
-# the payload is the tab strip's one source: prove the wire answers the
-# scope before blaming the pane for it. A one-shot read here is the same class
-# as a one-shot row read - the wire lands when it lands, and a call that never
-# answered used to red as "carries no scope" with an empty body after the colon.
 poll_http "$JOURNEY_BASE_URL/settings" "\"name\":\"$AGENT\"" 10 \
   || die "GET /settings never carried the scope $AGENT (the poll names the wire it read)"
 wire=$(curl -s "$JOURNEY_BASE_URL/settings")
 grep -q "\"name\":\"$AGENT\"" <<<"$wire" || die "GET /settings carries no scope $AGENT: $(printf '%s' "$wire" | head -c 400)"
 step "ok: GET /settings carries the seeded scope"
 
-# the pane's dots derive from THIS payload: a scope that reports an error
-# (a layer the host could not read) or answers different flags would make
-# the dot assertions below blame the wrong layer. Fail here, naming which.
 ovr=$(printf '%s' "$wire" | AGENT="$AGENT" python3 -c '
 import json, os, sys
 name = os.environ["AGENT"]
@@ -155,8 +119,6 @@ print("flags-ok" if got == want else "flags-bad: " + json.dumps(got) + " values:
 assert_eq "$ovr" "flags-ok" "the wire marks exactly the seeded knobs overridden (provider.model_name + description)"
 
 if [ "${SEEDED_LATE:-0}" = "1" ]; then
-  # the SPA fetched its payload before the home existed: a reload re-mounts
-  # and re-reads, which is exactly the customer's path after a new agent
   ab reload >/dev/null 2>&1 || die "reload failed"
   if ! poll_js "$GEAR_POLL" 15; then
     die "settings menubar gear never re-rendered after reload"
@@ -170,99 +132,66 @@ fi
 tabs=$(jsq '(()=>{return [...document.querySelectorAll(".settings-scopes .settings-scope-tab")].map(b=>(b.textContent||"").trim()).join(",")})()' 2>&1 | tr -d '"')
 assert_eq "$tabs" "Main,$AGENT" "the strip reads [Main | $AGENT]"
 
-# placement (tier-4 ruling 11: the strip is the head of the CONTENT pane -
-# inside .settings-content, outside the scrollport, above the document).
-# card t_a8063683: the heading stripe that used to sit under it is GONE -
-# its presence here is a FAILURE, because a stripe is exactly the mirror
-# the card deleted (the section headings are the only headings now).
 placement=$(jsq '(()=>{const s=document.querySelector(".settings-scopes"),c=document.querySelector(".settings-content"),b=document.querySelector(".settings-body"),bar=document.querySelector(".settings-content-bar");if(!s||!c||!b) return "missing";if(bar) return "stale-bar";const inside=c.contains(s),outside=!b.contains(s);const before=(s.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING)!==0;return inside&&outside&&before?"head":"misplaced"})()' 2>&1 | tr -d '"')
 assert_eq "$placement" "head" "the strip heads the CONTENT pane, above the scrollport, and NO heading stripe remains"
 
-# --- the agent tab: the four overridable categories (R3) first, then the
-# appended document entries (modules, then the What omega sends page) ---
+# --- the agent tab: the four overridable pages first, then modules, then sends ---
 clicked=$(jsq "(()=>{const t=[...document.querySelectorAll('.settings-scopes .settings-scope-tab')].find(b=>(b.textContent||'').trim()==='$AGENT');if(!t) return 0;t.click();return 1})()" 2>&1 | tr -d '"')
 assert_eq "$clicked" "1" "the agent tab is clickable"
 
-# the SHAPE, not a count: the four overridable categories head the nav and the
-# appended document entries follow them in the pane's own order. A miss NAMES
-# the rendered nav rather than leaving a bare timeout.
 nav_pin='g.length===6&&g.slice(0,4).join(",")==="provider,system_prompt,description,max_turns"&&g[4]==="modules"&&g[5]==="sends"'
 if ! poll_js "(()=>{const g=[...document.querySelectorAll('.settings-nav-cat')].map(e=>(e.getAttribute('data-category')||''));return $nav_pin})()" 15; then
-  die "agent tab nav is not the four overridable categories, then modules, then the What omega sends page (nav: $(jsq '(()=>{return [...document.querySelectorAll(".settings-nav-cat")].map(e=>e.getAttribute("data-category")).join(",")})()' 2>&1 | tr -d '"'))"
+  die "agent tab column is not the four overridable pages, then modules, then the What omega sends page (column: $(jsq '(()=>{return [...document.querySelectorAll(".settings-nav-cat")].map(e=>e.getAttribute("data-category")).join(",")})()' 2>&1 | tr -d '"'))"
 fi
 cats=$(jsq '(()=>{return [...document.querySelectorAll(".settings-nav-cat .settings-nav-label")].map(e=>(e.textContent||"").trim()).join(",")})()' 2>&1 | tr -d '"')
-# the four overridable categories first, the appended entries after them, with
-# the What omega sends page LAST behind modules
-assert_eq "$cats" "provider,system prompt,description,max turns,modules,What omega sends" "the agent tab's nav carries the four overridable categories, then modules, then the What omega sends page (sends last)"
-step "ok: agent-tab nav = $cats"
+assert_eq "$cats" "provider,system prompt,description,max turns,modules,What omega sends" "the agent tab's column carries the four overridable pages, then modules, then the What omega sends page (sends last)"
+step "ok: agent-tab column = $cats"
 
-# the main-scope surfaces never ride an agent tab: not the curated
-# category, not the chat client-state category
-leak=$(jsq '(()=>{const t=[...document.querySelectorAll(".settings-nav-cat,.settings-nav-sub")].map(e=>(e.getAttribute("data-category")||"").toLowerCase());return t.some(x=>x==="common"||x==="chat"||x==="dock"||x.indexOf("chat/")===0)?1:0})()' 2>&1 | tr -d '"')
-assert_eq "$leak" "0" "no Commonly Used / chat / dock category on an agent tab"
+leak=$(jsq '(()=>{const t=[...document.querySelectorAll(".settings-nav-cat")].map(e=>(e.getAttribute("data-category")||"").toLowerCase());return t.some(x=>x==="common"||x==="chat"||x==="dock")?1:0})()' 2>&1 | tr -d '"')
+assert_eq "$leak" "0" "no Commonly Used / chat / dock page on an agent tab"
 
-# --- dots: one override set (dot + reset), one inherited knob (neither).
-# The document carries every category at once (tier-4 one-document law,
-# card t_8b464090), so the recipe still CLICKS a nav entry - not to swap
-# the view, but to bring the rows it reasons about on screen and to prove
-# the jump links work on an agent tab.
+# --- dots: one override set (dot + reset), one inherited knob (neither) ----------
 navclick() {
-  jsq "(()=>{const b=[...document.querySelectorAll('.settings-nav-cat,.settings-nav-sub')].find(x=>x.getAttribute('data-category')==='$1');if(!b) return 0;b.click();return 1})()" 2>&1 | tr -d '"'
+  jsq "(()=>{const b=[...document.querySelectorAll('.settings-nav-cat')].find(x=>x.getAttribute('data-category')==='$1');if(!b) return 0;b.click();return 1})()" 2>&1 | tr -d '"'
 }
 rows_now() {
   jsq '(()=>{const out=[];for(const r of document.querySelectorAll(".setting-item")){const lab=(r.querySelector(".setting-head > span")?.textContent||"").trim();const d=r.querySelector(".setting-dot");const rs=r.querySelector(".setting-reset");out.push(lab+"="+(d?d.getAttribute("aria-label"):"none")+(rs?"+reset":""))}return out.join(";")})()' 2>&1 | tr -d '"'
 }
-# the document's OWN heading for one category (card t_a8063683: the section
-# heading is the pane's only heading - the mirror stripe is gone, so this
-# reads the real one rather than a copy that lags behind the scroll)
-sec_title() {
-  jsq "(()=>{const s=[...document.querySelectorAll('.settings-category')].find(x=>x.getAttribute('data-section')==='$1');const h=s&&s.querySelector('.settings-section-title');return h?(h.textContent||'').replace(/\s+/g,' ').trim():''})()" 2>&1 | tr -d '"'
-}
-# the sections the document is painting right now, in document order
 doc_sections() {
   jsq '(()=>{return [...document.querySelectorAll(".settings-category")].map(x=>x.getAttribute("data-section")).join(",")})()' 2>&1 | tr -d '"'
 }
 
-assert_eq "$(doc_sections)" "provider,system_prompt,description,max_turns,modules,sends" "the agent tab's DOCUMENT carries the four scope sections, then modules, then the appended sends section in the nav's own order (the headings are the surface now - no stripe)"
-
-assert_eq "$(navclick provider)" "1" "the provider category is in the agent nav"
-if ! wait_js "(()=>{return !!document.querySelector('.setting-item')})()" 10; then
-  die "the provider category never rendered its rows"
+assert_eq "$(doc_sections)" "" "an agent tab opens on the landing, no page picked"
+assert_eq "$(navclick provider)" "1" "the provider page is in the agent column"
+if ! poll_js "(()=>{const s=[...document.querySelectorAll('.settings-category')].find(x=>x.getAttribute('data-section')==='provider');return !!s&&!!s.querySelector('.setting-item')})()" 10; then
+  die "the provider page never rendered its rows (sections: $(doc_sections))"
 fi
+assert_eq "$(doc_sections)" "provider" "a page click shows only that page's settings"
 rows=$(rows_now)
 case ",$rows," in
   *"model name=differs from main+reset"*) step "ok: the overridden model row carries the dot + reset, and the dot names main as its base" ;;
   *) die "the overridden model row lost its dot/reset (rows: $rows)" ;;
 esac
 
-assert_eq "$(navclick max_turns)" "1" "the max turns category is clickable"
-if ! wait_js "(()=>{const s=[...document.querySelectorAll('.settings-category')].find(x=>x.getAttribute('data-section')==='max_turns');return !!s&&!!s.querySelector('.setting-item')})()" 10; then
-  die "the max turns section never rendered its row (sections: $(doc_sections))"
+assert_eq "$(navclick max_turns)" "1" "the max turns page is clickable"
+if ! poll_js "(()=>{const s=[...document.querySelectorAll('.settings-category')].find(x=>x.getAttribute('data-section')==='max_turns');return !!s&&!!s.querySelector('.setting-item')})()" 10; then
+  die "the max turns page never rendered its row (sections: $(doc_sections))"
 fi
-case "$(sec_title max_turns)" in
-  "max turns"*) step "ok: the document's max turns heading names the section (the pane's ONLY heading)" ;;
-  *) die "the max turns section heading reads '$(sec_title max_turns)'" ;;
-esac
 rows=$(rows_now)
 case ",$rows," in
   *"max turns=none"*) step "ok: the inherited max turns row carries no dot (it IS main's value)" ;;
   *) die "the inherited max turns row lit a dot (rows: $rows)" ;;
 esac
 
-assert_eq "$(navclick description)" "1" "the description category is clickable"
-if ! wait_js "(()=>{const s=[...document.querySelectorAll('.settings-category')].find(x=>x.getAttribute('data-section')==='description');return !!s&&!!s.querySelector('.setting-item')})()" 10; then
-  die "the description section never rendered its row (sections: $(doc_sections))"
+assert_eq "$(navclick description)" "1" "the description page is clickable"
+if ! poll_js "(()=>{const s=[...document.querySelectorAll('.settings-category')].find(x=>x.getAttribute('data-section')==='description');return !!s&&!!s.querySelector('.setting-item')})()" 10; then
+  die "the description page never rendered its row (sections: $(doc_sections))"
 fi
-case "$(sec_title description)" in
-  "description"*) step "ok: the document's description heading names the section" ;;
-  *) die "the description section heading reads '$(sec_title description)'" ;;
-esac
 rows=$(rows_now)
 case ",$rows," in
   *"description=differs from main+reset"*) step "ok: the seeded description override reads as its own row" ;;
   *) die "the seeded description override lost its marker (rows: $rows)" ;;
 esac
-# every dot on this tab speaks the agent vocabulary
 bases=$(jsq '(()=>{const d=[...document.querySelectorAll(".setting-dot")].map(e=>e.getAttribute("aria-label"));return d.every(x=>x==="differs from main")?1:0})()' 2>&1 | tr -d '"')
 assert_eq "$bases" "1" "every dot names MAIN as the base on an agent tab"
 
@@ -288,49 +217,37 @@ case "$onfile" in
   *"jrn-model-7b"*) step "ok: the untouched provider override survived the write" ;;
   *) die "the write clobbered the neighbouring override: $onfile" ;;
 esac
-# and the pane still names main as the base - no 409 lock, no error line
 locked=$(jsq '(()=>{return document.querySelector(".settings-error")?1:0})()' 2>&1 | tr -d '"')
 assert_eq "$locked" "0" "the write did not lock the tab"
 
-# --- R7: the search on an agent tab filters its four KNOB categories only;
-# tier 4 GREYS the nav entries instead of hiding them (ruling 6), while the
-# appended modules and sends sections HIDE (a non-knob section with no knob
-# hit to narrow to) ---
-ab fill '.settings-filterbar input' "model" >/dev/null 2>&1 || die "search input never accepted text"
-if ! wait_js "(()=>{const s=[...document.querySelectorAll('.settings-category')].map(x=>x.getAttribute('data-section'));return s.length===1&&s[0]==='provider'})()" 10; then
-  die "agent-tab search did not narrow the content pane to the provider hits"
+# --- R7: the search on an agent tab lists hits from its four pages only ----------
+ab fill '.settings-nav-search input' "model" >/dev/null 2>&1 || die "column search never accepted text"
+if ! wait_js '(()=>{const h=[...document.querySelectorAll(".settings-search-hit")];return h.length>0&&h.some(e=>e.getAttribute("data-key")==="provider.model_name")})()' 10; then
+  die "agent-tab search did not list the provider.model_name hit"
 fi
-step "ok: agent-tab search narrows within the four categories (provider only)"
-hits=$(jsq '(()=>{return [...document.querySelectorAll(".setting-item .setting-head > span")].map(e=>(e.textContent||"").trim()).filter(Boolean).join(",")})()' 2>&1 | tr -d '"')
+hits=$(jsq '(()=>{return [...document.querySelectorAll(".settings-search-hit")].map(e=>e.getAttribute("data-key")).join(",")})()' 2>&1 | tr -d '"')
 case ",$hits," in
-  *,model\ name,*) step "ok: the model row is the surviving hit" ;;
-  *) die "the search hit list lost the model row (hits: $hits)" ;;
+  *",provider.model_name,"*) step "ok: the model hit is in the column list ($hits)" ;;
+  *) die "the column hit list lost the model setting (hits: $hits)" ;;
 esac
-# the nav keeps ALL SIX entries and greys the FIVE with no hit - provider is
-# the only hit. modules and the What omega sends page are document sections,
-# not knob categories, so a live query greys their entries like the others'
-# and also HIDES their sections; the greyed count therefore does not scale
-# with the entry count, it is MEASURED here (6 entries, 5 greyed).
-navshape=$(jsq '(()=>{const all=document.querySelectorAll(".settings-nav-cat").length;const dim=document.querySelectorAll(".settings-nav-cat.dim").length;return all+"|"+dim})()' 2>&1 | tr -d '"')
-assert_eq "$navshape" "6|5" "the nav keeps its shape (6 entries: the four overridable categories + modules + What omega sends) and greys the 5 with no hit"
-step "ok: query shape = $navshape (entries|greyed under the live query)"
+bad=$(printf '%s' "$hits" | tr ',' '\n' | grep -cv '^\(provider\.\|system_prompt$\|description$\|max_turns$\)' || true)
+assert_eq "${bad:-0}" "0" "an agent tab's search only ever hits the scope's four pages"
+jsq '(()=>{const h=document.querySelector(".settings-search-hit");if(!h) return 0;h.click();return 1})()' >/dev/null 2>&1
+if ! poll_js "(()=>{return !!document.querySelector('[data-knob=\"provider.model_name\"]')})()" 10; then
+  die "the agent-tab search hit did not open the page holding the model setting"
+fi
+step "ok: an agent-tab search hit opens its page"
 
-# --- back to Main: per-scope search + the tier-2b pane is untouched ---
+# --- back to Main: per-scope search + the column's four groups -------------------
 clicked=$(jsq "(()=>{const t=[...document.querySelectorAll('.settings-scopes .settings-scope-tab')].find(b=>(b.textContent||'').trim()==='Main');if(!t) return 0;t.click();return 1})()" 2>&1 | tr -d '"')
 assert_eq "$clicked" "1" "the Main tab is clickable"
-if ! wait_js "(()=>{const g=[...document.querySelectorAll('.settings-nav-cat')].map(e=>(e.getAttribute('data-category')||'').toLowerCase());return g.includes('common')&&g.includes('chat')})()" 15; then
-  die "Main never came back to the tier-2b pane (Commonly Used + chat)"
+if ! wait_js "(()=>{const g=[...document.querySelectorAll('.settings-nav-group')].map(e=>(e.getAttribute('data-group')||''));return g.join(',')==='updates,data,safety,system'&&document.querySelectorAll('.settings-nav-module').length>0})()" 15; then
+  die "Main never came back to the column's four groups and every module"
 fi
-step "ok: Main keeps its curated category and chat state"
-mainq=$(jsq '(()=>{const i=document.querySelector(".settings-filterbar input");return i?i.value:""})()' 2>&1 | tr -d '"')
+step "ok: Main keeps its four omega groups and the module column"
+mainq=$(jsq '(()=>{const i=document.querySelector(".settings-nav-search input");return i?i.value:""})()' 2>&1 | tr -d '"')
 assert_eq "$mainq" "" "per-scope search: Main's query is its own (empty), never the agent tab's"
-
-# card t_a8063683 (Endo, 2026-11-11): each heading renders ONCE. The old top
-# stripe mirrored the section heading, so "commonly used" appeared TWICE and
-# kept a stale name after a deselect. The pane's own text proves the mirror
-# is gone - the nav sits outside .settings-content, so a count of exactly one
-# is the document heading itself.
-dupes=$(jsq '(()=>{const c=document.querySelector(".settings-content");if(!c) return -1;return ((c.textContent||"").toLowerCase().match(/commonly used/g)||[]).length})()' 2>&1 | tr -d '"')
-assert_eq "$dupes" "1" "the pane's heading renders exactly ONCE (no mirror stripe)"
+dupes=$(jsq '(()=>{const c=document.querySelector(".settings-nav");if(!c) return -1;return ((c.textContent||"").toLowerCase().match(/commonly used/g)||[]).length})()' 2>&1 | tr -d '"')
+assert_eq "$dupes" "0" "the curated Commonly Used page is gone from the column"
 
 step "110-settings-scopes green"

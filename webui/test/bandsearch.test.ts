@@ -108,14 +108,19 @@ describe("settings: the filter left the band roster (card t_6bebff18) and the pa
     assert.ok(barAt < navAt, "the bar sits above the nav/document split");
   });
 
-  it("the bar IS the shared SearchInput bound to the same query ref", () => {
-    const bar = settings.slice(
-      settings.indexOf('class="settings-filterbar"'),
-      settings.indexOf('class="settings-body"'),
+  it("the search heads the left column, bound to the same query ref", () => {
+    const navAt = settings.indexOf('class="settings-nav"');
+    const bodyAt = settings.indexOf('class="settings-body"');
+    const searchAt = settings.indexOf('class="settings-nav-search"');
+    assert.ok(navAt > 0 && bodyAt > navAt, "the column and the body are both in the pane");
+    assert.ok(
+      searchAt > navAt && searchAt < bodyAt,
+      "the search sits at the top of the left column, before the right side",
     );
-    assert.match(bar, /<SearchInput/, "the shared component");
-    assert.match(bar, /v-model="query"/, "same query ref, same filter");
-    assert.match(bar, /placeholder="filter settings"/, "same voice");
+    const column = settings.slice(navAt, bodyAt);
+    assert.match(column, /<SearchInput/, "the shared component");
+    assert.match(column, /v-model="query"/, "same query ref");
+    assert.match(column, /placeholder="search settings"/, "the column search voice");
     assert.equal((settings.match(/<SearchInput/g) ?? []).length, 1, "exactly ONE input");
   });
 });

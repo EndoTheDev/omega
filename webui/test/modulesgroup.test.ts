@@ -276,7 +276,7 @@ test("the /modules command opens settings and jumps to the MODULES section", () 
   assert.match(settingsTab, /applyJump\(\)/, "the pane consumes the pending jump");
   assert.match(
     settingsTab,
-    /restoreAnchor\(\);[\s\S]{0,200}?syncSpy\(\);[\s\S]{0,400}?applyJump\(\)/,
+    /restoreAnchor\(\);[\s\S]{0,220}?applyJump\(\)/,
     "a jump that arrived before the payload landed applies last, after the anchor",
   );
 });

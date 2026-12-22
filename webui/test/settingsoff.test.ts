@@ -83,7 +83,12 @@ test("the off mark answers only for an owned module the known state reports off"
 test("the pane reads the ONE module store and refreshes it when it opens", () => {
   assert.match(
     pane,
-    /import \{\s*commitModuleToggle,\s*loadModules,\s*modulesKnown,\s*modulesOff,?\s*\} from "~\/composables\/moduleState";/,
+    /import \{\s*commitModuleToggle,\s*loadModules,\s*moduleRows,\s*modulesKnown,\s*modulesOff,?\s*\} from "~\/composables\/moduleState";/,
+  );
+  assert.match(
+    pane,
+    /import \{\s*moduleLabel,\s*sortModuleRows\s*\} from "\.\.\/shell\/extensionsRows";/,
+    "the column rows and order read the shell's one row model",
   );
   // opening the pane re-reads the module list, so a switch made in another window is true
   assert.match(pane, /onMounted\(\(\) => \{[\s\S]*?void loadModules\(\)\.catch\(\(\) => \{\}\);/);

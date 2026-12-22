@@ -1,7 +1,7 @@
 <template>
   <!-- the module lifecycle surface is CONFIGURATION, not content. -->
   <div class="settings-modules" :class="{ narrow: narrow }">
-    <p class="extensions-summary">{{ summary }}</p>
+    <p v-if="technicalOn" class="extensions-summary">{{ summary }}</p>
     <p
       v-if="stateNote"
       class="extensions-status extensions-state-note">
@@ -17,6 +17,7 @@
         :class="{ 'module-off': row.state === 'disabled' }">
         <div class="extension-head reg-row-head">
           <BandButton
+            v-if="technicalOn"
             class="extension-expand reg-row-lead"
             :label="`${isExpanded(row.name) ? 'collapse' : 'expand'} ${row.label}`"
             :title="isExpanded(row.name) ? 'Collapse' : 'Expand'"
@@ -28,6 +29,7 @@
               name="chevron-down"
               :size="12" />
           </BandButton>
+          <span v-else class="extension-expand-gap" aria-hidden="true" />
           <div class="reg-row-main">
             <!-- a module with UI opens through its name. -->
             <BandButton
@@ -45,9 +47,11 @@
                 v-if="row.description"
                 class="reg-row-sub-text extension-desc"
                 :title="row.description">{{ row.description }}</span>
-              <span class="extension-meta">{{ row.tools }} tool{{ row.tools === 1 ? "" : "s" }} - {{ row.commands }} command{{ row.commands === 1 ? "" : "s" }}</span>
               <span
-                v-if="!row.hasUi"
+                v-if="technicalOn"
+                class="extension-meta">{{ row.tools }} tool{{ row.tools === 1 ? "" : "s" }} - {{ row.commands }} command{{ row.commands === 1 ? "" : "s" }}</span>
+              <span
+                v-if="technicalOn && !row.hasUi"
                 class="extension-noui">no UI</span>
             </span>
           </div>
@@ -70,7 +74,7 @@
             v-else-if="row.state === 'shell'"
             class="extension-state extension-shell reg-row-ctrl">shell</span>
           <span
-            v-else
+            v-else-if="technicalOn"
             class="module-alwayson reg-row-ctrl"
             :title="`${row.name} is always on - the toggle endpoint refuses it`">always on</span>
         </div>
@@ -83,7 +87,7 @@
           order), and the panels it ships per the composition manifest.
         -->
         <div
-          v-if="isExpanded(row.name)"
+          v-if="isExpanded(row.name) && technicalOn"
           class="extension-detail">
           <p class="detail-group">
             <span class="detail-label">tools</span>
@@ -186,7 +190,11 @@
 
   const props = defineProps<{
     narrow?: boolean;
+    /** the Technical info switch: off, the tools/commands lines and the always-on chips stay hidden */
+    technical?: boolean;
   }>();
+
+  const technicalOn = computed(() => props.technical === true);
 
   const emit = defineEmits<{
     (e: "open-module", moduleId: string): void;
@@ -391,6 +399,7 @@
     padding: 0;
   }
   .extension-expand:hover { color: var(--text); }
+  .extension-expand-gap { flex: none; width: 12px; }
   .extension-chevron { transition: transform 0.15s ease; }
   .extension-chevron.open { transform: rotate(90deg); }
   /* the name is the row tier's: SANS at 14px/500. The kit band paint the button

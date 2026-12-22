@@ -464,50 +464,59 @@ vertical-rl` uppercase small, the count below when the lane holds
 
 ## The Settings pane
 
-`SettingsTab.vue` is a MASTER-DETAIL surface (settings
-tier 4): a CATEGORY NAV on the left, ONE category's knobs on the right -
-the VSCode settings bones. The tier-1/2 seat stays: the full-width search
-bar is the pane's top row, the rows themselves are untouched (modified
-dot, reset link, draft star, live note).
+`SettingsTab.vue` is the settings page end state (card t_3f1b016a; design note
+`Workshop/omega/settings-rehome.md`): a LEFT COLUMN and the picked group, module or
+page on the right. A setting lives where the thing it changes lives. The rows
+themselves are untouched (modified dot, reset link, draft star, live note).
 
-- **The nav is two levels, declared as DATA.** `settingsNav.ts` owns
-  `KNOB_SUBGROUPS` (knob key -> child id) and `SUBGROUP_LABELS`; the pane
-  stamps every knob with its `subgroup` (`withSubgroups`) and `buildNav`
-  derives the tree. No hand-authored tree, no derivation from a config
-  key's spelling, and a knob with no line lands in the implicit `general`
-  child, pinned first in its domain. Adding a knob to a child is ONE line
-  in the table - never a new branch anywhere else.
-- **Every level renders at rest** (no click-to-expand): a parent with its
-  children indented under it. A domain whose knobs all land in one child
-  shows no child row (a nested copy of the parent's name is noise), and a
-  category with no knobs never enters the nav (an unmounted module's
-  domain is absent from the payload, so absent from the nav).
-- **Commonly Used is a virtual FLAT top category** - the curated
-  `COMMONLY_USED_KEYS` gathered from every domain, always first on Main.
-  It renders flat because nesting curated knobs across domains would mean
-  nothing. An agent scope carries no curated category (its four overridable
-  domains only, tier 3b R3).
-- **Search is cross-category, the nav greys instead of hiding.** The
-  filter stays `filterSettingGroups` over the active scope's own groups
-  (per-scope queries survive); a live query renders hits from EVERY
-  category in the content pane and only dims the categories with no hit -
-  the nav keeps its shape so you can see where the hits live. Search mode
-  skips the curated section: a hit renders once, under the domain that
-  owns it.
-- **Selecting a section FILTERS the pane** (the VS Code
-  read; it narrows what the one document RENDERS and reverses nothing).
-  A nav click renders that category and its subsections and nothing else -
-  the pane's row count equals the section's own. A deselect restores the
-  whole document. Commonly Used filters like every other category: its
-  curated section is the one thing on screen.
-  It is a VIEW filter: no knob changes, no config is written. A live
-  search OVERRIDES it - one global match across every section - and the
-  filter returns the moment the query clears. A scroll moves the
-  highlight only; only a click (or a deep link) filters. The selected
-  section rides the in-app URL on the QUERY axis (`?settings=<id>`,
-  replaceState only), so an in-app deep link lands the pane pre-filtered
-  and outranks the remembered anchor. The PATH names the PANE too:
-  `/settings/` is the settings route, and
+- **The column** holds, top to bottom: the search over all settings, the heading
+  OMEGA with the four groups Updates, Data, Safety and System, then the heading
+  MODULES with every module `GET /modules` reports. Each group shows its page count;
+  each module row shows the module's label and at the right its switch - or the
+  always-on chip in place of a switch. The module order is the one server rule
+  (`api/server_modules.go` `orderModules`, read UI-side through
+  `extensionsRows.ts compareModuleRows`): the always-on block first, then the
+  switchable block, each name-ascending by code point; a switched-off module keeps
+  its place. The tables are DATA in `settingsNav.ts`: `OMEGA_GROUPS` (the four
+  groups with their one-line summaries and pages), `PAGE_LINES`, `MODULE_PAGES`
+  (module -> its settings pages) and `MODULE_LIVES` (module -> where it lives in
+  daily use, plus the dockable component that opens that panel).
+- **No page of the old list is lost**: every old category stands in an omega group
+  (updates; store and sessions; What omega sends and trust; server, shell, logging,
+  runtime, desktop, chat, dock and modules) or under its module (provider, compactor,
+  skills, memory, developer; trust also stands in Safety as in the design note).
+  Commonly Used is dropped: its curated knobs are the provider and chat knobs.
+- **The right side** shows what was clicked. A group shows its pages with their line
+  and count; a page click opens that page as the settings section it was; a module
+  click shows its name and registry description, whether it is on (its switch or
+  always-on chip), where it lives in daily use ("It lives with ..." - a dockable
+  module opens its panel there), and its options: the settings page of that module
+  with its rows and filter. A module with no setting of its own says so in one
+  line. With nothing picked the landing lists the four groups. The pick is one id -
+  `group:<id>`, `module:<name>` or a page id - remembered per client
+  (`omega.settings-category`) and carried in the in-app URL on the query axis
+  (`?settings=<id>`, replaceState only); a deep link outranks the remembered pick.
+  The old one-document scroll-spy, section clamp and expansion state are gone.
+- **The search** heads the column: `filterSettingGroups` over the active scope's
+  groups feeds `columnHits`, which lists each matching knob with the page and place
+  it opens. A hit click opens the page holding the setting and clears the query.
+- **Technical info** sits at the top of the pane, off by default and remembered
+  (`omega.settings-technical`). Off, the Modules page hides the lines about tools
+  and commands (the summary, the `N tools - M commands` meta, the `no UI` chip, the
+  expanded detail) and the always-on chips; on, they show as today. Row names and
+  switches never depend on it.
+- **The filter band** carries `modified only` (the pressed-state switch over the
+  same `isModified` test the row dots use), the narrow drawer toggle and the config
+  menu. The narrow toggle opens the column as a drawer over the right side; a pick
+  closes it.
+- **The scope tabs** still head the content pane in this card (the agent-form card
+  removes them). An agent scope's column lists its four overridable pages plus the
+  modules and sends pages; its queries are per scope and its dots/reset name main.
+- **The dock menu** carries one `Settings` row on every module panel's tab menu
+  (`dockTabMenuItems`, wired in `DockPane.vue` through the composition manifests'
+  ownership join): it opens the settings tab with that module picked
+  (`module:<name>`).
+- **The path names the pane too**: `/settings/` is the settings route, and
   the client WRITES it - every door that opens or focuses the tab (the
   gear, the `/modules` family of commands, the palette's dockable entry, a
   settings chip click) replaceStates the path, so a copied address bar
@@ -529,53 +538,21 @@ dot, reset link, draft star, live note).
   split `/board/` has. So a deep link lands the app, never the JSON; the
   bare form is the API and the client never writes it.
   The two axes compose - `/settings/?settings=<id>` reloads with the tab
-  open and the pane pre-filtered, and a claim keeps whatever query the
-  section axis already carries. The jump/clamp/spy mechanics are
-  untouched: under a
-  filtered document the clamp's window and the document's own limits
-  coincide, and the jump simply rests on the section it selected. The
-  live filter is pinned by `webui/test/settingsnav.test.ts` and
-  walked by `scripts/journeys/recipes/113-settings-nav.journey.sh`; the
-  two-door path contract is pinned by `TestSettingsPathTwoDoorContract`
+  open and the pick restored, and a claim keeps whatever query the
+  pick axis already carries. The pick and the column are pinned by
+  `webui/test/settingsnav.test.ts` and walked by
+  `scripts/journeys/recipes/113-settings-nav.journey.sh`; the two-door path
+  contract is pinned by `TestSettingsPathTwoDoorContract`
   (api/server_test.go) and the claim/address-bar wiring by
   `webui/test/routepath.test.ts`.
-- **Modified-only** is a pressed-state switch on the content bar (the
-  VSCode affordance): it filters the rendered list with the SAME
-  `isModified` test the row dots use, so the switch and the dots can never
-  disagree. Emptied child sections drop out.
-- **The content pane's head** is the tier-3 scope strip (one axis per
-  region: the strip is the scope axis, the nav is the category axis), then
-  the category name with its knob count, then the switch.
-- **Narrow panes drill down** (ruling 12): the nav and the content are two
-  SCREENS of the same two components - a category tap opens the content
-  full width with a `back to categories` control; the nav returns. No
-  accordion path and no category dropdown exists at any width - one
-  renderer, two doors.
-- **The selection is remembered per client** (`omega.settings-category` in
-  localStorage, never a server key), opening on Commonly Used. The
-  remembered id is kept RAW and normalised against the live nav per
-  render, so an agent scope that does not carry the remembered category
-  falls back without clobbering the memory - switching back finds it again.
-- **A scope switch normalises both remembered ids**: the
-  highlight (which the scroll-spy moves on its own) and the section filter
-  (the only id the document obeys) are asked SEPARATELY whether the live
-  nav can resolve them. They disagree whenever a live query moves the
-  highlight onto a category the next scope carries while the filter stays
-  on the category the user clicked - a category only the old scope had.
-  Reading the highlight alone resolved, cleared nothing, and left the
-  document filtered to a category the live nav cannot render: the pane
-  answered "no settings here" and the address bar kept the hidden section.
-  Pinned by `webui/test/settingsnav.test.ts` and walked live by
+- **A pick is remembered per client** (`omega.settings-category` in
+  localStorage, never a server key), kept RAW and normalised against the
+  live column and nav on open (`resolvePick`), so an agent scope that does
+  not carry the remembered page falls back without clobbering the memory.
+  A scope switch drops a page pick the live nav cannot resolve and drops a
+  module or group pick (those are global settings); the pane answers the
+  landing. Pinned by `webui/test/settingsnav.test.ts` and walked live by
   `110-settings-scopes.journey.sh`.
-- **The accordion is deleted, not hidden**: no `isCollapsed`, no group
-  heads, no `omega.settings-collapsed`, no `.settings-group-head` CSS.
-  Pinned by `webui/test/settingsnav.test.ts` (the tree, the selection
-  algebra, the content view, the grey-out set, plus the deletion proof) and
-  the live pair `scripts/journeys/recipes/113-settings-nav.journey.sh`
-  (landing, two levels, search greying, modified-only, drill-down + back,
-  remembered selection, no-accordion proof) and
-  `110-settings-scopes.journey.sh` (the tier-3 scope tabs, re-witnessed
-  under the new bones).
 - **The whole-document band**: beside the knob rows, the
   pane's band carries three config-document actions - `reset to defaults`
   (POST `settings/reset`, the defaults belong to the host, so the client

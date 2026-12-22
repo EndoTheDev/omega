@@ -504,6 +504,9 @@ export interface DockTabMenuDeps {
   unstack?: (memberIndex: number) => void;
   /** the title a member row reads; absent falls back to the component id */
   memberTitle?: (component: DockComponentName) => string;
+  /** SPEC 13: a module panel's own entry "Settings" - opens the settings page with the
+   *  panel's module picked. Absent for a shell tab (chat, settings, viewer, ...). */
+  settings?: () => void;
 }
 
 /** the structural tab shape a strip menu reads: a container carries its members */
@@ -532,13 +535,19 @@ export function dockTabMenuItems(
   const items: ContextMenuEntry[] = [];
   const closable = (component: string) => isClosableTab(component as DockComponentName);
   const lastLocked = deps.lastTabLocked ?? pane.tabs.length <= 1;
+  const closeRows: ContextMenuEntry[] = [];
   if (closable(tab.component) && !lastLocked) {
-    items.push({ id: "tab:close", label: "Close", run: deps.close });
+    closeRows.push({ id: "tab:close", label: "Close", run: deps.close });
   }
   const others = pane.tabs.some((t, i) => i !== index && closable(t.component));
   if (others) {
-    items.push({ id: "tab:close-others", label: "Close others", run: deps.closeOthers });
+    closeRows.push({ id: "tab:close-others", label: "Close others", run: deps.closeOthers });
   }
+  if (deps.settings) {
+    items.push({ id: "tab:settings", label: "Settings", run: deps.settings });
+    if (closeRows.length > 0) items.push({ kind: "separator" });
+  }
+  items.push(...closeRows);
   if (deps.hide && (deps.visibleCount ?? 0) > 1) {
     // the rule only separates verbs; a strip with no other row starts on Hide
     if (items.length > 0) items.push({ kind: "separator" });
@@ -742,6 +751,16 @@ export function dockablesFromPanels(
 export const MODULE_PANE_ALIASES: Readonly<Record<string, readonly string[]>> = {
   files: ["git"],
   store: ["sidebar", "insights"],
+};
+
+/** the shell's form/config tabs a module owns beside its manifest panels: the tab menu's
+ *  "Settings" row names that module (cron's edit form, an agent's form, the mcp and crons
+ *  yaml editors). */
+export const MODULE_FORM_TAB_OWNERS: Readonly<Record<string, string>> = {
+  cronform: "cron",
+  agentform: "agents",
+  mcpdoc: "mcp",
+  crondoc: "cron",
 };
 
 export interface ModuleGate {
