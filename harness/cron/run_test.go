@@ -111,6 +111,9 @@ func TestRunNowBypassesTheEnabledFlag(t *testing.T) {
 	if err := r.RunNow("ghost"); err == nil {
 		t.Fatal("RunNow on an unknown key answered nil")
 	}
+	// The turn ending is not the fire ending: cronstate.json is written after it. Wait
+	// for the guard, the last handle the fire releases, so TempDir cleanup never races.
+	waitUntil(t, func() bool { return !r.isRunning("paused") })
 }
 
 func TestCronRunRoutesRoundtrip(t *testing.T) {
@@ -202,7 +205,9 @@ func TestLiveFiresListAndStopByKey(t *testing.T) {
 	case <-time.After(testWaitTimeout):
 		t.Fatal("StopFire never cancelled the live turn")
 	}
-	waitUntil(t, func() bool { return len(r.Live()) == 0 })
+	// The live record leaves before the fire's last handles; wait for the guard so the
+	// StopFire refusals below read an idle runner.
+	waitUntil(t, func() bool { return len(r.Live()) == 0 && !r.isRunning("pulse") })
 	if err := r.StopFire("pulse"); !errors.Is(err, ErrJobNotRunning) {
 		t.Fatalf("StopFire on an idle job = %v, want ErrJobNotRunning", err)
 	}
@@ -358,7 +363,9 @@ func TestLiveRecordRemovedAfterReaderReleases(t *testing.T) {
 		_, statErr := os.Stat(path)
 		return errors.Is(statErr, os.ErrNotExist)
 	})
-	waitUntil(t, func() bool { return len(r.Live()) == 0 })
+	// The guard releases last: wait it out, or the fresh record below is listed as a
+	// live fire because the runner still reads the key as running.
+	waitUntil(t, func() bool { return len(r.Live()) == 0 && !r.isRunning("pulse") })
 
 	r.writeLive("pulse", Job{Name: "pulse"})
 	if _, statErr := os.Stat(path); statErr != nil {
