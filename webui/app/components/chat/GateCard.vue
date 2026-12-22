@@ -89,7 +89,8 @@
     sessionId?: string;
   }>();
 
-  // the head is the agent's line (or the no-line sentence); the facts row what omega
+  // the head is the agent's line, the no-line sentence on a tool-call card that gave
+  // none, or the title for a card not about a tool call; the facts row what omega
   // checked itself; the command stands once, folded, and opens by default with no line.
   const line = computed(() => gateCardLine(props.card));
   const command = computed(() => gateCardCommand(props.card));

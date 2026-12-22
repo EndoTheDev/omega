@@ -1024,25 +1024,30 @@ export function toolCallIntent(item: ToolItem): string {
   }
 }
 
-// GATE_NO_INTENT_LINE is the card's head when the call carried no intent line: the same
-// sentence the gate writes (approval.NoIntentLine). The command opens by default then.
+// GATE_NO_INTENT_LINE is the head of a tool-call card whose call carried no intent line:
+// the same sentence the gate writes (approval.NoIntentLine). The command opens by
+// default then.
 export const GATE_NO_INTENT_LINE = "The agent gave no line for this call.";
 
 export function gateCardLine(card: PendingVerdictCard): string {
   const intent = (card.intent ?? "").trim();
-  return intent || GATE_NO_INTENT_LINE;
-}
-
-// gateCardCommand is the command block's text. A card from before the command field (no
-// intent, no command) keeps its old title, which WAS the command.
-export function gateCardCommand(card: PendingVerdictCard): string {
-  if (card.command) return card.command;
-  if ((card.intent ?? "").trim()) return "";
+  if (intent) return intent;
+  // a card built from a tool call carries its command; one that carries none is not a
+  // tool-call gate card (the dry-run plan, a verdict question, a card from before the
+  // field) and keeps its title as the head, as it always did.
+  if (card.command) return GATE_NO_INTENT_LINE;
   return card.title || "";
 }
 
+// gateCardCommand is the folded command block's text: the command field and nothing
+// else. A card with no command field shows no block.
+export function gateCardCommand(card: PendingVerdictCard): string {
+  return card.command || "";
+}
+
+// gateCommandOpen opens the folded command by default when the call gave no line.
 export function gateCommandOpen(card: PendingVerdictCard): boolean {
-  return !(card.intent ?? "").trim();
+  return !!card.command && !(card.intent ?? "").trim();
 }
 
 export interface GateBinding {

@@ -130,6 +130,9 @@ func formatCardList(cards []core.QuestionPrompt) string {
 	var sb strings.Builder
 	for i, c := range cards {
 		fmt.Fprintf(&sb, "%d. [%s] %s\n", i+1, shortID(c.ID), c.Title)
+		if c.Command != "" {
+			fmt.Fprintf(&sb, "    command: %s\n", firstN(c.Command, 80))
+		}
 		for _, opt := range c.Options {
 			fmt.Fprintf(&sb, "    - %s\n", opt.Label)
 			if opt.Description != "" {
@@ -150,6 +153,9 @@ func formatCard(c core.QuestionPrompt) string {
 		sb.WriteString(" (multi-select)")
 	}
 	sb.WriteString("\n")
+	if c.Command != "" {
+		fmt.Fprintf(&sb, "command: %s\n", c.Command)
+	}
 	if c.Body != "" {
 		fmt.Fprintf(&sb, "%s\n", c.Body)
 	}

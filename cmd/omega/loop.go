@@ -651,8 +651,8 @@ type cardIssuer interface {
 }
 
 // watchApprovalCards registers the terminal's card listener once: an approval question
-// is handed to the send loop and printed there, in this terminal, with its command and
-// reason. A non-approval card is another surface's business.
+// is handed to the send loop and printed there, in this terminal, with its head, command
+// and reason. A non-approval card is another surface's business.
 func (lo *cliLoop) watchApprovalCards() {
 	if lo.pctx == nil || lo.cards == nil {
 		return
@@ -675,11 +675,16 @@ func (lo *cliLoop) watchApprovalCards() {
 	})
 }
 
-// printApprovalCard puts one approval question in the terminal: the command, the reason
-// and the two answers the person types.
+// printApprovalCard puts one approval question in the terminal: the card's head (the
+// agent's line or the no-line sentence), the command the person approves, the reason and
+// the two answers they type. A card from before the command field, or one not about a
+// tool call, prints its title alone as it always did.
 func (lo *cliLoop) printApprovalCard(card core.QuestionPrompt) {
-	lo.printf("\n%sapproval needed%s: %s\n%s%s%s\n%sanswer %sy%s to approve or %sn%s to deny%s\n> ",
-		lo.s(ansiYellow), lo.s(ansiReset), card.Title,
+	lo.printf("\n%sapproval needed%s: %s\n", lo.s(ansiYellow), lo.s(ansiReset), card.Title)
+	if card.Command != "" {
+		lo.printf("%scommand%s: %s\n", lo.s(ansiDim), lo.s(ansiReset), card.Command)
+	}
+	lo.printf("%s%s%s\n%sanswer %sy%s to approve or %sn%s to deny%s\n> ",
 		lo.s(ansiDim), card.Body, lo.s(ansiReset),
 		lo.s(ansiBold), lo.s(ansiGreen), lo.s(ansiReset), lo.s(ansiRed), lo.s(ansiReset), lo.s(ansiReset))
 	lo.out.Flush()

@@ -260,9 +260,8 @@ A card that asks about a tool call shows, from the top:
    every tool schema below.
 2. **The checked facts.** What omega read off the call itself, with
    certainty: read or write, the folders the call touches, and whether
-   each is inside or outside the workspace (a read of omega's own data
-   folder reads "in omega's own data"). A fact the gate cannot read is
-   left out, never guessed; a card with no certain fact has no facts
+   each is inside or outside the workspace. A fact the gate cannot read
+   is left out, never guessed; a card with no certain fact has no facts
    row.
 3. **The command, once, folded.** The command (or the call text for a
    non-shell call) stands in one folded block; a click opens it. The
@@ -285,8 +284,12 @@ that asks a question and carries no line gets the sentence above.
 
 The card's head is the agent's line; the card is bound to its tool call
 row by the call id first (`call_id` on the wire) and by the command
-second. A card from before the `command` field keeps its old title,
-which was the command, as the folded command.
+second. A card that carries no `command` field is not about a tool call
+- the dry-run plan, a verdict question, or a card written before the
+field existed - and keeps its title as the head, with no facts row and
+no command block, as it rendered before this card. The terminal face
+(the CLI loop and the `/verdict` command) prints the head, the command
+field and the body.
 
 ## Cache
 

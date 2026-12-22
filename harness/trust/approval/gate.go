@@ -187,7 +187,6 @@ func callIntent(args map[string]any) string {
 // card carries no facts row.
 func callFacts(toolName string, args map[string]any, command string, ws Workspace, risk Risk) string {
 	effect := callEffect(toolName, command, ws, risk)
-	read := effect == "read"
 	var parts []string
 	if effect != "" {
 		parts = append(parts, effect)
@@ -196,21 +195,21 @@ func callFacts(toolName string, args map[string]any, command string, ws Workspac
 	switch toolName {
 	case "shell.run":
 		if dir := shellWorkingDir(ws); dir != "" {
-			folders = append(folders, "runs in "+locationOf(ws, dir, read))
+			folders = append(folders, "runs in "+locationOf(ws, dir))
 		}
 		for _, r := range Reaches(command, ws) {
-			folders = append(folders, "reaches "+locationOf(ws, r.Resolved, read))
+			folders = append(folders, "reaches "+locationOf(ws, r.Resolved))
 		}
 	case "files.read", "files.write", "files.edit":
 		if p, _ := args["path"].(string); strings.TrimSpace(p) != "" {
 			if abs, ok := fencePath(ws, strings.TrimSpace(p)); ok {
-				folders = append(folders, "touches "+locationOf(ws, abs, read))
+				folders = append(folders, "touches "+locationOf(ws, abs))
 			}
 		}
 	case "files.batch":
 		for _, p := range batchPaths(args) {
 			if abs, ok := fencePath(ws, p); ok {
-				folders = append(folders, "touches "+locationOf(ws, abs, read))
+				folders = append(folders, "touches "+locationOf(ws, abs))
 			}
 		}
 	}
@@ -273,14 +272,12 @@ func fencePath(ws Workspace, p string) (string, bool) {
 
 // locationOf words one folder with where it stands against the workspace fence. An
 // unscoped fence knows no inside or outside, so the path stands alone.
-func locationOf(ws Workspace, abs string, read bool) string {
+func locationOf(ws Workspace, abs string) string {
 	switch {
 	case !ws.Scoped():
 		return abs
 	case insideWorkspace(ws.Root, abs):
 		return abs + " (inside the workspace)"
-	case read && insideWorkspace(ws.ReadRoot, abs):
-		return abs + " (in omega's own data)"
 	default:
 		return abs + " (outside the workspace)"
 	}

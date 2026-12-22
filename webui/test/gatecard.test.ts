@@ -48,7 +48,7 @@ test("gateCardLine: no line reads the one clear sentence of spec 7", () => {
   assert.equal(GATE_NO_INTENT_LINE, "The agent gave no line for this call.");
   assert.equal(gateCardLine(card({ intent: "", title: GATE_NO_INTENT_LINE, command: "rm build" })), GATE_NO_INTENT_LINE);
   assert.equal(gateCardLine(card({ title: GATE_NO_INTENT_LINE, command: "rm build" })), GATE_NO_INTENT_LINE);
-  assert.equal(gateCardLine(card({ intent: "   " })), GATE_NO_INTENT_LINE);
+  assert.equal(gateCardLine(card({ intent: "   ", command: "rm build" })), GATE_NO_INTENT_LINE);
 });
 
 test("the sentence matches the one the gate writes on the card", () => {
@@ -67,12 +67,24 @@ test("gateCardCommand: the command field is the block's text, never the line", (
   assert.notEqual(gateCardCommand(c), gateCardLine(c));
 });
 
-test("gateCardCommand: an old card without the field falls back to its command-shaped title", () => {
+test("gateCardCommand: a card from before the command field keeps its title as the head and shows no command block", () => {
   const old = card({ title: "rm -rf build" });
   assert.equal(old.intent, undefined);
   assert.equal(old.command, undefined);
-  assert.equal(gateCardCommand(old), "rm -rf build");
-  assert.equal(gateCardLine(old), GATE_NO_INTENT_LINE, "an old card is headed by the sentence");
+  assert.equal(gateCardLine(old), "rm -rf build", "the old card is headed by its title, as it always was");
+  assert.equal(gateCardCommand(old), "", "no command field, no folded block");
+  assert.equal(gateCommandOpen(old), false);
+});
+
+test("a card that is not about a tool call keeps its title as the head - the dry-run plan", () => {
+  const plan = card({ title: "dry run plan", body: "1. shell.run: echo hello", command: undefined, intent: undefined });
+  assert.equal(gateCardLine(plan), "dry run plan", "the plan card's title is the head");
+  assert.notEqual(gateCardLine(plan), GATE_NO_INTENT_LINE, "no no-line sentence on a card that asks nothing about a call");
+  assert.equal(gateCardCommand(plan), "", "the title is not a command");
+  assert.equal(gateCommandOpen(plan), false);
+  const verdictCard = card({ title: "Ship the change?", body: "two ways forward" });
+  assert.equal(gateCardLine(verdictCard), "Ship the change?");
+  assert.equal(gateCardCommand(verdictCard), "");
 });
 
 test("gateCardCommand: a card with a line and no command shows no command block", () => {
