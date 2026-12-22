@@ -238,6 +238,14 @@ type QuestionCard struct {
 	AllowText bool             `json:"allow_text,omitempty"`
 	TimeoutS  int              `json:"timeout_s,omitempty"`
 	Timestamp string           `json:"timestamp,omitempty"`
+	// Intent is the agent's one-line description of the call (IntentKey), so a card that
+	// survives a restart still shows it. Empty on a card written before the field existed.
+	Intent string `json:"intent,omitempty"`
+	// Command is the command (or call text) the operator approves; the card shows it
+	// once, folded.
+	Command string `json:"command,omitempty"`
+	// Facts is what the gate checked about the call itself. Empty when it read none.
+	Facts string `json:"facts,omitempty"`
 	// Kind is the asking capsule (QuestionKindApproval, QuestionKindVerdict): the tag a
 	// consumer reads instead of guessing from the body text.
 	Kind string `json:"kind,omitempty"`

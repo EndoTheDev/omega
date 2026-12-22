@@ -70,6 +70,10 @@ func (t *webTools) Tools() map[string]core.Tool {
 						"type":        "integer",
 						"description": "Maximum results to return (default 5, max 10).",
 					},
+					core.IntentKey: map[string]any{
+						"type":        "string",
+						"description": core.IntentHelp,
+					},
 				},
 				"required": []string{"query"},
 			},
@@ -87,6 +91,10 @@ func (t *webTools) Tools() map[string]core.Tool {
 					"url": map[string]any{
 						"type":        "string",
 						"description": "The URL to fetch.",
+					},
+					core.IntentKey: map[string]any{
+						"type":        "string",
+						"description": core.IntentHelp,
 					},
 				},
 				"required": []string{"url"},

@@ -20,10 +20,15 @@ import { dirname, join } from "node:path";
 import {
   approveDenyOptions,
   bindGateQuestions,
+  GATE_NO_INTENT_LINE,
   gateAnswerBody,
+  gateCardCommand,
+  gateCardLine,
+  gateCommandOpen,
   isSettledRace,
   postVerdict,
   toolCallCommand,
+  toolCallIntent,
   type PendingVerdictCard,
   type ToolItem,
   type TranscriptItem,
@@ -37,12 +42,21 @@ function read(...parts: string[]): string {
   return readFileSync(join(modules, ...parts), "utf8");
 }
 
-// gateCardRow is the wire shape the /verdicts listing serves for a gate escalation.
-function gateCardRow(id = "c1", sessionId = "s1", title = "rm -rf build"): PendingVerdictCard {
+// gateCardRow is the wire shape the /verdicts listing serves for a gate escalation: the
+// agent's line as the title, the command in its own field, the checked facts.
+function gateCardRow(
+  id = "c1",
+  sessionId = "s1",
+  command = "rm -rf build",
+  intent = "remove the build output folder",
+): PendingVerdictCard {
   return {
     id,
     session_id: sessionId,
-    title,
+    title: intent || GATE_NO_INTENT_LINE,
+    intent,
+    command,
+    facts: "write - runs in /repo (inside the workspace)",
     options: [
       { label: "approve", description: "run the command" },
       { label: "deny", description: "refuse; the agent is told the command did not run" },
@@ -58,6 +72,7 @@ function runningShell(id: string, command: string): ToolItem {
     kind: "tool",
     name: "shell.run",
     status: "running",
+    callId: id,
     output: JSON.stringify({ command }),
   };
 }
@@ -165,6 +180,16 @@ test("bindGateQuestions: the gate card rides its running shell.run row by comman
   assert.deepEqual(bound.standalone, []);
 });
 
+test("bindGateQuestions: the call id binds first, the command is only the fallback", () => {
+  const a = runningShell("tc1", "rm a.txt");
+  const b = runningShell("tc2", "rm a.txt");
+  const card = gateCardRow("c1", "s1", "rm a.txt", "delete a.txt");
+  card.call_id = "tc2";
+  const bound = bindGateQuestions([a, b], [card], "s1");
+  assert.equal(bound.assigned.length, 1);
+  assert.equal(bound.assigned[0].item, b, "the call id beats the identical command on the earlier row");
+});
+
 test("bindGateQuestions: a settled row is no ride, the card renders standalone", () => {
   const shell = runningShell("tc1", "rm -rf build");
   shell.status = "error";
@@ -193,10 +218,12 @@ test("bindGateQuestions: a pending verdict-tool card owns the pause, nothing bin
   assert.equal(after.assigned.length, 1);
 });
 
-test("bindGateQuestions: the byte-truncated title still matches its command", () => {
+test("bindGateQuestions: the command field still matches its call when the title is the line", () => {
   const command = "docker run --rm -v /data:/data alpine:latest sh -c 'apk add --no-cache rsync && rsync -a /data/ /backup/'";
   const shell = runningShell("tc1", command);
-  const bound = bindGateQuestions([shell], [gateCardRow("c1", "s1", command.slice(0, 117) + "\u2026")], "s1");
+  const card = gateCardRow("c1", "s1", command);
+  assert.equal(gateCardLine(card), "remove the build output folder");
+  const bound = bindGateQuestions([shell], [card], "s1");
   assert.equal(bound.assigned.length, 1);
 });
 
@@ -220,6 +247,29 @@ test("toolCallCommand reads the command argument, junk-safe", () => {
   assert.equal(toolCallCommand({ kind: "tool", name: "shell.run", status: "running", output: JSON.stringify({ command: "ls" }) }), "ls");
   assert.equal(toolCallCommand({ kind: "tool", name: "shell.run", status: "running", output: "not json" }), "");
   assert.equal(toolCallCommand({ kind: "tool", name: "shell.run", status: "running" }), "");
+});
+
+test("toolCallIntent reads the agent's line for a call without a question too", () => {
+  const done: ToolItem = {
+    kind: "tool",
+    name: "files.write",
+    status: "done",
+    output: JSON.stringify({ path: "notes.txt", content: "hi", intent: "Write the notes file" }),
+  };
+  assert.equal(toolCallIntent(done), "Write the notes file");
+  assert.equal(toolCallIntent({ kind: "tool", name: "shell.run", status: "done", output: JSON.stringify({ command: "ls" }) }), "");
+  assert.equal(toolCallIntent({ kind: "tool", name: "shell.run", status: "done", output: "not json" }), "");
+  assert.equal(toolCallIntent({ kind: "tool", name: "shell.run", status: "done" }), "");
+});
+
+test("the tool call row shows the agent's line in small text, bound card or not", () => {
+  const row = read("app/components/chat/ToolCallLine.vue");
+  assert.match(row, /v-if="intent"/, "the line rides the row's summary");
+  assert.match(row, /class="tool-intent"/, "the line renders in its own small-text span");
+  assert.match(row, /\.tool-intent \{[^}]*font-size: 0\.85em/, "the line is smaller than the row name");
+  assert.match(row, /v-if="output && !hideInput"/, "a bound gate card owns the command; the row drops its raw input block");
+  assert.match(read("app/components/ChatItem.vue"), /:intent="toolCallIntent\(item\)"/, "a lone tool row passes the line");
+  assert.match(read("app/components/chat/ToolGroup.vue"), /:intent="toolCallIntent\(item\)"/, "a grouped tool row passes the line");
 });
 
 // source pins (components are not importable in node)

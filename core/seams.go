@@ -369,6 +369,15 @@ const (
 	QuestionKindVerdict  = "verdict"
 )
 
+// IntentKey is the call-argument key that carries the agent's one-line description of
+// what a tool call is meant to do. The tool schema field, the argument the agent sends,
+// the approval card wire, the durable row and the UI read carry this same name.
+const IntentKey = "intent"
+
+// IntentHelp is the schema description of the intent line, shared by every tool that can
+// ask the operator.
+const IntentHelp = "One line in plain words: what this call is meant to do and what it changes, or that it changes nothing. Shown first on the approval card when the call asks the person."
+
 type QuestionPrompt struct {
 	ID        string
 	SessionID string
@@ -379,6 +388,15 @@ type QuestionPrompt struct {
 	AllowText bool
 	TimeoutS  int
 	ExpiresAt time.Time
+	// Intent is the agent's one-line description of what the call is meant to do, as the
+	// call carried it under IntentKey. Empty when the call gave no line: the card says so.
+	Intent string
+	// Command is what the operator approves: the command, or the call text for a
+	// non-shell call. The card shows it once, folded.
+	Command string
+	// Facts is what the gate checked itself about the call: read or write, the folders
+	// the call touches, inside or outside the workspace. Empty when it read no certain fact.
+	Facts string
 	// CallID is the tool call that asked, when a tool asked: the durable link between a
 	// card and the call whose resolution it holds. A resume re-asks through the same call,
 	// so the hub joins the card by this id instead of minting a second question for one

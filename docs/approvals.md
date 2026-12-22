@@ -222,8 +222,10 @@ so its dry-run plan is refused at once; an approval gate that is off (`mode: off
 at boot, or the trust module off) mounts no gate seam, so a dry-run plan cannot
 be started and nothing runs.
 
-- Interactive: an approve/deny/follow-up verdict card (title = the
-  command, body = the fired step and why). Approve
+- Interactive: an approve/deny/follow-up verdict card. Its head is the
+  agent's intent line (the `intent` call argument), its second row
+  carries the facts the gate checked itself, and the command stands once,
+  folded, in its own block. Approve
   runs it, deny skips it, follow-up prompt denies it AND carries the
   typed guidance to the agent (its tool error reads
   "follow-up guidance: <text>"). A typed answer never runs the
@@ -242,6 +244,49 @@ be started and nothing runs.
   NOT executed; the run gets the refusal step at once, a notification
   surfaces in the inbox naming that a person was needed, and a scheduled
   job's delivered report says so. Such callers never block on a human.
+
+## The approval card
+
+A card that asks about a tool call shows, from the top:
+
+1. **The agent's line.** The call carries one more argument, `intent`:
+   one line of plain words on what the call is meant to do and what it
+   changes, or that it changes nothing. The card's head shows it as the
+   agent wrote it, and the tool call's row in the chat shows the same
+   line in small text, also when no question was asked. The prompt rule
+   (the "Approval Gate" section) tells the agent to fill it for every
+   call that carries the field. The durable card row, the card wire and
+   the web read carry the same key, `intent`, as do the prompt text and
+   every tool schema below.
+2. **The checked facts.** What omega read off the call itself, with
+   certainty: read or write, the folders the call touches, and whether
+   each is inside or outside the workspace (a read of omega's own data
+   folder reads "in omega's own data"). A fact the gate cannot read is
+   left out, never guessed; a card with no certain fact has no facts
+   row.
+3. **The command, once, folded.** The command (or the call text for a
+   non-shell call) stands in one folded block; a click opens it. The
+   reason for asking follows in the body. The command is not repeated
+   in the head or the body, and the tool call row drops its raw
+   arguments block while its card is bound to it.
+4. **Approve, deny, follow-up prompt** - unchanged.
+
+When the call gave no `intent` line, the card says so in one sentence:
+"The agent gave no line for this call." The command is then open by
+default. A call that omits the field still asks; the field is never
+required in any schema.
+
+The tools whose schema carries `intent` are the ones whose call can
+raise a question: `shell.run`, `files.read`, `files.write`,
+`files.edit`, `files.batch`, `web.search` and `web.fetch`. Tools that
+never lead to a question do not carry it. MCP bridge tools take their
+schema from the external server and stay out; a call to one of them
+that asks a question and carries no line gets the sentence above.
+
+The card's head is the agent's line; the card is bound to its tool call
+row by the call id first (`call_id` on the wire) and by the command
+second. A card from before the `command` field keeps its old title,
+which was the command, as the folded command.
 
 ## Cache
 

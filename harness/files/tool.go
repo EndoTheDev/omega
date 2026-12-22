@@ -33,9 +33,10 @@ func (p *FileProvider) Tools() map[string]core.Tool {
 		"files.read": {
 			Description: "Read a file, returning its contents with line numbers.",
 			Parameters: object(map[string]any{
-				"path":   prop("string", "Path of the file."),
-				"offset": prop("integer", "1-based first line to read (default 1)."),
-				"limit":  prop("integer", "Max lines to read (default all)."),
+				"path":         prop("string", "Path of the file."),
+				"offset":       prop("integer", "1-based first line to read (default 1)."),
+				"limit":        prop("integer", "Max lines to read (default all)."),
+				core.IntentKey: prop("string", core.IntentHelp),
 			}, "path"),
 			Run:      p.RunReadFile,
 			ReadOnly: true,
@@ -43,17 +44,19 @@ func (p *FileProvider) Tools() map[string]core.Tool {
 		"files.write": {
 			Description: "Write content to a file, creating parent directories as needed.",
 			Parameters: object(map[string]any{
-				"path":    prop("string", "Path of the file."),
-				"content": prop("string", "Full content to write."),
+				"path":         prop("string", "Path of the file."),
+				"content":      prop("string", "Full content to write."),
+				core.IntentKey: prop("string", core.IntentHelp),
 			}, "path", "content"),
 			Run: p.RunWriteFile,
 		},
 		"files.edit": {
 			Description: "Apply a targeted find-and-replace patch to a file.",
 			Parameters: object(map[string]any{
-				"path":       prop("string", "Path of the file."),
-				"old_string": prop("string", "Exact text to find; must occur exactly once."),
-				"new_string": prop("string", "Replacement text."),
+				"path":         prop("string", "Path of the file."),
+				"old_string":   prop("string", "Exact text to find; must occur exactly once."),
+				"new_string":   prop("string", "Replacement text."),
+				core.IntentKey: prop("string", core.IntentHelp),
 			}, "path", "old_string", "new_string"),
 			Run: p.RunEdit,
 		},
@@ -70,6 +73,7 @@ func (p *FileProvider) Tools() map[string]core.Tool {
 						"additionalProperties": false,
 					},
 				},
+				core.IntentKey: prop("string", core.IntentHelp),
 			}, "operations"),
 			Run: p.runBatchTool,
 		},

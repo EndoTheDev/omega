@@ -340,3 +340,76 @@ func TestVerdictsMessageCap(t *testing.T) {
 	}
 	<-done
 }
+
+// TestVerdictsListCarriesIntentFactsAndCommand: the pending card wire carries the agent's
+// intent line, the command and the checked facts, so the chat card shows them.
+func TestVerdictsListCarriesIntentFactsAndCommand(t *testing.T) {
+	ts, h := routesServer(t)
+	done := issueCardShaped(t, h, "s1", "c1", core.QuestionPrompt{
+		ID: "c1", SessionID: "s1", CallID: "call-1",
+		Title:   "Remove the generated build folder",
+		Intent:  "Remove the generated build folder",
+		Command: "rm -rf build",
+		Facts:   "write - runs in /repo (inside the workspace)",
+		Options: vo("approve", "deny"), AllowText: true,
+	})
+	t.Cleanup(func() { <-done })
+
+	one := verdictGet(t, ts, "/sessions/s1/verdicts")
+	cards, _ := one["cards"].([]any)
+	if len(cards) != 1 {
+		t.Fatalf("cards = %v, want one", one["cards"])
+	}
+	card, _ := cards[0].(map[string]any)
+	for key, want := range map[string]string{
+		"intent":  "Remove the generated build folder",
+		"command": "rm -rf build",
+		"facts":   "write - runs in /repo (inside the workspace)",
+		"call_id": "call-1",
+	} {
+		if card[key] != want {
+			t.Fatalf("wire %s = %v, want %q", key, card[key], want)
+		}
+	}
+	r, _ := http.Post(ts.URL+"/sessions/s1/verdicts", "application/json", strings.NewReader(`{"option_index":1}`))
+	r.Body.Close()
+}
+
+// TestDurableCardKeepsIntentFactsAndCommand: the hub writes the intent line, the command
+// and the facts onto the durable QuestionCard row, so a card that survives a restart still
+// has them (the restart lane rejoins that row).
+func TestDurableCardKeepsIntentFactsAndCommand(t *testing.T) {
+	st := newFakeStore()
+	h := NewHub(st, nil)
+	done := issueCardShaped(t, h, "s1", "c1", core.QuestionPrompt{
+		ID: "c1", SessionID: "s1", CallID: "call-1",
+		Title:   "Remove the generated build folder",
+		Intent:  "Remove the generated build folder",
+		Command: "rm -rf build",
+		Facts:   "write - runs in /repo (inside the workspace)",
+		Options: vo("approve", "deny"), AllowText: true,
+	})
+	if _, err := h.Answer("s1", "c1", core.QuestionAnswer{OptionIndex: 1, Option: "approve"}); err != nil {
+		t.Fatalf("answer: %v", err)
+	}
+	<-done
+
+	var row core.QuestionCard
+	for _, rec := range st.snapshot() {
+		if rec.role != "verdict_card" {
+			continue
+		}
+		msg, err := core.DecodeMessage(rec.role, rec.payload)
+		if err != nil {
+			t.Fatalf("decode card row: %v", err)
+		}
+		card, ok := msg.(core.QuestionCard)
+		if !ok {
+			t.Fatalf("verdict_card decoded as %T", msg)
+		}
+		row = card
+	}
+	if row.Intent != "Remove the generated build folder" || row.Command != "rm -rf build" || row.Facts != "write - runs in /repo (inside the workspace)" {
+		t.Fatalf("durable row = %+v, want intent, command and facts stored", row)
+	}
+}

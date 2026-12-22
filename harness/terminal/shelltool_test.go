@@ -66,6 +66,24 @@ func TestShellRunEscalationEligible(t *testing.T) {
 	}
 }
 
+// TestShellSchemaCarriesIntentField: shell.run's schema carries the optional intent line
+// with the shared description and keeps command as the only required argument.
+func TestShellSchemaCarriesIntentField(t *testing.T) {
+	schema := (&ShellProvider{}).Tools()["shell.run"].Parameters
+	props, _ := schema["properties"].(map[string]any)
+	field, ok := props[core.IntentKey].(map[string]any)
+	if !ok {
+		t.Fatalf("shell.run schema has no %q property: %v", core.IntentKey, props)
+	}
+	if field["type"] != "string" || field["description"] != core.IntentHelp {
+		t.Fatalf("shell.run intent field = %v, want a string with the shared intent description", field)
+	}
+	req, _ := schema["required"].([]string)
+	if len(req) != 1 || req[0] != "command" {
+		t.Fatalf("shell.run required = %v, want [command] (intent stays optional)", req)
+	}
+}
+
 func TestShellRun(t *testing.T) {
 	p := testShellProvider(t)
 	ctx := context.Background()

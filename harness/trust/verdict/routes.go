@@ -28,6 +28,11 @@ type verdictCardWire struct {
 	IssuedAt int64 `json:"issued_at"`
 	// CallID names the tool call that asked when one did: the answer resolves that call.
 	CallID string `json:"call_id,omitempty"`
+	// Intent is the agent's line of what the call is meant to do; Command is the command
+	// (or call text) shown folded; Facts is what the gate checked about the call itself.
+	Intent  string `json:"intent,omitempty"`
+	Command string `json:"command,omitempty"`
+	Facts   string `json:"facts,omitempty"`
 }
 
 // verdictAnswerRequest is the POST /sessions/{id}/verdicts body. card_id is optional:
@@ -156,6 +161,9 @@ func toVerdictWire(c core.QuestionPrompt) verdictCardWire {
 		AllowText: c.AllowText,
 		TimeoutS:  c.TimeoutS,
 		CallID:    c.CallID,
+		Intent:    c.Intent,
+		Command:   c.Command,
+		Facts:     c.Facts,
 	}
 	if !c.ExpiresAt.IsZero() {
 		wire.ExpiresAt = c.ExpiresAt.UnixMilli()

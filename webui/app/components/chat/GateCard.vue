@@ -4,8 +4,18 @@
     :class="{ settled: resolved }">
     <div class="verdict-head">
       <span class="verdict-mark">?</span>
-      <span class="verdict-title">{{ card.title }}</span>
+      <span class="verdict-title">{{ line }}</span>
     </div>
+    <p
+      v-if="card.facts"
+      class="verdict-facts">{{ card.facts }}</p>
+    <details
+      v-if="command"
+      class="gate-command"
+      :open="commandOpen">
+      <summary class="gate-command-summary">command</summary>
+      <pre class="gate-command-text">{{ command }}</pre>
+    </details>
     <p
       v-if="card.body"
       class="verdict-body">{{ card.body }}</p>
@@ -65,12 +75,25 @@
   import { computed, ref } from "vue";
 
   import type { PendingVerdictCard } from "../../composables/omega";
-  import { gateAnswerBody, isSettledRace, postVerdict } from "../../composables/omega";
+  import {
+    gateAnswerBody,
+    gateCardCommand,
+    gateCardLine,
+    gateCommandOpen,
+    isSettledRace,
+    postVerdict,
+  } from "../../composables/omega";
 
   const props = defineProps<{
     card: PendingVerdictCard;
     sessionId?: string;
   }>();
+
+  // the head is the agent's line (or the no-line sentence); the facts row what omega
+  // checked itself; the command stands once, folded, and opens by default with no line.
+  const line = computed(() => gateCardLine(props.card));
+  const command = computed(() => gateCardCommand(props.card));
+  const commandOpen = computed(() => gateCommandOpen(props.card));
 
   const draft = ref("");
   const answering = ref(false);
@@ -151,6 +174,30 @@
     margin: 6px 0 4px;
     color: var(--text-dim);
     white-space: pre-wrap;
+  }
+  .verdict-facts {
+    margin: 4px 0;
+    color: var(--text-dim);
+    font-size: 0.85em;
+    white-space: pre-wrap;
+  }
+  .gate-command {
+    margin: 6px 0 4px;
+  }
+  .gate-command-summary {
+    cursor: pointer;
+    color: var(--text-dim);
+    font-size: 0.85em;
+  }
+  .gate-command-text {
+    margin: 4px 0 0;
+    padding: 6px 8px;
+    background: var(--z0);
+    border: 1px solid var(--stroke);
+    border-radius: 6px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.85em;
   }
   .verdict-options {
     display: flex;

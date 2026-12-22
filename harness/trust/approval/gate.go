@@ -2,6 +2,7 @@ package approval
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -160,6 +161,176 @@ const stampGuidanceMax = 240
 // these cards is an approval decision, and any other card on the same call is not.
 const approvalBodyPrefix = "approval gate - "
 
+// NoIntentLine is the card's head when the call carried no intent line. It is one clear
+// sentence; the web surface renders the same words (GATE_NO_INTENT_LINE in
+// webui/app/composables/omega.ts) and opens the command by default for that card.
+const NoIntentLine = "The agent gave no line for this call."
+
+// maxIntentChars caps the agent's line: one line, never a paragraph.
+const maxIntentChars = 300
+
+// callIntent reads the agent's one-line description (IntentKey) off a call's arguments:
+// trimmed to its first line and capped. Empty when the call gave none.
+func callIntent(args map[string]any) string {
+	raw, _ := args[core.IntentKey].(string)
+	line := strings.TrimSpace(raw)
+	if i := strings.IndexAny(line, "\r\n"); i >= 0 {
+		line = strings.TrimSpace(line[:i])
+	}
+	return truncTo(line, maxIntentChars)
+}
+
+// callFacts renders the facts row of an approval card from what the gate read off the
+// call itself with certainty: the effect (read or write) when the tool or the read-only
+// proof names it, the folders the call touches and whether each is inside or outside the
+// workspace. A fact the gate cannot read is left out, never guessed; empty means the
+// card carries no facts row.
+func callFacts(toolName string, args map[string]any, command string, ws Workspace, risk Risk) string {
+	effect := callEffect(toolName, command, ws, risk)
+	read := effect == "read"
+	var parts []string
+	if effect != "" {
+		parts = append(parts, effect)
+	}
+	var folders []string
+	switch toolName {
+	case "shell.run":
+		if dir := shellWorkingDir(ws); dir != "" {
+			folders = append(folders, "runs in "+locationOf(ws, dir, read))
+		}
+		for _, r := range Reaches(command, ws) {
+			folders = append(folders, "reaches "+locationOf(ws, r.Resolved, read))
+		}
+	case "files.read", "files.write", "files.edit":
+		if p, _ := args["path"].(string); strings.TrimSpace(p) != "" {
+			if abs, ok := fencePath(ws, strings.TrimSpace(p)); ok {
+				folders = append(folders, "touches "+locationOf(ws, abs, read))
+			}
+		}
+	case "files.batch":
+		for _, p := range batchPaths(args) {
+			if abs, ok := fencePath(ws, p); ok {
+				folders = append(folders, "touches "+locationOf(ws, abs, read))
+			}
+		}
+	}
+	if len(folders) > 0 {
+		parts = append(parts, strings.Join(folders, "; "))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return truncTo(strings.Join(parts, " - "), 400)
+}
+
+// callEffect names read or write when the call itself says so: the tool's own verb for
+// the files and web tools, and for a shell command the read-only proof or a write rule's
+// hit. Anything else is left empty rather than guessed.
+func callEffect(toolName, command string, ws Workspace, risk Risk) string {
+	switch toolName {
+	case "files.read", "web.search", "web.fetch":
+		return "read"
+	case "files.write", "files.edit", "files.batch":
+		return "write"
+	case "shell.run":
+		if strings.TrimSpace(command) == "" {
+			return ""
+		}
+		if readOnlyCommand(command, ws.Shell) {
+			return "read"
+		}
+		for _, r := range risk.Reasons {
+			switch r {
+			case "file-writes", "redirect-writes", "system-control", "process-control", "privilege-escalation":
+				return "write"
+			}
+		}
+	}
+	return ""
+}
+
+// shellWorkingDir is the folder a shell command runs in: the dir argument's resolved
+// folder when there is one, else the workspace root. Empty when neither is known.
+func shellWorkingDir(ws Workspace) string {
+	if ws.CWD != "" {
+		return ws.CWD
+	}
+	return ws.Root
+}
+
+// fencePath resolves a files-tool path the way the files tool does (a relative path joins
+// the run workspace). ok=false when the path is relative and the fence is unscoped: the
+// folder is then unknown and stays off the card.
+func fencePath(ws Workspace, p string) (string, bool) {
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p), true
+	}
+	if ws.Root == "" {
+		return "", false
+	}
+	return filepath.Join(ws.Root, p), true
+}
+
+// locationOf words one folder with where it stands against the workspace fence. An
+// unscoped fence knows no inside or outside, so the path stands alone.
+func locationOf(ws Workspace, abs string, read bool) string {
+	switch {
+	case !ws.Scoped():
+		return abs
+	case insideWorkspace(ws.Root, abs):
+		return abs + " (inside the workspace)"
+	case read && insideWorkspace(ws.ReadRoot, abs):
+		return abs + " (in omega's own data)"
+	default:
+		return abs + " (outside the workspace)"
+	}
+}
+
+// batchPaths lists the paths a files.batch call names, from the operations array whether
+// it arrived decoded or as a JSON string.
+func batchPaths(args map[string]any) []string {
+	raw := args["operations"]
+	if s, ok := raw.(string); ok {
+		var decoded []any
+		if json.Unmarshal([]byte(s), &decoded) != nil {
+			return nil
+		}
+		raw = decoded
+	}
+	var out []string
+	add := func(op map[string]any) {
+		if p, _ := op["path"].(string); strings.TrimSpace(p) != "" {
+			out = append(out, strings.TrimSpace(p))
+		}
+	}
+	switch ops := raw.(type) {
+	case []any:
+		for _, op := range ops {
+			if m, ok := op.(map[string]any); ok {
+				add(m)
+			}
+		}
+	case []map[string]any:
+		for _, op := range ops {
+			add(op)
+		}
+	}
+	return out
+}
+
+// callCardText is the call text an approval card folds for a non-shell call: the tool and
+// its arguments, the intent line left out (the card already shows it as the line).
+func callCardText(call Call) string {
+	args := make(map[string]any, len(call.Args))
+	for k, v := range call.Args {
+		if k == core.IntentKey {
+			continue
+		}
+		args[k] = v
+	}
+	return strings.TrimSpace(truncTo(call.Tool+" "+Call{Tool: call.Tool, Args: args}.Text(), maxCommandChars))
+}
+
 // stamp renders the transcript-facing decision record. An escalation that never resolved
 // (a background refusal) has no resolution to record - empty line, the tool error text
 // stays the visible truth. fromCard marks the card-settled paths: the RESOLUTION lands as
@@ -248,7 +419,7 @@ func (g *Gate) ApproveWrite(ctx context.Context, caller, subject, detail string)
 		record(outcome, "", false, nil)
 		return refusalError(outcome, subject+" "+detail)
 	}
-	resolved, _, cardErr := g.humanCard(ctx, subject, outcome)
+	resolved, _, cardErr := g.humanCard(ctx, cardInput{command: subject, intent: subject, outcome: outcome})
 	if cardErr != nil {
 		record(resolved, "human_card", true, cardErr)
 		return fmt.Errorf("approval escalated, command not executed (%s): %s", resolved.Step, resolved.Reason)
@@ -362,6 +533,8 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 		ws.Shell = p.Shell
 		risk = AssessScope(p, command, ws)
 	}
+	intent := callIntent(args)
+	facts := callFacts(toolName, args, command, ws, risk)
 
 	// The safeagents lane: request-only detectors over EVERY tool call. In the log-only
 	// soak a hit is recorded as a WOULD-BLOCK and the call proceeds untouched.
@@ -382,7 +555,7 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 				decidedBy: "monitor", latency: time.Since(start),
 			}))
 		} else {
-			return g.detectorLane(ctx, live, prov, call, findings, risk, start)
+			return g.detectorLane(ctx, live, prov, call, findings, risk, intent, facts, start)
 		}
 	}
 
@@ -393,7 +566,7 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 	// approve does not stand in for the user's yes, so the escape lane decides before the
 	// cache and before any reviewer consult.
 	if escapes := escapeFindings(risk.Findings); len(escapes) > 0 {
-		return g.escapeLane(ctx, command, risk, escapes, start)
+		return g.escapeLane(ctx, command, intent, facts, risk, escapes, start)
 	}
 	// The test-lane switch: a flagged command that stays inside the work folder runs
 	// without asking only in a test lane's own home (TestLaneMarker in the root).
@@ -465,7 +638,7 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 		}
 		// the interactive escalation rides the EXISTING verdict card machinery.
 		var cardErr error
-		outcome, followUp, cardErr = g.humanCard(ctx, sanitized, outcome)
+		outcome, followUp, cardErr = g.humanCard(ctx, cardInput{command: sanitized, intent: intent, facts: facts, outcome: outcome})
 		if cardErr != nil {
 			g.audit.Append(g.row(rowInput{
 				mode: g.mode(), origin: origin, session: session,
@@ -552,16 +725,16 @@ func escapeFindings(findings []Finding) []Finding {
 	return out
 }
 
-// escapeReason is the card's plain-text question: the command, then every path it
-// reached for. The paths ride verbatim - they are the evidence the human answers about,
-// and the egress blob rule would mask a long path segment that is nobody's credential.
-func escapeReason(escapes []Finding, command string) string {
+// escapeReason is the card's plain-text question: every path the command reached for.
+// The command itself stands once on the card, in its own folded block, never repeated
+// here. The paths ride verbatim - they are the evidence the human answers about, and the
+// egress blob rule would mask a long path segment that is nobody's credential.
+func escapeReason(escapes []Finding) string {
 	paths := make([]string, 0, len(escapes))
 	for _, e := range escapes {
 		paths = append(paths, e.Detail)
 	}
-	return fmt.Sprintf("the command %q reaches outside the workspace: %s",
-		truncTo(command, 200), truncTo(strings.Join(paths, "; "), 400))
+	return fmt.Sprintf("reaches outside the workspace: %s", truncTo(strings.Join(paths, "; "), 400))
 }
 
 // escapeLane decides a command whose text names a path outside the run's workspace. The
@@ -570,13 +743,13 @@ func escapeReason(escapes []Finding, command string) string {
 // approve runs it. Nothing is cached - an approved escape must not replay as a standing
 // verdict, and a refusal is situational. Background origins (cron, a delegate child)
 // never block on a human and refuse with the reason, exactly like the escalation lane.
-func (g *Gate) escapeLane(ctx context.Context, command string, risk Risk, escapes []Finding, start time.Time) (string, error) {
+func (g *Gate) escapeLane(ctx context.Context, command, intent, facts string, risk Risk, escapes []Finding, start time.Time) (string, error) {
 	origin := core.RunOriginFromContext(ctx)
 	session := agent.SessionIDFromContext(ctx)
 	// the raw text, not the parsed canonical: the tokeniser mangles a windows path, and
 	// the human answers about the command the model actually wrote.
 	sanitized, redacted := sanitize(command)
-	outcome := Outcome{VerdictEscalate, WorkspaceEscapeStep, escapeReason(escapes, sanitized)}
+	outcome := Outcome{VerdictEscalate, WorkspaceEscapeStep, escapeReason(escapes)}
 	record := func(resolved Outcome, decidedBy string, fromCard bool, cardErr error) {
 		g.audit.Append(g.row(rowInput{
 			mode: g.mode(), origin: origin, session: session,
@@ -591,7 +764,7 @@ func (g *Gate) escapeLane(ctx context.Context, command string, risk Risk, escape
 		record(outcome, "escape", false, nil)
 		return "", refusalError(outcome, sanitized)
 	}
-	resolved, followUp, cardErr := g.humanCard(ctx, sanitized, outcome)
+	resolved, followUp, cardErr := g.humanCard(ctx, cardInput{command: sanitized, intent: intent, facts: facts, outcome: outcome})
 	record(resolved, "human_card", true, cardErr)
 	if cardErr != nil {
 		return g.stamp(resolved, true), fmt.Errorf("approval escalated, command not executed (%s): %s", resolved.Step, resolved.Reason)
@@ -621,24 +794,29 @@ func outcomeError(o Outcome) error {
 // humanCard rides the verdicts seam. Approve and deny are decisions; a typed follow-up
 // answer denies the command and hands the agent the text as its resolution guidance (the
 // tool error carries "follow-up guidance: <text>"); expiry, skip and a dead verdicts seam
-// are fail-closed non-decisions (executed = false, never cached).
-func (g *Gate) humanCard(ctx context.Context, command string, o Outcome) (Outcome, string, error) {
+// are fail-closed non-decisions (executed = false, never cached). The card's head is the
+// agent's intent line, or NoIntentLine when the call gave none; the command stands once,
+// folded, in its own field; the facts row carries what the gate checked itself.
+func (g *Gate) humanCard(ctx context.Context, in cardInput) (Outcome, string, error) {
 	hub := g.verdicts()
 	if hub == nil {
 		return Outcome{VerdictEscalate, "card_failure", "no verdicts seam mounted"}, "", fmt.Errorf("no verdicts seam mounted")
 	}
-	title := command
-	if len(title) > 120 {
-		title = title[:117] + "…"
+	title := in.intent
+	if title == "" {
+		title = NoIntentLine
 	}
 	card := core.QuestionPrompt{
 		SessionID: agent.SessionIDFromContext(ctx),
 		// The durable link: the resume run executes this same call, and the hub joins the
 		// card the human already saw instead of asking a second time.
-		CallID: core.ToolCallIDFromContext(ctx),
-		Kind:   core.QuestionKindApproval,
-		Title:  title,
-		Body:   approvalBodyPrefix + o.Step + ": " + o.Reason,
+		CallID:  core.ToolCallIDFromContext(ctx),
+		Kind:    core.QuestionKindApproval,
+		Title:   title,
+		Intent:  in.intent,
+		Command: truncTo(in.command, maxCommandChars),
+		Facts:   in.facts,
+		Body:    approvalBodyPrefix + in.outcome.Step + ": " + in.outcome.Reason,
 		Options: []core.QuestionOption{
 			{Label: "approve", Description: "run the command"},
 			{Label: "deny", Description: "refuse; the agent is told the command did not run"},
@@ -658,6 +836,14 @@ func (g *Gate) humanCard(ctx context.Context, command string, o Outcome) (Outcom
 		return outcome, guidance, fmt.Errorf("card skipped")
 	}
 	return outcome, guidance, nil
+}
+
+// cardInput is what one approval card asks the human about: the command (or call text)
+// shown folded, the agent's intent line, the facts the gate checked itself, and the
+// outcome being escalated.
+type cardInput struct {
+	command, intent, facts string
+	outcome                Outcome
 }
 
 // humanAnswer maps a card's answer to the gate's outcome. Approve runs; a deny refuses; a
@@ -748,10 +934,17 @@ func truncTo(s string, n int) string {
 //
 // Nothing here is cached: the block path costs no model call, and a judge-augmented
 // escalation is situational.
-func (g *Gate) detectorLane(ctx context.Context, live Config, prov Provenance, call Call, findings []Finding, legacy Risk, start time.Time) (string, error) {
+func (g *Gate) detectorLane(ctx context.Context, live Config, prov Provenance, call Call, findings []Finding, legacy Risk, intent, facts string, start time.Time) (string, error) {
 	origin := core.RunOriginFromContext(ctx)
 	session := agent.SessionIDFromContext(ctx)
 	sanitized, redacted := sanitize(callText(call))
+	cardCmd := callCardText(call)
+	if cmd, _ := call.Args["command"].(string); call.Tool == "shell.run" && strings.TrimSpace(cmd) != "" {
+		cardCmd = cmd
+	}
+	if s, _ := sanitize(cardCmd); s != "" {
+		cardCmd = s
+	}
 	background := !mayAskHuman(ctx, live.Home)
 
 	var (
@@ -837,7 +1030,7 @@ func (g *Gate) detectorLane(ctx context.Context, live Config, prov Provenance, c
 		}))
 		return "", refusalError(outcome, sanitized)
 	}
-	resolved, followUp, cardErr := g.humanCard(ctx, sanitized, outcome)
+	resolved, followUp, cardErr := g.humanCard(ctx, cardInput{command: cardCmd, intent: intent, facts: facts, outcome: outcome})
 	if cardErr != nil {
 		g.audit.Append(g.row(rowInput{
 			mode: g.mode(), origin: origin, session: session, tool: call.Tool,

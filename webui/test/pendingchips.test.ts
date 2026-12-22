@@ -403,8 +403,13 @@ test("all five consumers import the predicate instead of spelling the set", () =
   );
   assert.match(
     src("composables/omega.ts"),
-    /it\.kind === "tool" && isStreaming\(it\.status\) && it\.name === "shell\.run"/,
+    /it\.kind === "tool" && isStreaming\(it\.status\)/,
     "the gate binding takes the streaming-only half, by name",
+  );
+  assert.match(
+    src("composables/omega.ts"),
+    /it\.name === "shell\.run"\)/,
+    "the gate binding keeps the shell row as its no-key fallback",
   );
   assert.match(
     src("composables/omega.ts"),

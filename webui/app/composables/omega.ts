@@ -884,6 +884,15 @@ export interface PendingVerdictCard {
   allow_text?: boolean;
   timeout_s?: number;
   expires_at: number;
+  // the durable link to the tool call that asked, when the wire carries it
+  call_id?: string;
+  issued_at?: number;
+  // the agent's one line on what the call is meant to do (the card's first row)
+  intent?: string;
+  // the command (or call text), shown once folded
+  command?: string;
+  // what the gate checked itself: read or write, the folders, inside or outside
+  facts?: string;
 }
 
 export async function fetchVerdicts(sessionId = ""): Promise<{ cards: PendingVerdictCard[]; count: number }> {
@@ -1004,6 +1013,38 @@ export function toolCallCommand(item: ToolItem): string {
   }
 }
 
+// toolCallIntent reads the agent's line for this call off the same arguments block.
+export function toolCallIntent(item: ToolItem): string {
+  if (!item.output) return "";
+  try {
+    const j = JSON.parse(item.output) as Record<string, unknown>;
+    return typeof j.intent === "string" ? j.intent.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+// GATE_NO_INTENT_LINE is the card's head when the call carried no intent line: the same
+// sentence the gate writes (approval.NoIntentLine). The command opens by default then.
+export const GATE_NO_INTENT_LINE = "The agent gave no line for this call.";
+
+export function gateCardLine(card: PendingVerdictCard): string {
+  const intent = (card.intent ?? "").trim();
+  return intent || GATE_NO_INTENT_LINE;
+}
+
+// gateCardCommand is the command block's text. A card from before the command field (no
+// intent, no command) keeps its old title, which WAS the command.
+export function gateCardCommand(card: PendingVerdictCard): string {
+  if (card.command) return card.command;
+  if ((card.intent ?? "").trim()) return "";
+  return card.title || "";
+}
+
+export function gateCommandOpen(card: PendingVerdictCard): boolean {
+  return !(card.intent ?? "").trim();
+}
+
 export interface GateBinding {
   assigned: { item: ToolItem; card: PendingVerdictCard }[];
   standalone: PendingVerdictCard[];
@@ -1025,22 +1066,31 @@ export function bindGateQuestions(
   const running = items.filter(
     // isStreaming, NOT isLive - a named decision (composables/toolStatus.ts).
     (it): it is ToolItem =>
-      it.kind === "tool" && isStreaming(it.status) && it.name === "shell.run",
+      it.kind === "tool" && isStreaming(it.status),
   );
   const taken = new Set<ToolItem>();
   for (const card of mine) {
-    const cmd = card.title; // the command preview
     let target: ToolItem | undefined;
-    for (const it of running) {
-      if (taken.has(it)) continue;
-      const command = toolCallCommand(it);
-      if (command && command.slice(0, 100) === cmd.slice(0, 100)) {
-        target = it;
-        break;
+    // the call id is the durable link; the command match is the fallback for a card
+    // that reached the surface without one.
+    if (card.call_id) {
+      target = running.find((it) => !taken.has(it) && it.callId === card.call_id);
+    }
+    if (!target) {
+      const cmd = gateCardCommand(card);
+      if (cmd) {
+        for (const it of running) {
+          if (taken.has(it)) continue;
+          const command = toolCallCommand(it);
+          if (command && command.slice(0, 100) === cmd.slice(0, 100)) {
+            target = it;
+            break;
+          }
+        }
       }
     }
     if (!target) {
-      target = running.find((it) => !taken.has(it));
+      target = running.find((it) => !taken.has(it) && it.name === "shell.run");
     }
     if (target) {
       taken.add(target);

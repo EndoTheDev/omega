@@ -1103,14 +1103,24 @@ func TestWorkspaceEscapeAsksTheHuman(t *testing.T) {
 			if rev.consulted() != 0 {
 				t.Fatalf("the reviewer decided an escape (%d consults)", rev.consulted())
 			}
-			if !strings.HasPrefix(fv.card.Title, "cat ") {
-				t.Fatalf("card title %q does not name the command", fv.card.Title)
+			if fv.card.Title != NoIntentLine || fv.card.Intent != "" {
+				t.Fatalf("card head = %q (intent %q), want the no-line sentence", fv.card.Title, fv.card.Intent)
+			}
+			cmdWant, _ := sanitize(tc.command)
+			if fv.card.Command != cmdWant {
+				t.Fatalf("card command %q, want the sanitized command %q", fv.card.Command, cmdWant)
+			}
+			if !strings.Contains(fv.card.Facts, "read") || !strings.Contains(fv.card.Facts, "outside the workspace") {
+				t.Fatalf("card facts %q do not name the read and the outside reach", fv.card.Facts)
 			}
 			if !strings.Contains(fv.card.Body, tc.wantPath) {
 				t.Fatalf("card body %q does not name the path %q", fv.card.Body, tc.wantPath)
 			}
 			if !strings.Contains(fv.card.Body, WorkspaceEscapeStep) || !strings.Contains(fv.card.Body, "reaches outside the workspace") {
 				t.Fatalf("card body does not say what happened: %q", fv.card.Body)
+			}
+			if strings.Contains(fv.card.Body, cmdWant) {
+				t.Fatalf("card body repeats the command %q; it stands once on the card", tc.command)
 			}
 			if g.cache.Len() != 0 {
 				t.Fatalf("an escape was cached (%d entries)", g.cache.Len())
@@ -1595,8 +1605,8 @@ func TestTerminalAttachedAsksOthersRefuse(t *testing.T) {
 	if fv.asked() != 1 {
 		t.Fatalf("terminal asks = %d, want 1", fv.asked())
 	}
-	if fv.card.Title != "rm notes.md" || fv.card.Kind != core.QuestionKindApproval {
-		t.Fatalf("terminal card = %+v, want the approval question naming the command", fv.card)
+	if fv.card.Title != NoIntentLine || fv.card.Command != "rm notes.md" || fv.card.Kind != core.QuestionKindApproval {
+		t.Fatalf("terminal card = %+v, want the approval question head sentence and the command in its own field", fv.card)
 	}
 
 	// The same command, same origin, no terminal fact -> refused at once.
@@ -1906,4 +1916,104 @@ func TestTestLaneNeverAsksAPerson(t *testing.T) {
 	}
 	cancel()
 	<-ordDone
+}
+
+// manualGate wires a manual-mode gate over a fake verdicts seam answering approve.
+func manualGate(t *testing.T) (*Gate, *fakeVerdicts) {
+	t.Helper()
+	g := NewGate(Config{Mode: ModeManual, Home: t.TempDir()},
+		func() verdictHub { return nil }, func() finishedThings { return nil }, nil)
+	fv := &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 1, Option: "approve"}}
+	g.verdicts = func() verdictHub { return fv }
+	return g, fv
+}
+
+// TestApprovalCardShowsTheIntentLine: a call that carries an intent line shows it first on
+// the card as the agent wrote it (one line), the command stands once in its own field, and
+// the facts row names the write and the folder inside the workspace.
+func TestApprovalCardShowsTheIntentLine(t *testing.T) {
+	ws := t.TempDir()
+	g, fv := manualGate(t)
+	ctx := core.WithToolCall(runWorkspaceCtx(ws), "call-intent", "shell.run")
+	const line = "Remove the generated build output folder"
+	_, err := g.Gate(ctx, "shell.run", map[string]any{
+		"command":      "rm -rf build",
+		core.IntentKey: line + "\nand a second line that must not ride",
+	})
+	if err != nil {
+		t.Fatalf("an approved call was refused: %v", err)
+	}
+	if fv.asked() != 1 {
+		t.Fatalf("asks = %d, want 1", fv.asked())
+	}
+	if fv.card.Title != line || fv.card.Intent != line {
+		t.Fatalf("card head = %q (intent %q), want the agent's line %q", fv.card.Title, fv.card.Intent, line)
+	}
+	if fv.card.Command != "rm -rf build" {
+		t.Fatalf("card command = %q, want the command in its own field", fv.card.Command)
+	}
+	if !strings.Contains(fv.card.Facts, "write") || !strings.Contains(fv.card.Facts, ws+" (inside the workspace)") {
+		t.Fatalf("card facts = %q, want the write and the workspace folder", fv.card.Facts)
+	}
+}
+
+// TestApprovalCardWithoutIntentSaysSo: a call with no intent line heads the card with the
+// one clear sentence, carries no intent, and names no folder it cannot read.
+func TestApprovalCardWithoutIntentSaysSo(t *testing.T) {
+	g, fv := manualGate(t)
+	_, err := g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "rm notes.md"})
+	if err != nil {
+		t.Fatalf("an approved call was refused: %v", err)
+	}
+	if fv.card.Title != NoIntentLine || fv.card.Intent != "" {
+		t.Fatalf("card head = %q (intent %q), want the no-line sentence", fv.card.Title, fv.card.Intent)
+	}
+	if fv.card.Command != "rm notes.md" {
+		t.Fatalf("card command = %q, want the command in its own field", fv.card.Command)
+	}
+	if fv.card.Facts != "write" {
+		t.Fatalf("card facts = %q, want only the certain fact (no workspace, so no folder)", fv.card.Facts)
+	}
+}
+
+// TestApprovalCardFactsInsideAndOutside: the facts row reads inside the workspace for a
+// call that stays in it and outside the workspace for a call that reaches out.
+func TestApprovalCardFactsInsideAndOutside(t *testing.T) {
+	ws := t.TempDir()
+	outside := t.TempDir()
+	target := filepath.Join(outside, "notes.md")
+
+	t.Run("inside", func(t *testing.T) {
+		g, fv := manualGate(t)
+		if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": "rm -rf build"}); err != nil {
+			t.Fatalf("approved call refused: %v", err)
+		}
+		want := "write - runs in " + ws + " (inside the workspace)"
+		if fv.card.Facts != want {
+			t.Fatalf("facts = %q, want %q", fv.card.Facts, want)
+		}
+	})
+
+	t.Run("outside", func(t *testing.T) {
+		g, fv := manualGate(t)
+		if _, err := g.Gate(runWorkspaceCtx(ws), "shell.run", map[string]any{"command": "cat " + target}); err != nil {
+			t.Fatalf("approved call refused: %v", err)
+		}
+		want := "read - runs in " + ws + " (inside the workspace); reaches " + filepath.Clean(target) + " (outside the workspace)"
+		if fv.card.Facts != want {
+			t.Fatalf("facts = %q, want %q", fv.card.Facts, want)
+		}
+	})
+}
+
+// TestApprovalCardFactsOmittedWhenUnsure: a fact the gate cannot read off the call is left
+// out, never guessed - a network command with no workspace names no effect and no folder.
+func TestApprovalCardFactsOmittedWhenUnsure(t *testing.T) {
+	g, fv := manualGate(t)
+	if _, err := g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "curl https://example.com"}); err != nil {
+		t.Fatalf("approved call refused: %v", err)
+	}
+	if fv.card.Facts != "" {
+		t.Fatalf("facts = %q, want none (the call names no certain read/write or folder)", fv.card.Facts)
+	}
 }

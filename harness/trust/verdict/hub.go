@@ -267,6 +267,9 @@ func (h *Hub) Ask(ctx context.Context, card core.QuestionPrompt) (core.QuestionA
 	// scans); best effort, the question itself never fails on a persistence problem.
 	row := core.NewQuestionCard(card.ID, card.CallID, card.Title, card.Body, card.Options, card.Multi, card.AllowText, card.TimeoutS)
 	row.Kind = card.Kind
+	row.Intent = card.Intent
+	row.Command = card.Command
+	row.Facts = card.Facts
 	h.persistAs(card.SessionID, row)
 
 	h.mu.Lock()
