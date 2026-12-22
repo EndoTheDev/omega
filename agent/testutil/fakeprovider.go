@@ -44,29 +44,23 @@ func NewScripts[P any](model string, scripts ...[]core.ProviderStreamEvent) *Fak
 	return &Fake[P]{modelName: model, scripts: scripts}
 }
 
-// clone returns a copy of the provider taken under the lock. The copy owns a fresh
-// mutex: it is a separate provider, not a view of the original's mutable fields.
-func (p *Fake[P]) clone() *Fake[P] {
+// WithDelay returns a copy of the provider that sleeps delay before emitting.
+// The copy is built under the lock field by field: a separate provider, not a
+// view of the original's mutable fields.
+func (p *Fake[P]) WithDelay(delay time.Duration) *Fake[P] {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return &Fake[P]{
 		modelName:          p.modelName,
 		script:             p.script,
 		scripts:            p.scripts,
-		delay:              p.delay,
+		delay:              delay,
 		calls:              p.calls,
 		lastRequestedLevel: p.lastRequestedLevel,
 		LastMessages:       p.LastMessages,
 		LastTools:          p.LastTools,
 		instances:          p.instances,
 	}
-}
-
-// WithDelay returns a copy of the provider that sleeps delay before emitting.
-func (p *Fake[P]) WithDelay(delay time.Duration) *Fake[P] {
-	cp := p.clone()
-	cp.delay = delay
-	return cp
 }
 
 // Calls returns the number of Stream calls made. Safe to read after the caller has
@@ -98,18 +92,39 @@ func (p *Fake[P]) ThinkingLevel() string {
 	return p.lastRequestedLevel
 }
 
-// WithModel returns a copy of the provider serving model.
+// WithModel returns a copy of the provider serving model, taken under the lock.
 func (p *Fake[P]) WithModel(model string) P {
-	cp := p.clone()
-	cp.modelName = model
-	return any(cp).(P)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return any(&Fake[P]{
+		modelName:          model,
+		script:             p.script,
+		scripts:            p.scripts,
+		delay:              p.delay,
+		calls:              p.calls,
+		lastRequestedLevel: p.lastRequestedLevel,
+		LastMessages:       p.LastMessages,
+		LastTools:          p.LastTools,
+		instances:          p.instances,
+	}).(P)
 }
 
-// WithThinkingLevel returns a copy of the provider at the given thinking level.
+// WithThinkingLevel returns a copy of the provider at the given thinking level,
+// taken under the lock.
 func (p *Fake[P]) WithThinkingLevel(level string) P {
-	cp := p.clone()
-	cp.lastRequestedLevel = level
-	return any(cp).(P)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return any(&Fake[P]{
+		modelName:          p.modelName,
+		script:             p.script,
+		scripts:            p.scripts,
+		delay:              p.delay,
+		calls:              p.calls,
+		lastRequestedLevel: level,
+		LastMessages:       p.LastMessages,
+		LastTools:          p.LastTools,
+		instances:          p.instances,
+	}).(P)
 }
 
 // Instance returns the named instance fake, implementing agent.ProviderInstances.
