@@ -9,6 +9,10 @@
         :class="status" />
       <span class="tool-name">{{ name }}</span>
       <span
+        v-if="intent"
+        class="tool-intent">{{ intent }}</span
+      >
+      <span
         v-if="gate"
         class="tool-gate">{{ gate }}</span
       >
@@ -24,7 +28,7 @@
       >
     </summary>
     <div
-      v-if="output"
+      v-if="output && !hideInput"
       class="tool-section">
       <span class="tool-section-label">input</span>
       <pre class="tool-output">{{ output }}</pre>
@@ -70,6 +74,10 @@
   const props = defineProps<{
     name: string;
     status: string;
+    // the agent's one-line description of the call, shown in small text on the row
+    intent?: string;
+    // a bound gate card carries the command itself; the row drops its raw input block
+    hideInput?: boolean;
     output?: string;
     result?: string;
     // server-measured, from restored history: beats the live meter
@@ -152,3 +160,15 @@
     rememberPin(!el.value.open);
   }
 </script>
+
+<style scoped>
+  .tool-intent {
+    color: var(--text-dim);
+    font-size: 0.85em;
+    opacity: 0.85;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+</style>

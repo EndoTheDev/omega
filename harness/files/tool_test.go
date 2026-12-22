@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/EndoTheDev/omega/core"
 )
 
 // TestDottedWirePin pins the split's registry shape: exactly the four dotted files.
@@ -53,6 +55,35 @@ func TestDottedWirePin(t *testing.T) {
 	if !reflect.DeepEqual(req("files.batch"), []string{"operations"}) {
 		t.Fatalf("files.batch required = %v, want [operations]", req("files.batch"))
 	}
+}
+
+// TestFilesToolsCarryIntentField: every files tool schema carries the optional intent
+// field (one line of what the call is meant to do) with the shared description; it is
+// never required.
+func TestFilesToolsCarryIntentField(t *testing.T) {
+	tools := (&FileProvider{}).Tools()
+	for name, tl := range tools {
+		props, _ := tl.Parameters["properties"].(map[string]any)
+		field, ok := props[core.IntentKey].(map[string]any)
+		if !ok {
+			t.Fatalf("%s schema has no %q property: %v", name, core.IntentKey, props)
+		}
+		if field["type"] != "string" || field["description"] != core.IntentHelp {
+			t.Fatalf("%s intent field = %v, want a string with the shared intent description", name, field)
+		}
+		if req, _ := tl.Parameters["required"].([]string); containsString(req, core.IntentKey) {
+			t.Fatalf("%s marks intent required: %v", name, req)
+		}
+	}
+}
+
+func containsString(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
 }
 
 func TestDottedVerbsCoverAllBehaviors(t *testing.T) {

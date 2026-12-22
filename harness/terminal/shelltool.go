@@ -53,8 +53,9 @@ func (p *ShellProvider) Tools() map[string]core.Tool {
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"command": map[string]any{"type": "string", "description": "The command to run."},
-					"dir":     map[string]any{"type": "string", "description": "Optional working directory for this call: absolute, or relative to the session workspace. Overrides the run's default directory."},
+					"command":      map[string]any{"type": "string", "description": "The command to run."},
+					"dir":          map[string]any{"type": "string", "description": "Optional working directory for this call: absolute, or relative to the session workspace. Overrides the run's default directory."},
+					core.IntentKey: map[string]any{"type": "string", "description": core.IntentHelp},
 				},
 				"required": []string{"command"},
 			},

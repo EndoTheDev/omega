@@ -34,19 +34,41 @@ func Mount(ctx *core.Context, api *agent.ExtensionAPI, cfg Config) (*Gate, error
 
 const promptSectionOrder = core.PartApprovalRule // core's fixed list seats it after the verdict cards
 
+// intentTools are the tools whose calls carry the intent line and can raise a question:
+// the gate is consulted for every call, and these are the ones offered with the field.
+var intentTools = []string{
+	"shell.run",
+	"files.read", "files.write", "files.edit", "files.batch",
+	"web.search", "web.fetch",
+}
+
 type approvalSectioner struct{}
 
 // PromptSections tells the agent (both origins) how the gate behaves: which commands
-// flag, what an escalation looks like in its context, and that an escalated command
-// never executed. The section is prose about shell.run, so it renders only while shell.run
-// is on the wire - a session whose fold switched the shell off has nothing to gate and
-// must not be told it does.
+// flag, what an escalation looks like in its context, that an escalated command never
+// executed, and that every call carries an intent line for the approval card. The shell
+// prose renders only while shell.run is on the wire; the intent rule renders while any
+// tool that carries the line is offered. A session with no gated tool is told nothing.
 func (approvalSectioner) PromptSections(opts core.PromptBuildOptions) []core.PromptSection {
-	if !opts.ToolEnabled("shell.run") {
+	shell := opts.ToolEnabled("shell.run")
+	anyIntent := false
+	for _, name := range intentTools {
+		if opts.ToolEnabled(name) {
+			anyIntent = true
+			break
+		}
+	}
+	if !shell && !anyIntent {
 		return nil
 	}
-	body := "- approval gate: shell commands with write, network or system effects pass an approval check before they run. Read-only and inspecting commands are unaffected.\n" +
-		"- In smart mode a decision model reviews flagged commands: APPROVE/DENY decide automatically, ESCALATE rises as a verdict card (interactive) or a tool error + notification (cron runs). A DENY or escalation means the command never executed - do not retry the identical command expecting a different answer; change it, or ask the user.\n" +
-		"- In manual mode every flagged command asks you to approve via a card. Keep ordinary operations in files tools and routine commands; batch related shell work into fewer commands.\n"
+	var body string
+	if shell {
+		body += "- approval gate: shell commands with write, network or system effects pass an approval check before they run. Read-only and inspecting commands are unaffected.\n" +
+			"- In smart mode a decision model reviews flagged commands: APPROVE/DENY decide automatically, ESCALATE rises as a verdict card (interactive) or a tool error + notification (cron runs). A DENY or escalation means the command never executed - do not retry the identical command expecting a different answer; change it, or ask the user.\n" +
+			"- In manual mode every flagged command asks you to approve via a card. Keep ordinary operations in files tools and routine commands; batch related shell work into fewer commands.\n"
+	}
+	if anyIntent {
+		body += "- Every call that carries the `" + core.IntentKey + "` field needs it filled: one line of plain words on what the call does and what it changes, or that it changes nothing. The person who approves a call reads this line first.\n"
+	}
 	return []core.PromptSection{{Name: "approval rule", Title: "Approval Gate", Body: body, Order: promptSectionOrder}}
 }

@@ -188,3 +188,37 @@ func TestPrintApprovalCard(t *testing.T) {
 		}
 	}
 }
+
+// TestPrintApprovalCardShowsTheCommand: the card's head is the agent's line, so the
+// terminal prints the command field the person is approving; a card written before the
+// field existed keeps its title as the head with no second line.
+func TestPrintApprovalCardShowsTheCommand(t *testing.T) {
+	var buf bytes.Buffer
+	lo := &cliLoop{out: bufio.NewWriter(&buf)}
+	lo.printApprovalCard(core.QuestionPrompt{
+		Kind:    core.QuestionKindApproval,
+		Title:   "Remove the stale notes file",
+		Command: "rm notes.md",
+		Body:    "approval gate - workspace_escape: reaches outside the workspace: /etc/hosts",
+	})
+	got := buf.String()
+	for _, want := range []string{"Remove the stale notes file", "rm notes.md", "to approve"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("approval card output missing %q: %q", want, got)
+		}
+	}
+
+	buf.Reset()
+	lo.printApprovalCard(core.QuestionPrompt{
+		Kind:  core.QuestionKindApproval,
+		Title: "rm notes.md",
+		Body:  "reason: file removal outside the work folder",
+	})
+	old := buf.String()
+	if !strings.Contains(old, "rm notes.md") {
+		t.Errorf("a pre-change card must still print its title: %q", old)
+	}
+	if strings.Contains(old, "command:") {
+		t.Errorf("a pre-change card must not grow a command line: %q", old)
+	}
+}

@@ -44,6 +44,8 @@
     v-else-if="item.kind === 'tool'"
     :name="item.name"
     :status="item.status"
+    :intent="toolCallIntent(item)"
+    :hide-input="!!gateCard"
     :final-ms="item.finalMs"
     :elapsed-ms="item.elapsedMs"
     :answer-ms="item.answerMs"
@@ -70,6 +72,7 @@
 
 <script setup lang="ts">
   import type { PendingVerdictCard, TranscriptItem, VariantBlock } from "../composables/omega";
+  import { toolCallIntent } from "../composables/omega";
   import { isLive } from "../composables/toolStatus";
   import CompactBlock from "./chat/CompactBlock.vue";
   import GateCard from "./chat/GateCard.vue";

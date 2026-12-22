@@ -34,6 +34,8 @@
           v-else
           :name="item.name"
           :status="item.status"
+          :intent="toolCallIntent(item)"
+          :hide-input="!!gateCards[i]"
           :final-ms="item.finalMs"
           :elapsed-ms="item.elapsedMs"
           :answer-ms="item.answerMs"
@@ -60,6 +62,7 @@
   import CompactBlock from "./CompactBlock.vue";
   import ToolCallLine from "./ToolCallLine.vue";
   import type { PendingVerdictCard, ToolItem } from "../../composables/omega";
+  import { toolCallIntent } from "../../composables/omega";
   import { CHAT_FOLD_PINS_KEY } from "../../composables/chat";
   import { foldAddress, toolChildKey, toolGroupWantOpen } from "../../composables/toolGroup";
   import { useToolDisplay } from "../../composables/toolDisplay";

@@ -145,3 +145,40 @@ func TestUnfinishedRunsReadsTheWireTail(t *testing.T) {
 		t.Fatalf("unfinished runs = %v, want exactly the session whose wire ends in a call", ids)
 	}
 }
+
+// TestDurableQuestionsKeepCardFields: a card row written with the intent line, the command
+// and the facts comes back with them after a restart, so the rehydrated card still shows
+// the line, the facts and the command.
+func TestDurableQuestionsKeepCardFields(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+	if err := st.CreateSession(ctx, "s1", "", ""); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	if err := st.AppendMessage(ctx, "s1", core.QuestionCard{
+		CardID: "c1", CallID: "call-1", Title: "Remove the build folder",
+		Intent:  "Remove the build folder",
+		Command: "rm -rf build",
+		Facts:   "write - runs in /repo (inside the workspace)",
+	}); err != nil {
+		t.Fatalf("append card: %v", err)
+	}
+	got, err := st.DurableQuestions(ctx)
+	if err != nil {
+		t.Fatalf("durable questions: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("durable questions = %d, want 1", len(got))
+	}
+	p := got[0].Prompt
+	if p.Intent != "Remove the build folder" || p.Command != "rm -rf build" || p.Facts != "write - runs in /repo (inside the workspace)" {
+		t.Fatalf("rehydrated prompt = %+v, want intent, command and facts kept", p)
+	}
+	if p.Title != "Remove the build folder" {
+		t.Fatalf("rehydrated title = %q, want the agent's line", p.Title)
+	}
+}
