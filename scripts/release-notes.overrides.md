@@ -27,6 +27,12 @@ Rules for the text:
 - Do not restate the stats line - the script prints it from the commit log.
 - User-facing omega changes only (Endo 2026-11-23): factory, pipeline and internal-hygiene lines stay out of the hook and the bullets; the mechanical changelog block stays complete.
 
+## v0.19.8
+
+hook: A restart of omega no longer loses a run: runs that were live at the stop go on by themselves, and an older cut run waits for your click.
+- a run that was running when omega stopped goes on by itself after the next start, so ten agents at work need no click after a restart
+- a run that a restart cut off earlier no longer starts by itself: the chat shows "This run was cut off by a restart." with a button Continue, and the run goes on when you click it
+- after the click on Continue, the result of the old call lands in the chat every time
 ## v0.19.7
 
 hook: Your chats and your agents live in one list called Chats, every chat carries a short description, and you decide how an agent acts before it runs.
