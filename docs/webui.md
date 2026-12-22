@@ -864,6 +864,9 @@ SPA bundles only the parts the kit uses.
   own). `Tooltip.vue` - the short description bubble, built on the
   foundation's `Tooltip` with a contents-only trigger span (hover/focus open,
   text empty never opens; used over a chat row and under a chat tab's name).
+  The trigger hands its own default slot (the content a surface puts inside the
+  tooltip) to the foundation's render slot, so the row or the tab name shows in
+  place and is the hover surface.
   These keep their current behavior and public props until their
   adopt-on-touch rewrite; the foundation button is built on it now.
 

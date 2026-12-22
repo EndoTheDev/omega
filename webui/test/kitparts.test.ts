@@ -48,7 +48,11 @@ describe("Tooltip: the kit's description bubble", () => {
   it("stands on the foundation's Tooltip and renders a contents-only trigger", () => {
     assert.match(tooltipSrc, /from "@ui-sdk\/vue\/tooltip"/, "the behavior is the foundation's");
     assert.match(tooltipSrc, /<Tooltip\b/, "root is the foundation's Tooltip");
-    assert.match(tooltipSrc, /<TooltipTrigger>[\s\S]{0,300}<template #render="slotProps">/, "the trigger renders through the render slot");
+    assert.match(
+      tooltipSrc,
+      /<TooltipTrigger>\s*<slot \/>[\s\S]{0,300}<template #render="slotProps">/,
+      "the trigger's own default slot carries the surface's content into the render slot",
+    );
     assert.match(tooltipSrc, /class="kit-tooltip-trigger"[\s\S]{0,200}v-bind="slotProps\.props"/, "the trigger carries the behavior's own props");
     assert.match(tooltipSrc, /:disabled="disabled \|\| !text"/, "an empty description never opens a bubble");
     assert.match(tooltipSrc, /<TooltipContent[\s\S]{0,200}class="kit-tooltip"/, "the content is the foundation's content");
@@ -139,7 +143,7 @@ function textOf(node: HostNode): string {
 let server: ViteDevServer | null = null;
 const viteCacheDir = mkdtempSync(join(tmpdir(), "omega-kitparts-vite-"));
 
-// The two kit files are compiled for the client renderer (the SSR transform emits only
+// The kit components are compiled for the client renderer (the SSR transform emits only
 // ssrRender); HMR is off so the dev-only import.meta.hot block is not emitted in node.
 const vueBase = vue() as {
   name: string;
@@ -149,10 +153,7 @@ const vueOrig = vueBase.transform.handler;
 vueBase.transform = {
   ...vueBase.transform,
   handler(code: string, id: string, opts: unknown) {
-    const next =
-      id.includes("SplitButton.vue") || id.includes("Tooltip.vue")
-        ? { ...(opts as object), ssr: false }
-        : opts;
+    const next = id.endsWith(".vue") ? { ...(opts as object), ssr: false } : opts;
     return vueOrig.call(this, code, id, next);
   },
 };
@@ -176,11 +177,17 @@ after(async () => {
   rmSync(viteCacheDir, { recursive: true, force: true });
 });
 
-function mount(component: unknown, props: Record<string, unknown>): {
+function mount(
+  component: unknown,
+  props: Record<string, unknown>,
+  slots?: Record<string, () => unknown>,
+): {
   root: HostNode;
   unmount: () => void;
 } {
-  const parent = defineComponent({ setup: () => () => h(component as never, props) });
+  const parent = defineComponent({
+    setup: () => () => h(component as never, props, slots as never),
+  });
   const app = renderer.createApp(parent);
   app.provide(ssrContextKey, { modules: new Set<string>() });
   app.config.warnHandler = () => {};
@@ -234,6 +241,7 @@ describe("SplitButton and Tooltip, mounted", () => {
     assert.equal(buttons[0]!.props["aria-label"], "New chat");
     assert.equal(buttons[1]!.props["aria-label"], "New chat options");
     assert.equal(buttons[1]!.props["aria-haspopup"], "menu");
+    assert.equal(textOf(buttons[0]!), "New", "the left part shows its word");
 
     await press(buttons[0]!);
     assert.deepEqual(emitted, ["primary"], "left part starts a chat and opens no list");
@@ -256,6 +264,47 @@ describe("SplitButton and Tooltip, mounted", () => {
       textOf(bubble!),
       /Deploy notes: the nightly failed on a missing chmod\./,
       "the bubble shows the description",
+    );
+    m.unmount();
+  });
+
+  it("the tab strip renders the chat name inside its tooltip trigger", async () => {
+    const Strip = (await server!.ssrLoadModule("/@fs/" + repoRoot.replace(/\/$/, "") + "/webui/app/components/ui/TabStrip.vue")).default;
+    const m = mount(Strip, {
+      tabs: [
+        {
+          index: 0,
+          title: "deploy notes",
+          description: "the nightly failed on a missing chmod",
+          active: true,
+          close: true,
+          locked: false,
+          iconOnly: false,
+        },
+      ],
+    });
+    const title = find(m.root, (n) => n.props.class === "dock-tab-title-text");
+    assert.ok(title, "the tab renders its title span");
+    assert.equal(textOf(title!), "deploy notes", "the tab shows the chat's name");
+    const trigger = find(m.root, (n) => n.props.class === "kit-tooltip-trigger");
+    assert.ok(trigger, "the title rides the kit tooltip trigger");
+    assert.match(textOf(trigger!), /deploy notes/, "the name reaches the page inside the trigger");
+    m.unmount();
+  });
+
+  it("the tooltip hands its default slot content to the trigger", async () => {
+    const Tip = (await server!.ssrLoadModule("/@fs/" + repoRoot.replace(/\/$/, "") + "/webui/app/components/ui/Tooltip.vue")).default;
+    const m = mount(
+      Tip,
+      { text: "Deploy notes: the nightly failed on a missing chmod." },
+      { default: () => h("span", { class: "row-title" }, "deploy notes") },
+    );
+    const trigger = find(m.root, (n) => n.props.class === "kit-tooltip-trigger");
+    assert.ok(trigger, "the trigger renders a contents-only span");
+    assert.equal(textOf(trigger!), "deploy notes", "the content a surface puts inside the tooltip shows on the page");
+    assert.ok(
+      find(trigger!, (n) => n.props.class === "row-title"),
+      "the slotted element itself renders inside the trigger",
     );
     m.unmount();
   });
