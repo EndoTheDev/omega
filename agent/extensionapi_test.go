@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"sync"
 	"testing"
 
 	"github.com/EndoTheDev/omega/core"
@@ -458,5 +459,59 @@ func TestCommandChainFallsThroughOnlyOnAMiss(t *testing.T) {
 	}
 	if err.Error() != "no handler for /nobody" {
 		t.Fatalf("/nobody text = %q, want the historical phrase", err)
+	}
+}
+
+// TestConcurrentOfferKeepsEveryJournalEntry: one ExtensionAPI is shared by every bind,
+// and a multi-bind serve wires them concurrently. Two concurrent offers must both land
+// their claim and their slot write in the journal; the undo then removes both.
+func TestConcurrentOfferKeepsEveryJournalEntry(t *testing.T) {
+	var ctx Context
+	ctx.InitServices()
+	reg := newRegistry(nil)
+	j := newJournal("racer")
+	api := &ExtensionAPI{module: "racer", ctx: &ctx, reg: reg, j: j, live: true}
+	const perWorker = 25
+	keys := make([]string, 0, 2*perWorker)
+	for w := 0; w < 2; w++ {
+		for i := 0; i < perWorker; i++ {
+			keys = append(keys, fmt.Sprintf("svc-%d-%d", w, i))
+		}
+	}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for w := 0; w < 2; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			<-start
+			for i := 0; i < perWorker; i++ {
+				key := fmt.Sprintf("svc-%d-%d", w, i)
+				if err := api.Offer(key, struct{}{}); err != nil {
+					t.Errorf("offer %s: %v", key, err)
+					return
+				}
+			}
+		}(w)
+	}
+	close(start)
+	wg.Wait()
+
+	if got, want := len(j.entries), 4*perWorker; got != want {
+		t.Fatalf("journal entries = %d, want %d (each offer journals its claim and its slot write)", got, want)
+	}
+	for _, key := range keys {
+		if ctx.Services().Resolve(key) == nil {
+			t.Fatalf("service %q missing from the live context", key)
+		}
+	}
+	j.undo(&ctx, reg)
+	for _, key := range keys {
+		if ctx.Services().Resolve(key) != nil {
+			t.Fatalf("service %q survived the journal undo: its offer was not journaled", key)
+		}
+		if owner, ok := reg.owner[key]; ok {
+			t.Fatalf("claim %q survived the journal undo (owner %q)", key, owner)
+		}
 	}
 }
