@@ -491,7 +491,34 @@ interface HostNode {
 }
 
 function hostNode(type: string): HostNode {
-  return { type, props: {}, children: [], text: "", parent: null };
+  const node: HostNode = { type, props: {}, children: [], text: "", parent: null };
+  // the foundation's tooltip binds to the trigger element; the minimal DOM methods it reads
+  Object.assign(node, {
+    getAttribute: () => null,
+    setAttribute: () => {},
+    hasAttribute: () => false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    contains: () => false,
+    matches: () => false,
+    closest: () => null,
+    querySelector: () => null,
+  });
+  return node;
+}
+
+function findAll(node: HostNode, pred: (n: HostNode) => boolean): HostNode[] {
+  const hit = pred(node) ? [node] : [];
+  for (const c of node.children) hit.push(...findAll(c, pred));
+  return hit;
+}
+
+function classList(node: HostNode): string[] {
+  return typeof node.props.class === "string" ? node.props.class.split(/\s+/) : [];
+}
+
+function domText(node: HostNode): string {
+  return [node.text, ...node.children.map(domText)].join("");
 }
 
 const renderer = createRenderer<HostNode, HostNode>({
@@ -556,6 +583,21 @@ function bounded<T>(what: string, run: Promise<T>): Promise<T> {
 }
 
 const viteCacheDir = mkdtempSync(join(tmpdir(), "omega-agentchatlist-vite-"));
+
+// The mounted pass renders with the client renderer, so every SFC compiles for the
+// client (the SSR transform emits only ssrRender and a mounted tree stays empty).
+const vueBase = vue() as {
+  name: string;
+  transform: { handler: (code: string, id: string, opts: unknown) => unknown };
+};
+const vueOrig = vueBase.transform.handler;
+vueBase.transform = {
+  ...vueBase.transform,
+  handler(code: string, id: string, opts: unknown) {
+    const next = id.endsWith(".vue") ? { ...(opts as object), ssr: false } : opts;
+    return vueOrig.call(this, code, id, next);
+  },
+};
 
 let savedFetch: typeof globalThis.fetch;
 let calls: Call[] = [];
@@ -631,10 +673,10 @@ before(async () => {
       root: root.replace(/\/$/, ""),
       configFile: false,
       logLevel: "silent",
-      plugins: [vue()],
+      plugins: [vueBase],
       cacheDir: viteCacheDir,
       optimizeDeps: { noDiscovery: true },
-      server: { middlewareMode: true, fs: { allow: [repoRoot] } },
+      server: { middlewareMode: true, hmr: false, fs: { allow: [repoRoot] } },
       appType: "custom",
       resolve: { alias: { "~": root.replace(/\/$/, "") + "/app" } },
     }),
@@ -1547,5 +1589,23 @@ describe("the merged list, mounted", () => {
     const active = plain.state.groups.find((g) => g.agent.name === "default")!.chats.find((r) => r.id === "st-unread")!;
     assert.equal(plain.state.rowStatusClass(active), "color-idle", "the open chat never reads unread");
     plain.unmount();
+  });
+
+  it("a mounted chat row reads its name, agent and status mark on the page", async () => {
+    const m = await mountList({ activeId: "m-new" });
+    const rows = findAll(m.root, (n) => classList(n).includes("agentchat-chat"));
+    assert.ok(rows.length > 0, "the mounted list renders chat rows");
+    const pinned = rows.find((r) => r.props["data-session"] === "m-new");
+    assert.ok(pinned, "the pinned chat renders as a row");
+    assert.match(domText(pinned!), /main new/, "the row shows its title");
+    const titles = findAll(pinned!, (n) => classList(n).includes("agentchat-chat-title"));
+    assert.equal(titles.length, 1, "the row carries one title");
+    assert.equal(domText(titles[0]!), "main new");
+    const marks = findAll(pinned!, (n) => classList(n).includes("agentchat-status"));
+    assert.equal(marks.length, 1, "the row carries one status mark");
+    const triggers = findAll(pinned!, (n) => classList(n).includes("kit-tooltip-trigger"));
+    assert.equal(triggers.length, 1, "the row's content rides the one kit tooltip trigger");
+    assert.match(domText(triggers[0]!), /main new/, "the title reaches the page inside the tooltip trigger");
+    m.unmount();
   });
 });

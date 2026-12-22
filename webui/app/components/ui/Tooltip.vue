@@ -8,7 +8,9 @@
   <Tooltip
     :disabled="disabled || !text"
     :delay="delay">
+    <!-- the trigger's own default slot is what slotProps.children renders -->
     <TooltipTrigger>
+      <slot />
       <template #render="slotProps">
         <span
           class="kit-tooltip-trigger"
