@@ -6,6 +6,7 @@ package agent
 
 import (
 	"reflect"
+	"sync"
 
 	"github.com/EndoTheDev/omega/core"
 )
@@ -27,7 +28,10 @@ type contribution struct {
 type journal struct {
 	module     string
 	apiMounted bool
-	entries    []contribution
+	// mu serializes entries: one ExtensionAPI is shared by every channel bind, and a
+	// multi-bind serve wires them concurrently.
+	mu      sync.Mutex
+	entries []contribution
 }
 
 func newJournal(module string) *journal {
@@ -36,16 +40,37 @@ func newJournal(module string) *journal {
 
 // add records one contribution, preserving write order.
 func (j *journal) add(c contribution) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
 	j.entries = append(j.entries, c)
+}
+
+// snapshot copies the entries under the lock, so callers replay callbacks without
+// holding it (a regUndo takes the registry lock, which a concurrent claim nests above).
+func (j *journal) snapshot() []contribution {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return append([]contribution(nil), j.entries...)
+}
+
+// markApplied flips the applied flag on entry i (entries are only ever appended, so the
+// index a snapshot reported still names the same contribution).
+func (j *journal) markApplied(i int) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if i < len(j.entries) {
+		j.entries[i].applied = true
+	}
 }
 
 // commit replays every contribution whose Context write is not yet live onto live,.
 func (j *journal) commit(live *core.Context) {
-	for i := range j.entries {
-		e := &j.entries[i]
+	entries := j.snapshot()
+	for i := range entries {
+		e := &entries[i]
 		if e.ctxApply != nil && !e.applied {
 			e.ctxApply(live)
-			e.applied = true
+			j.markApplied(i)
 		}
 	}
 }
@@ -54,8 +79,9 @@ func (j *journal) commit(live *core.Context) {
 // dismount deletes only this module's own appends, never a slice truncation that eats a
 // later module's surface when dismounts leave mount order.
 func (j *journal) undo(ctx *core.Context, reg *Registry) {
-	for i := len(j.entries) - 1; i >= 0; i-- {
-		e := j.entries[i]
+	entries := j.snapshot()
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
 		if e.applied && e.ctxUndo != nil {
 			e.ctxUndo(ctx)
 		}
@@ -69,8 +95,9 @@ func (j *journal) undo(ctx *core.Context, reg *Registry) {
 // contributions died with the scoped proxy - the live Context never saw them - so only
 // the registry side, which landed live during registration, needs unwinding.
 func (j *journal) playBackRegistry(reg *Registry) {
-	for i := len(j.entries) - 1; i >= 0; i-- {
-		if e := j.entries[i]; e.regUndo != nil {
+	entries := j.snapshot()
+	for i := len(entries) - 1; i >= 0; i-- {
+		if e := entries[i]; e.regUndo != nil {
 			e.regUndo(reg)
 		}
 	}

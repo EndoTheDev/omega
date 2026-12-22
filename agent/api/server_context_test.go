@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/agent/loop"
@@ -162,6 +163,32 @@ func TestSessionContextRunTokensIsOneRun(t *testing.T) {
 	if sess.LastRun == nil || sess.LastRun.PromptTokens != 140 || sess.LastRun.CompletionTokens != 25 {
 		t.Fatalf("last_run = %+v, want the row's own run usage 140/25", sess.LastRun)
 	}
+}
+
+// TestSessionContextProbeWhileStreaming: the model-switch probe resolves a slot's window
+// through WithModel on the same provider a detached run is streaming with. The copy must
+// not race the stream's request snapshot and call-count writes.
+func TestSessionContextProbeWhileStreaming(t *testing.T) {
+	prov := testutil.New[agent.Provider]("fake",
+		core.ResponseChunk{Type: "response_chunk", Content: "hi"},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	).WithDelay(20 * time.Millisecond)
+	a := agent.NewAgent(prov, nil, 0)
+	s := NewServer(a, nil, nil, nil, nil, nil)
+	streaming := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ch := prov.Stream(context.Background(), []core.Message{core.NewUser("hi")}, nil)
+		close(streaming)
+		for range ch {
+		}
+	}()
+	<-streaming
+	if got := s.contextWindowFor("other-model"); got != 8192 {
+		t.Fatalf("contextWindowFor = %d, want 8192", got)
+	}
+	<-done
 }
 
 // TestSessionContextRunTokensToolRound: a tool-using run makes one provider call per
