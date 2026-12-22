@@ -19,6 +19,7 @@ import {
   AGENTS_CHANGED_EVENT,
   AGENT_CHATS_PAGE,
   AGENT_FORM_OPEN_EVENT,
+  CRON_CHAT_LABEL_PREFIX,
   SESSION_DESCRIPTION_EVENT,
   SESSION_TITLE_EVENT,
   agentChatRows,
@@ -30,6 +31,7 @@ import {
   applySessionTitle,
   archivedAgentChats,
   DefaultAgentName,
+  isCronChatLabel,
   mainAgentChatRows,
   newestAgentChats,
   orderAgentChatGroups,
@@ -46,6 +48,7 @@ import {
 import { agentMenuItems } from "../../harness/agents/ui/agentMenu.ts";
 import { sessionMenuItems } from "../../harness/store/ui/sessionMenu.ts";
 import { SESSION_SEARCH_DEBOUNCE_MS } from "../app/composables/omega.ts";
+import { waitingCronChats } from "../../harness/cron/ui/waiting.ts";
 import { chatTabTitle } from "../app/composables/dockables.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -347,7 +350,7 @@ describe("the merged list wiring", () => {
     );
   });
 
-  it("the shell and the list wire the description to the tab and the row", () => {
+  it("the shell and the list wire the description to the kit tooltip on the tab and the row", () => {
     assert.match(appSrc, /const SESSION_DESCRIPTION_EVENT_NAME = "session_description";/);
     assert.match(appSrc, /if \(event === SESSION_DESCRIPTION_EVENT_NAME\)/, "the chat listener branches on it");
     assert.match(appSrc, /provide\(DOCK_TAB_DESCRIPTION_KEY, \(tab\) => \{/, "the app provides the description resolver");
@@ -356,17 +359,20 @@ describe("the merged list wiring", () => {
     assert.match(listSrc, /window\.addEventListener\(SESSION_DESCRIPTION_EVENT, onSessionDescription\)/, "the list hears the push");
     assert.match(listSrc, /window\.removeEventListener\(SESSION_DESCRIPTION_EVENT, onSessionDescription\)/, "and unsubscribes on unmount");
     assert.match(listSrc, /agentChats\[name\] = applySessionDescription\(agentChats\[name\], id, description\)/);
-    assert.match(listSrc, /role="tooltip">\{\{ chatDescription\(c\) \}\}/);
-    assert.match(listSrc, /@mouseenter="showHover\(c\.id, \$event\)"/, "the row reports the resting mouse with its element");
+    assert.match(listSrc, /import Tooltip from "~\/components\/ui\/Tooltip\.vue"/, "the row description rides the kit tooltip");
+    assert.match(listSrc, /<Tooltip\s+:text="chatDescription\(c\)"\s+:disabled="!chatDescription\(c\)">/, "the row's tooltip text is its description");
+    assert.doesNotMatch(listSrc, /agentchat-chat-hover|hoverDesc|showHover|role="tooltip"/, "the private hover bubble is gone");
     assert.doesNotMatch(listSrc, /:title="c\.id"/, "the raw chat id tooltip is gone");
+
     const pane = src("../webui/app/components/DockPane.vue");
-    assert.match(pane, /class="dock-tab-description"/, "the pane renders the description line");
-    assert.match(pane, /role="note">\{\{ tabDescription \}\}/);
-    assert.match(pane, /const tabDescriptionFor = inject\(DOCK_TAB_DESCRIPTION_KEY, null\);/);
-    const titleAt = pane.indexOf("</TabBand>");
-    const descAt = pane.indexOf('class="dock-tab-description"');
-    const stackAt = pane.indexOf("THE STACK: a container");
-    assert.ok(descAt > titleAt && descAt < stackAt, "the line stands under the title chip, above the content");
+    assert.doesNotMatch(pane, /dock-tab-description/, "the description line left the open chat");
+    assert.match(pane, /const tabDescriptionFor = inject\(DOCK_TAB_DESCRIPTION_KEY, null\);/, "the pane still resolves the description");
+    assert.match(pane, /function tabDescription\(tab: DockTab\): string \{[\s\S]{0,120}return tabDescriptionFor\?\.\(tab\) \?\? "";/, "per-tab description resolver");
+    assert.match(pane, /description: tabDescription\(t\),/, "the strip entry carries the description");
+    const strip = src("../webui/app/components/ui/TabStrip.vue");
+    assert.match(strip, /import Tooltip from "\.\/Tooltip\.vue"/, "the tab strip uses the kit tooltip");
+    assert.match(strip, /<Tooltip\s+:text="tab\.description \|\| ''"\s+side="bottom">/, "the tooltip sits under the chat name");
+    assert.match(strip, /class="dock-tab-title-text">\{\{ tab\.title \}\}/);
   });
 
   it("app.vue keeps its two AppSidebar mounts - the list lives in the sidebar", () => {
@@ -576,14 +582,11 @@ interface RowState {
   archivedChats: PinnedAgentChat[];
   archivedShown: boolean;
   toggleArchived: () => void;
-  newMenuOpen: boolean;
   otherAgents: OmegaAgent[];
-  toggleNewMenu: () => void;
-  closeNewMenu: () => void;
+  newMenuItems: () => { id?: string; label?: string; run?: () => void }[];
+  openNewMenu: (ev?: MouseEvent) => void;
   pickNew: (name: string) => void;
   pickEphemeral: () => void;
-  onNewMenuKey: (e: KeyboardEvent) => void;
-  onNewMenuOutside: (e: MouseEvent) => void;
   activeAgent: string;
   opened: string[];
   query: string;
@@ -603,9 +606,7 @@ interface RowState {
   togglePin: (c: AgentChatRow, agent: string) => Promise<void>;
   toggleArchive: (c: AgentChatRow, agent: string) => Promise<void>;
   rowMsg: Record<string, string>;
-  hoverId: string;
-  showHover: (id: string) => void;
-  clearHover: (id: string) => void;
+  rowStatusClass: (c: AgentChatRow) => string;
   chatDescription: (c: AgentChatRow) => string;
   rowMenuFor: (a: OmegaAgent) => unknown[];
   onAgentMenu: (e: MouseEvent, a: OmegaAgent) => void;
@@ -679,7 +680,18 @@ interface Emitted {
 }
 
 async function mountList(props: {
-  sessions?: typeof mainSessions;
+  sessions?: {
+    id: string;
+    label?: string;
+    description?: string;
+    created_at: string;
+    updated_at: string;
+    message_count?: number;
+    unread?: boolean;
+    running?: boolean;
+    pinned?: boolean;
+    archived?: boolean;
+  }[];
   agentRows?: Record<string, OmegaAgentSession[]>;
   activeId?: string | null;
   streamingIds?: ReadonlySet<string>;
@@ -984,43 +996,35 @@ describe("the merged list, mounted", () => {
     assert.match(listSrc, /placeholder="Search chats"/, "the search field says Search chats");
   });
 
-  it("the New button starts the main chat; its list holds every agent and the ephemeral row (SPEC 7/8/9/11)", async () => {
+  it("the New button is one split button and its list rides the kit menu", async () => {
     const m = await mountList({ activeId: null });
     assert.deepEqual(m.state.otherAgents.map((a) => a.name), ["scout", "idle"], "every agent but the main one gets an entry");
     const newbar = listSrc.slice(listSrc.indexOf('class="agentchat-newbar"'), listSrc.indexOf('<ul class="agentchat-list">'));
-    assert.match(newbar, />\s*New\s*</, "the button reads New");
-    assert.match(newbar, /@click="newChat\(DefaultAgentName\)"/, "a click on New starts the main agent's chat");
-    assert.match(newbar, /class="agentchat-new-caret"[\s\S]{0,220}@click\.stop="toggleNewMenu"/, "the small arrow opens the list");
-    const labels = ["New chat", "New chat with {{ a.name }}", "New ephemeral chat"].map((s) => newbar.indexOf(s));
-    assert.ok(
-      labels.every((i) => i >= 0) && labels[0]! < labels[1]! && labels[1]! < labels[2]!,
+    assert.match(newbar, /<SplitButton/, "the New button is the kit split button");
+    assert.match(newbar, /text="New"/, "the button reads New");
+    assert.match(newbar, /@primary="newChat\(DefaultAgentName\)"/, "a click on the left part starts the main agent's chat");
+    assert.match(newbar, /@menu="openNewMenu"/, "the right part opens the list");
+    assert.doesNotMatch(newbar, /agentchat-new-caret|agentchat-newmenu/, "no private caret button or private list remains");
+
+    menu.closeContextMenu();
+    m.state.openNewMenu(fakeEvent());
+    const items = menu.contextMenuEntries.value as unknown as { id?: string; label?: string; run?: () => void }[];
+    assert.deepEqual(
+      items.map((e) => e.id),
+      ["chat:new", "chat:new-scout", "chat:new-idle", "chat:new-ephemeral"],
       "New chat, then one entry per other agent, then New ephemeral chat",
     );
-    assert.match(newbar, /@click="pickNew\(DefaultAgentName\)"/, "the main entry starts the main agent's chat");
-    assert.match(newbar, /@click="pickNew\(a\.name\)"/, "an agent entry starts that agent's chat");
-    assert.match(newbar, /@click="pickEphemeral"/, "the ephemeral entry asks the shell");
-    assert.match(listSrc, /document\.addEventListener\("keydown", onNewMenuKey\)/, "Escape closes the list");
-    assert.match(listSrc, /document\.addEventListener\("click", onNewMenuOutside\)/, "a click outside closes the list");
+    assert.deepEqual(
+      items.map((e) => e.label),
+      ["New chat", "New chat with scout", "New chat with idle", "New ephemeral chat"],
+    );
 
-    m.state.pickNew(DefaultAgentName);
-    assert.deepEqual(m.emitted.at(-1), { name: "new", args: [] }, "a click on New starts the main agent's chat");
+    items[0]!.run!();
+    assert.deepEqual(m.emitted.at(-1), { name: "new", args: [] }, "the main entry starts the main agent's chat");
 
-    m.state.toggleNewMenu();
-    await nextTick();
-    assert.equal(m.state.newMenuOpen, true, "the arrow opens the list");
-    m.state.onNewMenuKey({ key: "Escape" } as KeyboardEvent);
-    await nextTick();
-    assert.equal(m.state.newMenuOpen, false, "Escape closes the list");
-
-    m.state.toggleNewMenu();
-    await nextTick();
-    m.state.onNewMenuOutside({ target: {} } as MouseEvent);
-    await nextTick();
-    assert.equal(m.state.newMenuOpen, false, "a click outside closes the list");
-
-    m.state.toggleNewMenu();
-    await nextTick();
-    m.state.pickNew("scout");
+    m.state.openNewMenu(fakeEvent());
+    const scoutEntry = (menu.contextMenuEntries.value as unknown as { id?: string; run: () => void }[]).find((e) => e.id === "chat:new-scout")!;
+    scoutEntry.run();
     for (let i = 0; i < 50; i++) {
       if (m.emitted.at(-1)?.args[0] === "new-scout-chat") break;
       await new Promise((r) => setTimeout(r, 10));
@@ -1028,14 +1032,13 @@ describe("the merged list, mounted", () => {
     }
     assert.ok(calls.some((c) => c.method === "POST" && c.url === "/agents/scout/sessions"), "the entry starts a chat with that agent");
     assert.deepEqual(m.emitted.at(-1), { name: "open", args: ["new-scout-chat"] }, "the new chat opens");
-    assert.equal(m.state.newMenuOpen, false, "picking an entry closes the list");
 
-    m.state.toggleNewMenu();
+    m.state.openNewMenu(fakeEvent());
+    const ephEntry = (menu.contextMenuEntries.value as unknown as { id?: string; run: () => void }[]).find((e) => e.id === "chat:new-ephemeral")!;
+    ephEntry.run();
     await nextTick();
-    m.state.pickEphemeral();
-    await nextTick();
-    assert.equal(m.state.newMenuOpen, false, "picking the ephemeral entry closes the list");
     assert.deepEqual(m.emitted.at(-1), { name: "ephemeral", args: [] }, "New ephemeral chat asks the shell for an ephemeral tab");
+    menu.closeContextMenu();
     m.unmount();
   });
 
@@ -1439,7 +1442,7 @@ describe("the merged list, mounted", () => {
     m.unmount();
   });
 
-  it("the description shows after the mouse event on a chat row (SPEC 4)", async () => {
+  it("the description rides the kit tooltip over the row; the open chat has no line", async () => {
     const description = "Deploy notes: the nightly failed on a missing chmod; the chmod landed on the runner.";
     const sessions = [
       {
@@ -1456,30 +1459,93 @@ describe("the merged list, mounted", () => {
     const m = await mountList({ sessions, agentRows: { scout: [] }, activeId: "d-old" });
     const row = m.state.groups.find((g) => g.agent.name === "default")!.chats[0]!;
     assert.equal(m.state.chatDescription(row), description, "the row carries its description");
-    assert.equal(m.state.hoverId, "", "no description before the mouse rests on the row");
-    // the row's mouseenter handler is the one the template binds; the stub renderer has no
-    // DOM, so the test drives that handler through setupState and pins the binding in source
-    assert.match(listSrc, /@mouseenter="showHover\(c\.id, \$event\)"/, "the row's mouseenter asks for its description");
-    assert.match(listSrc, /@focusin="showHover\(c\.id, \$event\)"/, "a focused row shows it too");
-    assert.match(
-      listSrc,
-      /<span\s+v-if="hoverId === c\.id && chatDescription\(c\)"\s+:id="hoverDescId\(c\)"\s+class="agentchat-chat-hover"\s+:class="\{ above: hoverAbove \}"\s+role="tooltip">\{\{ chatDescription\(c\) \}\}<\/span>/,
-      "the description bubble renders while the mouse rests on that row",
-    );
-    assert.match(listSrc, /:aria-describedby="hoverDescLink\(c\)"/, "the row points at the bubble while it shows");
-    assert.match(
-      listSrc,
-      /\.agentchat-chat-hover\.above\s*\{[^}]*bottom:\s*calc\(100% \+ 2px\)/,
-      "the bubble flips above a row at the list's bottom edge",
-    );
-    m.state.showHover(row.id);
-    await nextTick();
-    assert.equal(m.state.hoverId, "d-old", "the mouse event on the row selects its description");
-    m.state.clearHover("another-chat");
-    assert.equal(m.state.hoverId, "d-old", "leaving another row keeps it");
-    m.state.clearHover(row.id);
-    await nextTick();
-    assert.equal(m.state.hoverId, "", "leaving the row hides the description");
+    assert.match(listSrc, /<Tooltip\s+:text="chatDescription\(c\)"\s+:disabled="!chatDescription\(c\)">/, "the row wraps its content in the kit tooltip");
+    assert.match(listSrc, /chatDescription\(c\)/, "the tooltip text is the row's description");
+    assert.doesNotMatch(listSrc, /agentchat-chat-hover|role="tooltip"|showHover|hoverId/, "no private bubble or hover state remains");
+    assert.match(listSrc, /\.agentchat-chat:hover\s+\.agentchat-glyph-star,\s*\.agentchat-chat:focus-within\s+\.agentchat-glyph-star\s*\{\s*opacity:\s*1;/m, "the row's hover/focus turns the dot into the star by style");
+    assert.match(listSrc, /\.agentchat-chat:hover\s+\.agentchat-archive,\s*\.agentchat-chat:focus-within\s+\.agentchat-archive\s*\{\s*opacity:\s*1;/m, "the archive icon shows on hover/focus");
+    assert.match(listSrc, /@media \(hover: none\)\s*\{\s*\.agentchat-chat \.agentchat-glyph-dot\s*\{\s*opacity:\s*0;[\s\S]{0,300}\.agentchat-chat \.agentchat-archive\s*\{\s*opacity:\s*1;/, "a touch device shows the star and archive always");
+    assert.match(listSrc, /<BandButton\s+class="agentchat-archive"/, "the archive icon is the kit's button");
+    assert.match(listSrc, /class="agentchat-status agentchat-pin"/, "the status mark is the kit's button");
     m.unmount();
+  });
+
+  it("a cron chat never stands in the list and search never finds it", async () => {
+    assert.equal(CRON_CHAT_LABEL_PREFIX, "cron:");
+    assert.equal(isCronChatLabel("cron:backup"), true);
+    assert.equal(isCronChatLabel("backup"), false);
+    const sessions = [
+      ...mainSessions,
+      { id: "m-cron", label: "cron:backup", created_at: at("00:00"), updated_at: at("12:00"), message_count: 3, pinned: true, archived: false },
+      { id: "m-cron-arch", label: "cron:nightly", created_at: at("00:00"), updated_at: at("12:30"), message_count: 1, pinned: false, archived: true },
+    ];
+    const rows = mainAgentChatRows(sessions);
+    assert.equal(rows.some((r) => r.id === "m-cron" || r.id === "m-cron-arch"), false, "the pure join drops cron chats");
+    const named = agentChatRows([{ id: "a-cron", label: "cron:job", updated_at: at("12:00") }], []);
+    assert.equal(named.length, 0, "a named agent's own cron-labelled row drops too");
+
+    // search hits include the cron id, but the list narrows onto its own rows, so nothing shows
+    const m = await mountList({ sessions, activeId: null, searchHits: ["m-cron", "m-old"] });
+    assert.equal(m.state.groups.some((g) => g.chats.some((c) => c.id === "m-cron")), false, "the cron chat is not in the groups");
+    assert.equal(m.state.pinnedChats.some((c) => c.id === "m-cron"), false, "the cron chat is not in Pinned");
+    m.state.query = "cron";
+    await new Promise((r) => setTimeout(r, SESSION_SEARCH_DEBOUNCE_MS + 100));
+    await nextTick();
+    await nextTick();
+    assert.deepEqual(
+      m.state.groups.flatMap((g) => g.chats.map((c) => c.id)),
+      ["m-old"],
+      "search finds no cron chat, only the real chat it matched",
+    );
+    assert.equal(m.state.pinnedChats.length, 0, "no pinned cron chat appears");
+    m.unmount();
+  });
+
+  it("the Cron panel counts the cron chats waiting for an operator answer", () => {
+    const sessions = [
+      { id: "s-cron-1", label: "cron:backup" },
+      { id: "s-cron-2", label: "cron:nightly" },
+      { id: "s-chat", label: "ordinary chat" },
+    ];
+    const cards = [
+      { session_id: "s-cron-1" },
+      { session_id: "s-cron-1" },
+      { session_id: "s-cron-2" },
+      { session_id: "s-chat" },
+    ];
+    assert.equal(waitingCronChats(cards, sessions), 2, "two distinct cron chats wait, never counting cards or ordinary chats");
+    assert.equal(waitingCronChats([], sessions), 0, "no waiting card means no number");
+    assert.equal(
+      waitingCronChats([{ session_id: "s-chat" }], sessions),
+      0,
+      "an ordinary chat waiting is not a cron chat",
+    );
+    const cron = src("../harness/cron/ui/CronJobs.vue");
+    assert.match(cron, /v-if="waitingCount > 0"/, "the number goes away when no chat waits");
+    assert.match(cron, /class="cron-waiting"/, "the panel shows the small number");
+    assert.match(cron, /fetch\("\/verdicts"\)/, "the count reads the pending cards");
+    assert.match(cron, /fetch\("\/sessions\?archived=include"\)/, "the count reads the session labels");
+    assert.match(cron, /waitingCronChats\(/, "the count uses the pure helper");
+    assert.match(cron, /from "\.\/waiting"/, "the helper lives in the cron module's own pure file");
+    assert.doesNotMatch(cron, /composables\/omega/, "module UI imports no shell client");
+  });
+
+  it("the status mark's color follows sessionRowStatus and unread passes through the join", async () => {
+    const sessions = [
+      { id: "st-idle", label: "idle", created_at: at("00:00"), updated_at: at("01:00"), pinned: false, archived: false },
+      { id: "st-unread", label: "unread", created_at: at("00:00"), updated_at: at("02:00"), pinned: false, archived: false, unread: true },
+    ];
+    const m = await mountList({ sessions, agentRows: { scout: [] }, activeId: null, streamingIds: new Set(["st-idle"]) });
+    const rows = m.state.groups.find((g) => g.agent.name === "default")!.chats;
+    const idle = rows.find((r) => r.id === "st-idle")!;
+    const unread = rows.find((r) => r.id === "st-unread")!;
+    assert.equal(m.state.rowStatusClass(idle), "color-streaming", "a run that streams reads orange even without unread");
+    assert.equal(m.state.rowStatusClass(unread), "color-unread", "unread reads blue");
+    m.unmount();
+
+    const plain = await mountList({ sessions, agentRows: { scout: [] }, activeId: "st-unread" });
+    const active = plain.state.groups.find((g) => g.agent.name === "default")!.chats.find((r) => r.id === "st-unread")!;
+    assert.equal(plain.state.rowStatusClass(active), "color-idle", "the open chat never reads unread");
+    plain.unmount();
   });
 });

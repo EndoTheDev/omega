@@ -93,13 +93,6 @@
       </button>
     </TabBand>
 
-    <!-- the chat's short description: the line under the title chip (empty for every
-         description-less chat, so the pane shape is untouched until one exists) -->
-    <div
-      v-if="tabDescription"
-      class="dock-tab-description"
-      role="note">{{ tabDescription }}</div>
-
     <!-- THE STACK: a container holding more than one view renders one collapsible row per
          member, each row carrying its own header (the kit's StackHeader); a one-view
          container keeps the plain outlet, where the band title IS the view's title. A sash
@@ -283,14 +276,13 @@
     return tabTitleFor?.(tab) ?? COMPONENT_TITLES[tab.component];
   }
 
-  // the description line under the active chat tab's title: the app resolves it from the
-  // pushed description or the session row; a non-chat tab or an empty answer hides it.
+  // the chat tab's description rides the chip's tooltip, resolved from the pushed
+  // description or the session row; a non-chat tab or an empty answer carries none.
   const tabDescriptionFor = inject(DOCK_TAB_DESCRIPTION_KEY, null);
-  const tabDescription = computed<string>(() => {
-    const tab = activeTab.value;
-    if (!tab || tab.component !== "chat") return "";
+  function tabDescription(tab: DockTab): string {
+    if (tab.component !== "chat") return "";
     return tabDescriptionFor?.(tab) ?? "";
-  });
+  }
 
   // the pinned identity is the EDGE MARKER; the SIDEBAR ZONE carries the same identity, so
   // a pane inside a sidebar's stack reads as a sidebar pane too - one strip shape, no split
@@ -605,6 +597,7 @@
       .map(({ t, i }) => ({
         index: i,
         title: tabTitle(t),
+        description: tabDescription(t),
         icon: tabIcon(t),
         badge: tabBadge(t),
         active: i === activeIndex.value,
@@ -1037,21 +1030,4 @@
   });
 </script>
 <style scoped>
-  /* the chat description line under the title chip: the pane card's own surface, tucked
-     under the raised strip like the content below it. */
-  .dock-tab-description {
-    flex: 0 0 auto;
-    padding: 5px 10px 6px;
-    font-size: 11.5px;
-    line-height: 1.35;
-    color: var(--text-dim);
-    background: var(--z1);
-    border-left: 1px solid var(--stroke);
-    border-right: 1px solid var(--stroke);
-    white-space: normal;
-  }
-  .dock-pane > .dock-tab-description + .dock-content,
-  .dock-pane > .dock-tab-description + .dock-stack {
-    margin-top: 0;
-  }
 </style>

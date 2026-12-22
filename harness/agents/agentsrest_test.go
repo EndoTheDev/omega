@@ -400,6 +400,18 @@ func TestAgentsListCarriesSessionCounts(t *testing.T) {
 	}
 }
 
+func TestAgentSessionCountSkipsCronChats(t *testing.T) {
+	got := countHumanSessions([]core.Session{
+		{ID: "cron-1", Label: "cron:backup"},
+		{ID: "cron-2", Label: "cron:nightly"},
+		{ID: "chat-1", Label: "deploy notes"},
+		{ID: "chat-2"},
+	})
+	if got != 2 {
+		t.Fatalf("countHumanSessions = %d, want 2 (cron-labelled chats do not count)", got)
+	}
+}
+
 func TestAgentUpdateEndpoint(t *testing.T) {
 	srv, _, home := newAgentsFixture(t)
 	seedHostProviders(t, home)

@@ -42,6 +42,15 @@ export interface OmegaAgentSession {
   pinned?: boolean;
   archived?: boolean;
   running?: boolean;
+  unread?: boolean;
+}
+
+/** the scheduler's label prefix on the sessions it fires (harness/cron/runner.go) */
+export const CRON_CHAT_LABEL_PREFIX = "cron:";
+
+/** a chat a cron job made carries the scheduler's label prefix; no row is a cron chat without it. */
+export function isCronChatLabel(label?: string): boolean {
+  return typeof label === "string" && label.startsWith(CRON_CHAT_LABEL_PREFIX);
 }
 
 export function agentDescriptionText(a: OmegaAgent): string {
@@ -621,6 +630,7 @@ export interface AgentChatRow {
   pinned: boolean;
   archived: boolean;
   running: boolean;
+  unread?: boolean;
 }
 
 /** the main-store row shape the merge reads (Session carries these); structural so no shell import enters this module. */
@@ -634,6 +644,7 @@ export interface AgentChatKnownRow {
   pinned?: boolean;
   archived?: boolean;
   running?: boolean;
+  unread?: boolean;
 }
 
 /** the session_title chat-topic frame: the session id and the new title, nothing else. */
@@ -731,20 +742,24 @@ export function newestAgentChats(rows: readonly AgentChatRow[]): AgentChatRow[] 
   return newestByStamp(rows);
 }
 
-/** the main agent owns the rows that carry no agent: the GET /sessions list. */
+/** the main agent owns the rows that carry no agent: the GET /sessions list. Chats a cron job
+ *  made stay reachable through the Cron panel and never enter the human's list. */
 export function mainAgentChatRows(rows: readonly AgentChatKnownRow[]): AgentChatRow[] {
   return newestAgentChats(
-    rows.map((s) => ({
-      id: s.id,
-      label: s.label,
-      ...(s.description !== undefined ? { description: s.description } : {}),
-      created_at: s.created_at,
-      updated_at: s.updated_at,
-      message_count: s.message_count,
-      pinned: !!s.pinned,
-      archived: !!s.archived,
-      running: !!s.running,
-    })),
+    rows
+      .filter((s) => !isCronChatLabel(s.label))
+      .map((s) => ({
+        id: s.id,
+        label: s.label,
+        ...(s.description !== undefined ? { description: s.description } : {}),
+        created_at: s.created_at,
+        updated_at: s.updated_at,
+        message_count: s.message_count,
+        pinned: !!s.pinned,
+        archived: !!s.archived,
+        running: !!s.running,
+        ...(s.unread !== undefined ? { unread: !!s.unread } : {}),
+      })),
   );
 }
 
@@ -755,22 +770,27 @@ export function agentChatRows(
 ): AgentChatRow[] {
   const byId = new Map(known.map((k) => [k.id, k]));
   return newestAgentChats(
-    own.map((s) => {
-      const k = byId.get(s.id);
-      return {
-        id: s.id,
-        label: s.label ?? k?.label,
-        ...((s.description ?? k?.description) !== undefined
-          ? { description: s.description ?? k?.description }
-          : {}),
-        created_at: s.created_at ?? k?.created_at,
-        updated_at: s.updated_at ?? k?.updated_at,
-        message_count: s.message_count ?? k?.message_count,
-        pinned: k?.pinned ?? s.pinned ?? false,
-        archived: k?.archived ?? s.archived ?? false,
-        running: k?.running ?? s.running ?? false,
-      };
-    }),
+    own
+      .filter((s) => !isCronChatLabel(s.label ?? byId.get(s.id)?.label))
+      .map((s) => {
+        const k = byId.get(s.id);
+        return {
+          id: s.id,
+          label: s.label ?? k?.label,
+          ...((s.description ?? k?.description) !== undefined
+            ? { description: s.description ?? k?.description }
+            : {}),
+          created_at: s.created_at ?? k?.created_at,
+          updated_at: s.updated_at ?? k?.updated_at,
+          message_count: s.message_count ?? k?.message_count,
+          pinned: k?.pinned ?? s.pinned ?? false,
+          archived: k?.archived ?? s.archived ?? false,
+          running: k?.running ?? s.running ?? false,
+          ...((s.unread ?? k?.unread) !== undefined
+            ? { unread: s.unread ?? k?.unread }
+            : {}),
+        };
+      }),
   );
 }
 

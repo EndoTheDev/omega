@@ -149,12 +149,14 @@ The Agents tab is gone: the dock carries no `agents` view, and the left bar
 (`Chats`, the locked `sidebar` view; the id stays for stored layouts) is the
 one list.
 
-- **The New row comes first.** Under the `Chats` band stands a `New` button
-  and its small arrow. A click on `New` starts a new chat with the main agent
-  (the same intent the main agent's row plus sends). The arrow opens a list:
-  `New chat` for the main agent, then one entry per other agent
-  (`New chat with <name>`), then `New ephemeral chat`. A click outside the
-  list or `Escape` closes it.
+- **The New row comes first.** Under the `Chats` band stands ONE split `New`
+  button from the kit (two parts with a thin divider inside): a click on the
+  left part starts a new chat with the main agent (the same intent the main
+  agent's row plus sends); the right arrow part opens the kit's menu
+  (`ContextMenu.vue`) with `New chat` for the main agent, then one entry per
+  other agent (`New chat with <name>`), then `New ephemeral chat`. Both parts
+  keep their own Tab stop and press state. A click outside the menu or
+  `Escape` closes it.
 - **The pinned group comes first in the list.** A `Pinned` group stands at the
   top of the list, before the first agent, holding every pinned chat from
   every agent together, newest first. Its head carries the same chevron as the
@@ -184,18 +186,21 @@ one list.
   pin, archive and label ride the store row. Newest first: `Show 5 more` opens
   five more while chats wait beyond the shown pages, `Show 5 less` takes five
   back while more than five show, and a group of five or fewer renders neither
-  line. Each chat row carries its pin star, its archive toggle, its title and
-  its age; a click opens the chat in a tab. Resting the mouse on a chat row
-  shows the chat's short description in a bubble under the row (a chat with no
-  description yet shows none), so the right chat is found without opening it.
-  A row near the list's bottom edge flips the bubble above it, keyboard focus
-  on the row shows the bubble too, and the row points at it with
-  `aria-describedby` while it shows.
-- **The chat tab shows the description under its title.** The open chat's pane
-  carries the chat's short description in one line directly under the tab's
-  title chip, from the session row's `description` or the pushed
-  `session_description` frame; a chat with no description keeps the pane
-  header as it was (the line is absent).
+  line. Each chat row carries ONE status mark at its left (a dot at rest, the
+  pin star while the mouse rests on the row or focus is inside it, and always
+  for a pinned chat; grey idle, orange streaming, blue unread, streaming wins
+  and the open chat never reads unread), the archive icon on hover/focus, its
+  title and its age; a click opens the chat in a tab. A device without hover
+  shows the star and archive always. Resting the mouse on a chat row shows the
+  chat's short description in the kit's `Tooltip` (a chat with no description
+  yet shows none), so the right chat is found without opening it. Chats a cron
+  job made carry the scheduler's `cron:` label prefix and never stand in this
+  list or its search; they stay reachable through the Cron panel, whose small
+  number counts the cron chats waiting for an operator answer.
+- **The chat tab's description rides its tooltip.** Resting the mouse on a
+  chat tab shows the chat's short description under the name of the chat,
+  from the session row's `description` or the pushed `session_description`
+  frame; the open chat carries no description line under the tab strip.
 - **Archived chats hide behind a line.** Archived chats are hidden by default
   and stay out of the agent groups and `Pinned`. With no archived chat the
   line is absent. At the end of the list stands `Show archived chats (N)`,

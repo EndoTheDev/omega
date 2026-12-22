@@ -67,10 +67,10 @@ set -uo pipefail
 # Output is one greppable line per budget, then one verdict line:
 #   code-health: deadcode 40 (baseline 40) ok
 #   code-health: gocyclo>40 6 (baseline 6) ok
-#   code-health: sdk-legacy-components 35 (baseline 35) ok
+#   code-health: sdk-legacy-components 34 (baseline 34) ok
 #   code-health: raw-style-literals 91 (baseline 91) ok
-#   code-health: capsules-raw-literals 131 (baseline 131) ok
-#   code-health: GREEN (deadcode 40/40, gocyclo>40 6/6, sdk-legacy-components 35/35, ...)
+#   code-health: capsules-raw-literals 117 (baseline 117) ok
+#   code-health: GREEN (deadcode 40/40, gocyclo>40 6/6, sdk-legacy-components 34/34, ...)
 # A red prints CODE-HEALTH RED plus the measured results that owe a cleanup.
 #
 # Exit codes: 0 every measured budget holds or sits under its baseline,

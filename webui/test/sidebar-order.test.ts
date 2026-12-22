@@ -75,19 +75,21 @@ describe("AgentChatList: the ruled panel order", () => {
     assert.match(bandChunk, /placeholder="Search chats"/, "the chats search voice");
   });
 
-  it("the New button stands in the row under the tab, with its arrow and list", () => {
+  it("the New button stands in the row under the tab as one split button whose list is the kit menu", () => {
     const bandEnd = list.indexOf("</TabBand>");
     const newbarStart = list.indexOf('class="agentchat-newbar"');
     const listAt = list.indexOf('<ul class="agentchat-list">');
     assert.ok(bandEnd >= 0 && newbarStart > bandEnd && newbarStart < listAt, "the New row sits between the band and the list");
     const chunk = list.slice(newbarStart, listAt);
-    assert.match(chunk, /class="agentchat-new"/, "the New button");
-    assert.match(chunk, /\bNew\b/, "the button reads New");
-    assert.match(chunk, /class="agentchat-new-caret"/, "the small arrow of the button");
-    assert.match(chunk, /class="agentchat-newmenu"/, "the list opens under the button");
-    assert.match(chunk, /@click="newChat\(DefaultAgentName\)"/, "a click on New starts the main agent's chat");
-    assert.match(chunk, /New chat with \{\{ a\.name \}\}/, "one entry per other agent");
-    assert.match(chunk, /New ephemeral chat/, "the ephemeral entry stands last");
+    assert.match(chunk, /<SplitButton/, "one split button from the kit");
+    assert.match(chunk, /text="New"/, "the button reads New");
+    assert.match(chunk, /@primary="newChat\(DefaultAgentName\)"/, "the left part starts the main agent's chat");
+    assert.match(chunk, /@menu="openNewMenu"/, "the right part opens the list");
+    assert.match(chunk, /:menu-open="newMenuOpen"/, "the arrow reports the kit menu's open state");
+    assert.doesNotMatch(chunk, /agentchat-new-caret|agentchat-newmenu/, "no hand-rolled caret or list remains");
+    assert.match(list, /openContextMenu\(x, y, newMenuItems\(\)\)/, "the list opens through the kit's menu");
+    assert.match(list, /label: `New chat with \$\{a\.name\}`/, "one entry per other agent");
+    assert.match(list, /label: "New ephemeral chat"/, "the ephemeral entry stands last");
   });
 
   it("the search reads the store's FTS door and narrows the rows", () => {

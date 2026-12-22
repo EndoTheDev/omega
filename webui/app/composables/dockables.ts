@@ -416,7 +416,7 @@ export function chatTabTitle(
 }
 
 /** a chat tab's description: the description pushed over the chat topic, else the session
- *  row's own; "" until the chat has one (the line under the title stays hidden). */
+ *  row's own; "" until the chat has one (its tab tooltip stays closed). */
 export function chatTabDescription(
   sessionDescription: string | undefined,
   pushedDescription?: string,
@@ -424,7 +424,7 @@ export function chatTabDescription(
   return (pushedDescription || sessionDescription || "").trim();
 }
 
-/** the app resolves a chat tab's description (the line under the title chip in the pane). */
+/** the app resolves a chat tab's description (the tooltip under the tab's name in the strip). */
 export const DOCK_TAB_DESCRIPTION_KEY: InjectionKey<
   (tab: { component: string; sessionRef?: string | null }) => string
 > = Symbol("omega-dock-tab-description");

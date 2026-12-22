@@ -255,6 +255,12 @@
     <template v-else>
       <!-- the UNIVERSAL band: rendered BEFORE the scroll body, so scrolling never moves it. -->
       <TabBand title="Cron">
+        <span
+          v-if="waitingCount > 0"
+          class="cron-waiting"
+          role="status"
+          :aria-label="`${waitingCount} cron chat${waitingCount === 1 ? '' : 's'} waiting for an answer`"
+          :title="`${waitingCount} cron chat${waitingCount === 1 ? '' : 's'} waiting for an answer`">{{ waitingCount }}</span>
         <div class="band-search">
           <SearchInput
             v-model="query"
@@ -439,6 +445,7 @@
   import { isNarrowWidth } from "./narrow";
   import { openContextMenu } from "~/composables/contextMenu";
   import { openConfigDocument } from "~/composables/configDocument";
+  import { waitingCronChats } from "./waiting";
   import { cronEmptyMenuItems, cronMenuItems } from "./cronMenu";
   // the empty-state copy lives in its own PURE module.
   import { CRON_EMPTY_HINT, CRON_EMPTY_TEXT } from "./emptyState";
@@ -603,6 +610,32 @@
   const filteredJobs = computed(() => filterCronJobs(jobs.value, query.value));
 
   const refreshing = ref(false);
+
+  // the small number on the panel: cron chats whose pending question/approval card waits
+  // for the operator. It disappears when no chat waits. Module UI reads the wire directly
+  // (no shell composable import).
+  const waitingCount = ref(0);
+  let waitingTimer: ReturnType<typeof setInterval> | undefined;
+  async function loadWaiting(): Promise<void> {
+    try {
+      const [cardsRes, sessionsRes] = await Promise.all([
+        fetch("/verdicts"),
+        fetch("/sessions?archived=include"),
+      ]);
+      const cards = cardsRes.ok
+        ? (((await cardsRes.json()) as { cards?: { session_id?: string }[] }).cards ?? [])
+        : [];
+      const sessions = sessionsRes.ok
+        ? ((await sessionsRes.json()) as { id?: string; label?: string }[])
+        : [];
+      waitingCount.value = waitingCronChats(
+        Array.isArray(cards) ? (cards as { session_id: string }[]) : [],
+        Array.isArray(sessions) ? (sessions as { id: string; label?: string }[]) : [],
+      );
+    } catch {
+      // a failed read keeps the last known count; the panel itself stands
+    }
+  }
 
   const editor = ref<{
     creating: boolean;
@@ -981,6 +1014,7 @@
     refreshing.value = true;
     try {
       await load();
+      void loadWaiting();
       // the records are server truth: a refresh re-reads the expanded row's list too.
       runsByJob.value = {};
       if (expanded.value) void loadRuns(expanded.value);
@@ -1056,6 +1090,7 @@
   }
   onBeforeUnmount(() => {
     if (runPollTimer) clearTimeout(runPollTimer);
+    if (waitingTimer) clearInterval(waitingTimer);
   });
 
   async function applyRun(
@@ -1137,6 +1172,8 @@
     // a panel opened onto a fire already in flight keeps the live mark (and the quiet
     // mark's age) honest without a manual refresh.
     pollRunning();
+    void loadWaiting();
+    waitingTimer = setInterval(() => void loadWaiting(), 5000);
   });
 
   // a save or a delete in the form pane asks the mounted list to reload (another instance
@@ -1207,6 +1244,17 @@
     list-style: none;
     margin: 0;
     padding: 0;
+  }
+  .cron-waiting {
+    flex: none;
+    min-width: 16px;
+    padding: 0 4px;
+    border-radius: var(--r-chip);
+    background: var(--accent);
+    color: var(--z0);
+    font-size: 10px;
+    line-height: 16px;
+    text-align: center;
   }
   /* the job editor panel: in the form pane it IS the pane's whole face and scrolls with
      it; the list face never renders it. */

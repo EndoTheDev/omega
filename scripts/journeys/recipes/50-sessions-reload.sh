@@ -23,9 +23,15 @@ send_journey_message "$SID" "meta seed - reply with one word"
 shown=$(poll_js_value "(()=>{const r=document.querySelector('.agentchat-chat[data-session=\"$SID\"] .agentchat-chat-title'); return r && (r.textContent||'').includes('sessions-reload $TAG') ? 1 : 0;})()" -eq 1)
 assert_eq "$shown" "1" "the seeded chat renders under its agent with its title"
 
-# pin it: click the row's own pin control - the predicate CLICKS, so it is polled
-# as an event and breaks on its first 1; the budget is the poll floor's, never an
-# iteration count
+# pin it: rest the mouse on the journey row first (the dot turns into the star and
+# the archive icon shows), then click the row's own pin control - the predicate
+# CLICKS, so it is polled as an event and breaks on its first 1; the budget is the
+# poll floor's, never an iteration count
+box=$(jsq '(()=>{const rows=[...document.querySelectorAll(".agentchat-chat")];const r=rows.find(x=>(x.innerText||"").includes("(journey) sessions-reload"));if(!r)return "";const b=r.getBoundingClientRect();return `${Math.round(b.left+b.width/2)} ${Math.round(b.top+b.height/2)}`})()' 2>&1 | tail -1 | tr -d '"\r')
+[ -n "$box" ] || die "the journey chat row was not found to hover"
+ab mouse move $box >/dev/null 2>&1
+star_shown=$(poll_js_value '(()=>{const rows=[...document.querySelectorAll(".agentchat-chat")];const r=rows.find(x=>(x.innerText||"").includes("(journey) sessions-reload"));if(!r)return 0;const s=r.querySelector(".agentchat-glyph-star");return s && getComputedStyle(s).opacity === "1" ? 1 : 0})()' -eq 1)
+assert_eq "$star_shown" "1" "resting the mouse on the row shows the pin star"
 pinned_now=$(poll_js_value '(()=>{const rows = Array.from(document.querySelectorAll(".agentchat-chat")); const r = rows.find(x => (x.innerText || "").includes("(journey) sessions-reload")); if (!r) return 0; const b = r.querySelector("button.agentchat-pin"); if (!b) return 0; const al = b.getAttribute("aria-label") || ""; b.click(); return al.includes("Pin") ? 1 : 0;})()' -eq 1)
 assert_eq "$pinned_now" "1" "row pin affordance available and clicked"
 
