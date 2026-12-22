@@ -818,9 +818,9 @@ Everything else animates through `transition`, not keyframes.
   number. `webui/test/turntotal.test.ts` pins the law.
 - A finished round folds its steps into ONE grey line above the answer:
   "Worked for <time>, N steps" - the time is the answer's turn total, the
-  count every thinking block and tool call the turn ran (the same
-  boundary: a round opens at each user row and ends at the answer that
-  carries its total). The line stands where the first step stood; a click
+  count every thinking block, tool call and mid-turn prose segment of
+  the turn (the same boundary: a round opens at each user row and ends at
+  the answer that carries its total). The line stands where the first step stood; a click
   opens the steps, one line each, in the order they ran: a thought reads
   "Thought for <time>" and its first sentence (a click shows the whole
   thought), a file its name plus the write's line delta, a command the

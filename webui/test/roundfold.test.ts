@@ -655,12 +655,16 @@ describe("the wiring: the line and its steps in the pane", () => {
     assert.match(fold, /onMounted\(applyRemembered\)/);
     assert.match(fold, /el\.value\.open = rememberedOpen\(\)/);
     assert.match(fold, /const open = !el\.value\.open/);
+    // the watch source is a primitive, so a same-key entry swap (every transcript
+    // recompute hands a fresh object) does not re-apply the stored pin over a click
+    assert.match(fold, /watch\(\s*\(\) => `\$\{props\.entry\.key \?\? ""\}\|\$\{props\.sessionId \?\? ""\}`,/);
+    assert.doesNotMatch(fold, /\(\) => \[props\.entry\.key, props\.sessionId\]/);
     assert.match(fold, /v-for="step in steps"/);
     assert.match(fold, /roundStepOf\(step, i\)/);
     assert.match(fold, /roundFoldLine\(props\.entry\)/);
-    assert.match(fold, /class="roundstep roundstep-group"/);
+    assert.match(fold, /step\.children \? 'roundstep-group kind-' \+ step\.kind : 'kind-' \+ step\.kind/);
     assert.match(fold, /class="roundstep roundstep-child"/);
-    assert.match(fold, /\+ \{\{ step\.others \}\} commands/);
+    assert.match(fold, /\+\s*\{\{\s*step\.others\s*\}\} commands/);
     assert.match(fold, /class="roundstep-failed">failed</);
     // the line's width laws ride the tool rows': 70% flat, full stacked, 88% mobile
     assert.match(fold, /\.roundfold \{\s*max-width: 70%/);

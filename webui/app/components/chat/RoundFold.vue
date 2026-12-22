@@ -12,103 +12,75 @@
         class="roundfold-chevron" />
     </summary>
     <div class="roundfold-body">
-      <template
+      <details
         v-for="step in steps"
-        :key="step.key">
-        <details
+        :key="step.key"
+        class="roundstep"
+        :class="step.children ? 'roundstep-group kind-' + step.kind : 'kind-' + step.kind">
+        <summary>
+          <Icon
+            :name="step.icon"
+            class="roundstep-ic"
+            :class="{ error: step.failed }" />
+          <span class="roundstep-label">{{ step.label }}</span>
+          <span
+            v-if="step.text"
+            class="roundstep-text">{{ step.text }}</span>
+          <span
+            v-if="step.added != null"
+            class="roundstep-added">+{{ step.added }}</span>
+          <span
+            v-if="step.removed != null"
+            class="roundstep-removed">-{{ step.removed }}</span>
+          <span
+            v-if="step.others"
+            class="roundstep-others">+ {{ step.others }} commands</span>
+          <span
+            v-if="step.failed"
+            class="roundstep-failed">failed</span>
+          <span
+            v-if="step.elapsed"
+            class="roundstep-elapsed">{{ step.elapsed }}</span>
+        </summary>
+        <div
           v-if="step.children"
-          class="roundstep roundstep-group"
-          :class="'kind-' + step.kind">
-          <summary>
-            <Icon
-              :name="step.icon"
-              class="roundstep-ic"
-              :class="{ error: step.failed }" />
-            <span class="roundstep-label">{{ step.label }}</span>
-            <span
-              v-if="step.text"
-              class="roundstep-text">{{ step.text }}</span>
-            <span
-              v-if="step.added != null"
-              class="roundstep-added">+{{ step.added }}</span>
-            <span
-              v-if="step.removed != null"
-              class="roundstep-removed">-{{ step.removed }}</span>
-            <span
-              v-if="step.others"
-              class="roundstep-others">+ {{ step.others }} commands</span>
-            <span
-              v-if="step.failed"
-              class="roundstep-failed">failed</span>
-            <span
-              v-if="step.elapsed"
-              class="roundstep-elapsed">{{ step.elapsed }}</span>
-          </summary>
-          <div class="roundstep-children">
-            <details
-              v-for="child in step.children"
-              :key="child.key"
-              class="roundstep roundstep-child"
-              :class="'kind-' + child.kind">
-              <summary>
-                <Icon
-                  :name="child.icon"
-                  class="roundstep-ic"
-                  :class="{ error: child.failed }" />
-                <span class="roundstep-label">{{ child.label }}</span>
-                <span
-                  v-if="child.text"
-                  class="roundstep-text">{{ child.text }}</span>
-                <span
-                  v-if="child.added != null"
-                  class="roundstep-added">+{{ child.added }}</span>
-                <span
-                  v-if="child.removed != null"
-                  class="roundstep-removed">-{{ child.removed }}</span>
-                <span
-                  v-if="child.failed"
-                  class="roundstep-failed">failed</span>
-                <span
-                  v-if="child.elapsed"
-                  class="roundstep-elapsed">{{ child.elapsed }}</span>
-              </summary>
-              <pre
-                v-if="child.detail"
-                class="roundstep-detail">{{ child.detail }}</pre>
-            </details>
-          </div>
-        </details>
-        <details
-          v-else
-          class="roundstep"
-          :class="'kind-' + step.kind">
-          <summary>
-            <Icon
-              :name="step.icon"
-              class="roundstep-ic"
-              :class="{ error: step.failed }" />
-            <span class="roundstep-label">{{ step.label }}</span>
-            <span
-              v-if="step.text"
-              class="roundstep-text">{{ step.text }}</span>
-            <span
-              v-if="step.added != null"
-              class="roundstep-added">+{{ step.added }}</span>
-            <span
-              v-if="step.removed != null"
-              class="roundstep-removed">-{{ step.removed }}</span>
-            <span
-              v-if="step.failed"
-              class="roundstep-failed">failed</span>
-            <span
-              v-if="step.elapsed"
-              class="roundstep-elapsed">{{ step.elapsed }}</span>
-          </summary>
-          <pre
-            v-if="step.detail"
-            class="roundstep-detail">{{ step.detail }}</pre>
-        </details>
-      </template>
+          class="roundstep-children">
+          <details
+            v-for="child in step.children"
+            :key="child.key"
+            class="roundstep roundstep-child"
+            :class="'kind-' + child.kind">
+            <summary>
+              <Icon
+                :name="child.icon"
+                class="roundstep-ic"
+                :class="{ error: child.failed }" />
+              <span class="roundstep-label">{{ child.label }}</span>
+              <span
+                v-if="child.text"
+                class="roundstep-text">{{ child.text }}</span>
+              <span
+                v-if="child.added != null"
+                class="roundstep-added">+{{ child.added }}</span>
+              <span
+                v-if="child.removed != null"
+                class="roundstep-removed">-{{ child.removed }}</span>
+              <span
+                v-if="child.failed"
+                class="roundstep-failed">failed</span>
+              <span
+                v-if="child.elapsed"
+                class="roundstep-elapsed">{{ child.elapsed }}</span>
+            </summary>
+            <pre
+              v-if="child.detail"
+              class="roundstep-detail">{{ child.detail }}</pre>
+          </details>
+        </div>
+        <pre
+          v-else-if="step.detail"
+          class="roundstep-detail">{{ step.detail }}</pre>
+      </details>
     </div>
   </details>
 </template>
@@ -146,9 +118,12 @@
     if (el.value) el.value.open = rememberedOpen();
   }
 
+  // foldRounds hands a fresh entry object on every transcript recompute (every stream
+  // chunk), so the watch source must be a primitive: an array getter compares by
+  // reference and would re-apply the stored pin over the operator's click each time.
   onMounted(applyRemembered);
   watch(
-    () => [props.entry.key, props.sessionId] as const,
+    () => `${props.entry.key ?? ""}|${props.sessionId ?? ""}`,
     () => void nextTick(applyRemembered),
   );
 
