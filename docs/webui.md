@@ -858,6 +858,12 @@ SPA bundles only the parts the kit uses.
   unknown name throws). `TogglePill.vue` - the one switch.
   `SwitchControl.vue` - the form switch, built on the foundation's `Switch`
   with the omega look. `BandSelect.vue` - the themed select (chip + listbox).
+  `SplitButton.vue` - one pressable control with two parts and a thin divider
+  inside, both parts the foundation's `Button` (the New button: left starts a
+  chat, right opens the list; both stay in the Tab order and press on their
+  own). `Tooltip.vue` - the short description bubble, built on the
+  foundation's `Tooltip` with a contents-only trigger span (hover/focus open,
+  text empty never opens; used over a chat row and under a chat tab's name).
   These keep their current behavior and public props until their
   adopt-on-touch rewrite; the foundation button is built on it now.
 
@@ -1002,10 +1008,20 @@ default, so a title inside it drifts to the middle.
   spells the set inline, and a caller that needs a narrower half names
   the predicate and says why at the call site.
 - Chats: `AppSidebar` + `AgentChatList` (band head with the in-band search,
-  the New button and its list of agents, the Pinned group with its chevron,
-  the agent rows with their hover-revealed plus, the `Show archived chats (N)`
-  line and the Archived group, the row menus for branch/rename/export/archive,
-  order law above).
+  the New split button and its kit menu of agents, the Pinned group with its
+  chevron, the agent rows with their hover-revealed plus, the `Show archived
+  chats (N)` line and the Archived group, the row menus for
+  branch/rename/export/archive, order law above). Each chat row carries ONE
+  status mark at its left - a dot at rest, the pin star on hover/focus and
+  always for a pinned chat, colored by `sessionRowStatus` (idle grey,
+  streaming orange, unread blue; the open chat never reads unread). The
+  archive icon shows on row hover/focus, and a device with no hover shows the
+  star and archive always. Chats a cron job made (label prefix `cron:`) never
+  stand in this list, in search, or in the agent row's chat count; the chat's
+  short description rides the kit tooltip over the row. A changed list surface
+  moves to the kit: `SplitButton.vue` is the two-part button (foundation
+  `Button`) and `Tooltip.vue` is the description bubble (foundation
+  `Tooltip`).
 - Files: `FileTree` + `FilesTab` + `InspectorPanel` (module panels slot
   in). The band's four action seats ride the kit's `BandButton`, the
   tree declares its row verbs through the injected `CONTEXT_MENU_KEY`

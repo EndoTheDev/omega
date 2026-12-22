@@ -235,6 +235,8 @@ test("the kit has the five shipped primitives plus the foundation button", () =>
     "TabStrip.vue",
     "TogglePill.vue",
     "BandButton.vue",
+    "SplitButton.vue",
+    "Tooltip.vue",
   ]) {
     assert.ok(kitFiles.includes(name), `${name} lives in the shell-foundation home`);
   }

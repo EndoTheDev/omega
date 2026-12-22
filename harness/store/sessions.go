@@ -161,13 +161,27 @@ func fillProfileSessions(ctx context.Context, st agent.StoreProvider, profiles [
 		if err != nil {
 			continue // counts degrade to zero, never fail the listing
 		}
-		profiles[i].SessionCount = len(sessions)
+		profiles[i].SessionCount = countHumanSessions(sessions)
 		for _, s := range sessions {
 			if s.UpdatedAt > profiles[i].LastActivity {
 				profiles[i].LastActivity = s.UpdatedAt
 			}
 		}
 	}
+}
+
+// cronChatLabelPrefix is the scheduler's label prefix on the fire sessions it creates
+// (harness/cron/runner.go); those chats never count as the agent's own.
+const cronChatLabelPrefix = "cron:"
+
+func countHumanSessions(sessions []core.Session) int {
+	n := 0
+	for _, s := range sessions {
+		if !strings.HasPrefix(s.Label, cronChatLabelPrefix) {
+			n++
+		}
+	}
+	return n
 }
 
 func longestName(profiles []agent.Profile) int {

@@ -45,7 +45,9 @@
           :aria-label="tab.badge + ' unread'">{{ tab.badge }}</span>
         <span
           v-if="!tab.iconOnly"
-          class="dock-tab-title">{{ tab.title }}</span>
+          class="dock-tab-title"><Tooltip
+            :text="tab.description || ''"
+            side="bottom"><span class="dock-tab-title-text">{{ tab.title }}</span></Tooltip></span>
         <!-- the close is an INLINE seat on a named chip; an icon chip seats it in its
              top-right corner (main.css), because the fixed 32px seat holds no glyph beside
              it - the chip carries one X either way and never changes width when it shows -->
@@ -69,6 +71,7 @@
 
 <script setup lang="ts">
   import Icon from "./Icon.vue";
+  import Tooltip from "./Tooltip.vue";
   import type { TabStripEntry } from "./tabStrip";
 
   withDefaults(

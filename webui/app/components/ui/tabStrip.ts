@@ -3,6 +3,8 @@ export interface TabStripEntry {
   /** the tab's index in the PANE (hidden chips keep their original index) */
   index: number;
   title: string;
+  /** the chat's short description, shown as a tooltip under the name; absent for other tabs */
+  description?: string;
   icon?: string | null;
   badge?: string;
   active: boolean;

@@ -169,7 +169,7 @@ func (ar *agentRoutes) fillAgentSessions(ctx context.Context, profiles []agent.P
 		if err != nil {
 			continue
 		}
-		profiles[i].SessionCount = len(sessions)
+		profiles[i].SessionCount = countHumanSessions(sessions)
 		for _, sess := range sessions {
 			if sess.UpdatedAt > profiles[i].LastActivity {
 				profiles[i].LastActivity = sess.UpdatedAt
@@ -186,6 +186,21 @@ func (ar *agentRoutes) fillAgentSessions(ctx context.Context, profiles []agent.P
 		facts[profiles[i].Name] = f
 	}
 	return facts
+}
+
+// cronChatLabelPrefix is the scheduler's label prefix on the fire sessions it creates
+// (harness/cron/runner.go). Those chats belong to the Cron panel, so the agent row's
+// chat count leaves them out.
+const cronChatLabelPrefix = "cron:"
+
+func countHumanSessions(sessions []core.Session) int {
+	n := 0
+	for _, sess := range sessions {
+		if !strings.HasPrefix(sess.Label, cronChatLabelPrefix) {
+			n++
+		}
+	}
+	return n
 }
 
 // A dead read answers "": the row renders without a preview, never with an invented one.

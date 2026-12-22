@@ -12,66 +12,16 @@
       </div>
     </TabBand>
     <div class="agentchat-newbar">
-      <button
+      <SplitButton
         class="agentchat-new"
-        type="button"
         :class="{ 'door-dimmed': plusDimmed(DefaultAgentName) }"
-        :aria-disabled="plusDimmed(DefaultAgentName) || undefined"
-        :tabindex="plusDimmed(DefaultAgentName) ? -1 : undefined"
-        title="New chat"
-        @click="newChat(DefaultAgentName)">
-        New
-      </button>
-      <button
-        class="agentchat-new-caret"
-        type="button"
-        aria-label="New chat options"
-        aria-haspopup="menu"
-        :aria-expanded="newMenuOpen"
-        title="New chat options"
-        @click.stop="toggleNewMenu">
-        <Icon
-          class="agentchat-chevron-icon"
-          :class="{ open: newMenuOpen }"
-          name="chevron-down"
-          :size="12" />
-      </button>
-      <ul
-        v-if="newMenuOpen"
-        ref="newMenuEl"
-        class="agentchat-newmenu"
-        role="menu">
-        <li role="none">
-          <button
-            type="button"
-            role="menuitem"
-            class="agentchat-newmenu-item"
-            @click="pickNew(DefaultAgentName)">
-            New chat
-          </button>
-        </li>
-        <li
-          v-for="a in otherAgents"
-          :key="a.name"
-          role="none">
-          <button
-            type="button"
-            role="menuitem"
-            class="agentchat-newmenu-item"
-            @click="pickNew(a.name)">
-            New chat with {{ a.name }}
-          </button>
-        </li>
-        <li role="none">
-          <button
-            type="button"
-            role="menuitem"
-            class="agentchat-newmenu-item"
-            @click="pickEphemeral">
-            New ephemeral chat
-          </button>
-        </li>
-      </ul>
+        label="New chat"
+        menu-label="New chat options"
+        text="New"
+        :disabled="plusDimmed(DefaultAgentName)"
+        :menu-open="newMenuOpen"
+        @primary="newChat(DefaultAgentName)"
+        @menu="openNewMenu" />
     </div>
     <ul class="agentchat-list">
       <li
@@ -123,50 +73,48 @@
               class="agentchat-chat agentchat-pinned-row"
               :class="{ active: c.id === activeId, archived: c.archived, pinned: c.pinned }"
               :data-session="c.id"
-              :aria-describedby="hoverDescLink(c)"
               @click="openChat(c.id)"
-              @contextmenu="onChatMenu($event, c, c.agent)"
-              @mouseenter="showHover(c.id, $event)"
-              @mouseleave="clearHover(c.id)"
-              @focusin="showHover(c.id, $event)"
-              @focusout="clearHover(c.id)">
-              <button
-                class="agentchat-pin"
-                :class="{ pinned: c.pinned }"
-                :aria-label="c.pinned ? 'Unpin session' : 'Pin session'"
-                :title="c.pinned ? 'Unpin session' : 'Pin session'"
-                @click.stop="togglePin(c, c.agent)">
-                <Icon
-                  name="star"
-                  :size="12" />
-              </button>
-              <input
-                v-if="renamingId === c.id"
-                class="agentchat-rename"
-                aria-label="Rename session"
-                v-model="renameDraft"
-                autofocus
-                @click.stop
-                @keyup.enter="commitRename(c, c.agent)"
-                @keyup.esc="renamingId = ''"
-                @blur="commitRename(c, c.agent)" />
-              <span
-                v-else
-                class="agentchat-chat-title">{{ chatTitle(c) }}</span>
-              <span class="agentchat-chat-agent">{{ c.agent }}</span>
-              <span
-                v-if="agentActingModeByName(c.agent)"
-                class="agentchat-acting"
-                :title="`acting mode: ${agentActingModeLabel(agentActingModeByName(c.agent) as ActingMode)}`">{{ agentActingModeByName(c.agent) }}</span>
-              <span
-                v-if="chatAge(c)"
-                class="agentchat-chat-time">{{ chatAge(c) }}</span>
-              <span
-                v-if="hoverId === c.id && chatDescription(c)"
-                :id="hoverDescId(c)"
-                class="agentchat-chat-hover"
-                :class="{ above: hoverAbove }"
-                role="tooltip">{{ chatDescription(c) }}</span>
+              @contextmenu="onChatMenu($event, c, c.agent)">
+              <Tooltip
+                :text="chatDescription(c)"
+                :disabled="!chatDescription(c)">
+                <BandButton
+                  class="agentchat-status agentchat-pin"
+                  :class="[rowStatusClass(c), { pinned: c.pinned }]"
+                  :label="c.pinned ? 'Unpin session' : 'Pin session'"
+                  :pressed="c.pinned"
+                  @click.stop="togglePin(c, c.agent)">
+                  <span
+                    class="agentchat-glyph agentchat-glyph-dot"
+                    aria-hidden="true"></span>
+                  <span
+                    class="agentchat-glyph agentchat-glyph-star"
+                    aria-hidden="true"><Icon
+                    name="star"
+                    :size="12" /></span>
+                </BandButton>
+                <input
+                  v-if="renamingId === c.id"
+                  class="agentchat-rename"
+                  aria-label="Rename session"
+                  v-model="renameDraft"
+                  autofocus
+                  @click.stop
+                  @keyup.enter="commitRename(c, c.agent)"
+                  @keyup.esc="renamingId = ''"
+                  @blur="commitRename(c, c.agent)" />
+                <span
+                  v-else
+                  class="agentchat-chat-title">{{ chatTitle(c) }}</span>
+                <span class="agentchat-chat-agent">{{ c.agent }}</span>
+                <span
+                  v-if="agentActingModeByName(c.agent)"
+                  class="agentchat-acting"
+                  :title="`acting mode: ${agentActingModeLabel(agentActingModeByName(c.agent) as ActingMode)}`">{{ agentActingModeByName(c.agent) }}</span>
+                <span
+                  v-if="chatAge(c)"
+                  class="agentchat-chat-time">{{ chatAge(c) }}</span>
+              </Tooltip>
             </li>
           </ul>
         </li>
@@ -262,54 +210,50 @@
                   class="agentchat-chat"
                   :class="{ active: c.id === activeId, archived: c.archived, pinned: c.pinned }"
                   :data-session="c.id"
-                  :aria-describedby="hoverDescLink(c)"
                   @click="openChat(c.id)"
-                  @contextmenu="onChatMenu($event, c, group.agent.name)"
-                  @mouseenter="showHover(c.id, $event)"
-                  @mouseleave="clearHover(c.id)"
-                  @focusin="showHover(c.id, $event)"
-                  @focusout="clearHover(c.id)">
-                  <button
-                    class="agentchat-pin"
-                    :class="{ pinned: c.pinned }"
-                    :aria-label="c.pinned ? 'Unpin session' : 'Pin session'"
-                    :title="c.pinned ? 'Unpin session' : 'Pin session'"
-                    @click.stop="togglePin(c, group.agent.name)">
-                    <Icon
-                      name="star"
-                      :size="12" />
-                  </button>
-                  <input
-                    v-if="renamingId === c.id"
-                    class="agentchat-rename"
-                    aria-label="Rename session"
-                    v-model="renameDraft"
-                    autofocus
-                    @click.stop
-                    @keyup.enter="commitRename(c, group.agent.name)"
-                    @keyup.esc="renamingId = ''"
-                    @blur="commitRename(c, group.agent.name)" />
-                  <span
-                    v-else
-                    class="agentchat-chat-title">{{ chatTitle(c) }}</span>
-                  <button
-                    class="agentchat-archive"
-                    :aria-label="c.archived ? 'Unarchive session' : 'Archive session'"
-                    :title="c.archived ? 'Unarchive session' : 'Archive session'"
-                    @click.stop="toggleArchive(c, group.agent.name)">
-                    <Icon
-                      :name="c.archived ? 'unarchive' : 'archive'"
-                      :size="12" />
-                  </button>
-                  <span
-                    v-if="chatAge(c)"
-                    class="agentchat-chat-time">{{ chatAge(c) }}</span>
-                  <span
-                    v-if="hoverId === c.id && chatDescription(c)"
-                    :id="hoverDescId(c)"
-                    class="agentchat-chat-hover"
-                    :class="{ above: hoverAbove }"
-                    role="tooltip">{{ chatDescription(c) }}</span>
+                  @contextmenu="onChatMenu($event, c, group.agent.name)">
+                  <Tooltip
+                    :text="chatDescription(c)"
+                    :disabled="!chatDescription(c)">
+                    <BandButton
+                      class="agentchat-status agentchat-pin"
+                      :class="[rowStatusClass(c), { pinned: c.pinned }]"
+                      :label="c.pinned ? 'Unpin session' : 'Pin session'"
+                      :pressed="c.pinned"
+                      @click.stop="togglePin(c, group.agent.name)">
+                      <span
+                        class="agentchat-glyph agentchat-glyph-dot"
+                        aria-hidden="true"></span>
+                      <span
+                        class="agentchat-glyph agentchat-glyph-star"
+                        aria-hidden="true"><Icon
+                        name="star"
+                        :size="12" /></span>
+                    </BandButton>
+                    <input
+                      v-if="renamingId === c.id"
+                      class="agentchat-rename"
+                      aria-label="Rename session"
+                      v-model="renameDraft"
+                      autofocus
+                      @click.stop
+                      @keyup.enter="commitRename(c, group.agent.name)"
+                      @keyup.esc="renamingId = ''"
+                      @blur="commitRename(c, group.agent.name)" />
+                    <span
+                      v-else
+                      class="agentchat-chat-title">{{ chatTitle(c) }}</span>
+                    <BandButton
+                      class="agentchat-archive"
+                      :label="c.archived ? 'Unarchive session' : 'Archive session'"
+                      :aria-label="c.archived ? 'Unarchive session' : 'Archive session'"
+                      :icon="c.archived ? 'unarchive' : 'archive'"
+                      :icon-size="12"
+                      @click.stop="toggleArchive(c, group.agent.name)" />
+                    <span
+                      v-if="chatAge(c)"
+                      class="agentchat-chat-time">{{ chatAge(c) }}</span>
+                  </Tooltip>
                 </li>
                 <li
                   v-if="hasMoreChats(group)"
@@ -355,44 +299,38 @@
               class="agentchat-chat agentchat-archived-row"
               :class="{ active: c.id === activeId, archived: true, pinned: c.pinned }"
               :data-session="c.id"
-              :aria-describedby="hoverDescLink(c)"
               @click="openChat(c.id)"
-              @contextmenu="onChatMenu($event, c, c.agent)"
-              @mouseenter="showHover(c.id, $event)"
-              @mouseleave="clearHover(c.id)"
-              @focusin="showHover(c.id, $event)"
-              @focusout="clearHover(c.id)">
-              <button
-                class="agentchat-pin"
-                :class="{ pinned: c.pinned }"
-                :aria-label="c.pinned ? 'Unpin session' : 'Pin session'"
-                :title="c.pinned ? 'Unpin session' : 'Pin session'"
-                @click.stop="togglePin(c, c.agent)">
-                <Icon
-                  name="star"
-                  :size="12" />
-              </button>
-              <span
-                class="agentchat-chat-title">{{ chatTitle(c) }}</span>
-              <span class="agentchat-chat-agent">{{ c.agent }}</span>
-              <button
-                class="agentchat-archive"
-                aria-label="Unarchive session"
-                title="Unarchive session"
-                @click.stop="toggleArchive(c, c.agent)">
-                <Icon
-                  name="unarchive"
-                  :size="12" />
-              </button>
-              <span
-                v-if="chatAge(c)"
-                class="agentchat-chat-time">{{ chatAge(c) }}</span>
-              <span
-                v-if="hoverId === c.id && chatDescription(c)"
-                :id="hoverDescId(c)"
-                class="agentchat-chat-hover"
-                :class="{ above: hoverAbove }"
-                role="tooltip">{{ chatDescription(c) }}</span>
+              @contextmenu="onChatMenu($event, c, c.agent)">
+              <Tooltip
+                :text="chatDescription(c)"
+                :disabled="!chatDescription(c)">
+                <BandButton
+                  class="agentchat-status agentchat-pin"
+                  :class="[rowStatusClass(c), { pinned: c.pinned }]"
+                  :label="c.pinned ? 'Unpin session' : 'Pin session'"
+                  :pressed="c.pinned"
+                  @click.stop="togglePin(c, c.agent)">
+                  <span
+                    class="agentchat-glyph agentchat-glyph-dot"
+                    aria-hidden="true"></span>
+                  <span
+                    class="agentchat-glyph agentchat-glyph-star"
+                    aria-hidden="true"><Icon
+                    name="star"
+                    :size="12" /></span>
+                </BandButton>
+                <span class="agentchat-chat-title">{{ chatTitle(c) }}</span>
+                <span class="agentchat-chat-agent">{{ c.agent }}</span>
+                <BandButton
+                  class="agentchat-archive"
+                  label="Unarchive session"
+                  icon="unarchive"
+                  :icon-size="12"
+                  @click.stop="toggleArchive(c, c.agent)" />
+                <span
+                  v-if="chatAge(c)"
+                  class="agentchat-chat-time">{{ chatAge(c) }}</span>
+              </Tooltip>
             </li>
           </ul>
         </li>
@@ -403,11 +341,18 @@
 
 <script setup lang="ts">
   import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+  import BandButton from "~/components/ui/BandButton.vue";
   import Icon from "~/components/ui/Icon.vue";
+  import SplitButton from "~/components/ui/SplitButton.vue";
   import TabBand from "~/components/ui/TabBand.vue";
+  import Tooltip from "~/components/ui/Tooltip.vue";
   import { copyText } from "~/composables/clipboard";
   import { emitLocalToast } from "~/composables/canvas";
-  import { openContextMenu, type ContextMenuEntry } from "~/composables/contextMenu";
+  import {
+    contextMenuOpen,
+    openContextMenu,
+    type ContextMenuEntry,
+  } from "~/composables/contextMenu";
   import {
     archiveSession,
     commitSessionRename,
@@ -416,6 +361,7 @@
     pinSession,
     renameSession,
     searchSessions,
+    sessionRowStatus,
     SESSION_SEARCH_DEBOUNCE_MS,
     stopSessionRun,
   } from "~/composables/omega";
@@ -689,32 +635,25 @@
     return agentSessionDescription({ description: c.description });
   }
 
-  // the row under the resting mouse or the focus: its description renders in a bubble
-  // over the list, and the row points at it with aria-describedby while it shows.
-  const hoverId = ref("");
-  const hoverAbove = ref(false);
-  // a row closer than this to the list's bottom edge flips the bubble above: the scroll
-  // container clips anything below it.
-  const HOVER_FLIP_PX = 72;
-  function hoverDescId(c: AgentChatRow): string {
-    return `agentchat-chat-desc-${c.id}`;
-  }
-  function hoverDescLink(c: AgentChatRow): string | undefined {
-    return hoverId.value === c.id && chatDescription(c) ? hoverDescId(c) : undefined;
-  }
-  function showHover(id: string, ev?: Event): void {
-    hoverId.value = id;
-    hoverAbove.value = false;
-    const row = (ev?.currentTarget as HTMLElement | null) ?? null;
-    const list = row?.closest?.(".agentchat-list") as HTMLElement | null;
-    if (!row || !list) return;
-    const clearance = list.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom;
-    hoverAbove.value = clearance < HOVER_FLIP_PX;
-  }
-  function clearHover(id: string): void {
-    if (hoverId.value !== id) return;
-    hoverId.value = "";
-    hoverAbove.value = false;
+  // the row's status color rides the pure selector; the mark's shape (dot, hover star,
+  // pinned star) and the archive icon's hover reveal are the row's own styling.
+  const streamingSet = computed<ReadonlySet<string>>(() => {
+    const ids = new Set<string>(props.streamingIds);
+    for (const group of orderedGroups.value) {
+      for (const chat of group.chats) {
+        if (chat.running) ids.add(chat.id);
+      }
+    }
+    return ids;
+  });
+  function rowStatusClass(c: AgentChatRow): string {
+    const status = sessionRowStatus(
+      { id: c.id, pinned: c.pinned, unread: c.unread },
+      streamingSet.value,
+      false,
+      props.activeId,
+    );
+    return `color-${status.color}`;
   }
 
   /** the new-conversation dim: the main agent's plus is the left bar's new-chat door, and
@@ -788,31 +727,36 @@
   }
 
   // the New button's list: the main chat first, one row per other agent, then the ephemeral tab.
-  const newMenuOpen = ref(false);
-  const newMenuEl = ref<HTMLElement | null>(null);
+  // It opens through the kit's one menu surface anchored under the right part of the split button.
   const otherAgents = computed(() => agents.value.filter((a) => a.name !== DefaultAgentName));
-  function toggleNewMenu(): void {
-    newMenuOpen.value = !newMenuOpen.value;
+  const newMenuOpen = computed(() => contextMenuOpen.value);
+  function newMenuItems(): ContextMenuEntry[] {
+    return [
+      { id: "chat:new", label: "New chat", run: () => pickNew(DefaultAgentName) },
+      ...otherAgents.value.map((a) => ({
+        id: `chat:new-${a.name}`,
+        label: `New chat with ${a.name}`,
+        run: () => pickNew(a.name),
+      })),
+      { id: "chat:new-ephemeral", label: "New ephemeral chat", run: pickEphemeral },
+    ];
   }
-  function closeNewMenu(): void {
-    newMenuOpen.value = false;
+  function openNewMenu(ev?: MouseEvent): void {
+    const el = (ev?.currentTarget as HTMLElement | null) ?? null;
+    let x = 0;
+    let y = 0;
+    if (el && typeof el.getBoundingClientRect === "function") {
+      const rect = el.getBoundingClientRect();
+      x = rect.left;
+      y = rect.bottom + 4;
+    }
+    openContextMenu(x, y, newMenuItems());
   }
   function pickNew(name: string): void {
-    closeNewMenu();
     void newChat(name);
   }
   function pickEphemeral(): void {
-    closeNewMenu();
     emit("ephemeral");
-  }
-  function onNewMenuKey(e: KeyboardEvent): void {
-    if (e.key === "Escape") closeNewMenu();
-  }
-  function onNewMenuOutside(e: MouseEvent): void {
-    if (!newMenuOpen.value) return;
-    const target = e.target as Node | null;
-    if (target && newMenuEl.value?.contains(target)) return;
-    closeNewMenu();
   }
 
   async function loadRoster(): Promise<void> {
@@ -1076,8 +1020,6 @@
     window.addEventListener(AGENTS_CHANGED_EVENT, onAgentsChanged);
     window.addEventListener(SESSION_TITLE_EVENT, onSessionTitle);
     window.addEventListener(SESSION_DESCRIPTION_EVENT, onSessionDescription);
-    document.addEventListener("keydown", onNewMenuKey);
-    document.addEventListener("click", onNewMenuOutside);
     if (!props.storeOff) void load();
     else loaded.value = true;
     const node = rootEl.value;
@@ -1101,8 +1043,6 @@
     window.removeEventListener(AGENTS_CHANGED_EVENT, onAgentsChanged);
     window.removeEventListener(SESSION_TITLE_EVENT, onSessionTitle);
     window.removeEventListener(SESSION_DESCRIPTION_EVENT, onSessionDescription);
-    document.removeEventListener("keydown", onNewMenuKey);
-    document.removeEventListener("click", onNewMenuOutside);
     bandObserver?.disconnect();
     bandObserver = null;
     searchScheduler.cancel();
@@ -1283,71 +1223,12 @@
     position: relative;
     flex: none;
     display: flex;
-    gap: 4px;
     padding: 4px 8px 0;
   }
+  /* the split button fills the row: its two parts keep one shared shape. */
   .agentchat-new {
     flex: 1;
     min-width: 0;
-    padding: 4px 8px;
-    background: var(--z1-raised);
-    border: 1px solid var(--stroke);
-    border-radius: 6px;
-    color: var(--text);
-    font: inherit;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .agentchat-new:hover {
-    background: var(--z2);
-  }
-  .agentchat-new-caret {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    padding: 0;
-    background: var(--z1-raised);
-    border: 1px solid var(--stroke);
-    border-radius: 6px;
-    color: var(--text-dim);
-    cursor: pointer;
-  }
-  .agentchat-new-caret:hover {
-    background: var(--z2);
-    color: var(--text);
-  }
-  .agentchat-newmenu {
-    position: absolute;
-    top: 100%;
-    left: 8px;
-    right: 8px;
-    z-index: 20;
-    list-style: none;
-    margin: 4px 0 0;
-    padding: 4px;
-    background: var(--z1-raised);
-    border: 1px solid var(--stroke);
-    border-radius: 6px;
-    box-shadow: var(--shadow-2);
-  }
-  .agentchat-newmenu-item {
-    display: block;
-    width: 100%;
-    padding: 4px 6px;
-    background: none;
-    border: 0;
-    border-radius: 4px;
-    color: var(--text);
-    font: inherit;
-    font-size: 11.5px;
-    text-align: left;
-    cursor: pointer;
-  }
-  .agentchat-newmenu-item:hover {
-    background: var(--z2);
   }
   .agentchat-chats {
     list-style: none;
@@ -1364,31 +1245,6 @@
     border-radius: 6px;
     cursor: pointer;
   }
-  /* the description bubble under the row while the mouse rests on it: the chat is
-     found by what it was about without opening it. */
-  .agentchat-chat-hover {
-    position: absolute;
-    left: 8px;
-    right: 8px;
-    top: calc(100% + 2px);
-    z-index: 20;
-    padding: 4px 8px;
-    border: 1px solid var(--stroke);
-    border-radius: 6px;
-    background: var(--z1-raised);
-    color: var(--text);
-    font-size: 11px;
-    line-height: 1.35;
-    white-space: normal;
-    pointer-events: none;
-    box-shadow: var(--shadow-1);
-  }
-  /* a row near the list's bottom edge flips the bubble above it: the scroll container
-     clips anything below the last row. */
-  .agentchat-chat-hover.above {
-    top: auto;
-    bottom: calc(100% + 2px);
-  }
   .agentchat-chat:hover,
   .agentchat-chat.active {
     background: var(--z1-raised);
@@ -1400,23 +1256,114 @@
     color: var(--text-dim);
     font-style: italic;
   }
-  .agentchat-pin,
+  /* ONE status mark at the row's left: a dot at rest, the pin star while the mouse
+     rests on the row or focus is inside it, and always for a pinned chat. The color
+     channel (idle grey / streaming orange / unread blue) comes from sessionRowStatus. */
+  .agentchat-status {
+    position: relative;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    min-width: 16px;
+    min-height: 16px;
+    height: 16px;
+    padding: 0;
+    background: none;
+    border: 0;
+    border-radius: var(--r-chip);
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .agentchat-status:hover,
+  .agentchat-chat .agentchat-status.agentchat-pin:hover {
+    background: none;
+  }
+  .agentchat-status.color-idle {
+    color: var(--text-dim);
+  }
+  .agentchat-status.color-streaming {
+    color: var(--accent);
+  }
+  .agentchat-status.color-unread {
+    color: var(--unread);
+  }
+  /* the kit button's hover paint must not paint over the state color */
+  .agentchat-chat .agentchat-status.color-idle:hover {
+    color: var(--text-dim);
+  }
+  .agentchat-chat .agentchat-status.color-streaming:hover {
+    color: var(--accent);
+  }
+  .agentchat-chat .agentchat-status.color-unread:hover {
+    color: var(--unread);
+  }
+  .agentchat-glyph {
+    position: absolute;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: opacity 0.12s ease;
+  }
+  .agentchat-glyph-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .agentchat-glyph-star {
+    opacity: 0;
+  }
+  .agentchat-chat.pinned .agentchat-glyph-dot {
+    opacity: 0;
+  }
+  .agentchat-chat.pinned .agentchat-glyph-star {
+    opacity: 1;
+  }
+  .agentchat-chat:hover .agentchat-glyph-dot,
+  .agentchat-chat:focus-within .agentchat-glyph-dot {
+    opacity: 0;
+  }
+  .agentchat-chat:hover .agentchat-glyph-star,
+  .agentchat-chat:focus-within .agentchat-glyph-star {
+    opacity: 1;
+  }
+  /* the archive icon waits for the row's hover or focus; a touch device has no hover,
+     so it and the star stay shown. */
   .agentchat-archive {
     flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    min-height: 0;
     padding: 0 2px;
     background: none;
     border: 0;
     color: var(--text-dim);
+    opacity: 0;
+    transition: opacity 0.12s ease;
     cursor: pointer;
   }
-  .agentchat-pin.pinned {
-    color: var(--accent);
-  }
-  .agentchat-archive:hover {
+  .agentchat-archive:hover,
+  .agentchat-chat .agentchat-archive.agentchat-archive:hover {
+    background: none;
     color: var(--text);
+  }
+  .agentchat-chat:hover .agentchat-archive,
+  .agentchat-chat:focus-within .agentchat-archive {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .agentchat-chat .agentchat-glyph-dot {
+      opacity: 0;
+    }
+    .agentchat-chat .agentchat-glyph-star {
+      opacity: 1;
+    }
+    .agentchat-chat .agentchat-archive {
+      opacity: 1;
+    }
   }
   .agentchat-chat-title {
     flex: 1;

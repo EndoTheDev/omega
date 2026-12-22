@@ -8,8 +8,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
 )
 
 func openTestStore(t *testing.T) *Store {
@@ -20,6 +20,16 @@ func openTestStore(t *testing.T) *Store {
 	}
 	t.Cleanup(func() { s.Close() })
 	return s
+}
+
+func TestFillProfileSessionsSkipsCronChats(t *testing.T) {
+	got := countHumanSessions([]core.Session{
+		{ID: "cron-1", Label: "cron:backup"},
+		{ID: "chat-1", Label: "deploy notes"},
+	})
+	if got != 1 {
+		t.Fatalf("countHumanSessions = %d, want 1 (cron-labelled chats do not count)", got)
+	}
 }
 
 func TestCreateAgentSessionBinds(t *testing.T) {
