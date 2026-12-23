@@ -172,6 +172,33 @@ rows=$(pane_rows)
 [ "${rows:-0}" -gt 0 ] || die "the server page rendered no rows"
 step "ok: a page click opens the page as today ($rows rows)"
 
+# --- a row: plain name, help, default, reset; technical rows follow the switch -----
+assert_eq "$(jsq '(()=>{const r=document.querySelector(".setting-item[data-knob=\\\"server.port\\\"]");if(!r) return 0;return (r.querySelector(".setting-name")&&r.querySelector(".setting-help")&&r.querySelector(".setting-default")&&r.querySelector(".setting-reset"))?1:0})()' 2>&1 | plain)" "1" "a row carries its plain name, help, default and reset"
+port_default=$(curl -s "$JOURNEY_BASE_URL/settings" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(next(k["default"] for g in d["groups"] for k in g["knobs"] if k["key"]=="server.port"))')
+assert_eq "$(jsq '(()=>{const r=document.querySelector(".setting-item[data-knob=\\\"server.port\\\"]");return r?(r.querySelector(".setting-default").textContent||"").trim():"missing"})()' 2>&1 | plain)" "default $port_default" "the default stands under the control"
+assert_eq "$(jsq '(()=>{const r=document.querySelector(".setting-item[data-knob=\\\"server.port\\\"]");const b=r&&r.querySelector(".setting-reset");return b&&b.getAttribute("aria-disabled")==="true"?1:0})()' 2>&1 | plain)" "1" "at its default the reset is grey"
+assert_eq "$(tech_on)" "0" "Technical info is off by default"
+assert_eq "$(jsq '(()=>{return document.querySelector(".setting-item[data-knob=\\\"server.bind\\\"]")?1:0})()' 2>&1 | plain)" "0" "Technical info off hides the technical rows"
+ab fill '.setting-item[data-knob="server.port"] input' "9000" >/dev/null 2>&1 || die "the port input never took text"
+if ! wait_js '(()=>{const r=document.querySelector(".setting-item[data-knob=\\\"server.port\\\"]");const b=r&&r.querySelector(".setting-reset");return !!b&&b.getAttribute("aria-disabled")!=="true"})()' 10; then
+  die "a changed row never enabled its reset"
+fi
+assert_eq "$(jsq '(()=>{const b=document.querySelector(".setting-item[data-knob=\\\"server.port\\\"] .setting-reset");if(!b) return 0;b.click();return 1})()' 2>&1 | plain)" "1" "the reset is clickable"
+if ! wait_js "(()=>{const i=document.querySelector('.setting-item[data-knob=\\\"server.port\\\"] input');return !!i&&i.value==='$port_default'})()" 10; then
+  die "the reset did not read the default value again"
+fi
+assert_eq "$(jsq '(()=>{const b=document.querySelector(".setting-item[data-knob=\\\"server.port\\\"] .setting-reset");return b&&b.getAttribute("aria-disabled")===\"true\"?1:0})()' 2>&1 | plain)" "1" "after the reset the reset is grey again"
+assert_eq "$(click_tech)" "1" "the Technical info switch is clickable"
+if ! wait_js '(()=>{const r=document.querySelector(".setting-item[data-knob=\\\"server.bind\\\"]");const k=r&&r.querySelector(".setting-key");const ro=r&&r.querySelector(".setting-readonly");return !!r&&!!k&&!!ro})()' 10; then
+  die "Technical info on did not show the technical row with its key and its read-only line"
+fi
+assert_eq "$(jsq '(()=>{const r=document.querySelector(".setting-item[data-knob=\\\"server.bind\\\"]");const i=r&&r.querySelector("input");return i&&i.disabled?1:0})()' 2>&1 | plain)" "1" "the server.bind control is disabled (config.yaml is its door)"
+step "ok: the rows carry their name, help, default and reset; the technical rows follow the switch"
+assert_eq "$(click_tech)" "1" "the Technical info switch turns off again"
+if ! wait_js '(()=>{const r=document.querySelector(".setting-item[data-knob=\\\"server.bind\\\"]");const ks=document.querySelectorAll(".settings-body .setting-key");return !r&&ks.length===0})()' 10; then
+  die "Technical info off did not hide the technical row and its keys again"
+fi
+
 # --- a module: name, description, state, daily place, options --------------------
 open_module provider
 if ! poll_js '(()=>{const m=document.querySelector(".settings-module-page");if(!m||m.getAttribute("data-module")!=="provider") return false;const state=m.querySelector("[data-fact=\"state\"] .settings-fact-label");const lives=m.querySelector("[data-fact=\"lives\"] .settings-fact-label");return !!state&&/always on/i.test(state.textContent||"")&&!!lives&&/It lives with/.test(lives.textContent||"")&&!!m.querySelector(".settings-page-title")})()' 15; then
@@ -201,6 +228,24 @@ if ! poll_js "(()=>{const row=document.querySelector('[data-knob=\"$hit_key\"]')
 fi
 assert_eq "$(jsq '(()=>{const i=document.querySelector(".settings-nav-search input");return i?i.value:""})()' 2>&1 | plain)" "" "a hit click clears the column search"
 step "ok: a search hit opens the place of the setting ($hit_key)"
+# the search may have turned Technical info on for a technical hit; this block runs off
+if [ "$(tech_on)" = "1" ]; then
+  assert_eq "$(click_tech)" "1" "the Technical info switch turns off again"
+fi
+
+# --- the search finds a hidden technical row by its plain name and its key -------
+ab fill '.settings-nav-search input' "Database file" >/dev/null 2>&1 || die "the column search never accepted text"
+if ! wait_js '(()=>{const h=[...document.querySelectorAll(".settings-search-hit")];return h.some(e=>e.getAttribute("data-key")==="store.db_path")})()' 10; then
+  die "the search did not find the hidden technical row by its plain name"
+fi
+jsq '(()=>{const h=[...document.querySelectorAll(".settings-search-hit")].find(e=>e.getAttribute("data-key")==="store.db_path");if(!h) return 0;h.click();return 1})()' >/dev/null 2>&1
+if ! poll_js '(()=>{return [...document.querySelectorAll(".setting-item")].some(e=>e.getAttribute("data-knob")==="store.db_path")})()' 15; then
+  die "the hidden row hit did not open its page with the row shown"
+fi
+assert_eq "$(tech_on)" "1" "a technical hit switches Technical info on so the row is on screen"
+assert_eq "$(click_tech)" "1" "the Technical info switch turns off again"
+js 'localStorage.removeItem("omega.settings-technical")' >/dev/null 2>&1
+step "ok: the search finds a hidden row by plain name and by key"
 
 # --- Technical info: off by default, remembered, hides the technical lines --------
 assert_eq "$(tech_on)" "0" "Technical info is off by default"

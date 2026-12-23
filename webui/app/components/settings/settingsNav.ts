@@ -379,13 +379,15 @@ export interface DocSection {
   module?: string;
 }
 
-interface ContentInput {
+export interface ContentInput {
   /** knob keys the live query matched - null/undefined means NO query is live, which
       is not an EMPTY set (a query that matched nothing: "everything" vs the empty
       state) */
   hits?: ReadonlySet<string> | null;
   modifiedOnly?: boolean;
   isModified?: (knob: SettingKnob) => boolean;
+  /** the Technical info switch: technical rows drop while it is off */
+  visibility?: RowVisibility;
   only?: string | readonly string[] | null;
 }
 
@@ -393,9 +395,11 @@ function keeper(input: ContentInput): (knob: SettingKnob) => boolean {
   const hits = input.hits ?? null;
   const modifiedOnly = input.modifiedOnly === true;
   const isModified = input.isModified;
+  const visibility = input.visibility ?? {};
   return (knob) => {
     if (hits !== null && !hits.has(knob.key)) return false;
     if (modifiedOnly && !(isModified ? isModified(knob) : false)) return false;
+    if (!rowShown(knob, visibility)) return false;
     return true;
   };
 }
@@ -629,24 +633,116 @@ export interface GroupPageRow {
   count: number;
 }
 
-/** a group's pages with their counts; a page the live nav does not carry is skipped. */
+/** a group's pages with their counts; a page the live nav does not carry is skipped.
+    A knob page counts its rows through the Technical info switch. */
 export function groupPages(
   group: OmegaGroup,
   nav: readonly NavCategory[],
   counts: Readonly<Record<string, number>> = {},
+  visibility: RowVisibility = {},
 ): GroupPageRow[] {
   const rows: GroupPageRow[] = [];
   for (const id of group.pages) {
     const cat = nav.find((c) => c.id === id);
     if (!cat) continue;
+    const count =
+      cat.knobs.length > 0
+        ? cat.knobs.filter((knob) => rowShown(knob, visibility)).length
+        : counts[id] ?? categoryCount(cat);
     rows.push({
       id,
       label: cat.label,
       line: pageLine(id),
-      count: counts[id] ?? categoryCount(cat),
+      count,
     });
   }
   return rows;
+}
+
+/** The row's mark: "person" is a setting a person changes, "technical" is a row about
+    limits, timeouts, sizes, file names and paths. One table for every row of the four
+    omega groups; a row without a mark shows. */
+export const ROW_MARKS: Readonly<Record<string, "person" | "technical">> = {
+  "updates.channel": "person",
+  "updates.auto_check": "person",
+  "updates.auto_update": "person",
+  "updates.managed": "technical",
+  "store.db_path": "technical",
+  "sessions.retention_days": "person",
+  "sessions.summarize_after_hours": "person",
+  "trust.approval.mode": "person",
+  "trust.approval.smart_policy": "person",
+  "trust.approval.monitor": "person",
+  "trust.approval.judge_fail_closed": "technical",
+  "trust.verdict.timeout_s": "technical",
+  "trust.levels_file": "technical",
+  "server.port": "person",
+  shell: "person",
+  "server.default_workspace": "person",
+  "server.bind": "technical",
+  "server.run_timeout": "technical",
+  "server.cron_heartbeat_timeout": "technical",
+  "logging.enabled": "person",
+  "logging.file": "technical",
+  "desktop.instances": "technical",
+  "desktop.start_minimized": "technical",
+  "desktop.minimize_to_tray": "technical",
+  "desktop.close_to_tray": "technical",
+  http_timeout: "technical",
+  "chat.show_thinking": "person",
+  "chat.color_mode": "person",
+  "chat.theme": "person",
+  "chat.appearance": "person",
+  "chat.tool_display": "person",
+  "chat.thinking_display": "person",
+  "dock.bottom_width": "person",
+};
+
+export function isTechnicalRow(knob: SettingKnob): boolean {
+  return ROW_MARKS[knob.key] === "technical";
+}
+
+/** rows a file or the system owns: the page shows them read-only and says so in one line. */
+export const READONLY_ROWS: Readonly<Record<string, string>> = {
+  "server.bind": "Kept in config.yaml; edit it there and restart omega.",
+};
+
+export function rowReadonly(key: string): boolean {
+  return key in READONLY_ROWS;
+}
+
+export function rowReadonlyNote(key: string): string {
+  return READONLY_ROWS[key] ?? "";
+}
+
+/** the default line under a control. Absent defaults render nothing; an empty string is
+    the word "empty", never a blank. */
+export function formatDefault(def: unknown): string {
+  if (def === undefined || def === null) return "";
+  if (def === "") return "empty";
+  if (def === true) return "on";
+  if (def === false) return "off";
+  if (Array.isArray(def)) return def.length === 0 ? "none" : JSON.stringify(def);
+  if (typeof def === "object") return JSON.stringify(def);
+  return String(def);
+}
+
+/** the search's one matcher over the page's groups: plain name, help line and technical
+    key. A row the Technical info switch hides still matches. */
+export function filterSettingRows(groups: SettingGroup[], query: string): SettingGroup[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return groups;
+  const out: SettingGroup[] = [];
+  for (const g of groups) {
+    const knobs = g.knobs.filter(
+      (k) =>
+        k.label.toLowerCase().includes(q) ||
+        (k.help ?? "").toLowerCase().includes(q) ||
+        k.key.toLowerCase().includes(q),
+    );
+    if (knobs.length > 0) out.push({ ...g, knobs });
+  }
+  return out;
 }
 
 /** the one visibility question for a knob row: off, Technical info hides the rows the
