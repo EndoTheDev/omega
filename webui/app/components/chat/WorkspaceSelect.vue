@@ -5,10 +5,10 @@
     CURRENT workspace value - "no workspace" is the empty state, never the static word.
   -->
   <div class="ws-select">
-    <button
+    <BandButton
       class="ws-btn"
       :class="variant === 'bar' ? 'ws-bar-btn' : 'model-chip'"
-      type="button"
+      :label="browseLabel || baseName || 'no workspace'"
       :title="btnTitle"
       :aria-expanded="open"
       @click="toggle">
@@ -24,7 +24,7 @@
       <span
         class="chev"
         aria-hidden="true">▾</span>
-    </button>
+    </BandButton>
     <div
       v-if="open"
       class="ws-pop">
@@ -32,27 +32,26 @@
         <span
           class="ws-crumb"
           :title="current.path">{{ current.path || "/" }}</span>
-        <button
+        <BandButton
           v-if="current.parent"
           class="ws-up"
-          type="button"
+          label="parent directory"
           title="parent directory"
-          @click="go(current.parent)">&uarr;</button>
-        <button
+          @click="go(current.parent)">&uarr;</BandButton>
+        <BandButton
           class="ws-close"
-          type="button"
+          label="close the workspace picker"
           title="close the workspace picker"
-          aria-label="close the workspace picker"
-          @click="toggle">×</button>
+          @click="toggle">×</BandButton>
       </div>
       <div class="ws-dirs">
-        <button
+        <BandButton
           v-for="d in listing?.dirs ?? []"
           :key="d.path"
           class="ws-dir"
-          type="button"
+          :label="d.name"
           :title="d.path"
-          @click="go(d.path)">{{ d.name }}<span class="ws-slash">/</span></button>
+          @click="go(d.path)">{{ d.name }}<span class="ws-slash">/</span></BandButton>
         <p
           v-if="listing && !listing.dirs.length"
           class="ws-empty">no visible subdirectories</p>
@@ -61,15 +60,15 @@
           class="ws-error">{{ error }}</p>
       </div>
       <div class="ws-apply-row">
-        <button
+        <BandButton
           class="ws-apply"
-          type="button"
-          @click="applyCurrent">use {{ current.path || "/" }}</button>
-        <button
+          :label="`use ${current.path || '/'}`"
+          @click="applyCurrent">use {{ current.path || "/" }}</BandButton>
+        <BandButton
           v-if="workspace"
           class="ws-clear"
-          type="button"
-          @click="clear">clear</button>
+          label="clear"
+          @click="clear">clear</BandButton>
       </div>
     </div>
   </div>
@@ -77,6 +76,7 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+  import BandButton from "../ui/BandButton.vue";
   import { browseWorkspaces, type WorkspaceListing } from "../../composables/omega";
 
   const props = defineProps<{
@@ -206,10 +206,14 @@
     padding: 2px 2px;
   }
   .ws-dir {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
     background: none;
     border: none;
     cursor: pointer;
     text-align: left;
+    font: inherit;
     font-size: 12px;
     padding: 4px 8px;
     border-radius: 4px;
@@ -248,6 +252,7 @@
     border: 1px solid var(--stroke, #2e2e31);
     border-radius: 5px;
     cursor: pointer;
+    font: inherit;
     font-size: 11px;
     padding: 4px 9px;
     color: inherit;
@@ -259,9 +264,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .ws-apply:hover,
-  .ws-clear:hover,
-  .ws-up:hover {
+  .ws-apply:hover:not(:disabled):not([aria-disabled="true"]),
+  .ws-clear:hover:not(:disabled):not([aria-disabled="true"]),
+  .ws-up:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
     border-color: var(--text-dim, #9a9ba1);
     color: var(--text, #e8e8ea);
   }
@@ -272,8 +278,13 @@
     padding: 3px 8px;
     color: var(--text-dim, #9a9ba1);
   }
-  .ws-close:hover {
+  .ws-close:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
     color: var(--text, #e8e8ea);
     border-color: var(--text-dim, #9a9ba1);
+  }
+  .ws-bar-btn[aria-disabled="true"] {
+    opacity: 0.75;
+    cursor: default;
   }
 </style>

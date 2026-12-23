@@ -68,7 +68,7 @@ describe("one header row per member", () => {
   });
 
   it("the chevron toggles the section FROM that row", () => {
-    const toggle = header.match(/<button[\s\S]*?class="stack-header-toggle"[\s\S]*?<\/button>/)?.[0] ?? "";
+    const toggle = header.match(/<BandButton[\s\S]*?class="stack-header-toggle"[\s\S]*?<\/BandButton>/)?.[0] ?? "";
     assert.ok(toggle.length > 0, "the toggle renders");
     assert.match(toggle, /@click="\$emit\('toggle'\)"/, "the row's button is the collapse door");
     assert.match(toggle, /:aria-expanded="expanded"/, "it reports the open state");

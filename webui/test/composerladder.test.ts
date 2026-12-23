@@ -245,7 +245,7 @@ describe("the ladder's source contract", () => {
     assert.match(modelSelect, /class="chip-name"/);
     assert.match(
       modelSelect,
-      /:aria-label="chipText"/,
+      /:label="chipText"/,
       "with the label out of the flow, the chip's name is the model",
     );
   });

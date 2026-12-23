@@ -142,12 +142,13 @@
       <div
         v-else-if="statusLine"
         class="status-line">{{ statusLine }}</div>
-      <button
+      <BandButton
         v-if="jumpPill"
         class="jump-live"
+        label="jump to live"
         @click="jumpToLive">
         ⌄ live
-      </button>
+      </BandButton>
     </div>
 
     <!-- the visible queue: sends parked for the live turn, in delivery order, deletable
@@ -161,12 +162,11 @@
         :key="row.id"
         class="steer-row">
         <span class="steer-text">{{ row.content }}</span>
-        <button
+        <BandButton
           class="steer-del"
-          type="button"
+          label="remove from the queue"
           title="remove from the queue"
-          aria-label="remove from the queue"
-          @click="onQueueDelete(row.id)">×</button>
+          @click="onQueueDelete(row.id)">×</BandButton>
       </div>
     </div>
     <div
@@ -181,11 +181,11 @@
       class="resume-line"
       role="status">
       <span class="resume-text">{{ RESTART_CUT_LINE }}</span>
-      <button
+      <BandButton
         class="resume-continue"
-        type="button"
+        :label="CONTINUE_LABEL"
         :disabled="continueBusy"
-        @click="onResumeContinue">{{ CONTINUE_LABEL }}</button>
+        @click="onResumeContinue">{{ CONTINUE_LABEL }}</BandButton>
     </div>
 
     <AppComposer
@@ -306,6 +306,7 @@
   import ChatItem from "./ChatItem.vue";
   import CompactBlock from "./chat/CompactBlock.vue";
   import GateCard from "./chat/GateCard.vue";
+  import BandButton from "./ui/BandButton.vue";
   import ModelSwitchDialog from "./chat/ModelSwitchDialog.vue";
   import RoundFold from "./chat/RoundFold.vue";
   import ToolGroup from "./chat/ToolGroup.vue";
@@ -1228,6 +1229,9 @@
   }
   .resume-continue {
     flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
     padding: 3px 10px;
     border: 1px solid var(--stroke);
     border-radius: var(--r-chip);
@@ -1236,12 +1240,28 @@
     font: inherit;
     cursor: pointer;
   }
-  .resume-continue:hover:not(:disabled) {
+  .resume-continue:hover:not(:disabled):not([aria-disabled="true"]) {
     border-color: var(--accent);
     color: var(--accent);
+    background: transparent;
   }
-  .resume-continue:disabled {
+  .resume-continue:disabled,
+  .resume-continue[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;
+  }
+  /* the loose chips keep their own paint over the kit button's band base */
+  .jump-live {
+    --band-tool-tone: var(--accent);
+  }
+  .jump-live:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--z1-raised);
+  }
+  .steer-del {
+    min-height: 0;
+  }
+  .steer-del:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
+    color: var(--text);
   }
 </style>

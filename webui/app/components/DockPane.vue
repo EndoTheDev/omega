@@ -40,57 +40,57 @@
           @dragstart="onTabDragStart"
           @dragover="onTabbarDragOver"
           @drop="onTabbarDrop">
-          <button
+          <BandButton
             v-if="!pinned"
             class="dock-tab-new"
             :class="{ 'caret-before': dropIdx === node.tabs.length, 'door-dimmed': draftFocused }"
-            aria-label="new session"
+            label="new session"
             :aria-disabled="draftFocused || undefined"
             :tabindex="draftFocused ? -1 : undefined"
             :title="draftFocused ? 'the draft conversation already has the focus' : 'new session'"
             @click.stop="newSession()">
               +
-            </button>
+            </BandButton>
         </TabStrip>
-        <button
+        <BandButton
           v-if="node.edge === 'bottom'"
           class="dock-tab-btn"
-          :aria-label="api.bottomFullscreen.value ? 'exit logs fullscreen' : 'logs fullscreen'"
+          :label="api.bottomFullscreen.value ? 'exit logs fullscreen' : 'logs fullscreen'"
           :title="api.bottomFullscreen.value ? 'exit fullscreen' : 'fullscreen'"
           @click.stop="api.toggleBottomFullscreen()">
           ⛶
-        </button>
-        <button
+        </BandButton>
+        <BandButton
           v-if="!pinned"
           class="dock-tab-btn actions"
-          aria-label="pane actions"
+          label="pane actions"
           title="pane actions"
           @click.stop="toggleActionsMenu">
           ⋯
-        </button>
+        </BandButton>
       </template>
       <template v-else>
         <span class="dock-tabs empty" />
-        <button
+        <BandButton
           v-if="api.canRemovePane(node.id)"
           class="dock-tab-btn"
-          aria-label="remove pane"
+          label="remove pane"
           title="remove pane"
           @click.stop="api.remove(node.id)">
           ×
-        </button>
+        </BandButton>
       </template>
       <!-- the bottom shell's own X: the edge is pinned, so its close is the menubar
            toggle's hide (the layout record remembers the closed edge), never a pane
            remove. Same glyph and class as the strip's close. -->
-      <button
+      <BandButton
         v-if="node.edge === 'bottom'"
         class="dock-tab-btn dock-pane-close"
-        aria-label="close bottom panel"
+        label="close bottom panel"
         title="close bottom panel"
         @click.stop="api.toggleBottom()">
         ×
-      </button>
+      </BandButton>
     </TabBand>
 
     <!-- THE STACK: a container holding more than one view renders one collapsible row per
@@ -157,35 +157,39 @@
       role="menu"
       aria-label="pane actions"
       @click.stop>
-      <button
+      <BandButton
         v-for="row in menuRows"
         :key="row.id"
         class="dock-menu-btn"
         role="menuitem"
+        :label="row.label"
         @click="row.run()">
         {{ row.label }}
-      </button>
-      <button
+      </BandButton>
+      <BandButton
         v-if="canSplit('row')"
         class="dock-menu-btn"
         role="menuitem"
+        label="split right"
         @click="api.split(node.id, 'row', 'after')">
         split right
-      </button>
-      <button
+      </BandButton>
+      <BandButton
         v-if="canSplit('column')"
         class="dock-menu-btn"
         role="menuitem"
+        label="split down"
         @click="api.split(node.id, 'column', 'after')">
         split down
-      </button>
-      <button
+      </BandButton>
+      <BandButton
         v-if="api.canRemovePane(node.id)"
         class="dock-menu-btn danger"
         role="menuitem"
+        label="remove pane"
         @click="api.remove(node.id)">
         remove pane
-      </button>
+      </BandButton>
     </div>
     <div
       v-if="dropZone"
@@ -250,6 +254,7 @@
   import DockSection from "./DockSection.vue";
   import TabBand from "./ui/TabBand.vue";
   import TabStrip from "./ui/TabStrip.vue";
+  import BandButton from "./ui/BandButton.vue";
   import { chipSeats, iconOnlyStrip, type TabStripEntry } from "./ui/tabStrip";
   import { glyphKindFor, glyphIcon } from "../../../harness/files/ui/rowicon";
   import { notificationsBadgeText } from "./shell/notificationFeed";
@@ -1058,4 +1063,14 @@
   });
 </script>
 <style scoped>
+  /* the pane menu rows keep body type and left alignment over the kit button's band base */
+  .dock-menu-btn {
+    --band-tool-tone: var(--text);
+    justify-content: flex-start;
+    font: inherit;
+    font-size: 13px;
+  }
+  .dock-menu-btn.danger {
+    --band-tool-tone: var(--err, var(--accent));
+  }
 </style>

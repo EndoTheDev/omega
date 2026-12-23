@@ -3,12 +3,11 @@
     class="model-select band-select"
     :class="{ up: drop === 'up' }"
     ref="root">
-    <button
+    <BandButton
       ref="chipEl"
       class="model-chip"
-      type="button"
+      :label="label"
       :title="label"
-      :aria-label="label"
       :aria-expanded="open"
       :aria-controls="open ? listId : undefined"
       @click="open ? close() : openNow()"
@@ -18,7 +17,7 @@
       <span
         class="chev"
         aria-hidden="true">▾</span>
-    </button>
+    </BandButton>
     <div
       v-if="open"
       :id="listId"
@@ -46,6 +45,7 @@
 
 <script setup lang="ts" generic="V extends string | number">
   import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+  import BandButton from "./BandButton.vue";
   // the app's ONE keyboard arithmetic (the command palette's wrap).
   import { clampIndex } from "../../composables/commandRegistry";
 

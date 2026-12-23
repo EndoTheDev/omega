@@ -173,7 +173,7 @@ describe("composer structure: one button, + in the input row", () => {
     assert.ok(m, "composer has a toolbar");
     const start = composer.indexOf(m[0]);
     const toolbar = composer.slice(start, composer.indexOf("</template>", start));
-    const slot = toolbar.match(/<button/g) ?? [];
+    const slot = toolbar.match(/<BandButton/g) ?? [];
     assert.equal(slot.length, 2, "toolbar: the morphing slot + the fullscreen + seat");
     assert.match(
       toolbar,

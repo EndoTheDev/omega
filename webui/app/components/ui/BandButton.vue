@@ -5,6 +5,7 @@
     so the button keeps focus; the Icon wrapper keeps the glyph aria-hidden.
   -->
   <Button
+    ref="btn"
     class="band-tool kit-tool"
     type="button"
     :disabled="disabled"
@@ -23,7 +24,7 @@
 </template>
 
 <script setup lang="ts">
-  import { computed } from "vue";
+  import { computed, ref } from "vue";
   import { Button } from "@ui-sdk/vue/button";
   import Icon from "./Icon.vue";
   import { cssVar } from "../../composables/tokens";
@@ -63,4 +64,11 @@
   function onClick(event: MouseEvent) {
     emit("click", event);
   }
+
+  // a host that held a ref on the native button before the kit keeps its focus path
+  const btn = ref<{ $el?: HTMLElement | null } | null>(null);
+  function focus() {
+    btn.value?.$el?.focus();
+  }
+  defineExpose({ focus });
 </script>

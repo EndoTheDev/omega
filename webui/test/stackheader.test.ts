@@ -150,12 +150,11 @@ describe("the kit header template", () => {
   });
 
   it("the chevron is the collapse door and the title is the row's accessible name", () => {
-    const toggle = header.match(/<button[\s\S]*?class="stack-header-toggle"[\s\S]*?<\/button>/)?.[0] ?? "";
+    const toggle = header.match(/<BandButton[\s\S]*?class="stack-header-toggle"[\s\S]*?<\/BandButton>/)?.[0] ?? "";
     assert.ok(toggle.length > 0, "the row renders a real button");
-    assert.match(toggle, /type="button"/, "Enter and Space fire its click natively");
+    assert.match(toggle, /:label="label"/, "the view's title is its accessible name");
     assert.match(toggle, /:aria-expanded="expanded"/, "it reports the open state");
     assert.match(toggle, /:aria-controls="controls"/, "it names the body it controls");
-    assert.match(toggle, /:aria-label="label"/, "the view's title is its accessible name");
     assert.match(toggle, /@click="\$emit\('toggle'\)"/, "the click is the toggle intent");
     assert.match(section, /@toggle="toggle"/, "the member hands that intent up");
   });

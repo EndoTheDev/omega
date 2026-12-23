@@ -9,25 +9,24 @@
     :class="{ down: flipDown, measured: measured }"
     :style="popRoom"
     ref="root">
-    <button
+    <BandButton
       ref="chipEl"
       class="model-chip"
-      type="button"
+      :label="chipText"
       :title="chipTitle"
-      :aria-label="chipText"
       :aria-expanded="open"
       :aria-controls="open ? listId : undefined"
       @click="open ? close() : openNow()"
       @keydown.down.prevent="openNow()">
       <!-- the composer's squeeze ladder may shed this label (out of flow, never
-           truncated mid-word); the aria-label above still announces the model -->
+           truncated mid-word); the label above still announces the model -->
       <span class="chip-name">{{ chipName }}</span>
       <span
         class="chev"
         aria-hidden="true"
         >▾</span
       >
-    </button>
+    </BandButton>
     <div
       v-if="open"
       class="model-pop">
@@ -46,11 +45,11 @@
         @keydown="onSearchKey" />
       <!-- the aux INHERIT row is PINNED above the provider sections, never folded
            into one; only a settings knob marked default_option passes inheritRow -->
-      <button
+      <BandButton
         v-if="inheritRow"
-        type="button"
         class="model-inherit"
         role="option"
+        :label="inheritLabel ?? INHERIT_LABEL"
         :aria-selected="model === AUX_DEFAULT_VALUE"
         :class="{ current: model === AUX_DEFAULT_VALUE }"
         :title="inheritTitle ?? 'follow the model the current chat runs'"
@@ -58,17 +57,16 @@
         @keydown.escape.stop.prevent="close()"
         @keydown.down.prevent="focusRow(0)">
         {{ inheritLabel ?? INHERIT_LABEL }}
-      </button>
+      </BandButton>
       <div class="model-body" :id="listId">
         <div
           v-for="g in visibleGroups"
           :key="g.name"
           class="model-section">
-          <button
-            type="button"
+          <BandButton
             class="model-sec-head"
+            :label="`toggle provider section ${g.name}`"
             :aria-expanded="isExpanded(g)"
-            :aria-label="`toggle provider section ${g.name}`"
             @click="toggle(g.name)">
             <span
               class="sec-chev"
@@ -77,7 +75,7 @@
             <span class="sec-count">{{
               g.error ? "!" : g.models.length
             }}</span>
-          </button>
+          </BandButton>
           <div v-if="isExpanded(g)">
             <p
               v-if="g.error"
@@ -128,29 +126,29 @@
         </p>
       </div>
       <div class="model-foot">
-        <button
-          type="button"
+        <BandButton
           class="model-foot-btn"
+          label="refresh models"
           title="re-fetch every provider's model catalog"
           @click="$emit('refresh-models')">
           refresh models
-        </button>
-        <button
-          type="button"
+        </BandButton>
+        <BandButton
           class="model-foot-btn"
+          label="add custom model..."
           :class="{ on: adding }"
           :aria-expanded="adding"
           @click="togglePanel('add')">
           add custom model...
-        </button>
-        <button
-          type="button"
+        </BandButton>
+        <BandButton
           class="model-foot-btn"
+          label="edit models..."
           :class="{ on: editing }"
           :aria-expanded="editing"
           @click="togglePanel('edit')">
           edit models...
-        </button>
+        </BandButton>
       </div>
       <div
         v-if="adding"
@@ -175,13 +173,13 @@
           spellcheck="false"
           @keydown.enter.prevent="addCustom"
           @keydown.escape.stop="close" />
-        <button
-          type="button"
+        <BandButton
           class="model-foot-btn"
+          label="add"
           :disabled="!addName.trim()"
           @click="addCustom">
           add
-        </button>
+        </BandButton>
       </div>
       <div
         v-if="editing"
@@ -196,13 +194,12 @@
           :key="`${e.section}:${e.name}`"
           class="model-editrow">
           <span class="model-editname">{{ e.section }}:{{ e.name }}</span>
-          <button
-            type="button"
+          <BandButton
             class="model-editdel"
-            :aria-label="`remove custom model ${e.section}:${e.name}`"
+            :label="`remove custom model ${e.section}:${e.name}`"
             @click="removeCustom(e.section, e.name)">
             ×
-          </button>
+          </BandButton>
         </div>
       </div>
     </div>
@@ -211,6 +208,7 @@
 
 <script setup lang="ts">
   import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+  import BandButton from "../ui/BandButton.vue";
   import type { ModelProviderSection } from "../../composables/omega";
   import { AUX_DEFAULT_VALUE } from "../../composables/modelCatalog";
   // the app's ONE keyboard arithmetic (the command palette's wrap).
@@ -674,5 +672,21 @@
   .model-sec-head:focus-visible {
     outline: 1px solid var(--accent);
     outline-offset: -1px;
+  }
+  /* the kit button's band base would center these left-aligned seats */
+  .model-inherit,
+  .model-sec-head {
+    justify-content: flex-start;
+  }
+  .model-editdel {
+    min-height: 0;
+  }
+  .model-editdel:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
+    color: var(--accent);
+  }
+  .model-foot-btn[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
   }
 </style>

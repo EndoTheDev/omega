@@ -20,7 +20,7 @@ const stripComments = (src: string): string =>
 const bandSelect = stripComments(read(webui, "app", "components", "ui", "BandSelect.vue"));
 
 test("BandSelect is the listbox grammar, not a native select", () => {
-  assert.match(bandSelect, /<button[^>]*class="model-chip"/, "a chip button opens the list");
+  assert.match(bandSelect, /<BandButton[\s\S]{0,200}class="model-chip"/, "a chip button opens the list");
   assert.match(bandSelect, /role="listbox"/, "the pop is an ARIA listbox");
   assert.match(bandSelect, /role="option"/, "each row is an ARIA option");
   assert.match(bandSelect, /:aria-selected=/, "options state the selection");

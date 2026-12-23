@@ -41,27 +41,27 @@
           class="ms-error"
           role="alert">{{ error }}</p>
         <div class="confirm-actions">
-          <button
-            type="button"
+          <BandButton
             class="new-btn"
+            label="cancel"
             :disabled="busy"
             @click="$emit('cancel')">
             cancel
-          </button>
-          <button
-            type="button"
+          </BandButton>
+          <BandButton
             class="ms-anyway"
+            label="switch anyway"
             :disabled="busy"
             @click="$emit('anyway')">
             switch anyway
-          </button>
-          <button
-            type="button"
+          </BandButton>
+          <BandButton
             class="ms-compact"
+            :label="busy ? 'compacting...' : 'compact and switch'"
             :disabled="busy || !!notice"
             @click="$emit('compact')">
             {{ busy ? "compacting..." : "compact and switch" }}
-          </button>
+          </BandButton>
         </div>
       </div>
     </div>
@@ -70,6 +70,7 @@
 
 <script setup lang="ts">
   import { onMounted, ref } from "vue";
+  import BandButton from "../ui/BandButton.vue";
   import { formatTokens } from "../../composables/omega";
 
   defineProps<{
@@ -123,9 +124,11 @@
     color: var(--text-dim);
   }
   .ms-anyway,
-  .ms-compact {
+  .ms-compact,
+  .new-btn {
     border-radius: var(--r-chip);
     padding: 5px 12px;
+    font: inherit;
     font-size: 12px;
     cursor: pointer;
   }
@@ -134,21 +137,26 @@
     border: 1px solid var(--stroke);
     color: var(--text-dim);
   }
-  .ms-anyway:hover:not(:disabled) {
+  .ms-anyway:hover:not(:disabled):not([aria-disabled="true"]) {
     color: var(--text);
     border-color: var(--accent);
+    background: transparent;
   }
   .ms-compact {
     background: var(--accent);
     border: none;
     color: #181818;
     font-weight: 700;
+    --band-tool-tone: var(--z0);
   }
-  .ms-compact:hover:not(:disabled) {
+  .ms-compact:hover:not(:disabled):not([aria-disabled="true"]) {
     filter: brightness(1.1);
+    background: var(--accent);
   }
   .ms-anyway:disabled,
-  .ms-compact:disabled {
+  .ms-anyway[aria-disabled="true"],
+  .ms-compact:disabled,
+  .ms-compact[aria-disabled="true"] {
     opacity: 0.5;
     cursor: not-allowed;
   }

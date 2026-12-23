@@ -410,16 +410,18 @@
           permanently. There is no undo.
         </p>
         <div class="confirm-actions">
-          <button
+          <BandButton
             class="new-btn"
+            label="cancel"
             @click="cancelDelete">
             cancel
-          </button>
-          <button
+          </BandButton>
+          <BandButton
             class="confirm-danger"
+            label="delete"
             @click="confirmDelete">
             delete
-          </button>
+          </BandButton>
         </div>
       </div>
     </div>
@@ -462,6 +464,7 @@
 
 <script setup lang="ts">
   import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from "vue";
+  import BandButton from "./components/ui/BandButton.vue";
   import { modulePanels } from "./composables/module-panels.generated";
   import { moduleTabs } from "./composables/module-tabs.generated";
   // app.vue binds the tab views explicitly: files' ui/ carries two.vue views, so the
@@ -2652,3 +2655,20 @@
       document.title = savedTitle;
   });
 </script>
+
+<style scoped>
+  /* the kit button carries the band seat's mono 12px; these two keep the body font */
+  .new-btn,
+  .confirm-danger {
+    font: inherit;
+    font-size: 12px;
+  }
+  .new-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: transparent;
+    color: var(--text);
+  }
+  .confirm-danger:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--err);
+    color: var(--text-on-accent, #fff);
+  }
+</style>

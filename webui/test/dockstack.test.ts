@@ -274,8 +274,8 @@ describe("the render law: sections for many, the merged band for one", () => {
     const header = read("webui", "app", "components", "ui", "StackHeader.vue");
     assert.match(section, /<StackHeader/, "the row is the card's own header (the kit template)");
     assert.match(header, /:aria-expanded="expanded"/, "the row reports its state");
-    assert.match(header, /<button\s+type="button"\s+class="stack-header-toggle"/, "the row's button is a REAL button (Enter/Space toggle natively)");
-    assert.match(header, /:aria-label="label"/, "the view's title is the row's accessible name");
+    assert.match(header, /<BandButton\s+class="stack-header-toggle"/, "the row's button is a REAL button (Enter/Space toggle natively)");
+    assert.match(header, /:label="label"/, "the view's title is the row's accessible name");
     assert.match(header, /@click="\$emit\('toggle'\)"/, "the row toggles the section");
     assert.match(section, /@keydown="onRowKeydown"/, "the row joins the arrow-key group");
     assert.match(
@@ -648,7 +648,7 @@ describe("the wiring: the drag door, the verb, and the plain '+'", () => {
   });
 
   it("the '+' stays plain: drag is the only way INTO a group", () => {
-    const plus = pane.match(/class="dock-tab-new"[\s\S]*?<\/button>/)![0];
+    const plus = pane.match(/class="dock-tab-new"[\s\S]*?<\/BandButton>/)![0];
     assert.match(plus, /@click\.stop="newSession\(\)"/, "the '+' is the new-session door alone");
     assert.doesNotMatch(plus, /memberDrag|unstack|ROW_MIME|@drop|@dragover/, "no group door rides it");
   });

@@ -8,13 +8,12 @@
     reports the toggle.
   -->
   <div class="stack-header">
-    <button
-      type="button"
+    <BandButton
       class="stack-header-toggle"
       :id="id"
+      :label="label"
       :aria-expanded="expanded"
       :aria-controls="controls"
-      :aria-label="label"
       :title="label"
       @click="$emit('toggle')">
       <span class="stack-header-chevron">
@@ -31,7 +30,7 @@
       <span class="stack-header-title">
         <slot name="title">{{ label }}</slot>
       </span>
-    </button>
+    </BandButton>
     <span class="stack-header-lead">
       <slot name="lead" />
     </span>
@@ -43,6 +42,7 @@
 
 <script setup lang="ts">
   import Icon from "./Icon.vue";
+  import BandButton from "./BandButton.vue";
 
   withDefaults(
     defineProps<{
@@ -60,3 +60,10 @@
 
   defineEmits<{ (e: "toggle"): void }>();
 </script>
+
+<style scoped>
+  /* the header row is left-aligned; the kit button centers its content */
+  .stack-header-toggle {
+    justify-content: flex-start;
+  }
+</style>
