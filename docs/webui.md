@@ -940,12 +940,16 @@ default, so a title inside it drifts to the middle.
   one-column table taking the full width) and remembers the dragged
   columns as their share of the table per table fingerprint in
   localStorage `omega.chat-table-widths` (`composables/tableWidths.ts`).
-  When the pane changes width the table follows its box and every column
+  When the pane changes width the table follows its wrapper and every column
   keeps its share, floored at its longest word, and a table whose floors
   exceed the box scrolls inside its own wrapper; an old pixel-width record
   does not sum to a share and falls back to the first share. The viewer
   keeps the stylesheet's first share and its drag stays inline for the
-  render, with the same drag rule and the same pane-width behaviour.
+  render, with the same drag rule and the same pane-width behaviour. The
+  width a table may take is read from the table's own `.md-table-scroll`
+  wrapper, and the column sum leaves `MD_TABLE_EDGE_PX` (1px) spare for the
+  collapsed outer border, so a table whose words fit ends flush with the
+  wrapper and shows no scroll bar.
   `composables/moduleState.ts` - the one live module-state store: the
   settings MODULES rows and the dock's runtime gate read
   the same payload, one boot read plus the toggle responses, the disabled

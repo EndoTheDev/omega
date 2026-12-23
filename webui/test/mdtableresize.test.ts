@@ -163,7 +163,8 @@ describe("the markdown table's column borders", () => {
     );
     assert.match(viewer, /nextTick\(\(\) => \{[\s\S]*?decorateTableResize\(mdEl\.value\)/);
     assert.match(viewer, /new ResizeObserver\(/);
-    assert.match(viewer, /reshareTableResize\(root, \{ availPx: root\.clientWidth \}\)/);
+    assert.match(viewer, /reshareTableResize\(root\);/);
+    assert.doesNotMatch(viewer, /availPx/, "the viewer reads the width from the table wrapper");
   });
 
   it("styles the handles on the chat's tables and the viewer's alike", () => {
@@ -175,5 +176,7 @@ describe("the markdown table's column borders", () => {
     assert.match(css, /\.md-col-resize:focus-visible/);
     assert.match(css, /\.bubble \.md \.md-table-scroll \{[^}]*overflow-x: auto/s);
     assert.match(css, /\.content-viewer \.md \.md-table-scroll \{[^}]*overflow-x: auto/s);
+    assert.match(css, /\.bubble \.md table, \.content-viewer \.md table \{[^}]*border-collapse: collapse/s);
+    assert.match(css, /\.content-viewer \.md td \{[^}]*border: 1px solid var\(--stroke\)/s);
   });
 });
