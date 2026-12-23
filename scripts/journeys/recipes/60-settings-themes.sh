@@ -1,6 +1,7 @@
 #!/bin/bash
 # 60-settings-themes - the settings surface + the split theme knobs:
-# the dock-tab Settings entry opens the knob panel, the COLOR MODE
+# the menubar gear opens the settings column, the System group's chat
+# page holds the knob panel, the COLOR MODE
 # select (auto/dark/light) flips the built-in palette live, the THEME
 # select lists "default" plus the themes-folder files (defaults in,
 # then a seeded custom file round-trips and persists). Local knobs
@@ -35,6 +36,15 @@ if ! poll_js "$GEAR_POLL" 10; then
   die "settings menubar gear never rendered"
 fi
 step "ok: Settings tab opens from the menubar gear"
+
+# the settings page is a column: the landing carries omega's groups and every
+# module row; the chat knobs are the chat page of the System group.
+if ! poll_js "(()=>{const b=document.querySelector('.settings-nav-group[data-group=\"system\"]');if(!b) return false;b.click();return true})()" 10; then
+  die "the System group row never rendered in the settings column"
+fi
+if ! wait_js "(()=>{const b=document.querySelector('.settings-group-page[data-group=\"system\"] .settings-page-row[data-page=\"chat\"]');if(!b) return false;b.click();return true})()" 10; then
+  die "the chat page row never rendered under the System group"
+fi
 
 # the SPLIT knobs (task t_a94b1cda): two selects in the chat group,
 # one per chip aria-label: color mode (auto/dark/light) and theme
