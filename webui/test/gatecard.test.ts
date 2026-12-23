@@ -104,8 +104,7 @@ test("GateCard renders the line first, the facts row second, the folded command 
   assert.match(vue, /\{\{ line \}\}/, "the head renders the gateCardLine helper, not card.title");
   assert.doesNotMatch(vue, /verdict-title">\{\{ card\.title \}\}/, "the raw title is no longer the head");
   assert.match(vue, /v-if="card\.facts"[^>]*class="verdict-facts"/, "the facts row renders only when the gate checked a fact");
-  assert.match(vue, /<details\s+v-if="command"[\s\S]*?:open="commandOpen"/, "the command is folded and opens by default with no line");
-  assert.match(vue, /<summary class="gate-command-summary">command<\/summary>/, "a click opens the command through the details summary");
+  assert.match(vue, /<KitFold[\s\S]*?v-if="command"[\s\S]*?:open="commandOpen"/, "the command is folded by the kit fold and opens by default with no line");
   assert.match(vue, /<pre class="gate-command-text">\{\{ command \}\}<\/pre>/, "the command stands once in the folded block");
   assert.match(vue, /gateCardLine/, "the head comes from the pure helper");
   assert.match(vue, /gateCardCommand/, "the command block comes from the pure helper");
@@ -118,13 +117,28 @@ test("GateCard renders the line first, the facts row second, the folded command 
   assert.ok(folded > facts, "the folded command follows the facts row");
 });
 
-test("GateCard keeps the three buttons and the follow-up prompt as they were", () => {
+test("GateCard's three choices and its send button are the kit's button", () => {
   const vue = readFileSync(join(webui, "app/components/chat/GateCard.vue"), "utf8");
+  assert.match(vue, /import BandButton from "\.\.\/ui\/BandButton\.vue"/, "the choices ride the kit button wrapper");
+  assert.match(vue, /import KitFold from "\.\.\/ui\/KitFold\.vue"/, "the folded command rides the kit fold wrapper");
+  assert.doesNotMatch(vue, /<button\b/, "no hand-drawn button is left on the card");
+  assert.doesNotMatch(vue, /<details\b|<summary\b/, "the browser fold is gone");
+  assert.doesNotMatch(vue, /@ui-sdk\/vue\//, "the card never imports the kit directly");
+
+  const choices = [...vue.matchAll(/<BandButton\s+class="verdict-option-row"[\s\S]*?>/g)];
+  assert.equal(choices.length, 3, "exactly three option choices on the kit button");
+  const labels = choices.map((m) => /label="([^"]+)"/.exec(m[0])?.[1]);
+  assert.deepEqual(labels, ["approve", "deny", "follow-up prompt"], "each choice keeps its accessible name");
   assert.match(vue, /act\('approve'\)/);
   assert.match(vue, /act\('deny'\)/);
   assert.match(vue, /mode = 'followup'/);
   assert.match(vue, /<span class="verdict-label">approve<\/span>/);
   assert.match(vue, /<span class="verdict-label">deny<\/span>/);
   assert.match(vue, /<span class="verdict-label">follow-up prompt<\/span>/);
+
+  const send = /<BandButton\s+class="verdict-free-send"[\s\S]*?>/g;
+  assert.match(vue, send);
+  assert.match(vue, /verdict-free-send"\s+label="send"\s+:disabled="answering"\s+@click="sendFollowup">send<\/BandButton>/, "the send button is the kit button and keeps its label");
   assert.match(vue, /verdict-input/, "the follow-up input surface is unchanged");
+  assert.match(vue, /@keyup\.enter="sendFollowup"/, "Enter in the follow-up field still sends");
 });

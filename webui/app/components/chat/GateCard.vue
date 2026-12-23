@@ -9,13 +9,14 @@
     <p
       v-if="card.facts"
       class="verdict-facts">{{ card.facts }}</p>
-    <details
+    <KitFold
       v-if="command"
       class="gate-command"
+      summary="command"
+      summary-class="gate-command-summary"
       :open="commandOpen">
-      <summary class="gate-command-summary">command</summary>
       <pre class="gate-command-text">{{ command }}</pre>
-    </details>
+    </KitFold>
     <p
       v-if="card.body"
       class="verdict-body">{{ card.body }}</p>
@@ -31,10 +32,11 @@
           :disabled="answering"
           placeholder="what should happen instead"
           @keyup.enter="sendFollowup" />
-        <button
+        <BandButton
           class="verdict-free-send"
+          label="send"
           :disabled="answering"
-          @click="sendFollowup">send</button>
+          @click="sendFollowup">send</BandButton>
       </div>
       <p
         v-if="error"
@@ -42,27 +44,30 @@
     </template>
     <template v-else>
       <div class="verdict-options">
-        <button
+        <BandButton
           class="verdict-option-row"
+          label="approve"
           :disabled="answering"
           @click="act('approve')">
           <span class="verdict-label">approve</span>
           <span class="verdict-desc">run the command</span>
-        </button>
-        <button
+        </BandButton>
+        <BandButton
           class="verdict-option-row"
+          label="deny"
           :disabled="answering"
           @click="act('deny')">
           <span class="verdict-label">deny</span>
           <span class="verdict-desc">skip the command</span>
-        </button>
-        <button
+        </BandButton>
+        <BandButton
           class="verdict-option-row"
+          label="follow-up prompt"
           :disabled="answering"
           @click="mode = 'followup'">
           <span class="verdict-label">follow-up prompt</span>
           <span class="verdict-desc">deny, then tell the agent what to do instead</span>
-        </button>
+        </BandButton>
       </div>
       <p
         v-if="error"
@@ -74,6 +79,8 @@
 <script setup lang="ts">
   import { computed, ref } from "vue";
 
+  import BandButton from "../ui/BandButton.vue";
+  import KitFold from "../ui/KitFold.vue";
   import type { PendingVerdictCard } from "../../composables/omega";
   import {
     gateAnswerBody,
@@ -185,11 +192,6 @@
   .gate-command {
     margin: 6px 0 4px;
   }
-  .gate-command-summary {
-    cursor: pointer;
-    color: var(--text-dim);
-    font-size: 0.85em;
-  }
   .gate-command-text {
     margin: 4px 0 0;
     padding: 6px 8px;
@@ -209,6 +211,7 @@
   .verdict-option-row {
     display: flex;
     align-items: baseline;
+    justify-content: flex-start;
     gap: 6px;
     padding: 5px 10px;
     border: 1px solid var(--stroke, #444);
@@ -219,10 +222,13 @@
     text-align: left;
     font: inherit;
   }
-  .verdict-option-row:hover:not(:disabled) {
+  .verdict-option-row:hover:not(:disabled):not([aria-disabled="true"]) {
     border-color: var(--accent, #e8833a);
+    background: var(--z0);
+    color: var(--text);
   }
-  .verdict-option-row:disabled {
+  .verdict-option-row:disabled,
+  .verdict-option-row[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;
   }
@@ -246,6 +252,9 @@
     color: var(--text);
   }
   .verdict-free-send {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
     padding: 4px 12px;
     border: 1px solid var(--stroke, #444);
     border-radius: 6px;
@@ -254,7 +263,12 @@
     cursor: pointer;
     font: inherit;
   }
-  .verdict-free-send:disabled {
+  .verdict-free-send:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--z0);
+    color: var(--text);
+  }
+  .verdict-free-send:disabled,
+  .verdict-free-send[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;
   }
