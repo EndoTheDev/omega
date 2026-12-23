@@ -372,4 +372,9 @@
   .msg-retry {
     min-height: 16px;
   }
+  /* the kit hover outranks main.css: fork and retry keep their accent hover ink */
+  .msg-fork:hover:not(:disabled):not([aria-disabled="true"]),
+  .msg-retry:hover:not(:disabled):not([aria-disabled="true"]) {
+    color: var(--accent);
+  }
 </style>

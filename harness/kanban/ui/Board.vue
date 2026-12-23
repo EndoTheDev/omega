@@ -2170,6 +2170,11 @@
     font-size: 11px;
     padding: 0 3px;
   }
+  /* the kit hover outranks main.css: the card's move glyphs keep their raised fill */
+  .icon-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--z1-raised);
+    color: var(--text);
+  }
 
   .board.narrow {
     overflow-y: auto;

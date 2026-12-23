@@ -51,3 +51,18 @@
     (e: "close"): void;
   }>();
 </script>
+
+<style scoped>
+  /* the kit hover outranks main.css (.win-cell / .win-close), so the square cell's
+     radius, pressed fill and the close cell's danger hover are restated here */
+  .win-cell {
+    border-radius: 0;
+  }
+  .win-cell:active:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--stroke);
+  }
+  .win-close:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--err);
+    color: white;
+  }
+</style>

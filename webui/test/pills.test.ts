@@ -613,3 +613,12 @@ describe("shared list-keyboard grammar (no duplication)", () => {
     assert.ok(composer.includes("clampIndex"), "the composer list nav rides clampIndex");
   });
 });
+
+describe("ReferencePill.vue: the pill keeps its accent hover ink over the kit", () => {
+  it("a scoped twin restates the hover ink main.css paints", () => {
+    assert.match(
+      pill,
+      /\.ref-pill:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*color:\s*var\(--accent\)/,
+    );
+  });
+});

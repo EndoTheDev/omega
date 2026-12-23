@@ -233,3 +233,18 @@ describe("the squeeze: the ladder owns it, no label ever dies mid-word", () => {
     assert.match(css, /\.plus-btn\s*\{[^}]*flex: none/);
   });
 });
+
+describe("the composer's and the picker's buttons keep their own hover paint over the kit", () => {
+  it("the attachment remove restates its accent ink", () => {
+    assert.match(
+      composer,
+      /\.attach-remove:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*color:\s*var\(--accent\)/,
+    );
+  });
+  it("the model section head restates its raised fill", () => {
+    assert.match(
+      modelSelect,
+      /\.model-sec-head:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*background:\s*var\(--z1-raised\)/,
+    );
+  });
+});

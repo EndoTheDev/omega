@@ -73,3 +73,10 @@
     }
   }
 </script>
+
+<style scoped>
+  /* the kit hover outranks main.css (.ref-pill) on the ink of the accent kinds */
+  .ref-pill:hover:not(:disabled):not([aria-disabled="true"]) {
+    color: var(--accent);
+  }
+</style>

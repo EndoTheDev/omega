@@ -685,6 +685,11 @@
     background: none;
     color: var(--accent);
   }
+  /* the kit hover outranks main.css: the section head keeps its raised fill */
+  .model-sec-head:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--z1-raised);
+    color: var(--text);
+  }
   .model-foot-btn[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;

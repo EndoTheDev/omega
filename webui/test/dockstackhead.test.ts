@@ -138,4 +138,11 @@ describe("one header row per member", () => {
       "a collapsed member hides its body (display:none leaves the tab order)",
     );
   });
+
+  it("the strip's chips keep their raised hover fill over the kit hover", () => {
+    assert.match(
+      pane,
+      /\.dock-tab-new:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\),\s*\n\s*\.dock-tab-btn:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*background:\s*var\(--z1-raised\)/,
+    );
+  });
 });

@@ -436,3 +436,23 @@ describe("the chrome announcement the host's frame rule waits for", () => {
     assert.match(src, /desktop\.value = true;/, "the lane renders on every desktop page, not only where the native route is on");
   });
 });
+
+describe("WindowControls.vue: the scoped twins keep the title bar's paint over the kit hover", () => {
+  const src = read("app/components/shell/WindowControls.vue");
+
+  it("keeps the square cells square and the pressed fill", () => {
+    assert.match(src, /\.win-cell\s*\{[^}]*border-radius:\s*0;/);
+    assert.match(
+      src,
+      /\.win-cell:active:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*background:\s*var\(--stroke\)/,
+      "the pressed fill outranks the kit hover",
+    );
+  });
+
+  it("keeps the close cell's danger hover", () => {
+    assert.match(
+      src,
+      /\.win-close:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*background:\s*var\(--err\)/,
+    );
+  });
+});

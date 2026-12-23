@@ -1073,4 +1073,10 @@
   .dock-menu-btn.danger {
     --band-tool-tone: var(--err, var(--accent));
   }
+  /* the kit hover outranks main.css: the strip's chips keep their raised fill */
+  .dock-tab-new:hover:not(:disabled):not([aria-disabled="true"]),
+  .dock-tab-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--z1-raised);
+    color: var(--text);
+  }
 </style>

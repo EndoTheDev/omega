@@ -1170,6 +1170,10 @@
     background: transparent;
     color: var(--accent);
   }
+  /* the kit hover outranks main.css: the strip's remove keeps its accent ink */
+  .attach-remove:hover:not(:disabled):not([aria-disabled="true"]) {
+    color: var(--accent);
+  }
   .send {
     --band-tool-tone: var(--z0);
     font: inherit;

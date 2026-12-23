@@ -1218,3 +1218,11 @@ test("the lane's default assignee is set and cleared from the header menu", () =
   const clear = boardVue.slice(boardVue.indexOf("function clearLaneAssignee"));
   assert.match(clear.slice(0, clear.indexOf("\n  }")), /saveLaneAssignee\(status, ""\)/, "clearing sends the empty seed");
 });
+
+test("Board.vue: the card's move glyphs keep their raised hover fill over the kit", () => {
+  const boardVue = readFileSync(join(uiRoot, "..", "harness", "kanban", "ui", "Board.vue"), "utf8");
+  assert.match(
+    boardVue,
+    /\.icon-btn:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*background:\s*var\(--z1-raised\)/,
+  );
+});
