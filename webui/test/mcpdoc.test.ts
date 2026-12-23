@@ -29,7 +29,7 @@ test("the panel's + opens the entry form in create mode - never the yaml editor"
   const src = panel();
   assert.match(
     src,
-    /aria-label="add mcp server"[\s\S]{0,120}@click="startNew"/,
+    /label="add mcp server"[\s\S]{0,120}@click="startNew"/,
     "the + fires the creator",
   );
   assert.match(
@@ -77,8 +77,8 @@ test("the creator's round trip: an empty draft saves through POST /mcp/save", as
 
 test("the + sits in the band beside refresh, the cron tab's placement", () => {
   const src = panel();
-  assert.match(src, /<TabBand[\s\S]*?aria-label="refresh mcp servers"[\s\S]*?aria-label="add mcp server"/);
-  assert.match(src, /aria-label="add mcp server"[\s\S]{0,160}<Icon\s+name="plus"/, "the plus glyph");
+  assert.match(src, /<TabBand[\s\S]*?label="refresh mcp servers"[\s\S]*?label="add mcp server"/);
+  assert.match(src, /label="add mcp server"[\s\S]{0,160}icon="plus"/, "the plus glyph");
   assert.match(src, /:disabled="!docWritable"/, "no document, no add");
 });
 

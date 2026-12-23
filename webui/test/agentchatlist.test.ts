@@ -932,7 +932,7 @@ describe("the merged list, mounted", () => {
     assert.ok(pinnedAt > 0 && firstAgentAt > 0 && pinnedAt < firstAgentAt, "Pinned stands before the first agent");
     assert.match(
       listSrc,
-      /class="agentchat-pinned">\s*<div class="agentchat-pinned-head">\s*<button\s+class="agentchat-chevron"[\s\S]{0,260}@click\.stop="togglePinned">[\s\S]{0,400}<span class="agentchat-pinned-title">Pinned<\/span>/,
+      /class="agentchat-pinned">\s*<div class="agentchat-pinned-head">\s*<BandButton\s+class="agentchat-chevron"[\s\S]{0,260}@click\.stop="togglePinned">[\s\S]{0,400}<span class="agentchat-pinned-title">Pinned<\/span>/,
       "the group is named Pinned and carries the same arrow as the agent rows",
     );
     const pinnedBlock = listSrc.slice(pinnedAt, listSrc.indexOf('<template\n          v-for="group in groups"'));
@@ -955,7 +955,7 @@ describe("the merged list, mounted", () => {
     assert.equal(m.state.pinnedShown, true);
     assert.match(
       listSrc,
-      /<div class="agentchat-pinned-head">\s*<button\s+class="agentchat-chevron"[\s\S]{0,260}@click\.stop="togglePinned">[\s\S]{0,400}<span class="agentchat-pinned-title">Pinned<\/span>/,
+      /<div class="agentchat-pinned-head">\s*<BandButton\s+class="agentchat-chevron"[\s\S]{0,260}@click\.stop="togglePinned">[\s\S]{0,400}<span class="agentchat-pinned-title">Pinned<\/span>/,
       "the Pinned head carries the same chevron as the agent rows",
     );
     assert.match(listSrc, /<ul\s+v-if="pinnedShown"\s+class="agentchat-chats">/, "the pinned rows render only while shown");
@@ -987,7 +987,7 @@ describe("the merged list, mounted", () => {
     assert.equal(m.state.pinnedChats.some((c) => c.archived), false, "archived chats stay out of Pinned");
     assert.match(
       listSrc,
-      /v-if="archivedChats\.length > 0"[\s\S]{0,260}Show archived chats \(\{\{ archivedChats\.length \}\}\)/,      "the line names the count",
+      /v-if="archivedChats\.length > 0"[\s\S]{0,520}Show archived chats \(\{\{ archivedChats\.length \}\}\)/,      "the line names the count",
     );
     assert.match(listSrc, /v-if="archivedChats\.length > 0"/, "no archived chat: the line is not shown");
     assert.match(

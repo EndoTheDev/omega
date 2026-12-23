@@ -259,8 +259,8 @@ describe("the door and the pane's wiring", () => {
   });
 
   it("the plus button and the row's edit action both ride the one door", () => {
-    assert.match(panel, /aria-label="add cron job"[\s\S]{0,120}@click="openCronForm\(\)"/, "the plus opens the create form pane");
-    assert.match(panel, /:aria-label="`edit cron job \$\{j\.name\}`"[\s\S]{0,80}@click="openCronForm\(j\.name\)"/, "the row's edit opens the pane pre-filled");
+    assert.match(panel, /label="add cron job"[\s\S]{0,120}@click="openCronForm\(\)"/, "the plus opens the create form pane");
+    assert.match(panel, /:label="`edit cron job \$\{j\.name\}`"[\s\S]{0,220}@click="openCronForm\(j\.name\)"/, "the row's edit opens the pane pre-filled");
     assert.match(
       panel,
       /new CustomEvent\(CRON_FORM_OPEN_EVENT, \{ detail: \{ name \} \}\)/,

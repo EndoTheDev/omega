@@ -476,22 +476,22 @@ test("app.vue binds the tab from the tabs manifest, never a hardcoded import", (
 test("the band carries the three toggles plus the clear action, aria-pressed throughout", () => {
   assert.ok(sfc.includes('title="Logs"'), "the universal band");
   assert.ok(sfc.includes('class="band-tool obs-chip obs-scope"'), "the session scope chip");
-  assert.ok(sfc.includes('aria-label="toggle errors only"'), "the errors-only chip");
+  assert.ok(sfc.includes('label="toggle errors only"'), "the errors-only chip");
   assert.ok(sfc.includes('class="band-tool obs-chip obs-tail"'), "the tail view chip");
   assert.ok(sfc.includes('class="band-tool obs-chip obs-clear"'), "the clear action");
   assert.ok(!sfc.includes('aria-pressed="clear'), "clear is an action, never a toggle");
   assert.ok(sfc.includes(':disabled="tailOpen || !events.length"'), "nothing to clear in the tail view");
   assert.ok(sfc.includes(':disabled="!session"'), "a shell with no open session cannot scope");
   // three toggle bindings in the band + the strip's ONE binding repeated per source chip
-  assert.equal(sfc.split(':aria-pressed=').length - 1, 4, "every toggle says its state; no others do");
+  assert.equal(sfc.split(':pressed=').length - 1, 4, "every toggle says its state; no others do");
 });
 
 test("the source strip is one toggle per source, multi-select", () => {
   assert.ok(sfc.includes('class="obs-sources"'), "the source family's own row");
   assert.ok(sfc.includes('role="toolbar"'), "a toolbar, like the band's action seat");
   assert.ok(sfc.includes('v-for="s in SOURCES"'), "the chips come from the closed vocabulary");
-  assert.ok(sfc.includes(':aria-pressed="sourceOn(s)"'), "each chip is a toggle");
-  assert.ok(sfc.includes(':aria-label="\'toggle \' + s + \' records\'"'), "a name per source");
+  assert.ok(sfc.includes(':pressed="sourceOn(s)"'), "each chip is a toggle");
+  assert.ok(sfc.includes(':label="\'toggle \' + s + \' records\'"'), "a name per source");
   assert.ok(sfc.includes("new Set(SOURCES)"), "every source starts ON - the unfiltered stream");
   assert.ok(sfc.includes("v-if=\"!tailOpen\""), "the family belongs to the stream view, not the tail");
   // the strip is styled from the existing ladder: no invented colors

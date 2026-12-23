@@ -87,10 +87,11 @@
           class="board-empty-input"
           placeholder="board name (a-z, 0-9, - or _)"
           aria-label="new board name" />
-        <button
+        <BandButton
           class="board-empty-btn"
           type="submit"
-          :disabled="!newBoardName.trim()">create board</button>
+          label="create board"
+          :disabled="!newBoardName.trim()">create board</BandButton>
       </form>
     </div>
     <div
@@ -268,10 +269,11 @@
               label="priority (higher = more urgent)"
               @update:model-value="createPriority = $event" />
             <div class="col-create-actions">
-              <button
+              <BandButton
                 class="col-add-btn"
                 type="submit"
-                :disabled="!createTitle.trim()">add</button>
+                label="add"
+                :disabled="!createTitle.trim()">add</BandButton>
               <BandButton
                 class="col-create-cancel"
                 label="cancel"
@@ -1698,7 +1700,8 @@
     border-radius: var(--r-chip);
     background: none;
   }
-  .board-empty-btn:disabled {
+  .board-empty-btn:disabled,
+  .board-empty-btn[aria-disabled="true"] {
     opacity: 0.35;
     cursor: default;
   }
@@ -2000,7 +2003,8 @@
     font-size: 12px;
     padding: 4px 8px;
   }
-  .col-add-btn:disabled {
+  .col-add-btn:disabled,
+  .col-add-btn[aria-disabled="true"] {
     opacity: 0.35;
     cursor: default;
   }

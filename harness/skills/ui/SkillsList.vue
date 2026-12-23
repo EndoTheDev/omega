@@ -10,25 +10,21 @@
           v-model="query"
           placeholder="Search skills" />
       </div>
-      <button
+      <BandButton
         class="band-tool"
+        label="refresh skills"
         title="refresh"
-        aria-label="refresh skills"
+        icon="refresh"
+        :icon-size="13"
         :disabled="refreshing"
-        @click="refresh">
-        <Icon
-          name="refresh"
-          :size="13" />
-      </button>
-      <button
+        @click="refresh" />
+      <BandButton
         class="band-tool"
+        label="add skill"
         title="add skill"
-        aria-label="add skill"
-        @click="startNew">
-        <Icon
-          name="plus"
-          :size="13" />
-      </button>
+        icon="plus"
+        :icon-size="13"
+        @click="startNew" />
     </TabBand>
     <!-- the editor panel: one at a time, above the rows, so scrolling never moves it mid-edit. -->
     <div
@@ -66,25 +62,28 @@
           v-if="editor.error"
           class="skill-editor-error">{{ editor.error }}</p>
         <div class="skill-editor-actions">
-          <button
+          <BandButton
             class="skill-editor-btn primary"
+            :label="editor.busy ? 'saving...' : 'save skill'"
             :disabled="editor.busy"
             @click="commitEditor">
             {{ editor.busy ? "saving..." : "save skill" }}
-          </button>
-          <button
+          </BandButton>
+          <BandButton
             class="skill-editor-btn"
+            label="cancel"
             :disabled="editor.busy"
             @click="cancelEditor">
             cancel
-          </button>
-          <button
+          </BandButton>
+          <BandButton
             v-if="!editor.creating"
             class="skill-editor-btn danger"
+            :label="editor.armedDelete ? 'confirm delete?' : 'delete skill'"
             :disabled="editor.busy"
             @click="onDeleteFromEditor">
             {{ editor.armedDelete ? "confirm delete?" : "delete skill" }}
-          </button>
+          </BandButton>
         </div>
       </template>
     </div>
@@ -113,15 +112,12 @@
         @toggle="onToggle"
         @open="openSkill">
         <template #side="{ row }">
-          <button
+          <BandButton
             class="band-tool skill-edit-ctrl"
-            type="button"
-            :aria-label="`edit skill ${row.name}`"
-            @click="startEdit(row.name)">
-            <Icon
-              name="pencil"
-              :size="13" />
-          </button>
+            :label="`edit skill ${row.name}`"
+            icon="pencil"
+            :icon-size="13"
+            @click="startEdit(row.name)" />
         </template>
       </RegistryList>
     </div>
@@ -130,6 +126,7 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+  import BandButton from "~/components/ui/BandButton.vue";
   import { isNarrowWidth } from "./narrow";
   import { refreshSkills, type SkillInfo } from "./refresh";
   import { filterSearchableRows } from "./search";
@@ -507,14 +504,28 @@
     padding: 3px 10px;
     cursor: pointer;
   }
-  .skill-editor-btn:hover {
+  .skill-editor-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
+    color: inherit;
     border-color: var(--text, currentColor);
   }
   .skill-editor-btn.primary {
     background: var(--bg-elev, rgba(128, 128, 128, 0.12));
   }
+  .skill-editor-btn.primary:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--z2);
+    color: var(--text);
+  }
   .skill-editor-btn.danger {
+    --band-tool-tone: var(--danger, currentColor);
     color: var(--danger, #e5484d);
+  }
+  .skill-editor-btn.danger:hover:not(:disabled):not([aria-disabled="true"]) {
+    color: var(--danger, currentColor);
+  }
+  .skill-editor-btn[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
   }
   .skill-edit-ctrl {
     margin-right: 2px;

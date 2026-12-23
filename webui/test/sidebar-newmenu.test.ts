@@ -19,7 +19,7 @@ describe("the left bar's new-chat doors (the merged list)", () => {
   it("every agent row carries its own plus, named for that agent", () => {
     assert.match(list, /class="icon-btn agentchat-plus"/, "the plus is on the row");
     assert.match(list, /:title="`New chat with \$\{group\.agent\.name\}`"/, "the tooltip names the agent");
-    assert.match(list, /:aria-label="`New chat with \$\{group\.agent\.name\}`"/, "the reader name matches");
+    assert.match(list, /:label="`New chat with \$\{group\.agent\.name\}`"/, "the reader name matches");
     assert.match(list, /@click\.stop="newChat\(group\.agent\.name\)"/, "the click never opens the agent row");
     assert.equal((list.match(/class="icon-btn agentchat-plus"/g) ?? []).length, 1, "one plus per row");
   });

@@ -47,12 +47,13 @@
             class="files-add-name"
             :placeholder="creating === 'file' ? 'new file name' : creating === 'folder' ? 'new folder name' : 'new name'"
             aria-label="new node name" />
-          <button
+          <BandButton
             type="submit"
             class="files-add-go"
+            :label="creating === 'file' ? 'create file' : creating === 'folder' ? 'create folder' : 'rename'"
             :disabled="!createName.trim() || creatingBusy">
             {{ creating === "file" ? "create file" : creating === "folder" ? "create folder" : "rename" }}
-          </button>
+          </BandButton>
         </form>
         <p
           v-if="toolError"
@@ -360,10 +361,12 @@
     color: var(--text-dim);
     cursor: pointer;
   }
-  .files-add-go:hover:not(:disabled) {
+  .files-add-go:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: transparent;
     color: var(--text);
   }
-  .files-add-go:disabled {
+  .files-add-go:disabled,
+  .files-add-go[aria-disabled="true"] {
     opacity: 0.4;
     cursor: default;
   }

@@ -2669,6 +2669,6 @@
   }
   .confirm-danger:hover:not(:disabled):not([aria-disabled="true"]) {
     background: var(--err);
-    color: var(--text-on-accent, #fff);
+    color: white;
   }
 </style>

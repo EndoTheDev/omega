@@ -7,7 +7,7 @@
   <Button
     ref="btn"
     class="band-tool kit-tool"
-    type="button"
+    :type="type"
     :disabled="disabled"
     :focusable-when-disabled="disabled || undefined"
     :aria-label="label"
@@ -45,8 +45,10 @@
       pressed?: boolean;
       disabled?: boolean;
       tone?: "plain" | "danger";
+      /** the native button type; a form's submit seat passes submit */
+      type?: "button" | "submit" | "reset";
     }>(),
-    { iconSize: 13, disabled: false, tone: "plain", pressed: undefined },
+    { iconSize: 13, disabled: false, tone: "plain", pressed: undefined, type: "button" },
   );
 
   const emit = defineEmits<{

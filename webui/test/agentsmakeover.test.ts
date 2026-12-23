@@ -539,8 +539,8 @@ test("every list carries its count line and the two all on / all off buttons", (
   assert.equal((panelSrc.match(/>all off</g) ?? []).length, 8, "one all off per list");
   assert.match(
     panelSrc,
-    /<button type="button" class="agents-mini-btn" @click="setCreateTools\(false\)">all off<\/button>/,
-    "the buttons are type=button: a click never saves the form",
+    /<BandButton class="agents-mini-btn" label="all off" @click="setCreateTools\(false\)">all off<\/BandButton>/,
+    "the buttons ride the kit button (type=button by default: a click never saves the form)",
   );
 });
 

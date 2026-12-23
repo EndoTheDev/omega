@@ -15,16 +15,14 @@
           v-model="query"
           placeholder="Search tools" />
       </div>
-      <button
+      <BandButton
         class="band-tool"
+        label="refresh tools"
         title="refresh"
-        aria-label="refresh tools"
+        icon="refresh"
+        :icon-size="13"
         :disabled="refreshing"
-        @click="refresh">
-        <Icon
-          name="refresh"
-          :size="13" />
-      </button>
+        @click="refresh" />
     </TabBand>
     <div class="tools-body">
       <p
@@ -61,18 +59,17 @@
             <div
               class="reg-row-head"
               @click="onHeadClick($event, g.name)">
-              <button
+              <BandButton
                 class="tool-group-expander reg-row-lead"
-                type="button"
+                :label="isOpen(g.name) ? `collapse ${g.name}` : `expand ${g.name}`"
                 :aria-expanded="isOpen(g.name)"
-                :aria-label="isOpen(g.name) ? `collapse ${g.name}` : `expand ${g.name}`"
                 @click.stop="flipGroup(g.name)">
                 <Icon
                   class="registry-expander-icon"
                   :class="{ open: isOpen(g.name) }"
                   name="chevron-right"
                   :size="12" />
-              </button>
+              </BandButton>
               <div class="reg-row-main">
                 <div class="reg-row-name-line">
                   <span class="reg-row-name">{{ g.name }}</span>
@@ -146,6 +143,7 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+  import BandButton from "~/components/ui/BandButton.vue";
   import { isNarrowWidth } from "./narrow";
   import {
     builtinRows,
@@ -345,6 +343,10 @@
     padding: 0;
   }
   .tool-group-expander {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 0;
     border: none;
     background: none;
     color: inherit;
@@ -352,7 +354,8 @@
     cursor: pointer;
     padding: 0 2px;
   }
-  .tool-group-expander:hover {
+  .tool-group-expander:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
     opacity: 0.9;
   }
   .registry-expander-icon {

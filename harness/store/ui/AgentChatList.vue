@@ -50,10 +50,9 @@
           v-if="pinnedChats.length > 0"
           class="agentchat-pinned">
           <div class="agentchat-pinned-head">
-            <button
+            <BandButton
               class="agentchat-chevron"
-              type="button"
-              :aria-label="pinnedShown ? 'Collapse Pinned' : 'Expand Pinned'"
+              :label="pinnedShown ? 'Collapse Pinned' : 'Expand Pinned'"
               :aria-expanded="pinnedShown"
               @click.stop="togglePinned">
               <Icon
@@ -61,7 +60,7 @@
                 :class="{ open: pinnedShown }"
                 name="chevron-down"
                 :size="12" />
-            </button>
+            </BandButton>
             <span class="agentchat-pinned-title">Pinned</span>
           </div>
           <ul
@@ -133,9 +132,9 @@
               @keydown.enter="onAgentRowKey($event, group.agent.name)"
               @keydown.space.prevent="onAgentRowKey($event, group.agent.name)"
               @contextmenu="onAgentMenu($event, group.agent)">
-              <button
+              <BandButton
                 class="agentchat-chevron"
-                :aria-label="chatsShown(group.agent.name) ? `Collapse ${group.agent.name}` : `Expand ${group.agent.name}`"
+                :label="chatsShown(group.agent.name) ? `Collapse ${group.agent.name}` : `Expand ${group.agent.name}`"
                 :aria-expanded="chatsShown(group.agent.name)"
                 @click.stop="toggleAgent(group.agent.name)">
                 <Icon
@@ -143,7 +142,7 @@
                   :class="{ open: chatsShown(group.agent.name) }"
                   name="chevron-down"
                   :size="12" />
-              </button>
+              </BandButton>
               <span class="agentchat-name">{{ group.agent.name }}</span>
               <span
                 class="agentchat-acting"
@@ -153,25 +152,23 @@
                 class="agentchat-main-badge"
                 title="the main agent - the home at the daemon's root">main</span>
               <span class="agentchat-desc">{{ agentDescriptionText(group.agent) }}</span>
-              <button
+              <BandButton
                 class="icon-btn agentchat-plus"
                 :class="{ 'door-dimmed': plusDimmed(group.agent.name) }"
+                :label="`New chat with ${group.agent.name}`"
+                :title="`New chat with ${group.agent.name}`"
                 :aria-disabled="plusDimmed(group.agent.name) || undefined"
                 :tabindex="plusDimmed(group.agent.name) ? -1 : undefined"
-                :title="`New chat with ${group.agent.name}`"
-                :aria-label="`New chat with ${group.agent.name}`"
-                @click.stop="newChat(group.agent.name)">
-                <Icon
-                  name="plus"
-                  :size="13" />
-              </button>
-              <button
+                icon="plus"
+                :icon-size="13"
+                @click.stop="newChat(group.agent.name)" />
+              <BandButton
                 class="icon-btn agentchat-menu"
+                label="Agent menu"
                 title="Agent menu"
-                aria-label="Agent menu"
                 @click.stop="onAgentMenu($event, group.agent)">
                 …
-              </button>
+              </BandButton>
             </div>
             <div
               v-if="confirmDelete === group.agent.name"
@@ -179,19 +176,19 @@
               @click.stop>
               <p class="agentchat-confirm-text">{{ deleteConfirmText(group.agent) }}</p>
               <div class="agentchat-confirm-actions">
-                <button
-                  type="button"
+                <BandButton
                   class="agentchat-confirm-go"
+                  :label="deleting === group.agent.name ? 'deleting…' : 'delete the home'"
                   :disabled="deleting === group.agent.name"
                   @click.stop="deleteAgent(group.agent.name)">
                   {{ deleting === group.agent.name ? "deleting…" : "delete the home" }}
-                </button>
-                <button
-                  type="button"
+                </BandButton>
+                <BandButton
                   class="agentchat-confirm-cancel"
+                  label="cancel"
                   @click.stop="confirmDelete = ''">
                   cancel
-                </button>
+                </BandButton>
               </div>
             </div>
             <p
@@ -258,20 +255,22 @@
                 <li
                   v-if="hasMoreChats(group)"
                   class="agentchat-more-row">
-                  <button
+                  <BandButton
                     class="agentchat-more"
+                    label="Show 5 more"
                     @click.stop="showMore(group.agent.name)">
                     Show 5 more
-                  </button>
+                  </BandButton>
                 </li>
                 <li
                   v-if="hasLessChats(group)"
                   class="agentchat-more-row">
-                  <button
+                  <BandButton
                     class="agentchat-more"
+                    label="Show 5 less"
                     @click.stop="showLess(group.agent.name)">
                     Show 5 less
-                  </button>
+                  </BandButton>
                 </li>
               </template>
             </ul>
@@ -280,13 +279,13 @@
         <li
           v-if="archivedChats.length > 0"
           class="agentchat-archived-toggle-row">
-          <button
-            type="button"
+          <BandButton
             class="agentchat-archived-toggle"
+            :label="`Show archived chats (${archivedChats.length})`"
             :aria-expanded="archivedShown"
             @click.stop="toggleArchived">
             Show archived chats ({{ archivedChats.length }})
-          </button>
+          </BandButton>
         </li>
         <li
           v-if="archivedShown && archivedChats.length > 0"
@@ -1102,6 +1101,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    min-height: 0;
     width: 16px;
     padding: 0;
     background: none;
@@ -1207,6 +1207,10 @@
     padding: 2px 6px;
   }
   .agentchat-archived-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 0;
     background: none;
     border: 0;
     color: var(--text-dim);
@@ -1216,7 +1220,8 @@
     text-decoration: underline dotted;
     cursor: pointer;
   }
-  .agentchat-archived-toggle:hover {
+  .agentchat-archived-toggle:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
     color: var(--text);
   }
   .agentchat-newbar {
@@ -1402,6 +1407,10 @@
     padding: 2px 6px;
   }
   .agentchat-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 0;
     background: none;
     border: 0;
     color: var(--text-dim);
@@ -1411,7 +1420,8 @@
     text-decoration: underline dotted;
     cursor: pointer;
   }
-  .agentchat-more:hover {
+  .agentchat-more:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
     color: var(--text);
   }
   .agentchat-nochats,
@@ -1447,6 +1457,7 @@
     gap: 6px;
   }
   .agentchat-confirm-go {
+    --band-tool-tone: var(--err);
     background: none;
     border: 1px solid var(--err);
     border-radius: 6px;
@@ -1455,6 +1466,14 @@
     font-size: 10px;
     padding: 3px 10px;
     cursor: pointer;
+  }
+  .agentchat-confirm-go:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
+    color: var(--err);
+  }
+  .agentchat-confirm-go[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
   }
   .agentchat-confirm-cancel {
     background: none;

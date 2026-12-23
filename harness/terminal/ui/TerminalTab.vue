@@ -5,22 +5,22 @@
     <div class="terminal-toolbar">
       <span class="terminal-state" :class="{ dead }">{{ stateLine }}</span>
       <span class="terminal-tools">
-        <button
+        <BandButton
           v-if="dead"
           class="terminal-btn"
-          aria-label="restart terminal"
+          label="restart terminal"
           title="New shell"
-          @click="open">
-          <Icon name="refresh" />
-        </button>
-        <button
+          icon="refresh"
+          :icon-size="14"
+          @click="open" />
+        <BandButton
           v-else
           class="terminal-btn"
-          aria-label="kill terminal"
+          label="kill terminal"
           title="Kill shell"
-          @click="kill">
-          <Icon name="trash" />
-        </button>
+          icon="trash"
+          :icon-size="14"
+          @click="kill" />
       </span>
     </div>
     <div ref="host" class="terminal-host"></div>
@@ -30,6 +30,7 @@
 
 <script setup lang="ts">
   import { onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+  import BandButton from "~/components/ui/BandButton.vue";
   import "@xterm/xterm/css/xterm.css";
   import { Terminal } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
@@ -360,6 +361,7 @@
     gap: 4px;
   }
   .terminal-btn {
+    min-height: 0;
     background: none;
     border: none;
     cursor: pointer;

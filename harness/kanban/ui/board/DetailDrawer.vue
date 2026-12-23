@@ -47,10 +47,11 @@
         class="drawer-edit-input"
         aria-label="edit title"
         @keydown.esc.prevent="cancelTitleEdit" />
-      <button
+      <BandButton
         type="submit"
         class="drawer-save"
-        :disabled="!titleDraft.trim()">save</button>
+        label="save"
+        :disabled="!titleDraft.trim()">save</BandButton>
       <BandButton
         class="drawer-cancel"
         label="cancel"
@@ -89,9 +90,10 @@
         aria-label="edit body"
         @keydown.esc.prevent="cancelBodyEdit" />
       <div class="drawer-body-actions">
-        <button
+        <BandButton
           type="submit"
-          class="drawer-save">save</button>
+          class="drawer-save"
+          label="save">save</BandButton>
         <BandButton
           class="drawer-cancel"
           label="cancel"

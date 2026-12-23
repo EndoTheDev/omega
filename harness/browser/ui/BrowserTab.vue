@@ -5,26 +5,22 @@
     :class="{ narrow: narrow }">
     <!-- the URL row: back / forward / the address / reload. -->
     <div class="browser-bar">
-      <button
+      <BandButton
         class="band-tool"
-        :disabled="!canStep(nav, -1)"
-        aria-label="browser back"
+        label="browser back"
         title="back"
-        @click="step(-1)">
-        <Icon
-          name="nav-back"
-          :size="13" />
-      </button>
-      <button
+        icon="nav-back"
+        :icon-size="13"
+        :disabled="!canStep(nav, -1)"
+        @click="step(-1)" />
+      <BandButton
         class="band-tool"
-        :disabled="!canStep(nav, +1)"
-        aria-label="browser forward"
+        label="browser forward"
         title="forward"
-        @click="step(+1)">
-        <Icon
-          name="nav-forward"
-          :size="13" />
-      </button>
+        icon="nav-forward"
+        :icon-size="13"
+        :disabled="!canStep(nav, +1)"
+        @click="step(+1)" />
       <input
         v-model="urlInput"
         class="browser-url"
@@ -33,16 +29,14 @@
         aria-label="browser url"
         placeholder="paste a URL - https://…"
         @keydown.enter="go" />
-      <button
+      <BandButton
         class="band-tool"
-        :disabled="address === ''"
-        aria-label="reload page"
+        label="reload page"
         title="reload"
-        @click="reload">
-        <Icon
-          name="refresh"
-          :size="13" />
-      </button>
+        icon="refresh"
+        :icon-size="13"
+        :disabled="address === ''"
+        @click="reload" />
     </div>
 
     <!-- the empty state (the standard pattern, never a blank pane). -->
@@ -61,18 +55,18 @@
         It refuses embedding (X-Frame-Options) or did not load.
       </p>
       <div class="refused-actions">
-        <button
+        <BandButton
           class="browser-act"
-          aria-label="open in a new tab"
+          label="open in a new tab"
           @click="openExternal">
           open in a new tab
-        </button>
-        <button
+        </BandButton>
+        <BandButton
           class="browser-act"
-          aria-label="copy url"
+          :label="copied ? 'copied' : 'copy url'"
           @click="copyUrl">
           {{ copied ? "copied" : "copy URL" }}
-        </button>
+        </BandButton>
       </div>
     </div>
 
@@ -104,6 +98,7 @@
     type NavHistory,
   } from "./browserLogic";
   import { isNarrowWidth } from "./narrow";
+  import BandButton from "~/components/ui/BandButton.vue";
   // the ONE copy path - insecure-context-proof
   import { copyText } from "~/composables/clipboard";
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
@@ -404,6 +399,8 @@
     gap: 8px;
   }
   .browser-act {
+    --band-tool-tone: var(--accent);
+    font: inherit;
     font-size: 11px;
     padding: 4px 10px;
     border: 1px solid var(--stroke);
@@ -412,7 +409,8 @@
     color: var(--text);
     cursor: pointer;
   }
-  .browser-act:hover {
+  .browser-act:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: transparent;
     border-color: var(--accent);
     color: var(--accent);
   }

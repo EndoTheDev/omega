@@ -96,12 +96,11 @@
             <p
               v-if="!create.system_prompt"
               class="agents-field-note">{{ createInheritNote(mainScope, "system_prompt") }}</p>
-            <button
+            <BandButton
               v-else
-              type="button"
               class="agents-reset"
-              aria-label="inherit system prompt from main"
-              @click="create.system_prompt = ''">inherit from main</button>
+              label="inherit system prompt from main"
+              @click="create.system_prompt = ''">inherit from main</BandButton>
           </div>
           <div class="agents-editor-field">
             <div class="agents-field-head">
@@ -124,12 +123,11 @@
             <p
               v-if="!create.provider_instance"
               class="agents-field-note">{{ createInheritNote(mainScope, "provider.instance") }}</p>
-            <button
+            <BandButton
               v-else
-              type="button"
               class="agents-reset"
-              aria-label="inherit provider from main"
-              @click="create.provider_instance = ''">inherit from main</button>
+              label="inherit provider from main"
+              @click="create.provider_instance = ''">inherit from main</BandButton>
           </div>
           <div class="agents-editor-field">
             <div class="agents-field-head">
@@ -155,12 +153,11 @@
             <p
               v-if="!create.model_name"
               class="agents-field-note">{{ createModelNote }}</p>
-            <button
+            <BandButton
               v-else
-              type="button"
               class="agents-reset"
-              aria-label="inherit model from main"
-              @click="create.model_name = ''">inherit from main</button>
+              label="inherit model from main"
+              @click="create.model_name = ''">inherit from main</BandButton>
           </div>
           <div class="agents-editor-field">
             <div class="agents-field-head">
@@ -178,12 +175,11 @@
             <p
               v-if="!String(create.max_turns ?? '').trim()"
               class="agents-field-note">{{ createInheritNote(mainScope, "max_turns") }}</p>
-            <button
+            <BandButton
               v-else
-              type="button"
               class="agents-reset"
-              aria-label="inherit max turns from main"
-              @click="create.max_turns = ''">inherit from main</button>
+              label="inherit max turns from main"
+              @click="create.max_turns = ''">inherit from main</BandButton>
           </div>
           <div class="agents-editor-field">
             <span class="agents-field-label">one-tool mode</span>
@@ -214,8 +210,8 @@
               <span class="agents-field-label">features</span>
               <span class="agents-list-count">{{ agentCountLine("Features", createFeatureOn, createFeatures.length) }}</span>
               <span class="agents-list-actions">
-                <button type="button" class="agents-mini-btn" @click="setCreateFeatures(true)">all on</button>
-                <button type="button" class="agents-mini-btn" @click="setCreateFeatures(false)">all off</button>
+                <BandButton class="agents-mini-btn" label="all on" @click="setCreateFeatures(true)">all on</BandButton>
+                <BandButton class="agents-mini-btn" label="all off" @click="setCreateFeatures(false)">all off</BandButton>
               </span>
             </div>
             <div
@@ -238,8 +234,8 @@
               <span class="agents-field-label">tools</span>
               <span class="agents-list-count">{{ agentCountLine("Tools", createToolOn, createToolChoices.length) }}</span>
               <span class="agents-list-actions">
-                <button type="button" class="agents-mini-btn" @click="setCreateTools(true)">all on</button>
-                <button type="button" class="agents-mini-btn" @click="setCreateTools(false)">all off</button>
+                <BandButton class="agents-mini-btn" label="all on" @click="setCreateTools(true)">all on</BandButton>
+                <BandButton class="agents-mini-btn" label="all off" @click="setCreateTools(false)">all off</BandButton>
               </span>
             </div>
             <div
@@ -263,8 +259,8 @@
               <span class="agents-field-label">skills</span>
               <span class="agents-list-count">{{ agentCountLine("Skills", createSkillOn, createSkills.length) }}</span>
               <span class="agents-list-actions">
-                <button type="button" class="agents-mini-btn" @click="setCreateSkills(true)">all on</button>
-                <button type="button" class="agents-mini-btn" @click="setCreateSkills(false)">all off</button>
+                <BandButton class="agents-mini-btn" label="all on" @click="setCreateSkills(true)">all on</BandButton>
+                <BandButton class="agents-mini-btn" label="all off" @click="setCreateSkills(false)">all off</BandButton>
               </span>
             </div>
             <div
@@ -289,8 +285,8 @@
               <span class="agents-field-label">copy from the main agent</span>
               <span class="agents-list-count">{{ agentCountLine("Copy", createCopyOn, AGENT_INHERIT_KINDS.length) }}</span>
               <span class="agents-list-actions">
-                <button type="button" class="agents-mini-btn" @click="setCreateCopy(true)">all on</button>
-                <button type="button" class="agents-mini-btn" @click="setCreateCopy(false)">all off</button>
+                <BandButton class="agents-mini-btn" label="all on" @click="setCreateCopy(true)">all on</BandButton>
+                <BandButton class="agents-mini-btn" label="all off" @click="setCreateCopy(false)">all off</BandButton>
               </span>
             </div>
             <div
@@ -311,14 +307,15 @@
         </div>
       </div>
       <div class="agents-savebar">
-        <button
+        <BandButton
           class="agents-editor-btn primary"
           type="submit"
-          :disabled="!create.name.trim() || creating">{{ creating ? "creating…" : "create agent" }}</button>
-        <button
+          :label="creating ? 'creating…' : 'create agent'"
+          :disabled="!create.name.trim() || creating">{{ creating ? "creating…" : "create agent" }}</BandButton>
+        <BandButton
           class="agents-editor-btn"
-          type="button"
-          @click="cancelForm">cancel</button>
+          label="cancel"
+          @click="cancelForm">cancel</BandButton>
         <p
           v-if="createError"
           class="agents-editor-error">{{ createError }}</p>
@@ -363,12 +360,11 @@
               <p
                 v-if="!isDefaultForm && chipInherited(formName, 'system_prompt')"
                 class="agents-field-note">{{ fieldNote(formName, "system_prompt") }}</p>
-              <button
+              <BandButton
                 v-else-if="!isDefaultForm"
-                type="button"
                 class="agents-reset"
-                aria-label="inherit system prompt from main"
-                @click="resetField(formName, 'system_prompt')">inherit from main</button>
+                label="inherit system prompt from main"
+                @click="resetField(formName, 'system_prompt')">inherit from main</BandButton>
             </div>
 
             <div class="agents-editor-field">
@@ -393,12 +389,11 @@
               <p
                 v-if="!isDefaultForm && chipInherited(formName, 'provider.instance')"
                 class="agents-field-note">{{ fieldNote(formName, "provider.instance") }}</p>
-              <button
+              <BandButton
                 v-else-if="!isDefaultForm"
-                type="button"
                 class="agents-reset"
-                aria-label="inherit provider from main"
-                @click="resetField(formName, 'provider.instance')">inherit from main</button>
+                label="inherit provider from main"
+                @click="resetField(formName, 'provider.instance')">inherit from main</BandButton>
             </div>
 
             <div class="agents-editor-field">
@@ -426,12 +421,11 @@
               <p
                 v-if="!isDefaultForm && chipInherited(formName, 'provider.model_name')"
                 class="agents-field-note">{{ fieldNote(formName, "provider.model_name") }}</p>
-              <button
+              <BandButton
                 v-else-if="!isDefaultForm"
-                type="button"
                 class="agents-reset"
-                aria-label="inherit model from main"
-                @click="resetField(formName, 'provider.model_name')">inherit from main</button>
+                label="inherit model from main"
+                @click="resetField(formName, 'provider.model_name')">inherit from main</BandButton>
             </div>
 
             <div class="agents-editor-field">
@@ -451,12 +445,11 @@
               <p
                 v-if="!isDefaultForm && chipInherited(formName, 'max_turns')"
                 class="agents-field-note">{{ fieldNote(formName, "max_turns") }}</p>
-              <button
+              <BandButton
                 v-else-if="!isDefaultForm"
-                type="button"
                 class="agents-reset"
-                aria-label="inherit max turns from main"
-                @click="resetField(formName, 'max_turns')">inherit from main</button>
+                label="inherit max turns from main"
+                @click="resetField(formName, 'max_turns')">inherit from main</BandButton>
             </div>
 
             <div class="agents-editor-field">
@@ -491,8 +484,8 @@
                 <span class="agents-field-label">features</span>
                 <span class="agents-list-count">{{ agentCountLine("Features", editFeatureOn(formName), editFeatures.length) }}</span>
                 <span class="agents-list-actions">
-                  <button type="button" class="agents-mini-btn" @click="setEditFeatures(formName, true)">all on</button>
-                  <button type="button" class="agents-mini-btn" @click="setEditFeatures(formName, false)">all off</button>
+                  <BandButton class="agents-mini-btn" label="all on" @click="setEditFeatures(formName, true)">all on</BandButton>
+                  <BandButton class="agents-mini-btn" label="all off" @click="setEditFeatures(formName, false)">all off</BandButton>
                 </span>
               </div>
               <div
@@ -520,8 +513,8 @@
                 <span class="agents-field-label">tools</span>
                 <span class="agents-list-count">{{ agentCountLine("Tools", editToolOn(formName), toggleChoicesFor(formName).length) }}</span>
                 <span class="agents-list-actions">
-                  <button type="button" class="agents-mini-btn" @click="setEditTools(formName, true)">all on</button>
-                  <button type="button" class="agents-mini-btn" @click="setEditTools(formName, false)">all off</button>
+                  <BandButton class="agents-mini-btn" label="all on" @click="setEditTools(formName, true)">all on</BandButton>
+                  <BandButton class="agents-mini-btn" label="all off" @click="setEditTools(formName, false)">all off</BandButton>
                 </span>
               </div>
               <div
@@ -551,8 +544,8 @@
                 <span class="agents-field-label">skills</span>
                 <span class="agents-list-count">{{ agentCountLine("Skills", editSkillOn(formName), skillOptionsFor(formName).length) }}</span>
                 <span class="agents-list-actions">
-                  <button type="button" class="agents-mini-btn" @click="setEditSkills(formName, true)">all on</button>
-                  <button type="button" class="agents-mini-btn" @click="setEditSkills(formName, false)">all off</button>
+                  <BandButton class="agents-mini-btn" label="all on" @click="setEditSkills(formName, true)">all on</BandButton>
+                  <BandButton class="agents-mini-btn" label="all off" @click="setEditSkills(formName, false)">all off</BandButton>
                 </span>
               </div>
               <div
@@ -583,8 +576,8 @@
                 <span class="agents-field-label">copy from the main agent</span>
                 <span class="agents-list-count">{{ agentCountLine("Copy", editCopyOn(formName), AGENT_INHERIT_KINDS.length) }}</span>
                 <span class="agents-list-actions">
-                  <button type="button" class="agents-mini-btn" @click="setEditCopy(formName, true)">all on</button>
-                  <button type="button" class="agents-mini-btn" @click="setEditCopy(formName, false)">all off</button>
+                  <BandButton class="agents-mini-btn" label="all on" @click="setEditCopy(formName, true)">all on</BandButton>
+                  <BandButton class="agents-mini-btn" label="all off" @click="setEditCopy(formName, false)">all off</BandButton>
                 </span>
               </div>
               <div
@@ -605,20 +598,21 @@
           </div>
         </div>
         <div class="agents-savebar">
-          <button
+          <BandButton
             class="agents-editor-btn primary agents-edit-save"
             type="submit"
-            :disabled="saving === formName">{{ saving === formName ? "saving…" : "save agent" }}</button>
-          <button
+            :label="saving === formName ? 'saving…' : 'save agent'"
+            :disabled="saving === formName">{{ saving === formName ? "saving…" : "save agent" }}</BandButton>
+          <BandButton
             class="agents-editor-btn"
-            type="button"
-            @click="cancelForm">cancel</button>
-          <button
+            label="cancel"
+            @click="cancelForm">cancel</BandButton>
+          <BandButton
             v-if="!isDefaultForm"
             class="agents-editor-btn danger"
-            type="button"
-            aria-label="delete agent"
-            @click="onDeleteFromForm">{{ formDeleteArmed ? "confirm delete?" : "delete agent" }}</button>
+            label="delete agent"
+            :title="'delete agent'"
+            @click="onDeleteFromForm">{{ formDeleteArmed ? "confirm delete?" : "delete agent" }}</BandButton>
           <span
             v-if="!isDefaultForm && formDeleteArmed"
             class="agents-delete-confirm">{{ agentDeleteConfirm(formName, sessionCountOf(formName)) }}</span>
@@ -686,6 +680,7 @@ import type { ModelProviderSection } from "~/composables/omega";
 import { AUX_DEFAULT_VALUE, knobModelValue } from "~/composables/modelCatalog";
 import ModelSelect from "~/components/chat/ModelSelect.vue";
 import SwitchControl from "~/components/ui/SwitchControl.vue";
+import BandButton from "~/components/ui/BandButton.vue";
 import { PANEL_JSON_HEADERS, panelCheck, readPanelJSON } from "./panelJson.ts";
 
 const props = defineProps<{ formAgent?: string }>();
@@ -1338,6 +1333,7 @@ onMounted(() => {
   gap: 4px;
 }
 .agents-mini-btn {
+  min-height: 0;
   font: inherit;
   font-size: 10px;
   color: inherit;
@@ -1347,7 +1343,9 @@ onMounted(() => {
   padding: 1px 6px;
   cursor: pointer;
 }
-.agents-mini-btn:hover {
+.agents-mini-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: none;
+  color: inherit;
   border-color: var(--text, currentColor);
 }
 .agents-editor-field input,
@@ -1393,16 +1391,27 @@ onMounted(() => {
   padding: 3px 10px;
   cursor: pointer;
 }
-.agents-editor-btn:hover {
+.agents-editor-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: none;
+  color: inherit;
   border-color: var(--text, currentColor);
 }
 .agents-editor-btn.primary {
   background: var(--bg-elev, rgba(128, 128, 128, 0.12));
 }
+.agents-editor-btn.primary:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--z2);
+  color: var(--text);
+}
 .agents-editor-btn.danger {
+  --band-tool-tone: var(--err);
   color: var(--err);
 }
-.agents-editor-btn:disabled {
+.agents-editor-btn.danger:hover:not(:disabled):not([aria-disabled="true"]) {
+  color: var(--err);
+}
+.agents-editor-btn:disabled,
+.agents-editor-btn[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
 }
@@ -1460,6 +1469,10 @@ onMounted(() => {
 }
 .agents-reset {
   align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 0;
   background: none;
   border: none;
   color: var(--text-dim, #8a8a92);
@@ -1469,7 +1482,8 @@ onMounted(() => {
   padding: 0;
   text-decoration: underline dotted;
 }
-.agents-reset:hover {
+.agents-reset:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: none;
   color: var(--text);
 }
 /* the toggle + skills checkbox sets: columns across the form, fewer on a narrow pane. */
