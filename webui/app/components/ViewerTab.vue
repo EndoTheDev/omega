@@ -297,7 +297,7 @@
     tableResizeObserver?.disconnect();
     observedMd = root;
     tableResizeObserver = new ResizeObserver(() => {
-      reshareTableResize(root, { availPx: root.clientWidth });
+      reshareTableResize(root);
     });
     tableResizeObserver.observe(root);
   }

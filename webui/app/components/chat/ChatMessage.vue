@@ -264,7 +264,7 @@
     tableResizeObserver?.disconnect();
     observedRoot = root;
     tableResizeObserver = new ResizeObserver(() => {
-      reshareTableResize(root, { availPx: root.clientWidth, memory: tableWidthMemory });
+      reshareTableResize(root, { memory: tableWidthMemory });
     });
     tableResizeObserver.observe(root);
   }
@@ -274,7 +274,7 @@
       if (!root) return;
       decorateCodeblocks(root, collapsed);
       decorateTableResize(root, undefined, {
-        share: { availPx: root.clientWidth, memory: tableWidthMemory },
+        share: { memory: tableWidthMemory },
       });
       observeTablePane(root);
     });

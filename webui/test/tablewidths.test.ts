@@ -11,11 +11,13 @@ import {
   MD_COL_KEY_STEP_PX,
   MD_COL_MIN_PX,
   MD_CELL_CHROME_PX,
+  MD_TABLE_EDGE_PX,
   MD_TABLE_SCROLL_CLASS,
   columnShares,
   decorateTableResize,
   firstShareWidths,
   reshareTableResize,
+  tableBoxWidth,
   tableFingerprint,
   tableShareColumns,
 } from "../app/composables/mdtableresize.ts";
@@ -33,20 +35,21 @@ const read = (rel: string) => readFileSync(`${root}/${rel}`, "utf8");
 
 type Listener = (ev: unknown) => void;
 
-function makeClassList() {
-  const classes = new Set<string>();
-  return {
-    contains: (c: string) => classes.has(c),
-    add: (c: string) => {
-      classes.add(c);
-    },
-  };
-}
-
 class FakeNode {
   tagName: string;
-  className = "";
-  classList = makeClassList();
+  private classes = new Set<string>();
+  get className(): string {
+    return [...this.classes].join(" ");
+  }
+  set className(value: string) {
+    this.classes = new Set(String(value).split(/\s+/).filter(Boolean));
+  }
+  classList = {
+    contains: (c: string) => this.classes.has(c),
+    add: (c: string) => {
+      this.classes.add(c);
+    },
+  };
   attrs: Record<string, string> = {};
   listeners = new Map<string, Listener[]>();
   children: FakeNode[] = [];
@@ -56,6 +59,10 @@ class FakeNode {
   textContent = "";
   width = 0;
   doc: FakeDocument;
+
+  get clientWidth(): number {
+    return this.width;
+  }
 
   constructor(tag: string, doc: FakeDocument) {
     this.tagName = tag.toUpperCase();
@@ -180,17 +187,20 @@ function mountChatTable(
   const doc = new FakeDocument();
   const host = new FakeNode("div", doc);
   const table = buildTable(doc, spec);
-  host.append(table);
+  const wrap = new FakeNode("div", doc);
+  wrap.className = MD_TABLE_SCROLL_CLASS;
+  wrap.width = options.availPx ?? 600;
+  host.append(wrap);
+  wrap.append(table);
   decorateTableResize(host as unknown as HTMLElement, doc as unknown as Document, {
     share: {
-      availPx: options.availPx ?? 600,
       measureText: options.measureText ?? ((text) => text.length * 8),
       memory: options.memory,
     },
   });
   const cells = (table as unknown as { rows: { cells: FakeNode[] }[] }).rows[0]!.cells;
   const handle = (i: number) => cells[i]!.children[0]!;
-  return { doc, host, table, cells, handle };
+  return { doc, host, wrap, table, cells, handle };
 }
 
 function pointer(clientX: number) {
@@ -244,7 +254,13 @@ describe("the chat's markdown tables get handles after every render", () => {
   });
 
   it("wraps a chat table in its own scroll container", () => {
-    const { host, table } = mountChatTable(THREE_COLUMNS);
+    const doc = new FakeDocument();
+    const host = new FakeNode("div", doc);
+    const table = buildTable(doc, THREE_COLUMNS);
+    host.append(table);
+    decorateTableResize(host as unknown as HTMLElement, doc as unknown as Document, {
+      share: { measureText: (text) => text.length * 8 },
+    });
     assert.equal(host.children.length, 1, "the host holds the wrapper, not the bare table");
     const wrap = host.children[0]!;
     assert.equal(wrap.className, MD_TABLE_SCROLL_CLASS);
@@ -260,17 +276,15 @@ describe("the chat's markdown tables get handles after every render", () => {
     assert.match(chatMessage, /chatTableWidthMemory\(\)/);
     assert.match(
       chatMessage,
-      /watch\(rendered,[\s\S]*?decorateTableResize\(root, undefined, \{[\s\S]*?share: \{ availPx: root\.clientWidth, memory: tableWidthMemory \}/,
+      /watch\(rendered,[\s\S]*?decorateTableResize\(root, undefined, \{[\s\S]*?share: \{ memory: tableWidthMemory \}/,
     );
+    assert.doesNotMatch(chatMessage, /availPx/, "the chat reads the width from the table wrapper");
   });
 
   it("re-shares the chat's tables when the pane changes width", () => {
     const chatMessage = read("app/components/chat/ChatMessage.vue");
     assert.match(chatMessage, /new ResizeObserver\(/);
-    assert.match(
-      chatMessage,
-      /reshareTableResize\(root, \{ availPx: root\.clientWidth, memory: tableWidthMemory \}\)/,
-    );
+    assert.match(chatMessage, /reshareTableResize\(root, \{ memory: tableWidthMemory \}\)/);
     assert.match(chatMessage, /tableResizeObserver\?\.disconnect\(\)/);
   });
 
@@ -307,7 +321,11 @@ describe("the chat table's first share of the width", () => {
         `column ${i} is at least as wide as its longest word (no word break)`,
       );
     }
-    assert.equal(widths.reduce((s, w) => s + w, 0), 600, "the columns fill the width");
+    assert.equal(
+      widths.reduce((s, w) => s + w, 0),
+      600 - MD_TABLE_EDGE_PX,
+      "the columns fill the box, leaving the collapsed border's spare",
+    );
     assert.equal(
       widths[2],
       Math.max(...widths),
@@ -317,7 +335,7 @@ describe("the chat table's first share of the width", () => {
 
   it("gives a one-column table the full width", () => {
     const widths = firstShareWidths([{ wordPx: 120, chars: 10 }], 640);
-    assert.deepEqual(widths, [640]);
+    assert.deepEqual(widths, [640 - MD_TABLE_EDGE_PX]);
   });
 
   it("measures an inline-code word in the code font", () => {
@@ -357,7 +375,7 @@ describe("the chat table's first share of the width", () => {
     const { cells, table } = mountChatTable(THREE_COLUMNS, { availPx: 600 });
     assert.equal(table.style.tableLayout, "fixed");
     const widths = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
-    assert.equal(widths.reduce((s, w) => s + w, 0), 600);
+    assert.equal(widths.reduce((s, w) => s + w, 0), 600 - MD_TABLE_EDGE_PX);
     assert.equal(
       widths[2]!,
       Math.max(...widths),
@@ -370,24 +388,25 @@ describe("the chat table's first share of the width", () => {
     const storage = memoryStorage();
     const memory = chatTableWidthMemory(storage);
     const measureText = (text: string) => text.length * 8;
-    const { doc, host, table, cells } = mountChatTable(THREE_COLUMNS, {
+    const { doc, host, wrap, table, cells } = mountChatTable(THREE_COLUMNS, {
       availPx: 0,
       memory,
       measureText,
     });
     assert.equal(cells[0]!.style.width, undefined, "a hidden pane lays out no widths");
 
+    wrap.width = 600;
     reshareTableResize(
       host as unknown as HTMLElement,
-      { availPx: 600, memory, measureText },
+      { memory, measureText },
       doc as unknown as Document,
     );
     assert.deepEqual(
       cells.map((c) => Number.parseFloat(c.style.width ?? "")),
-      [90, 98, 412],
+      [90, 98, 411],
       "the opened pane runs the first share at its own width",
     );
-    assert.equal(Number.parseFloat(table.style.width ?? ""), 600);
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 600 - MD_TABLE_EDGE_PX);
   });
 
   it("leaves the viewer's first share alone (no share options)", () => {
@@ -420,7 +439,7 @@ describe("remembered shares", () => {
     first.doc.fire("pointerup", pointer(340));
     const dragged = first.cells.map((c) => Number.parseFloat(c.style.width ?? ""));
     assert.equal(dragged[1], firstShare + 40, "the drag moved the border by its travel");
-    assert.equal(dragged.reduce((s, w) => s + w, 0), 600, "the table kept its width");
+    assert.equal(dragged.reduce((s, w) => s + w, 0), 600 - MD_TABLE_EDGE_PX, "the table kept its width");
 
     const fingerprint = tableFingerprint(first.table as unknown as HTMLTableElement);
     const stored = readTableWidths(fingerprint, storage);
@@ -476,7 +495,7 @@ describe("remembered shares", () => {
 
     const mounted = mountChatTable(THREE_COLUMNS, { memory });
     const widths = mounted.cells.map((c) => Number.parseFloat(c.style.width ?? ""));
-    assert.equal(widths.reduce((s, w) => s + w, 0), 600);
+    assert.equal(widths.reduce((s, w) => s + w, 0), 600 - MD_TABLE_EDGE_PX);
     assert.equal(
       widths[2],
       firstShareWidths(
@@ -491,38 +510,40 @@ describe("remembered shares", () => {
     const storage = memoryStorage();
     const memory = chatTableWidthMemory(storage);
     const measureText = (text: string) => text.length * 8;
-    const { doc, host, table, cells, handle } = mountChatTable(THREE_COLUMNS, {
+    const { doc, host, wrap, table, cells, handle } = mountChatTable(THREE_COLUMNS, {
       availPx: 600,
       memory,
       measureText,
     });
+    wrap.width = 900;
     reshareTableResize(
       host as unknown as HTMLElement,
-      { availPx: 900, memory, measureText },
+      { memory, measureText },
       doc as unknown as Document,
     );
     const resized = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
-    assert.equal(resized.reduce((s, w) => s + w, 0), 900, "the table fills the wider pane");
-    assert.equal(Number.parseFloat(table.style.width ?? ""), 900);
+    assert.equal(resized.reduce((s, w) => s + w, 0), 900 - MD_TABLE_EDGE_PX, "the table fills the wider pane");
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 900 - MD_TABLE_EDGE_PX);
     assert.equal(resized[2], Math.max(...resized), "the undragged table runs its first share again");
 
     handle(1).fire("pointerdown", pointer(300));
     doc.fire("pointermove", pointer(340));
     doc.fire("pointerup", pointer(340));
     const dragged = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
-    assert.equal(dragged.reduce((s, w) => s + w, 0), 900, "the drag keeps the table's width");
+    assert.equal(dragged.reduce((s, w) => s + w, 0), 900 - MD_TABLE_EDGE_PX, "the drag keeps the table's width");
 
+    wrap.width = 1200;
     reshareTableResize(
       host as unknown as HTMLElement,
-      { availPx: 1200, memory, measureText },
+      { memory, measureText },
       doc as unknown as Document,
     );
     const widened = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
-    assert.equal(widened.reduce((s, w) => s + w, 0), 1200, "the table fills the wider pane");
-    assert.equal(Number.parseFloat(table.style.width ?? ""), 1200);
+    assert.equal(widened.reduce((s, w) => s + w, 0), 1200 - MD_TABLE_EDGE_PX, "the table fills the wider pane");
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 1200 - MD_TABLE_EDGE_PX);
     for (let i = 0; i < cells.length; i++) {
       assert.ok(
-        Math.abs(widened[i]! / 1200 - dragged[i]! / 900) < 0.005,
+        Math.abs(widened[i]! / (1200 - MD_TABLE_EDGE_PX) - dragged[i]! / (900 - MD_TABLE_EDGE_PX)) < 0.005,
         `column ${i} kept its share of the table`,
       );
     }
@@ -533,34 +554,35 @@ describe("remembered shares", () => {
     const memory = chatTableWidthMemory(storage);
     const measureText = (text: string) => text.length * 8;
     const spec: TableSpec = { header: ["A", "B"], rows: [["x", "y"]] };
-    const { doc, host, table, cells, handle } = mountChatTable(spec, {
+    const { doc, host, wrap, table, cells, handle } = mountChatTable(spec, {
       availPx: 600,
       memory,
       measureText,
     });
     assert.deepEqual(
       cells.map((c) => Number.parseFloat(c.style.width ?? "")),
-      [552, 48],
+      [551, 48],
       "the first share holds before any drag",
     );
     handle(0).fire("pointerdown", pointer(300));
     doc.fire("pointermove", pointer(200));
     doc.fire("pointerup", pointer(200));
     const dragged = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
-    assert.deepEqual(dragged, [452, 148], "the drag moved 100px from the left column to the right");
-    assert.equal(Number.parseFloat(table.style.width ?? ""), 600);
+    assert.deepEqual(dragged, [451, 148], "the drag moved 100px from the left column to the right");
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 600 - MD_TABLE_EDGE_PX);
 
+    wrap.width = 300;
     reshareTableResize(
       host as unknown as HTMLElement,
-      { availPx: 300, memory, measureText },
+      { memory, measureText },
       doc as unknown as Document,
     );
     const narrowed = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
-    assert.equal(narrowed.reduce((s, w) => s + w, 0), 300, "the table follows its box");
-    assert.equal(Number.parseFloat(table.style.width ?? ""), 300);
+    assert.equal(narrowed.reduce((s, w) => s + w, 0), 300 - MD_TABLE_EDGE_PX, "the table follows its box");
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 300 - MD_TABLE_EDGE_PX);
     for (let i = 0; i < cells.length; i++) {
       assert.ok(
-        Math.abs(narrowed[i]! / 300 - dragged[i]! / 600) < 0.01,
+        Math.abs(narrowed[i]! / (300 - MD_TABLE_EDGE_PX) - dragged[i]! / (600 - MD_TABLE_EDGE_PX)) < 0.01,
         `column ${i} kept its share of the table`,
       );
     }
@@ -570,14 +592,15 @@ describe("remembered shares", () => {
     const storage = memoryStorage();
     const memory = chatTableWidthMemory(storage);
     const measureText = (text: string) => text.length * 8;
-    const { doc, host, table, cells } = mountChatTable(THREE_COLUMNS, {
+    const { doc, host, wrap, table, cells } = mountChatTable(THREE_COLUMNS, {
       availPx: 600,
       memory,
       measureText,
     });
+    wrap.width = 200;
     reshareTableResize(
       host as unknown as HTMLElement,
-      { availPx: 200, memory, measureText },
+      { memory, measureText },
       doc as unknown as Document,
     );
     assert.deepEqual(
@@ -599,6 +622,7 @@ describe("remembered shares", () => {
     const table = buildTable(doc, THREE_COLUMNS);
     host.append(table);
     decorateTableResize(host as unknown as HTMLElement, doc as unknown as Document);
+    const wrap = table.parentNode as FakeNode;
     const cells = (table as unknown as { rows: { cells: FakeNode[] }[] }).rows[0]!.cells;
     const handle = cells[1]!.children[0]!;
     handle.fire("pointerdown", pointer(300));
@@ -608,24 +632,26 @@ describe("remembered shares", () => {
     assert.deepEqual(dragged, [100, 147, 53], "the drag stopped at the right column's longest word");
     assert.equal(Number.parseFloat(table.style.width ?? ""), 300, "the table keeps its width");
 
+    wrap.width = 600;
     reshareTableResize(
       host as unknown as HTMLElement,
-      { availPx: 600 },
+      undefined,
       doc as unknown as Document,
     );
     const widened = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
-    assert.equal(widened.reduce((s, w) => s + w, 0), 600);
-    assert.equal(Number.parseFloat(table.style.width ?? ""), 600);
+    assert.equal(widened.reduce((s, w) => s + w, 0), 600 - MD_TABLE_EDGE_PX);
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 600 - MD_TABLE_EDGE_PX);
     for (let i = 0; i < cells.length; i++) {
       assert.ok(
-        Math.abs(widened[i]! / 600 - dragged[i]! / 300) < 0.01,
+        Math.abs(widened[i]! / (600 - MD_TABLE_EDGE_PX) - dragged[i]! / 300) < 0.01,
         `column ${i} kept its share of the table`,
       );
     }
 
+    wrap.width = 200;
     reshareTableResize(
       host as unknown as HTMLElement,
-      { availPx: 200 },
+      undefined,
       doc as unknown as Document,
     );
     assert.deepEqual(
@@ -680,7 +706,7 @@ describe("the keyboard path", () => {
       Number.parseFloat(cells[1]!.style.width ?? ""),
       start + MD_COL_KEY_STEP_LARGE_PX,
     );
-    assert.equal(Number.parseFloat(table.style.width ?? ""), 600, "the table keeps its width");
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 600 - MD_TABLE_EDGE_PX, "the table keeps its width");
   });
 
   it("presses the arrow key on a handle and the border moves as a drag of one step does", () => {
@@ -693,7 +719,7 @@ describe("the keyboard path", () => {
     const px = (t: ReturnType<typeof mountChatTable>) =>
       t.cells.map((c) => Number.parseFloat(c.style.width ?? ""));
     assert.deepEqual(px(keyed), px(dragged), "the key moves the same width the drag does");
-    assert.equal(px(keyed).reduce((s, w) => s + w, 0), 600);
+    assert.equal(px(keyed).reduce((s, w) => s + w, 0), 600 - MD_TABLE_EDGE_PX);
   });
 
   it("stops a column at its longest word under the arrow keys", () => {
@@ -708,10 +734,10 @@ describe("the keyboard path", () => {
       58,
       "the right column stops at its longest word",
     );
-    assert.equal(Number.parseFloat(cells[0]!.style.width ?? ""), 600 - 58);
-    assert.equal(Number.parseFloat(table.style.width ?? ""), 600, "the table keeps its width");
+    assert.equal(Number.parseFloat(cells[0]!.style.width ?? ""), 600 - MD_TABLE_EDGE_PX - 58);
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 600 - MD_TABLE_EDGE_PX, "the table keeps its width");
     handle(0).fire("keydown", key("ArrowLeft"));
-    assert.equal(Number.parseFloat(cells[0]!.style.width ?? ""), 600 - 58 - MD_COL_KEY_STEP_PX);
+    assert.equal(Number.parseFloat(cells[0]!.style.width ?? ""), 600 - MD_TABLE_EDGE_PX - 58 - MD_COL_KEY_STEP_PX);
     assert.equal(Number.parseFloat(cells[1]!.style.width ?? ""), 58 + MD_COL_KEY_STEP_PX);
   });
 
@@ -734,5 +760,63 @@ describe("the keyboard path", () => {
       "only the pair under the handle moves",
     );
     assert.equal(Number.parseFloat(table.style.width ?? ""), 300, "the table keeps its width");
+  });
+});
+
+describe("the table's box fits the width of its wrapper", () => {
+  const boxPx = (widths: readonly number[]) =>
+    widths.reduce((sum, w) => sum + w, 0) + MD_TABLE_EDGE_PX;
+
+  it("never exceeds an even, an odd or a one-pixel-spare available width", () => {
+    const columns = [
+      { wordPx: 90, chars: 10 },
+      { wordPx: 98, chars: 30 },
+    ];
+    for (const avail of [600, 601]) {
+      const widths = firstShareWidths(columns, avail);
+      assert.equal(boxPx(widths), avail, `the table ends flush at ${avail}`);
+      assert.ok(boxPx(widths) <= avail, `the table never exceeds ${avail}`);
+    }
+    const spare = firstShareWidths(
+      [
+        { wordPx: 300, chars: 5 },
+        { wordPx: 298, chars: 50 },
+      ],
+      600,
+    );
+    assert.deepEqual(spare, [300, 299], "the one pixel spare goes to the most-text column");
+    assert.equal(boxPx(spare), 600, "the table is flush with the wrapper");
+  });
+
+  it("leaves a table whose columns do not fit wider than its wrapper", () => {
+    const widths = firstShareWidths(
+      [
+        { wordPx: 300, chars: 5 },
+        { wordPx: 400, chars: 50 },
+      ],
+      500,
+    );
+    assert.deepEqual(widths, [300, 400], "no column shrinks under its longest word");
+    assert.ok(boxPx(widths) > 500, "the table is wider than the wrapper and scrolls");
+  });
+
+  it("reads the width from the table's scroll wrapper, not the markdown root", () => {
+    const doc = new FakeDocument();
+    const host = new FakeNode("div", doc);
+    host.width = 900;
+    const wrap = new FakeNode("div", doc);
+    wrap.className = MD_TABLE_SCROLL_CLASS;
+    wrap.width = 600;
+    const table = buildTable(doc, THREE_COLUMNS);
+    host.append(wrap);
+    wrap.append(table);
+    decorateTableResize(host as unknown as HTMLElement, doc as unknown as Document, {
+      share: { measureText: (text) => text.length * 8 },
+    });
+    assert.equal(tableBoxWidth(table as unknown as HTMLTableElement), 600);
+    const cells = (table as unknown as { rows: { cells: FakeNode[] }[] }).rows[0]!.cells;
+    const sum = cells.reduce((s, c) => s + Number.parseFloat(c.style.width ?? ""), 0);
+    assert.equal(sum, 600 - MD_TABLE_EDGE_PX, "the columns fill the wrapper less its collapsed border");
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 600 - MD_TABLE_EDGE_PX);
   });
 });

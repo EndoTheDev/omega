@@ -22,6 +22,9 @@ export const MD_COL_KEY_STEP_LARGE_PX = 32;
 export const MD_TABLE_SCROLL_CLASS = "md-table-scroll";
 /** the cell's horizontal padding (8px twice) plus its border and a pixel of slack. */
 export const MD_CELL_CHROME_PX = 18;
+/** the collapsed 1px cell border takes half a border on each outer edge, so the table's
+ *  border box is this much wider than the sum of its column widths. */
+export const MD_TABLE_EDGE_PX = 1;
 
 /** the two widths either side of a moved border: the left column takes the travel and the
  *  right column gives it back, so their sum stays what the pair held before; each side
@@ -63,11 +66,28 @@ function tableColumnFloors(
   return columns.map((c) => Math.max(minPx, Math.ceil(c.wordPx)));
 }
 
+/** the width the columns may sum to inside a box of `boxPx` px: the collapsed outer border
+ *  takes MD_TABLE_EDGE_PX beyond the column sum. */
+function tableColumnBudget(boxPx: number): number {
+  if (!Number.isFinite(boxPx)) return 0;
+  return Math.max(0, Math.round(boxPx) - MD_TABLE_EDGE_PX);
+}
+
+/** the inner width of the scroll wrapper a decorated table lies in: the box the table
+ *  must fit. A wrapper that is not laid out (hidden pane) measures 0. */
+export function tableBoxWidth(table: HTMLTableElement): number {
+  const wrap = table.parentNode as HTMLElement | null;
+  if (!wrap || !wrap.classList?.contains?.(MD_TABLE_SCROLL_CLASS)) return 0;
+  const width = wrap.clientWidth;
+  return Number.isFinite(width) && width > 0 ? width : 0;
+}
+
 /**
- * The chat table's first share of the available width: every column is at least its longest
- * word (so no word breaks), the spare width goes to the column with the most text, and a
- * single-column table takes the full width. When the word floors exceed the available width
- * the floors stand and the table scrolls inside its own wrapper.
+ * The chat table's first share of the available box width: every column is at least its
+ * longest word (so no word breaks), the spare width goes to the column with the most text,
+ * and a single-column table takes the full column budget. The column sum leaves
+ * MD_TABLE_EDGE_PX spare so the table's border box ends flush with the box. When the word
+ * floors exceed the budget the floors stand and the table scrolls inside its own wrapper.
  */
 export function firstShareWidths(
   columns: readonly TableShareColumn[],
@@ -75,7 +95,7 @@ export function firstShareWidths(
   minPx = MD_COL_MIN_PX,
 ): number[] {
   if (columns.length === 0) return [];
-  const avail = Math.max(0, Math.round(availPx));
+  const avail = tableColumnBudget(availPx);
   const floors = tableColumnFloors(columns, minPx);
   if (columns.length === 1) return [Math.max(floors[0]!, avail)];
   const floorSum = floors.reduce((sum, w) => sum + w, 0);
@@ -112,9 +132,10 @@ function rememberedShares(
 }
 
 /**
- * The pixel widths a share lays out at `availPx`: every column keeps its share, no column
- * goes under its word floor, and when the floors together need more than the width the
- * floors stand (the table scrolls inside its wrapper).
+ * The pixel widths a share lays out in a box of `availPx`: every column keeps its share,
+ * no column goes under its word floor, the column sum leaves MD_TABLE_EDGE_PX spare, and
+ * when the floors together need more than the budget the floors stand (the table scrolls
+ * inside its wrapper).
  */
 export function shareWidths(
   shares: readonly number[],
@@ -127,7 +148,7 @@ export function shareWidths(
   const floorAt = Array.from({ length: count }, (_, i) =>
     Math.max(minPx, Math.ceil(floors[i] ?? minPx)),
   );
-  const avail = Math.max(0, Math.round(availPx));
+  const avail = tableColumnBudget(availPx);
   const floorSum = floorAt.reduce((s, f) => s + f, 0);
   if (avail <= floorSum) return floorAt;
 
@@ -283,8 +304,6 @@ export interface TableWidthMemory {
 
 /** the chat's options: the first share of the width and (optional) the remembered shares. */
 export interface TableShareOptions {
-  /** the width the table may fill: the chat's markdown column */
-  availPx: number;
   /** measure one word in px in the face it renders in; defaults to a canvas measure */
   measureText?: MeasureText;
   memory?: TableWidthMemory;
@@ -359,9 +378,6 @@ export function reshareTableResize(
   if (!root) return;
   const d = doc ?? (typeof document === "undefined" ? null : document);
   if (!d) return;
-  const availPx = share?.availPx ?? root.clientWidth ?? 0;
-  if (!(availPx > 0)) return;
-  const opts: TableShareOptions = share ?? { availPx };
   for (const table of Array.from(root.querySelectorAll("table"))) {
     if (!table.classList.contains("md-table-resizable")) continue;
     const headRow = table.rows[0];
@@ -371,11 +387,13 @@ export function reshareTableResize(
     // a chat table installed while its pane was hidden carries none either; the share
     // branch below gives it its first share at the pane's width now.
     if (!share && !cells.every(hasInlineWidth)) continue;
+    const availPx = tableBoxWidth(table);
+    if (!(availPx > 0)) continue;
     const remembered = share?.memory
       ? rememberedShares(share.memory.get(tableFingerprint(table)), cells.length)
       : null;
     if (share?.memory && !remembered) {
-      applyInitialChatWidths(table, cells, opts, d);
+      applyInitialChatWidths(table, cells, share, d);
       continue;
     }
     const shares = remembered ?? columnShares(cells.map(readCellWidth));
@@ -474,7 +492,8 @@ function applyInitialChatWidths(
   share: TableShareOptions,
   doc: Document,
 ): void {
-  if (cells.length === 0 || share.availPx <= 0) return;
+  const availPx = tableBoxWidth(table);
+  if (cells.length === 0 || !(availPx > 0)) return;
   const remembered = share.memory ? share.memory.get(tableFingerprint(table)) : null;
   const shares = rememberedShares(remembered, cells.length);
   const measure = share.measureText ?? defaultMeasure(doc, table, cells[0] ?? null);
@@ -484,11 +503,11 @@ function applyInitialChatWidths(
     applyColumnWidths(
       table,
       cells,
-      shareWidths(shares, share.availPx, tableColumnFloors(columns)),
+      shareWidths(shares, availPx, tableColumnFloors(columns)),
     );
     return;
   }
-  applyColumnWidths(table, cells, firstShareWidths(columns, share.availPx));
+  applyColumnWidths(table, cells, firstShareWidths(columns, availPx));
 }
 
 /** freeze every column at its measured width and pin the table to the column sum: fixed
