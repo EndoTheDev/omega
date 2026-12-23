@@ -94,6 +94,8 @@
   import { computed, inject, nextTick, onUnmounted, ref, watch } from "vue";
 
   import { decorateCodeblocks } from "../../composables/codeblocks";
+  import { decorateTableResize, reshareTableResize } from "../../composables/mdtableresize";
+  import { chatTableWidthMemory } from "../../composables/tableWidths";
   // the ONE copy path - insecure-context-proof
   import { copyText } from "../../composables/clipboard";
   import {
@@ -252,9 +254,36 @@
 
   const mdEl = ref<HTMLElement | null>(null);
   const collapsed = new Set<number>();
+  const tableWidthMemory = chatTableWidthMemory();
+  // a pane that changes width re-shares the tables that carry no dragged widths; a dragged
+  // table keeps its remembered widths
+  let tableResizeObserver: ResizeObserver | null = null;
+  let observedRoot: HTMLElement | null = null;
+  function observeTablePane(root: HTMLElement): void {
+    if (typeof ResizeObserver === "undefined" || observedRoot === root) return;
+    tableResizeObserver?.disconnect();
+    observedRoot = root;
+    tableResizeObserver = new ResizeObserver(() => {
+      reshareTableResize(root, { availPx: root.clientWidth, memory: tableWidthMemory });
+    });
+    tableResizeObserver.observe(root);
+  }
   watch(rendered, () => {
-    void nextTick(() => decorateCodeblocks(mdEl.value, collapsed));
+    void nextTick(() => {
+      const root = mdEl.value;
+      if (!root) return;
+      decorateCodeblocks(root, collapsed);
+      decorateTableResize(root, undefined, {
+        share: { availPx: root.clientWidth, memory: tableWidthMemory },
+      });
+      observeTablePane(root);
+    });
   }, { immediate: true });
+  onUnmounted(() => {
+    tableResizeObserver?.disconnect();
+    tableResizeObserver = null;
+    observedRoot = null;
+  });
 
   // THE CONTENT SURFACES: one right-click on a bubble resolves the innermost surface first
   // (a selection, a link, a code block, an image), then the message itself. A surface that

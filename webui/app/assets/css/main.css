@@ -2438,10 +2438,19 @@ labels stopped short of the right edge. */
   text-align: left;
 }
 .bubble .md th, .content-viewer .md th { background: var(--z2); }
-/* the viewer's markdown tables drag their column borders (composables/mdtableresize):
-   the width is inline on the header cells only, so a reload renders this table back.
-   The handle rides the header cell's right edge and is pointer-only in v1. */
+/* the chat's and the viewer's markdown tables drag their column borders
+   (composables/mdtableresize): the width is inline on the header cells. The chat's
+   first share floors a column at its longest word, so its cells never break a word,
+   and a wide table scrolls inside its own wrapper instead of pushing the bubble. */
+.bubble .md table.md-table-resizable th,
+.bubble .md table.md-table-resizable td { word-break: normal; overflow-wrap: normal; }
+.bubble .md .md-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.bubble .md table.md-table-resizable th,
 .content-viewer .md table.md-table-resizable th { position: relative; }
+.bubble .md table.md-table-resizable .md-col-resize,
 .content-viewer .md table.md-table-resizable .md-col-resize {
   position: absolute;
   top: 0;
@@ -2451,6 +2460,12 @@ labels stopped short of the right edge. */
   cursor: col-resize;
   user-select: none;
   touch-action: none;
+}
+.bubble .md table.md-table-resizable .md-col-resize:focus-visible,
+.content-viewer .md table.md-table-resizable .md-col-resize:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--accent);
 }
 .bubble .md blockquote, .content-viewer .md blockquote {
   margin: 0.4em 0;
