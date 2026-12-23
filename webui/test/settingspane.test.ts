@@ -408,14 +408,14 @@ test("the refusal renders in the alert line, as the server wrote it", () => {
 test("every other knob keeps the /settings door in both", () => {
   assert.match(paneSource, /applyPayload\(await saveSettings\(changes\)\)/);
   const at = paneSource.indexOf("async function save()");
-  const body = paneSource.slice(at, paneSource.indexOf("async function saveScope", at));
+  const body = paneSource.slice(at, paneSource.indexOf("const configMenuEl", at));
   assert.match(body, /delete changes\["desktop\.instances"\]/, "only that one key leaves the /settings body");
   assert.doesNotMatch(body, /"desktop\.instances" in changes \? .* delete changes\["server\./);
 });
 
 test("a save that landed the connection list announces it in both modes", () => {
   const at = paneSource.indexOf("async function save()");
-  const body = paneSource.slice(at, paneSource.indexOf("async function saveScope", at));
+  const body = paneSource.slice(at, paneSource.indexOf("const configMenuEl", at));
   assert.match(
     body,
     /if \("desktop\.instances" in changes\) \{\s*window\.dispatchEvent\(new CustomEvent\(INSTANCE_CHANGED_EVENT\)\);\s*\}/,

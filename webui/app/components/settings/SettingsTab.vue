@@ -126,7 +126,7 @@
             no settings match
           </p>
         </template>
-        <template v-else-if="activeScope === null">
+        <template v-else>
           <div class="settings-nav-heading">OMEGA</div>
           <button
             v-for="group in omegaGroups"
@@ -175,70 +175,17 @@
           </div>
           <p v-if="moduleToggleError" class="settings-nav-error">{{ moduleToggleError }}</p>
         </template>
-        <template v-else>
-          <div class="settings-nav-heading">OMEGA</div>
-          <button
-            v-for="cat in nav"
-            :key="cat.id"
-            class="settings-nav-cat settings-nav-page"
-            :class="{ active: selection === cat.id, off: catOff(cat) !== '' }"
-            :data-category="cat.id"
-            type="button"
-            :aria-current="selection === cat.id ? 'true' : undefined"
-            @click="pickPage(cat.id)">
-            <span class="settings-nav-label">{{ cat.label }}</span>
-            <span
-              v-if="catOff(cat)"
-              class="settings-nav-off"
-              :title="`the ${catOff(cat)} module is off`">off</span>
-            <span class="settings-nav-count">{{ categoryCount(cat) }}</span>
-          </button>
-        </template>
       </nav>
 
       <section class="settings-content">
-        <!-- the head is a flex child: an empty wrapper would still hold a seat, so a
-             payload with no second scope renders no head at all -->
-        <div v-if="scopeTabs.length > 1" class="settings-content-head">
-    <!-- zero agent scopes render no strip at all; one or more materialize Main + one tab
-         per agent name, and a tab switches the WHOLE pane - its groups, its search, the
-         dot's base, the reset target. The strip is a real tablist over the document, so it
-         keeps its own roles; the kit's strip is the DOCK's chip row (drag + close), a
-         different surface. -->
-    <div
-      class="settings-scopes"
-      role="tablist"
-      aria-label="settings scope">
-      <button
-        v-for="tab in scopeTabs"
-        :key="tab.name ?? 'main'"
-        class="settings-scope-tab"
-        :class="{ active: tab.name === activeScope }"
-        type="button"
-        role="tab"
-        :aria-selected="tab.name === activeScope"
-        @click="selectScope(tab.name)">
-        {{ tab.label }}
-      </button>
-    </div>
-        </div>
-
-    <!-- a scope whose layer file cannot be read or written: the endpoint refuses it too,
-         so the pane shows the message and goes read-only - never a silent edit -->
-    <p v-if="scopeMessage" class="settings-error">
-      {{ scopeMessage }}
-    </p>
-
     <p v-if="loadError" class="settings-error">
       {{ loadError }}
     </p>
     <div
       ref="bodyEl"
-      class="settings-body"
-      :class="{ 'settings-readonly': scopeReadOnly }">
-      <!-- the landing: nothing is picked; the four groups of omega stand ready to open.
-           An agent scope keeps its own pages column and never lands on omega's groups. -->
-      <div v-if="pickKind === null && !loadError && activeScope === null" class="settings-landing">
+      class="settings-body">
+      <!-- the landing: nothing is picked; the four groups of omega stand ready to open. -->
+      <div v-if="pickKind === null && !loadError" class="settings-landing">
         <h2 class="settings-page-title">Settings</h2>
         <p class="settings-page-line">
           A setting lives where the thing it changes lives. Pick a group or a module on the left.
@@ -535,7 +482,7 @@
         @count="sendsCount = $event" />
     </section>
     </div>
-    <div v-if="dirtyCount > 0 && !scopeReadOnly" class="settings-save-row">
+    <div v-if="dirtyCount > 0" class="settings-save-row">
       <BandButton
         class="settings-save"
         :label="saveLabel"
@@ -598,7 +545,6 @@
     nextTick,
     onBeforeUnmount,
     onMounted,
-    reactive,
     ref,
     watch,
   } from "vue";
@@ -607,18 +553,14 @@
     configExportFilename,
     fetchConfigYaml,
     fetchSettings,
-    fetchSettingsScopes,
     filterSettingGroups,
     knobDiffersFromDefault,
     knobHasDefault,
     resetSettings,
     saveConfigYaml,
     saveSettings,
-    scopeConfigDiff,
-    scopeKnobDiffersFromMain,
     settingsDiff,
     toggleNote,
-    updateAgentConfig,
     valuesEqual,
     themePickOptions,
     colorModeOptions,
@@ -626,8 +568,6 @@
     type SettingGroup,
     type SettingKnob,
     type SettingsPayload,
-    type SettingsScope,
-    type SettingsScopeKnob,
     type Appearance,
     type ColorMode,
     type UserTheme,
@@ -654,7 +594,6 @@
     SENDS_CATEGORY,
     TECH_INFO_STORAGE_KEY,
     buildNav,
-    categoryCount,
     columnHits,
     documentFor,
     groupBySurface,
@@ -771,70 +710,12 @@
   }
   const saving = ref(false);
 
-  // the payload's scopes ARE the tab strip; each keeps its OWN loaded/draft/unset, so
-  // switching tabs never throws an unsaved edit away (a main save round-trip keeps an
-  // untouched agent tab's draft too - see applyScopes).
-  interface ScopeState {
-    loaded: Record<string, unknown>;
-    draft: Record<string, unknown>;
-    // the dotted keys whose override the user asked to REMOVE: the wire
-    // verb is `unset` (a key deletion), never a write of main's value
-    unset: string[];
-  }
-  const scopes = ref<SettingsScope[]>([]);
-  const activeScope = ref<string | null>(null);
-  const scopeStates = reactive<Record<string, ScopeState>>({});
-  // a 409 (or any refusal that means "this layer is not writable") locks the scope.
-  const scopeLocks = reactive<Record<string, string>>({});
+  const query = ref("");
 
-  const activeScopeData = computed<SettingsScope | null>(() =>
-    activeScope.value === null
-      ? null
-      : scopes.value.find((s) => s.name === activeScope.value) ?? null,
-  );
-  const activeState = computed<ScopeState | null>(() =>
-    activeScope.value === null ? null : scopeStates[activeScope.value] ?? null,
-  );
-
-  const scopeTabs = computed<{ name: string | null; label: string }[]>(() => [
-    { name: null, label: "Main" },
-    ...scopes.value.map((s) => ({ name: s.name, label: s.name })),
-  ]);
-
-  // each tab keeps its OWN query, so switching from a broad Main search to an agent tab
-  // never lands on a stale "no settings match".
-  const queries = reactive<Record<string, string>>({});
-  const query = computed<string>({
-    get: () => queries[activeScope.value ?? "main"] ?? "",
-    set: (value: string) => {
-      queries[activeScope.value ?? "main"] = value;
-    },
-  });
-
-  function selectScope(name: string | null) {
-    if (activeScope.value === name) return;
-    activeScope.value = name;
-    setSaveError(null);
-  }
-
-  const scopeMessage = computed(() => {
-    const scope = activeScopeData.value;
-    if (!scope) return "";
-    return scope.error ?? (activeScope.value ? scopeLocks[activeScope.value] ?? "" : "");
-  });
-  const scopeReadOnly = computed(() => scopeMessage.value !== "");
-
-  const dotLabel = computed(() =>
-    activeScope.value === null ? "differs from default" : "differs from main",
-  );
-  const resetLabel = computed(() =>
-    activeScope.value === null ? "reset to default" : "reset to main",
-  );
-  const noteText = computed(() =>
-    activeScope.value === null
-      ? "knobs marked live apply to the running server; the rest take effect on restart."
-      : "agent knobs override main; a knob without a dot inherits main. reset removes the override and falls back to main. changes apply to this agent's next run.",
-  );
+  const dotLabel = "differs from default";
+  const resetLabel = "reset to default";
+  const noteText =
+    "knobs marked live apply to the running server; the rest take effect on restart.";
 
   onMounted(() => {
     // one always-attached outside-click listener, guarded by the open state, so
@@ -876,35 +757,8 @@
       for (const k of g.knobs) values[k.key] = k.value;
     loaded.value = values;
     draft.value = { ...values };
-    applyScopes(payload.scopes);
     setDefaultWorkspace(values[DEFAULT_WORKSPACE_KNOB]);
   }
-
-  function applyScopes(next: SettingsScope[]) {
-    scopes.value = next;
-    const seen = new Set<string>();
-    for (const scope of next) {
-      seen.add(scope.name);
-      const values: Record<string, unknown> = {};
-      for (const g of scope.groups)
-        for (const k of g.knobs) values[k.key] = k.value;
-      const prev = scopeStates[scope.name];
-      if (prev && valuesEqual(prev.loaded, values)) {
-        prev.loaded = values; // same truth: draft + unset survive
-        continue;
-      }
-      scopeStates[scope.name] = { loaded: values, draft: { ...values }, unset: [] };
-      delete scopeLocks[scope.name];
-    }
-    for (const name of Object.keys(scopeStates))
-      if (!seen.has(name)) {
-        delete scopeStates[name];
-        delete scopeLocks[name];
-      }
-    if (activeScope.value !== null && !seen.has(activeScope.value))
-      activeScope.value = null;
-  }
-
 
   // a server-flagged broken theme never enters the option list
   const themeOptions = computed(() => themePickOptions(props.userThemes));
@@ -1044,81 +898,18 @@
     knob.key === "server.default_workspace";
 
 
-  // mainValues / mainKnobByKey read the MAIN registry only: chat/dock are client state
-  // and can never be an agent knob, so one vocabulary serves both tabs.
-  const mainValues = computed<Record<string, unknown>>(() => {
-    const out: Record<string, unknown> = {};
-    for (const group of groups.value)
-      for (const knob of group.knobs) out[knob.key] = knob.value;
-    return out;
-  });
-  const mainKnobByKey = computed(() => {
-    const out = new Map<string, SettingKnob>();
-    for (const group of groups.value)
-      for (const knob of group.knobs) out.set(knob.key, knob);
-    return out;
-  });
-
-  const SCOPE_GROUP_LABELS: Record<string, string> = {
-    provider: "provider",
-    system_prompt: "system prompt",
-    description: "description",
-    max_turns: "max turns",
-  };
-  const SCOPE_KNOB_TYPES: Record<string, SettingKnob["type"]> = {
-    "provider.type": "select",
-    "provider.host": "text",
-    "provider.api_key": "secret",
-    "provider.model_name": "model",
-    system_prompt: "textarea",
-    description: "text",
-    max_turns: "number",
-  };
-  // the help text names what the row MEANS on this tab: the main registry's text talks
-  // about config.yaml and restarts, which is not this surface's contract
-  const SCOPE_KNOB_HELP: Record<string, string> = {
-    "provider.type": "provider flavor for this agent; empty defaults to ollama; mock answers deterministically",
-    "provider.host": "provider base URL for this agent; empty inherits main's",
-    "provider.api_key": "masked; a key here overrides main's for this agent - reset falls back to main's key",
-    "provider.model_name": "model this agent serves; reset falls back to the main model",
-    system_prompt: "this agent's system prompt; reset falls back to the main system prompt",
-    description: "one-line description for this agent (the roster subtitle)",
-    max_turns: "tool-loop turn cap for this agent's runs; empty inherits main (0 = the 100 default)",
-  };
-
-  function scopeKnobDef(knob: SettingsScopeKnob): SettingKnob {
-    const base = mainKnobByKey.value.get(knob.key);
-    return {
-      key: knob.key,
-      label: base?.label ?? SCOPE_GROUP_LABELS[knob.key] ?? knob.key,
-      type: SCOPE_KNOB_TYPES[knob.key] ?? base?.type ?? "text",
-      value: knob.value,
-      // the DIFF base on an agent tab is MAIN's value; a knob MAIN does not carry falls
-      // back to the loaded (inherited) value, never to a blank that would read as a diff.
-      default: mainValues.value[knob.key] ?? knob.value,
-      options: base?.options,
-      min: base?.min,
-      max: base?.max,
-      step: base?.step,
-      help: SCOPE_KNOB_HELP[knob.key],
-    };
-  }
-
-  const scopeGroups = computed<SettingGroup[]>(() => {
-    const scope = activeScopeData.value;
-    if (!scope) return [];
-    const out: SettingGroup[] = [];
-    for (const group of scope.groups) {
-      const knobs = group.knobs.map(scopeKnobDef);
-      if (knobs.length === 0) continue;
-      out.push({
-        key: group.key,
-        label: SCOPE_GROUP_LABELS[group.key] ?? group.key,
-        knobs,
-      });
-    }
-    return out;
-  });
+  // The page shows only what counts for all of omega. The agent's own values live in the
+  // form of the agent (its form save writes them); the three that the schema still
+  // carries as knobs are the default agent's provider instance, model and turn cap.
+  const AGENT_VALUE_KNOBS = new Set(["provider.serving", "provider.model_name", "max_turns"]);
+  const settingsGroups = computed<SettingGroup[]>(() =>
+    groups.value
+      .map((group) => ({
+        ...group,
+        knobs: group.knobs.filter((knob) => !AGENT_VALUE_KNOBS.has(knob.key)),
+      }))
+      .filter((group) => group.knobs.length > 0),
+  );
 
   // the developer panel's switch is CLIENT state, but the tab it opens belongs to the
   // developer module: with that module off there is no panel to open, so the entry leaves
@@ -1127,27 +918,16 @@
     modulesOff.value.has("developer") ? [] : [developerGroup.value],
   );
 
-  const allGroups = computed<SettingGroup[]>(() => {
-    // an agent tab's ONE source is the scope's four groups
-    if (activeScope.value !== null) return scopeGroups.value;
-    return [
-      chatGroup.value,
-      dockGroup.value,
-      ...developerSwitchers.value,
-      ...groups.value,
-    ];
-  });
+  const allGroups = computed<SettingGroup[]>(() => [
+    chatGroup.value,
+    dockGroup.value,
+    ...developerSwitchers.value,
+    ...settingsGroups.value,
+  ]);
 
-
-
-  // A knob's OWN domain: it may render from the virtual Commonly Used category, but its
-  // diff base, routing and reset target belong to the domain that DEFINED it - so the
-  // lookup is built from the real groups, never from the nav.
-  const ownerGroups = computed<SettingGroup[]>(() =>
-    activeScope.value === null
-      ? [chatGroup.value, dockGroup.value, ...developerSwitchers.value, ...groups.value]
-      : scopeGroups.value,
-  );
+  // ownerGroups answers the same list: a knob's diff base, routing and reset target
+  // belong to the domain that DEFINES it, never to a virtual nav category.
+  const ownerGroups = computed<SettingGroup[]>(() => allGroups.value);
   const ownerMap = computed(() => {
     const map = new Map<string, SettingGroup>();
     for (const group of ownerGroups.value)
@@ -1466,23 +1246,10 @@
   const modifiedOnly = ref(false);
 
 
-  const paneLoaded = computed<Record<string, unknown>>(() =>
-    activeScope.value === null ? loaded.value : activeState.value?.loaded ?? {},
-  );
-  const paneDraft = computed<Record<string, unknown>>(() =>
-    activeScope.value === null ? draft.value : activeState.value?.draft ?? {},
-  );
+  const paneLoaded = computed<Record<string, unknown>>(() => loaded.value);
+  const paneDraft = computed<Record<string, unknown>>(() => draft.value);
 
   function writeDraft(key: string, value: unknown) {
-    const name = activeScope.value;
-    if (name !== null) {
-      const state = scopeStates[name];
-      if (!state) return;
-      state.draft = { ...state.draft, [key]: value };
-      if (state.unset.includes(key))
-        state.unset = state.unset.filter((k) => k !== key);
-      return;
-    }
     draft.value = { ...draft.value, [key]: value };
   }
 
@@ -1566,7 +1333,7 @@
     });
   }
   const desktopWindowKnobs = computed<SettingKnob[]>(
-    () => groups.value.find((group) => group.key === "desktop")?.knobs ?? [],
+    () => settingsGroups.value.find((group) => group.key === "desktop")?.knobs ?? [],
   );
   // the three toggles the app answers in an embedded window, by their dotted key
   const desktopWindowOwnedKnob = (key: string): boolean =>
@@ -1577,7 +1344,7 @@
   const inlineErrorShown = computed(() => {
     const key = saveErrorKey.value;
     if (saveError.value === null || key === null) return false;
-    for (const group of groups.value)
+    for (const group of settingsGroups.value)
       for (const knob of group.knobs) if (knob.key === key) return knob.type === "instances";
     return false;
   });
@@ -1636,43 +1403,14 @@
   const knobValue = (group: SettingGroup, knob: SettingKnob): unknown =>
     isClient(group) ? clientValue(knob) : serverValue(knob);
 
-  // isModified is the VS Code marker. Main compares against the knob's default (a knob
-  // with no default, like provider.model_name, never shows the dot); an agent tab marks
-  // "differs from MAIN", using the override flag where the value cannot answer.
-  const scopeOverriddenKeys = computed<Set<string>>(() => {
-    const out = new Set<string>();
-    const scope = activeScopeData.value;
-    if (!scope) return out;
-    for (const group of scope.groups)
-      for (const knob of group.knobs) if (knob.overridden) out.add(knob.key);
-    return out;
-  });
-
-  const scopeDiffersFromMain = (knob: SettingKnob): boolean => {
-    const state = activeState.value;
-    if (!state) return false;
-    const main = mainValues.value[knob.key];
-    // A knob the main registry does not carry (system_prompt: the prompt is inspected, not
-    // edited) has no main value on the wire. The scope's LOADED value IS main's while the
-    // row carries no override, so that loaded value is the base a draft edit measures against.
-    return scopeKnobDiffersFromMain(
-      knob.key,
-      state.draft[knob.key],
-      main === undefined ? state.loaded[knob.key] : main,
-      scopeOverriddenKeys.value.has(knob.key),
-      state.unset,
-    );
-  };
-
+  // isModified is the VS Code marker: a row compares against the knob's default (a knob
+  // with no default, like server.default_workspace, never shows the dot).
   const isModified = (group: SettingGroup, knob: SettingKnob): boolean =>
-    activeScope.value === null
-      ? knobDiffersFromDefault(knobValue(group, knob), knob.default)
-      : scopeDiffersFromMain(knob);
+    knobDiffersFromDefault(knobValue(group, knob), knob.default);
 
-  // canReset: Main - a modified row resets to the config default; agent tab - reset is
-  // the OVERRIDE REMOVAL, so it exists exactly while the row differs from main.
+  // canReset: a modified row resets to the config default.
   const canReset = (group: SettingGroup, knob: SettingKnob): boolean =>
-    activeScope.value === null ? isModified(group, knob) : scopeDiffersFromMain(knob);
+    isModified(group, knob);
 
 
   // THE COLUMN SEARCH: the query searches every setting and lists the matching knobs in
@@ -1788,13 +1526,11 @@
     }
   }
 
-  // a scope that cannot show the pick (an agent tab carries no module list and no omega
-  // groups): the selection clears rather than filtering a document the live nav cannot
-  // render. A scope switch also drops a module or group pick: those are global settings.
+  // the live nav is the only source of a pick: a page the nav no longer carries clears
+  // the selection rather than filtering a document that cannot render.
   watch(nav, (next) => {
     const current = pick.value;
     if (current.kind === "page" && selectionLost(next, [selection.value])) selection.value = null;
-    if (activeScope.value !== null && current.kind !== "page") selection.value = null;
   });
 
   const emptyText = computed(() => {
@@ -1807,25 +1543,8 @@
   });
 
   // resetKnob writes the default down the control's OWN set path; a no-default knob has
-  // no button, but the guard stays - the reset never invents a value. On an agent tab the
-  // target is MAIN and the verb is the wire's `unset` (delete the key), never a write of
-  // main's value: that would pin a phantom override and, on provider.api_key, persist the
-  // read mask.
+  // no button, but the guard stays - the reset never invents a value.
   function resetKnob(group: SettingGroup, knob: SettingKnob) {
-    if (activeScope.value !== null) {
-      const state = activeState.value;
-      if (!state) return;
-      // A knob MAIN does not carry falls back to the scope's loaded (inherited) value:
-      // reset restores what the row showed before the edit, never a blank.
-      const main = mainValues.value[knob.key] ?? state.loaded[knob.key];
-      state.draft = { ...state.draft, [knob.key]: main === undefined ? "" : main };
-      if (
-        scopeOverriddenKeys.value.has(knob.key) &&
-        !state.unset.includes(knob.key)
-      )
-        state.unset = [...state.unset, knob.key];
-      return;
-    }
     if (!knobHasDefault(knob.default)) return;
     const def = knob.default;
     if (isClient(group)) {
@@ -1836,39 +1555,10 @@
     writeDraft(knob.key, def);
   }
 
-  const serverKnobDirty = (knob: SettingKnob): boolean => {
-    if (activeScope.value !== null) {
-      const state = activeState.value;
-      if (!state) return false;
-      return (
-        state.unset.includes(knob.key) ||
-        !valuesEqual(state.draft[knob.key], state.loaded[knob.key])
-      );
-    }
-    return !valuesEqual(draft.value[knob.key], loaded.value[knob.key]);
-  };
+  const serverKnobDirty = (knob: SettingKnob): boolean =>
+    !valuesEqual(draft.value[knob.key], loaded.value[knob.key]);
 
-  // the agent tab's pending save: ONE derivation (the pure helper the
-  // save ships) so the button's count can never drift from the wire.
-  const scopePending = computed(() => {
-    const state = activeState.value;
-    if (!state)
-      return { body: {} as Record<string, unknown>, invalid: undefined as string | undefined, count: 0 };
-    const diff = scopeConfigDiff(
-      state.loaded,
-      state.draft,
-      state.unset,
-      scopeOverriddenKeys.value,
-    );
-    const unset = (diff.body.unset as string[] | undefined) ?? [];
-    const count = Object.keys(diff.body).filter((k) => k !== "unset").length + unset.length;
-    return { ...diff, count };
-  });
-
-  const dirtyCount = computed(() => {
-    if (activeScope.value !== null) return scopePending.value.count;
-    return Object.keys(settingsDiff(loaded.value, draft.value)).length;
-  });
+  const dirtyCount = computed(() => Object.keys(settingsDiff(loaded.value, draft.value)).length);
 
   // the save seat's name and its visible text are ONE string, so the button cannot
   // announce a different count than it prints
@@ -1880,22 +1570,10 @@
 
   function resetDraft() {
     setSaveError(null);
-    if (activeScope.value !== null) {
-      const state = activeState.value;
-      if (state) {
-        state.draft = { ...state.loaded };
-        state.unset = [];
-      }
-      return;
-    }
     draft.value = { ...loaded.value };
   }
 
   async function save() {
-    if (activeScope.value !== null) {
-      await saveScope(activeScope.value);
-      return;
-    }
     const changes = settingsDiff(loaded.value, draft.value);
     if (Object.keys(changes).length === 0) return;
     // The connection list is the APP's list inside a desktop window: the page may be
@@ -1925,8 +1603,8 @@
         loaded.value = { ...loaded.value, "desktop.instances": hostSaved };
         draft.value = { ...draft.value, "desktop.instances": hostSaved };
       }
-      // A save that landed this list announces it in BOTH modes: the bar re-reads the
-      // list, and the open panel/pane re-reads the per-row states.
+      // A save that landed this list announces it: the bar re-reads the list, and the
+      // open panel/pane re-reads the per-row states.
       if ("desktop.instances" in changes) {
         window.dispatchEvent(new CustomEvent(INSTANCE_CHANGED_EVENT));
       }
@@ -1936,42 +1614,6 @@
         err instanceof Error ? err.message : String(err),
         keys.length === 1 ? keys[0]! : null,
       );
-    } finally {
-      saving.value = false;
-    }
-  }
-
-  // saveScope ships one agent tab through the EXISTING agents edit endpoint: one write
-  // path, one call per save. The endpoint's answer IS the error mapping - any refusal
-  // pins its words on the scope and renders the tab read-only, never a silent edit.
-  async function saveScope(name: string) {
-    const diff = scopePending.value;
-    if (diff.invalid) {
-      setSaveError(diff.invalid);
-      return;
-    }
-    if (diff.count === 0) return;
-    saving.value = true;
-    setSaveError(null);
-    try {
-      await updateAgentConfig(name, diff.body);
-    } catch (err) {
-      scopeLocks[name] = err instanceof Error ? err.message : String(err);
-      saving.value = false;
-      return;
-    }
-    // the save landed: adopt the draft as the local truth FIRST, so the markers clear even
-    // when the refresh below cannot reach the host - and no queued removal survives a save
-    // that already deleted the key.
-    const state = scopeStates[name];
-    if (state) {
-      state.loaded = { ...state.draft };
-      state.unset = [];
-    }
-    try {
-      applyScopes(await fetchSettingsScopes());
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
       saving.value = false;
     }
@@ -1990,15 +1632,9 @@
       : "restore every knob that has a default; the api key, bind addresses and named instances are kept",
   );
 
-  // The chip and all three actions act on the MAIN config.yaml. An agent scope tab edits
-  // its OWN layer file, so a menu opened from that tab must say which document it is
-  // about - otherwise the reset/edit visibly does nothing to the tab on screen.
-  const configTargetLabel = computed(() =>
-    activeScope.value
-      ? `main config.yaml (not the ${activeScope.value} scope)`
-      : "main config.yaml",
-  );
-  const configChipHint = computed(() => `config file actions - ${configTargetLabel.value}`);
+  // The chip and all three actions act on the main config.yaml: the page's one document.
+  const configTargetLabel = "main config.yaml";
+  const configChipHint = computed(() => `config file actions - ${configTargetLabel}`);
 
   function toggleConfigMenu() {
     configMenuOpen.value = !configMenuOpen.value;
@@ -2116,49 +1752,6 @@
 </script>
 
 <style scoped>
-  .settings-scopes {
-    flex: none;
-    display: flex;
-    align-items: stretch;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    border-bottom: 1px solid var(--stroke);
-  }
-  .settings-scopes::-webkit-scrollbar { display: none; }
-  .settings-scope-tab {
-    flex: none;
-    max-width: 160px;
-    padding: 5px 10px;
-    border: 0;
-    background: transparent;
-    color: var(--text-dim);
-    font: inherit;
-    font-size: 12px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    cursor: pointer;
-  }
-  .settings-scope-tab:hover { color: var(--text); }
-  .settings-scope-tab.active {
-    color: var(--text);
-    background: var(--z1);
-    box-shadow: inset 0 2px 0 var(--accent);
-  }
-  .settings-scope-tab:focus-visible {
-    outline: 1px solid var(--accent);
-    outline-offset: -1px;
-  }
-  .settings-readonly {
-    opacity: 0.7;
-  }
-  .settings-readonly :deep(input),
-  .settings-readonly :deep(textarea),
-  .settings-readonly :deep(.setting-select) {
-    pointer-events: none;
-  }
-
   /* the bar is a flex child above .settings-body, so it never scrolls; it carries the
      band's own 14px lead-in (TabBand's margin-top), NOT its 22px title row. */
   .settings-filterbar {
@@ -2543,23 +2136,8 @@
   .settings-nav-sub.dim {
     opacity: 0.38;
   }
-  /* a module that is OFF greys its entry and marks it; the entry still opens - its page
-     carries the one line and the switch back on. */
-  .settings-nav-cat.off,
-  .settings-nav-sub.off {
-    opacity: 0.6;
-  }
-  .settings-nav-off {
-    flex: none;
-    padding: 0 4px;
-    border: 1px solid var(--stroke);
-    border-radius: var(--r-chip);
-    font-size: 9px;
-    line-height: 13px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    color: var(--text-dim);
-  }
+  /* a module that is OFF greys its entry; the entry still opens - its page carries the
+     one line and the switch back on. */
   .settings-nav-label {
     flex: 1;
     min-width: 0;
@@ -2587,9 +2165,6 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-  }
-  .settings-content-head {
-    flex: none;
   }
   .settings-knob-count {
     margin-left: 6px;

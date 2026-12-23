@@ -104,10 +104,9 @@ test("the pane reads the ONE module store and refreshes it when it opens", () =>
   assert.match(navSource, /export function moduleOffName\(/);
 });
 
-test("an off entry is greyed and carries the off mark in the nav", () => {
-  assert.match(pane, /off: catOff\(cat\) !== ''/);
-  assert.match(pane, /class="settings-nav-off"/);
-  assert.match(pane, /\.settings-nav-cat\.off/);
+test("an off module row is greyed in the column", () => {
+  assert.match(pane, /'module-off': row\.state === 'disabled'/);
+  assert.match(pane, /\.settings-nav-module\.module-off \.settings-nav-label \{/);
 });
 
 test("the page of an off module is one line and one switch", () => {

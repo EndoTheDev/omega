@@ -1056,13 +1056,18 @@ default, so a title inside it drifts to the middle.
   (never the shell's opener), and the rows keep their 24px density law.
   See the Files tab section below. Agents form:
   `harness/agents/ui/AgentsPanel` (the create form and the edit form of
-  one agent; the default agent opens the same edit form - no inherit
-  rows, no copy block, no delete: its values are the home config, read
+  one agent, in the group `Settings of this agent` - description, system
+  prompt, provider instance, model and maximum turns; the create form
+  starts every setting on inherit with main's value beside it; the
+  default agent opens the same edit form - no inherit rows, no copy
+  block, no delete: its values are the home config, read
   from `GET /settings?default=1` and saved through `PUT /agents/default`
   on the settings path, with a one-line note naming the home config
   path). Settings: `SettingsTab` (the left column -
   search, the four omega groups, every module with its switch - and the picked
-  group, module or page on the right; a dock-tab singleton; the theme picker is
+  group, module or page on the right; the page shows only omega-wide values: the
+  scope tabs and the agent's own knobs are gone; a dock-tab singleton; the theme
+  picker is
   TWO knobs - color mode and the custom theme; model slots ride `ModelField`,
   the BandSelect listbox with capability filters; `docs/webui-tabs.md` is the
   pane reference).

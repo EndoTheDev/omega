@@ -596,13 +596,26 @@ interface PaneState {
   saveAgentEdit: (name: string) => Promise<void>;
   create: {
     name: string;
+    description: string;
+    system_prompt: string;
+    provider_instance: string;
     model_name: string;
+    max_turns: string | number;
     mode: string;
     switches: Record<string, boolean>;
     toggles: string[];
     skills_allow: string[];
     inherit: Record<string, boolean>;
   };
+  createAgentSettings: (d: {
+    system_prompt: string;
+    provider_instance: string;
+    max_turns: string | number;
+  }) => { fields: Record<string, unknown>; invalid?: string };
+  createInheritNote: (scope: unknown, key: string) => string;
+  scopeValue: (scope: unknown, key: string) => string;
+  mainScope: unknown;
+  createError: string;
   createToolChoices: string[];
   createSkills: string[];
   createFeatureOn: number;
@@ -1141,6 +1154,41 @@ describe("the agent form layout", () => {
       /<style scoped>/,
       "the look stays global: the kit's two-root Switch carries no scope attribute",
     );
+  });
+
+  it("a new agent starts on inherit for every setting of its own, with main's value beside it", async () => {
+    const { state, unmount } = await mountForm({ formAgent: "" });
+    assert.ok(calls.some((c) => c.url === "/settings?default=1"), "the create form reads the default slice");
+    assert.equal(state.create.system_prompt, "", "system prompt starts on inherit");
+    assert.equal(state.create.provider_instance, "", "provider instance starts on inherit");
+    assert.equal(state.create.model_name, "", "model starts on inherit");
+    assert.equal(String(state.create.max_turns), "", "max turns start on inherit");
+    assert.equal(state.createInheritNote(state.mainScope, "system_prompt"), "system prompt inherited from main (be brief)");
+    assert.equal(state.createInheritNote(state.mainScope, "provider.instance"), "provider inherited from main (work)");
+    assert.equal(state.createInheritNote(state.mainScope, "max_turns"), "max turns inherited from main (40)");
+    assert.equal(state.scopeValue(state.mainScope, "provider.model_name"), "glm-5.4");
+    // a named setting rides the follow-up PUT on the new agent; the untouched ones stay absent
+    state.create.name = "rook";
+    state.create.system_prompt = "patrol prompt";
+    state.create.provider_instance = "work";
+    state.create.max_turns = 7;
+    await state.submitCreate();
+    const put = calls.find((c) => c.method === "PUT" && c.url === "/agents/rook");
+    assert.deepEqual(put?.body, {
+      system_prompt: "patrol prompt",
+      provider_instance: "work",
+      max_turns: 7,
+      toggles: ["cron", "skills", "trust"],
+      skills_allow: ["probe"],
+      inherit: { skills: false, soul: false, user: false, memory: false },
+    });
+    // a bad turn count is refused before the wire
+    state.create.name = "rook2";
+    state.create.max_turns = "7x";
+    await state.submitCreate();
+    assert.match(state.createError, /max turns/);
+    assert.ok(!calls.some((c) => c.url === "/agents/rook2"), "nothing was written for a bad turn count");
+    unmount();
   });
 
   it("a changed value loses the inherited badge and the button brings the inherited value back", async () => {

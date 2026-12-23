@@ -1230,3 +1230,49 @@ func TestAgentsDeleteHeldByAnotherProgramKeepsTheHomeWhole(t *testing.T) {
 		}
 	}
 }
+
+// TestAgentFormSettingsRoundTrip pins the wire of the group "Settings of this agent": the
+// four overridable scope knobs ride PUT /agents/{name} as the agent's own value and the
+// unset verb hands them back to main.
+func TestAgentFormSettingsRoundTrip(t *testing.T) {
+	srv, _, home := newAgentsFixture(t)
+	seedHostProviders(t, home)
+
+	code, body := putAny(t, srv.URL+"/agents/scout", map[string]any{
+		"description":       "patrol duty",
+		"system_prompt":     "you patrol",
+		"provider_instance": "work",
+		"model_name":        "scout-model",
+		"max_turns":         9,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("update status = %d (%s)", code, body)
+	}
+	lay, err := agent.ReadAgentConfigLayer(home, "scout")
+	if err != nil {
+		t.Fatalf("ReadAgentConfigLayer: %v", err)
+	}
+	if lay.SystemPrompt.Value != "you patrol" || !lay.SystemPrompt.Set {
+		t.Errorf("system_prompt layer = %+v, want you patrol", lay.SystemPrompt)
+	}
+	if lay.MaxTurns == nil || *lay.MaxTurns != 9 {
+		t.Errorf("max_turns layer = %v, want 9", lay.MaxTurns)
+	}
+	if lay.ProviderInstance.Value != "work" || lay.ModelName.Value != "scout-model" || lay.Description.Value != "patrol duty" {
+		t.Errorf("layer after update = %+v", lay)
+	}
+
+	code, body = putAny(t, srv.URL+"/agents/scout", map[string]any{
+		"unset": []string{"description", "system_prompt", "provider.instance", "provider.model_name", "max_turns"},
+	})
+	if code != http.StatusOK {
+		t.Fatalf("unset status = %d (%s)", code, body)
+	}
+	lay, err = agent.ReadAgentConfigLayer(home, "scout")
+	if err != nil {
+		t.Fatalf("ReadAgentConfigLayer after unset: %v", err)
+	}
+	if lay.SystemPrompt.Set || lay.MaxTurns != nil || lay.ProviderInstance.Set || lay.ModelName.Set || lay.Description.Set {
+		t.Errorf("layer after the inherit verb still names a setting: %+v", lay)
+	}
+}

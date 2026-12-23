@@ -132,7 +132,7 @@ max_turns: 7
 func TestSettingsScopesListsAgentHomes(t *testing.T) {
 	home := scopeHome(t, scopeMainConfig, map[string]string{
 		"alpha": scopeAlphaConfig,
-		"beta": "# provider:\n#   model_name: glm\n# system_prompt: \"\"\n",
+		"beta":  "# provider:\n#   model_name: glm\n# system_prompt: \"\"\n",
 	})
 	schema, err := settingsSchema(filepath.Join(home, "config", "config.yaml"))
 	if err != nil {
@@ -593,5 +593,212 @@ max_turns: 12
 	}
 	if on, set := p.Switches["memory"]; !set || on {
 		t.Errorf("default profile switches[memory] = %v (set %v), want false", on, set)
+	}
+}
+
+// --- the settings of one agent live in the form of the agent (the rehome) ---
+
+// agentOwnValues is the five knobs the four overridable scope groups carry: the values
+// one agent can have on its own today.
+type agentOwnValues struct {
+	Instance    string
+	Model       string
+	Prompt      string
+	Description string
+	Turns       string
+}
+
+// readScopeOwnValues reads one agent's effective values from the settings scope payload.
+func readScopeOwnValues(t *testing.T, schema *core.SettingsSchema, name string) agentOwnValues {
+	t.Helper()
+	s := scopeByName(t, schema, name)
+	return agentOwnValues{
+		Instance:    fmt.Sprint(scopeKnob(t, s, "provider.instance").Value),
+		Model:       fmt.Sprint(scopeKnob(t, s, "provider.model_name").Value),
+		Prompt:      fmt.Sprint(scopeKnob(t, s, "system_prompt").Value),
+		Description: fmt.Sprint(scopeKnob(t, s, "description").Value),
+		Turns:       fmt.Sprint(scopeKnob(t, s, "max_turns").Value),
+	}
+}
+
+// readRunOwnValues reads the same agent's values the way a run sees them: the home config
+// with the agent's layer applied through ApplyAgentLayer.
+func readRunOwnValues(t *testing.T, home, name string) agentOwnValues {
+	t.Helper()
+	cfg, err := LoadConfig(filepath.Join(home, "config", "config.yaml"))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if err := ApplyAgentLayer(&cfg, home, name); err != nil {
+		t.Fatalf("ApplyAgentLayer(%s): %v", name, err)
+	}
+	instance := cfg.Provider.Serving
+	if instance == "" {
+		instance = agent.DefaultProviderInstance
+	}
+	return agentOwnValues{
+		Instance:    instance,
+		Model:       cfg.Provider.ModelName,
+		Prompt:      cfg.SystemPrompt,
+		Description: cfg.Description,
+		Turns:       fmt.Sprint(cfg.MaxTurns),
+	}
+}
+
+// TestAgentFormWriteSetsTheAgentsOwnValues pins the mapping spec 1 asks for: every knob of
+// the four overridable scope groups has a field in the agent form, and the form's write
+// path (PUT /agents/{name} -> UpdateAgentConfigLayer) sets it as the agent's own value;
+// the unset verb hands it back to main.
+func TestAgentFormWriteSetsTheAgentsOwnValues(t *testing.T) {
+	home := scopeHome(t, scopeMainConfig, map[string]string{"scout": "# nothing set yet\n"})
+	path := filepath.Join(home, "config", "config.yaml")
+	turns := 9
+	updates := agent.AgentConfigUpdates{
+		Description:      strPtr("scout desc"),
+		SystemPrompt:     strPtr("scout prompt"),
+		ProviderInstance: strPtr("work"),
+		ModelName:        strPtr("scout-model"),
+		MaxTurns:         &turns,
+	}
+	if err := agent.UpdateAgentConfigLayer(home, "scout", updates); err != nil {
+		t.Fatalf("UpdateAgentConfigLayer: %v", err)
+	}
+	schema, err := settingsSchema(path)
+	if err != nil {
+		t.Fatalf("settingsSchema: %v", err)
+	}
+	want := agentOwnValues{
+		Instance:    "work",
+		Model:       "scout-model",
+		Prompt:      "scout prompt",
+		Description: "scout desc",
+		Turns:       "9",
+	}
+	if got := readScopeOwnValues(t, schema, "scout"); got != want {
+		t.Errorf("scope values after the form save = %+v, want %+v", got, want)
+	}
+	if got := readRunOwnValues(t, home, "scout"); got != want {
+		t.Errorf("run values after the form save = %+v, want %+v", got, want)
+	}
+	for _, key := range []string{"provider.instance", "provider.model_name", "system_prompt", "description", "max_turns"} {
+		if k := scopeKnob(t, scopeByName(t, schema, "scout"), key); !k.Overridden {
+			t.Errorf("%s not marked overridden after the form saved it", key)
+		}
+	}
+
+	// the form's inherit verb (unset) deletes the layer key: main's value answers again.
+	if err := agent.UpdateAgentConfigLayer(home, "scout", agent.AgentConfigUpdates{
+		Unset: []string{"provider.instance", "provider.model_name", "system_prompt", "description", "max_turns"},
+	}); err != nil {
+		t.Fatalf("UpdateAgentConfigLayer (unset): %v", err)
+	}
+	schema, err = settingsSchema(path)
+	if err != nil {
+		t.Fatalf("settingsSchema (after unset): %v", err)
+	}
+	inherited := agentOwnValues{
+		Instance:    agent.DefaultProviderInstance,
+		Model:       "main-model",
+		Prompt:      "main prompt",
+		Description: "",
+		Turns:       "55",
+	}
+	if got := readScopeOwnValues(t, schema, "scout"); got != inherited {
+		t.Errorf("scope values after the inherit verb = %+v, want main's %+v", got, inherited)
+	}
+	scout := scopeByName(t, schema, "scout")
+	for _, key := range []string{"provider.instance", "provider.model_name", "system_prompt", "description", "max_turns"} {
+		if k := scopeKnob(t, scout, key); k.Overridden {
+			t.Errorf("%s still marked overridden after the inherit verb", key)
+		}
+	}
+}
+
+// TestAgentEffectiveValuesStayTheSameAfterTheFormSave is spec 7's proof: the values each
+// agent works with are the same before and after the settings rehome. The snapshot reads
+// the scope payload and the run lane (ApplyAgentLayer) for an agent that owns every knob
+// and one that inherits them all, pins the values, then saves an unrelated form field and
+// reads both lanes again.
+func TestAgentEffectiveValuesStayTheSameAfterTheFormSave(t *testing.T) {
+	home := scopeHome(t, scopeMainConfig, map[string]string{
+		"alpha": "description: alpha agent\nprovider:\n  instance: work\n  model_name: alpha-model\nsystem_prompt: alpha prompt\nmax_turns: 7\n",
+		"beta":  "# inherits every setting\n",
+	})
+	path := filepath.Join(home, "config", "config.yaml")
+
+	want := map[string]agentOwnValues{
+		"alpha": {Instance: "work", Model: "alpha-model", Prompt: "alpha prompt", Description: "alpha agent", Turns: "7"},
+		"beta":  {Instance: "default", Model: "main-model", Prompt: "main prompt", Description: "", Turns: "55"},
+	}
+	snapshot := func() (scope, run map[string]agentOwnValues) {
+		schema, err := settingsSchema(path)
+		if err != nil {
+			t.Fatalf("settingsSchema: %v", err)
+		}
+		scope = map[string]agentOwnValues{}
+		run = map[string]agentOwnValues{}
+		for name := range want {
+			scope[name] = readScopeOwnValues(t, schema, name)
+			run[name] = readRunOwnValues(t, home, name)
+		}
+		return scope, run
+	}
+	beforeScope, beforeRun := snapshot()
+	for name, w := range want {
+		if beforeScope[name] != w {
+			t.Errorf("before: %s scope values = %+v, want %+v", name, beforeScope[name], w)
+		}
+		if beforeRun[name] != w {
+			t.Errorf("before: %s run values = %+v, want %+v", name, beforeRun[name], w)
+		}
+	}
+
+	// a form save that touches none of the five settings (the mode only)
+	if err := agent.UpdateAgentConfigLayer(home, "alpha", agent.AgentConfigUpdates{Mode: strPtr(agent.ModeOneTool)}); err != nil {
+		t.Fatalf("UpdateAgentConfigLayer: %v", err)
+	}
+	afterScope, afterRun := snapshot()
+	for name := range want {
+		if afterScope[name] != beforeScope[name] {
+			t.Errorf("%s scope values changed: before %+v, after %+v", name, beforeScope[name], afterScope[name])
+		}
+		if afterRun[name] != beforeRun[name] {
+			t.Errorf("%s run values changed: before %+v, after %+v", name, beforeRun[name], afterRun[name])
+		}
+	}
+}
+
+// TestNewAgentStartsOnInherit pins spec 9: a freshly created agent names none of the
+// overridable knobs in its layer, so its scope marks them inherited and its run reads
+// main's values.
+func TestNewAgentStartsOnInherit(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "config", "config.yaml")
+	writeScopeFile(t, path, scopeMainConfig)
+	if err := agent.ScaffoldAgent(home, "fresh", ""); err != nil {
+		t.Fatalf("ScaffoldAgent: %v", err)
+	}
+	schema, err := settingsSchema(path)
+	if err != nil {
+		t.Fatalf("settingsSchema: %v", err)
+	}
+	fresh := scopeByName(t, schema, "fresh")
+	for _, key := range []string{"provider.instance", "provider.model_name", "system_prompt", "max_turns"} {
+		if k := scopeKnob(t, fresh, key); k.Overridden {
+			t.Errorf("a new agent's %s is marked overridden (value %v) - it must start on inherit", key, k.Value)
+		}
+	}
+	want := agentOwnValues{
+		Instance:    agent.DefaultProviderInstance,
+		Model:       "main-model",
+		Prompt:      "main prompt",
+		Description: "",
+		Turns:       "55",
+	}
+	if got := readScopeOwnValues(t, schema, "fresh"); got != want {
+		t.Errorf("new agent scope values = %+v, want main's %+v", got, want)
+	}
+	if got := readRunOwnValues(t, home, "fresh"); got != want {
+		t.Errorf("new agent run values = %+v, want main's %+v", got, want)
 	}
 }

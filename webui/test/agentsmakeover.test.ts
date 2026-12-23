@@ -451,9 +451,9 @@ test("the create form IS the agent pane - a title and a captioned grid, no inlin
     panelSrc.indexOf("<!-- THE SAME PANE"),
   );
   const captions = createForm.match(
-    /<span class="agents-field-label">(name|kind|description|model|one-tool mode|features|tools|skills|copy from the main agent|directive|wake schedule|copy from)<\/span>/g,
+    /<span class="agents-field-label">(name|kind|description|system prompt|provider instance|model|maximum turns|one-tool mode|features|tools|skills|copy from the main agent|directive|wake schedule|copy from)<\/span>/g,
   ) ?? [];
-  assert.equal(captions.length, 12, "name / kind / description / model / one-tool mode / features / tools / skills / copy from the main agent plus the kind-conditional fields");
+  assert.equal(captions.length, 15, "name / kind / description / system prompt / provider instance / model / maximum turns / one-tool mode / features / tools / skills / copy from the main agent plus the kind-conditional fields");
   // the inline seat is retired: the form IS the pane's own face (the roster face left with
   // the Agents tab), so the pane carries no list band at all
   assert.ok(!panelSrc.includes("<RegistryList"), "no roster list beside the form");
@@ -488,7 +488,12 @@ test("the panel DELETEs the home and names the count before the trigger", () => 
 test("the provider renders as a referenced instance picker from settings", () => {
   assert.match(panelSrc, /aria-label="provider instance"/);
   assert.match(panelSrc, /v-for="inst in providerInstances"/, "the options come from settings");
-  assert.match(panelSrc, /fetch\("\/settings", \{ headers: PANEL_JSON_HEADERS \}\)/, "read from the settings payload");
+  assert.match(
+    panelSrc,
+    /const path = wantsDefault \? "\/settings\?default=1" : "\/settings";/,
+    "the create and default forms read the default slice, an agent's form the plain payload",
+  );
+  assert.match(panelSrc, /fetch\(path, \{ headers: PANEL_JSON_HEADERS \}\)/, "read from the settings payload");
   assert.match(panelSrc, /k\.key === "provider\.instances"/, "the named instances knob");
   assert.match(panelSrc, /providerInstances\.value = rows/);
   assert.ok(!panelSrc.includes('aria-label="api key"'), "no api key input in the panel");

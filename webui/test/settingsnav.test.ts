@@ -788,21 +788,20 @@ test("the last pick is remembered per client and restored on open", () => {
   assert.match(tab, /if \(id\) selection\.value = id;/, "a pane with no anchor opens on the landing");
 });
 
-test("the content head carries the scope strip and NOTHING else", () => {
-  assert.match(
-    tab,
-    /<div v-if="scopeTabs\.length > 1" class="settings-content-head">/,
-    "the head wrapper itself is gated - an empty flex child would still hold a seat",
-  );
-  assert.match(tab, /class="settings-scopes"/, "the tier-3 strip survives, in the content pane");
+test("the content head is gone: no scope strip and no mirror stripe", () => {
   for (const dead of [
+    "settings-content-head",
+    "settings-scopes",
+    "settings-scope-tab",
+    "role=\"tablist\"",
     "settings-content-bar",
     "settings-content-title",
     "barTitle",
     "barCount",
   ]) {
-    assert.ok(!tab.includes(dead), `the mirror stripe and its vocabulary are gone (${dead})`);
+    assert.ok(!tab.includes(dead), `the scope strip and its vocabulary are gone (${dead})`);
   }
+  assert.match(tab, /<section class="settings-content">\s*<p v-if="loadError" class="settings-error">/, "the content pane opens on the body");
 });
 
 test("the modified-only switch and the config menu sit in the band; the search in the column", () => {
@@ -1075,8 +1074,8 @@ test("a scope switch drops a SECTION FILTER the live nav cannot resolve", () => 
 test("the nav watcher drops a pick the live nav cannot resolve", () => {
   assert.match(
     tab,
-    /watch\(nav, \(next\) => \{\s*const current = pick\.value;\s*if \(current\.kind === "page" && selectionLost\(next, \[selection\.value\]\)\) selection\.value = null;\s*if \(activeScope\.value !== null && current\.kind !== "page"\) selection\.value = null;/,
-    "the watcher normalises a page pick and drops a global pick on an agent scope",
+    /watch\(nav, \(next\) => \{\s*const current = pick\.value;\s*if \(current\.kind === "page" && selectionLost\(next, \[selection\.value\]\)\) selection\.value = null;\s*\}\);/,
+    "the watcher normalises a page pick when the live nav drops its category",
   );
   assert.doesNotMatch(
     tab,
@@ -1151,8 +1150,6 @@ test("every settings action seat is the kit's BandButton", () => {
 
 test("the structures the kit does not model stay native and named", () => {
   const pane = read("app/components/settings/SettingsTab.vue");
-  // the scope strip is a document tablist over the whole pane, not the dock's chip row
-  assert.match(pane, /class="settings-scopes"[\s\S]{0,120}role="tablist"/);
   // the column rows are native buttons carrying their own names (group, module, page)
   assert.match(pane, /class="settings-nav-cat settings-nav-group"/);
   assert.match(pane, /class="settings-nav-cat settings-nav-module-name"/);

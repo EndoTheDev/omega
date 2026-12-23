@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 
 import {
   AGENT_INHERIT_KINDS,
+  createAgentSettings,
+  createFollowUp,
+  createInheritNote,
   createRequest,
   editDraftFrom,
   editRequest,
@@ -237,4 +240,79 @@ test("a new agent starts in act, and a clone carries its source's acting mode", 
   const fresh = createRequest({ ...emptyCreateDraft(), name: "scout" });
   assert.ok(fresh);
   assert.equal(fresh!.body.acting_mode, "act");
+});
+
+// the settings of this agent on the create door (the group "Settings of this agent")
+
+test("a new agent starts with every setting of its own on inherit", () => {
+  const d = emptyCreateDraft();
+  assert.equal(d.system_prompt, "", "system prompt starts empty = inherit");
+  assert.equal(d.provider_instance, "", "provider instance starts empty = inherit");
+  assert.equal(d.model_name, "", "model starts empty = inherit");
+  assert.equal(String(d.max_turns), "", "max turns start empty = inherit");
+  const req = createRequest({ ...d, name: "scout" });
+  assert.ok(req);
+  for (const key of ["system_prompt", "provider_instance", "model_name", "max_turns"]) {
+    assert.equal(req!.body[key], undefined, `an untouched ${key} is never written`);
+  }
+  const follow = createFollowUp({ ...d, name: "scout" });
+  assert.ok(follow);
+  for (const key of ["system_prompt", "provider_instance", "max_turns"]) {
+    assert.equal(follow!.body[key], undefined, `an untouched ${key} stays absent on the follow-up PUT`);
+  }
+});
+
+test("createAgentSettings sends only the settings the operator named, max turns as a number", () => {
+  const named = createAgentSettings({
+    system_prompt: " be brief ",
+    provider_instance: " work ",
+    max_turns: " 7 ",
+  });
+  assert.equal(named.invalid, undefined);
+  assert.deepEqual(named.fields, {
+    system_prompt: "be brief",
+    provider_instance: "work",
+    max_turns: 7,
+  });
+  assert.deepEqual(
+    createAgentSettings({ system_prompt: "", provider_instance: "", max_turns: "" }).fields,
+    {},
+    "every empty field is the inherit state, left off the wire",
+  );
+  assert.deepEqual(
+    createAgentSettings({ system_prompt: "", provider_instance: "", max_turns: 0 }).fields,
+    { max_turns: 0 },
+    "0 is a real turn cap, never folded into inherit",
+  );
+  for (const bad of ["7x", 1.5, -1]) {
+    const out = createAgentSettings({ system_prompt: "", provider_instance: "", max_turns: bad });
+    assert.match(out.invalid ?? "", /max turns/);
+    assert.equal(out.fields.max_turns, undefined);
+  }
+});
+
+test("createInheritNote names the main agent's value beside the inherited field", () => {
+  const mainScope: SettingsScope = {
+    name: "default",
+    groups: [
+      {
+        key: "provider",
+        overridden: true,
+        knobs: [
+          { key: "provider.instance", value: "work", overridden: true },
+          { key: "provider.model_name", value: "glm-5.4", overridden: true },
+        ],
+      },
+      { key: "system_prompt", overridden: true, knobs: [{ key: "system_prompt", value: "be brief", overridden: true }] },
+      { key: "max_turns", overridden: true, knobs: [{ key: "max_turns", value: 40, overridden: true }] },
+    ],
+  };
+  assert.equal(createInheritNote(mainScope, "system_prompt"), "system prompt inherited from main (be brief)");
+  assert.equal(createInheritNote(mainScope, "provider.instance"), "provider inherited from main (work)");
+  assert.equal(createInheritNote(mainScope, "max_turns"), "max turns inherited from main (40)");
+  assert.equal(
+    createInheritNote(undefined, "system_prompt"),
+    "system prompt inherited from main",
+    "an unread default scope keeps the note without a value",
+  );
 });
