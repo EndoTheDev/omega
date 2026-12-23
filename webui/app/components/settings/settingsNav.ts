@@ -1,6 +1,5 @@
 
 import type { SettingGroup, SettingKnob } from "../../composables/omega";
-import { compareModuleRows } from "../shell/extensionsRows.ts";
 
 export const GENERAL_SUBGROUP = "general";
 export const COMMON_CATEGORY = "common";
@@ -359,29 +358,6 @@ export function selectionLost(
   return ids.some((id) => !!id && resolveSelection(nav, id) === null);
 }
 
-/** resolves the REMEMBERED value into the id the pane opens scrolled; a remembered
-    child the nav no longer carries normalises to its category, never a broken restore. */
-export function anchorSelection(
-  nav: readonly NavCategory[],
-  remembered: string | null,
-): string | null {
-  if (!remembered) return null;
-  const resolved = resolveSelection(nav, remembered);
-  if (!resolved) return null;
-  return selectionId(resolved.category.id, resolved.subgroup?.id ?? null);
-}
-
-/** the nav's OPEN branches - DERIVED, never remembered: with no collapse set
-    anywhere, "what is open" and "where I am" cannot disagree. */
-export function expandedCategoryIds(
-  selection: string | null,
-  queryOpen: ReadonlySet<string> | null = null,
-): Set<string> {
-  if (queryOpen !== null) return new Set(queryOpen);
-  if (!selection) return new Set<string>();
-  return new Set<string>([parseSelection(selection).category]);
-}
-
 
 export interface DocBlock {
   id: string;
@@ -421,17 +397,6 @@ function keeper(input: ContentInput): (knob: SettingKnob) => boolean {
     if (modifiedOnly && !(isModified ? isModified(knob) : false)) return false;
     return true;
   };
-}
-
-/** the CATEGORY the document is narrowed to; a subsection id resolves to its
-    CATEGORY ("provider/models" filters to provider, which renders that block). */
-export function sectionFilter(
-  selected: string | null,
-  searching: boolean,
-): string | null {
-  if (searching) return null;
-  if (!selected) return null;
-  return parseSelection(selected).category;
 }
 
 /** the pane's whole body. "modified only" narrows the SAME document, whole - never
@@ -487,51 +452,6 @@ export function documentFor(
   return sections;
 }
 
-export function spyTargetIds(sections: DocSection[]): string[] {
-  return sections.flatMap((section) => [
-    section.id,
-    ...section.blocks
-      .map((block) => block.id)
-      .filter((id) => id !== section.id),
-  ]);
-}
-
-export interface SpyNodeLike {
-  readonly dataset: { readonly section?: string };
-  closest(selector: string): unknown;
-}
-
-/** id -> node map the spy observes; a category wins over a block carrying the same id. */
-export function buildSpyTargets<T extends SpyNodeLike>(root: {
-  querySelectorAll(selector: string): Iterable<T>;
-}): Map<string, T> {
-  const targets = new Map<string, T>();
-  for (const node of root.querySelectorAll(".settings-category[data-section]")) {
-    const id = node.dataset.section;
-    if (id) targets.set(id, node);
-  }
-  for (const node of root.querySelectorAll(".settings-block[data-section]")) {
-    const id = node.dataset.section;
-    if (id && !targets.has(id)) targets.set(id, node);
-  }
-  return targets;
-}
-
-export function targetSection<T extends SpyNodeLike>(node: T): T {
-  return (node.closest(".settings-category") as T | null) ?? node;
-}
-
-/** the nav's grey-out set - the nav itself never changes shape. */
-export function matchingCategoryIds(
-  nav: NavCategory[],
-  input: ContentInput = {},
-): Set<string> {
-  const keep = keeper(input);
-  const ids = new Set<string>();
-  for (const category of nav) if (category.knobs.some(keep)) ids.add(category.id);
-  return ids;
-}
-
 /** THE OFF MARK. A category whose module the store reports off is greyed and marked -
     `""` means no mark. An unknown state marks nothing: the mark is a claim about the
     module list, never about a cache the store has not reconciled yet. */
@@ -542,98 +462,6 @@ export function moduleOffName(
 ): string {
   if (!module || !known) return "";
   return off.has(module) ? module : "";
-}
-
-
-interface ClampGeometry {
-  /** the section's top, in the scrollport's own scroll coordinates */
-  top: number;
-  height: number;
-  viewport: number;
-  content: number;
-}
-
-/** the `[min, max]` scrollTop window a SELECTED section allows: `min` puts the
-    section's top at the scrollport's top edge (its sticky heading is the first child
-    and pins there), `max` its bottom at the bottom edge. Never `max < min`. */
-export function clampedRange(input: ClampGeometry): [number, number] {
-  const viewport = Math.max(0, input.viewport);
-  const limit = Math.max(0, input.content - viewport);
-  const min = Math.min(Math.max(0, input.top), limit);
-  const natural = input.top + input.height - viewport;
-  const max = Math.max(min, Math.min(natural, limit));
-  return [min, max];
-}
-
-/** the START follows its box both ways (max(now, min)); the END follows only when
-    the pane was resting exactly on it - a pane parked inside is never moved. */
-
-export interface ClampHold {
-  at: number;
-  max: number;
-}
-
-export function clampEndFollow(
-  now: number,
-  hold: ClampHold | null,
-  max: number,
-): number | null {
-  if (hold === null) return null;
-  // the record only means anything when the pane WAS on that end
-  if (Math.abs(hold.at - hold.max) > 1) return null;
-  // the pane is no longer where the clamp left it - the user's own scroll
-  if (Math.abs(now - hold.at) > 1) return null;
-  // the end did not grow: nothing to follow (a SHRUNK end is the bound's)
-  if (max <= hold.max + 0.5) return null;
-  if (Math.abs(max - now) < 1) return null;
-  return max;
-}
-
-/** The clamp and the scroll-spy are suppressed for exactly ONE reason: a scroll the
-    PANE issued itself (a jump, a deselect's return to top, a restore, a cleared query). */
-
-export interface PaneScrollState {
-  target: number | null;
-  graceUntil: number;
-  intent: boolean;
-}
-
-export function paneScrollSettled(state: PaneScrollState): boolean {
-  return state.target === null;
-}
-
-/** the ONE scroll the clamp may not measure: the suppression lets a jump's smooth
-    scroll finish. A filtered document puts the pane's old position past the section's
-    end, so the first frame is often outside the live window - enforcing there cancels
-    the jump. */
-export function paneScrollOwns(state: PaneScrollState): boolean {
-  return state.target !== null && state.intent;
-}
-
-/** this scroll event is the USER's: no pane scroll in flight, and the settle window
-    (which swallows an animation's trailing repeats) is past. */
-export function paneScrollIsUser(state: PaneScrollState, now: number): boolean {
-  return state.target === null && now >= state.graceUntil;
-}
-
-export function paneScrollSettle(now: number, graceMs: number): PaneScrollState {
-  return { target: null, graceUntil: now + graceMs, intent: false };
-}
-
-/** The remembered anchor is the USER's: a geometry-armed delivery resolves whatever id
-    the new boxes put at the top edge and must not overwrite the anchor an explicit
-    jump wrote, so the write is gated on ORDER, never on a flag, and once per scroll. */
-
-export interface SpyAnchorTrace {
-  /** when a scroll event was last judged the USER's (ms); 0 = never */
-  userScrollAt: number;
-  /** when the spy's boxes last moved with no scroll - a resize, a re-arm (ms); 0 = never */
-  geometryAt: number;
-  wroteAt: number;
-}
-
-export function spyAnchorMayWrite(trace: SpyAnchorTrace): boolean {
-  return trace.userScrollAt > trace.geometryAt && trace.userScrollAt > trace.wroteAt;
 }
 
 /** The pane keeps ONE thing in the URL: `?settings=<section>` rides whatever path
@@ -920,15 +748,6 @@ export const MODULE_LIVES: Readonly<Record<string, ModuleLives>> = {
 
 export function moduleLives(name: string): ModuleLives {
   return MODULE_LIVES[name] ?? { label: "its own place" };
-}
-
-/** THE MODULE COLUMN ORDER: the always-on rows first, then the switchable rows, each
-    block name-ascending by code point - the same rule api/server_modules.go orderModules
-    applies to GET /modules. The wire's toggleable flag is the tier mark; no second list. */
-export function moduleColumn<T extends { name: string; toggleable: boolean }>(
-  rows: readonly T[],
-): T[] {
-  return [...rows].sort(compareModuleRows);
 }
 
 /** the Technical info switch: off by default, remembered per client. */

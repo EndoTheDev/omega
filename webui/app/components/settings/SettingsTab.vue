@@ -8,10 +8,8 @@
       @keydown="onDrawerKey">
 
     <!--
-      the ONE-DOCUMENT law: selection never filters the document - it always shows every
-      knob and its description. Expansion follows SELECTION: a category discloses its
-      jump links only while it (or one of its subsections) is selected - one branch open,
-      no remembered toggle set.
+      the column law: the left column carries the search, the four groups of omega and
+      every module; a pick on the right shows that group, that module or that page.
     -->
     <div class="settings-filterbar">
       <span class="settings-band-name">Settings</span>
@@ -171,9 +169,6 @@
               :hint="moduleRowHint(row)"
               @click="onModuleToggle(row, row.state !== 'mounted')" />
             <span
-              v-else-if="row.state === 'shell'"
-              class="extension-state extension-shell">shell</span>
-            <span
               v-else
               class="module-alwayson"
               :title="`${row.name} is always on - the toggle endpoint refuses it`">always on</span>
@@ -241,8 +236,9 @@
       ref="bodyEl"
       class="settings-body"
       :class="{ 'settings-readonly': scopeReadOnly }">
-      <!-- the landing: nothing is picked; the four groups of omega stand ready to open -->
-      <div v-if="pickKind === null && !loadError" class="settings-landing">
+      <!-- the landing: nothing is picked; the four groups of omega stand ready to open.
+           An agent scope keeps its own pages column and never lands on omega's groups. -->
+      <div v-if="pickKind === null && !loadError && activeScope === null" class="settings-landing">
         <h2 class="settings-page-title">Settings</h2>
         <p class="settings-page-line">
           A setting lives where the thing it changes lives. Pick a group or a module on the left.
@@ -507,11 +503,8 @@
     </section>
     </template>
     <!--
-      the MODULES section and the "What omega sends" page are the pane's TAIL, in
-      that order, and their nav entries (settingsNav's modulesNavCategory and
-      sendsNavCategory) are jump links like any other: they carry .settings-category +
-      data-section, so the jump/anchor/spy machinery treats them the same. No row
-      is a knob, so a live query or "modified only" HIDES the sections.
+      the MODULES page and the "What omega sends" page each render from their own page
+      pick, after the grouped document; neither is a knob section.
     -->
     <section
       v-if="modulesShown"
@@ -667,7 +660,6 @@
     groupBySurface,
     groupPages,
     groupSelection,
-    moduleColumn,
     moduleLives,
     moduleOffName,
     modulePageIds,
@@ -1324,7 +1316,6 @@
     }
   }
 
-  // a domain whose knobs all land in ONE child shows no child jump link.
   const drawerOpen = ref(false);
 
   // The narrow nav is a MODAL drawer: while it is open the keyboard may not wander into
@@ -2815,7 +2806,6 @@
     outline: none;
   }
   .settings-search-place {
-    font-family: var(--mono);
     font-size: 10px;
     color: var(--text-dim);
   }
@@ -2884,7 +2874,6 @@
   .settings-page-count {
     grid-column: 2;
     grid-row: 1 / 3;
-    font-family: var(--mono);
     font-size: 10.5px;
     color: var(--text-dim);
   }

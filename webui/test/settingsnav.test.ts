@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { SettingGroup, SettingKnob } from "../app/composables/omega.ts";
 import { filterSettingGroups } from "../app/composables/omega.ts";
 import { dockTabMenuItems } from "../app/composables/dockables.ts";
+import { sortModuleRows } from "../app/components/shell/extensionsRows.ts";
 import {
   COMMON_CATEGORY,
   GENERAL_SUBGROUP,
@@ -21,49 +22,31 @@ import {
   SURFACE_FRONTEND,
   SURFACE_SENDS,
   TECH_INFO_STORAGE_KEY,
-  anchorSelection,
   buildNav,
   categoryCount,
   categorySurface,
-  clampEndFollow,
-  clampedRange,
   columnHits,
   documentFor,
-  expandedCategoryIds,
   groupPages,
   groupSelection,
   knobSubgroup,
-  matchingCategoryIds,
-  moduleColumn,
   moduleLives,
   modulePageIds,
   moduleSelection,
   pagePlace,
-  paneScrollIsUser,
-  paneScrollOwns,
-  paneScrollSettle,
-  paneScrollSettled,
   parsePick,
   parseSelection,
   parseSettingsSection,
   parseTechInfo,
   resolvePick,
   resolveSelection,
-  sectionFilter,
   selectionId,
   selectionLost,
   sendsNavCategory,
-  spyAnchorMayWrite,
-  spyTargetIds,
   subgroupLabel,
   techInfoValue,
   withSettingsSection,
   withSubgroups,
-  buildSpyTargets,
-  targetSection,
-  type PaneScrollState,
-  type SpyAnchorTrace,
-  type SpyNodeLike,
 } from "../app/components/settings/settingsNav.ts";
 
 // fixtures ----------------------------------------------------------
@@ -272,50 +255,9 @@ test("modified-only intersects with the query", () => {
   assert.equal(doc[0].count, 1);
 });
 
-test("spyTargetIds lists each section then its blocks, in document order", () => {
-  const nav = buildNav(withSubgroups([commonGroup(), providerGroup()]));
-  const doc = documentFor(nav);
-  assert.deepEqual(spyTargetIds(doc), [
-    COMMON_CATEGORY,
-    "provider",
-    "provider/providers",
-    "provider/models",
-  ]);
-});
-
-// the SECTION FILTER --------------------------------- Part 1. Commonly Used is a
-// section like any other - selecting it narrows to the curated group, never back to the
-// all-view.
-
-test("the filter is the selected CATEGORY - and Commonly Used is one too", () => {
-  assert.equal(sectionFilter(null, false), null, "nothing selected = the all-view");
-  assert.equal(sectionFilter("provider", false), "provider");
-  assert.equal(
-    sectionFilter("provider/models", false),
-    "provider",
-    "a subsection narrows to its CATEGORY, which renders that block",
-  );
-  assert.equal(
-    sectionFilter(COMMON_CATEGORY, false),
-    COMMON_CATEGORY,
-    "Commonly Used is a SECTION, not the all-view - it filters to its own curated key",
-  );
-  assert.equal(COMMON_CATEGORY, "common", "the curated key the filter hands back");
-  assert.equal(
-    sectionFilter("provider/models", true),
-    null,
-    "a live query stands the selection down - search is global",
-  );
-  assert.equal(
-    sectionFilter(COMMON_CATEGORY, true),
-    null,
-    "and a query stands the curated selection down the same way",
-  );
-});
-
 test("selecting Commonly Used renders ONLY the curated section", () => {
   const nav = buildNav(withSubgroups([commonGroup(), providerGroup(), logGroup()]));
-  const doc = documentFor(nav, { only: sectionFilter(COMMON_CATEGORY, false) });
+  const doc = documentFor(nav, { only: COMMON_CATEGORY });
   assert.deepEqual(
     doc.map((section) => section.id),
     [COMMON_CATEGORY],
@@ -324,14 +266,13 @@ test("selecting Commonly Used renders ONLY the curated section", () => {
   assert.equal(doc[0].count, 1, "every curated knob is shown");
   assert.equal(doc[0].blocks.length, 1);
   assert.equal(doc[0].blocks[0].id, COMMON_CATEGORY, "its flat list answers to its own id");
-  assert.deepEqual(spyTargetIds(doc), [COMMON_CATEGORY], "the spy has one target");
 });
 
 test("a selected section shows its rows and hides every other section", () => {
   const nav = buildNav(withSubgroups([commonGroup(), providerGroup(), logGroup()]));
   const all = documentFor(nav);
   assert.equal(all.length, 3, "the all-view really is every category");
-  const doc = documentFor(nav, { only: sectionFilter("provider", false) });
+  const doc = documentFor(nav, { only: "provider" });
   assert.deepEqual(
     doc.map((section) => section.id),
     ["provider"],
@@ -347,16 +288,11 @@ test("a selected section shows its rows and hides every other section", () => {
     2,
     "every row of the section is shown - the filter hides SECTIONS, never rows",
   );
-  assert.deepEqual(spyTargetIds(doc), [
-    "provider",
-    "provider/providers",
-    "provider/models",
-  ]);
 });
 
 test("a subsection selection filters to its CATEGORY (a block is not a section)", () => {
   const nav = buildNav(withSubgroups([providerGroup(), logGroup()]));
-  const doc = documentFor(nav, { only: sectionFilter("provider/models", false) });
+  const doc = documentFor(nav, { only: "provider" });
   assert.deepEqual(doc.map((section) => section.id), ["provider"]);
   assert.equal(doc[0].count, 2, "the whole category, not just the clicked child");
 });
@@ -364,10 +300,9 @@ test("a subsection selection filters to its CATEGORY (a block is not a section)"
 test("a search query OVERRIDES the section filter, and clearing it gives the filter back", () => {
   const nav = buildNav(withSubgroups([commonGroup(), providerGroup(), logGroup()]));
   const hits = new Set(["provider.model_name", "custom.one"]);
-  // the pane's own composition: sectionFilter returns null while a query is up
   const searched = documentFor(nav, {
     hits,
-    only: sectionFilter("provider", true),
+    only: "provider",
   });
   assert.deepEqual(
     searched.map((section) => section.id),
@@ -382,7 +317,7 @@ test("a search query OVERRIDES the section filter, and clearing it gives the fil
   );
   const cleared = documentFor(nav, {
     hits: null,
-    only: sectionFilter("provider", false),
+    only: "provider",
   });
   assert.deepEqual(cleared.map((section) => section.id), ["provider"]);
 });
@@ -447,7 +382,7 @@ test("a deep link lands pre-filtered: URL -> selection -> filter -> document", (
   // the pane's opening selection is the nav's own id.
   const opening = selectionId(resolved!.category.id, resolved!.subgroup?.id ?? null);
   assert.equal(opening, "provider/models");
-  const doc = documentFor(nav, { only: sectionFilter(opening, false) });
+  const doc = documentFor(nav, { only: "provider" });
   assert.deepEqual(
     doc.map((section) => section.id),
     ["provider"],
@@ -455,7 +390,7 @@ test("a deep link lands pre-filtered: URL -> selection -> filter -> document", (
   );
   assert.equal(doc.length, 1, "the other categories are NOT rendered");
   assert.equal(resolveSelection(nav, "retired"), null);
-  assert.equal(documentFor(nav, { only: sectionFilter(null, false) }).length, nav.length);
+  assert.equal(documentFor(nav).length, nav.length);
 });
 
 test("the pane picks a group, a module or a page, reads and writes the URL", () => {
@@ -511,24 +446,6 @@ test("a palette jump opens its pick through the live column", () => {
   assert.match(navSource, /if \(pick\.kind === "module"\) return pick\.id !== "" \? \(selection as string\) : null;/);
 });
 
-// the nav's grey-out set -------------------------------------------
-
-test("matchingCategoryIds answers exactly the categories with a survivor", () => {
-  const nav = buildNav(withSubgroups([commonGroup(), providerGroup(), logGroup()]));
-  assert.deepEqual(
-    [...matchingCategoryIds(nav, { hits: new Set(["custom.one"]) })],
-    ["unknown"],
-  );
-  assert.deepEqual(
-    [...matchingCategoryIds(nav, {})].sort(),
-    [COMMON_CATEGORY, "unknown", "provider"].sort(),
-  );
-  assert.deepEqual(
-    [...matchingCategoryIds(nav, { modifiedOnly: true, isModified: (k) => k.key === "provider.instances" })],
-    ["provider"],
-  );
-});
-
 // the anchor ----------------
 
 test("selection ids round-trip, one level or two", () => {
@@ -539,6 +456,7 @@ test("selection ids round-trip, one level or two", () => {
     category: "provider",
     subgroup: "models",
   });
+  assert.equal(NAV_STORAGE_KEY, "omega.settings-category", "the key survives the model change");
 });
 
 test("resolveSelection tolerates a vanished category and a vanished child", () => {
@@ -546,102 +464,6 @@ test("resolveSelection tolerates a vanished category and a vanished child", () =
   assert.equal(resolveSelection(nav, "gone"), null);
   assert.equal(resolveSelection(nav, "provider/gone")?.subgroup, null);
   assert.equal(resolveSelection(nav, "provider/gone")?.category.id, "provider");
-});
-
-test("anchorSelection restores only what the live nav still carries", () => {
-  const nav = buildNav(withSubgroups([commonGroup(), providerGroup()]));
-  assert.equal(anchorSelection(nav, "provider"), "provider");
-  assert.equal(anchorSelection(nav, "provider/models"), "provider/models");
-  // NO anchor - the opening state, and what a DESELECT persists - never invents.
-  assert.equal(anchorSelection(nav, null), null);
-  assert.equal(anchorSelection(nav, ""), null);
-  assert.equal(anchorSelection(nav, "unmounted-domain"), null);
-  // a child the nav dropped normalises to its category - a stale id is never.
-  assert.equal(anchorSelection(nav, "provider/removed-child"), "provider");
-  assert.equal(NAV_STORAGE_KEY, "omega.settings-category", "the key survives the model change");
-});
-
-// spy target RESOLUTION in the document ------------- A flat (or one-child). The
-// resolution must hand that id to the SECTION - the box that owns the sticky heading -
-// or a jump lands the block at y=0, hidden behind that heading, and the clamp measures
-// the block instead of the section.
-
-type FakeNode = SpyNodeLike & {
-  readonly classes: readonly string[];
-  readonly dataset: { readonly section?: string };
-  readonly parent: FakeNode | null;
-};
-
-function fakeNode(
-  classes: string[],
-  section?: string,
-  parent: FakeNode | null = null,
-): FakeNode {
-  const node: FakeNode = {
-    classes,
-    parent, // closest() walks this chain, exactly as a real element's ancestry
-    dataset: section === undefined ? {} : { section },
-    closest(selector: string) {
-      if (selector !== ".settings-category")
-        throw new Error(`unexpected selector ${selector}`);
-      let cur: FakeNode | null = node;
-      while (cur && !cur.classes.includes("settings-category")) cur = cur.parent;
-      return cur;
-    },
-  };
-  return node;
-}
-
-function fakeRoot(nodes: FakeNode[]) {
-  return {
-    querySelectorAll(selector: string): FakeNode[] {
-      const match = /^\.([\w-]+)\[data-section\]$/.exec(selector);
-      if (!match) throw new Error(`unexpected selector ${selector}`);
-      const cls = match[1];
-      return nodes.filter(
-        (node) => node.classes.includes(cls) && node.dataset.section !== undefined,
-      );
-    },
-  };
-}
-
-test("a flat category's repeated data-section id resolves to the SECTION, never its block", () => {
-  // DOM order exactly as the pane paints it: the section, then its one block
-  const common = fakeNode(["settings-category"], "common");
-  const commonBlock = fakeNode(["settings-block"], "common", common);
-  const provider = fakeNode(["settings-category"], "provider");
-  const models = fakeNode(["settings-block"], "provider/models", provider);
-  const store = fakeNode(["settings-category"], "store");
-  const storeBlock = fakeNode(["settings-block"], "store", store);
-  const pane = fakeRoot([common, commonBlock, provider, models, store, storeBlock]);
-
-  const targets = buildSpyTargets<FakeNode>(pane);
-  assert.equal(targets.get("common"), common, "the flat category's id belongs to its SECTION");
-  assert.equal(targets.get("store"), store, "and so does a one-child category's id");
-  assert.equal(targets.get("provider"), provider, "a multi-child category answers for itself");
-  assert.equal(
-    targets.get("provider/models"),
-    models,
-    "a genuinely distinct block still answers for itself",
-  );
-  assert.equal(targets.size, 4, "the duplicate id never adds a second entry");
-
-  // the jump's clear: a section target IS its own section, so it subtracts no heading.
-  const sectionTarget = targets.get("common")!;
-  assert.equal(targetSection(sectionTarget), sectionTarget, "a section target resolves to itself");
-  assert.equal(
-    sectionTarget !== targetSection(sectionTarget),
-    false,
-    "isBlock is false for a section target",
-  );
-
-  const blockTarget = targets.get("provider/models")!;
-  assert.equal(targetSection(blockTarget), provider, "a block target resolves to its section");
-  assert.equal(
-    blockTarget !== targetSection(blockTarget),
-    true,
-    "isBlock is true for a block target",
-  );
 });
 
 // the pane's SOURCE pins -------------------------------------------
@@ -691,7 +513,7 @@ test("the column names the four omega groups and every module of the registry on
     state: "mounted",
     toggleable: !["agent-loop", "notifications", "observability", "prompt", "provider", "server"].includes(name),
   }));
-  const column = moduleColumn(rows);
+  const column = sortModuleRows(rows);
   assert.equal(new Set(column.map((r) => r.name)).size, REGISTRY_MODULES.length, "each module name once");
   assert.deepEqual(
     [...column.map((r) => r.name)].sort(),
@@ -716,7 +538,7 @@ test("the module column order: always-on on top, each part alphabetical, a switc
     { name: "beta", toggleable: true, state: "disabled" },
     { name: "notifications", toggleable: false, state: "mounted" },
   ];
-  const column = moduleColumn(rows);
+  const column = sortModuleRows(rows);
   assert.deepEqual(
     column.map((r) => r.name),
     ["agent-loop", "notifications", "provider", "alpha", "beta", "zeta"],
@@ -939,26 +761,6 @@ test("the column has no document scroll-spy, clamp or expansion state", () => {
   assert.ok(!navSource.includes("Collapsed"), "the nav module never resurrects collapse state");
 });
 
-test("the nav's expansion helper stays derived (pure)", () => {
-  assert.deepEqual([...expandedCategoryIds(null)], []);
-  // the selected branch is the ONLY one open - a category or a subsection
-  assert.deepEqual([...expandedCategoryIds("provider")], ["provider"]);
-  assert.deepEqual(
-    [...expandedCategoryIds("provider/models")],
-    ["provider"],
-    "selecting a subsection opens its parent",
-  );
-  assert.deepEqual(
-    [...expandedCategoryIds(null, new Set(["provider", "memory"]))].sort(),
-    ["memory", "provider"],
-  );
-  assert.deepEqual(
-    [...expandedCategoryIds("provider", new Set(["memory"]))],
-    ["memory"],
-    "the query wins while it is live",
-  );
-});
-
 test("the two-screen drill-down is GONE: narrow is a drawer over the same document", () => {
   for (const dead of ["drilled", "settings-back", 'v-if="!narrow || drilled"']) {
     assert.ok(!tab.includes(dead), `the narrow two-screen state is gone (${dead})`);
@@ -1054,283 +856,36 @@ test("the search stays ONE filter, wired to filterSettingGroups", () => {
   assert.match(tab, /const searching = computed\(\(\) => query\.value\.trim\(\) !== ""\);/, "the live query is the column's own state");
 });
 
-// the selected-section scroll clamp ------------------ Endo, selecting a category must
-// bound the pane's scroll to that category; a deselect restores free scroll through the
-// whole document. The maths is here because it is the part that is easy to get wrong: a
-// range that inverts, or one that answers a position the document cannot reach, is a
-// pane that fights the hand or locks the user out.
+// the retired one-document scroll clamp, spy and pane-scroll tracking ------------
 
-test("a full-height section pins the pane to its own top", () => {
-  // exactly as tall as the pane: there is no travel at all
-  assert.deepEqual(
-    clampedRange({ top: 300, height: 800, viewport: 800, content: 5000 }),
-    [300, 300],
-    "one legal position - the section's top at the pane's top edge",
-  );
-});
-
-test("a taller section lets the pane travel its own height, no further", () => {
-  const [min, max] = clampedRange({ top: 300, height: 2000, viewport: 800, content: 5000 });
-  assert.equal(min, 300, "the section's top at the pane's top edge");
-  assert.equal(max, 1500, "the section's bottom at the pane's bottom edge");
-  assert.equal(300 + 2000 - 800, max, "max is exactly the bottom-aligned position");
-  assert.ok(max < 5000 - 800, "a mid-document section stops short of the document's end");
-});
-
-test("a section shorter than the viewport does not scroll at all", () => {
-  for (const height of [0, 40, 120, 799]) {
-    const [min, max] = clampedRange({ top: 500, height, viewport: 800, content: 5000 });
-    assert.equal(min, 500, `height ${height}: the range starts at the section's top`);
-    assert.equal(max, 500, `height ${height}: and ends there - the pane rests`);
+test("the column pane carries no clamp, spy or pane-scroll tracking", () => {
+  for (const dead of [
+    "clampedRange(",
+    "clampEndFollow(",
+    "applyClamp(",
+    "notePaneScroll(",
+    "scheduleClamp(",
+    "spyAnchorMayWrite(",
+    "anchorTrace",
+    "spyLocked",
+    "PANE_SCROLL_GAP_MS",
+  ]) {
+    assert.ok(!tab.includes(dead), `the column pane carries no ${dead}`);
   }
-});
-
-test("the range can never invert, whatever the geometry", () => {
-  for (let top = 0; top <= 2000; top += 137)
-    for (const height of [0, 1, 300, 800, 1600])
-      for (const viewport of [1, 400, 800, 1200]) {
-        const [min, max] = clampedRange({ top, height, viewport, content: 5000 });
-        assert.ok(
-          min <= max,
-          `top ${top} height ${height} viewport ${viewport} answered [${min}, ${max}]`,
-        );
-      }
-});
-
-test("a section at the very end answers a REACHABLE window", () => {
-  // its natural max (top + height - viewport) overshoots the document's
-  // last legal scroll position; answering that would leave the clamp
-  // asking for a scrollTop the browser cannot hold
-  assert.deepEqual(
-    clampedRange({ top: 900, height: 100, viewport: 800, content: 1000 }),
-    [200, 200],
-    "the document's own end becomes the range",
-  );
-  assert.deepEqual(
-    clampedRange({ top: 300, height: 700, viewport: 800, content: 1000 }),
-    [200, 200],
-    "a tall last section pins to the bottom of the document it ends",
-  );
-  // a document shorter than the pane has exactly one legal position
-  assert.deepEqual(
-    clampedRange({ top: 40, height: 100, viewport: 800, content: 500 }),
-    [0, 0],
-    "nothing can scroll, so the range is the document's top",
-  );
-});
-
-test("the END follows a section that GROWS under a pane resting on it", () => {
-  // the nightly's clamp witness: the pane rested at 810 while its own end measured 814,
-  // and every later pass found 810 legal, so the 4px never healed.
-  assert.equal(
-    clampEndFollow(810, { at: 810, max: 810 }, 814),
-    814,
-    "a pane resting on the end is carried to the grown end",
-  );
-  assert.equal(clampEndFollow(772, { at: 772, max: 772 }, 776), 776);
-});
-
-test("a pane parked INSIDE the section never follows a grown end", () => {
-  assert.equal(
-    clampEndFollow(730, { at: 730, max: 810 }, 814),
-    null,
-    "a parked pane is never dragged down",
-  );
-  // and a scroll that moved OFF the recorded end clears the follow.
-  assert.equal(clampEndFollow(808, { at: 810, max: 810 }, 814), null);
-});
-
-test("the follow never fights the bound or repeats itself", () => {
-  // a SHRUNK end is the bound's job (min(now, max) pulls the pane up) -
-  // the follow answers null so the two rules can never disagree
-  assert.equal(clampEndFollow(810, { at: 810, max: 810 }, 806), null);
-  assert.equal(clampEndFollow(814, { at: 814, max: 814 }, 814), null);
-  assert.equal(clampEndFollow(810, { at: 810, max: 810 }, 810.4), null);
-  assert.equal(clampEndFollow(810, null, 814), null);
-});
-
-test("the clamp arithmetic stays pure; the column pane clamps nothing", () => {
-  assert.match(navSource, /export function clampedRange\(/);
-  assert.match(navSource, /export function clampEndFollow\(/);
-  assert.ok(!tab.includes("clampedRange("), "the pane carries no section clamp");
-  assert.ok(!tab.includes("clampEndFollow("), "the pane carries no clamp follow");
-  assert.ok(!tab.includes("applyClamp("), "no clamp pass runs in the column");
-});
-
-
-// a scroll with NO intent event is still the USER's
-//
-// The probe that opened this card (private lane 18201, 13 sections, pane
-// clientHeight 423, document end 6247, provider range [1813, 2722]):
-//
-// nav-click provider -> scrollTop 1813
-//   `.settings-body`.scrollTop = 1e6, NO intent event,
-// dispatched 80ms after that click -> 6247 = the
-//       document's end, UNCLAMPED (the section's bottom is 2722), and it
-//       STAYED there
-// the same assignment 1.2s after the click -> 2722, clamped
-// a real wheel (the CDP input pipeline) -> 2722, clamped
-// a real scrollbar drag -> pointerdown does
-//       fire on the pane here, so the intent path released it
-//   requestAnimationFrame blacked out + the recipe's own
-// force_scroll (synthetic wheel + scrollTop) -> 6247 again
-//
-// So two things were true, and both are fixed: (1) the clamp only ever ran
-// inside a requestAnimationFrame callback, which a hidden or occluded tab
-// throttles to nothing, and (2) the suppression that gated it could only be
-// released by wheel/touchstart/pointerdown/keydown - none of which a
-// programmatic scrollTop, a scrollbar drag in other engines or an
-// assistive-technology scroll dispatches. The suppression is now the pane's
-// OWN scroll, tracked to its settle, and nothing else.
-test("a scroll the pane did not issue is clamped and ends the suppression (t_e7404b84)", () => {
-  const GRACE = 200;
-  const travelling: PaneScrollState = { target: 1813, graceUntil: 0, intent: true };
-  assert.equal(paneScrollSettled(travelling), false, "an animation in flight is not settled");
-  assert.equal(paneScrollIsUser(travelling, 1000), false, "nor is it the user's scroll");
-  // the events stop -> settle -> its last repeats stay the pane's.
-  const settled = paneScrollSettle(1000, GRACE);
-  assert.deepEqual(
-    settled,
-    { target: null, graceUntil: 1200, intent: false },
-    "the pane's own scroll ended",
-  );
-  assert.equal(paneScrollSettled(settled), true, "the clamp may run again");
-  assert.equal(paneScrollIsUser(settled, 1100), false, "a trailing repeat is still the pane's");
-  // and past the settle window EVERY scroll is.
-  assert.equal(
-    paneScrollIsUser(settled, 1200),
-    true,
-    "a scroll with no pane animation behind it is the user's - clamped, spy released",
-  );
-  assert.equal(
-    paneScrollIsUser({ target: null, graceUntil: 0, intent: false }, 0),
-    true,
-    "a fresh pane has no suppression at all",
-  );
-});
-
-// WHO asked decides whether a pass may be dropped --
-//
-// The nightly held the pane to 816 while the settled box answered 814
-// (`got [816] want [814]`), and the dev-tip probes found the other face: an
-// overshoot left the pane resting on `content - clientHeight` (the document's
-// own end, 4px past the section's) across eight 0.5s samples because every
-// pass that could have corrected it was dropped by the coarse
-// `!paneScrollSettled` guard - the clamp's own re-snap still counted as "the
-// pane's scroll in flight", so the pass measured nothing and nothing re-ran
-// it. Two rules follow, and the first is pure:
-//
-//   1. WHO asked decides the suppression. The pane's DELIBERATE landing (a
-//      jump, a restore, a deselect) is exempt while it travels - a filtered
-//      document leaves the pane's old position just past the section's end,
-//      so enforcing there would cancel the animation a few px in and the pane
-//      would never reach the section it was sent to. The clamp's own re-snap
-//      is NOT exempt: its target is already a window answer, so a pass that
-//      measures over it can only agree, and dropping it is what let a window
-//      measured from a transient box stand.
-//   2. A gesture that fires no scroll event (a same-value request: `scrollTop
-// = 1e6` at the document's end, a nudge past the end) still measures
-//      the intent event is its own trigger (pinned on the source above).
-test("only the pane's own DELIBERATE scroll stands the clamp down (t_b8f64550)", () => {
-  const jump: PaneScrollState = { target: 1813, graceUntil: 0, intent: true };
-  assert.equal(paneScrollOwns(jump), true, "a jump in flight owns the pane");
-  // the clamp's own re-snap is tracked too (the spy's anchor gate needs it) -
-  // but it never owns the pane
-  const snap: PaneScrollState = { target: 1151, graceUntil: 0, intent: false };
-  assert.equal(paneScrollOwns(snap), false, "the clamp's own re-snap does not");
-  assert.equal(paneScrollOwns({ target: null, graceUntil: 0, intent: false }), false);
-  assert.equal(
-    paneScrollOwns({ target: null, graceUntil: 200, intent: false }),
-    false,
-    "the settle grace after a scroll ends does not own the pane either",
-  );
-  assert.equal(paneScrollOwns(paneScrollSettle(1000, 200)), false);
-  // and the window it must then be held to is the LIVE one.
-  const nightly = { top: 0, height: 1237, viewport: 423, content: 1241 };
-  assert.deepEqual(clampedRange(nightly), [0, 814], "the live window ends at the section's bottom");
-  assert.equal(nightly.content - nightly.viewport, 818, "the document's own end is 4 further");
-});
-
-test("the pane-scroll helpers stay pure; the column pane issues no tracked scroll", () => {
-  assert.match(navSource, /export function paneScrollIsUser\(/);
-  assert.match(navSource, /export function paneScrollOwns\(/);
-  assert.ok(!tab.includes("notePaneScroll("), "the pane issues no tracked scrolls");
-  assert.ok(!tab.includes("scheduleClamp("), "nothing schedules a clamp in the column");
-});
-
-// a resize is not a scroll -------------------------- The probe that opened.
-test("a resize re-spies the highlight but never rewrites the anchor (t_63c699ce)", () => {
-  const fresh: SpyAnchorTrace = { userScrollAt: 0, geometryAt: 0, wroteAt: 0 };
-  assert.equal(spyAnchorMayWrite(fresh), false, "a pane nobody scrolled writes nothing");
-  // the drawer jump is the PANE's own scroll (notePaneScroll), so it stamps no user.
-  const jumpedThenWidened: SpyAnchorTrace = { userScrollAt: 0, geometryAt: 1000, wroteAt: 0 };
-  assert.equal(
-    spyAnchorMayWrite(jumpedThenWidened),
-    false,
-    "the delivery a widen arms leaves the explicit jump's anchor alone",
-  );
-  const scrolled: SpyAnchorTrace = { ...jumpedThenWidened, userScrollAt: 1200 };
-  assert.equal(spyAnchorMayWrite(scrolled), true, "a user scroll writes the anchor");
-  assert.equal(
-    spyAnchorMayWrite({ ...scrolled, wroteAt: 1200 }),
-    false,
-    "one write per scroll - the clamp's trailing delivery writes nothing",
-  );
-  // a scroll OLDER than the geometry change is not evidence.
-  assert.equal(
-    spyAnchorMayWrite({ userScrollAt: 900, geometryAt: 1000, wroteAt: 0 }),
-    false,
-    "a resize closes the write the user's previous scroll opened",
-  );
-});
-
-test("the spy anchor order rule stays pure; the column pane carries no anchor writer", () => {
-  assert.match(
-    navSource,
-    /export function spyAnchorMayWrite\(trace: SpyAnchorTrace\): boolean \{\s*return trace\.userScrollAt > trace\.geometryAt && trace\.userScrollAt > trace\.wroteAt;/,
-    "the rule is ORDER: user scroll newer than the last geometry change, once per scroll",
-  );
-  assert.ok(!tab.includes("spyAnchorMayWrite("), "no scroll-spy anchor writer survives in the column");
-  assert.ok(!tab.includes("anchorTrace"), "no spy anchor trace survives in the column");
-});
-
-// a scroll inside a lock is clamped when the lock ends
-//
-// The nightly reded on the SAME clamp assertion the merge before had fixed
-// (113-settings-nav: scrollTop 5709, want 2509, document end 5709 - byte for
-// byte the pre-fix numbers). The card guessed the 650ms spy lock refused the
-// clamp; the probe on the dev lane says otherwise, and it reproduces:
-//
-//   nav-click provider, then wheel + `scrollTop = 1e6` in the NEXT task
-//     (inside the same frame - a fast host's jsq round trip)
-// > 6247, STAYED there
-// the same wheel + assignment 2s after the click -> 2722 (clamped)
-// the same, 3s after (no lock, nothing suppressed) -> 2722 (clamped)
-// the same frame, WITHOUT the wheel -> 2722 (clamped)
-//
-// The un-wheeled row is the card's own hypothesis refuted: it sits inside the
-// very same 650ms lock and still clamps, because the clamp never read that
-// lock. The swallow is an EVENT-LESS scroll: the pane
-// was already resting at the document's end (a previous free scroll left it
-// there), so `scrollTop = 1e6` is a same-value instant request and fires no
-// scroll event at all; the wheel that preceded it ended the pane's own scroll
-// tracking AND cleared the 400ms settle timer that would have re-measured.
-// Nothing is left pending, so the pane sits outside its section for good.
-test("the old clamp window's numbers stay derivable from the pure rule", () => {
-  // the arithmetic lives in settingsNav and is asserted above; the numbers from the
-  // one-document probes still describe the same clampedRange.
-  const lane = { top: 1813, height: 1332, viewport: 423, content: 6670 };
-  assert.deepEqual(
-    clampedRange(lane),
-    [1813, 2722],
-    "the probe document's window, measured by the pure rule",
-  );
-  const nightly = { top: 1589, height: 1343, viewport: 423, content: 6132 };
-  assert.equal(nightly.content - nightly.viewport, 5709, "the nightly's document end");
-  const [, hi] = clampedRange(nightly);
-  assert.equal(hi, 2509, "and its 'want 2509' is this same clampedRange, no special case");
-  assert.ok(!tab.includes("spyLocked"), "no spy lock window survives in the column");
-  assert.ok(!tab.includes("PANE_SCROLL_GAP_MS"), "no pane scroll settle window survives in the column");
+  for (const gone of [
+    "export function clampedRange(",
+    "export function clampEndFollow(",
+    "export function paneScrollIsUser(",
+    "export function paneScrollOwns(",
+    "export function spyAnchorMayWrite(",
+    "export function buildSpyTargets(",
+    "export function sectionFilter(",
+    "export function anchorSelection(",
+    "export function expandedCategoryIds(",
+    "export function matchingCategoryIds(",
+  ]) {
+    assert.ok(!navSource.includes(gone), `the retired helper is gone: ${gone}`);
+  }
 });
 
 // the A11Y keyboard law --------------------------
