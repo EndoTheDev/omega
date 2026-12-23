@@ -20,7 +20,9 @@
 #   statusbar every stat is a checked row, then the Reset row; a click hides one, a reload
 #             keeps it hidden, and the menu that stays on the bar shows it again.
 #   tabs      a secondary-sidebar chip hides (the strip keeps the rest), the hide
-#             survives a reload, and the strip's own right-click lists it for restore.
+#             survives a reload, and the strip's own right-click lists it for restore;
+#             a module panel's chip menu leads with Settings, which opens the settings
+#             page on that module's page.
 #
 # The pure laws (item lists, check states, the hidden-set record) are pinned in
 # webui/test/rowmenus.test.ts, statusstats.test.ts and hiddentabs.test.ts. This recipe is
@@ -243,7 +245,7 @@ files_pane=${files_pane//\"/}
 [ -n "$files_pane" ] || die "no pane hosts the Files chip"
 right_click_js "$(chip_box "Files")"
 wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
-assert_eq "$(menu_rows)" "Hide this tab" "a secondary-sidebar chip menus Hide this tab"
+assert_eq "$(menu_rows)" "Settings|Hide this tab" "a module panel's chip menus Settings then Hide this tab"
 click_row "Hide this tab"
 if ! wait_js "(() => {${TAB_NAME_JS} return ![...document.querySelectorAll('.dock-tab')].some((x)=>name(x)==='files')})()" 10; then
   die "the hidden chip is still on the strip"
@@ -271,6 +273,24 @@ if ! wait_js "(() => {${TAB_NAME_JS} return [...document.querySelectorAll('.dock
   die "the restore row put no chip back"
 fi
 step "ok: the strip's right-click restores the chip"
+
+# a module panel's chip menu leads with Settings: the row opens the settings
+# page with that panel's module picked (Files is a module panel, its module
+# page carries no options of its own - the no-options line says so).
+right_click_js "$(chip_box "Files")"
+wait_js '(() => !!document.querySelector(".context-menu.measured"))()' 10
+assert_eq "$(menu_rows)" "Settings|Hide this tab" "the restored Files chip menus Settings then Hide this tab"
+click_row "Settings"
+if ! wait_js "(() => {const m=document.querySelector('.settings-module-page'); return !!m && m.getAttribute('data-module')==='files';})()" 15; then
+  die "the Files chip's Settings row opened no files module page"
+fi
+step "ok: a module panel's Settings row opens the files module page"
+
+# leave the shell as the suite found it: close the Settings tab and drop the
+# remembered pick this step planted
+jsq '(()=>{const t=[...document.querySelectorAll(".dock-tab")].find(x=>x.title==="Settings"); const c=t&&t.querySelector(".dock-tab-close"); if(!c) return 0; c.click(); return 1})()' >/dev/null 2>&1 || true
+wait_js '![...document.querySelectorAll(".dock-tab")].some(x=>x.title==="Settings")' 10
+js 'localStorage.removeItem("omega.settings-category")' >/dev/null 2>&1 || true
 
 # --- 4. an agent row in the chats list ------------------------------------
 # the Agents tab is gone - the default agent's group row carries the row menu

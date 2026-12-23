@@ -318,12 +318,11 @@ open_settings() {
   if ! poll_js "$GEAR" 10; then
     die "settings menubar gear never rendered"
   fi
-  # t_af7e1150: settings is master-detail now - it lands on Commonly Used,
-  # and the instances editor lives under the provider category. Navigate.
-  if ! wait_js '!!document.querySelector(".settings-nav button[data-category=\"provider\"]")' 10; then
-    die "settings category nav never rendered"
+  # the settings column lands on omega's groups and every module row; provider is
+  # a module row, and its module page renders the instances editor as its options.
+  if ! wait_js "(()=>{const r=document.querySelector('.settings-nav-module[data-module=\"provider\"]');const b=r&&r.querySelector('.settings-nav-module-name');if(!b) return false;b.click();return true})()" 10; then
+    die "the provider module row never rendered in the settings column"
   fi
-  jsq '(()=>{const b=document.querySelector(".settings-nav button[data-category=\"provider\"]");if(!b) return false;b.click();return true})()' >/dev/null 2>&1
   wait_js '!!document.querySelector(".providers-editor .provider-add")' 15 \
     || die "providers editor never rendered after opening"
 }
