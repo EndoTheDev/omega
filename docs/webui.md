@@ -1054,7 +1054,13 @@ default, so a title inside it drifts to the middle.
   in). The band's four action seats ride the kit's `BandButton`, the
   tree declares its row verbs through the injected `CONTEXT_MENU_KEY`
   (never the shell's opener), and the rows keep their 24px density law.
-  See the Files tab section below. Settings: `SettingsTab` (the left column -
+  See the Files tab section below. Agents form:
+  `harness/agents/ui/AgentsPanel` (the create form and the edit form of
+  one agent; the default agent opens the same edit form - no inherit
+  rows, no copy block, no delete: its values are the home config, read
+  from `GET /settings?default=1` and saved through `PUT /agents/default`
+  on the settings path, with a one-line note naming the home config
+  path). Settings: `SettingsTab` (the left column -
   search, the four omega groups, every module with its switch - and the picked
   group, module or page on the right; a dock-tab singleton; the theme picker is
   TWO knobs - color mode and the custom theme; model slots ride `ModelField`,

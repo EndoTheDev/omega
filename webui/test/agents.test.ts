@@ -17,6 +17,10 @@ import {
   agentSessionDescription,
   agentSessionTitle,
   agentsListIsEmpty,
+  defaultAgentDraft,
+  defaultAgentSaved,
+  editRequest,
+  fieldChips,
 } from "../../harness/agents/ui/agentsRows.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -91,10 +95,70 @@ test("AgentsPanel expansion carries the edit affordance, not sessions", () => {
   assert.doesNotMatch(vue, /loadSessions|openAgentSession|newSessionAs/, "the session code died");
 });
 
-test("the default agent is read-only in the form (its config is the home config)", () => {
+test("the default agent gets the same form, without the inherit rows", () => {
   const vue = read("webui", "..", "harness", "agents", "ui", "AgentsPanel.vue");
-  assert.match(vue, /formName === DefaultAgentName/, "the default agent branches off");
-  assert.match(vue, /agents-readonly-note/, "the read-only note explains why");
+  assert.doesNotMatch(vue, /agents-readonly-note/, "the read-only note is gone");
+  assert.match(vue, /const isDefaultForm = computed/, "the default agent is the same edit form");
+  assert.match(vue, /agents-home-config-note/, "the form names where its values are saved");
+  assert.match(vue, /values are saved in the home config/, "the home config note");
+  // every inherit affordance and the copy block are gated off the default form
+  for (const gate of [
+    /v-if="!isDefaultForm && chipInherited\(/,
+    /v-else-if="!isDefaultForm"/,
+    /:inherit-row="!isDefaultForm"/,
+    /v-if="!isDefaultForm"\s+class="agents-editor-btn danger"/,
+  ]) {
+    assert.match(vue, gate, `the default form carries no inherit row: ${gate}`);
+  }
+  assert.match(vue, /v-if="!isDefaultForm"\s+class="agents-editor-field agents-editor-wide">\s+<div class="agents-field-head">\s+<span class="agents-field-label">copy from the main agent<\/span>/, "the copy block is off the default form");
+});
+
+test("the default agent's draft reads the home config scope, and an untouched form sends nothing", () => {
+  const row = {
+    name: "default",
+    dir: "/home/omega",
+    skill_count: 0,
+    memory_size: 0,
+    session_count: 0,
+    mode: "one-tool",
+    acting_mode: "explain-only",
+    features: ["memory", "the board"],
+    switches: { memory: false },
+  };
+  const scope = {
+    name: "default",
+    groups: [
+      {
+        key: "provider",
+        overridden: true,
+        knobs: [
+          { key: "provider.instance", value: "work", overridden: true },
+          { key: "provider.model_name", value: "main-model", overridden: true },
+        ],
+      },
+      { key: "system_prompt", overridden: true, knobs: [{ key: "system_prompt", value: "be brief", overridden: true }] },
+      { key: "description", overridden: true, knobs: [{ key: "description", value: "the main agent", overridden: true }] },
+      { key: "max_turns", overridden: true, knobs: [{ key: "max_turns", value: 40, overridden: true }] },
+    ],
+  };
+  const draft = defaultAgentDraft(row, scope);
+  assert.equal(draft.description, "the main agent");
+  assert.equal(draft.system_prompt, "be brief");
+  assert.equal(draft.provider_instance, "work");
+  assert.equal(draft.model_name, "main-model");
+  assert.equal(String(draft.max_turns), "40");
+  assert.equal(draft.mode, "one-tool");
+  assert.equal(draft.acting_mode, "explain-only");
+  assert.equal(draft.switches.memory, false);
+  assert.deepEqual(draft.inherit, { skills: false, soul: false, user: false, memory: false });
+
+  // untouched: nothing to write; the diff base is the scope's own value
+  assert.equal(editRequest(draft, defaultAgentSaved(row, scope), fieldChips(scope)), null);
+
+  // a model change rides the same agent-form wire (the shell maps it onto the home config)
+  const saved = defaultAgentSaved(row, scope);
+  const body = editRequest({ ...draft, model_name: "new-model" }, saved, fieldChips(scope));
+  assert.deepEqual(body, { model_name: "new-model" });
 });
 
 // -- the list contract --

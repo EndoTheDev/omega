@@ -43,6 +43,9 @@ type Config struct {
 	Server       ServerConfig                    `yaml:"server"`
 	Store        StoreConfig                     `yaml:"store"`
 	Compaction   agent.CompactionConfig          `yaml:"compaction"`
+	// Description is the main agent's one-line description: the home config is the
+	// default agent's definition layer, and description is one of its fields.
+	Description  string                          `yaml:"description,omitempty"`
 	SystemPrompt string                          `yaml:"system_prompt"`
 	// Shell is the shell BOTH shell faces run - the agent's shell.run tool and the
 	// terminal tab's pty - per home. The word is a detected id (cmd / powershell /

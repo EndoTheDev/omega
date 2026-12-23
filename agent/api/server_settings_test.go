@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,13 +20,25 @@ type fakeSettings struct {
 	saveErr      error
 	saved        map[string]any
 	defaultValue any
-	rawText    string
-	rawErr     error
-	savedRaw   string
-	rawSaveErr error
-	resets     int
-	resetErr   error
-	scopes []core.SettingsScope
+	rawText      string
+	rawErr       error
+	savedRaw     string
+	rawSaveErr   error
+	resets       int
+	resetErr     error
+	scopes       []core.SettingsScope
+	// defaultScope seeds the default agent's own values (?default=1); nil leaves the
+	// optional face unimplemented for the fake that stands in for a host without it.
+	defaultScope *core.SettingsScope
+}
+
+// DefaultAgentScope answers the default agent's values, the optional face
+// GET /settings?default=1 reads (the resolvedReader discipline).
+func (f *fakeSettings) DefaultAgentScope() (core.SettingsScope, error) {
+	if f.defaultScope == nil {
+		return core.SettingsScope{}, errors.New("no default scope")
+	}
+	return *f.defaultScope, nil
 }
 
 func (f *fakeSettings) Schema() (*core.SettingsSchema, error) {
@@ -529,6 +542,203 @@ func TestSettingsResetRestricted(t *testing.T) {
 		}
 	}
 }
+
+// TestDefaultAgentPUTMapsTheFormOntoTheSettingsPath: the default agent's form save
+// (PUT /agents/default, the same body PUT /agents/{name} takes) rides the settings seam
+// - one value, one write path - with each form field on its home config key.
+func TestDefaultAgentPUTMapsTheFormOntoTheSettingsPath(t *testing.T) {
+	fake := &fakeSettings{defaultValue: true}
+	rec := httptest.NewRecorder()
+	body := `{
+		"description": "the main agent",
+		"provider_instance": "work",
+		"model_name": "gpt-5",
+		"system_prompt": "be brief",
+		"max_turns": 9,
+		"mode": "one-tool",
+		"acting_mode": "explain-only",
+		"switches": {"memory": false}
+	}`
+	req := httptest.NewRequest(http.MethodPut, "/agents/default", strings.NewReader(body))
+	NewServer(nil, nil, nil, fake, nil, nil).Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /agents/default = %d: %s", rec.Code, rec.Body.String())
+	}
+	want := map[string]any{
+		"description":         "the main agent",
+		"provider.serving":    "work",
+		"provider.model_name": "gpt-5",
+		"system_prompt":       "be brief",
+		"max_turns":           9,
+		"mode":                "one-tool",
+		"acting_mode":         "explain-only",
+		"switches":            map[string]bool{"memory": false},
+	}
+	if len(fake.saved) != len(want) {
+		t.Fatalf("seam received %+v, want %+v", fake.saved, want)
+	}
+	for key, value := range want {
+		got := fake.saved[key]
+		if key == "switches" {
+			if m, ok := got.(map[string]bool); !ok || m["memory"] || len(m) != 1 {
+				t.Errorf("seam %s = %#v, want %#v", key, got, value)
+			}
+			continue
+		}
+		if fmt.Sprint(got) != fmt.Sprint(value) {
+			t.Errorf("seam %s = %#v, want %#v", key, got, value)
+		}
+	}
+
+	// an empty provider instance is the reserved default row; an unset max_turns is the
+	// no-cap 0 (the default agent has no layer above it to inherit from).
+	fake = &fakeSettings{}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, "/agents/default",
+		strings.NewReader(`{"provider_instance": "", "unset": ["max_turns"]}`))
+	NewServer(nil, nil, nil, fake, nil, nil).Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("default instance/turns = %d: %s", rec.Code, rec.Body.String())
+	}
+	if fake.saved["provider.serving"] != "default" || fmt.Sprint(fake.saved["max_turns"]) != "0" {
+		t.Errorf("seam received %+v, want provider.serving=default and max_turns=0", fake.saved)
+	}
+}
+
+// TestDefaultAgentPUTRefusals: the default agent is the source - it has no inherit and
+// no per-agent tools/skills list (its tools and skills are the host's, in settings), the
+// secret knobs stay refused, and an empty save or an unknown unset is the caller's miss.
+func TestDefaultAgentPUTRefusals(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want int
+	}{
+		{"empty body", `{}`, http.StatusBadRequest},
+		{"inherit", `{"inherit": {"skills": true}}`, http.StatusBadRequest},
+		{"toggles", `{"toggles": ["cron"]}`, http.StatusBadRequest},
+		{"skills allow", `{"skills_allow": ["x"]}`, http.StatusBadRequest},
+		{"retired api_key", `{"api_key": "sk-x"}`, http.StatusBadRequest},
+		{"retired host", `{"host": "http://x"}`, http.StatusBadRequest},
+		{"retired provider_type", `{"provider_type": "openai"}`, http.StatusBadRequest},
+		{"unknown unset", `{"unset": ["description"]}`, http.StatusBadRequest},
+		{"garbage json", `not json`, http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPut, "/agents/default", strings.NewReader(tc.body))
+			NewServer(nil, nil, nil, &fakeSettings{}, nil, nil).Handler().ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Errorf("code %d, want %d: %s", rec.Code, tc.want, rec.Body.String())
+			}
+		})
+	}
+	// the seam's own refusal is a 400 carrying its sentence, like PUT /settings
+	fake := &fakeSettings{saveErr: errors.New("config: provider.model_name is required")}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/agents/default", strings.NewReader(`{"model_name": ""}`))
+	NewServer(nil, nil, nil, fake, nil, nil).Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "provider.model_name") {
+		t.Errorf("seam refusal = %d %q, want 400 naming the key", rec.Code, rec.Body.String())
+	}
+	// no settings seam: 501, like the settings door
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, "/agents/default", strings.NewReader(`{"model_name": "m"}`))
+	NewServer(nil, nil, nil, nil, nil, nil).Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotImplemented {
+		t.Errorf("nil seam code %d, want 501", rec.Code)
+	}
+	// the route is PUT only
+	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(method, "/agents/default", nil)
+		NewServer(nil, nil, nil, &fakeSettings{}, nil, nil).Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s code %d, want 405", method, rec.Code)
+		}
+	}
+}
+
+// TestSettingsGETDefaultAgentScope: ?default=1 answers the default agent's own values as
+// one scope named default, beside the knob groups the form reads (the provider
+// instances); the plain payload keeps its agent scopes only (the pane shows no default tab).
+func TestSettingsGETDefaultAgentScope(t *testing.T) {
+	scope := core.SettingsScope{
+		Name: "default",
+		Groups: []core.SettingsScopeGroup{{
+			Key:        "provider",
+			Overridden: true,
+			Knobs:      []core.SettingsScopeKnob{{Key: "provider.model_name", Value: "m", Overridden: true}},
+		}},
+	}
+	fake := &fakeSettings{defaultValue: true, defaultScope: &scope}
+	ts := settingsServer(fake)
+	defer ts.Close()
+	resp, err := http.Get(ts.URL + "/settings?default=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	var payload struct {
+		Groups []json.RawMessage `json:"groups"`
+		Scopes []struct {
+			Name string `json:"name"`
+		} `json:"scopes"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(payload.Groups) != 1 {
+		t.Errorf("groups = %d, want the schema groups beside the default scope", len(payload.Groups))
+	}
+	if len(payload.Scopes) != 1 || payload.Scopes[0].Name != "default" {
+		t.Errorf("scopes = %+v, want the one default scope", payload.Scopes)
+	}
+
+	// the plain payload never carries the default scope
+	resp2, err := http.Get(ts.URL + "/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	var plain struct {
+		Scopes []json.RawMessage `json:"scopes"`
+	}
+	if err := json.NewDecoder(resp2.Body).Decode(&plain); err != nil {
+		t.Fatal(err)
+	}
+	if len(plain.Scopes) != 0 {
+		t.Errorf("plain payload scopes = %d, want none (the default scope rides ?default=1 only)", len(plain.Scopes))
+	}
+
+	// a host without the face answers 501
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/settings?default=1", nil)
+	NewServer(nil, nil, nil, bareSettings{}, nil, nil).Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotImplemented {
+		t.Errorf("host without the default scope code %d, want 501", rec.Code)
+	}
+}
+
+// bareSettings is a settings seam WITHOUT the optional default-agent face (the
+// degradation the ?default=1 read and PUT /agents/default must answer).
+type bareSettings struct{}
+
+func (bareSettings) Schema() (*core.SettingsSchema, error) {
+	return &core.SettingsSchema{}, nil
+}
+func (bareSettings) Save(map[string]any) (*core.SettingsSchema, error) {
+	return &core.SettingsSchema{}, nil
+}
+func (bareSettings) Raw() (string, error) { return "", nil }
+func (bareSettings) SaveRaw(string) (*core.SettingsSchema, error) {
+	return &core.SettingsSchema{}, nil
+}
+func (bareSettings) Reset() (*core.SettingsSchema, error) { return &core.SettingsSchema{}, nil }
 
 // TestSettingsRawAndResetNilSeam: a host with no settings seam answers 501 on the new.
 func TestSettingsRawAndResetNilSeam(t *testing.T) {

@@ -1751,8 +1751,9 @@ func TestDesktopInstancesOneWriter(t *testing.T) {
 }
 
 // TestSystemPromptIsInspectedNotEdited pins the ruling: the settings tree carries no
-// system_prompt knob, the config key still loads so hand-written configs keep working, and
-// the write lane refuses the key instead of silently dropping it.
+// system_prompt knob and the single-knob read is 404; the config key still loads, and the
+// write lane accepts it as the default agent's form door (PUT /agents/default maps the
+// form's system prompt onto this key - the settings page renders no such row).
 func TestSystemPromptIsInspectedNotEdited(t *testing.T) {
 	path := writeTestConfig(t, "provider:\n  model_name: test-model\nsystem_prompt: hand-written prompt\n")
 
@@ -1772,12 +1773,11 @@ func TestSystemPromptIsInspectedNotEdited(t *testing.T) {
 		t.Fatalf("Config.SystemPrompt = %q, want the hand-written key to still load", cfg.SystemPrompt)
 	}
 
-	err = applySettingValues(&cfg, map[string]any{"system_prompt": "rewritten"})
-	if err == nil || !strings.Contains(err.Error(), "config.yaml is the only door") {
-		t.Fatalf("applySettingValues(system_prompt) = %v, want the config.yaml-only refusal", err)
+	if err := applySettingValues(&cfg, map[string]any{"system_prompt": "rewritten"}); err != nil {
+		t.Fatalf("applySettingValues(system_prompt) = %v, want the default agent form's door to reach the key", err)
 	}
-	if cfg.SystemPrompt != "hand-written prompt" {
-		t.Errorf("Config.SystemPrompt = %q after the refused write, want it untouched", cfg.SystemPrompt)
+	if cfg.SystemPrompt != "rewritten" {
+		t.Errorf("Config.SystemPrompt = %q after the write, want it rewritten", cfg.SystemPrompt)
 	}
 }
 

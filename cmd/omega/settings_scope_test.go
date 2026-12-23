@@ -14,12 +14,18 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/EndoTheDev/omega/agent"
+	agentapi "github.com/EndoTheDev/omega/agent/api"
 	"github.com/EndoTheDev/omega/core"
+	"gopkg.in/yaml.v3"
 )
 
 // scopeHome lays out a settled home.
@@ -357,5 +363,235 @@ func TestSettingsScopesEmptyInstanceStaysEmpty(t *testing.T) {
 	}
 	if k := scopeKnob(t, scopeByName(t, schema, "alpha"), "provider.instance"); k.Value != "" || !k.Overridden {
 		t.Errorf("provider.instance = %+v, want empty + overridden", k)
+	}
+}
+
+// --- the default agent's form: its values are the home config ---
+
+const defaultAgentHomeConfig = `provider:
+  model_name: main-model
+  serving: work
+  instances:
+    - name: default
+      type: ollama
+    - name: work
+      type: openai
+      host: http://work-host:9000
+system_prompt: main prompt
+description: the main agent
+max_turns: 55
+`
+
+// TestDefaultAgentScopeReadsTheHomeConfig pins the default agent's four groups: the
+// home config is its definition layer, every knob is its own (Overridden), and a hand
+// edit of the file answers on the next read (spec 7).
+func TestDefaultAgentScopeReadsTheHomeConfig(t *testing.T) {
+	home := scopeHome(t, defaultAgentHomeConfig, nil)
+	path := filepath.Join(home, "config", "config.yaml")
+	scope, err := (&omegaSettings{path: path}).DefaultAgentScope()
+	if err != nil {
+		t.Fatalf("DefaultAgentScope: %v", err)
+	}
+	if scope.Name != agent.DefaultAgentName {
+		t.Fatalf("scope name = %q, want %q", scope.Name, agent.DefaultAgentName)
+	}
+	for _, tc := range []struct {
+		key  string
+		want any
+	}{
+		{"provider.instance", "work"},
+		{"provider.model_name", "main-model"},
+		{"system_prompt", "main prompt"},
+		{"description", "the main agent"},
+		{"max_turns", 55},
+	} {
+		knob := scopeKnob(t, scope, tc.key)
+		if fmt.Sprint(knob.Value) != fmt.Sprint(tc.want) || !knob.Overridden {
+			t.Errorf("%s = %+v, want %v (its own value)", tc.key, knob, tc.want)
+		}
+	}
+
+	// A hand edit of the home config: the next read answers the file's values.
+	writeScopeFile(t, path, `provider:
+  model_name: edited-model
+system_prompt: edited prompt
+description: edited agent
+max_turns: 7
+`)
+	scope, err = (&omegaSettings{path: path}).DefaultAgentScope()
+	if err != nil {
+		t.Fatalf("DefaultAgentScope after hand edit: %v", err)
+	}
+	if k := scopeKnob(t, scope, "provider.model_name"); k.Value != "edited-model" {
+		t.Errorf("provider.model_name = %v, want the hand-edited value", k.Value)
+	}
+	if k := scopeKnob(t, scope, "system_prompt"); k.Value != "edited prompt" {
+		t.Errorf("system_prompt = %v, want the hand-edited value", k.Value)
+	}
+	if k := scopeKnob(t, scope, "description"); k.Value != "edited agent" {
+		t.Errorf("description = %v, want the hand-edited value", k.Value)
+	}
+	if k := scopeKnob(t, scope, "max_turns"); fmt.Sprint(k.Value) != "7" {
+		t.Errorf("max_turns = %v, want the hand-edited 7", k.Value)
+	}
+	// no serving pick in the file: the reserved default word answers.
+	if k := scopeKnob(t, scope, "provider.instance"); k.Value != agent.DefaultProviderInstance {
+		t.Errorf("provider.instance = %v, want the reserved %q", k.Value, agent.DefaultProviderInstance)
+	}
+}
+
+// TestSaveSettingsKeepsLinesTheFormDoesNotKnow pins spec 6: a save writes its changed
+// value into the home config and leaves alone every line it does not know - a comment,
+// a module key, a value the form has no field for.
+func TestSaveSettingsKeepsLinesTheFormDoesNotKnow(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "config", "config.yaml")
+	writeScopeFile(t, path, `# a hand-written comment the save must keep
+provider:
+  model_name: old-model # the model's own comment
+  serving: default
+system_prompt: old prompt
+max_turns: 12
+kanban:
+  db_path: custom/kanban.db # a module key
+keep_me:
+  answer: 42
+`)
+	if _, err := (&omegaSettings{path: path}).Save(map[string]any{"provider.model_name": "new-model"}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, keep := range []string{
+		"# a hand-written comment the save must keep",
+		"# the model's own comment",
+		"kanban:",
+		"db_path: custom/kanban.db",
+		"# a module key",
+		"keep_me:",
+		"answer: 42",
+	} {
+		if !strings.Contains(text, keep) {
+			t.Errorf("the save dropped %q:\n%s", keep, text)
+		}
+	}
+	var saved Config
+	if err := yaml.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Provider.ModelName != "new-model" {
+		t.Errorf("model_name on disk = %q, want new-model", saved.Provider.ModelName)
+	}
+	if saved.Kanban.DBPath != "custom/kanban.db" {
+		t.Errorf("the module's key changed: %q", saved.Kanban.DBPath)
+	}
+}
+
+// TestDefaultAgentFormSaveReachesTheHomeConfig pins the default agent's form save end to
+// end on a private home: the shell route (PUT /agents/default) maps the form's diff onto
+// the settings path, the home config file carries the new values, the default agent
+// answers them (GET /settings?default=1) and an agent on inherit runs with them.
+func TestDefaultAgentFormSaveReachesTheHomeConfig(t *testing.T) {
+	home := t.TempDir()
+	if err := agent.ScaffoldAgent(home, "scout", "probe duty"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "config", "config.yaml")
+	writeScopeFile(t, path, `# keep this comment
+provider:
+  model_name: old-model
+  serving: default
+system_prompt: old prompt
+max_turns: 12
+`)
+	srv := agentapi.NewServer(nil, nil, nil, &omegaSettings{path: path}, nil, nil)
+
+	body := `{"model_name":"new-model","system_prompt":"new prompt","description":"the main agent","max_turns":9,"provider_instance":"default","mode":"one-tool","acting_mode":"explain-only","switches":{"memory":false}}`
+	req := httptest.NewRequest(http.MethodPut, "/agents/default", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /agents/default = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// the home config file carries the values
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Provider.ModelName != "new-model" || cfg.Description != "the main agent" ||
+		cfg.SystemPrompt != "new prompt" || cfg.MaxTurns != 9 ||
+		cfg.Mode != agent.ModeOneTool || cfg.ActingMode != agent.ActingExplainOnly {
+		t.Fatalf("home config after the save = %+v", cfg)
+	}
+	if on, set := cfg.Switches["memory"]; !set || on {
+		t.Errorf("switches[memory] = %v (set %v), want false", on, set)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "# keep this comment") {
+		t.Errorf("the save dropped the file's comment:\n%s", data)
+	}
+
+	// the default agent answers with the new values
+	req = httptest.NewRequest(http.MethodGet, "/settings?default=1", nil)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /settings?default=1 = %d: %s", rec.Code, rec.Body.String())
+	}
+	var payload core.SettingsSchema
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode default agent payload: %v", err)
+	}
+	if len(payload.Scopes) != 1 || payload.Scopes[0].Name != agent.DefaultAgentName {
+		t.Fatalf("default agent scopes = %+v, want the default scope", payload.Scopes)
+	}
+	for _, tc := range []struct {
+		key  string
+		want string
+	}{
+		{"provider.model_name", "new-model"},
+		{"system_prompt", "new prompt"},
+		{"description", "the main agent"},
+		{"max_turns", "9"},
+		{"provider.instance", "default"},
+	} {
+		if got := scopeKnob(t, payload.Scopes[0], tc.key).Value; fmt.Sprint(got) != tc.want {
+			t.Errorf("default agent %s = %v, want %s", tc.key, got, tc.want)
+		}
+	}
+
+	// an agent on inherit works with the new value of the default agent
+	runCfg := cfg
+	if err := ApplyAgentLayer(&runCfg, home, "scout"); err != nil {
+		t.Fatalf("ApplyAgentLayer: %v", err)
+	}
+	if runCfg.Provider.ModelName != "new-model" {
+		t.Errorf("inheriting agent model = %q, want the default agent's new-model", runCfg.Provider.ModelName)
+	}
+	if runCfg.SystemPrompt != "new prompt" {
+		t.Errorf("inheriting agent system_prompt = %q, want new prompt", runCfg.SystemPrompt)
+	}
+	if runCfg.MaxTurns != 9 {
+		t.Errorf("inheriting agent max_turns = %d, want 9", runCfg.MaxTurns)
+	}
+
+	// the default agent's own profile answers the new mode, acting mode and switches
+	p, err := agent.LoadProfile(home, agent.DefaultAgentName)
+	if err != nil {
+		t.Fatalf("LoadProfile(default): %v", err)
+	}
+	if p.Mode != agent.ModeOneTool || p.ActingMode != agent.ActingExplainOnly {
+		t.Errorf("default profile mode = %q/%q, want one-tool/explain-only", p.Mode, p.ActingMode)
+	}
+	if on, set := p.Switches["memory"]; !set || on {
+		t.Errorf("default profile switches[memory] = %v (set %v), want false", on, set)
 	}
 }

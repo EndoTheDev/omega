@@ -67,6 +67,49 @@ func settingsPayload(path string, runtimeMaxTurns func() int) (*core.SettingsSch
 	}, nil
 }
 
+// defaultAgentScope renders the default agent's own values as a settings scope: the home
+// config is its definition layer, so every knob is its own (Overridden true - there is no
+// inherit above the default agent). The groups are the four an agent can set on its own;
+// the form of the default agent reads them.
+func defaultAgentScope(cfg *Config) core.SettingsScope {
+	own := func(key string, value any) core.SettingsScopeKnob {
+		return core.SettingsScopeKnob{Key: key, Value: value, Overridden: true}
+	}
+	instance := strings.TrimSpace(cfg.Provider.Serving)
+	if instance == "" {
+		instance = agent.DefaultProviderInstance
+	}
+	return core.SettingsScope{
+		Name: agent.DefaultAgentName,
+		Groups: []core.SettingsScopeGroup{
+			{Key: scopeGroupKeys[0], Overridden: true, Knobs: []core.SettingsScopeKnob{
+				own("provider.instance", instance),
+				own("provider.model_name", cfg.Provider.ModelName),
+			}},
+			{Key: scopeGroupKeys[1], Overridden: true, Knobs: []core.SettingsScopeKnob{
+				own("system_prompt", cfg.SystemPrompt),
+			}},
+			{Key: scopeGroupKeys[2], Overridden: true, Knobs: []core.SettingsScopeKnob{
+				own("description", cfg.Description),
+			}},
+			{Key: scopeGroupKeys[3], Overridden: true, Knobs: []core.SettingsScopeKnob{
+				own("max_turns", cfg.MaxTurns),
+			}},
+		},
+	}
+}
+
+// DefaultAgentScope answers GET /settings?default=1: the default agent's own values,
+// read from the home config it is defined by. The shell reads this optional face through
+// its own local interface (the resolvedReader / instanceLister discipline).
+func (s *omegaSettings) DefaultAgentScope() (core.SettingsScope, error) {
+	cfg, err := LoadConfig(s.path)
+	if err != nil {
+		return core.SettingsScope{}, err
+	}
+	return defaultAgentScope(&cfg), nil
+}
+
 // settingsScopeHome anchors the agent-scope scan to the config file.
 func settingsScopeHome(configPath string) string {
 	dir := filepath.Dir(configPath)
@@ -700,6 +743,12 @@ func saveSettings(path string, pctx *agent.Context, setFilesWorkspace func(strin
 	if err != nil {
 		return nil, err
 	}
+	// the resolved values before the save: the merged writer diffs against them, so only
+	// the keys this save changed land in the file (comments and unknown keys stay).
+	prev, err := yaml.Marshal(&cfg)
+	if err != nil {
+		return nil, fmt.Errorf("encode config: %w", err)
+	}
 	prevWorkspace := cfg.Server.DefaultWorkspace
 	if err := applySettingValues(&cfg, values); err != nil {
 		return nil, err
@@ -707,7 +756,7 @@ func saveSettings(path string, pctx *agent.Context, setFilesWorkspace func(strin
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	if err := writeConfigFile(path, &cfg); err != nil {
+	if err := writeConfigFileMerged(path, prev, &cfg); err != nil {
 		return nil, err
 	}
 	hotApply(cfg, prevWorkspace, pctx, setFilesWorkspace, setChannelWorkspace, setTerminalWorkspace, setAgentConfig)
@@ -741,11 +790,19 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 			// The connection switcher's list. The rows are validated by cfg.Validate on the
 			// same stroke (one validator with a hand edit of config.yaml).
 			err = applyDesktopInstances(cfg, key, raw)
-		case "provider.api_key", "server.bind", "system_prompt":
+		case "provider.api_key", "server.bind":
 			// gated knobs: config.yaml is the only door - bind is the escalation lever for the
-			// whole LAN surface, api_key is the provider credential, and the system prompt is
-			// hand-authored rather than edited over the API.
+			// whole LAN surface, api_key is the provider credential.
 			err = fmt.Errorf("%s: config.yaml is the only door for this knob - not settable over the API", key)
+		case "description", "system_prompt":
+			// the default agent's own definition fields: its form is their door.
+			err = setStringField(cfg, key, raw)
+		case "mode":
+			err = setString(&cfg.Mode, key, raw, trim)
+		case "acting_mode":
+			err = setString(&cfg.ActingMode, key, raw, trim)
+		case "switches":
+			err = applySwitches(cfg, key, raw)
 		case "server.port":
 			err = setInt(&cfg.Server.Port, key, raw, 1, math.MaxUint16)
 		case "server.run_timeout":
@@ -881,6 +938,38 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 	return nil
 }
 
+// applySwitches sets the main agent's feature switch block (feature -> on/off). A nil
+// value clears the block (every feature back on). Feature names are validated by
+// Config.Validate on the same save.
+func applySwitches(cfg *Config, key string, raw any) error {
+	if raw == nil {
+		cfg.Switches = nil
+		return nil
+	}
+	if mb, ok := raw.(map[string]bool); ok {
+		out := make(map[string]bool, len(mb))
+		for feature, on := range mb {
+			out[strings.TrimSpace(feature)] = on
+		}
+		cfg.Switches = out
+		return nil
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return fmt.Errorf("%s: want an object of feature: true|false", key)
+	}
+	out := make(map[string]bool, len(m))
+	for feature, v := range m {
+		on, ok := v.(bool)
+		if !ok {
+			return fmt.Errorf("%s: feature %q: want true or false", key, feature)
+		}
+		out[strings.TrimSpace(feature)] = on
+	}
+	cfg.Switches = out
+	return nil
+}
+
 // setStringField applies a plain string knob, dispatching on the path.
 // Small and total: every text path the schema advertises is handled
 // here, so the schema and the setter can never drift apart silently.
@@ -890,6 +979,10 @@ func setStringField(cfg *Config, key string, raw any) error {
 		return fmt.Errorf("%s: %w", key, err)
 	}
 	switch key {
+	case "description":
+		cfg.Description = v
+	case "system_prompt":
+		cfg.SystemPrompt = v
 	case "provider.model_name":
 		cfg.Provider.ModelName = v
 	case "provider.serving":
@@ -1083,6 +1176,10 @@ func asInt(raw any) (int, bool) {
 			return 0, false
 		}
 		return int(v), true
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
 	case bool:
 		return 0, false
 	default:
@@ -1155,6 +1252,12 @@ func writeConfigFile(path string, cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("encode config: %w", err)
 	}
+	return writeConfigBytes(path, data)
+}
+
+// writeConfigBytes is the atomic lane both writers share: the existing file's mode
+// survives, a temp file lands beside it and is renamed over it.
+func writeConfigBytes(path string, data []byte) error {
 	mode := os.FileMode(0600)
 	if fi, err := os.Stat(path); err == nil {
 		mode = fi.Mode()
@@ -1168,6 +1271,151 @@ func writeConfigFile(path string, cfg *Config) error {
 		return fmt.Errorf("replace config: %w", err)
 	}
 	return nil
+}
+
+// writeConfigFileMerged persists cfg after a settings save: only the values that
+// changed against prev (the resolved config before the save) are written into the
+// document on disk, so comments, key order and keys Config does not name - a module's
+// own section, a hand-written line - stay byte-intact. A file that does not exist yet
+// is written whole.
+func writeConfigFileMerged(path string, prev []byte, cfg *Config) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return writeConfigFile(path, cfg)
+		}
+		return fmt.Errorf("read config: %w", err)
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return writeConfigFile(path, cfg)
+	}
+	var fileDoc, oldDoc, newDoc yaml.Node
+	if err := yaml.Unmarshal(data, &fileDoc); err != nil {
+		return fmt.Errorf("parse config: %w", err)
+	}
+	if err := yaml.Unmarshal(prev, &oldDoc); err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	next, err := yaml.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	if err := yaml.Unmarshal(next, &newDoc); err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	if len(fileDoc.Content) == 0 || len(oldDoc.Content) == 0 || len(newDoc.Content) == 0 {
+		return writeConfigFile(path, cfg)
+	}
+	if !mergeYAMLMapping(fileDoc.Content[0], oldDoc.Content[0], newDoc.Content[0]) {
+		return nil // nothing changed: the file stays exactly as it was
+	}
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(yamlIndent(data))
+	if err := enc.Encode(&fileDoc); err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	if err := enc.Close(); err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	return writeConfigBytes(path, buf.Bytes())
+}
+
+// yamlIndent reads the document's own indentation step from its first indented line,
+// so the merged write keeps the file's two-space or four-space shape.
+func yamlIndent(data []byte) int {
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimLeft(line, " ")
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if n := len(line) - len(trimmed); n > 0 && n <= 9 {
+			return n
+		}
+	}
+	return 4
+}
+
+// mergeYAMLMapping writes the changed leaves of old -> new into the file's mapping
+// node and reports whether anything changed. A key the save did not change keeps the
+// file's node (comments included); a key that changed takes the new value with the file
+// node's own comments kept; a key the save cleared (absent in new) leaves the file; a
+// key the save added (absent in old, present in new) is appended. A key the file carries
+// that neither old nor new names is never visited.
+func mergeYAMLMapping(file, old, new *yaml.Node) bool {
+	if file == nil || old == nil || new == nil ||
+		file.Kind != yaml.MappingNode || old.Kind != yaml.MappingNode || new.Kind != yaml.MappingNode {
+		return false
+	}
+	changed := false
+	for i := 0; i+1 < len(old.Content); i += 2 {
+		key := old.Content[i].Value
+		if _, ok := mappingValue(new, key); ok {
+			continue
+		}
+		if j := mappingIndex(file, key); j >= 0 {
+			file.Content = append(file.Content[:j], file.Content[j+2:]...)
+			changed = true
+		}
+	}
+	for i := 0; i+1 < len(new.Content); i += 2 {
+		keyNode, newVal := new.Content[i], new.Content[i+1]
+		oldVal, hadOld := mappingValue(old, keyNode.Value)
+		j := mappingIndex(file, keyNode.Value)
+		if j < 0 {
+			if hadOld && yamlNodesEqual(oldVal, newVal) {
+				continue // unchanged and absent from the file: nothing to add
+			}
+			file.Content = append(file.Content, keyNode, newVal)
+			changed = true
+			continue
+		}
+		if !hadOld || yamlNodesEqual(oldVal, newVal) {
+			continue
+		}
+		fileVal := file.Content[j+1]
+		if fileVal.Kind == yaml.MappingNode && oldVal.Kind == yaml.MappingNode && newVal.Kind == yaml.MappingNode {
+			if mergeYAMLMapping(fileVal, oldVal, newVal) {
+				changed = true
+			}
+			continue
+		}
+		replaceYAMLValue(fileVal, newVal)
+		changed = true
+	}
+	return changed
+}
+
+func mappingIndex(m *yaml.Node, key string) int {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return i
+		}
+	}
+	return -1
+}
+
+func mappingValue(m *yaml.Node, key string) (*yaml.Node, bool) {
+	if i := mappingIndex(m, key); i >= 0 {
+		return m.Content[i+1], true
+	}
+	return nil, false
+}
+
+func yamlNodesEqual(a, b *yaml.Node) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	ab, errA := yaml.Marshal(a)
+	bb, errB := yaml.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(ab, bb)
+}
+
+// replaceYAMLValue takes the new value while keeping the file node's own comments.
+func replaceYAMLValue(dst, src *yaml.Node) {
+	head, line, foot := dst.HeadComment, dst.LineComment, dst.FootComment
+	*dst = *src
+	dst.HeadComment, dst.LineComment, dst.FootComment = head, line, foot
 }
 
 // hotApply runs the knobs the running process can use without a restart.

@@ -366,6 +366,9 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/settings", s.handleSettings)
 	mux.HandleFunc("/settings/raw", s.handleSettingsRaw)
 	mux.HandleFunc("/settings/reset", s.handleSettingsReset)
+	// The default agent's form save: its values are the home config, so the write rides
+	// the settings seam. The agents capsule's PUT /agents/{name} serves every other agent.
+	mux.HandleFunc("PUT /agents/default", s.handleDefaultAgentUpdate)
 	// The resolved-state surface: the effective config truth, read-only. It lives beside
 	// the settings doors because it is the same host seam read forward (no write half).
 	mux.HandleFunc("GET /config/resolved", s.handleConfigResolved)
