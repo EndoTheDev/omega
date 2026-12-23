@@ -120,16 +120,17 @@ open_settings_desktop() {
   open_app
   GEAR='(()=>{const b=document.querySelector("header.menubar button[aria-label=\"Open settings\"]");if(!b) return false;b.click();return true})()'
   poll_js "$GEAR" 10 || die "the settings gear never rendered"
-  wait_js '!!document.querySelector(".settings-nav button[data-category=\"desktop\"]")' 10 \
-    || die "the desktop category never rendered in the settings nav"
-  jsq '(()=>{const b=document.querySelector(".settings-nav button[data-category=\"desktop\"]");if(!b) return false;b.click();return true})()' >/dev/null 2>&1
+  poll_js '(()=>{const b=document.querySelector(".settings-nav-group[data-group=\"system\"]");if(!b) return false;b.click();return true})()' 10 \
+    || die "the System group row never rendered in the settings column"
+  poll_js '(()=>{const b=document.querySelector(".settings-group-page[data-group=\"system\"] .settings-page-row[data-page=\"desktop\"]");if(!b) return false;b.click();return true})()' 10 \
+    || die "the desktop page row never rendered under the System group"
   wait_js '!!document.querySelector(".instances-editor .instance-add-btn")' 15 \
     || die "the connections editor never rendered"
 }
 
 # --- 0. snapshot the lane's list (the restore anchor) ----------------------
 open_settings_desktop
-step "ok: the connections editor renders under the desktop category"
+step "ok: the connections editor renders under the System group's desktop page"
 snapshot_instances > "$BEFORE_FILE"
 ROWS_BEFORE=$(row_count)
 step "ok: the lane's saved connections snapshotted ($ROWS_BEFORE row(s))"

@@ -57,10 +57,18 @@ assert_eq "$aligned" "1" "bottom panel aligned to the main panes (default mode)"
 # chip is gone) - click the gear, flip the select, re-measure.
 open=$(jsq '(()=>{const b=document.querySelector("header.menubar button[aria-label=\"Open settings\"]"); if(!b) return 0; b.click(); return 1})()')
 assert_eq "$open" "1" "settings gear opens the tab"
-wait_text "bottom panel width" 10
+if ! poll_js '(()=>{const b=document.querySelector(".settings-nav-group[data-group=\"system\"]");if(!b) return false;b.click();return true})()' 10; then
+  die "the System group row never rendered in the settings column"
+fi
+if ! poll_js '(()=>{const b=document.querySelector(".settings-group-page[data-group=\"system\"] .settings-page-row[data-page=\"dock\"]");if(!b) return false;b.click();return true})()' 10; then
+  die "the dock page row never rendered under the System group"
+fi
+if ! wait_js '!!document.querySelector(".setting-item[data-knob=\"dock.bottom_width\"] .setting-select .model-chip")' 10; then
+  die "the dock page never rendered the bottom panel width row"
+fi
 # card t_acad02ec: the knob select rides the BandSelect listbox - open
 # the pop (chip aria-label = the knob label), pick the option
-full=$(jsq '(()=>{const c=[...document.querySelectorAll(".setting-select .model-chip")].find(b=>b.getAttribute("aria-label")==="bottom panel width"); if(!c) return 0; c.click(); return 1})()')
+full=$(jsq '(()=>{const c=document.querySelector(".setting-item[data-knob=\"dock.bottom_width\"] .setting-select .model-chip"); if(!c||c.getAttribute("aria-label")!=="bottom panel width") return 0; c.click(); return 1})()')
 assert_eq "$full" "1" "width chip clicked"
 if ! wait_js '(()=>{return [...document.querySelectorAll(".setting-select .model-list li")].some(l=>(l.textContent||"").trim()==="full")})()' 10; then
   die "width-mode options never rendered"
@@ -78,7 +86,7 @@ done
 [ "$ok" = "1" ] || die "full mode never spanned the dock area (last: [$got])"
 step "ok: full mode spans the dock area"
 
-back=$(jsq '(()=>{const c=[...document.querySelectorAll(".setting-select .model-chip")].find(b=>b.getAttribute("aria-label")==="bottom panel width"); if(!c) return 0; c.click(); return 1})()')
+back=$(jsq '(()=>{const c=document.querySelector(".setting-item[data-knob=\"dock.bottom_width\"] .setting-select .model-chip"); if(!c||c.getAttribute("aria-label")!=="bottom panel width") return 0; c.click(); return 1})()')
 assert_eq "$back" "1" "width chip clicked (back)"
 if ! wait_js '(()=>{return [...document.querySelectorAll(".setting-select .model-list li")].some(l=>(l.textContent||"").trim()==="aligned")})()' 10; then
   die "width-mode options never rendered (back)"

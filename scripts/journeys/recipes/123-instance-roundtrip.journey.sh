@@ -133,9 +133,10 @@ open_panel() {
 GEAR='(()=>{const b=document.querySelector("header.menubar button[aria-label=\"Open settings\"]");if(!b) return false;b.click();return true})()'
 open_updates() {
   poll_js "$GEAR" 20 || die "the settings gear never rendered"
-  poll_js '!!document.querySelector(".settings-nav button[data-category=\"updates\"]")' 25 \
-    || die "the settings nav never rendered the updates category"
-  jsq '(()=>{const b=document.querySelector(".settings-nav button[data-category=\"updates\"]");if(!b)return false;b.click();return true})()' >/dev/null 2>&1
+  poll_js '(()=>{const b=document.querySelector(".settings-nav-group[data-group=\"updates\"]");if(!b)return false;b.click();return true})()' 25 \
+    || die "the settings column never rendered the Updates group"
+  poll_js '(()=>{const b=document.querySelector(".settings-group-page[data-group=\"updates\"] .settings-page-row[data-page=\"updates\"]");if(!b)return false;b.click();return true})()' 25 \
+    || die "the Updates group page never rendered the updates page row"
   poll_js '(()=>{const ids=[...document.querySelectorAll(".settings-category")].map(e=>e.getAttribute("data-category")).join(",");return ids==="updates"})()' 25 \
     || die "the updates section never filtered into the document (doc: [$(jsq '(()=>[...document.querySelectorAll(".settings-category")].map(e=>e.getAttribute("data-category")).join(","))()' 2>&1 | tail -1 | deq)])"
 }
