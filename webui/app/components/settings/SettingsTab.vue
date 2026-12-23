@@ -9,7 +9,7 @@
 
     <!--
       the column law: the left column carries the search, the four groups of omega and
-      every module; a pick on the right shows that group, that module or that page.
+      one row Modules; a pick on the right shows that group, that module or that page.
     -->
     <div class="settings-filterbar">
       <span class="settings-band-name">Settings</span>
@@ -139,41 +139,16 @@
             <span class="settings-nav-label">{{ group.label }}</span>
             <span class="settings-nav-count">{{ groupCount(group) }}</span>
           </button>
-          <div class="settings-nav-heading">
-            MODULES
+          <button
+            class="settings-nav-cat settings-nav-modules"
+            :class="{ active: modulesShown }"
+            data-page="modules"
+            type="button"
+            :aria-current="modulesShown ? 'true' : undefined"
+            @click="pickPage(MODULES_CATEGORY)">
+            <span class="settings-nav-label">Modules</span>
             <span class="settings-nav-count">{{ moduleColumn.length }}</span>
-          </div>
-          <div
-            v-for="row in moduleColumn"
-            :key="row.name"
-            class="settings-nav-module"
-            :class="{
-              'module-off': row.state === 'disabled',
-              active: activeModuleName === row.name,
-            }"
-            :data-module="row.name">
-            <button
-              class="settings-nav-cat settings-nav-module-name"
-              :class="{ active: activeModuleName === row.name }"
-              type="button"
-              :aria-current="activeModuleName === row.name ? 'true' : undefined"
-              @click="pickModule(row.name)">
-              <span class="settings-nav-label">{{ row.label }}</span>
-            </button>
-            <TogglePill
-              v-if="seamAvailable && row.toggleable"
-              class="module-toggle"
-              :state="row.state === 'mounted'"
-              :disabled="moduleToggleBusy !== null"
-              :label="`${row.state === 'mounted' ? 'disable' : 'enable'} ${row.name}`"
-              :hint="moduleRowHint(row)"
-              @click="onModuleToggle(row, row.state !== 'mounted')" />
-            <span
-              v-else
-              class="module-alwayson"
-              :title="`${row.name} is always on - the toggle endpoint refuses it`">always on</span>
-          </div>
-          <p v-if="moduleToggleError" class="settings-nav-error">{{ moduleToggleError }}</p>
+          </button>
         </template>
       </nav>
 
@@ -188,7 +163,7 @@
       <div v-if="pickKind === null && !loadError" class="settings-landing">
         <h2 class="settings-page-title">Settings</h2>
         <p class="settings-page-line">
-          A setting lives where the thing it changes lives. Pick a group or a module on the left.
+          A setting lives where the thing it changes lives. Pick a group or Modules on the left.
         </p>
         <div class="settings-page-list">
           <button
@@ -225,6 +200,18 @@
             <span class="settings-page-count">{{ pg.count }}</span>
           </button>
         </div>
+        <p class="settings-group-end">
+          <span class="settings-group-tally">{{ currentGroupTally.shown }} of {{ currentGroupTally.total }} rows shown</span>
+          <BandButton
+            class="settings-group-tech"
+            :label="technicalLinkLabel"
+            @click="toggleTechnicalInfo()">{{ technicalLinkLabel }}</BandButton>
+          <BandButton
+            class="settings-group-config"
+            label="open the config file"
+            title="open the settings file in the viewer"
+            @click="openConfigFile()">open the config file</BandButton>
+        </p>
       </div>
       <!-- a picked module: its name, description, state, daily place and options -->
       <div
@@ -266,6 +253,7 @@
               @click="openLivesPanel()">open</BandButton>
           </div>
         </div>
+        <p v-if="moduleToggleError" class="settings-error" role="alert">{{ moduleToggleError }}</p>
         <p v-if="moduleOptionsMissing" class="settings-no-options">
           this module has no setting of its own
         </p>
@@ -459,14 +447,17 @@
       data-category="modules"
       data-section="modules">
       <h2 class="settings-section-title">
-        modules
+        Modules
         <span class="settings-knob-count">{{ moduleCount }}</span>
       </h2>
+      <p class="settings-page-line">
+        Every part of omega with its switch. A click shows the options of that module.
+      </p>
       <ModulesSection
         :narrow="narrow"
         :technical="technicalInfo"
         @count="moduleCount = $event"
-        @open-module="(moduleId: string) => emit('open-module', moduleId)" />
+        @pick-module="pickModule" />
     </section>
     <section
       v-if="sendsShown"
@@ -542,6 +533,7 @@
 <script setup lang="ts">
   import {
     computed,
+    inject,
     nextTick,
     onBeforeUnmount,
     onMounted,
@@ -599,6 +591,8 @@
     groupBySurface,
     groupPages,
     groupSelection,
+    groupTally,
+    moduleHits,
     moduleLives,
     moduleOffName,
     modulePageIds,
@@ -618,13 +612,17 @@
     type ColumnHit,
     type DocSection,
     type GroupPageRow,
+    type GroupTally,
     type NavCategory,
     type OmegaGroup,
+    type RowVisibility,
     type SurfaceGroup,
   } from "./settingsNav";
   import ModulesSection from "./ModulesSection.vue";
   import UpdatesSection from "./UpdatesSection.vue";
   import WhatOmegaSends from "./WhatOmegaSends.vue";
+  import { fetchResolvedState } from "~/composables/resolvedState";
+  import { DOCK_VIEWER_OPEN_KEY } from "~/composables/viewer";
   import { useSettingsJump } from "~/composables/settingsJump";
   import { useNarrow } from "~/composables/narrow";
   import {
@@ -727,6 +725,14 @@
     // the store keeps its last known state when this fetch fails, so the entries render
     // from the modules fetched at boot; a stale off mark beats a blank pane.
     void loadModules().catch(() => {});
+    // the config file link opens the resolved settings path in the viewer
+    void fetchResolvedState()
+      .then((state) => {
+        configPath.value = state.config_path;
+      })
+      .catch(() => {
+        // no resolved state: the config link stays inert
+      });
   });
 
   async function reload() {
@@ -948,9 +954,10 @@
     sendsNavCategory(sendsCount.value),
   ]);
 
-  // THE LEFT COLUMN: search, the four groups of omega, then every module with its switch.
-  // The module order is the one server rule (always-on first, then switchable, each
-  // name-ascending) read through sortModuleRows - never a second copy.
+  // THE LEFT COLUMN: search, the four groups of omega, then the one row Modules. The
+  // module list stands on its own page; its order is the one server rule (always-on
+  // first, then switchable, each name-ascending) read through sortModuleRows - never a
+  // second copy.
   type ModuleColumnRow = ModuleRow & { label: string };
   const moduleColumn = computed<ModuleColumnRow[]>(() =>
     sortModuleRows(moduleRows.value).map((row) => ({ ...row, label: moduleLabel(row.name) })),
@@ -964,7 +971,7 @@
     sends: sendsCount.value,
   }));
   const groupCount = (group: OmegaGroup): number =>
-    groupPages(group, nav.value, groupCounts.value).reduce((n, page) => n + page.count, 0);
+    groupTally(group, nav.value, groupCounts.value, rowVisibility.value).shown;
 
   // selection is what the USER picked: "group:<id>", "module:<name>", a page id, or null.
   const selection = ref<string | null>(null);
@@ -977,15 +984,6 @@
     if (p.kind === "page") {
       const place = pagePlace(p.id);
       if (place.kind === "group") return place.id;
-    }
-    return null;
-  });
-  const activeModuleName = computed<string | null>(() => {
-    const p = pick.value;
-    if (p.kind === "module") return p.id;
-    if (p.kind === "page") {
-      const place = pagePlace(p.id);
-      if (place.kind === "module") return place.id;
     }
     return null;
   });
@@ -1007,6 +1005,11 @@
       if (count > 0) out.push({ ...row, count });
     }
     return out;
+  });
+  const currentGroupTally = computed<GroupTally>(() => {
+    const group = currentGroup.value;
+    if (!group) return { shown: 0, total: 0 };
+    return groupTally(group, nav.value, groupCounts.value, rowVisibility.value);
   });
   const currentModule = computed<ModuleColumnRow | null>(() => {
     if (pick.value.kind !== "module") return null;
@@ -1176,6 +1179,7 @@
   // link land on it.
   function choose(id: string) {
     selection.value = id;
+    moduleToggleError.value = null;
     persistAnchor(id);
     writeUrlSection(id);
     if (narrow.value) closeDrawer();
@@ -1222,6 +1226,20 @@
     } catch {
       // private mode / quota: the switch still holds for this session
     }
+  }
+  // the one visibility a group's count and its end line read: Technical info off hides
+  // every row marked technical (no row is marked at this base).
+  const rowVisibility = computed<RowVisibility>(() => ({ technical: technicalInfo.value }));
+  const technicalLinkLabel = computed(() =>
+    technicalInfo.value ? "hide the technical rows" : "show the technical rows",
+  );
+
+  // THE CONFIG FILE LINK: the settings document opens in the viewer at its resolved path.
+  const openViewerRef = inject(DOCK_VIEWER_OPEN_KEY, null);
+  const configPath = ref("");
+  function openConfigFile() {
+    if (configPath.value === "") return;
+    openViewerRef?.({ kind: "file", name: configPath.value });
   }
 
   const pendingJump = useSettingsJump();
@@ -1413,19 +1431,22 @@
     isModified(group, knob);
 
 
-  // THE COLUMN SEARCH: the query searches every setting and lists the matching knobs in
-  // the column; a click opens the page that holds the setting (openHit).
+  // THE COLUMN SEARCH: the query searches every setting and every module; a knob hit
+  // lists in the column and a click opens the page that holds the setting (openHit);
+  // a module hit opens that module's page. Rows the Technical info switch hides still
+  // match - the search reads the whole group list, never the shown subset.
   const placeLabelOf = (pageId: string): string => {
     const place = pagePlace(pageId);
     return place.kind === "module" ? moduleLabel(place.id) : place.label;
   };
   const searchHits = computed<ColumnHit[]>(() => {
     if (query.value.trim() === "") return [];
-    return columnHits(
+    const knobs = columnHits(
       filterSettingGroups(allGroups.value, query.value),
       nav.value,
       placeLabelOf,
     );
+    return [...knobs, ...moduleHits(query.value, moduleColumn.value)];
   });
   const searching = computed(() => query.value.trim() !== "");
 
@@ -2300,8 +2321,7 @@
     flex: 1;
   }
 
-  /* the column: search, the OMEGA heading and its four groups, the MODULES heading and
-     every module row with its switch (or the always-on chip in place of a switch). */
+  /* the column: search, the OMEGA heading with its four groups, then the one Modules row */
   .settings-band-name {
     font-size: 12.5px;
     font-weight: 600;
@@ -2333,31 +2353,13 @@
     letter-spacing: 1px;
     color: var(--text-dim);
   }
-  .settings-nav-module {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding-right: 8px;
-    border-radius: var(--r-chip);
+  .settings-nav-modules {
+    margin-top: 8px;
+    border-top: 1px solid var(--stroke);
+    border-radius: 0;
   }
-  .settings-nav-module.active {
-    background: var(--z1-raised);
-    box-shadow: inset 2px 0 0 var(--accent);
-  }
-  .settings-nav-module .settings-nav-cat {
-    flex: 1;
-    min-width: 0;
-  }
-  .settings-nav-module.active .settings-nav-cat {
-    background: transparent;
-    box-shadow: none;
-  }
-  .settings-nav-module .module-toggle,
-  .settings-nav-module .module-alwayson {
-    flex: none;
-  }
-  .settings-nav-module.module-off .settings-nav-label {
-    color: var(--text-dim);
+  .settings-nav-modules .settings-nav-label {
+    color: var(--text);
   }
   .settings-search-hit {
     display: flex;
@@ -2388,11 +2390,6 @@
     margin: 4px 10px;
     font-size: 11.5px;
     color: var(--text-dim);
-  }
-  .settings-nav-error {
-    margin: 6px 10px 0;
-    font-size: 11px;
-    color: var(--err);
   }
 
   /* the right side: the landing, a group's pages, a module's facts and options */
@@ -2454,6 +2451,35 @@
   }
   .settings-page-row.off .settings-page-name {
     color: var(--text-dim);
+  }
+  /* the group page's closing line: how many rows show, the technical toggle, the config file */
+  .settings-group-end {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin: 10px 2px 0;
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+  .settings-group-tech,
+  .settings-group-config {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 11px;
+    color: var(--text-dim);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .settings-group-tech:hover,
+  .settings-group-tech:focus-visible,
+  .settings-group-config:hover,
+  .settings-group-config:focus-visible {
+    color: var(--accent);
   }
   .settings-module-facts {
     display: flex;

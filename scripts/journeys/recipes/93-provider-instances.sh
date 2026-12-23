@@ -318,10 +318,14 @@ open_settings() {
   if ! poll_js "$GEAR" 10; then
     die "settings menubar gear never rendered"
   fi
-  # the settings column lands on omega's groups and every module row; provider is
-  # a module row, and its module page renders the instances editor as its options.
-  if ! wait_js "(()=>{const r=document.querySelector('.settings-nav-module[data-module=\"provider\"]');const b=r&&r.querySelector('.settings-nav-module-name');if(!b) return false;b.click();return true})()" 10; then
-    die "the provider module row never rendered in the settings column"
+  # the settings column lands on omega's groups and one row Modules; that page lists
+  # every module, provider among them, and its row opens the provider page, which
+  # renders the instances editor as its options.
+  if ! poll_js "(()=>{const m=document.querySelector('.settings-nav-modules');if(!m) return false;m.click();return true})()" 10; then
+    die "the Modules row never rendered in the settings column"
+  fi
+  if ! wait_js "(()=>{const r=document.querySelector('.settings-modules-category .extension-row[data-module=\"provider\"]');const b=r&&r.querySelector('.extension-name');if(!b) return false;b.click();return true})()" 10; then
+    die "the provider module row never rendered on the Modules page"
   fi
   wait_js '!!document.querySelector(".providers-editor .provider-add")' 15 \
     || die "providers editor never rendered after opening"

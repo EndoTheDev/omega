@@ -254,7 +254,7 @@ test("the section FILTER keeps the class but prints no band (the section heads t
 const root = fileURLToPath(new URL("..", import.meta.url));
 const tab = readFileSync(`${root}/app/components/settings/SettingsTab.vue`, "utf8");
 
-test("the column renders the four omega groups and every module; the document groups by surface", () => {
+test("the column renders the four omega groups and one Modules row; the document groups by surface", () => {
   assert.match(
     tab,
     /const omegaGroups: readonly OmegaGroup\[\] = OMEGA_GROUPS;/,
@@ -262,13 +262,20 @@ test("the column renders the four omega groups and every module; the document gr
   );
   assert.match(tab, /v-for="group in omegaGroups"/, "the column prints the four groups");
   assert.match(tab, /:data-group="group\.id"/, "each group row carries its id");
+  assert.match(tab, /class="settings-nav-cat settings-nav-modules"/, "one row, Modules");
+  assert.match(tab, /@click="pickPage\(MODULES_CATEGORY\)"/, "the row opens the modules page");
+  const modulesSection = readFileSync(`${root}/app/components/settings/ModulesSection.vue`, "utf8");
   assert.match(
-    tab,
-    /const moduleColumn = computed<ModuleColumnRow\[\]>\(\(\) =>\s*sortModuleRows\(moduleRows\.value\)/,
+    modulesSection,
+    /const rows = computed\(\(\) =>[\s\S]{0,400}?sortModuleRows\(/,
     "every module row comes from GET /modules in the one server order",
   );
-  assert.match(tab, /v-for="row in moduleColumn"/, "the column prints every module");
-  assert.match(tab, /:data-module="row\.name"/, "each module row carries its wire name");
+  assert.match(modulesSection, /v-for="row in rows"/, "the Modules page prints every module");
+  assert.match(modulesSection, /:data-module="row\.name"/, "each module row carries its wire name");
+  assert.ok(
+    !tab.includes('v-for="row in moduleColumn"'),
+    "no module stands in the column",
+  );
   assert.match(
     tab,
     /v-for="pg in currentGroupPages"/,

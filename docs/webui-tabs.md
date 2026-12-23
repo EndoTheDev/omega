@@ -476,36 +476,50 @@ page on the right. A setting lives where the thing it changes lives. The rows
 themselves are untouched (modified dot, reset link, draft star, live note).
 
 - **The column** holds, top to bottom: the search over all settings, the heading
-  OMEGA with the four groups Updates, Data, Safety and System, then the heading
-  MODULES with every module `GET /modules` reports. Each group shows its page count;
-  each module row shows the module's label and at the right its switch - or the
-  always-on chip in place of a switch. The module order is the one server rule
-  (`api/server_modules.go` `orderModules`, read UI-side through
-  `extensionsRows.ts compareModuleRows`): the always-on block first, then the
-  switchable block, each name-ascending by code point; a switched-off module keeps
-  its place. The tables are DATA in `settingsNav.ts`: `OMEGA_GROUPS` (the four
-  groups with their one-line summaries and pages), `PAGE_LINES`, `MODULE_PAGES`
-  (module -> its settings pages) and `MODULE_LIVES` (module -> where it lives in
-  daily use, plus the dockable component that opens that panel).
+  OMEGA with the four groups Updates, Data, Safety and System, and one row, Modules.
+  No module stands in the column. Each group shows the count of the rows it shows
+  now (`groupTally`: the rows of its pages read through the Technical info switch);
+  the Modules row shows the count of the module rows and opens the modules page. The
+  tables are DATA in `settingsNav.ts`: `OMEGA_GROUPS` (the four groups with their
+  one-line summaries and pages), `PAGE_LINES`, `MODULE_PAGES` (module -> its settings
+  pages) and `MODULE_LIVES` (module -> where it lives in daily use, plus the dockable
+  component that opens that panel).
+- **The Modules page** (`ModulesSection.vue`, the `modules` category) lists every
+  module `GET /modules` reports on one line: its name, a short description, and its
+  switch - or the always-on chip in place of a switch for a module that cannot be
+  switched off. The order is the one server rule (`api/server_modules.go`
+  `orderModules`, read UI-side through `extensionsRows.ts compareModuleRows`): the
+  always-on block first, then the switchable block, each name-ascending by code
+  point; a switched-off module keeps its place. A click on a module opens its own
+  page (state, daily place and options); the switch commits only the toggle.
+- **The group page** closes with one line: how many of the group's rows are shown, a
+  link that switches the technical rows on or off (the same "Technical info" switch
+  as the band), and a link `open the config file` that opens the resolved settings
+  file (`config_path` from `GET /config/resolved`) in the viewer.
 - **No page of the old list is lost**: every old category stands in an omega group
   (updates; store and sessions; What omega sends and trust; server, shell, logging,
-  runtime, desktop, chat, dock and modules) or under its module (provider, compactor,
+  runtime, desktop, chat and dock) or under its module (provider, compactor,
   skills, memory, developer; trust also stands in Safety as in the design note).
-  Commonly Used is dropped: its curated knobs are the provider and chat knobs.
+  Modules is the column's own row, not a page of System. Commonly Used is dropped:
+  its curated knobs are the provider and chat knobs.
 - **The right side** shows what was clicked. A group shows its pages with their line
-  and count; a page click opens that page as the settings section it was; a module
-  click shows its name and registry description, whether it is on (its switch or
-  always-on chip), where it lives in daily use ("It lives with ..." - a dockable
-  module opens its panel there), and its options: the settings page of that module
-  with its rows and filter. A module with no setting of its own says so in one
-  line. With nothing picked the landing lists the four groups. The pick is one id -
+  and count, and closes with its row line (above); a page click opens that page as
+  the settings section it was; the Modules row opens the Modules page; a module click
+  shows its name and registry description, whether it is on (its switch or always-on
+  chip), where it lives in daily use ("It lives with ..." - a dockable module opens
+  its panel there), and its options: the settings page of that module with its rows
+  and filter. A module with no setting of its own says so in one line. With nothing
+  picked the landing lists the four groups. The pick is one id -
   `group:<id>`, `module:<name>` or a page id - remembered per client
   (`omega.settings-category`) and carried in the in-app URL on the query axis
   (`?settings=<id>`, replaceState only); a deep link outranks the remembered pick.
   The old one-document scroll-spy, section clamp and expansion state are gone.
 - **The search** heads the column: `filterSettingGroups` over the page's groups feeds
-  `columnHits`, which lists each matching knob with the page and place it opens. A hit
-  click opens the page holding the setting and clears the query.
+  `columnHits`, which lists each matching knob with the page and place it opens, and
+  `moduleHits` adds the matching modules (label, wire name or description) as hits
+  that open the module's page. A knob hit click opens the page holding the setting
+  and clears the query. The search reads every row, the rows the Technical info
+  switch hides included.
 - **No value of an agent on the page**: the settings of one agent - its provider
   instance, model, system prompt, description and max turns - live in the form of the
   agent (`harness/agents/ui/AgentsPanel.vue`, the group "Settings of this agent").
@@ -516,8 +530,9 @@ themselves are untouched (modified dot, reset link, draft star, live note).
 - **Technical info** sits at the top of the pane, off by default and remembered
   (`omega.settings-technical`). Off, the Modules page hides the lines about tools
   and commands (the summary, the `N tools - M commands` meta, the `no UI` chip, the
-  expanded detail) and the always-on chips; on, they show as today. Row names and
-  switches never depend on it.
+  expanded detail); on, they show as today. The always-on chip, the row names and the
+  switches never depend on it. The group counts and the group page's closing line
+  follow it.
 - **The filter band** carries `modified only` (the pressed-state switch over the
   same `isModified` test the row dots use), the narrow drawer toggle and the config
   menu. The narrow toggle opens the column as a drawer over the right side; a pick

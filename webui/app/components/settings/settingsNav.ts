@@ -507,10 +507,10 @@ function settingsUrl(href: string): URL {
   }
 }
 
-// THE COLUMN: the settings page is a left column (search, the four groups of omega,
-// then every module with its switch) and the picked group, module or page on the right.
-// The pick is one id: "group:<id>", "module:<name>", or a page id (the category path an
-// old selection used), so a deep link, the stored anchor and a palette jump speak it.
+// THE COLUMN: the settings page is a short left column (search, the four groups of
+// omega, one row Modules) and the picked group, module or page on the right. The pick
+// is one id: "group:<id>", "module:<name>", or a page id (the category path an old
+// selection used), so a deep link, the stored anchor and a palette jump speak it.
 
 export const GROUP_PICK_PREFIX = "group:";
 export const MODULE_PICK_PREFIX = "module:";
@@ -572,7 +572,7 @@ export const OMEGA_GROUPS: readonly OmegaGroup[] = [
     id: "system",
     label: "System",
     line: "the port, the logs, what starts with omega",
-    pages: ["server", "shell", "logging", "runtime", "desktop", "chat", "dock", "modules"],
+    pages: ["server", "shell", "logging", "runtime", "desktop", "chat", "dock"],
   },
 ];
 
@@ -648,6 +648,52 @@ export function groupPages(
   return rows;
 }
 
+/** the one visibility question for a knob row: off, Technical info hides the rows the
+    caller marks technical. With no mark every row shows. */
+export interface RowVisibility {
+  /** the Technical info switch state */
+  technical?: boolean;
+  /** whether one knob is a technical row; absent means no row is marked */
+  isTechnical?: (knob: SettingKnob) => boolean;
+}
+
+export function rowShown(knob: SettingKnob, visibility: RowVisibility = {}): boolean {
+  if (visibility.technical === true) return true;
+  return !(visibility.isTechnical?.(knob) ?? false);
+}
+
+export interface GroupTally {
+  /** the rows the group shows now, read through the Technical info switch */
+  shown: number;
+  /** every row the group's pages hold */
+  total: number;
+}
+
+/** groupTally counts a group's rows: every knob of its pages read through the one
+    visibility check, and the page-reported count for a page that carries no knobs. */
+export function groupTally(
+  group: OmegaGroup,
+  nav: readonly NavCategory[],
+  counts: Readonly<Record<string, number>> = {},
+  visibility: RowVisibility = {},
+): GroupTally {
+  let shown = 0;
+  let total = 0;
+  for (const id of group.pages) {
+    const cat = nav.find((c) => c.id === id);
+    if (!cat) continue;
+    if (cat.knobs.length > 0) {
+      total += cat.knobs.length;
+      shown += cat.knobs.filter((knob) => rowShown(knob, visibility)).length;
+    } else {
+      const n = counts[id] ?? cat.count ?? 0;
+      total += n;
+      shown += n;
+    }
+  }
+  return { shown, total };
+}
+
 /** where a page stands: its omega group, its owning module, or nowhere known. */
 export function pagePlace(
   pageId: string,
@@ -669,8 +715,31 @@ export interface ColumnHit {
   place: string;
 }
 
-/** the column's search results: one row per matching knob, in nav order, each naming the
-    page and the place it opens. A key the nav does not carry is skipped (a client knob
+/** the search's module hits: one per module whose label, wire name or description
+    matches the query. A module hit opens that module's page. */
+export function moduleHits(
+  query: string,
+  rows: readonly { name: string; label: string; description: string }[],
+): ColumnHit[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return [];
+  const out: ColumnHit[] = [];
+  for (const row of rows) {
+    const hay = `${row.label}\n${row.name}\n${row.description}`.toLowerCase();
+    if (!hay.includes(needle)) continue;
+    out.push({
+      key: MODULE_PICK_PREFIX + row.name,
+      label: row.label,
+      page: moduleSelection(row.name),
+      pageLabel: row.label,
+      place: "Modules",
+    });
+  }
+  return out;
+}
+
+/** the column's search results: one row per matching knob, in nav order, each naming
+    the page and the place it opens. A key the nav does not carry is skipped (a client knob
     always has its category, so only a stale hit could miss). */
 export function columnHits(
   filtered: readonly SettingGroup[],
