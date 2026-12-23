@@ -102,7 +102,7 @@ if ! wait_js '(()=>{const s=[...document.querySelectorAll(".settings-nav-heading
   die "the column is not the short page (headings: $(jsq '[...document.querySelectorAll(".settings-nav-heading")].map(e=>e.textContent.trim()).join("|")' 2>&1 | plain), rows: $(col_rows))"
 fi
 step "ok: the column reads OMEGA [updates,data,safety,system] then the one row Modules"
-assert_eq "$(jsq '(()=>{const rows=[...document.querySelectorAll(".settings-nav .settings-nav-cat")];return rows.map(e=>{(e.querySelector(".settings-nav-label")||{textContent:""}).textContent.trim()}).join(",")})()' 2>&1 | plain)" "Updates,Data,Safety,System,Modules" "the five column rows are the four groups and Modules"
+assert_eq "$(jsq '(()=>{const rows=[...document.querySelectorAll(".settings-nav .settings-nav-cat")];return rows.map(e=>{return (e.querySelector(".settings-nav-label")||{textContent:""}).textContent.trim()}).join(",")})()' 2>&1 | plain)" "Updates,Data,Safety,System,Modules" "the five column rows are the four groups and Modules"
 named=$(jsq '(()=>{return document.querySelectorAll(".settings-nav .settings-nav-module, .settings-nav [data-module]").length})()' 2>&1 | plain)
 assert_eq "$named" "0" "no module stands in the column"
 
