@@ -46,17 +46,20 @@ that slice instead of the whole knob document. It is the SAME
 structure cut at the wire - one `Settings` seam call, no second
 registry - and the bare `/settings` read is unchanged. `?key=` wins
 when both are present. Both slices exist because the launch reads one
-value (`server.default_workspace`) and the settings pane's scope
-refresh reads one list; neither renders the rest.
+value (`server.default_workspace`) and a client that re-reads the
+per-agent scopes pays for that list only; neither renders the rest.
 
 #### agent scopes (`scopes`, settings tier 3a)
 
 The payload also carries `scopes`: one entry per agent home under
-`<home>/agents/`, for the pane's agent tabs. The list always rides the
-wire and is never null - an empty list (no agent dirs) means the pane
-renders no scope strip at all. The main agent is never a scope in this
-list: its home is the home root. Its own values ride the
-`?default=1` read below and its form save is `PUT /agents/default`.
+`<home>/agents/`, read by the agent form (`harness/agents/ui/AgentsPanel.vue`)
+for the values a secondary agent inherits and the overridden flags its
+inherit chips follow. The settings page renders no scope tab and no scope
+strip: the settings of one agent live in its form. The list always rides
+the wire and is never null - an empty list (no agent dirs) means the form
+reads no scope for any agent. The main agent is never a scope in this
+list: its home is the home root. Its own values ride the `?default=1`
+read below and its form save is `PUT /agents/default`.
 
 `GET /settings?default=1` answers the default agent's own values as one
 scope named `default` (the same four groups, every knob `overridden:
@@ -76,12 +79,12 @@ own when the layer names the key, main's otherwise, secrets masked
 exactly like the main payload), and `overridden` is structural - the
 agent's `config/config.yaml` names the key (a commented-out scaffold
 line is not an override). A knob marked `overridden: false` inherits
-the main group's knob with the same key, which is the pane's
-differs-from-main base for its dot.
+the main group's knob with the same key, which is the agent form's
+inherited state (the chip and the grey note naming main's value).
 
 `max_turns` follows the runtime lane: the inherited value is the
 serving agent's live turn cap, not the yaml file's, because a run is
-capped by the live knob (the same hot-apply the settings pane's own
+capped by the live knob (the same hot-apply the default agent's form
 `max_turns` save rides). `error` is present only on a layer file that
 could not be read or parsed; the scope then carries inherited values
 and no override flags, and the field says so.
@@ -495,8 +498,9 @@ true|false}`; the write lands in config.yaml's `disabled:` fold and a
   `max_turns`, `toggles`, `skills_allow`, `inherit`. Absent/nil fields
   leave the layer untouched. This route serves the agent homes; the
   default agent's values are the home config and its form save rides the
-  settings path (`PUT /agents/default`, below). Sits beside the Agents
-  tab's expansion editor.
+  settings path (`PUT /agents/default`, below). The settings page hides
+  the agent-owned knobs (`provider.serving`, `provider.model_name`,
+  `max_turns`): the form of an agent is their one door.
 
   `PUT /agents/default` - the default agent's form save. The body is the
   same agent-form diff as `PUT /agents/{name}`; each field maps onto its

@@ -189,7 +189,10 @@ export interface AgentCreateDraft {
   name: string;
   kind: AgentKind;
   description: string;
+  system_prompt: string;
+  provider_instance: string;
   model_name: string;
+  max_turns: string | number;
   mode: AgentMode;
   acting_mode: ActingMode;
   switches: Record<string, boolean>;
@@ -207,12 +210,18 @@ export function allInherit(on: boolean): Record<AgentInheritKind, boolean> {
   return out;
 }
 
+/** a new agent starts with every setting of its own on "inherit": the empty value is
+ *  the inherit verb - the field is left off the write and the layer falls back to
+ *  main's value. */
 export function emptyCreateDraft(): AgentCreateDraft {
   return {
     name: "",
     kind: "scaffold",
     description: "",
+    system_prompt: "",
+    provider_instance: "",
     model_name: "",
+    max_turns: "",
     mode: "normal",
     acting_mode: "act",
     switches: {},
@@ -311,6 +320,27 @@ function createDefinitionBody(
   return body;
 }
 
+/** the settings of this agent a create draft may name: the same fields the edit form
+ *  writes, and an empty field stays absent so the new agent inherits main's value. */
+export function createAgentSettings(
+  d: Pick<AgentCreateDraft, "system_prompt" | "provider_instance" | "max_turns">,
+): { fields: Record<string, unknown>; invalid?: string } {
+  const fields: Record<string, unknown> = {};
+  const prompt = d.system_prompt.trim();
+  if (prompt !== "") fields.system_prompt = prompt;
+  const instance = d.provider_instance.trim();
+  if (instance !== "") fields.provider_instance = instance;
+  const turns = String(d.max_turns ?? "").trim();
+  if (turns !== "") {
+    const n = Number(turns);
+    if (!Number.isInteger(n) || n < 0) {
+      return { fields, invalid: `max turns: "${String(d.max_turns ?? "")}" is not a whole number` };
+    }
+    fields.max_turns = n;
+  }
+  return { fields };
+}
+
 /** the create route takes no lists: tools, skills and copy kinds ride the PUT on the new
  *  agent. The lists go on the wire even when empty: a clone starts from its source's
  *  config, so an empty list is the operator's all-off answer, never "leave it alone".
@@ -332,6 +362,7 @@ export function createFollowUp(
     const off = offSwitches(d.switches);
     if (Object.keys(off).length) body.switches = off;
   }
+  Object.assign(body, createAgentSettings(d).fields);
   body.toggles = [...d.toggles].sort();
   body.skills_allow = [...d.skills_allow].sort();
   body.inherit = { ...allInherit(false), ...d.inherit };
@@ -563,6 +594,26 @@ function knobText(v: unknown): string {
   if (v === null || v === undefined) return "";
   if (Array.isArray(v)) return v.join(", ");
   return String(v);
+}
+
+/** scopeValue reads one knob's value as text: main's value on the default scope, the
+ *  effective value on an agent's own scope (the form's "inherited from main (value)" notes). */
+export function scopeValue(scope: SettingsScope | null | undefined, key: string): string {
+  return knobText(scopeIndex(scope)[key]?.value);
+}
+
+const INHERIT_LABELS: Record<string, string> = {
+  system_prompt: "system prompt",
+  "provider.instance": "provider",
+  "provider.model_name": "model",
+  max_turns: "max turns",
+};
+
+/** the grey line under an inherited create field: main's value rides beside the note. */
+export function createInheritNote(mainScope: SettingsScope | null | undefined, key: string): string {
+  const label = INHERIT_LABELS[key] ?? key;
+  const value = scopeValue(mainScope, key);
+  return value ? `${label} inherited from main (${value})` : `${label} inherited from main`;
 }
 
 export function fieldChips(scope?: SettingsScope | null): FieldChip[] {

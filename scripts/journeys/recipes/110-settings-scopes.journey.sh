@@ -1,24 +1,21 @@
 #!/bin/bash
-# 110-settings-scopes - the settings SCOPE TABS (settings tier 3b, card
-# t_04eb11d6) over the settings page end state (the left column: the four groups of
-# omega and every module; the right side: the picked group, module or page).
+# 110-settings-scopes - the settings of one agent left the settings page: the page
+# carries no scope tab and shows no value of an agent, and the wire still hands the
+# agent form its scopes.
 #
-#   strip    - an agent home on the lane materializes the VSCode tab row at the
-#              head of the CONTENT pane (tier-4 ruling 11), structurally
-#              outside the scrollport; it is the same list the payload's
-#              scopes carry (R6 placement, re-seated by tier 4).
-#   render   - clicking the agent tab switches the WHOLE pane: the column carries
-#              the four overridable pages (provider, system prompt, description,
-#              max turns) then the appended pages modules and the What omega
-#              sends page - no Commonly Used, no chat client state, no other
-#              registry domain (R3).
-#   dots     - a knob the agent's own layer names carries the dot AND the
-#              reset affordance, and the dot names its base as MAIN; a knob the
-#              layer does not name inherits main and carries neither.
-#   search   - the column's search on an agent tab lists the hits of the scope's
-#              four groups only (R7); a hit opens the page that holds it.
-#   main     - back on Main the column is the four omega groups and every module;
-#              its query is its own (empty).
+# The witness (the settings page end state, minus the scope tabs):
+#   wire     - GET /settings still carries one scope per agent home, with the
+#              overridden flags the agent form reads (the page never renders them).
+#   notabs   - the pane renders no scope strip and no content head: no
+#              .settings-scopes, no .settings-content-head, no tablist in settings.
+#   omega    - the column keeps the four omega groups and every module; no row is
+#              named after the seeded agent.
+#   novalues - the page shows no value of an agent: the provider module's options
+#              carry no model name row and no serving provider row, the System >
+#              Runtime page carries no max turns row, and the column search lists
+#              no provider.model_name hit.
+#   kept     - the omega-wide knobs of those pages still render (provider.instances
+#              on the provider page, http timeout on the runtime page).
 #
 # Residue-free: the seeded home carries the jrn- prefix, so the suite's
 # own reaper (cleanup_journey_residue, card t_a99ffcd7) owns it; the EXIT
@@ -58,37 +55,12 @@ cleanup_seed() {
 }
 trap 'cleanup_seed; cleanup_journey_residue' EXIT
 
+plain() { tr -d '"'; }
+
 # --- seed: one agent home whose layer names exactly two of the four knobs ----
-pre_scopes=$(curl -s "$JOURNEY_BASE_URL/settings" | grep -o '"scopes":\[[^]]*\]' | head -1)
-step "pre-seed wire: ${pre_scopes:-<none>}"
-
-open_app
-
-# --- open Settings from the menubar gear (no inspector chip exists) ---
-GEAR_POLL='(()=>{const b=document.querySelector("header.menubar button[aria-label=\"Open settings\"]");if(!b) return false;b.click();return true})()'
-if ! poll_js "$GEAR_POLL" 15; then
-  die "settings menubar gear never rendered"
-fi
-step "ok: Settings opens from the menubar gear"
-
-case "${pre_scopes:-}" in
-  '"scopes":[]')
-    if ! poll_js '(()=>{return !!document.querySelector(".settings-nav-search input")})()' 15; then
-      die "settings pane never rendered its column search"
-    fi
-    empty=$(jsq '(()=>{return document.querySelector(".settings-scopes")?1:0})()' 2>&1 | tr -d '"')
-    assert_eq "$empty" "0" "R8 empty world: zero scopes renders NO strip at all"
-    SEEDED_LATE=1
-    ;;
-  *)
-    step "note: lane already carries scopes - the R8 empty-world step is skipped (wire is not [])"
-    SEEDED_LATE=0
-    ;;
-esac
-
 mkdir -p "$SEED_DIR/config"
 cat > "$SEED_DIR/config/config.yaml" <<YAML
-# (journey) settings scope seed - card t_04eb11d6
+# (journey) settings scope seed - a layer that names two of the four knobs
 description: journey scope helper
 provider:
   model_name: jrn-model-7b
@@ -96,12 +68,11 @@ YAML
 [ -f "$SEED_DIR/config/config.yaml" ] || die "seed layer file never landed"
 step "ok: seeded agent home $SEED_DIR"
 
+# --- wire: the scope slice still rides GET /settings for the agent form ------
 poll_http "$JOURNEY_BASE_URL/settings" "\"name\":\"$AGENT\"" 10 \
-  || die "GET /settings never carried the scope $AGENT (the poll names the wire it read)"
+  || die "GET /settings never carried the scope $AGENT (the agent form reads it)"
 wire=$(curl -s "$JOURNEY_BASE_URL/settings")
 grep -q "\"name\":\"$AGENT\"" <<<"$wire" || die "GET /settings carries no scope $AGENT: $(printf '%s' "$wire" | head -c 400)"
-step "ok: GET /settings carries the seeded scope"
-
 ovr=$(printf '%s' "$wire" | AGENT="$AGENT" python3 -c '
 import json, os, sys
 name = os.environ["AGENT"]
@@ -117,137 +88,76 @@ got = {k: bool(knobs.get(k, {}).get("overridden")) for k in want}
 print("flags-ok" if got == want else "flags-bad: " + json.dumps(got) + " values: " + json.dumps({k: knobs.get(k, {}).get("value") for k in want}))
 ')
 assert_eq "$ovr" "flags-ok" "the wire marks exactly the seeded knobs overridden (provider.model_name + description)"
+step "ok: GET /settings still carries the scope slice for the agent form"
 
-if [ "${SEEDED_LATE:-0}" = "1" ]; then
-  ab reload >/dev/null 2>&1 || die "reload failed"
-  if ! poll_js "$GEAR_POLL" 15; then
-    die "settings menubar gear never re-rendered after reload"
-  fi
+open_app
+ab set viewport 1280 800 >/dev/null 2>&1
+ab wait --load networkidle >/dev/null 2>&1 || true
+js 'localStorage.removeItem("omega.settings-category"); localStorage.removeItem("omega.settings-technical")' >/dev/null 2>&1
+ab reload >/dev/null 2>&1
+ab wait --load networkidle >/dev/null 2>&1 || true
+
+# --- open Settings from the menubar gear -------------------------------------
+GEAR_POLL='(()=>{const b=document.querySelector("header.menubar button[aria-label=\"Open settings\"]");if(!b) return false;b.click();return true})()'
+if ! poll_js "$GEAR_POLL" 15; then
+  die "settings menubar gear never rendered"
 fi
-
-# --- strip: the tab row, Main first, the seeded agent second ---
-if ! poll_js "(()=>{return !!document.querySelector('.settings-scopes .settings-scope-tab')})()" 15; then
-  die "scope strip never materialized for a payload that carries a scope (R6/R8)"
+if ! poll_js '(()=>{return !!document.querySelector(".settings-nav")&&!!document.querySelector(".settings-body")})()' 15; then
+  die "the settings column and right side never rendered"
 fi
-tabs=$(jsq '(()=>{return [...document.querySelectorAll(".settings-scopes .settings-scope-tab")].map(b=>(b.textContent||"").trim()).join(",")})()' 2>&1 | tr -d '"')
-assert_eq "$tabs" "Main,$AGENT" "the strip reads [Main | $AGENT]"
+step "ok: Settings opens from the menubar gear"
 
-placement=$(jsq '(()=>{const s=document.querySelector(".settings-scopes"),c=document.querySelector(".settings-content"),b=document.querySelector(".settings-body"),bar=document.querySelector(".settings-content-bar");if(!s||!c||!b) return "missing";if(bar) return "stale-bar";const inside=c.contains(s),outside=!b.contains(s);const before=(s.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING)!==0;return inside&&outside&&before?"head":"misplaced"})()' 2>&1 | tr -d '"')
-assert_eq "$placement" "head" "the strip heads the CONTENT pane, above the scrollport, and NO heading stripe remains"
-
-# --- the agent tab: the four overridable pages first, then modules, then sends ---
-clicked=$(jsq "(()=>{const t=[...document.querySelectorAll('.settings-scopes .settings-scope-tab')].find(b=>(b.textContent||'').trim()==='$AGENT');if(!t) return 0;t.click();return 1})()" 2>&1 | tr -d '"')
-assert_eq "$clicked" "1" "the agent tab is clickable"
-
-nav_pin='g.length===6&&g.slice(0,4).join(",")==="provider,system_prompt,description,max_turns"&&g[4]==="modules"&&g[5]==="sends"'
-if ! poll_js "(()=>{const g=[...document.querySelectorAll('.settings-nav-cat')].map(e=>(e.getAttribute('data-category')||''));return $nav_pin})()" 15; then
-  die "agent tab column is not the four overridable pages, then modules, then the What omega sends page (column: $(jsq '(()=>{return [...document.querySelectorAll(".settings-nav-cat")].map(e=>e.getAttribute("data-category")).join(",")})()' 2>&1 | tr -d '"'))"
+# --- notabs: no scope strip, no content head, no tablist in the pane ---------
+if ! wait_js '!!document.querySelector(".settings-landing")' 10; then
+  die "a fresh pane did not open on the landing"
 fi
-cats=$(jsq '(()=>{return [...document.querySelectorAll(".settings-nav-cat .settings-nav-label")].map(e=>(e.textContent||"").trim()).join(",")})()' 2>&1 | tr -d '"')
-assert_eq "$cats" "provider,system prompt,description,max turns,modules,What omega sends" "the agent tab's column carries the four overridable pages, then modules, then the What omega sends page (sends last)"
-step "ok: agent-tab column = $cats"
+tabs=$(jsq '(()=>{const pane=document.querySelector(".settings");if(!pane) return "missing";const strip=pane.querySelector(".settings-scopes");const head=pane.querySelector(".settings-content-head");const list=pane.querySelector("[role=\"tablist\"]");return (strip||head||list)?"present":"absent"})()' 2>&1 | plain)
+assert_eq "$tabs" "absent" "the settings page renders no scope strip, no content head and no tablist"
+step "ok: no scope tab remains on the settings page"
 
-leak=$(jsq '(()=>{const t=[...document.querySelectorAll(".settings-nav-cat")].map(e=>(e.getAttribute("data-category")||"").toLowerCase());return t.some(x=>x==="common"||x==="chat"||x==="dock")?1:0})()' 2>&1 | tr -d '"')
-assert_eq "$leak" "0" "no Commonly Used / chat / dock page on an agent tab"
+# --- omega: the column keeps the four groups and every module ----------------
+if ! wait_js '(()=>{const g=[...document.querySelectorAll(".settings-nav-group")].map(e=>(e.getAttribute("data-group")||""));return g.join(",")==="updates,data,safety,system"&&document.querySelectorAll(".settings-nav-module").length>0})()' 15; then
+  die "the column lost the four omega groups or the module list (groups: $(jsq '[...document.querySelectorAll(".settings-nav-group")].map(e=>e.getAttribute("data-group")).join(",")' 2>&1 | plain))"
+fi
+named=$(jsq "(()=>{return [...document.querySelectorAll('.settings-nav-cat')].some(e=>(e.textContent||'').includes('$AGENT'))})()" 2>&1 | plain)
+assert_eq "$named" "false" "no row of the column is named after the seeded agent"
+step "ok: the column is the four omega groups and every module, with no agent row"
 
-# --- dots: one override set (dot + reset), one inherited knob (neither) ----------
-navclick() {
-  jsq "(()=>{const b=[...document.querySelectorAll('.settings-nav-cat')].find(x=>x.getAttribute('data-category')==='$1');if(!b) return 0;b.click();return 1})()" 2>&1 | tr -d '"'
-}
-rows_now() {
-  jsq '(()=>{const out=[];for(const r of document.querySelectorAll(".setting-item")){const lab=(r.querySelector(".setting-head > span")?.textContent||"").trim();const d=r.querySelector(".setting-dot");const rs=r.querySelector(".setting-reset");out.push(lab+"="+(d?d.getAttribute("aria-label"):"none")+(rs?"+reset":""))}return out.join(";")})()' 2>&1 | tr -d '"'
-}
-doc_sections() {
-  jsq '(()=>{return [...document.querySelectorAll(".settings-category")].map(x=>x.getAttribute("data-section")).join(",")})()' 2>&1 | tr -d '"'
-}
+# --- novalues + kept: the provider and runtime pages --------------------------
+clicked=$(jsq '(()=>{const r=document.querySelector(".settings-nav-module[data-module=\"provider\"]");const b=r&&r.querySelector(".settings-nav-module-name");if(!b) return 0;b.click();return 1})()' 2>&1 | plain)
+assert_eq "$clicked" "1" "the provider module row is clickable"
+if ! poll_js '(()=>{const s=document.querySelector(".settings-category[data-section=\"provider\"]");return !!s&&!!s.querySelector("[data-knob]")})()' 15; then
+  die "the provider module's options never rendered"
+fi
+provider_vals=$(jsq '(()=>{const s=document.querySelector(".settings-category[data-section=\"provider\"]");if(!s) return "missing";const names=[...s.querySelectorAll("[data-knob]")].map(e=>e.getAttribute("data-knob"));const agent=names.filter(k=>k==="provider.model_name"||k==="provider.serving");return agent.length?"agent-value:"+agent.join(","):"clean"})()' 2>&1 | plain)
+assert_eq "$provider_vals" "clean" "the provider page shows no model name row and no serving provider row"
+kept=$(jsq '(()=>{return document.querySelector(".settings-category[data-section=\"provider\"] [data-knob=\"provider.instances\"]")?1:0})()' 2>&1 | plain)
+assert_eq "$kept" "1" "the provider instances knob still renders (omega-wide)"
+step "ok: the provider page keeps its omega-wide knobs and shows no agent value"
 
-assert_eq "$(doc_sections)" "" "an agent tab opens on the landing, no page picked"
-assert_eq "$(navclick provider)" "1" "the provider page is in the agent column"
-if ! poll_js "(()=>{const s=[...document.querySelectorAll('.settings-category')].find(x=>x.getAttribute('data-section')==='provider');return !!s&&!!s.querySelector('.setting-item')})()" 10; then
-  die "the provider page never rendered its rows (sections: $(doc_sections))"
+clicked=$(jsq '(()=>{const b=document.querySelector(".settings-nav-group[data-group=\"system\"]");if(!b) return 0;b.click();return 1})()' 2>&1 | plain)
+assert_eq "$clicked" "1" "the System group row is clickable"
+if ! poll_js '(()=>{const g=document.querySelector(".settings-group-page");return !!g&&g.getAttribute("data-group")==="system"})()' 15; then
+  die "the System group page never opened"
 fi
-assert_eq "$(doc_sections)" "provider" "a page click shows only that page's settings"
-rows=$(rows_now)
-case ",$rows," in
-  *"model name=differs from main+reset"*) step "ok: the overridden model row carries the dot + reset, and the dot names main as its base" ;;
-  *) die "the overridden model row lost its dot/reset (rows: $rows)" ;;
-esac
+clicked=$(jsq '(()=>{const b=document.querySelector(".settings-page-row[data-page=\"runtime\"]");if(!b) return 0;b.click();return 1})()' 2>&1 | plain)
+assert_eq "$clicked" "1" "the runtime page row is clickable"
+if ! poll_js '(()=>{const s=document.querySelector(".settings-category[data-section=\"runtime\"]");return !!s&&!!s.querySelector("[data-knob]")})()' 15; then
+  die "the runtime page never rendered its rows"
+fi
+turns=$(jsq '(()=>{const s=document.querySelector(".settings-category[data-section=\"runtime\"]");return s&&s.querySelector("[data-knob=\"max_turns\"]")?1:0})()' 2>&1 | plain)
+assert_eq "$turns" "0" "the runtime page carries no max turns row (the value lives in the agent form)"
+timeout_row=$(jsq '(()=>{const s=document.querySelector(".settings-category[data-section=\"runtime\"]");return s&&s.querySelector("[data-knob=\"http_timeout\"]")?1:0})()' 2>&1 | plain)
+assert_eq "$timeout_row" "1" "the runtime page keeps the omega-wide http timeout row"
+step "ok: the runtime page keeps its omega-wide knob and shows no agent value"
 
-assert_eq "$(navclick max_turns)" "1" "the max turns page is clickable"
-if ! poll_js "(()=>{const s=[...document.querySelectorAll('.settings-category')].find(x=>x.getAttribute('data-section')==='max_turns');return !!s&&!!s.querySelector('.setting-item')})()" 10; then
-  die "the max turns page never rendered its row (sections: $(doc_sections))"
+# --- novalues: the column search lists no agent-owned knob --------------------
+ab fill '.settings-nav-search input' "model name" >/dev/null 2>&1 || die "column search never accepted text"
+if ! wait_js '(()=>{return !!document.querySelector(".settings-nav-search input")&&document.querySelector(".settings-nav-search input").value.length>0})()' 10; then
+  die "the column search never took the query"
 fi
-rows=$(rows_now)
-case ",$rows," in
-  *"max turns=none"*) step "ok: the inherited max turns row carries no dot (it IS main's value)" ;;
-  *) die "the inherited max turns row lit a dot (rows: $rows)" ;;
-esac
-
-assert_eq "$(navclick description)" "1" "the description page is clickable"
-if ! poll_js "(()=>{const s=[...document.querySelectorAll('.settings-category')].find(x=>x.getAttribute('data-section')==='description');return !!s&&!!s.querySelector('.setting-item')})()" 10; then
-  die "the description page never rendered its row (sections: $(doc_sections))"
-fi
-rows=$(rows_now)
-case ",$rows," in
-  *"description=differs from main+reset"*) step "ok: the seeded description override reads as its own row" ;;
-  *) die "the seeded description override lost its marker (rows: $rows)" ;;
-esac
-bases=$(jsq '(()=>{const d=[...document.querySelectorAll(".setting-dot")].map(e=>e.getAttribute("aria-label"));return d.every(x=>x==="differs from main")?1:0})()' 2>&1 | tr -d '"')
-assert_eq "$bases" "1" "every dot names MAIN as the base on an agent tab"
-
-# --- R4: ONE write path - a pane edit lands through the agents endpoint ---
-set_desc=$(jsq '(()=>{const r=[...document.querySelectorAll(".setting-item")].find(x=>((x.querySelector(".setting-head > span")?.textContent||"").trim())==="description");if(!r) return 0;const i=r.querySelector("input");if(!i) return 0;i.focus();i.value="journey edited description";i.dispatchEvent(new Event("input",{bubbles:true}));return 1})()' 2>&1 | tr -d '"')
-assert_eq "$set_desc" "1" "the description row accepts an edit"
-if ! wait_js '(()=>{const b=document.querySelector(".settings-save");return !!b&&(b.textContent||"").trim()==="save 1 change"})()' 10; then
-  die "the save row never counted the edit"
-fi
-step "ok: the dirty edit surfaces one save (no second write path)"
-saved=$(jsq '(()=>{const b=document.querySelector(".settings-save");if(!b) return 0;b.click();return 1})()' 2>&1 | tr -d '"')
-assert_eq "$saved" "1" "the save button is clickable"
-if ! wait_js '(()=>{return !document.querySelector(".settings-save-row")})()' 20; then
-  die "the save row never cleared after the write (refused or stuck)"
-fi
-step "ok: the save landed and the pane re-read the scope"
-onfile=$(cat "$SEED_DIR/config/config.yaml" 2>/dev/null)
-case "$onfile" in
-  *"journey edited description"*) step "ok: the edit reached the agent's own layer file (the endpoint, not the pane, wrote it)" ;;
-  *) die "the edit never reached $SEED_DIR/config/config.yaml: $onfile" ;;
-esac
-case "$onfile" in
-  *"jrn-model-7b"*) step "ok: the untouched provider override survived the write" ;;
-  *) die "the write clobbered the neighbouring override: $onfile" ;;
-esac
-locked=$(jsq '(()=>{return document.querySelector(".settings-error")?1:0})()' 2>&1 | tr -d '"')
-assert_eq "$locked" "0" "the write did not lock the tab"
-
-# --- R7: the search on an agent tab lists hits from its four pages only ----------
-ab fill '.settings-nav-search input' "model" >/dev/null 2>&1 || die "column search never accepted text"
-if ! wait_js '(()=>{const h=[...document.querySelectorAll(".settings-search-hit")];return h.length>0&&h.some(e=>e.getAttribute("data-key")==="provider.model_name")})()' 10; then
-  die "agent-tab search did not list the provider.model_name hit"
-fi
-hits=$(jsq '(()=>{return [...document.querySelectorAll(".settings-search-hit")].map(e=>e.getAttribute("data-key")).join(",")})()' 2>&1 | tr -d '"')
-case ",$hits," in
-  *",provider.model_name,"*) step "ok: the model hit is in the column list ($hits)" ;;
-  *) die "the column hit list lost the model setting (hits: $hits)" ;;
-esac
-bad=$(printf '%s' "$hits" | tr ',' '\n' | grep -cv '^\(provider\.\|system_prompt$\|description$\|max_turns$\)' || true)
-assert_eq "${bad:-0}" "0" "an agent tab's search only ever hits the scope's four pages"
-jsq '(()=>{const h=document.querySelector(".settings-search-hit");if(!h) return 0;h.click();return 1})()' >/dev/null 2>&1
-if ! poll_js "(()=>{return !!document.querySelector('[data-knob=\"provider.model_name\"]')})()" 10; then
-  die "the agent-tab search hit did not open the page holding the model setting"
-fi
-step "ok: an agent-tab search hit opens its page"
-
-# --- back to Main: per-scope search + the column's four groups -------------------
-clicked=$(jsq "(()=>{const t=[...document.querySelectorAll('.settings-scopes .settings-scope-tab')].find(b=>(b.textContent||'').trim()==='Main');if(!t) return 0;t.click();return 1})()" 2>&1 | tr -d '"')
-assert_eq "$clicked" "1" "the Main tab is clickable"
-if ! wait_js "(()=>{const g=[...document.querySelectorAll('.settings-nav-group')].map(e=>(e.getAttribute('data-group')||''));return g.join(',')==='updates,data,safety,system'&&document.querySelectorAll('.settings-nav-module').length>0})()" 15; then
-  die "Main never came back to the column's four groups and every module"
-fi
-step "ok: Main keeps its four omega groups and the module column"
-mainq=$(jsq '(()=>{const i=document.querySelector(".settings-nav-search input");return i?i.value:""})()' 2>&1 | tr -d '"')
-assert_eq "$mainq" "" "per-scope search: Main's query is its own (empty), never the agent tab's"
-dupes=$(jsq '(()=>{const c=document.querySelector(".settings-nav");if(!c) return -1;return ((c.textContent||"").toLowerCase().match(/commonly used/g)||[]).length})()' 2>&1 | tr -d '"')
-assert_eq "$dupes" "0" "the curated Commonly Used page is gone from the column"
+agent_hits=$(jsq '(()=>{return [...document.querySelectorAll(".settings-search-hit")].map(e=>e.getAttribute("data-key")).filter(k=>k==="provider.model_name"||k==="max_turns").join(",")})()' 2>&1 | plain)
+assert_eq "$agent_hits" "" "the column search lists no agent-owned knob (provider.model_name, max_turns)"
+step "ok: the column search never surfaces an agent value"
 
 step "110-settings-scopes green"

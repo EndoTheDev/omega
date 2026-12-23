@@ -31,13 +31,6 @@
                 :disabled="kindNeedsWake(k) && !wakeAvailable">{{ agentKindOption(k) }}</option>
             </select>
           </label>
-          <label class="agents-editor-field agents-editor-wide">
-            <span class="agents-field-label">description</span>
-            <input
-              v-model="create.description"
-              placeholder="one line about what this agent is for (optional)"
-              aria-label="agent description" />
-          </label>
           <template v-if="create.kind === 'wake'">
             <label class="agents-editor-field agents-editor-wide">
               <span class="agents-field-label">directive</span>
@@ -80,6 +73,64 @@
             starts with the main agent's lists on - the new agent owns its own
             lists from then on.
           </p>
+          <p class="agents-group-title agents-editor-wide">Settings of this agent</p>
+          <label class="agents-editor-field agents-editor-wide">
+            <span class="agents-field-label">description</span>
+            <input
+              v-model="create.description"
+              placeholder="one line about what this agent is for (optional)"
+              aria-label="agent description" />
+          </label>
+          <div class="agents-editor-field agents-editor-wide">
+            <div class="agents-field-head">
+              <span class="agents-field-label">system prompt</span>
+              <span
+                v-if="!create.system_prompt"
+                class="agents-inherit-chip">inherited from main</span>
+            </div>
+            <textarea
+              v-model="create.system_prompt"
+              class="agents-edit-input agents-edit-prompt"
+              rows="3"
+              aria-label="system prompt"></textarea>
+            <p
+              v-if="!create.system_prompt"
+              class="agents-field-note">{{ createInheritNote(mainScope, "system_prompt") }}</p>
+            <button
+              v-else
+              type="button"
+              class="agents-reset"
+              aria-label="inherit system prompt from main"
+              @click="create.system_prompt = ''">inherit from main</button>
+          </div>
+          <div class="agents-editor-field">
+            <div class="agents-field-head">
+              <span class="agents-field-label">provider instance</span>
+              <span
+                v-if="!create.provider_instance"
+                class="agents-inherit-chip">inherited from main</span>
+            </div>
+            <select
+              v-model="create.provider_instance"
+              class="agents-edit-input"
+              aria-label="provider instance">
+              <option value="">inherit from main ({{ scopeValue(mainScope, "provider.instance") || "default" }})</option>
+              <option value="default">default - the host's own provider</option>
+              <option
+                v-for="inst in providerInstances"
+                :key="inst"
+                :value="inst">{{ inst }}</option>
+            </select>
+            <p
+              v-if="!create.provider_instance"
+              class="agents-field-note">{{ createInheritNote(mainScope, "provider.instance") }}</p>
+            <button
+              v-else
+              type="button"
+              class="agents-reset"
+              aria-label="inherit provider from main"
+              @click="create.provider_instance = ''">inherit from main</button>
+          </div>
           <div class="agents-editor-field">
             <div class="agents-field-head">
               <span class="agents-field-label">model</span>
@@ -110,6 +161,29 @@
               class="agents-reset"
               aria-label="inherit model from main"
               @click="create.model_name = ''">inherit from main</button>
+          </div>
+          <div class="agents-editor-field">
+            <div class="agents-field-head">
+              <span class="agents-field-label">maximum turns</span>
+              <span
+                v-if="!String(create.max_turns ?? '').trim()"
+                class="agents-inherit-chip">inherited from main</span>
+            </div>
+            <input
+              v-model="create.max_turns"
+              class="agents-edit-input"
+              type="number"
+              min="0"
+              aria-label="max turns" />
+            <p
+              v-if="!String(create.max_turns ?? '').trim()"
+              class="agents-field-note">{{ createInheritNote(mainScope, "max_turns") }}</p>
+            <button
+              v-else
+              type="button"
+              class="agents-reset"
+              aria-label="inherit max turns from main"
+              @click="create.max_turns = ''">inherit from main</button>
           </div>
           <div class="agents-editor-field">
             <span class="agents-field-label">one-tool mode</span>
@@ -263,6 +337,7 @@
             v-if="isDefaultForm"
             class="agents-field-note agents-home-config-note">values are saved in the home config: {{ defaultConfigLabel }}</p>
           <div class="agents-editor-grid">
+            <p class="agents-group-title agents-editor-wide">Settings of this agent</p>
             <div class="agents-editor-field agents-editor-wide">
               <span class="agents-field-label">description</span>
               <input
@@ -585,7 +660,9 @@ import {
   agentTogglesNote,
   chipOf,
   cloneSources,
+  createAgentSettings,
   createFollowUp,
+  createInheritNote,
   createRequest,
   DefaultAgentName,
   defaultAgentDraft,
@@ -596,6 +673,7 @@ import {
   fieldChips,
   kindNeedsWake,
   listAll,
+  scopeValue,
   seedCloneFromSource,
   seedCreateFromMain,
   skillOptions,
@@ -709,6 +787,11 @@ watch(
 
 /** routes the ONE form by its KIND (createRequest): scaffold and clone POST /agents, wake POST /agents/wake. */
 async function submitCreate(): Promise<void> {
+  const settings = createAgentSettings(create);
+  if (settings.invalid) {
+    createError.value = settings.invalid;
+    return;
+  }
   const req = createRequest(create);
   if (!req) {
     createError.value =
@@ -785,6 +868,9 @@ function toggleChoicesFor(name: string): string[] {
 function scopeOf(name: string): SettingsScope | undefined {
   return scopes.value.find((s) => s.name === name);
 }
+
+/** the default agent's own values: main's values the create form's inherit notes name. */
+const mainScope = computed<SettingsScope | undefined>(() => scopeOf(DefaultAgentName));
 
 /** chipFor resolves one knob's authored-vs-inherited state for a row. */
 function chipFor(name: string, key: string) {
@@ -968,14 +1054,13 @@ async function deleteHome(name: string): Promise<void> {
 }
 
 /** both host definitions the edit form references. The default agent's own values ride
- *  the ?default=1 read of the same seam (the home config is its definition layer). */
+ *  the ?default=1 read of the same seam (the home config is its definition layer); the
+ *  create form reads the same slice for the values its inherit notes name. */
 async function loadSettings(forName = ""): Promise<void> {
-  const path = forName === DefaultAgentName ? "/settings?default=1" : "/settings";
+  const wantsDefault = forName === "" || forName === DefaultAgentName;
+  const path = wantsDefault ? "/settings?default=1" : "/settings";
   try {
-    const res =
-      forName === DefaultAgentName
-        ? await fetch("/settings?default=1", { headers: PANEL_JSON_HEADERS })
-        : await fetch("/settings", { headers: PANEL_JSON_HEADERS });
+    const res = await fetch(path, { headers: PANEL_JSON_HEADERS });
     const body = await readPanelJSON<{
       groups?: Array<{ key?: string; knobs?: Array<{ key?: string; value?: unknown }> }>;
       scopes?: SettingsScope[];
@@ -1286,6 +1371,12 @@ onMounted(() => {
   margin: 2px 0 0;
   font-size: 10.5px;
   color: var(--text-dim, #8a8a92);
+}
+.agents-group-title {
+  margin: 6px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.75;
 }
 .agents-editor-error {
   margin: 0;

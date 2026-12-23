@@ -2475,12 +2475,6 @@ export async function fetchSettingKnob(key: string): Promise<SettingKnob | null>
   return normalizeSettingKnob(await r.json());
 }
 
-export async function fetchSettingsScopes(): Promise<SettingsScope[]> {
-  const r = await fetch("/settings?scopes=1");
-  if (!r.ok) throw await settingsFailure(r, "settings scopes");
-  return normalizeSettingsPayload(await r.json()).scopes;
-}
-
 export async function saveSettings(values: Record<string, unknown>): Promise<SettingsPayload> {
   const r = await fetch("/settings", {
     method: "PUT",
@@ -2885,121 +2879,6 @@ export function settingsDiff(
     if (!valuesEqual(draft[key], loaded[key])) out[key] = draft[key];
   }
   return out;
-}
-
-// AGENT_KNOB_FIELDS maps an agent-scope knob's dotted key onto the one write field.
-export const AGENT_KNOB_FIELDS: Record<string, string> = {
-  "provider.type": "provider_type",
-  "provider.model_name": "model_name",
-  "provider.host": "host",
-  "provider.api_key": "api_key",
-  system_prompt: "system_prompt",
-  description: "description",
-  max_turns: "max_turns",
-};
-
-// agentConfigUpdate builds the PUT /agents/{name} body for one agent tab save: the
-// changed knob values mapped onto their wire fields, plus the "unset" list - the reset
-// verb that DELETES a key so the scope falls back to main (never a write of main's
-// value, which would pin a phantom override and, on the secret, persist the mask). A
-// key in `unset` never rides as a value too (the endpoint refuses set+unset on one
-// key); a knob outside the four overridable groups is dropped (nothing else is writable
-// from this pane).
-export function agentConfigUpdate(
-  changed: Record<string, unknown>,
-  unset: string[],
-): { body: Record<string, unknown>; invalid?: string } {
-  const body: Record<string, unknown> = {};
-  const dropped = new Set(unset);
-  for (const [key, value] of Object.entries(changed)) {
-    if (dropped.has(key)) continue;
-    const field = AGENT_KNOB_FIELDS[key];
-    if (!field) continue;
-    if (field === "max_turns") {
-      const raw = String(value ?? "").trim();
-      const n = typeof value === "number" ? value : Number(raw);
-      // an EMPTY field is not 0: 0 is a real cap ("no turn limit"), so
-      // emptiness can never be inferred into it - the caller's unset verb
-      // is the only "inherit" (see scopeConfigDiff)
-      if (raw === "" || !Number.isInteger(n) || n < 0) return { body, invalid: `max turns: "${String(value ?? "")}" is not a whole number` };
-      body.max_turns = n;
-      continue;
-    }
-    body[field] = value === null || value === undefined ? "" : String(value);
-  }
-  if (unset.length > 0) body.unset = [...unset];
-  return { body };
-}
-
-// scopeConfigDiff builds one agent tab's PUT body from its local state. An EMPTIED
-// max_turns field is a removal (the wire's "inherit" verb) - 0 is a real cap, so
-// emptiness is never inferred as a value; on a knob with no override there is nothing
-// to delete and the emptiness is dropped. Keys outside the four overridable groups
-// never ride. Pure - the pane's save count and the wire body are the same derivation,
-// so they cannot drift.
-export function scopeConfigDiff(
-  loaded: Record<string, unknown>,
-  draft: Record<string, unknown>,
-  queuedUnset: string[],
-  overridden: Iterable<string>,
-): { body: Record<string, unknown>; invalid?: string } {
-  const own = new Set(overridden);
-  const unset = new Set(queuedUnset.filter((key) => own.has(key)));
-  const changed: Record<string, unknown> = {};
-  for (const key of Object.keys(draft)) {
-    if (!AGENT_KNOB_FIELDS[key]) continue;
-    const value = draft[key];
-    if (!unset.has(key) && valuesEqual(value, loaded[key])) continue;
-    if (key === "max_turns" && (value === "" || value === null || value === undefined)) {
-      if (own.has(key)) unset.add(key);
-      continue;
-    }
-    changed[key] = value;
-  }
-  return agentConfigUpdate(changed, [...unset]);
-}
-
-// scopeKnobDiffersFromMain is the agent tab's dot predicate. Three answers, in order: a
-// queued override removal is on its way back to main, so it shows no dot; a knob the
-// agent's layer OWNS is structural (the layer file names the key) - and that is the
-// only honest answer for provider.api_key, whose masked value cannot be compared;
-// otherwise a draft edit departs from main exactly when the two values differ. Empty
-// and unset are one value, so an untouched blank knob never lights the dot.
-export function scopeKnobDiffersFromMain(
-  key: string,
-  draftValue: unknown,
-  mainValue: unknown,
-  overridden: boolean,
-  unset: readonly string[],
-): boolean {
-  if (unset.includes(key)) return false;
-  if (overridden) return true;
-  return !valuesEqual(blankValue(draftValue), blankValue(mainValue));
-}
-
-// updateAgentConfig PUTs one agent's config diff through the EXISTING agents edit. The
-// response is the refreshed Profile; the caller re-reads /settings for the scope
-// payload, because that is computed from the layer on disk. Throws the endpoint's own
-// words on a non-2xx - a 409 (the locked default, a layer that will not parse) is
-// rendered read-only by the pane, never retried.
-export async function updateAgentConfig(
-  name: string,
-  body: Record<string, unknown>,
-): Promise<void> {
-  const r = await fetch(`/agents/${encodeURIComponent(name)}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (r.ok) return;
-  let msg = `agent save: ${r.status}`;
-  try {
-    // the error envelope is plain text (http.Error), not JSON
-    const text = (await r.text()).trim();
-    if (text) msg = text;
-  } catch {
-  }
-  throw new Error(msg);
 }
 
 // SessionSearchHit is one /sessions/search row.

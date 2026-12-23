@@ -343,6 +343,12 @@ one list.
     button (the layer's `unset` verb) brings the inherited value back. The
     state machine is the cron editor's chain, fed by `GET /settings`' per-agent
     scopes. Toggles and skills are never in it: they are the agent's own set.
+  - **Settings of this agent.** The settings of one agent live in its form, in
+    the group `Settings of this agent`: description, system prompt, provider
+    instance, model and maximum turns - the same five the scope tabs carried.
+    The create form carries all five too and starts every one on `inherit`
+    (an empty field is left off the write, so the new agent follows main). Its
+    inherit notes read main's values from `GET /settings?default=1`.
   - **Always off + explicit allowlist.** Tools are checkboxes over the host's
     mounted, toggleable capsules (never the locked pair, never one the host
     has off) and an empty set says `No tools. This agent can only talk`; the
@@ -497,9 +503,16 @@ themselves are untouched (modified dot, reset link, draft star, live note).
   (`omega.settings-category`) and carried in the in-app URL on the query axis
   (`?settings=<id>`, replaceState only); a deep link outranks the remembered pick.
   The old one-document scroll-spy, section clamp and expansion state are gone.
-- **The search** heads the column: `filterSettingGroups` over the active scope's
-  groups feeds `columnHits`, which lists each matching knob with the page and place
-  it opens. A hit click opens the page holding the setting and clears the query.
+- **The search** heads the column: `filterSettingGroups` over the page's groups feeds
+  `columnHits`, which lists each matching knob with the page and place it opens. A hit
+  click opens the page holding the setting and clears the query.
+- **No value of an agent on the page**: the settings of one agent - its provider
+  instance, model, system prompt, description and max turns - live in the form of the
+  agent (`harness/agents/ui/AgentsPanel.vue`, the group "Settings of this agent").
+  The page shows only what counts for all of omega: the three agent-owned knobs the
+  schema still carries (`provider.serving`, `provider.model_name`, `max_turns`) are
+  filtered out of the column, the search, the pages and the owner lookup. The scope
+  tabs (Main and one per agent) are gone.
 - **Technical info** sits at the top of the pane, off by default and remembered
   (`omega.settings-technical`). Off, the Modules page hides the lines about tools
   and commands (the summary, the `N tools - M commands` meta, the `no UI` chip, the
@@ -509,9 +522,6 @@ themselves are untouched (modified dot, reset link, draft star, live note).
   same `isModified` test the row dots use), the narrow drawer toggle and the config
   menu. The narrow toggle opens the column as a drawer over the right side; a pick
   closes it.
-- **The scope tabs** still head the content pane in this card (the agent-form card
-  removes them). An agent scope's column lists its four overridable pages plus the
-  modules and sends pages; its queries are per scope and its dots/reset name main.
 - **The dock menu** carries one `Settings` row on every module panel's tab menu
   (`dockTabMenuItems`, wired in `DockPane.vue` through the composition manifests'
   ownership join): it opens the settings tab with that module picked
@@ -547,12 +557,10 @@ themselves are untouched (modified dot, reset link, draft star, live note).
   `webui/test/routepath.test.ts`.
 - **A pick is remembered per client** (`omega.settings-category` in
   localStorage, never a server key), kept RAW and normalised against the
-  live column and nav on open (`resolvePick`), so an agent scope that does
-  not carry the remembered page falls back without clobbering the memory.
-  A scope switch drops a page pick the live nav cannot resolve and drops a
-  module or group pick (those are global settings); the pane answers the
-  landing. Pinned by `webui/test/settingsnav.test.ts` and walked live by
-  `110-settings-scopes.journey.sh`.
+  live column and nav on open (`resolvePick`), so a remembered page the nav no
+  longer carries opens the landing without clobbering the memory. The pane
+  answers the landing when no pick resolves. Pinned by
+  `webui/test/settingsnav.test.ts` and walked live by `113-settings-nav.journey.sh`.
 - **The whole-document band**: beside the knob rows, the
   pane's band carries three config-document actions - `reset to defaults`
   (POST `settings/reset`, the defaults belong to the host, so the client
@@ -560,9 +568,9 @@ themselves are untouched (modified dot, reset link, draft star, live note).
   yaml file), and `edit as yaml` (a native `<dialog>` editing the document
   as text; the save PUTs through `/settings/raw`, which validates and
   persists via the host's own write path - the body is capped at 1 MiB, a
-  larger document is refused with 413). Scope-aware: the main tab edits
-  `config.yaml`; an agent scope tab edits its own layer. The endpoints are
-  documented in `api.md`.
+  larger document is refused with 413). The menu edits the main `config.yaml`,
+  the page's one document; an agent's own layer is its form's. The endpoints
+  are documented in `api.md`.
 - **One shared YAML editor** (`app/components/settings/YamlEditor.vue` +
   `app/composables/yaml.ts`) is the door the tabs that edit a config file
   as text use: `modelValue` in, `update:modelValue` out, ONE plain

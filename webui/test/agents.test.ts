@@ -69,7 +69,8 @@ test("AgentsPanel fetches the real endpoints (the wiring pass folded omega.ts in
   assert.match(vue, /method: ["'`]PUT["'`]/, "the edit is a PUT");
   assert.match(vue, /method: ["'`]POST["'`]/, "scaffold POST");
   // the form pane reads the host definitions and the capsule vocabulary it offers
-  assert.match(vue, /fetch\("\/settings", \{ headers: PANEL_JSON_HEADERS \}\)/, "the edit form reads the host definitions");
+  assert.match(vue, /fetch\(path, \{ headers: PANEL_JSON_HEADERS \}\)/, "the edit form reads the host definitions");
+  assert.match(vue, /wantsDefault \? "\/settings\?default=1" : "\/settings"/, "the default slice for the default agent and the create form");
   assert.match(vue, /fetch\("\/modules", \{ headers: PANEL_JSON_HEADERS \}\)/, "the toggle vocabulary rides GET /modules");
 });
 

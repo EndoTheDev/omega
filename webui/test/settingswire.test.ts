@@ -10,7 +10,6 @@ import { fileURLToPath } from "node:url";
 
 import {
   fetchSettingKnob,
-  fetchSettingsScopes,
   normalizeSettingKnob,
   normalizeSettingsPayload,
 } from "../app/composables/omega.ts";
@@ -106,33 +105,6 @@ test("fetchSettingKnob encodes a dotted key and reports a refusal", async () => 
   }
 });
 
-test("fetchSettingsScopes reads the scopes slice and normalizes it", async () => {
-  const stub = stubFetch({
-    body: {
-      groups: [],
-      scopes: [{ name: "scout", groups: [{ key: "provider", overridden: true, knobs: [{ key: "provider.model_name", value: "m", overridden: true }] }] }],
-    },
-  });
-  try {
-    const scopes = await fetchSettingsScopes();
-    assert.deepEqual(stub.calls, ["/settings?scopes=1"]);
-    assert.equal(scopes.length, 1);
-    assert.equal(scopes[0]!.name, "scout");
-    assert.equal(scopes[0]!.groups[0]!.overridden, true);
-  } finally {
-    stub.restore();
-  }
-});
-
-test("fetchSettingsScopes answers [] for a host with no agent dirs (R8)", async () => {
-  const stub = stubFetch({ body: { groups: [], scopes: [] } });
-  try {
-    assert.deepEqual(await fetchSettingsScopes(), []);
-  } finally {
-    stub.restore();
-  }
-});
-
 // the source pins: the boot path never pays for the registry again
 
 test("the launch reads ONE knob at boot, not the whole registry", () => {
@@ -145,14 +117,11 @@ test("the launch reads ONE knob at boot, not the whole registry", () => {
   );
 });
 
-test("the settings pane's scope refresh reads the scopes slice", () => {
+test("the settings pane keeps the full document read and no scope refresh", () => {
   const tab = read("components/settings/SettingsTab.vue");
-  assert.match(tab, /applyScopes\(await fetchSettingsScopes\(\)\)/);
-  assert.doesNotMatch(
-    tab,
-    /applyScopes\(\(await fetchSettings\(\)\)\.scopes\)/,
-    "the full document for one field is the read this card retired",
-  );
+  // the scope tabs left the page: the pane issues no scopes read at all
+  assert.doesNotMatch(tab, /fetchSettingsScopes/, "no scope slice read on the page");
+  assert.doesNotMatch(tab, /\/settings\?scopes=1/, "the slice route is not called by the page");
   // the mount read stays the FULL document.
   assert.match(tab, /applyPayload\(await fetchSettings\(\)\)/, "the pane's document read survives");
 });
