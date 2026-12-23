@@ -141,7 +141,7 @@
 
 <script setup lang="ts">
   // The content viewer: ONE tab shape for the two content kinds.
-  import { computed, inject, nextTick, onMounted, ref, watch } from "vue";
+  import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
   import type { ViewerRef } from "../composables/dockables";
   import {
     DOCK_VIEWER_OPEN_KEY,
@@ -151,7 +151,7 @@
   } from "../composables/viewer";
   import { filesRequestWorkspace } from "../composables/defaultWorkspace";
   import { decorateCodeblocks } from "../composables/codeblocks";
-  import { decorateTableResize } from "../composables/mdtableresize";
+  import { decorateTableResize, reshareTableResize } from "../composables/mdtableresize";
   import {
     bytesLabel,
     fetchFilesBrowse,
@@ -285,10 +285,22 @@
     return all;
   });
 
-  // the markdown branch renders through the CHAT grammar.
+  // the markdown branch renders through the CHAT grammar - the same table resize pass the
+  // chat runs, so a dragged table keeps its column shares when the viewer pane changes width
   const renderedMd = ref("");
   const mdEl = ref<HTMLElement | null>(null);
   const collapsed = new Set<number>();
+  let tableResizeObserver: ResizeObserver | null = null;
+  let observedMd: HTMLElement | null = null;
+  function observeTablePane(root: HTMLElement): void {
+    if (typeof ResizeObserver === "undefined" || observedMd === root) return;
+    tableResizeObserver?.disconnect();
+    observedMd = root;
+    tableResizeObserver = new ResizeObserver(() => {
+      reshareTableResize(root, { availPx: root.clientWidth });
+    });
+    tableResizeObserver.observe(root);
+  }
   watch(
     [content, view],
     () => {
@@ -297,11 +309,17 @@
         void nextTick(() => {
           decorateCodeblocks(mdEl.value, collapsed);
           decorateTableResize(mdEl.value);
+          if (mdEl.value) observeTablePane(mdEl.value);
         });
       }
     },
     { immediate: true },
   );
+  onUnmounted(() => {
+    tableResizeObserver?.disconnect();
+    tableResizeObserver = null;
+    observedMd = null;
+  });
 
   const headIcon = computed(() =>
     !props.viewer

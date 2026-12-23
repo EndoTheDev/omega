@@ -1,8 +1,11 @@
-// omega webui: remembered column widths of the chat's markdown tables.
+// omega webui: remembered column shares of the chat's markdown tables.
 //
-// One localStorage key holds a map of table fingerprint -> widths (the house pattern for a
-// remembered UI value, like bottomWidth.ts and settingsNav.ts). A start of omega touches no
-// chat file: the store lives in the browser profile, never in a session JSON.
+// One localStorage key holds a map of table fingerprint -> shares (the house pattern for a
+// remembered UI value, like bottomWidth.ts and settingsNav.ts). A share is a column's
+// fraction of the table width, so a record still fits after the pane changes width; a
+// pixel-width record from an older build does not sum to a share and is ignored. A start
+// of omega touches no chat file: the store lives in the browser profile, never in a
+// session JSON.
 
 import type { TableWidthMemory } from "./mdtableresize.ts";
 
@@ -20,7 +23,7 @@ function defaultStorage(): WidthStorage | undefined {
   return typeof window !== "undefined" ? window.localStorage : undefined;
 }
 
-/** read the stored map, dropping anything that is not a list of positive widths. */
+/** read the stored map, dropping anything that is not a list of positive numbers. */
 export function parseTableWidths(raw: string | null | undefined): WidthMap {
   if (!raw) return {};
   let data: unknown;
@@ -34,7 +37,7 @@ export function parseTableWidths(raw: string | null | undefined): WidthMap {
   for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
     if (!Array.isArray(value) || value.length === 0) continue;
     if (!value.every((w) => typeof w === "number" && Number.isFinite(w) && w > 0)) continue;
-    out[key] = value.map((w) => Math.round(w as number));
+    out[key] = value.map((w) => Number((w as number).toFixed(6)));
   }
   return out;
 }
@@ -50,14 +53,14 @@ export function readTableWidths(
 
 export function writeTableWidths(
   fingerprint: string,
-  widths: readonly number[],
+  shares: readonly number[],
   storage: WidthStorage | undefined = defaultStorage(),
 ): void {
-  if (!storage || !fingerprint || widths.length === 0) return;
+  if (!storage || !fingerprint || shares.length === 0) return;
   const map = parseTableWidths(storage.getItem(CHAT_TABLE_WIDTHS_KEY));
   // re-insert as newest, so the cap drops the oldest table's record first
   delete map[fingerprint];
-  map[fingerprint] = widths.map((w) => Math.round(w));
+  map[fingerprint] = shares.map((s) => Number(s.toFixed(6)));
   const keys = Object.keys(map);
   for (const stale of keys.slice(0, Math.max(0, keys.length - MAX_STORED_TABLES))) {
     delete map[stale];
@@ -69,6 +72,7 @@ export function writeTableWidths(
 export function chatTableWidthMemory(storage?: WidthStorage): TableWidthMemory {
   return {
     get: (fingerprint) => readTableWidths(fingerprint, storage ?? defaultStorage()),
-    set: (fingerprint, widths) => writeTableWidths(fingerprint, widths, storage ?? defaultStorage()),
+    set: (fingerprint, shares) =>
+      writeTableWidths(fingerprint, shares, storage ?? defaultStorage()),
   };
 }

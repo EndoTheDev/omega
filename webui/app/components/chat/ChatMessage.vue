@@ -255,8 +255,8 @@
   const mdEl = ref<HTMLElement | null>(null);
   const collapsed = new Set<number>();
   const tableWidthMemory = chatTableWidthMemory();
-  // a pane that changes width re-shares the tables that carry no dragged widths; a dragged
-  // table keeps its remembered widths
+  // a pane that changes width re-shares every table at its new width: an undragged one runs
+  // its first share again, a dragged one keeps its remembered column shares
   let tableResizeObserver: ResizeObserver | null = null;
   let observedRoot: HTMLElement | null = null;
   function observeTablePane(root: HTMLElement): void {
