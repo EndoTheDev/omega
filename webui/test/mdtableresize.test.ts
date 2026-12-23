@@ -147,9 +147,15 @@ describe("the markdown table's column borders", () => {
     const viewer = read("app/components/ViewerTab.vue");
     assert.match(viewer, /import \{ decorateTableResize \} from "\.\.\/composables\/mdtableresize"/);
     assert.match(viewer, /nextTick\(\(\) => \{[\s\S]*?decorateTableResize\(mdEl\.value\)/);
+  });
+
+  it("styles the handles on the chat's tables and the viewer's alike", () => {
     const css = read("app/assets/css/main.css");
     assert.match(css, /\.content-viewer \.md table\.md-table-resizable th \{ position: relative; \}/);
+    assert.match(css, /\.bubble \.md table\.md-table-resizable th,\n\.content-viewer \.md table\.md-table-resizable th \{ position: relative; \}/);
     assert.match(css, /\.content-viewer \.md table\.md-table-resizable \.md-col-resize \{[^}]*cursor: col-resize/s);
-    assert.doesNotMatch(css, /\.bubble \.md table\.md-table-resizable/, "chat bubbles keep their static tables");
+    assert.match(css, /\.bubble \.md table\.md-table-resizable \.md-col-resize,\n\.content-viewer \.md table\.md-table-resizable \.md-col-resize \{[^}]*cursor: col-resize/s);
+    assert.match(css, /\.md-col-resize:focus-visible/);
+    assert.match(css, /\.bubble \.md \.md-table-scroll \{[^}]*overflow-x: auto/s);
   });
 });

@@ -94,6 +94,8 @@
   import { computed, inject, nextTick, onUnmounted, ref, watch } from "vue";
 
   import { decorateCodeblocks } from "../../composables/codeblocks";
+  import { decorateTableResize } from "../../composables/mdtableresize";
+  import { chatTableWidthMemory } from "../../composables/tableWidths";
   // the ONE copy path - insecure-context-proof
   import { copyText } from "../../composables/clipboard";
   import {
@@ -252,8 +254,16 @@
 
   const mdEl = ref<HTMLElement | null>(null);
   const collapsed = new Set<number>();
+  const tableWidthMemory = chatTableWidthMemory();
   watch(rendered, () => {
-    void nextTick(() => decorateCodeblocks(mdEl.value, collapsed));
+    void nextTick(() => {
+      const root = mdEl.value;
+      if (!root) return;
+      decorateCodeblocks(root, collapsed);
+      decorateTableResize(root, undefined, {
+        share: { availPx: root.clientWidth, memory: tableWidthMemory },
+      });
+    });
   }, { immediate: true });
 
   // THE CONTENT SURFACES: one right-click on a bubble resolves the innermost surface first
