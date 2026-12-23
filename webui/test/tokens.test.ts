@@ -322,7 +322,7 @@ test("the foundation is an exact-pinned dependency, not a vendored fork", () => 
   for (const dep of ["@ui-sdk/core", "@ui-sdk/vue"]) {
     assert.equal(
       pkg.dependencies[dep],
-      "0.1.0-beta.23",
+      "0.1.0-beta.26",
       `${dep} is exact-pinned (a beta cannot float)`,
     );
   }
