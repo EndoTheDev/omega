@@ -139,7 +139,6 @@
   .roundfold {
     max-width: 70%;
     color: var(--text-dim);
-    font-family: var(--mono);
     font-size: 12px;
   }
   .messages.stacked .roundfold {
