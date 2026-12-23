@@ -406,7 +406,8 @@ describe("the door and the pane's wiring", () => {
     assert.match(panel, /method: "POST"/);
     assert.match(panel, /const follow = createFollowUp\(create\);/);
     assert.match(panel, /method: "PUT"/);
-    assert.match(panel, /const body = editRequest\(d, p, fieldChips\(scopeOf\(name\)\)\);/);
+    assert.match(panel, /const saved = name === DefaultAgentName \? defaultAgentSaved\(p, scope\) : p;/);
+    assert.match(panel, /const body = editRequest\(d, saved, fieldChips\(scope\)\);/);
     // the mode switch and the switches are rendered and written from the pane
     assert.match(panel, /aria-label="one-tool mode"/);
     assert.match(panel, /aria-label="feature switches"/);
@@ -542,20 +543,57 @@ const SCOPE = {
   ],
 };
 
+// the default agent's own values: the home config carries them, so every knob is its own
+// (overridden true - there is no inherit above the default agent).
+const DEFAULT_SCOPE = {
+  name: "default",
+  groups: [
+    {
+      key: "provider",
+      overridden: true,
+      knobs: [
+        { key: "provider.instance", value: "work", overridden: true },
+        { key: "provider.model_name", value: "glm-5.4", overridden: true },
+      ],
+    },
+    {
+      key: "system_prompt",
+      overridden: true,
+      knobs: [{ key: "system_prompt", value: "be brief", overridden: true }],
+    },
+    {
+      key: "description",
+      overridden: true,
+      knobs: [{ key: "description", value: "the main agent", overridden: true }],
+    },
+    {
+      key: "max_turns",
+      overridden: true,
+      knobs: [{ key: "max_turns", value: 40, overridden: true }],
+    },
+  ],
+};
+
 interface PaneState {
   loading: boolean;
   loadError: string;
   profiles: unknown[];
   formName: string;
+  isDefaultForm: boolean;
+  defaultConfigLabel: string;
   editDraft: Record<string, {
+    description: string;
     system_prompt: string;
+    provider_instance: string;
     model_name: string;
+    max_turns: string | number;
     mode: string;
     switches: Record<string, boolean>;
     toggles: string[];
     skills_allow: string[];
     inherit: Record<string, boolean>;
   }>;
+  saveAgentEdit: (name: string) => Promise<void>;
   create: {
     name: string;
     model_name: string;
@@ -726,6 +764,20 @@ async function mountForm(props: { formAgent?: string }, main: Record<string, unk
         ],
         scopes: [SCOPE],
       });
+    if (url === "/settings?default=1")
+      return json({
+        groups: [
+          {
+            key: "provider",
+            knobs: [{ key: "provider.instances", value: [{ name: "work" }] }],
+          },
+        ],
+        scopes: [DEFAULT_SCOPE],
+      });
+    if (url === "/config/resolved")
+      return json({ config_path: "/home/x/.omega/config/config.yaml" });
+    if (url === "/agents/default" && method === "PUT") return json({});
+    if (url === "/agents/default") return json(main);
     if (url === "/agents/scout" && method === "PUT") return json({});
     if (url === "/agents/scout") return json(AGENT);
     if (url === "/agents") return json([main, AGENT]);
@@ -870,8 +922,13 @@ describe("the agent form layout", () => {
     const panel = src();
     assert.equal(
       (panel.match(/:inherit-row="true"/g) ?? []).length,
-      2,
-      "both forms turn the inherit row on",
+      1,
+      "the create form turns the inherit row on",
+    );
+    assert.equal(
+      (panel.match(/:inherit-row="!isDefaultForm"/g) ?? []).length,
+      1,
+      "the edit form turns it on for an agent home and off for the default agent",
     );
     assert.equal(
       (panel.match(/inherit-label="inherit from main"/g) ?? []).length,
@@ -1114,14 +1171,41 @@ describe("the agent form layout", () => {
     const panel = src();
     assert.match(
       panel,
-      /v-if="chipInherited\(formName, 'system_prompt'\)"[\s\S]{0,360}?class="agents-field-note">\{\{ fieldNote\(formName, "system_prompt"\) \}\}/,
-      "the badge and the grey line share one inherited state",
+      /v-if="!isDefaultForm && chipInherited\(formName, 'system_prompt'\)"[\s\S]{0,360}?class="agents-field-note">\{\{ fieldNote\(formName, "system_prompt"\) \}\}/,
+      "the badge and the grey line share one inherited state (the default agent's form has neither)",
     );
     assert.match(
       panel,
-      /v-else[\s\S]{0,120}?class="agents-reset"[\s\S]{0,160}?@click="resetField\(formName, 'system_prompt'\)"/,
+      /v-else-if="!isDefaultForm"[\s\S]{0,120}?class="agents-reset"[\s\S]{0,160}?@click="resetField\(formName, 'system_prompt'\)"/,
       "the reset button brings the inherited value back",
     );
+    unmount();
+  });
+
+  it("the default agent opens the same form: home config values, no inherit rows, no delete, and the path note", async () => {
+    const { state, unmount } = await mountForm({ formAgent: "default" });
+    assert.equal(state.isDefaultForm, true, "the default agent is the same edit form");
+    const draft = state.editDraft.default!;
+    assert.ok(draft, "the default agent's draft seeded");
+    assert.equal(draft.description, "the main agent", "description from the home config scope");
+    assert.equal(draft.system_prompt, "be brief", "system prompt from the home config scope");
+    assert.equal(draft.provider_instance, "work", "provider instance from the home config scope");
+    assert.equal(draft.model_name, "glm-5.4", "model name from the home config scope");
+    assert.equal(String(draft.max_turns), "40", "max turns from the home config scope");
+    assert.deepEqual(draft.inherit, { skills: false, soul: false, user: false, memory: false });
+    assert.equal(state.chipInherited("default", "system_prompt"), false, "no inherited value exists above it");
+    assert.equal(state.fieldNote("default", "system_prompt"), "", "no inherited chip line");
+    assert.equal(state.editModelValue("default"), "glm-5.4", "the picker shows the home config's model");
+    assert.equal(state.defaultConfigLabel, "/home/x/.omega/config/config.yaml", "the note names the home config path");
+    assert.ok(calls.some((c) => c.url === "/settings?default=1"), "the default scope is read");
+    assert.ok(calls.some((c) => c.url === "/config/resolved"), "the config path is read");
+    assert.ok(!calls.some((c) => c.url === "/settings"), "the plain scopes read is not used for the default agent");
+
+    // a model change saves through the same agent-form wire (the shell maps it onto the home config)
+    draft.model_name = "qwen3";
+    await state.saveAgentEdit("default");
+    const put = calls.find((c) => c.method === "PUT" && c.url === "/agents/default");
+    assert.deepEqual(put?.body, { model_name: "qwen3" }, "the diff carries only the changed model");
     unmount();
   });
 });

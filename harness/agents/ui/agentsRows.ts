@@ -429,6 +429,43 @@ export function editDraftFrom(p: OmegaAgent, chips: readonly FieldChip[]): Agent
   };
 }
 
+/** the default agent's draft: its values ARE the home config (the "default" scope the
+ *  form reads beside the roster row), never an inherited value. The four groups come
+ *  from the scope, mode, acting mode and features from the roster row. */
+export function defaultAgentDraft(p: OmegaAgent, scope?: SettingsScope | null): AgentEditDraft {
+  const idx = scopeIndex(scope);
+  const text = (key: string): string => knobText(idx[key]?.value);
+  return {
+    description: text("description"),
+    system_prompt: text("system_prompt"),
+    provider_instance: text("provider.instance") || "default",
+    model_name: text("provider.model_name"),
+    max_turns: text("max_turns"),
+    toggles: [...(p.toggles ?? [])],
+    skills_allow: [...(p.skills_allow ?? [])],
+    inherit: allInherit(false),
+    mode: agentModeOf(p),
+    acting_mode: agentActingModeOf(p),
+    switches: switchesFrom(p),
+  };
+}
+
+/** the default agent's saved side for the form diff: the scope's description is its own
+ *  value (never an inherit) and the row carries the rest, so an untouched form sends
+ *  nothing. */
+export function defaultAgentSaved(p: OmegaAgent, scope?: SettingsScope | null): AgentEditTarget {
+  const idx = scopeIndex(scope);
+  return {
+    description: knobText(idx["description"]?.value),
+    toggles: [...(p.toggles ?? [])],
+    skills_allow: [...(p.skills_allow ?? [])],
+    inherits: [],
+    mode: p.mode,
+    acting_mode: p.acting_mode,
+    switches: p.switches ?? {},
+  };
+}
+
 function sameSet(a: readonly string[], b: readonly string[]): boolean {
   const left = [...a].sort();
   const right = [...b].sort();

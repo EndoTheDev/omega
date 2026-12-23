@@ -443,9 +443,11 @@ func TestAgentUpdateEndpoint(t *testing.T) {
 		t.Errorf("empty update broke the profile")
 	}
 
-	// the DEFAULT agent: 409 locked (its config is the home config).
+	// the DEFAULT agent: this capsule route serves agent homes; the default agent's form
+	// save rides the settings path in the shell (PUT /agents/default), and a direct call
+	// here reaches the layer writer, which refuses the home config itself.
 	if res, body := putAny(t, srv.URL+"/agents/default", map[string]any{"description": "x"}); res != http.StatusConflict {
-		t.Fatalf("default update status = %d (%s), want 409 locked", res, body)
+		t.Fatalf("default update status = %d (%s), want the layer writer's refusal", res, body)
 	}
 	if res, _ := putAny(t, srv.URL+"/agents/ghost", map[string]any{"description": "x"}); res != http.StatusNotFound {
 		t.Errorf("ghost update status = %d, want 404", res)
@@ -569,7 +571,8 @@ func TestAgentUpdateEndpointUnset(t *testing.T) {
 		}
 	}
 
-	// The DEFAULT agent still answers 409 first, whatever the body.
+	// The default agent's layer write stays refused here whatever the body: its form save
+	// is the settings door in the shell, never this capsule's layer writer.
 	if res, body := putAny(t, srv.URL+"/agents/default", map[string]any{"unset": []string{"max_turns"}}); res != http.StatusConflict {
 		t.Errorf("default agent unset status = %d (%s), want 409", res, body)
 	}

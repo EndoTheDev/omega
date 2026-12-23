@@ -250,16 +250,18 @@
           class="agents-editor-error">{{ createError }}</p>
       </div>
     </form>
-    <!-- THE SAME PANE for an existing agent: the definition-layer editor, pre-filled. -->
+    <!-- THE SAME PANE for an existing agent: the definition-layer editor, pre-filled.
+         The default agent reads and writes the home config (its form save rides the
+         settings path); it is the source, so its inherit rows never render. -->
     <template v-else>
-      <p
-        v-if="formName === DefaultAgentName"
-        class="agents-readonly-note">the default agent's config is the home config - edit it there; it is read-only here</p>
       <form
-        v-else-if="editDraft[formName]"
+        v-if="editDraft[formName]"
         class="agents-edit"
         @submit.prevent="saveAgentEdit(formName)">
         <div class="agents-form-scroll">
+          <p
+            v-if="isDefaultForm"
+            class="agents-field-note agents-home-config-note">values are saved in the home config: {{ defaultConfigLabel }}</p>
           <div class="agents-editor-grid">
             <div class="agents-editor-field agents-editor-wide">
               <span class="agents-field-label">description</span>
@@ -274,7 +276,7 @@
               <div class="agents-field-head">
                 <span class="agents-field-label">system prompt</span>
                 <span
-                  v-if="chipInherited(formName, 'system_prompt')"
+                  v-if="!isDefaultForm && chipInherited(formName, 'system_prompt')"
                   class="agents-inherit-chip"
                   :title="chipNote(formName, 'system_prompt')">{{ chipText(formName, "system_prompt") }}</span>
               </div>
@@ -284,10 +286,10 @@
                 rows="3"
                 aria-label="system prompt"></textarea>
               <p
-                v-if="chipInherited(formName, 'system_prompt')"
+                v-if="!isDefaultForm && chipInherited(formName, 'system_prompt')"
                 class="agents-field-note">{{ fieldNote(formName, "system_prompt") }}</p>
               <button
-                v-else
+                v-else-if="!isDefaultForm"
                 type="button"
                 class="agents-reset"
                 aria-label="inherit system prompt from main"
@@ -298,7 +300,7 @@
               <div class="agents-field-head">
                 <span class="agents-field-label">provider instance</span>
                 <span
-                  v-if="chipInherited(formName, 'provider.instance')"
+                  v-if="!isDefaultForm && chipInherited(formName, 'provider.instance')"
                   class="agents-inherit-chip"
                   :title="chipNote(formName, 'provider.instance')">{{ chipText(formName, "provider.instance") }}</span>
               </div>
@@ -314,10 +316,10 @@
                   :value="inst">{{ inst }}</option>
               </select>
               <p
-                v-if="chipInherited(formName, 'provider.instance')"
+                v-if="!isDefaultForm && chipInherited(formName, 'provider.instance')"
                 class="agents-field-note">{{ fieldNote(formName, "provider.instance") }}</p>
               <button
-                v-else
+                v-else-if="!isDefaultForm"
                 type="button"
                 class="agents-reset"
                 aria-label="inherit provider from main"
@@ -328,7 +330,7 @@
               <div class="agents-field-head">
                 <span class="agents-field-label">model</span>
                 <span
-                  v-if="chipInherited(formName, 'provider.model_name')"
+                  v-if="!isDefaultForm && chipInherited(formName, 'provider.model_name')"
                   class="agents-inherit-chip"
                   :title="chipNote(formName, 'provider.model_name')">{{ chipText(formName, "provider.model_name") }}</span>
               </div>
@@ -337,7 +339,7 @@
                 :model="editModelValue(formName)"
                 :models="modelNames"
                 :groups="modelGroups"
-                :inherit-row="true"
+                :inherit-row="!isDefaultForm"
                 inherit-label="inherit from main"
                 inherit-chip="main"
                 inherit-title="follow the model the main agent runs"
@@ -347,10 +349,10 @@
                 @update:model="onEditModelPick(formName, $event)"
                 @refresh-models="loadModels" />
               <p
-                v-if="chipInherited(formName, 'provider.model_name')"
+                v-if="!isDefaultForm && chipInherited(formName, 'provider.model_name')"
                 class="agents-field-note">{{ fieldNote(formName, "provider.model_name") }}</p>
               <button
-                v-else
+                v-else-if="!isDefaultForm"
                 type="button"
                 class="agents-reset"
                 aria-label="inherit model from main"
@@ -361,7 +363,7 @@
               <div class="agents-field-head">
                 <span class="agents-field-label">maximum turns</span>
                 <span
-                  v-if="chipInherited(formName, 'max_turns')"
+                  v-if="!isDefaultForm && chipInherited(formName, 'max_turns')"
                   class="agents-inherit-chip"
                   :title="chipNote(formName, 'max_turns')">{{ chipText(formName, "max_turns") }}</span>
               </div>
@@ -372,10 +374,10 @@
                 min="0"
                 aria-label="max turns" />
               <p
-                v-if="chipInherited(formName, 'max_turns')"
+                v-if="!isDefaultForm && chipInherited(formName, 'max_turns')"
                 class="agents-field-note">{{ fieldNote(formName, "max_turns") }}</p>
               <button
-                v-else
+                v-else-if="!isDefaultForm"
                 type="button"
                 class="agents-reset"
                 aria-label="inherit max turns from main"
@@ -434,8 +436,11 @@
               <p class="agents-field-note">{{ agentFeaturesNote() }}</p>
             </div>
 
-            <!-- ALWAYS OFF: an agent runs only the tools it names here. -->
-            <div class="agents-editor-field agents-editor-wide">
+            <!-- ALWAYS OFF: an agent runs only the tools it names here. The default agent's
+                 tools are the host's modules (settings), so the list is not on its form. -->
+            <div
+              v-if="!isDefaultForm"
+              class="agents-editor-field agents-editor-wide">
               <div class="agents-field-head">
                 <span class="agents-field-label">tools</span>
                 <span class="agents-list-count">{{ agentCountLine("Tools", editToolOn(formName), toggleChoicesFor(formName).length) }}</span>
@@ -463,8 +468,10 @@
             </div>
 
             <!-- the explicit allowlist over the agent's VISIBLE registry: empty means no skills,
-                 never main's. -->
-            <div class="agents-editor-field agents-editor-wide">
+                 never main's. The default agent's skills are its own registry (all visible). -->
+            <div
+              v-if="!isDefaultForm"
+              class="agents-editor-field agents-editor-wide">
               <div class="agents-field-head">
                 <span class="agents-field-label">skills</span>
                 <span class="agents-list-count">{{ agentCountLine("Skills", editSkillOn(formName), skillOptionsFor(formName).length) }}</span>
@@ -492,8 +499,11 @@
             </div>
 
             <!-- copy-as-disabled: main's artifacts stay visible and inert until the kind is
-                 switched on; enabling copies the artifact into this home, never a live link. -->
-            <div class="agents-editor-field agents-editor-wide">
+                 switched on; enabling copies the artifact into this home, never a live link.
+                 The default agent IS the main agent, so it carries no copy rows. -->
+            <div
+              v-if="!isDefaultForm"
+              class="agents-editor-field agents-editor-wide">
               <div class="agents-field-head">
                 <span class="agents-field-label">copy from the main agent</span>
                 <span class="agents-list-count">{{ agentCountLine("Copy", editCopyOn(formName), AGENT_INHERIT_KINDS.length) }}</span>
@@ -529,12 +539,13 @@
             type="button"
             @click="cancelForm">cancel</button>
           <button
+            v-if="!isDefaultForm"
             class="agents-editor-btn danger"
             type="button"
             aria-label="delete agent"
             @click="onDeleteFromForm">{{ formDeleteArmed ? "confirm delete?" : "delete agent" }}</button>
           <span
-            v-if="formDeleteArmed"
+            v-if="!isDefaultForm && formDeleteArmed"
             class="agents-delete-confirm">{{ agentDeleteConfirm(formName, sessionCountOf(formName)) }}</span>
           <p
             v-if="editMsg[formName]"
@@ -577,6 +588,8 @@ import {
   createFollowUp,
   createRequest,
   DefaultAgentName,
+  defaultAgentDraft,
+  defaultAgentSaved,
   editDraftFrom,
   editRequest,
   emptyCreateDraft,
@@ -602,6 +615,14 @@ const formName = computed(() => props.formAgent ?? "");
 const formModeTitle = computed(() =>
   formName.value ? `edit ${formName.value}` : "new agent",
 );
+
+/** the default agent's form: it reads and writes the home config - the same fields as
+ *  every other agent, and no inherit rows (the default agent is the source). */
+const isDefaultForm = computed(() => formName.value === DefaultAgentName);
+
+/** where the default agent's values are saved: the resolved home config path. */
+const defaultConfigPath = ref("");
+const defaultConfigLabel = computed(() => defaultConfigPath.value || "config/config.yaml");
 
 const profiles = ref<OmegaAgent[]>([]);
 const wakeAvailable = ref(false);
@@ -946,14 +967,19 @@ async function deleteHome(name: string): Promise<void> {
   }
 }
 
-/** both host definitions the edit form references. */
-async function loadSettings(): Promise<void> {
+/** both host definitions the edit form references. The default agent's own values ride
+ *  the ?default=1 read of the same seam (the home config is its definition layer). */
+async function loadSettings(forName = ""): Promise<void> {
+  const path = forName === DefaultAgentName ? "/settings?default=1" : "/settings";
   try {
-    const res = await fetch("/settings", { headers: PANEL_JSON_HEADERS });
+    const res =
+      forName === DefaultAgentName
+        ? await fetch("/settings?default=1", { headers: PANEL_JSON_HEADERS })
+        : await fetch("/settings", { headers: PANEL_JSON_HEADERS });
     const body = await readPanelJSON<{
       groups?: Array<{ key?: string; knobs?: Array<{ key?: string; value?: unknown }> }>;
       scopes?: SettingsScope[];
-    }>("/settings", res, modules.value);
+    }>(path, res, modules.value);
     scopes.value = body.scopes ?? [];
     const providerGroup = (body.groups ?? []).find((g) => g.key === "provider");
     const instancesKnob = (providerGroup?.knobs ?? []).find(
@@ -965,6 +991,21 @@ async function loadSettings(): Promise<void> {
       .filter((n): n is string => typeof n === "string" && n !== "");
   } catch {
     /* a settings read that never landed leaves the inherited floor */
+  }
+}
+
+/** the default agent's values live in the home config: the note names its path. */
+async function loadDefaultConfigPath(): Promise<void> {
+  try {
+    const res = await fetch("/config/resolved", { headers: PANEL_JSON_HEADERS });
+    const body = await readPanelJSON<{ config_path?: string }>(
+      "/config/resolved",
+      res,
+      modules.value,
+    );
+    defaultConfigPath.value = typeof body?.config_path === "string" ? body.config_path : "";
+  } catch {
+    defaultConfigPath.value = "";
   }
 }
 
@@ -1014,11 +1055,14 @@ async function probeWake(): Promise<void> {
 }
 
 /** the pane's pre-fill: the draft seeds from the roster row and the layer's EFFECTIVE
- *  values (the settings scope), so an untouched inherited knob is never written back. */
+ *  values (the settings scope), so an untouched inherited knob is never written back.
+ *  The default agent's values are its own (the home config scope): never inherited. */
 function seedEdit(name: string): void {
   const p = profiles.value.find((a) => a.name === name);
   if (!p) return;
-  editDraft[name] = editDraftFrom(p, fieldChips(scopeOf(name)));
+  const scope = scopeOf(name);
+  editDraft[name] =
+    name === DefaultAgentName ? defaultAgentDraft(p, scope) : editDraftFrom(p, fieldChips(scope));
   editMsg[name] = "";
   deleteError[name] = "";
   formDeleteArmed.value = false;
@@ -1037,7 +1081,8 @@ async function loadForm(): Promise<void> {
       const path = `/agents/${encodeURIComponent(formName.value)}`;
       const res = await fetch(path, { headers: PANEL_JSON_HEADERS });
       profiles.value = [await readPanelJSON<OmegaAgent>(path, res, modules.value)];
-      await loadSettings();
+      await loadSettings(formName.value);
+      if (formName.value === DefaultAgentName) await loadDefaultConfigPath();
       seedEdit(formName.value);
     } else {
       const res = await fetch("/agents", { headers: PANEL_JSON_HEADERS });
@@ -1055,12 +1100,15 @@ async function loadForm(): Promise<void> {
   }
 }
 
-/** PUTs the DIFF the draft carries - never a full write. */
+/** PUTs the DIFF the draft carries - never a full write. The default agent's diff rides
+ *  the same wire; the shell maps its fields onto the home config's settings keys. */
 async function saveAgentEdit(name: string): Promise<void> {
   const d = editDraft[name];
   const p = profiles.value.find((a) => a.name === name);
   if (!d || !p) return;
-  const body = editRequest(d, p, fieldChips(scopeOf(name)));
+  const scope = scopeOf(name);
+  const saved = name === DefaultAgentName ? defaultAgentSaved(p, scope) : p;
+  const body = editRequest(d, saved, fieldChips(scope));
   if (!body) {
     editMsg[name] = "no changes";
     return;
@@ -1132,7 +1180,6 @@ onMounted(() => {
   flex: none;
   padding: 8px 12px 4px;
 }
-.agents-formpane > .agents-readonly-note,
 .agents-formpane > .agents-status {
   padding: 4px 12px 14px;
 }
@@ -1268,10 +1315,8 @@ onMounted(() => {
   opacity: 0.5;
   cursor: default;
 }
-.agents-readonly-note {
-  color: var(--text-dim, #8a8a92);
-  font-size: 11px;
-  margin: 4px 0;
+.agents-home-config-note {
+  margin: 0 0 6px;
 }
 .agents-edit-msg {
   color: var(--text-dim, #8a8a92);

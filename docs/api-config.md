@@ -31,14 +31,13 @@ single value without decoding the group envelope. An unknown key is
 full payload answers). The one-knob read is the same masked schema
 the full read serves (`provider.instances` rows still ride `****`).
 
-`system_prompt` is not a knob: the prompt is hand-authored, not edited
-over the API (config.yaml is its only door,
-[configuration.md](configuration.md)), so its
-single-knob read is the same 404 and a PUT naming it answers
-`config.yaml is the only door for this knob`. The `runtime` group
-carries `http_timeout` and `max_turns` only. The agents editor still
-carries the per-agent override (tier 3a scopes below) - that lane
-writes an agent's own config layer, not the settings tree.
+`system_prompt` is not a knob: the settings tree carries no runtime row for
+it and its single-knob read is the same 404. The default agent's form is
+its door: `PUT /agents/default` maps the form's system prompt onto this
+key (the values map accepts it for the same reason). The `runtime` group
+carries `http_timeout` and `max_turns` only. The agents editor carries the
+per-agent override (tier 3a scopes below) - that lane writes an agent's
+own config layer, not the settings tree.
 
 `GET /settings?scopes=1` answers the SCOPES half alone: the same
 `SettingsSchema` envelope with `scopes` populated and `groups` empty,
@@ -55,9 +54,17 @@ refresh reads one list; neither renders the rest.
 The payload also carries `scopes`: one entry per agent home under
 `<home>/agents/`, for the pane's agent tabs. The list always rides the
 wire and is never null - an empty list (no agent dirs) means the pane
-renders no scope strip at all. The main agent is never a scope: its
-home is the home root and its config stays locked (the agents REST
-edit endpoint answers 409 for it).
+renders no scope strip at all. The main agent is never a scope in this
+list: its home is the home root. Its own values ride the
+`?default=1` read below and its form save is `PUT /agents/default`.
+
+`GET /settings?default=1` answers the default agent's own values as one
+scope named `default` (the same four groups, every knob `overridden:
+true` - there is no inherit above the default agent) beside the full
+knob groups the form reads (the provider instances). The home config is
+its definition layer, so the values are the file's: a hand edit answers
+on the next read. The plain `/settings` payload never carries this
+scope and the settings page renders no agent value.
 
 Each scope is `{name, groups[], error?}`. `groups` is the four
 overridable knob groups in render order - `provider`,
@@ -80,7 +87,8 @@ could not be read or parsed; the scope then carries inherited values
 and no override flags, and the field says so.
 
 The write path does not live here: every scope write goes through the
-agents REST edit endpoint (`PUT /agents/{name}`), unchanged.
+agents REST edit endpoint (`PUT /agents/{name}`), unchanged; the default
+agent's own write is `PUT /agents/default` (the settings path).
 
 PUT applies a **diff-only** values map keyed by the schema's dotted
 knob paths (`provider.instances`, `compaction.keep_last`, ...) - note
@@ -485,9 +493,24 @@ true|false}`; the write lands in config.yaml's `disabled:` fold and a
   editor (0.17.3 make-over). The field set is the whole agent:
   `description`, `system_prompt`, `provider` (`instance` + `model_name`),
   `max_turns`, `toggles`, `skills_allow`, `inherit`. Absent/nil fields
-  leave the layer untouched; the default agent answers 409
-  (`ErrAgentConfigLocked`). Sits beside the Agents tab's expansion
-  editor.
+  leave the layer untouched. This route serves the agent homes; the
+  default agent's values are the home config and its form save rides the
+  settings path (`PUT /agents/default`, below). Sits beside the Agents
+  tab's expansion editor.
+
+  `PUT /agents/default` - the default agent's form save. The body is the
+  same agent-form diff as `PUT /agents/{name}`; each field maps onto its
+  home config key (`description`, `system_prompt`, `provider_instance` ->
+  `provider.serving`, `model_name` -> `provider.model_name`, `max_turns`,
+  `mode`, `acting_mode`, `switches`) and the save rides the settings seam
+  (`core.Settings.Save` - the writer `PUT /settings` uses: one value, one
+  write path). The write is a parse-and-merge: only the changed leaves
+  land, so comments and keys the form does not know stay byte-intact. The
+  name is fixed (no name field) and `DELETE /agents/default` stays
+  refused; `inherit`, `toggles` and `skills_allow` answer **400** (the
+  default agent is the source, and its tools and skills are the host's
+  modules and skills, set in settings); `unset` accepts `max_turns` only
+  (the no-cap 0). The answer is the refreshed settings payload.
 
   The laws the write lane enforces:
   - **Secret-free provider.** `provider.instance` names an instance

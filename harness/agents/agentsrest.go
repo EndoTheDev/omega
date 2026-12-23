@@ -379,17 +379,16 @@ func (ar *agentRoutes) handleAgent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rosterRows(profiles, last)[0])
 }
 
-// handleAgentUpdate serves PUT /agents/{name}. A nil field is untouched.
+// handleAgentUpdate serves PUT /agents/{name} for every agent home. A nil field is
+// untouched. The default agent's write is the home config, so its form save rides the
+// settings path in the shell (PUT /agents/default -> handleDefaultAgentUpdate); this
+// route serves the agent homes, and the layer writer refuses the home config itself.
 func (ar *agentRoutes) handleAgentUpdate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPut {
 		httpError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	name := r.PathValue("name")
-	if name == agent.DefaultAgentName {
-		httpError(w, http.StatusConflict, "%s", agent.ErrAgentConfigLocked.Error())
-		return
-	}
 	if _, err := agent.LoadProfile(ar.home, name); err != nil {
 		httpError(w, http.StatusNotFound, "unknown agent")
 		return
