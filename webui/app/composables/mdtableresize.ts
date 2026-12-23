@@ -2,13 +2,14 @@
 // chat.
 //
 // The width is written inline on the header cells of the table. A chat table (options.share)
-// gets its first share at install - every column floored at its longest word, the spare
-// width to the column with the most text - and, when a memory is handed in, the dragged
-// widths are remembered per table fingerprint (composables/tableWidths.ts). The viewer keeps
-// the stylesheet's first share and forgets its drag at the next render.
+// gets its first share at install - every column floored at its longest word, measured in
+// the font the word renders in (the code font inside <code>, the cell font otherwise), the
+// spare width to the column with the most text - and, when a memory is handed in, the
+// dragged widths are remembered per table fingerprint (composables/tableWidths.ts). The
+// viewer keeps the stylesheet's first share and forgets its drag at the next render.
 //
 // Every handle is focusable: Left/Right move the border by a small step, Shift+Left/Right by
-// a large step.
+// a large step, and the handle reports the column width through aria-valuenow.
 
 export const MD_COL_HANDLE_CLASS = "md-col-resize";
 export const MD_COL_MIN_PX = 48;
@@ -28,6 +29,12 @@ export function columnWidthAt(
 ): number {
   return Math.max(minPx, Math.round(startPx + (pointerX - startX)));
 }
+
+/** the font a word renders in: the cell's own face, or the code face inside <code>. */
+export type TableFont = "cell" | "code";
+
+/** measure one word in px in the face it renders in. */
+export type MeasureText = (text: string, font?: TableFont) => number;
 
 /** one column's first-share inputs: the longest word's width (with cell chrome) and the
  *  column's total text length. */
@@ -80,10 +87,63 @@ export function tableFingerprint(table: HTMLTableElement): string {
   return `${rows.length}-${(hash >>> 0).toString(16)}`;
 }
 
-/** read the table's columns for the first share; `measure` gives one word's width in px. */
+interface TextRun {
+  text: string;
+  font: TableFont;
+}
+
+/** the cell's text split into runs by the face it renders in: a run inside <code> is
+ *  measured in the code font, every other run in the cell font. Installed resize handles
+ *  carry no text and are skipped. */
+function collectTextRuns(cell: HTMLTableCellElement): TextRun[] {
+  const runs: TextRun[] = [];
+  const visit = (node: unknown, font: TableFont): void => {
+    if (!node || typeof node !== "object") return;
+    const n = node as {
+      nodeType?: number;
+      tagName?: string;
+      className?: string;
+      classList?: { contains?: (c: string) => boolean };
+      textContent?: string | null;
+      childNodes?: ArrayLike<unknown>;
+      children?: ArrayLike<unknown>;
+    };
+    if (n.nodeType === 3) {
+      const text = n.textContent ?? "";
+      if (text) runs.push({ text, font });
+      return;
+    }
+    if (
+      (n.className ?? "").split(/\s+/).includes(MD_COL_HANDLE_CLASS) ||
+      n.classList?.contains?.(MD_COL_HANDLE_CLASS)
+    ) {
+      return;
+    }
+    const next: TableFont = (n.tagName ?? "").toUpperCase() === "CODE" ? "code" : font;
+    const before = runs.length;
+    const kids =
+      n.childNodes && n.childNodes.length > 0
+        ? n.childNodes
+        : n.children && n.children.length > 0
+          ? n.children
+          : null;
+    if (kids) {
+      for (const kid of Array.from(kids)) visit(kid, next);
+    }
+    if (runs.length === before) {
+      const text = n.textContent ?? "";
+      if (text) runs.push({ text, font: next });
+    }
+  };
+  visit(cell, "cell");
+  return runs;
+}
+
+/** read the table's columns for the first share; `measure` gives one word's width in px
+ *  in the font the word renders in. */
 export function tableShareColumns(
   table: HTMLTableElement,
-  measure: (text: string) => number,
+  measure: MeasureText,
 ): TableShareColumn[] {
   const rows = Array.from(table.rows ?? []);
   const colCount = rows[0]?.cells.length ?? 0;
@@ -94,11 +154,14 @@ export function tableShareColumns(
     for (const row of rows) {
       const cell = Array.from(row.cells ?? [])[i];
       if (!cell) continue;
-      const text = (cell.textContent ?? "").trim();
+      const runs = collectTextRuns(cell);
+      const text = runs.map((run) => run.text).join("").trim();
       chars += text.length;
-      for (const word of text.split(/\s+/)) {
-        if (!word) continue;
-        wordPx = Math.max(wordPx, measure(word));
+      for (const run of runs) {
+        for (const word of run.text.split(/\s+/)) {
+          if (!word) continue;
+          wordPx = Math.max(wordPx, measure(word, run.font));
+        }
       }
     }
     columns.push({ wordPx: wordPx + MD_CELL_CHROME_PX, chars });
@@ -116,8 +179,8 @@ export interface TableWidthMemory {
 export interface TableShareOptions {
   /** the width the table may fill: the chat's markdown column */
   availPx: number;
-  /** measure one word in px; defaults to a canvas measure with the cell font */
-  measureText?: (text: string) => number;
+  /** measure one word in px in the face it renders in; defaults to a canvas measure */
+  measureText?: MeasureText;
   memory?: TableWidthMemory;
 }
 
@@ -154,22 +217,51 @@ export function decorateTableResize(
     const save = () => {
       if (share?.memory) share.memory.set(fingerprint, cells.map(readCellWidth));
     };
-    for (const cell of cells) {
+    cells.forEach((cell, i) => {
       const handle = d.createElement("span");
       handle.className = MD_COL_HANDLE_CLASS;
       handle.setAttribute("role", "separator");
       handle.setAttribute("aria-orientation", "vertical");
-      handle.setAttribute("aria-label", "resize column");
+      handle.setAttribute("aria-label", columnLabel(cell, i, cells.length));
+      handle.setAttribute("aria-valuemin", String(MD_COL_MIN_PX));
+      handle.setAttribute("aria-valuenow", String(Math.round(readCellWidth(cell))));
       handle.tabIndex = 0;
       handle.addEventListener("pointerdown", (ev) => {
-        beginColumnDrag(ev as PointerEvent, table, cell, cells, d, save);
+        beginColumnDrag(ev as PointerEvent, table, cell, cells, d, save, handle);
       });
       handle.addEventListener("keydown", (ev) => {
-        resizeColumnByKey(ev as KeyboardEvent, table, cell, cells, save);
+        resizeColumnByKey(ev as KeyboardEvent, table, cell, cells, save, handle);
       });
       cell.append(handle);
-    }
+    });
   }
+}
+
+/**
+ * Re-run the chat's first share after its pane changed width. A table with remembered
+ * widths keeps them; a table without any gets the first share at the new width.
+ */
+export function reshareTableResize(
+  root: HTMLElement | null,
+  share: TableShareOptions,
+  doc?: Document,
+): void {
+  if (!root) return;
+  const d = doc ?? (typeof document === "undefined" ? null : document);
+  if (!d) return;
+  for (const table of Array.from(root.querySelectorAll("table"))) {
+    if (!table.classList.contains("md-table-resizable")) continue;
+    const headRow = table.rows[0];
+    if (!headRow || headRow.cells.length === 0) continue;
+    const cells = Array.from(headRow.cells) as HTMLTableCellElement[];
+    applyInitialChatWidths(table, cells, share, d);
+  }
+}
+
+function columnLabel(cell: HTMLTableCellElement, index: number, total: number): string {
+  const header = (cell.textContent ?? "").trim();
+  const position = `column ${index + 1} of ${total}`;
+  return header ? `${header}, ${position}` : position;
 }
 
 function readCellWidth(cell: HTMLTableCellElement): number {
@@ -202,19 +294,36 @@ function wrapTableScroll(table: HTMLTableElement, doc: Document): void {
   wrap.appendChild(table);
 }
 
-function defaultMeasure(doc: Document, sample: HTMLElement | null): (text: string) => number {
+function fontOf(cs: CSSStyleDeclaration): string {
+  return `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+}
+
+function defaultMeasure(
+  doc: Document,
+  table: HTMLTableElement,
+  sample: HTMLElement | null,
+): MeasureText {
   let ctx: CanvasRenderingContext2D | null = null;
+  const fonts: Record<TableFont, string> = { cell: "", code: "" };
   try {
     const canvas = doc.createElement("canvas") as HTMLCanvasElement;
     ctx = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
-    if (ctx && doc.defaultView && sample) {
-      const cs = doc.defaultView.getComputedStyle(sample);
-      ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const view = doc.defaultView;
+    if (ctx && view && sample) {
+      fonts.cell = fontOf(view.getComputedStyle(sample));
+      const code =
+        typeof table.querySelector === "function" ? table.querySelector("code") : null;
+      fonts.code = code ? fontOf(view.getComputedStyle(code)) : fonts.cell;
     }
   } catch {
     ctx = null;
   }
-  return (text) => (ctx ? ctx.measureText(text).width : text.length * 7);
+  return (text, font = "cell") => {
+    if (!ctx) return text.length * 7;
+    const face = fonts[font];
+    if (face) ctx.font = face;
+    return ctx.measureText(text).width;
+  };
 }
 
 function applyInitialChatWidths(
@@ -236,10 +345,25 @@ function applyInitialChatWidths(
     return;
   }
   if (share.availPx <= 0) return;
-  const measure = share.measureText ?? defaultMeasure(doc, cells[0] ?? null);
+  const measure = share.measureText ?? defaultMeasure(doc, table, cells[0] ?? null);
   const columns = tableShareColumns(table, measure);
   if (columns.length !== cells.length) return;
   applyColumnWidths(table, cells, firstShareWidths(columns, share.availPx));
+}
+
+/** freeze every column at its measured width and pin the table to the column sum: fixed
+ *  layout then holds the neighbours still, so a drag moves only the border under the
+ *  pointer and the table grows or shrinks with the dragged column. */
+function pinColumns(table: HTMLTableElement, cells: HTMLTableCellElement[]): number[] {
+  const widths = cells.map(readCellWidth);
+  const total = widths.reduce((sum, w) => sum + w, 0);
+  table.style.tableLayout = "fixed";
+  table.style.width = `${total}px`;
+  cells.forEach((c, i) => {
+    const width = widths[i];
+    if (width !== undefined) c.style.width = `${width}px`;
+  });
+  return widths;
 }
 
 function beginColumnDrag(
@@ -249,26 +373,19 @@ function beginColumnDrag(
   cells: HTMLTableCellElement[],
   doc: Document,
   save: () => void,
+  handle: HTMLElement,
 ): void {
   ev.preventDefault();
   ev.stopPropagation();
-  // Freeze every measured width before the pointer moves: fixed layout then holds
-  // the columns still, so only the border under the pointer moves. The table's own
-  // width is pinned to the column sum, or fixed layout would redistribute the drag
-  // across its neighbours instead of moving the border.
-  const widths = cells.map(readCellWidth);
+  const widths = pinColumns(table, cells);
   const total = widths.reduce((sum, w) => sum + w, 0);
-  table.style.tableLayout = "fixed";
-  table.style.width = `${total}px`;
-  cells.forEach((c, i) => {
-    c.style.width = `${widths[i] ?? readCellWidth(c)}px`;
-  });
   const startPx = widths[cells.indexOf(cell)] ?? readCellWidth(cell);
   const startX = ev.clientX;
   const move = (e: PointerEvent) => {
     const width = columnWidthAt(startPx, startX, e.clientX);
     cell.style.width = `${width}px`;
     table.style.width = `${total + width - startPx}px`;
+    handle.setAttribute("aria-valuenow", String(width));
   };
   const up = () => {
     doc.removeEventListener("pointermove", move);
@@ -287,6 +404,7 @@ function resizeColumnByKey(
   cell: HTMLTableCellElement,
   cells: HTMLTableCellElement[],
   save: () => void,
+  handle: HTMLElement,
 ): void {
   const key = ev.key;
   if (key !== "ArrowLeft" && key !== "ArrowRight") return;
@@ -296,16 +414,12 @@ function resizeColumnByKey(
   if (index < 0) return;
   const step = ev.shiftKey ? MD_COL_KEY_STEP_LARGE_PX : MD_COL_KEY_STEP_PX;
   const delta = key === "ArrowRight" ? step : -step;
-  const widths = cells.map(readCellWidth);
+  const widths = pinColumns(table, cells);
   const total = widths.reduce((sum, w) => sum + w, 0);
   const startPx = widths[index] ?? readCellWidth(cell);
   const width = columnWidthAt(startPx, 0, delta);
-  table.style.tableLayout = "fixed";
-  table.style.width = `${total}px`;
-  cells.forEach((c, i) => {
-    c.style.width = `${widths[i] ?? readCellWidth(c)}px`;
-  });
   cell.style.width = `${width}px`;
   table.style.width = `${total + width - startPx}px`;
+  handle.setAttribute("aria-valuenow", String(width));
   save();
 }

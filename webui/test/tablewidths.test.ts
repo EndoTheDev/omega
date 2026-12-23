@@ -14,6 +14,7 @@ import {
   MD_TABLE_SCROLL_CLASS,
   decorateTableResize,
   firstShareWidths,
+  reshareTableResize,
   tableFingerprint,
   tableShareColumns,
 } from "../app/composables/mdtableresize.ts";
@@ -135,29 +136,46 @@ class FakeDocument {
   }
 }
 
+type CellSpec = string | { text: string; code?: boolean };
+
 interface TableSpec {
-  header: string[];
-  rows?: string[][];
+  header: CellSpec[];
+  rows?: CellSpec[][];
   cellWidth?: number;
+}
+
+function buildCell(doc: FakeDocument, spec: CellSpec, width: number): FakeNode {
+  const text = typeof spec === "string" ? spec : spec.text;
+  const cell = new FakeNode("th", doc);
+  cell.textContent = text;
+  cell.width = width;
+  if (typeof spec !== "string" && spec.code) {
+    const code = new FakeNode("code", doc);
+    code.textContent = text;
+    cell.append(code);
+  }
+  return cell;
 }
 
 function buildTable(doc: FakeDocument, spec: TableSpec): FakeNode {
   const table = new FakeNode("table", doc);
   const allRows = [spec.header, ...(spec.rows ?? [])];
   const rows = allRows.map((texts) => {
-    const cells = texts.map((text) => {
-      const cell = new FakeNode("th", doc);
-      cell.textContent = text;
-      cell.width = spec.cellWidth ?? 100;
-      return cell;
-    });
+    const cells = texts.map((text) => buildCell(doc, text, spec.cellWidth ?? 100));
     return { cells };
   });
   (table as unknown as { rows: { cells: FakeNode[] }[] }).rows = rows;
   return table;
 }
 
-function mountChatTable(spec: TableSpec, options: { availPx?: number; memory?: ReturnType<typeof chatTableWidthMemory> } = {}) {
+function mountChatTable(
+  spec: TableSpec,
+  options: {
+    availPx?: number;
+    memory?: ReturnType<typeof chatTableWidthMemory>;
+    measureText?: (text: string, font?: string) => number;
+  } = {},
+) {
   const doc = new FakeDocument();
   const host = new FakeNode("div", doc);
   const table = buildTable(doc, spec);
@@ -165,7 +183,7 @@ function mountChatTable(spec: TableSpec, options: { availPx?: number; memory?: R
   decorateTableResize(host as unknown as HTMLElement, doc as unknown as Document, {
     share: {
       availPx: options.availPx ?? 600,
-      measureText: (text) => text.length * 8,
+      measureText: options.measureText ?? ((text) => text.length * 8),
       memory: options.memory,
     },
   });
@@ -237,13 +255,35 @@ describe("the chat's markdown tables get handles after every render", () => {
     const chatMessage = read("app/components/chat/ChatMessage.vue");
     assert.match(
       chatMessage,
-      /import \{ decorateTableResize \} from "\.\.\/\.\.\/composables\/mdtableresize"/,
+      /import \{ decorateTableResize, reshareTableResize \} from "\.\.\/\.\.\/composables\/mdtableresize"/,
     );
     assert.match(chatMessage, /chatTableWidthMemory\(\)/);
     assert.match(
       chatMessage,
       /watch\(rendered,[\s\S]*?decorateTableResize\(root, undefined, \{[\s\S]*?share: \{ availPx: root\.clientWidth, memory: tableWidthMemory \}/,
     );
+  });
+
+  it("re-shares the chat's tables when the pane changes width", () => {
+    const chatMessage = read("app/components/chat/ChatMessage.vue");
+    assert.match(chatMessage, /new ResizeObserver\(/);
+    assert.match(
+      chatMessage,
+      /reshareTableResize\(root, \{ availPx: root\.clientWidth, memory: tableWidthMemory \}\)/,
+    );
+    assert.match(chatMessage, /tableResizeObserver\?\.disconnect\(\)/);
+  });
+
+  it("labels each handle from its header and reports the column width", () => {
+    const { cells, handle } = mountChatTable(THREE_COLUMNS, { availPx: 600 });
+    assert.equal(handle(0).attrs["aria-label"], "Candidate, column 1 of 3");
+    assert.equal(handle(1).attrs["aria-label"], "Window, column 2 of 3");
+    assert.equal(handle(2).attrs["aria-label"], "Notes, column 3 of 3");
+    const before = Number.parseFloat(cells[1]!.style.width ?? "");
+    assert.equal(Number(handle(1).attrs["aria-valuenow"]), before);
+    assert.equal(handle(1).attrs["aria-valuemin"], String(MD_COL_MIN_PX));
+    handle(1).fire("keydown", key("ArrowRight"));
+    assert.equal(Number(handle(1).attrs["aria-valuenow"]), before + MD_COL_KEY_STEP_PX);
   });
 });
 
@@ -278,6 +318,34 @@ describe("the chat table's first share of the width", () => {
   it("gives a one-column table the full width", () => {
     const widths = firstShareWidths([{ wordPx: 120, chars: 10 }], 640);
     assert.deepEqual(widths, [640]);
+  });
+
+  it("measures an inline-code word in the code font", () => {
+    const doc = new FakeDocument();
+    const spec: TableSpec = {
+      header: ["Name", { text: "decorate_table_resize_columns", code: true }],
+    };
+    const monoWord = "decorate_table_resize_columns".length;
+    const measure = (text: string, font?: string) =>
+      text.length * (font === "code" ? 11 : 8);
+    const table = buildTable(doc, spec);
+    const columns = tableShareColumns(table as unknown as HTMLTableElement, measure);
+    assert.equal(
+      columns[1]!.wordPx,
+      monoWord * 11 + MD_CELL_CHROME_PX,
+      "the code word is measured in the code face",
+    );
+    const widths = firstShareWidths(columns, 600);
+    assert.ok(
+      widths[1]! >= monoWord * 11 + MD_CELL_CHROME_PX,
+      "the column floor covers the code word, so no word breaks",
+    );
+
+    const mounted = mountChatTable(spec, { availPx: 600, measureText: measure });
+    assert.ok(
+      Number.parseFloat(mounted.cells[1]!.style.width ?? "") >= monoWord * 11 + MD_CELL_CHROME_PX,
+      "the applied width covers the code word",
+    );
   });
 
   it("keeps the word floors and overflows when the floors exceed the width", () => {
@@ -355,6 +423,41 @@ describe("remembered widths", () => {
       tableShareColumns(changed.table as unknown as HTMLTableElement, (t) => t.length * 8),
       600,
     )[0], "the first share stands again");
+  });
+
+  it("re-shares an unremembered table when the pane changes width, and keeps a dragged one", () => {
+    const storage = memoryStorage();
+    const memory = chatTableWidthMemory(storage);
+    const measureText = (text: string) => text.length * 8;
+    const { doc, host, table, cells, handle } = mountChatTable(THREE_COLUMNS, {
+      availPx: 600,
+      memory,
+      measureText,
+    });
+    reshareTableResize(
+      host as unknown as HTMLElement,
+      { availPx: 900, memory, measureText },
+      doc as unknown as Document,
+    );
+    const resized = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
+    assert.equal(resized.reduce((s, w) => s + w, 0), 900, "the table fills the wider pane");
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 900);
+
+    handle(0).fire("pointerdown", pointer(300));
+    doc.fire("pointermove", pointer(340));
+    doc.fire("pointerup", pointer(340));
+    const dragged = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
+
+    reshareTableResize(
+      host as unknown as HTMLElement,
+      { availPx: 1200, memory, measureText },
+      doc as unknown as Document,
+    );
+    assert.deepEqual(
+      cells.map((c) => Number.parseFloat(c.style.width ?? "")),
+      dragged,
+      "a dragged table keeps its remembered widths across a pane resize",
+    );
   });
 
   it("stores one map under the chat's localStorage key, never a chat file", () => {

@@ -929,9 +929,16 @@ default, so a title inside it drifts to the middle.
   multipart POST /attach-file, part order `session_id` then `file`),
   `renderMarkdown` (markdown-it, `html: false` - the lib's default
   escaping is the sanitizer), `createRenderScheduler`.
-  `composables/mdtableresize.ts` - the viewer's markdown table borders
-  drag (pointer-only; the width stays inline on the table, so a reload
-  renders the stylesheet's table again).
+  `composables/mdtableresize.ts` - the markdown tables of the chat and the
+  viewer: drag a column border, or Tab to a handle and move it with
+  Left/Right (Shift for the large step), floored at `MD_COL_MIN_PX`. The
+  chat lays a first share (each column at least its longest word in the
+  font it renders in, the spare width to the column with the most text, a
+  one-column table taking the full width) and remembers dragged widths per
+  table fingerprint in localStorage `omega.chat-table-widths`
+  (`composables/tableWidths.ts`); a wide table scrolls inside its own
+  wrapper. The viewer keeps the stylesheet's first share and its drag
+  stays inline for the render.
   `composables/moduleState.ts` - the one live module-state store: the
   settings MODULES rows and the dock's runtime gate read
   the same payload, one boot read plus the toggle responses, the disabled
