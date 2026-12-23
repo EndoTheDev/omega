@@ -9,14 +9,14 @@
     <span
       class="files-paths"
       :title="pathsTitle">{{ files.join(", ") }}</span>
-    <button
-      type="button"
+    <BandButton
       class="files-diff"
+      label="view diff"
       :title="canOpen ? 'open the git pane scoped to these paths' : 'this session is not saved'"
       :disabled="!canOpen"
       @click="viewDiff">
       view diff
-    </button>
+    </BandButton>
   </div>
 </template>
 
@@ -24,6 +24,7 @@
   import { computed } from "vue";
 
   import Icon from "../ui/Icon.vue";
+  import BandButton from "../ui/BandButton.vue";
   import { filesChangedLabel } from "../../composables/runfiles";
   import { openGitScope } from "../../composables/gitScope";
 
@@ -81,6 +82,9 @@
   }
   .files-diff {
     flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
     padding: 1px 8px;
     border: 1px solid var(--stroke);
     border-radius: var(--r-chip);
@@ -90,10 +94,12 @@
     font-size: 11.5px;
     cursor: pointer;
   }
-  .files-diff:hover:not(:disabled) {
+  .files-diff:hover:not(:disabled):not([aria-disabled="true"]) {
     background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
   }
-  .files-diff:disabled {
+  .files-diff:disabled,
+  .files-diff[aria-disabled="true"] {
     color: var(--text-dim);
     cursor: default;
   }

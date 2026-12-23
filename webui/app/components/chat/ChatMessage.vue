@@ -64,24 +64,24 @@
           :item-id="itemId"
           @select="$emit('select', $event)" />
         <!-- fork: carried by any HISTORICAL message (itemId), never a streaming one -->
-        <button
+        <BandButton
           v-if="itemId && !streaming"
           class="msg-fork"
-          type="button"
+          label="fork"
           title="fork from here - the next send continues from this message"
-          @click.stop="emit('fork')">fork</button>
-        <button
+          @click.stop="emit('fork')">fork</BandButton>
+        <BandButton
           class="msg-copy"
-          type="button"
+          :label="copyFailed ? 'copy failed' : copied ? 'copied' : 'copy message'"
           :title="copyFailed ? 'copy failed' : copied ? 'copied' : 'copy message'"
-          @click.stop="copyMessage">{{ copyFailed ? "failed" : copied ? "copied" : "copy" }}</button>
+          @click.stop="copyMessage">{{ copyFailed ? "failed" : copied ? "copied" : "copy" }}</BandButton>
         <!-- retry rides only the NEWEST assistant response (the parent sets retryable) -->
-        <button
+        <BandButton
           v-if="retryable && itemId"
           class="msg-retry"
-          type="button"
+          label="retry"
           title="retry - re-run the last user message, the fresh response becomes a sibling variant"
-          @click.stop="emit('retry')">retry</button>
+          @click.stop="emit('retry')">retry</BandButton>
         <span
           v-if="elapsedLabel"
           class="msg-elapsed">{{ elapsedLabel }}</span>
@@ -117,6 +117,7 @@
   import VariantSwitcher from "./VariantSwitcher.vue";
   import ReferencePill from "./ReferencePill.vue";
   import Icon from "../ui/Icon.vue";
+  import BandButton from "../ui/BandButton.vue";
   import {
     splitRefSegments,
     type RefToken,
@@ -363,3 +364,12 @@
     );
   }
 </script>
+
+<style scoped>
+  /* the kit button's 20px floor would grow the 16px transcript chips */
+  .msg-copy,
+  .msg-fork,
+  .msg-retry {
+    min-height: 16px;
+  }
+</style>

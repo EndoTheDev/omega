@@ -128,19 +128,19 @@ describe("gate: fixed shape chrome", () => {
     const bar = src("app/components/shell/MenuBar.vue");
     const css = src("app/assets/css/main.css");
     // the toggle trio re-asserts the toggleEdge contract.
-    assert.match(bar, /aria-label="Toggle left sidebar"/);
-    assert.match(bar, /aria-label="Toggle bottom panel"/);
-    assert.match(bar, /aria-label="Toggle right sidebar"/);
+    assert.match(bar, /label="Toggle left sidebar"/);
+    assert.match(bar, /label="Toggle bottom panel"/);
+    assert.match(bar, /label="Toggle right sidebar"/);
     assert.match(bar, /class="icon-btn edge-toggle"/);
     assert.doesNotMatch(bar, /drawer-btn/, "no second (drawer-handle) icon set");
     assert.doesNotMatch(css, /\.icon-btn\.drawer-btn/, "no breakpoint hiding rules");
     assert.doesNotMatch(css, /\.icon-btn\.edge-toggle/, "the toggles never hide below 768px");
     // the settings gear is BACK.
-    assert.match(bar, /aria-label="Open settings"/);
+    assert.match(bar, /label="Open settings"/);
     assert.match(bar, /title="Settings"/);
     assert.match(bar, /@click="\$emit\('open-settings'\)"/);
     assert.ok(
-      bar.indexOf('aria-label="Open settings"') > bar.indexOf('aria-label="Toggle right sidebar"'),
+      bar.indexOf('label="Open settings"') > bar.indexOf('label="Toggle right sidebar"'),
       "the gear seats beside the secondary sidebar toggle, after it",
     );
   });

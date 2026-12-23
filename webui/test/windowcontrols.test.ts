@@ -190,17 +190,18 @@ describe("WindowControls.vue: three equal cells, no fakes", () => {
         `the ${kind} cell publishes its native kind`,
       );
     }
-    for (const name of ['aria-label="Minimise"', 'aria-label="Close"']) {
+    for (const name of ['label="Minimise"', 'label="Close"']) {
       assert.ok(src.includes(name), `missing ${name}`);
     }
     assert.ok(
-      src.includes(`:aria-label="maximised ? 'Restore' : 'Maximise'"`),
+      src.includes(`:label="maximised ? 'Restore' : 'Maximise'"`),
       "the maximize cell renames itself from the real state",
     );
   });
 
   it("draws no glyph of its own: the iconset renders them", () => {
-    assert.ok(src.includes(`from "../ui/Icon.vue"`), "the shared Icon wrapper");
+    assert.ok(src.includes(`from "../ui/BandButton.vue"`), "the kit button wrapper carries the glyph");
+    assert.ok(src.includes('icon="minus"') && src.includes(`:icon="maximised ? 'copy' : 'square'"`) && src.includes('icon="x"'), "the iconset renders the glyphs");
     assert.ok(!src.includes("<svg"), "no inline svg");
     assert.ok(!src.includes("lucide"), "no direct lucide import");
   });
@@ -221,7 +222,7 @@ describe("WindowControls.vue: three equal cells, no fakes", () => {
 
   it("flips the restore glyph from the state prop", () => {
     assert.ok(
-      src.includes(`:name="maximised ? 'copy' : 'square'"`),
+      src.includes(`:icon="maximised ? 'copy' : 'square'"`),
       "square at rest, copy when restored",
     );
   });

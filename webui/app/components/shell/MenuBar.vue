@@ -20,70 +20,45 @@
       class="menubar-spacer"
       data-caption-region />
     <template v-if="!fold.layoutIcons">
-      <button
+      <BandButton
         class="icon-btn edge-toggle"
-        aria-label="Toggle left sidebar"
+        label="Toggle left sidebar"
         :title="sidebarOpen ? 'Close left sidebar' : 'Open left sidebar'"
-        @click="$emit('toggle-sidebar')">
-        <Icon
-          v-if="sidebarOpen"
-          name="panel-left-close"
-          :size="16" />
-        <Icon
-          v-else
-          name="panel-left-open"
-          :size="16" />
-      </button>
-      <button
+        :icon="sidebarOpen ? 'panel-left-close' : 'panel-left-open'"
+        :icon-size="16"
+        @click="$emit('toggle-sidebar')" />
+      <BandButton
         class="icon-btn edge-toggle"
-        aria-label="Toggle bottom panel"
+        label="Toggle bottom panel"
         :title="bottomOpen ? 'Close bottom panel' : 'Open bottom panel'"
-        @click="$emit('toggle-bottom')">
-        <Icon
-          v-if="bottomOpen"
-          name="panel-bottom-close"
-          :size="16" />
-        <Icon
-          v-else
-          name="panel-bottom-open"
-          :size="16" />
-      </button>
-      <button
+        :icon="bottomOpen ? 'panel-bottom-close' : 'panel-bottom-open'"
+        :icon-size="16"
+        @click="$emit('toggle-bottom')" />
+      <BandButton
         class="icon-btn edge-toggle"
-        aria-label="Toggle right sidebar"
+        label="Toggle right sidebar"
         :title="inspectorOpen ? 'Close right sidebar' : 'Open right sidebar'"
-        @click="$emit('toggle-inspector')">
-        <Icon
-          v-if="inspectorOpen"
-          name="panel-right-close"
-          :size="16" />
-        <Icon
-          v-else
-          name="panel-right-open"
-          :size="16" />
-      </button>
-      <button
+        :icon="inspectorOpen ? 'panel-right-close' : 'panel-right-open'"
+        :icon-size="16"
+        @click="$emit('toggle-inspector')" />
+      <BandButton
         class="icon-btn edge-toggle"
-        aria-label="Open settings"
+        label="Open settings"
         title="Settings"
-        @click="$emit('open-settings')">
-        <Icon
-          name="settings"
-          :size="16" />
-      </button>
+        icon="settings"
+        :icon-size="16"
+        @click="$emit('open-settings')" />
     </template>
     <!-- the layout icons' fold seat: the same four toggles, one row each, so the band keeps
          one anatomy and no toggle leaves the reach -->
-    <button
+    <BandButton
       v-else
       class="icon-btn edge-toggle band-layout-btn"
-      aria-label="Layout"
+      label="Layout"
       title="Layout"
-      @click="openLayoutMenu($event)">
-      <Icon
-        name="settings"
-        :size="16" />
-    </button>
+      icon="settings"
+      :icon-size="16"
+      @click="openLayoutMenu($event)" />
     <NotificationToasts @open="$emit('open-notification', $event)" />
     <WindowControls
       :desktop="desktop"
@@ -98,7 +73,7 @@
 <script setup lang="ts">
   // the toggles drive app.vue's emits; app.vue routes each one on isMobile.
   import { computed, ref } from "vue";
-  import Icon from "../ui/Icon.vue";
+  import BandButton from "../ui/BandButton.vue";
   import NotificationToasts from "./NotificationToasts.vue";
   import NavCluster from "../nav/NavCluster.vue";
   import WindowControls from "./WindowControls.vue";

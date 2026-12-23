@@ -207,7 +207,7 @@ describe("nav cluster wiring", () => {
       "utf8",
     );
     assert.match(nav, /class="nav-palette-input"/);
-    assert.match(nav, /<button[\s\S]{0,260}class="nav-palette-input"/);
+    assert.match(nav, /<BandButton[\s\S]{0,260}class="nav-palette-input"/);
     assert.doesNotMatch(nav, /<input/);
     assert.doesNotMatch(nav, /v-model/);
     // one click opens the ONE palette (app.vue's toggle, via the shell)
@@ -219,9 +219,10 @@ describe("nav cluster wiring", () => {
       nav,
       /class="nav-palette-input"[\s\S]{0,300}data-palette-trigger/,
     );
-    // the affordance's NAME is the command-palette hint; the clock is
-    // decoration (aria-hidden) so a screen reader never reads a time
-    assert.match(nav, /aria-label="Command palette \(Ctrl\+K\)"/);
+    // the affordance's NAME is the command-palette hint (BandButton's label becomes
+    // the aria-label); the clock is decoration (aria-hidden) so a screen reader never
+    // reads a time
+    assert.match(nav, /label="Command palette \(Ctrl\+K\)"/);
     assert.match(nav, /class="nav-palette-clock"\s+aria-hidden="true"/);
     // the clock: zero-padded HH:MM, re-armed on the minute boundary, and the timer.
     assert.match(nav, /pad\(d\.getHours\(\)\)[\s\S]{0,80}pad\(d\.getMinutes\(\)\)/);

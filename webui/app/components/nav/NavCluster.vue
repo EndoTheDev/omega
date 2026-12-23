@@ -9,26 +9,22 @@
     :class="{ 'palette-open': paletteOpen }"
     role="group"
     aria-label="navigation">
-    <button
+    <BandButton
       class="icon-btn nav-btn"
-      aria-label="Back"
+      label="Back"
       title="Back (Alt+Left)"
+      icon="nav-back"
+      :icon-size="16"
       :disabled="!canBack"
-      @click="$emit('back')">
-      <Icon
-        name="nav-back"
-        :size="16" />
-    </button>
-    <button
+      @click="$emit('back')" />
+    <BandButton
       class="icon-btn nav-btn"
-      aria-label="Forward"
+      label="Forward"
       title="Forward (Alt+Right)"
+      icon="nav-forward"
+      :icon-size="16"
       :disabled="!canForward"
-      @click="$emit('forward')">
-      <Icon
-        name="nav-forward"
-        :size="16" />
-    </button>
+      @click="$emit('forward')" />
     <!--
       the affordance's placeholder is a LIVE clock (re-rendered on every minute
       boundary, never a frozen label).
@@ -37,39 +33,36 @@
       The clock keeps ticking while hidden: the timer belongs to this component, not to
       the button's visibility, so Esc brings back a current time, never a stale one.
     -->
-    <button
+    <BandButton
       v-if="!paletteOpen"
       v-show="!clockHidden"
       class="nav-palette-input"
-      type="button"
-      aria-label="Command palette (Ctrl+K)"
+      label="Command palette (Ctrl+K)"
       title="Command palette (Ctrl+K)"
       data-palette-trigger
       @click="$emit('open-palette')">
       <span
         class="nav-palette-clock"
         aria-hidden="true">{{ clock }}</span>
-    </button>
+    </BandButton>
     <!-- the palette's seat: CommandPalette teleports its input here. -->
     <span
       id="nav-palette-slot"
       class="nav-palette-slot" />
-    <button
+    <BandButton
       class="icon-btn nav-btn"
-      aria-label="Command palette"
+      label="Command palette"
       title="Command palette (Ctrl+K)"
+      icon="palette"
+      :icon-size="16"
       data-palette-trigger
-      @click="$emit('open-palette')">
-      <Icon
-        name="palette"
-        :size="16" />
-    </button>
+      @click="$emit('open-palette')" />
   </div>
 </template>
 
 <script setup lang="ts">
   import { onBeforeUnmount, onMounted, ref } from "vue";
-  import Icon from "../ui/Icon.vue";
+  import BandButton from "../ui/BandButton.vue";
 
   // the dims ride the nav history's canBack/canForward (app.vue passes the computed's
   // values down - cluster stays a dumb four-control strip). `paletteOpen` is the
@@ -115,3 +108,11 @@
     clockTimer = null;
   });
 </script>
+
+<style scoped>
+  /* the nav dims disabled controls to 0.35; the kit's disabled state is 0.4 */
+  .nav-btn[aria-disabled="true"] {
+    opacity: 0.35;
+    cursor: default;
+  }
+</style>

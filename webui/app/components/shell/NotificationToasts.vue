@@ -12,16 +12,17 @@
         <span class="notif-row-title">{{ title(t) }}</span>
         <span class="notif-row-meta">{{ meta(t) }}</span>
       </span>
-      <button
+      <BandButton
         class="notif-toast-x"
-        aria-label="Dismiss"
-        @click.stop="dismiss(t.key)">×</button>
+        label="Dismiss"
+        @click.stop="dismiss(t.key)">×</BandButton>
     </div>
   </transition-group>
 </template>
 
 <script setup lang="ts">
   import { onMounted, onUnmounted } from "vue";
+  import BandButton from "../ui/BandButton.vue";
   import {
     notificationToasts,
     notificationAge,

@@ -4,10 +4,10 @@
   an emoji or a library.
 -->
 <template>
-  <button
+  <BandButton
     class="ref-pill"
     :class="pill.kind"
-    type="button"
+    :label="pillName"
     :title="title"
     @click="emit('open')"
     @contextmenu="onContextMenu">
@@ -15,11 +15,12 @@
       :name="pill.kind === 'skill' ? 'zap' : pill.kind === 'dir' ? 'folder' : pill.kind === 'url' ? 'link' : 'file-generic'"
       :size="12" />
     <span class="ref-pill-name">{{ pillName }}</span>
-  </button>
+  </BandButton>
 </template>
 
 <script setup lang="ts">
   import Icon from "../ui/Icon.vue";
+  import BandButton from "../ui/BandButton.vue";
   import { computed, inject } from "vue";
   import { copyText } from "../../composables/clipboard";
   import { CONTEXT_MENU_KEY } from "../../composables/contextMenu";

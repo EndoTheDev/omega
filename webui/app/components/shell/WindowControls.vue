@@ -4,42 +4,33 @@
     class="window-controls"
     role="group"
     aria-label="Window">
-    <button
-      type="button"
-      tabindex="-1"
+    <BandButton
       class="win-cell win-min"
-      data-window-control="minimize"
-      aria-label="Minimise"
+      label="Minimise"
       title="Minimise"
-      @click="$emit('minimise')">
-      <Icon
-        name="minus"
-        :size="16" />
-    </button>
-    <button
-      type="button"
+      icon="minus"
+      :icon-size="16"
       tabindex="-1"
+      data-window-control="minimize"
+      @click="$emit('minimise')" />
+    <BandButton
       class="win-cell win-max"
-      data-window-control="maximize"
-      :aria-label="maximised ? 'Restore' : 'Maximise'"
+      :label="maximised ? 'Restore' : 'Maximise'"
       :title="maximised ? 'Restore' : 'Maximise'"
-      @click="$emit('toggle-maximise')">
-      <Icon
-        :name="maximised ? 'copy' : 'square'"
-        :size="16" />
-    </button>
-    <button
-      type="button"
+      :icon="maximised ? 'copy' : 'square'"
+      :icon-size="16"
       tabindex="-1"
+      data-window-control="maximize"
+      @click="$emit('toggle-maximise')" />
+    <BandButton
       class="win-cell win-close"
-      data-window-control="close"
-      aria-label="Close"
+      label="Close"
       title="Close"
-      @click="$emit('close')">
-      <Icon
-        name="x"
-        :size="16" />
-    </button>
+      icon="x"
+      :icon-size="16"
+      tabindex="-1"
+      data-window-control="close"
+      @click="$emit('close')" />
   </div>
 </template>
 
@@ -47,7 +38,7 @@
   // The window is windowed-hosted, so the cells are no-drag client elements and a press
   // goes through the page; the ACTION is named to the host, which performs it. No state
   // is guessed here: the restore glyph follows the prop.
-  import Icon from "../ui/Icon.vue";
+  import BandButton from "../ui/BandButton.vue";
 
   defineProps<{
     desktop: boolean;
