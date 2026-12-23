@@ -2444,7 +2444,13 @@ labels stopped short of the right edge. */
    and a wide table scrolls inside its own wrapper instead of pushing the bubble. */
 .bubble .md table.md-table-resizable th,
 .bubble .md table.md-table-resizable td { word-break: normal; overflow-wrap: normal; }
+.content-viewer .md table.md-table-resizable th,
+.content-viewer .md table.md-table-resizable td { word-break: normal; overflow-wrap: normal; }
 .bubble .md .md-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.content-viewer .md .md-table-scroll {
   max-width: 100%;
   overflow-x: auto;
 }

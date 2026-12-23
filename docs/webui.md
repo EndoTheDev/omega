@@ -930,15 +930,22 @@ default, so a title inside it drifts to the middle.
   `renderMarkdown` (markdown-it, `html: false` - the lib's default
   escaping is the sanitizer), `createRenderScheduler`.
   `composables/mdtableresize.ts` - the markdown tables of the chat and the
-  viewer: drag a column border, or Tab to a handle and move it with
-  Left/Right (Shift for the large step), floored at `MD_COL_MIN_PX`. The
+  viewer: a border sits between two columns, and a drag (or Tab to a
+  handle and Left/Right, Shift for the large step) moves width from one to
+  the other, so the table keeps the width it had before the drag and the
+  pair's sum stays constant; each side stops at its longest word (never
+  below `MD_COL_MIN_PX`). The table's right border carries no handle. The
   chat lays a first share (each column at least its longest word in the
   font it renders in, the spare width to the column with the most text, a
-  one-column table taking the full width) and remembers dragged widths per
-  table fingerprint in localStorage `omega.chat-table-widths`
-  (`composables/tableWidths.ts`); a wide table scrolls inside its own
-  wrapper. The viewer keeps the stylesheet's first share and its drag
-  stays inline for the render.
+  one-column table taking the full width) and remembers the dragged
+  columns as their share of the table per table fingerprint in
+  localStorage `omega.chat-table-widths` (`composables/tableWidths.ts`).
+  When the pane changes width the table follows its box and every column
+  keeps its share, floored at its longest word, and a table whose floors
+  exceed the box scrolls inside its own wrapper; an old pixel-width record
+  does not sum to a share and falls back to the first share. The viewer
+  keeps the stylesheet's first share and its drag stays inline for the
+  render, with the same drag rule and the same pane-width behaviour.
   `composables/moduleState.ts` - the one live module-state store: the
   settings MODULES rows and the dock's runtime gate read
   the same payload, one boot read plus the toggle responses, the disabled

@@ -1,15 +1,19 @@
 // omega webui: drag-to-resize column borders on the markdown tables of the viewer and the
 // chat.
 //
-// The width is written inline on the header cells of the table. A chat table (options.share)
-// gets its first share at install - every column floored at its longest word, measured in
-// the font the word renders in (the code font inside <code>, the cell font otherwise), the
-// spare width to the column with the most text - and, when a memory is handed in, the
-// dragged widths are remembered per table fingerprint (composables/tableWidths.ts). The
-// viewer keeps the stylesheet's first share and forgets its drag at the next render.
+// A border sits between two columns: a drag moves width from one to the other, so the table
+// keeps the width it had before the drag and no column goes under its longest word. The
+// widths are written inline on the header cells. A chat table (options.share) gets its
+// first share at install - every column floored at its longest word, measured in the font
+// the word renders in (the code font inside <code>, the cell font otherwise), the spare
+// width to the column with the most text - and, when a memory is handed in, the dragged
+// columns are remembered as their share of the table per table fingerprint
+// (composables/tableWidths.ts). A pane that changes width re-derives the columns from
+// their share at the new width. The viewer keeps the stylesheet's first share and forgets
+// its drag at the next render.
 //
-// Every handle is focusable: Left/Right move the border by a small step, Shift+Left/Right by
-// a large step, and the handle reports the column width through aria-valuenow.
+// Every handle is focusable: Left/Right move the border by a small step, Shift+Left/Right
+// by a large step, and the handle reports the column width through aria-valuenow.
 
 export const MD_COL_HANDLE_CLASS = "md-col-resize";
 export const MD_COL_MIN_PX = 48;
@@ -30,6 +34,24 @@ export function columnWidthAt(
   return Math.max(minPx, Math.round(startPx + (pointerX - startX)));
 }
 
+/** the two widths either side of a moved border: the left column takes the travel and the
+ *  right column gives it back, so their sum stays what the pair held before; each side
+ *  stops where it reaches its word floor. */
+export function borderWidths(
+  leftStart: number,
+  rightStart: number,
+  travel: number,
+  leftFloor: number,
+  rightFloor: number,
+): { left: number; right: number } {
+  const sum = Math.round(leftStart + rightStart);
+  const low = Math.ceil(leftFloor);
+  const high = sum - Math.ceil(rightFloor);
+  if (high < low) return { left: Math.round(leftStart), right: Math.round(rightStart) };
+  const left = Math.min(high, Math.max(low, Math.round(leftStart + travel)));
+  return { left, right: sum - left };
+}
+
 /** the font a word renders in: the cell's own face, or the code face inside <code>. */
 export type TableFont = "cell" | "code";
 
@@ -41,6 +63,15 @@ export type MeasureText = (text: string, font?: TableFont) => number;
 export interface TableShareColumn {
   wordPx: number;
   chars: number;
+}
+
+/** the narrowest a column may be without breaking a word: its longest word plus the cell
+ *  chrome, never below `minPx`. */
+function tableColumnFloors(
+  columns: readonly TableShareColumn[],
+  minPx = MD_COL_MIN_PX,
+): number[] {
+  return columns.map((c) => Math.max(minPx, Math.ceil(c.wordPx)));
 }
 
 /**
@@ -56,7 +87,7 @@ export function firstShareWidths(
 ): number[] {
   if (columns.length === 0) return [];
   const avail = Math.max(0, Math.round(availPx));
-  const floors = columns.map((c) => Math.max(minPx, Math.ceil(c.wordPx)));
+  const floors = tableColumnFloors(columns, minPx);
   if (columns.length === 1) return [Math.max(floors[0]!, avail)];
   const floorSum = floors.reduce((sum, w) => sum + w, 0);
   if (avail <= floorSum) return floors;
@@ -68,8 +99,94 @@ export function firstShareWidths(
   return floors;
 }
 
+/** the share of each column in the table: its width over the sum, or null when a width is
+ *  not a positive number. */
+export function columnShares(widths: readonly number[]): number[] | null {
+  if (widths.length === 0) return null;
+  if (!widths.every((w) => Number.isFinite(w) && w > 0)) return null;
+  const sum = widths.reduce((s, w) => s + w, 0);
+  if (sum <= 0) return null;
+  return widths.map((w) => w / sum);
+}
+
+/** the remembered shares a memory holds, or null when the record is not one: an old
+ *  pixel-width record does not sum to 1 and falls back to the first share. */
+function rememberedShares(
+  remembered: readonly number[] | null,
+  columns: number,
+): number[] | null {
+  if (!remembered || columns === 0 || remembered.length !== columns) return null;
+  if (!remembered.every((s) => Number.isFinite(s) && s > 0 && s <= 1)) return null;
+  const sum = remembered.reduce((s, v) => s + v, 0);
+  if (Math.abs(sum - 1) > 0.01) return null;
+  return remembered.map((s) => s / sum);
+}
+
+/**
+ * The pixel widths a share lays out at `availPx`: every column keeps its share, no column
+ * goes under its word floor, and when the floors together need more than the width the
+ * floors stand (the table scrolls inside its wrapper).
+ */
+export function shareWidths(
+  shares: readonly number[],
+  availPx: number,
+  floors: readonly number[],
+  minPx = MD_COL_MIN_PX,
+): number[] {
+  const count = shares.length;
+  if (count === 0) return [];
+  const floorAt = Array.from({ length: count }, (_, i) =>
+    Math.max(minPx, Math.ceil(floors[i] ?? minPx)),
+  );
+  const avail = Math.max(0, Math.round(availPx));
+  const floorSum = floorAt.reduce((s, f) => s + f, 0);
+  if (avail <= floorSum) return floorAt;
+
+  const widths = new Array<number>(count).fill(0);
+  const open = new Set<number>(Array.from({ length: count }, (_, i) => i));
+  let remaining = avail;
+  for (let pass = 0; pass <= count && open.size > 0; pass++) {
+    const openCount = open.size;
+    const totalShare = [...open].reduce((s, i) => s + (shares[i] ?? 0), 0);
+    const part = (i: number) =>
+      totalShare > 0 ? (shares[i] ?? 0) / totalShare : 1 / openCount;
+    let clamped = false;
+    for (const i of [...open]) {
+      if (remaining * part(i) < floorAt[i]!) {
+        widths[i] = floorAt[i]!;
+        remaining -= floorAt[i]!;
+        open.delete(i);
+        clamped = true;
+      }
+    }
+    if (!clamped) {
+      for (const i of open) widths[i] = remaining * part(i);
+      open.clear();
+    }
+  }
+
+  const rounded = widths.map((w) => Math.round(w));
+  const diff = avail - rounded.reduce((s, w) => s + w, 0);
+  if (diff !== 0) {
+    let at = -1;
+    for (let i = 0; i < count; i++) {
+      if (diff < 0 && rounded[i]! - floorAt[i]! >= -diff) {
+        at = i;
+        break;
+      }
+      if (diff > 0 && (at < 0 || rounded[i]! > rounded[at]!)) at = i;
+    }
+    if (at < 0) {
+      at = 0;
+      for (let i = 1; i < count; i++) if (rounded[i]! > rounded[at]!) at = i;
+    }
+    rounded[at] = rounded[at]! + diff;
+  }
+  return rounded;
+}
+
 /** the fingerprint of a table's text (all cell text plus the row count): a changed table
- *  yields a new key, so remembered widths no longer fit and the first share stands. */
+ *  yields a new key, so remembered shares no longer fit and the first share stands. */
 export function tableFingerprint(table: HTMLTableElement): string {
   const rows = Array.from(table.rows ?? []);
   const parts: string[] = [String(rows.length)];
@@ -169,13 +286,13 @@ export function tableShareColumns(
   return columns;
 }
 
-/** the memory a chat hands in: widths of the table keyed by its text fingerprint. */
+/** the memory a chat hands in: the share of each column keyed by the table's fingerprint. */
 export interface TableWidthMemory {
   get(fingerprint: string): number[] | null;
-  set(fingerprint: string, widths: readonly number[]): void;
+  set(fingerprint: string, shares: readonly number[]): void;
 }
 
-/** the chat's options: the first share of the width and (optional) the remembered widths. */
+/** the chat's options: the first share of the width and (optional) the remembered shares. */
 export interface TableShareOptions {
   /** the width the table may fill: the chat's markdown column */
   availPx: number;
@@ -185,14 +302,15 @@ export interface TableShareOptions {
 }
 
 export interface TableResizeOptions {
-  /** present on the chat; absent keeps the viewer's stylesheet widths */
+  /** present on the chat; absent keeps the viewer's stylesheet first share */
   share?: TableShareOptions;
 }
 
 /**
- * Install a resize handle on every header cell of every table under `root`.
- * Idempotent: a table that already carries handles is skipped, so the pass can run
- * after every markdown render tick.
+ * Install a resize handle on every border between two header cells of every table under
+ * `root`. The table's right border has no column on its right, so it carries no handle.
+ * Idempotent: a table that already carries handles is skipped, so the pass can run after
+ * every markdown render tick.
  */
 export function decorateTableResize(
   root: HTMLElement | null,
@@ -207,17 +325,19 @@ export function decorateTableResize(
     const headRow = table.rows[0];
     if (!headRow || headRow.cells.length === 0) continue;
     table.classList.add("md-table-resizable");
-    const cells = Array.from(headRow.cells);
+    const cells = Array.from(headRow.cells) as HTMLTableCellElement[];
     const share = options.share;
-    if (share) {
-      wrapTableScroll(table, d);
-      applyInitialChatWidths(table, cells, share, d);
-    }
+    wrapTableScroll(table, d);
+    if (share) applyInitialChatWidths(table, cells, share, d);
     const fingerprint = share?.memory ? tableFingerprint(table) : "";
+    const measure = share?.measureText ?? defaultMeasure(d, table, cells[0] ?? null);
     const save = () => {
-      if (share?.memory) share.memory.set(fingerprint, cells.map(readCellWidth));
+      if (!share?.memory) return;
+      const shares = columnShares(cells.map(readCellWidth));
+      if (shares) share.memory.set(fingerprint, shares);
     };
     cells.forEach((cell, i) => {
+      if (i >= cells.length - 1) return;
       const handle = d.createElement("span");
       handle.className = MD_COL_HANDLE_CLASS;
       handle.setAttribute("role", "separator");
@@ -227,10 +347,10 @@ export function decorateTableResize(
       handle.setAttribute("aria-valuenow", String(Math.round(readCellWidth(cell))));
       handle.tabIndex = 0;
       handle.addEventListener("pointerdown", (ev) => {
-        beginColumnDrag(ev as PointerEvent, table, cell, cells, d, save, handle);
+        beginColumnDrag(ev as PointerEvent, table, cell, cells, d, save, handle, measure);
       });
       handle.addEventListener("keydown", (ev) => {
-        resizeColumnByKey(ev as KeyboardEvent, table, cell, cells, save, handle);
+        resizeColumnByKey(ev as KeyboardEvent, table, cell, cells, save, handle, measure);
       });
       cell.append(handle);
     });
@@ -238,23 +358,39 @@ export function decorateTableResize(
 }
 
 /**
- * Re-run the chat's first share after its pane changed width. A table with remembered
- * widths keeps them; a table without any gets the first share at the new width.
+ * Re-derive the columns after the pane changed width: the table follows its box and every
+ * column keeps its share of it, floored at its longest word. The chat's undragged table
+ * runs its first share again; a dragged table (chat or viewer) keeps its share.
  */
 export function reshareTableResize(
   root: HTMLElement | null,
-  share: TableShareOptions,
+  share?: TableShareOptions,
   doc?: Document,
 ): void {
   if (!root) return;
   const d = doc ?? (typeof document === "undefined" ? null : document);
   if (!d) return;
+  const availPx = share?.availPx ?? root.clientWidth ?? 0;
+  if (!(availPx > 0)) return;
+  const opts: TableShareOptions = share ?? { availPx };
   for (const table of Array.from(root.querySelectorAll("table"))) {
     if (!table.classList.contains("md-table-resizable")) continue;
     const headRow = table.rows[0];
     if (!headRow || headRow.cells.length === 0) continue;
     const cells = Array.from(headRow.cells) as HTMLTableCellElement[];
-    applyInitialChatWidths(table, cells, share, d);
+    // the viewer before any drag carries no inline widths: its stylesheet rules stand
+    if (!cells.every(hasInlineWidth)) continue;
+    const remembered = share?.memory
+      ? rememberedShares(share.memory.get(tableFingerprint(table)), cells.length)
+      : null;
+    if (share?.memory && !remembered) {
+      applyInitialChatWidths(table, cells, opts, d);
+      continue;
+    }
+    const shares = remembered ?? columnShares(cells.map(readCellWidth));
+    if (!shares) continue;
+    const measure = share?.measureText ?? defaultMeasure(d, table, cells[0] ?? null);
+    applyColumnWidths(table, cells, shareWidths(shares, availPx, tableFloors(table, cells, measure)));
   }
 }
 
@@ -268,6 +404,21 @@ function readCellWidth(cell: HTMLTableCellElement): number {
   const inline = Number.parseFloat(cell.style?.width ?? "");
   if (Number.isFinite(inline) && inline > 0) return inline;
   return Math.round(cell.getBoundingClientRect?.().width ?? 0);
+}
+
+function hasInlineWidth(cell: HTMLTableCellElement): boolean {
+  const inline = Number.parseFloat(cell.style?.width ?? "");
+  return Number.isFinite(inline) && inline > 0;
+}
+
+function tableFloors(
+  table: HTMLTableElement,
+  cells: HTMLTableCellElement[],
+  measure: MeasureText,
+): number[] {
+  const columns = tableShareColumns(table, measure);
+  if (columns.length !== cells.length) return cells.map(() => MD_COL_MIN_PX);
+  return tableColumnFloors(columns);
 }
 
 function applyColumnWidths(
@@ -332,28 +483,26 @@ function applyInitialChatWidths(
   share: TableShareOptions,
   doc: Document,
 ): void {
-  const remembered =
-    share.memory && cells.length > 0
-      ? share.memory.get(tableFingerprint(table))
-      : null;
-  if (
-    remembered &&
-    remembered.length === cells.length &&
-    remembered.every((w) => Number.isFinite(w) && w > 0)
-  ) {
-    applyColumnWidths(table, cells, remembered);
-    return;
-  }
-  if (share.availPx <= 0) return;
+  if (cells.length === 0 || share.availPx <= 0) return;
+  const remembered = share.memory ? share.memory.get(tableFingerprint(table)) : null;
+  const shares = rememberedShares(remembered, cells.length);
   const measure = share.measureText ?? defaultMeasure(doc, table, cells[0] ?? null);
   const columns = tableShareColumns(table, measure);
   if (columns.length !== cells.length) return;
+  if (shares) {
+    applyColumnWidths(
+      table,
+      cells,
+      shareWidths(shares, share.availPx, tableColumnFloors(columns)),
+    );
+    return;
+  }
   applyColumnWidths(table, cells, firstShareWidths(columns, share.availPx));
 }
 
 /** freeze every column at its measured width and pin the table to the column sum: fixed
- *  layout then holds the neighbours still, so a drag moves only the border under the
- *  pointer and the table grows or shrinks with the dragged column. */
+ *  layout holds the neighbours still, so a drag moves only the border under the pointer
+ *  and the table keeps that width. */
 function pinColumns(table: HTMLTableElement, cells: HTMLTableCellElement[]): number[] {
   const widths = cells.map(readCellWidth);
   const total = widths.reduce((sum, w) => sum + w, 0);
@@ -374,18 +523,29 @@ function beginColumnDrag(
   doc: Document,
   save: () => void,
   handle: HTMLElement,
+  measure: MeasureText,
 ): void {
   ev.preventDefault();
   ev.stopPropagation();
+  const index = cells.indexOf(cell);
+  const right = cells[index + 1];
+  if (index < 0 || !right) return;
   const widths = pinColumns(table, cells);
-  const total = widths.reduce((sum, w) => sum + w, 0);
-  const startPx = widths[cells.indexOf(cell)] ?? readCellWidth(cell);
+  const floors = tableFloors(table, cells, measure);
+  const leftStart = widths[index] ?? readCellWidth(cell);
+  const rightStart = widths[index + 1] ?? readCellWidth(right);
   const startX = ev.clientX;
   const move = (e: PointerEvent) => {
-    const width = columnWidthAt(startPx, startX, e.clientX);
-    cell.style.width = `${width}px`;
-    table.style.width = `${total + width - startPx}px`;
-    handle.setAttribute("aria-valuenow", String(width));
+    const pair = borderWidths(
+      leftStart,
+      rightStart,
+      e.clientX - startX,
+      floors[index]!,
+      floors[index + 1]!,
+    );
+    cell.style.width = `${pair.left}px`;
+    right.style.width = `${pair.right}px`;
+    handle.setAttribute("aria-valuenow", String(pair.left));
   };
   const up = () => {
     doc.removeEventListener("pointermove", move);
@@ -405,21 +565,28 @@ function resizeColumnByKey(
   cells: HTMLTableCellElement[],
   save: () => void,
   handle: HTMLElement,
+  measure: MeasureText,
 ): void {
   const key = ev.key;
   if (key !== "ArrowLeft" && key !== "ArrowRight") return;
   ev.preventDefault();
   ev.stopPropagation?.();
   const index = cells.indexOf(cell);
-  if (index < 0) return;
+  const right = cells[index + 1];
+  if (index < 0 || !right) return;
   const step = ev.shiftKey ? MD_COL_KEY_STEP_LARGE_PX : MD_COL_KEY_STEP_PX;
-  const delta = key === "ArrowRight" ? step : -step;
+  const travel = key === "ArrowRight" ? step : -step;
   const widths = pinColumns(table, cells);
-  const total = widths.reduce((sum, w) => sum + w, 0);
-  const startPx = widths[index] ?? readCellWidth(cell);
-  const width = columnWidthAt(startPx, 0, delta);
-  cell.style.width = `${width}px`;
-  table.style.width = `${total + width - startPx}px`;
-  handle.setAttribute("aria-valuenow", String(width));
+  const floors = tableFloors(table, cells, measure);
+  const pair = borderWidths(
+    widths[index] ?? readCellWidth(cell),
+    widths[index + 1] ?? readCellWidth(right),
+    travel,
+    floors[index]!,
+    floors[index + 1]!,
+  );
+  cell.style.width = `${pair.left}px`;
+  right.style.width = `${pair.right}px`;
+  handle.setAttribute("aria-valuenow", String(pair.left));
   save();
 }

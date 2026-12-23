@@ -12,6 +12,7 @@ import {
   MD_COL_MIN_PX,
   MD_CELL_CHROME_PX,
   MD_TABLE_SCROLL_CLASS,
+  columnShares,
   decorateTableResize,
   firstShareWidths,
   reshareTableResize,
@@ -217,7 +218,7 @@ const THREE_COLUMNS: TableSpec = {
 };
 
 describe("the chat's markdown tables get handles after every render", () => {
-  it("a rendered chat markdown table carries one handle on every header cell", () => {
+  it("a rendered chat markdown table carries a handle on every column border, none on the last", () => {
     const markdown = [
       "| Candidate | Window |",
       "| --- | --- |",
@@ -235,12 +236,11 @@ describe("the chat's markdown tables get handles after every render", () => {
     const { cells, handle, table } = mountChatTable({ header: headers, rows: [body] });
     assert.ok(table.classList.contains("md-table-resizable"), "the table is marked");
     assert.equal(cells.length, 2);
-    for (let i = 0; i < cells.length; i++) {
-      assert.equal(cells[i]!.children.length, 1, `one handle on header cell ${i}`);
-      assert.equal(handle(i).className, MD_COL_HANDLE_CLASS);
-      assert.equal(handle(i).tabIndex, 0, "the handle is reachable with Tab");
-      assert.equal(handle(i).attrs.role, "separator");
-    }
+    assert.equal(cells[0]!.children.length, 1, "one handle on the border between the columns");
+    assert.equal(handle(0).className, MD_COL_HANDLE_CLASS);
+    assert.equal(handle(0).tabIndex, 0, "the handle is reachable with Tab");
+    assert.equal(handle(0).attrs.role, "separator");
+    assert.equal(cells[1]!.children.length, 0, "the table's last border carries no handle");
   });
 
   it("wraps a chat table in its own scroll container", () => {
@@ -278,7 +278,7 @@ describe("the chat's markdown tables get handles after every render", () => {
     const { cells, handle } = mountChatTable(THREE_COLUMNS, { availPx: 600 });
     assert.equal(handle(0).attrs["aria-label"], "Candidate, column 1 of 3");
     assert.equal(handle(1).attrs["aria-label"], "Window, column 2 of 3");
-    assert.equal(handle(2).attrs["aria-label"], "Notes, column 3 of 3");
+    assert.equal(cells[2]!.children.length, 0, "the last border carries no handle");
     const before = Number.parseFloat(cells[1]!.style.width ?? "");
     assert.equal(Number(handle(1).attrs["aria-valuenow"]), before);
     assert.equal(handle(1).attrs["aria-valuemin"], String(MD_COL_MIN_PX));
@@ -373,59 +373,97 @@ describe("the chat table's first share of the width", () => {
     host.append(table);
     decorateTableResize(host as unknown as HTMLElement, doc as unknown as Document);
     assert.equal(table.style.width, undefined, "the viewer keeps its stylesheet widths");
-    assert.equal(table.parentNode, host, "the viewer gets no scroll wrapper");
+    assert.equal(
+      table.parentNode?.className,
+      MD_TABLE_SCROLL_CLASS,
+      "the viewer gets the same scroll wrapper",
+    );
     const cells = (table as unknown as { rows: { cells: FakeNode[] }[] }).rows[0]!.cells;
     assert.equal(cells[0]!.children.length, 1, "the handle is installed all the same");
+    assert.equal(cells[2]!.children.length, 0, "the last border carries no handle");
   });
 });
 
-describe("remembered widths", () => {
-  it("a drag sets the column back to the dragged width on a redraw and after a restart", () => {
+describe("remembered shares", () => {
+  it("a drag stores the columns' share and a redraw or a restart lands on the dragged widths", () => {
     const storage = memoryStorage();
     const memory = chatTableWidthMemory(storage);
     const first = mountChatTable(THREE_COLUMNS, { memory });
-    const firstShare = Number.parseFloat(first.cells[0]!.style.width ?? "");
+    const firstShare = Number.parseFloat(first.cells[1]!.style.width ?? "");
 
-    first.handle(0).fire("pointerdown", pointer(300));
+    first.handle(1).fire("pointerdown", pointer(300));
     first.doc.fire("pointermove", pointer(340));
     first.doc.fire("pointerup", pointer(340));
-    const dragged = Number.parseFloat(first.cells[0]!.style.width ?? "");
-    assert.equal(dragged, firstShare + 40, "the drag moved the border by its travel");
+    const dragged = first.cells.map((c) => Number.parseFloat(c.style.width ?? ""));
+    assert.equal(dragged[1], firstShare + 40, "the drag moved the border by its travel");
+    assert.equal(dragged.reduce((s, w) => s + w, 0), 600, "the table kept its width");
 
     const fingerprint = tableFingerprint(first.table as unknown as HTMLTableElement);
-    assert.deepEqual(readTableWidths(fingerprint, storage), first.cells.map((c) => Number.parseFloat(c.style.width ?? "")));
+    const stored = readTableWidths(fingerprint, storage);
+    const shares = columnShares(dragged)!;
+    assert.equal(stored?.length, shares.length);
+    stored!.forEach((s, i) =>
+      assert.ok(Math.abs(s - shares[i]!) < 1e-4, `column ${i} is stored as its share`),
+    );
 
     // redraw of the chat: the bubble's v-html rebuilds the table from scratch
     const redraw = mountChatTable(THREE_COLUMNS, { memory });
-    assert.equal(Number.parseFloat(redraw.cells[0]!.style.width ?? ""), dragged);
+    assert.deepEqual(
+      redraw.cells.map((c) => Number.parseFloat(c.style.width ?? "")),
+      dragged,
+      "the redraw lands on the dragged widths at the same pane width",
+    );
 
     // restart of omega: a fresh memory reading the same browser store
     const restarted = mountChatTable(THREE_COLUMNS, { memory: chatTableWidthMemory(storage) });
-    assert.equal(Number.parseFloat(restarted.cells[0]!.style.width ?? ""), dragged);
+    assert.deepEqual(
+      restarted.cells.map((c) => Number.parseFloat(c.style.width ?? "")),
+      dragged,
+    );
   });
 
   it("falls back to the first share when the table's text changes", () => {
     const storage = memoryStorage();
     const memory = chatTableWidthMemory(storage);
     const first = mountChatTable(THREE_COLUMNS, { memory });
-    first.handle(0).fire("pointerdown", pointer(300));
+    first.handle(1).fire("pointerdown", pointer(300));
     first.doc.fire("pointermove", pointer(380));
     first.doc.fire("pointerup", pointer(380));
-    const dragged = Number.parseFloat(first.cells[0]!.style.width ?? "");
+    const dragged = Number.parseFloat(first.cells[1]!.style.width ?? "");
 
     const changed = mountChatTable(
       { ...THREE_COLUMNS, header: ["Candidate", "Window", "A different note"] },
       { memory },
     );
-    const width = Number.parseFloat(changed.cells[0]!.style.width ?? "");
-    assert.notEqual(width, dragged, "a changed table drops the remembered widths");
+    const width = Number.parseFloat(changed.cells[1]!.style.width ?? "");
+    assert.notEqual(width, dragged, "a changed table drops the remembered shares");
     assert.equal(width, firstShareWidths(
       tableShareColumns(changed.table as unknown as HTMLTableElement, (t) => t.length * 8),
       600,
-    )[0], "the first share stands again");
+    )[1], "the first share stands again");
   });
 
-  it("re-shares an unremembered table when the pane changes width, and keeps a dragged one", () => {
+  it("falls back to the first share when the remembered record holds pixel widths", () => {
+    const storage = memoryStorage();
+    const memory = chatTableWidthMemory(storage);
+    const first = mountChatTable(THREE_COLUMNS, { memory });
+    const fingerprint = tableFingerprint(first.table as unknown as HTMLTableElement);
+    storage.setItem(CHAT_TABLE_WIDTHS_KEY, JSON.stringify({ [fingerprint]: [120, 120, 360] }));
+
+    const mounted = mountChatTable(THREE_COLUMNS, { memory });
+    const widths = mounted.cells.map((c) => Number.parseFloat(c.style.width ?? ""));
+    assert.equal(widths.reduce((s, w) => s + w, 0), 600);
+    assert.equal(
+      widths[2],
+      firstShareWidths(
+        tableShareColumns(mounted.table as unknown as HTMLTableElement, (t) => t.length * 8),
+        600,
+      )[2],
+      "an old pixel-width record does not sum to a share and the first share stands",
+    );
+  });
+
+  it("re-shares an unremembered table when the pane changes width, and keeps a dragged table's share", () => {
     const storage = memoryStorage();
     const memory = chatTableWidthMemory(storage);
     const measureText = (text: string) => text.length * 8;
@@ -442,74 +480,215 @@ describe("remembered widths", () => {
     const resized = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
     assert.equal(resized.reduce((s, w) => s + w, 0), 900, "the table fills the wider pane");
     assert.equal(Number.parseFloat(table.style.width ?? ""), 900);
+    assert.equal(resized[2], Math.max(...resized), "the undragged table runs its first share again");
 
-    handle(0).fire("pointerdown", pointer(300));
+    handle(1).fire("pointerdown", pointer(300));
     doc.fire("pointermove", pointer(340));
     doc.fire("pointerup", pointer(340));
     const dragged = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
+    assert.equal(dragged.reduce((s, w) => s + w, 0), 900, "the drag keeps the table's width");
 
     reshareTableResize(
       host as unknown as HTMLElement,
       { availPx: 1200, memory, measureText },
       doc as unknown as Document,
     );
+    const widened = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
+    assert.equal(widened.reduce((s, w) => s + w, 0), 1200, "the table fills the wider pane");
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 1200);
+    for (let i = 0; i < cells.length; i++) {
+      assert.ok(
+        Math.abs(widened[i]! / 1200 - dragged[i]! / 900) < 0.005,
+        `column ${i} kept its share of the table`,
+      );
+    }
+  });
+
+  it("makes the pane narrower after a drag and the columns keep their share", () => {
+    const storage = memoryStorage();
+    const memory = chatTableWidthMemory(storage);
+    const measureText = (text: string) => text.length * 8;
+    const spec: TableSpec = { header: ["A", "B"], rows: [["x", "y"]] };
+    const { doc, host, table, cells, handle } = mountChatTable(spec, {
+      availPx: 600,
+      memory,
+      measureText,
+    });
     assert.deepEqual(
       cells.map((c) => Number.parseFloat(c.style.width ?? "")),
-      dragged,
-      "a dragged table keeps its remembered widths across a pane resize",
+      [552, 48],
+      "the first share holds before any drag",
     );
+    handle(0).fire("pointerdown", pointer(300));
+    doc.fire("pointermove", pointer(200));
+    doc.fire("pointerup", pointer(200));
+    const dragged = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
+    assert.deepEqual(dragged, [452, 148], "the drag moved 100px from the left column to the right");
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 600);
+
+    reshareTableResize(
+      host as unknown as HTMLElement,
+      { availPx: 300, memory, measureText },
+      doc as unknown as Document,
+    );
+    const narrowed = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
+    assert.equal(narrowed.reduce((s, w) => s + w, 0), 300, "the table follows its box");
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 300);
+    for (let i = 0; i < cells.length; i++) {
+      assert.ok(
+        Math.abs(narrowed[i]! / 300 - dragged[i]! / 600) < 0.01,
+        `column ${i} kept its share of the table`,
+      );
+    }
+  });
+
+  it("keeps the word floors and scrolls inside its wrapper when the box is narrower than the words", () => {
+    const storage = memoryStorage();
+    const memory = chatTableWidthMemory(storage);
+    const measureText = (text: string) => text.length * 8;
+    const { doc, host, table, cells } = mountChatTable(THREE_COLUMNS, {
+      availPx: 600,
+      memory,
+      measureText,
+    });
+    reshareTableResize(
+      host as unknown as HTMLElement,
+      { availPx: 200, memory, measureText },
+      doc as unknown as Document,
+    );
+    assert.deepEqual(
+      cells.map((c) => Number.parseFloat(c.style.width ?? "")),
+      [90, 98, 58],
+      "no column goes under its longest word",
+    );
+    assert.equal(
+      Number.parseFloat(table.style.width ?? ""),
+      246,
+      "the table takes its floors and scrolls",
+    );
+    assert.equal(table.parentNode?.className, MD_TABLE_SCROLL_CLASS);
+  });
+
+  it("gives the viewer's dragged table the same share rule on a pane change", () => {
+    const doc = new FakeDocument();
+    const host = new FakeNode("div", doc);
+    const table = buildTable(doc, THREE_COLUMNS);
+    host.append(table);
+    decorateTableResize(host as unknown as HTMLElement, doc as unknown as Document);
+    const cells = (table as unknown as { rows: { cells: FakeNode[] }[] }).rows[0]!.cells;
+    const handle = cells[1]!.children[0]!;
+    handle.fire("pointerdown", pointer(300));
+    doc.fire("pointermove", pointer(360));
+    doc.fire("pointerup", pointer(360));
+    const dragged = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
+    assert.deepEqual(dragged, [100, 147, 53], "the drag stopped at the right column's longest word");
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 300, "the table keeps its width");
+
+    reshareTableResize(
+      host as unknown as HTMLElement,
+      { availPx: 600 },
+      doc as unknown as Document,
+    );
+    const widened = cells.map((c) => Number.parseFloat(c.style.width ?? ""));
+    assert.equal(widened.reduce((s, w) => s + w, 0), 600);
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 600);
+    for (let i = 0; i < cells.length; i++) {
+      assert.ok(
+        Math.abs(widened[i]! / 600 - dragged[i]! / 300) < 0.01,
+        `column ${i} kept its share of the table`,
+      );
+    }
+
+    reshareTableResize(
+      host as unknown as HTMLElement,
+      { availPx: 200 },
+      doc as unknown as Document,
+    );
+    assert.deepEqual(
+      cells.map((c) => Number.parseFloat(c.style.width ?? "")),
+      [81, 88, 53],
+      "the viewer keeps the word floors when the box is too narrow",
+    );
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 222);
   });
 
   it("stores one map under the chat's localStorage key, never a chat file", () => {
     const storage = memoryStorage();
-    writeTableWidths("fp-a", [100, 200], storage);
-    writeTableWidths("fp-b", [120], storage);
-    assert.deepEqual(readTableWidths("fp-a", storage), [100, 200]);
-    assert.deepEqual(readTableWidths("fp-b", storage), [120]);
+    writeTableWidths("fp-a", [0.3, 0.7], storage);
+    writeTableWidths("fp-b", [1], storage);
+    assert.deepEqual(readTableWidths("fp-a", storage), [0.3, 0.7]);
+    assert.deepEqual(readTableWidths("fp-b", storage), [1]);
     assert.equal(readTableWidths("missing", storage), null);
     const raw = storage.getItem(CHAT_TABLE_WIDTHS_KEY);
     assert.ok(raw, "the map sits under the one key");
-    assert.deepEqual(parseTableWidths(raw), { "fp-a": [100, 200], "fp-b": [120] });
+    assert.deepEqual(parseTableWidths(raw), { "fp-a": [0.3, 0.7], "fp-b": [1] });
     assert.deepEqual(parseTableWidths("not json"), {});
-    assert.deepEqual(parseTableWidths(JSON.stringify({ bad: [0, -4], ok: [90] })), { ok: [90] });
+    assert.deepEqual(parseTableWidths(JSON.stringify({ bad: [0, -4], ok: [0.5] })), { ok: [0.5] });
   });
 });
 
 describe("the keyboard path", () => {
-  it("Tabs to a handle, Right widens the column, Shift+Right widens it more", () => {
-    const { doc, cells, handle } = mountChatTable(THREE_COLUMNS, { availPx: 600 });
-    // every handle is in the tab order: Tab walks them in DOM order
-    const tabbable = [handle(0), handle(1), handle(2)];
+  it("Tabs to a handle, Right moves the border like a drag of one step, Shift moves it more", () => {
+    const { doc, cells, table, handle } = mountChatTable(THREE_COLUMNS, { availPx: 600 });
+    // every handle is in the tab order: Tab walks the borders in DOM order
+    const tabbable = [handle(0), handle(1)];
     let focused: FakeNode | null = null;
     for (const h of tabbable) {
       assert.equal(h.tabIndex, 0, "the handle takes the Tab stop");
       h.focus();
       focused = doc.activeElement;
     }
-    assert.equal(focused, handle(2), "Tab reaches the last handle");
-    handle(2).focus();
+    assert.equal(focused, handle(1), "Tab reaches the last handle");
+    handle(1).focus();
 
-    const start = Number.parseFloat(cells[2]!.style.width ?? "");
-    handle(2).fire("keydown", key("ArrowRight"));
-    assert.equal(Number.parseFloat(cells[2]!.style.width ?? ""), start + MD_COL_KEY_STEP_PX);
-    handle(2).fire("keydown", key("ArrowRight", true));
+    const start = Number.parseFloat(cells[1]!.style.width ?? "");
+    const startRight = Number.parseFloat(cells[2]!.style.width ?? "");
+    handle(1).fire("keydown", key("ArrowRight"));
+    assert.equal(Number.parseFloat(cells[1]!.style.width ?? ""), start + MD_COL_KEY_STEP_PX);
+    assert.equal(Number.parseFloat(cells[2]!.style.width ?? ""), startRight - MD_COL_KEY_STEP_PX);
+    handle(1).fire("keydown", key("ArrowRight", true));
     assert.equal(
-      Number.parseFloat(cells[2]!.style.width ?? ""),
+      Number.parseFloat(cells[1]!.style.width ?? ""),
       start + MD_COL_KEY_STEP_PX + MD_COL_KEY_STEP_LARGE_PX,
     );
-    handle(2).fire("keydown", key("ArrowLeft"));
+    handle(1).fire("keydown", key("ArrowLeft"));
     assert.equal(
-      Number.parseFloat(cells[2]!.style.width ?? ""),
+      Number.parseFloat(cells[1]!.style.width ?? ""),
       start + MD_COL_KEY_STEP_LARGE_PX,
     );
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 600, "the table keeps its width");
   });
 
-  it("holds the smallest column width under the arrow keys", () => {
-    const { cells, handle } = mountChatTable(THREE_COLUMNS, { availPx: 600 });
-    for (let i = 0; i < 100; i++) handle(0).fire("keydown", key("ArrowLeft", true));
-    assert.equal(Number.parseFloat(cells[0]!.style.width ?? ""), MD_COL_MIN_PX);
-    handle(0).fire("keydown", key("ArrowRight"));
-    assert.equal(Number.parseFloat(cells[0]!.style.width ?? ""), MD_COL_MIN_PX + MD_COL_KEY_STEP_PX);
+  it("presses the arrow key on a handle and the border moves as a drag of one step does", () => {
+    const keyed = mountChatTable(THREE_COLUMNS, { availPx: 600 });
+    const dragged = mountChatTable(THREE_COLUMNS, { availPx: 600 });
+    keyed.handle(1).fire("keydown", key("ArrowRight"));
+    dragged.handle(1).fire("pointerdown", pointer(300));
+    dragged.doc.fire("pointermove", pointer(300 + MD_COL_KEY_STEP_PX));
+    dragged.doc.fire("pointerup", pointer(300 + MD_COL_KEY_STEP_PX));
+    const px = (t: ReturnType<typeof mountChatTable>) =>
+      t.cells.map((c) => Number.parseFloat(c.style.width ?? ""));
+    assert.deepEqual(px(keyed), px(dragged), "the key moves the same width the drag does");
+    assert.equal(px(keyed).reduce((s, w) => s + w, 0), 600);
+  });
+
+  it("stops a column at its longest word under the arrow keys", () => {
+    const spec: TableSpec = {
+      header: ["Candidate", "Notes"],
+      rows: [["alpha", "the quick brown fox jumps over the lazy dog"]],
+    };
+    const { cells, table, handle } = mountChatTable(spec, { availPx: 600 });
+    for (let i = 0; i < 100; i++) handle(0).fire("keydown", key("ArrowRight", true));
+    assert.equal(
+      Number.parseFloat(cells[1]!.style.width ?? ""),
+      58,
+      "the right column stops at its longest word",
+    );
+    assert.equal(Number.parseFloat(cells[0]!.style.width ?? ""), 600 - 58);
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 600, "the table keeps its width");
+    handle(0).fire("keydown", key("ArrowLeft"));
+    assert.equal(Number.parseFloat(cells[0]!.style.width ?? ""), 600 - 58 - MD_COL_KEY_STEP_PX);
+    assert.equal(Number.parseFloat(cells[1]!.style.width ?? ""), 58 + MD_COL_KEY_STEP_PX);
   });
 
   it("gives the viewer the same keyboard path", () => {
@@ -524,10 +703,12 @@ describe("the keyboard path", () => {
     assert.equal(cells[1]!.width, 100, "the viewer starts from its measured width");
     handle.fire("keydown", key("ArrowRight", true));
     assert.equal(Number.parseFloat(cells[1]!.style.width ?? ""), 132);
+    assert.equal(Number.parseFloat(cells[2]!.style.width ?? ""), 68, "the right column gives the width back");
     assert.equal(
       Number.parseFloat(cells[0]!.style.width ?? ""),
       100,
-      "only the column under the handle moves",
+      "only the pair under the handle moves",
     );
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 300, "the table keeps its width");
   });
 });
