@@ -337,6 +337,7 @@
               <span v-if="technicalInfo" class="setting-key">{{ knob.key }}</span>
             </span>
             <p v-if="knob.help" class="setting-help">{{ knob.help }}</p>
+            <p v-if="knobHasDefault(knob.default)" class="setting-default">default {{ formatDefault(knob.default) }}</p>
           </div>
           <div class="setting-row-side">
             <span class="setting-badges">
@@ -353,7 +354,6 @@
                 :disabled="!isModified(owner(knob), knob)"
                 @click.stop.prevent="resetKnob(owner(knob), knob)">reset</BandButton>
             </span>
-            <span v-if="knobHasDefault(knob.default)" class="setting-default">default {{ formatDefault(knob.default) }}</span>
           </div>
         </div>
         <div v-else-if="knob.type !== 'toggle'" class="setting-item" :class="{ 'setting-technical': isTechnicalRow(knob) }" :data-knob="knob.key">
@@ -809,61 +809,59 @@
     knobs: [
       {
         key: "chat.show_thinking",
-        label: "show thinking blocks in chat",
+        label: "Show thinking blocks",
         type: "toggle",
         value: props.showThinking,
         default: true,
+        help: "Shows the model's thinking blocks in chats; applies at once.",
       },
       {
         key: "chat.color_mode",
-        label: "color mode",
+        label: "Color mode",
         type: "select",
         value: props.colorMode,
         default: "auto",
         options: [...colorModeOptions],
-        help: "interface colour palette; auto follows the system preference live",
+        help: "The interface palette; auto follows the system setting at once.",
       },
       {
         key: "chat.theme",
-        label: "theme",
+        label: "Theme",
         type: "select",
         value: props.themeId,
         default: DEFAULT_THEME_ID,
         options: themeOptions.value,
-        help: "colour theme; default is the built-in palette, the rest are the server's themes/ folder files",
+        help: "The color theme; default is the built-in palette and the rest come from the themes folder.",
       },
       {
         key: "chat.appearance",
-        label: "chat appearance",
+        label: "Chat appearance",
         type: "select",
         value: props.appearance,
         default: "chat",
         options: ["chat", "stacked"],
         help:
-          "stacked renders each turn as one block and pins it to the top " +
-          "of the pane while the answer streams; chat is the flat chronolog",
+          "Stacked pins each turn to the top while it answers and chat is the flat list; applies at once.",
       },
       {
         key: "chat.tool_display",
-        label: "tool result display",
+        label: "Tool result display",
         type: "select",
         value: props.toolDisplay,
         default: DEFAULT_TOOL_DISPLAY,
         options: ["auto", "expanded", "collapsed"],
         help:
-          "auto expands tool rows while a call runs and collapses them " +
-          "once it settles; a manual toggle pins a row; expanded/collapsed force one state",
+          "Auto expands a tool call while it runs and folds it after; expanded or collapsed keeps it one way.",
       },
       {
         key: "chat.thinking_display",
-        label: "thinking display",
+        label: "Thinking display",
         type: "select",
         value: props.thinkingDisplay,
         default: DEFAULT_THINKING_DISPLAY,
         options: ["auto", "expanded", "collapsed"],
         help:
-          "auto keeps thinking blocks collapsed behind their one-line " +
-          "summary and a manual click pins one open; expanded/collapsed force one state",
+          "Auto keeps thinking folded behind a summary and a click opens it; expanded or collapsed keeps it one way.",
       },
     ],
   }));
@@ -875,15 +873,13 @@
     knobs: [
       {
         key: "dock.bottom_width",
-        label: "bottom panel width",
+        label: "Bottom panel width",
         type: "select",
         value: bottomWidthMode.value,
         default: DEFAULT_BOTTOM_WIDTH_MODE,
         options: ["aligned", "full"],
         help:
-          "aligned matches the bottom panel to the main pane's width " +
-          "(the sidebars stand clear, like the VS Code panel); full " +
-          "spans the whole window",
+          "Aligned matches the bottom panel to the main pane's width and full spans the whole window; applies at once.",
       },
     ],
   }));
