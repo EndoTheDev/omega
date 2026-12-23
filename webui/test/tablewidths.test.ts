@@ -366,6 +366,30 @@ describe("the chat table's first share of the width", () => {
     assert.ok(widths[1]! >= "continuous".length * 8 + MD_CELL_CHROME_PX, "no word breaks");
   });
 
+  it("a table rendered while its pane is hidden gets its first share when the pane opens", () => {
+    const storage = memoryStorage();
+    const memory = chatTableWidthMemory(storage);
+    const measureText = (text: string) => text.length * 8;
+    const { doc, host, table, cells } = mountChatTable(THREE_COLUMNS, {
+      availPx: 0,
+      memory,
+      measureText,
+    });
+    assert.equal(cells[0]!.style.width, undefined, "a hidden pane lays out no widths");
+
+    reshareTableResize(
+      host as unknown as HTMLElement,
+      { availPx: 600, memory, measureText },
+      doc as unknown as Document,
+    );
+    assert.deepEqual(
+      cells.map((c) => Number.parseFloat(c.style.width ?? "")),
+      [90, 98, 412],
+      "the opened pane runs the first share at its own width",
+    );
+    assert.equal(Number.parseFloat(table.style.width ?? ""), 600);
+  });
+
   it("leaves the viewer's first share alone (no share options)", () => {
     const doc = new FakeDocument();
     const host = new FakeNode("div", doc);

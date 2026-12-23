@@ -23,17 +23,6 @@ export const MD_TABLE_SCROLL_CLASS = "md-table-scroll";
 /** the cell's horizontal padding (8px twice) plus its border and a pixel of slack. */
 export const MD_CELL_CHROME_PX = 18;
 
-/** the width a drag lands on: the column's start width plus the pointer's travel,
- *  floored so a column can never vanish under the pointer. */
-export function columnWidthAt(
-  startPx: number,
-  startX: number,
-  pointerX: number,
-  minPx = MD_COL_MIN_PX,
-): number {
-  return Math.max(minPx, Math.round(startPx + (pointerX - startX)));
-}
-
 /** the two widths either side of a moved border: the left column takes the travel and the
  *  right column gives it back, so their sum stays what the pair held before; each side
  *  stops where it reaches its word floor. */
@@ -378,8 +367,10 @@ export function reshareTableResize(
     const headRow = table.rows[0];
     if (!headRow || headRow.cells.length === 0) continue;
     const cells = Array.from(headRow.cells) as HTMLTableCellElement[];
-    // the viewer before any drag carries no inline widths: its stylesheet rules stand
-    if (!cells.every(hasInlineWidth)) continue;
+    // the viewer before any drag carries no inline widths: its stylesheet rules stand.
+    // a chat table installed while its pane was hidden carries none either; the share
+    // branch below gives it its first share at the pane's width now.
+    if (!share && !cells.every(hasInlineWidth)) continue;
     const remembered = share?.memory
       ? rememberedShares(share.memory.get(tableFingerprint(table)), cells.length)
       : null;

@@ -10,9 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   MD_COL_HANDLE_CLASS,
-  MD_COL_MIN_PX,
   borderWidths,
-  columnWidthAt,
   decorateTableResize,
 } from "../app/composables/mdtableresize.ts";
 
@@ -99,17 +97,6 @@ function mountTable(widths: number[]) {
   const handle = (i: number) => cells[i]!.children[0]!;
   return { table, doc, cells, handle };
 }
-
-describe("columnWidthAt", () => {
-  it("adds the pointer travel to the start width", () => {
-    assert.equal(columnWidthAt(120, 300, 340), 160);
-    assert.equal(columnWidthAt(120, 300, 260), 80);
-  });
-
-  it("floors a column so a drag can never make it vanish", () => {
-    assert.equal(columnWidthAt(120, 300, -500), MD_COL_MIN_PX);
-  });
-});
 
 describe("borderWidths", () => {
   it("moves width between the two columns and keeps their sum", () => {
