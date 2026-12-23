@@ -338,7 +338,7 @@ export function parseSelection(id: string): Selection {
 /** maps a persisted id onto the LIVE nav: an id no longer there answers null (the
     caller falls back); an unknown child answers its category, never a blank pane. */
 export function resolveSelection(
-  nav: NavCategory[],
+  nav: readonly NavCategory[],
   id: string,
 ): ResolvedSelection | null {
   const selection = parseSelection(id);
@@ -352,33 +352,10 @@ export function resolveSelection(
 /** the pane's NORMALISATION question, asked of every id it remembers: a document
     filtered to a category the live nav cannot resolve would render nothing. */
 export function selectionLost(
-  nav: NavCategory[],
+  nav: readonly NavCategory[],
   ids: readonly (string | null | undefined)[],
 ): boolean {
   return ids.some((id) => !!id && resolveSelection(nav, id) === null);
-}
-
-/** resolves the REMEMBERED value into the id the pane opens scrolled; a remembered
-    child the nav no longer carries normalises to its category, never a broken restore. */
-export function anchorSelection(
-  nav: NavCategory[],
-  remembered: string | null,
-): string | null {
-  if (!remembered) return null;
-  const resolved = resolveSelection(nav, remembered);
-  if (!resolved) return null;
-  return selectionId(resolved.category.id, resolved.subgroup?.id ?? null);
-}
-
-/** the nav's OPEN branches - DERIVED, never remembered: with no collapse set
-    anywhere, "what is open" and "where I am" cannot disagree. */
-export function expandedCategoryIds(
-  selection: string | null,
-  queryOpen: ReadonlySet<string> | null = null,
-): Set<string> {
-  if (queryOpen !== null) return new Set(queryOpen);
-  if (!selection) return new Set<string>();
-  return new Set<string>([parseSelection(selection).category]);
 }
 
 
@@ -408,7 +385,7 @@ interface ContentInput {
   hits?: ReadonlySet<string> | null;
   modifiedOnly?: boolean;
   isModified?: (knob: SettingKnob) => boolean;
-  only?: string | null;
+  only?: string | readonly string[] | null;
 }
 
 function keeper(input: ContentInput): (knob: SettingKnob) => boolean {
@@ -422,17 +399,6 @@ function keeper(input: ContentInput): (knob: SettingKnob) => boolean {
   };
 }
 
-/** the CATEGORY the document is narrowed to; a subsection id resolves to its
-    CATEGORY ("provider/models" filters to provider, which renders that block). */
-export function sectionFilter(
-  selected: string | null,
-  searching: boolean,
-): string | null {
-  if (searching) return null;
-  if (!selected) return null;
-  return parseSelection(selected).category;
-}
-
 /** the pane's whole body. "modified only" narrows the SAME document, whole - never
     one category. */
 export function documentFor(
@@ -441,11 +407,15 @@ export function documentFor(
 ): DocSection[] {
   const keep = keeper(input);
   const searching = input.hits != null;
-  const only = searching ? null : input.only ?? null;
+  const onlyRaw = searching ? null : input.only ?? null;
+  const only =
+    onlyRaw === null
+      ? null
+      : new Set(typeof onlyRaw === "string" ? [onlyRaw] : onlyRaw);
   const sections: DocSection[] = [];
   for (const category of nav) {
     if (searching && category.id === COMMON_CATEGORY) continue;
-    if (only !== null && category.id !== only) continue;
+    if (only !== null && !only.has(category.id)) continue;
     const blocks: DocBlock[] = [];
     if (category.flat || category.subgroups.length <= 1) {
       const knobs = category.knobs.filter(keep);
@@ -482,51 +452,6 @@ export function documentFor(
   return sections;
 }
 
-export function spyTargetIds(sections: DocSection[]): string[] {
-  return sections.flatMap((section) => [
-    section.id,
-    ...section.blocks
-      .map((block) => block.id)
-      .filter((id) => id !== section.id),
-  ]);
-}
-
-export interface SpyNodeLike {
-  readonly dataset: { readonly section?: string };
-  closest(selector: string): unknown;
-}
-
-/** id -> node map the spy observes; a category wins over a block carrying the same id. */
-export function buildSpyTargets<T extends SpyNodeLike>(root: {
-  querySelectorAll(selector: string): Iterable<T>;
-}): Map<string, T> {
-  const targets = new Map<string, T>();
-  for (const node of root.querySelectorAll(".settings-category[data-section]")) {
-    const id = node.dataset.section;
-    if (id) targets.set(id, node);
-  }
-  for (const node of root.querySelectorAll(".settings-block[data-section]")) {
-    const id = node.dataset.section;
-    if (id && !targets.has(id)) targets.set(id, node);
-  }
-  return targets;
-}
-
-export function targetSection<T extends SpyNodeLike>(node: T): T {
-  return (node.closest(".settings-category") as T | null) ?? node;
-}
-
-/** the nav's grey-out set - the nav itself never changes shape. */
-export function matchingCategoryIds(
-  nav: NavCategory[],
-  input: ContentInput = {},
-): Set<string> {
-  const keep = keeper(input);
-  const ids = new Set<string>();
-  for (const category of nav) if (category.knobs.some(keep)) ids.add(category.id);
-  return ids;
-}
-
 /** THE OFF MARK. A category whose module the store reports off is greyed and marked -
     `""` means no mark. An unknown state marks nothing: the mark is a claim about the
     module list, never about a cache the store has not reconciled yet. */
@@ -537,98 +462,6 @@ export function moduleOffName(
 ): string {
   if (!module || !known) return "";
   return off.has(module) ? module : "";
-}
-
-
-interface ClampGeometry {
-  /** the section's top, in the scrollport's own scroll coordinates */
-  top: number;
-  height: number;
-  viewport: number;
-  content: number;
-}
-
-/** the `[min, max]` scrollTop window a SELECTED section allows: `min` puts the
-    section's top at the scrollport's top edge (its sticky heading is the first child
-    and pins there), `max` its bottom at the bottom edge. Never `max < min`. */
-export function clampedRange(input: ClampGeometry): [number, number] {
-  const viewport = Math.max(0, input.viewport);
-  const limit = Math.max(0, input.content - viewport);
-  const min = Math.min(Math.max(0, input.top), limit);
-  const natural = input.top + input.height - viewport;
-  const max = Math.max(min, Math.min(natural, limit));
-  return [min, max];
-}
-
-/** the START follows its box both ways (max(now, min)); the END follows only when
-    the pane was resting exactly on it - a pane parked inside is never moved. */
-
-export interface ClampHold {
-  at: number;
-  max: number;
-}
-
-export function clampEndFollow(
-  now: number,
-  hold: ClampHold | null,
-  max: number,
-): number | null {
-  if (hold === null) return null;
-  // the record only means anything when the pane WAS on that end
-  if (Math.abs(hold.at - hold.max) > 1) return null;
-  // the pane is no longer where the clamp left it - the user's own scroll
-  if (Math.abs(now - hold.at) > 1) return null;
-  // the end did not grow: nothing to follow (a SHRUNK end is the bound's)
-  if (max <= hold.max + 0.5) return null;
-  if (Math.abs(max - now) < 1) return null;
-  return max;
-}
-
-/** The clamp and the scroll-spy are suppressed for exactly ONE reason: a scroll the
-    PANE issued itself (a jump, a deselect's return to top, a restore, a cleared query). */
-
-export interface PaneScrollState {
-  target: number | null;
-  graceUntil: number;
-  intent: boolean;
-}
-
-export function paneScrollSettled(state: PaneScrollState): boolean {
-  return state.target === null;
-}
-
-/** the ONE scroll the clamp may not measure: the suppression lets a jump's smooth
-    scroll finish. A filtered document puts the pane's old position past the section's
-    end, so the first frame is often outside the live window - enforcing there cancels
-    the jump. */
-export function paneScrollOwns(state: PaneScrollState): boolean {
-  return state.target !== null && state.intent;
-}
-
-/** this scroll event is the USER's: no pane scroll in flight, and the settle window
-    (which swallows an animation's trailing repeats) is past. */
-export function paneScrollIsUser(state: PaneScrollState, now: number): boolean {
-  return state.target === null && now >= state.graceUntil;
-}
-
-export function paneScrollSettle(now: number, graceMs: number): PaneScrollState {
-  return { target: null, graceUntil: now + graceMs, intent: false };
-}
-
-/** The remembered anchor is the USER's: a geometry-armed delivery resolves whatever id
-    the new boxes put at the top edge and must not overwrite the anchor an explicit
-    jump wrote, so the write is gated on ORDER, never on a flag, and once per scroll. */
-
-export interface SpyAnchorTrace {
-  /** when a scroll event was last judged the USER's (ms); 0 = never */
-  userScrollAt: number;
-  /** when the spy's boxes last moved with no scroll - a resize, a re-arm (ms); 0 = never */
-  geometryAt: number;
-  wroteAt: number;
-}
-
-export function spyAnchorMayWrite(trace: SpyAnchorTrace): boolean {
-  return trace.userScrollAt > trace.geometryAt && trace.userScrollAt > trace.wroteAt;
 }
 
 /** The pane keeps ONE thing in the URL: `?settings=<section>` rides whatever path
@@ -672,4 +505,258 @@ function settingsUrl(href: string): URL {
   } catch {
     return new URL(href, "http://omega.invalid/");
   }
+}
+
+// THE COLUMN: the settings page is a left column (search, the four groups of omega,
+// then every module with its switch) and the picked group, module or page on the right.
+// The pick is one id: "group:<id>", "module:<name>", or a page id (the category path an
+// old selection used), so a deep link, the stored anchor and a palette jump speak it.
+
+export const GROUP_PICK_PREFIX = "group:";
+export const MODULE_PICK_PREFIX = "module:";
+
+export function groupSelection(id: string): string {
+  return GROUP_PICK_PREFIX + id;
+}
+
+export function moduleSelection(id: string): string {
+  return MODULE_PICK_PREFIX + id;
+}
+
+export type SettingsPickKind = "group" | "module" | "page" | null;
+
+export interface SettingsPick {
+  kind: SettingsPickKind;
+  id: string;
+}
+
+export function parsePick(selection: string | null): SettingsPick {
+  if (!selection) return { kind: null, id: "" };
+  if (selection.startsWith(GROUP_PICK_PREFIX))
+    return { kind: "group", id: selection.slice(GROUP_PICK_PREFIX.length) };
+  if (selection.startsWith(MODULE_PICK_PREFIX))
+    return { kind: "module", id: selection.slice(MODULE_PICK_PREFIX.length) };
+  return { kind: "page", id: selection };
+}
+
+export interface OmegaGroup {
+  id: string;
+  label: string;
+  /** the true one-line summary of what the group holds */
+  line: string;
+  /** the page ids (nav category ids) in display order */
+  pages: readonly string[];
+}
+
+/** The four groups omega as a whole keeps. A module's own pages live with the module. */
+export const OMEGA_GROUPS: readonly OmegaGroup[] = [
+  {
+    id: "updates",
+    label: "Updates",
+    line: "how omega looks for and installs a new version",
+    pages: ["updates"],
+  },
+  {
+    id: "data",
+    label: "Data",
+    line: "where chats live and what omega keeps of them",
+    pages: ["store", "sessions"],
+  },
+  {
+    id: "safety",
+    label: "Safety",
+    line: "what leaves your computer, and what omega asks before it acts",
+    pages: ["sends", "trust"],
+  },
+  {
+    id: "system",
+    label: "System",
+    line: "the port, the logs, what starts with omega",
+    pages: ["server", "shell", "logging", "runtime", "desktop", "chat", "dock", "modules"],
+  },
+];
+
+/** One line per page, read off the page's real settings. */
+export const PAGE_LINES: Readonly<Record<string, string>> = {
+  updates: "the update channel, auto-check and auto-update",
+  store: "where chats and files are saved",
+  sessions: "how chats are listed and kept",
+  sends: "what leaves your computer and to whom",
+  trust: "the approval gate: what omega asks before it acts",
+  server: "the address omega listens on",
+  shell: "the shell a tool and the terminal run in",
+  logging: "the logs and the run events",
+  runtime: "the request timeout and the turn cap",
+  desktop: "the desktop app: saved connections, tray and startup",
+  chat: "how chats look: theme, color mode, thinking blocks and tool rows",
+  dock: "the bottom panel width",
+  modules: "every module, its tools, its commands and its switch",
+  provider: "the model provider: instances, the serving pick and the model slots",
+  compaction: "when and how much of a chat is summarized",
+  skills: "where the skills folders are read from",
+  memory: "durable memory and the user profile",
+  developer: "the developer panel switch",
+};
+
+export function pageLine(id: string): string {
+  return PAGE_LINES[id] ?? "";
+}
+
+/** the module each group's page belongs to; the wire carries four tags (compactor, skills,
+    memory, trust) and the client-state map adds the three the wire cannot name. */
+export const MODULE_PAGES: Readonly<Record<string, readonly string[]>> = {
+  provider: ["provider"],
+  compactor: ["compaction"],
+  skills: ["skills"],
+  memory: ["memory"],
+  developer: ["developer"],
+  trust: ["trust"],
+};
+
+/** the page ids a module's options render, in table order then wire module-tag order. */
+export function modulePageIds(module: string, nav: readonly NavCategory[]): string[] {
+  const ids: string[] = [];
+  for (const id of MODULE_PAGES[module] ?? []) if (nav.some((c) => c.id === id)) ids.push(id);
+  for (const cat of nav) if (cat.module === module && !ids.includes(cat.id)) ids.push(cat.id);
+  return ids;
+}
+
+export interface GroupPageRow {
+  id: string;
+  label: string;
+  line: string;
+  count: number;
+}
+
+/** a group's pages with their counts; a page the live nav does not carry is skipped. */
+export function groupPages(
+  group: OmegaGroup,
+  nav: readonly NavCategory[],
+  counts: Readonly<Record<string, number>> = {},
+): GroupPageRow[] {
+  const rows: GroupPageRow[] = [];
+  for (const id of group.pages) {
+    const cat = nav.find((c) => c.id === id);
+    if (!cat) continue;
+    rows.push({
+      id,
+      label: cat.label,
+      line: pageLine(id),
+      count: counts[id] ?? categoryCount(cat),
+    });
+  }
+  return rows;
+}
+
+/** where a page stands: its omega group, its owning module, or nowhere known. */
+export function pagePlace(
+  pageId: string,
+  groups: readonly OmegaGroup[] = OMEGA_GROUPS,
+): { kind: "group" | "module" | null; id: string; label: string } {
+  const base = parseSelection(pageId).category;
+  for (const group of groups)
+    if (group.pages.includes(base)) return { kind: "group", id: group.id, label: group.label };
+  for (const [module, ids] of Object.entries(MODULE_PAGES))
+    if (ids.includes(base)) return { kind: "module", id: module, label: module };
+  return { kind: null, id: "", label: "" };
+}
+
+export interface ColumnHit {
+  key: string;
+  label: string;
+  page: string;
+  pageLabel: string;
+  place: string;
+}
+
+/** the column's search results: one row per matching knob, in nav order, each naming the
+    page and the place it opens. A key the nav does not carry is skipped (a client knob
+    always has its category, so only a stale hit could miss). */
+export function columnHits(
+  filtered: readonly SettingGroup[],
+  nav: readonly NavCategory[],
+  placeOf: (pageId: string) => string = () => "",
+): ColumnHit[] {
+  const keys = new Set<string>();
+  for (const group of filtered) for (const knob of group.knobs) keys.add(knob.key);
+  const out: ColumnHit[] = [];
+  const seen = new Set<string>();
+  for (const cat of nav) {
+    if (cat.id === COMMON_CATEGORY) continue;
+    for (const knob of cat.knobs) {
+      if (!keys.has(knob.key) || seen.has(knob.key)) continue;
+      seen.add(knob.key);
+      out.push({
+        key: knob.key,
+        label: knob.label,
+        page: cat.id,
+        pageLabel: cat.label,
+        place: placeOf(cat.id),
+      });
+    }
+  }
+  return out;
+}
+
+/** resolves a remembered or deep-linked pick against the live column and nav: an id the
+    page cannot show answers null and the caller falls back. */
+export function resolvePick(
+  nav: readonly NavCategory[],
+  selection: string | null,
+): string | null {
+  const pick = parsePick(selection);
+  if (pick.kind === null) return null;
+  if (pick.kind === "group")
+    return OMEGA_GROUPS.some((g) => g.id === pick.id) ? (selection as string) : null;
+  if (pick.kind === "module") return pick.id !== "" ? (selection as string) : null;
+  const resolved = resolveSelection(nav, pick.id);
+  if (!resolved) return null;
+  return selectionId(resolved.category.id, resolved.subgroup?.id ?? null);
+}
+
+export interface ModuleLives {
+  label: string;
+  /** the dockable component that opens the module's panel; absent when it has none */
+  dockable?: string;
+}
+
+/** where each module lives in daily use. The dockable ids are dockables.ts component ids. */
+export const MODULE_LIVES: Readonly<Record<string, ModuleLives>> = {
+  "agent-loop": { label: "every chat" },
+  agents: { label: "the agent form", dockable: "agentform" },
+  browser: { label: "the browser panel", dockable: "browser" },
+  compactor: { label: "long chats" },
+  cron: { label: "the cron panel", dockable: "cron" },
+  delegate: { label: "subagent runs" },
+  developer: { label: "the developer panel", dockable: "developer" },
+  files: { label: "the files panel", dockable: "files" },
+  kanban: { label: "the kanban board", dockable: "kanban" },
+  mcp: { label: "the MCP panel", dockable: "mcp" },
+  memory: { label: "durable memory" },
+  notifications: { label: "the inbox panel", dockable: "notifications" },
+  observability: { label: "the logs panel", dockable: "observability" },
+  prompt: { label: "every chat's system prompt" },
+  provider: { label: "the model picker in the composer" },
+  server: { label: "the webui itself" },
+  skills: { label: "the skills panel", dockable: "skills" },
+  store: { label: "the chats sidebar", dockable: "sidebar" },
+  terminal: { label: "the terminal panel", dockable: "terminal" },
+  tools: { label: "the tools panel", dockable: "tools" },
+  trust: { label: "the approval cards" },
+  web: { label: "the web search and fetch tools" },
+};
+
+export function moduleLives(name: string): ModuleLives {
+  return MODULE_LIVES[name] ?? { label: "its own place" };
+}
+
+/** the Technical info switch: off by default, remembered per client. */
+export const TECH_INFO_STORAGE_KEY = "omega.settings-technical";
+
+export function parseTechInfo(raw: string | null): boolean {
+  return raw === "1" || raw === "true";
+}
+
+export function techInfoValue(on: boolean): string {
+  return on ? "1" : "0";
 }

@@ -254,25 +254,27 @@ test("the section FILTER keeps the class but prints no band (the section heads t
 const root = fileURLToPath(new URL("..", import.meta.url));
 const tab = readFileSync(`${root}/app/components/settings/SettingsTab.vue`, "utf8");
 
-test("the nav and the document both render the groups, in one order", () => {
+test("the column renders the four omega groups and every module; the document groups by surface", () => {
   assert.match(
     tab,
-    /const navGroups = computed<SurfaceGroup<NavCategory>\[\]>\(\(\) =>\s*groupBySurface\(/,
-    "the nav's groups are the pure bucketing",
+    /const omegaGroups: readonly OmegaGroup\[\] = OMEGA_GROUPS;/,
+    "the four omega groups come from the one data table",
   );
+  assert.match(tab, /v-for="group in omegaGroups"/, "the column prints the four groups");
+  assert.match(tab, /:data-group="group\.id"/, "each group row carries its id");
   assert.match(
     tab,
-    /const nav = computed<NavCategory\[\]>\(\(\) =>\s*navGroups\.value\.flatMap\(\(group\) => group\.items\)/,
-    "and the nav array IS the flattened groups - one order for jump links, document and spy",
+    /const moduleColumn = computed<ModuleColumnRow\[\]>\(\(\) =>\s*sortModuleRows\(moduleRows\.value\)/,
+    "every module row comes from GET /modules in the one server order",
   );
-  assert.match(tab, /v-for="group in navGroups"/, "the jump links print the group bands");
-  assert.match(tab, /v-for="group in docGroups"/, "the document prints them too");
-  assert.match(tab, /class="settings-nav-surface"/, "the nav band has its own class");
+  assert.match(tab, /v-for="row in moduleColumn"/, "the column prints every module");
+  assert.match(tab, /:data-module="row\.name"/, "each module row carries its wire name");
   assert.match(
     tab,
-    /v-if="group\.header && filterSection === null"\s+class="settings-surface-title">\{\{ group\.label \}\}/,
-    "the document band prints the group's own label, and only when the class carries one",
+    /v-for="pg in currentGroupPages"/,
+    "a clicked group shows its pages with their counts",
   );
+  assert.match(tab, /v-for="section in group\.items"/, "a clicked page renders its section");
   assert.match(
     tab,
     /const docGroups = computed<SurfaceGroup<DocSection>\[\]>\(\(\) =>\s*groupBySurface\(docSections\.value/,
@@ -303,12 +305,16 @@ test("MODULES then the What omega sends page are appended last - the nav entries
   );
 });
 
-test("the scroll-spy resolves the What omega sends page last, where the section now sits", () => {
-  assert.match(
-    tab,
-    /const spyOrder = computed<string\[\]>\(\(\) => \[\s*\.\.\.spyTargetIds\(docSections\.value\),\s*\.\.\.\(modulesShown\.value \? \[MODULES_CATEGORY\] : \[\]\),\s*\.\.\.\(sendsShown\.value \? \[SENDS_CATEGORY\] : \[\]\),/,
-    "the document sections ride in document order, MODULES then the What omega sends page last",
-  );
+test("the modules and sends pages render from the pick, after the grouped document", () => {
+  assert.match(tab, /const modulesShown = computed\(/, "one truth for the modules page");
+  assert.match(tab, /const sendsShown = computed\(/, "one truth for the sends page");
+  assert.match(tab, /v-if="modulesShown"/, "the modules page is gated on the pick");
+  assert.match(tab, /v-if="sendsShown"/, "the sends page is gated on the pick");
+  const docLoop = tab.indexOf('v-for="group in docGroups"');
+  const modulesBlock = tab.indexOf('class="settings-category settings-modules-category"');
+  const sendsBlock = tab.indexOf('class="settings-category settings-sends-category"');
+  assert.ok(docLoop > 0 && modulesBlock > docLoop, "the modules page sits after the knob document");
+  assert.ok(sendsBlock > modulesBlock, "the sends page sits after the modules page");
 });
 
 test("the group bands are styled as bands, not as a second pinned heading", () => {

@@ -212,6 +212,7 @@
     DOCK_TAB_TITLE_KEY,
     DOCK_DRAFT_FOCUS_KEY,
     containerViews,
+    findComponentTab,
     lastTabLocked as lastTabLockedIn,
     resolveSashPair,
     sectionKeyOf,
@@ -221,15 +222,21 @@
   import {
     COMPONENT_TITLES,
     DOCK_TAB_DESCRIPTION_KEY,
+    MODULE_FORM_TAB_OWNERS,
     clippedTabMenuItems,
     dockTabMenuItems,
     dockableIcon,
     dockableOf,
     hiddenTabMenuItems,
     isClosableTab,
+    moduleOwnership,
     type DockComponentName,
     type StripChip,
   } from "../composables/dockables";
+  import { modulePanels } from "../composables/module-panels.generated";
+  import { moduleTabs } from "../composables/module-tabs.generated";
+  import { jumpToSettingsSection } from "../composables/settingsJump";
+  import { moduleSelection } from "./settings/settingsNav";
   import { CONTEXT_MENU_KEY, type ContextMenuEntry, type ContextMenuItem } from "../composables/contextMenu";
   import { endGesture, onGestureEnd, tabDrag, tabDropTarget, zoneForPointer, zoneRectFractions, type DragZone, type TabChipRect, type TabDropTarget, type ZoneRect } from "../composables/dockdnd";
   import { splitFitsZone, paneMenuItems, type SplitDirection } from "../composables/panes";
@@ -350,6 +357,23 @@
     onTabClose(index);
   }
 
+  // SPEC 13: a module panel's tab menu carries one "Settings" row that opens the settings
+  // page with that panel's module picked. The owner map is the ONE join the module gate
+  // reads; the shell's form/config tabs name their module in MODULE_FORM_TAB_OWNERS.
+  const moduleOwner = moduleOwnership(modulePanels, moduleTabs);
+  function settingsModuleOf(component: string): string | null {
+    return moduleOwner.get(component) ?? MODULE_FORM_TAB_OWNERS[component] ?? null;
+  }
+  function openSettingsForModule(module: string): void {
+    jumpToSettingsSection(moduleSelection(module));
+    const found = findComponentTab(api.tree.value, "settings");
+    if (found) {
+      api.focus(found.paneId, found.index);
+      return;
+    }
+    api.openSingleton(api.ensureMainPane(), "settings");
+  }
+
   // The right-click SELECTS the tab it menus, so the verbs land on the tab the user pointed
   // at. The item closures capture that index, never the active tab. Hide is the secondary
   // sidebar's own axis: the strip keeps one chip, and that chip's right-click restores the rest.
@@ -357,11 +381,15 @@
     api.focus(props.node.id, index);
     const secondary = paneZone.value === "right";
     const tab = props.node.tabs[index];
+    const settingsModule = tab ? settingsModuleOf(tab.component) : null;
     void openRows(
       dockTabMenuItems(props.node, index, {
         close: () => api.closeTab(props.node.id, index),
         closeOthers: () => closeOtherTabs(index),
         lastTabLocked: lastTabLocked.value,
+        ...(settingsModule
+          ? { settings: () => openSettingsForModule(settingsModule) }
+          : {}),
         ...(secondary
           ? {
               hide: () => api.setTabHidden(props.node.tabs[index]!.component, true),

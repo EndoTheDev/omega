@@ -643,15 +643,20 @@ Everything else animates through `transition`, not keyframes.
   it, nothing opens one. The retired wake tab (it had its own registry id
   before the merge), the `canvas` host tab and the
   modules cockpit tab left the registry - the wake roster folded
-  into the left bar's chats list, the canvas renderer into the settings MODULES
-  section (`composables/canvas.ts` stays as the shared view-model store
+  into the left bar's chats list, the canvas renderer into the settings
+  MODULES page (`composables/canvas.ts` stays as the shared view-model store
   - snapshot GET /ui/canvas, delta merge, the action pipe, the toast
-    funnel), and the module lifecycle surface is CONFIGURATION, so it lives
-    in the settings tab's MODULES section (rows with live
-    toggles, the expandable tools/commands/panels detail, a module of the always-on tier
-    (server, agent-loop, provider, observability, notifications, prompt) as a chip - the toggle endpoint
-    refuses it at the seam; `/modules`,
-    `/extensions` and `/panels` open that section). The `tools` row carries
+    funnel), and the module lifecycle surface is CONFIGURATION: the settings
+    column lists every module with its switch (or its always-on chip), and
+    the Modules page under OMEGA > System carries the rows with live
+    toggles, the expandable tools/commands/panels detail, a module of the
+    always-on tier (server, agent-loop, provider, observability,
+    notifications, prompt) as a chip - the toggle endpoint refuses it at the
+    seam; `/modules`, `/extensions` and `/panels` open that page. The
+    Technical info switch (off by default, remembered in
+    `omega.settings-technical`) hides the Modules page's tools/commands lines
+    and always-on chips while it is off; row names and switches never depend
+    on it. The `tools` row carries
     the loop's four `toolcalls.*` built-ins in its expanded detail, marked
     "always on while the module is on" with no individual toggle: the tools
     switch is their master cut, and the row's own tool count stays the
@@ -659,7 +664,9 @@ Everything else animates through `transition`, not keyframes.
     main tab: the menubar gear beside the right-sidebar
     toggle opens it, it closes like any tab, and the boot retires a
     persisted inspector seat (`retireInspectorSettings`). The `+` menu
-    still carries no settings entry - the gear is the entry point.
+    still carries no settings entry - the gear is the entry point. A module
+    panel's dock tab menu carries one `Settings` row that opens the settings
+    page with that module picked.
 - **The runtime module gate**: a dockable whose pane body
   ships from a capsule's `ui/` dir is MODULE-OWNED, and the ownership map is
   DERIVED from the composition manifests (`modulePanels` + `moduleTabs`, the
@@ -1029,10 +1036,12 @@ default, so a title inside it drifts to the middle.
   in). The band's four action seats ride the kit's `BandButton`, the
   tree declares its row verbs through the injected `CONTEXT_MENU_KEY`
   (never the shell's opener), and the rows keep their 24px density law.
-  See the Files tab section below. Settings: `SettingsTab` (the
-  config knobs as a dock-tab singleton; the theme picker is TWO knobs -
-  color mode and the custom theme; model slots ride
-  `ModelField`, the BandSelect listbox with capability filters).
+  See the Files tab section below. Settings: `SettingsTab` (the left column -
+  search, the four omega groups, every module with its switch - and the picked
+  group, module or page on the right; a dock-tab singleton; the theme picker is
+  TWO knobs - color mode and the custom theme; model slots ride `ModelField`,
+  the BandSelect listbox with capability filters; `docs/webui-tabs.md` is the
+  pane reference).
   Terminal view: `harness/terminal/ui/TerminalTab` (the bottom-host PTY
   over the terminal module's routes; a fresh spawn lands in the
   resolved workspace - the focused chat session's pinned root rides

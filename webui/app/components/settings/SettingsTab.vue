@@ -8,15 +8,20 @@
       @keydown="onDrawerKey">
 
     <!--
-      the ONE-DOCUMENT law: selection never filters the document - it always shows every
-      knob and its description. Expansion follows SELECTION: a category discloses its
-      jump links only while it (or one of its subsections) is selected - one branch open,
-      no remembered toggle set.
+      the column law: the left column carries the search, the four groups of omega and
+      every module; a pick on the right shows that group, that module or that page.
     -->
     <div class="settings-filterbar">
-      <SearchInput
-        v-model="query"
-        placeholder="filter settings" />
+      <span class="settings-band-name">Settings</span>
+      <div class="settings-tech">
+        <span class="settings-tech-label">Technical info</span>
+        <TogglePill
+          class="settings-tech-toggle"
+          :state="technicalInfo"
+          label="Technical info"
+          hint="show the lines about tools and commands"
+          @click="toggleTechnicalInfo()" />
+      </div>
       <BandButton
         class="settings-modified"
         :class="{ on: modifiedOnly }"
@@ -100,55 +105,94 @@
         class="settings-nav"
         :class="{ drawer: narrow }"
         aria-label="settings categories">
-        <!-- the jump links group by surface class in SURFACE_ORDER - the SAME order the
-             document below takes, so this list and the document can never disagree
-             about where a section sits -->
-        <template v-for="group in navGroups" :key="'surface:' + group.surface">
-          <div v-if="group.header" class="settings-nav-surface">
-            {{ group.label }}
+        <div class="settings-nav-search">
+          <SearchInput
+            v-model="query"
+            placeholder="search settings" />
+        </div>
+        <template v-if="searching">
+          <div class="settings-nav-heading">SEARCH</div>
+          <button
+            v-for="hit in searchHits"
+            :key="hit.key"
+            class="settings-search-hit"
+            :data-key="hit.key"
+            type="button"
+            @click="openHit(hit)">
+            <span class="settings-nav-label">{{ hit.label }}</span>
+            <span class="settings-search-place">{{ hit.place }}</span>
+          </button>
+          <p v-if="searchHits.length === 0" class="settings-nav-empty">
+            no settings match
+          </p>
+        </template>
+        <template v-else-if="activeScope === null">
+          <div class="settings-nav-heading">OMEGA</div>
+          <button
+            v-for="group in omegaGroups"
+            :key="group.id"
+            class="settings-nav-cat settings-nav-group"
+            :class="{ active: activeGroupId === group.id }"
+            :data-group="group.id"
+            type="button"
+            @click="pickGroup(group.id)">
+            <span class="settings-nav-label">{{ group.label }}</span>
+            <span class="settings-nav-count">{{ groupCount(group) }}</span>
+          </button>
+          <div class="settings-nav-heading">
+            MODULES
+            <span class="settings-nav-count">{{ moduleColumn.length }}</span>
           </div>
-          <template v-for="cat in group.items" :key="cat.id">
-          <div class="settings-nav-row">
-            <BandButton
-              v-if="navChildren(cat).length"
-              class="settings-nav-chev"
-              :label="`${expandedIds.has(cat.id) ? 'collapse' : 'expand'} ${cat.label}`"
-              :aria-expanded="expandedIds.has(cat.id)"
-              @click="selectCategory(cat.id)">
-              <Icon class="settings-nav-chevron" name="chevron-down" :size="10" />
-            </BandButton>
+          <div
+            v-for="row in moduleColumn"
+            :key="row.name"
+            class="settings-nav-module"
+            :class="{
+              'module-off': row.state === 'disabled',
+              active: activeModuleName === row.name,
+            }"
+            :data-module="row.name">
+            <button
+              class="settings-nav-cat settings-nav-module-name"
+              :class="{ active: activeModuleName === row.name }"
+              type="button"
+              :aria-current="activeModuleName === row.name ? 'true' : undefined"
+              @click="pickModule(row.name)">
+              <span class="settings-nav-label">{{ row.label }}</span>
+            </button>
+            <TogglePill
+              v-if="seamAvailable && row.toggleable"
+              class="module-toggle"
+              :state="row.state === 'mounted'"
+              :disabled="moduleToggleBusy !== null"
+              :label="`${row.state === 'mounted' ? 'disable' : 'enable'} ${row.name}`"
+              :hint="moduleRowHint(row)"
+              @click="onModuleToggle(row, row.state !== 'mounted')" />
             <span
               v-else
-              class="settings-nav-chev-gap"
-              aria-hidden="true" />
-            <button
-              class="settings-nav-cat"
-              :class="{ active: selection === cat.id, dim: searching && !matchIds.has(cat.id), off: catOff(cat) !== '' }"
-              type="button"
-              :data-category="cat.id"
-              :aria-current="selection === cat.id ? 'true' : undefined"
-              @click="selectCategory(cat.id)">
-              <span class="settings-nav-label">{{ cat.label }}</span>
-              <span
-                v-if="catOff(cat)"
-                class="settings-nav-off"
-                :title="`the ${catOff(cat)} module is off`">off</span>
-              <span class="settings-nav-count">{{ categoryCount(cat) }}</span>
-            </button>
+              class="module-alwayson"
+              :title="`${row.name} is always on - the toggle endpoint refuses it`">always on</span>
           </div>
+          <p v-if="moduleToggleError" class="settings-nav-error">{{ moduleToggleError }}</p>
+        </template>
+        <template v-else>
+          <div class="settings-nav-heading">OMEGA</div>
           <button
-            v-for="sub in openChildren(cat)"
-            :key="cat.id + '/' + sub.id"
-            class="settings-nav-sub"
-            :class="{ active: selection === cat.id + '/' + sub.id, dim: searching && !matchIds.has(cat.id), off: catOff(cat) !== '' }"
+            v-for="cat in nav"
+            :key="cat.id"
+            class="settings-nav-cat settings-nav-page"
+            :class="{ active: selection === cat.id, off: catOff(cat) !== '' }"
+            :data-category="cat.id"
             type="button"
-            :data-category="cat.id + '/' + sub.id"
-            :aria-current="selection === cat.id + '/' + sub.id ? 'true' : undefined"
-            @click="selectCategory(cat.id + '/' + sub.id)">
-            <span class="settings-nav-label">{{ sub.label }}</span>
-            <span class="settings-nav-count">{{ sub.knobs.length }}</span>
+            :aria-current="selection === cat.id ? 'true' : undefined"
+            @click="pickPage(cat.id)">
+            <span class="settings-nav-label">{{ cat.label }}</span>
+            <span
+              v-if="catOff(cat)"
+              class="settings-nav-off"
+              :title="`the ${catOff(cat)} module is off`">off</span>
+            <span class="settings-nav-count">{{ categoryCount(cat) }}</span>
           </button>
-          </template>
         </template>
       </nav>
 
@@ -191,10 +235,96 @@
     <div
       ref="bodyEl"
       class="settings-body"
-      :class="{ 'settings-readonly': scopeReadOnly }"
-      @scroll.passive="onBodyScroll">
+      :class="{ 'settings-readonly': scopeReadOnly }">
+      <!-- the landing: nothing is picked; the four groups of omega stand ready to open.
+           An agent scope keeps its own pages column and never lands on omega's groups. -->
+      <div v-if="pickKind === null && !loadError && activeScope === null" class="settings-landing">
+        <h2 class="settings-page-title">Settings</h2>
+        <p class="settings-page-line">
+          A setting lives where the thing it changes lives. Pick a group or a module on the left.
+        </p>
+        <div class="settings-page-list">
+          <button
+            v-for="group in omegaGroups"
+            :key="group.id"
+            class="settings-page-row settings-landing-row"
+            :data-group="group.id"
+            type="button"
+            @click="pickGroup(group.id)">
+            <span class="settings-page-name">{{ group.label }}</span>
+            <span class="settings-page-line">{{ group.line }}</span>
+            <span class="settings-page-count">{{ groupCount(group) }}</span>
+          </button>
+        </div>
+      </div>
+      <!-- a picked group: its pages with their counts -->
+      <div
+        v-else-if="pickKind === 'group'"
+        class="settings-group-page"
+        :data-group="pickId">
+        <h2 class="settings-page-title">{{ currentGroup?.label }}</h2>
+        <p class="settings-page-line">{{ currentGroup?.line }}</p>
+        <div class="settings-page-list">
+          <button
+            v-for="pg in currentGroupPages"
+            :key="pg.id"
+            class="settings-page-row"
+            :data-page="pg.id"
+            :class="{ off: pageOff(pg.id) !== '' }"
+            type="button"
+            @click="pickPage(pg.id)">
+            <span class="settings-page-name">{{ pg.label }}</span>
+            <span class="settings-page-line">{{ pg.line }}</span>
+            <span class="settings-page-count">{{ pg.count }}</span>
+          </button>
+        </div>
+      </div>
+      <!-- a picked module: its name, description, state, daily place and options -->
+      <div
+        v-else-if="pickKind === 'module'"
+        class="settings-module-page"
+        :data-module="pickId">
+        <h2 class="settings-page-title">{{ currentModule?.label ?? pickId }}</h2>
+        <p v-if="currentModule?.description" class="settings-page-line">
+          {{ currentModule.description }}
+        </p>
+        <div class="settings-module-facts">
+          <div class="settings-fact" data-fact="state">
+            <span class="settings-fact-text">
+              <span class="settings-fact-label">The module is {{ moduleStateWord }}</span>
+              <span class="settings-fact-line">{{ moduleStateLine }}</span>
+            </span>
+            <TogglePill
+              v-if="seamAvailable && currentModule?.toggleable"
+              class="module-toggle"
+              :state="currentModule?.state === 'mounted'"
+              :disabled="moduleToggleBusy !== null"
+              :label="`${currentModule?.state === 'mounted' ? 'disable' : 'enable'} ${pickId}`"
+              :hint="currentModule ? moduleRowHint(currentModule) : ''"
+              @click="toggleFromPage(currentModule?.state !== 'mounted')" />
+            <span
+              v-else
+              class="module-alwayson"
+              :title="`${pickId} is always on - the toggle endpoint refuses it`">always on</span>
+          </div>
+          <div class="settings-fact" data-fact="lives">
+            <span class="settings-fact-text">
+              <span class="settings-fact-label">It lives with {{ currentLives.label }}</span>
+              <span class="settings-fact-line">the place where you use the module day by day</span>
+            </span>
+            <BandButton
+              v-if="currentLives.dockable"
+              class="settings-lives-open"
+              :label="`open ${currentLives.label}`"
+              @click="openLivesPanel()">open</BandButton>
+          </div>
+        </div>
+        <p v-if="moduleOptionsMissing" class="settings-no-options">
+          this module has no setting of its own
+        </p>
+      </div>
       <p
-      v-if="!loadError && totalCount === 0 && !modulesShown && !sendsShown"
+      v-if="!loadError && pickKind !== null && pickKind !== 'group' && totalCount === 0 && !modulesShown && !sendsShown && !moduleOptionsMissing"
       class="settings-empty">
         {{ emptyText }}
       </p>
@@ -255,7 +385,8 @@
              reset in a browser tab -->
         <div
           v-if="knob.type === 'toggle' && !desktopWindowOwnedKnob(knob.key)"
-          class="setting-row setting-toggle">
+          class="setting-row setting-toggle"
+          :data-knob="knob.key">
           <label class="setting-toggle-main">
             <input
               type="checkbox"
@@ -279,7 +410,7 @@
               @click.stop.prevent="resetKnob(owner(knob), knob)">reset</BandButton>
           </span>
         </div>
-        <div v-else-if="knob.type !== 'toggle'" class="setting-item">
+        <div v-else-if="knob.type !== 'toggle'" class="setting-item" :data-knob="knob.key">
           <div class="setting-head">
             <span>{{ knob.label }}</span>
             <span class="setting-badges">
@@ -372,11 +503,8 @@
     </section>
     </template>
     <!--
-      the MODULES section and the "What omega sends" page are the pane's TAIL, in
-      that order, and their nav entries (settingsNav's modulesNavCategory and
-      sendsNavCategory) are jump links like any other: they carry .settings-category +
-      data-section, so the jump/anchor/spy machinery treats them the same. No row
-      is a knob, so a live query or "modified only" HIDES the sections.
+      the MODULES page and the "What omega sends" page each render from their own page
+      pick, after the grouped document; neither is a knob section.
     -->
     <section
       v-if="modulesShown"
@@ -389,6 +517,7 @@
       </h2>
       <ModulesSection
         :narrow="narrow"
+        :technical="technicalInfo"
         @count="moduleCount = $event"
         @open-module="(moduleId: string) => emit('open-module', moduleId)" />
     </section>
@@ -488,10 +617,12 @@
     scopeConfigDiff,
     scopeKnobDiffersFromMain,
     settingsDiff,
+    toggleNote,
     updateAgentConfig,
     valuesEqual,
     themePickOptions,
     colorModeOptions,
+    type ModuleRow,
     type SettingGroup,
     type SettingKnob,
     type SettingsPayload,
@@ -519,41 +650,37 @@
   import {
     NAV_STORAGE_KEY,
     MODULES_CATEGORY,
+    OMEGA_GROUPS,
     SENDS_CATEGORY,
-    anchorSelection,
+    TECH_INFO_STORAGE_KEY,
     buildNav,
     categoryCount,
-    clampEndFollow,
-    clampedRange,
+    columnHits,
     documentFor,
-    expandedCategoryIds,
     groupBySurface,
-    matchingCategoryIds,
+    groupPages,
+    groupSelection,
+    moduleLives,
     moduleOffName,
+    modulePageIds,
+    moduleSelection,
     modulesNavCategory,
-    sendsNavCategory,
-    paneScrollIsUser,
-    paneScrollOwns,
-    paneScrollSettle,
-    paneScrollSettled,
+    pagePlace,
+    parsePick,
     parseSelection,
     parseSettingsSection,
-    resolveSelection,
-    sectionFilter,
-    selectionId,
+    parseTechInfo,
+    resolvePick,
+    sendsNavCategory,
     selectionLost,
-    spyAnchorMayWrite,
-    spyTargetIds,
-    buildSpyTargets,
-    targetSection,
+    techInfoValue,
     withSettingsSection,
     withSubgroups,
-    type ClampHold,
+    type ColumnHit,
     type DocSection,
+    type GroupPageRow,
     type NavCategory,
-    type NavSubgroup,
-    type PaneScrollState,
-    type SpyAnchorTrace,
+    type OmegaGroup,
     type SurfaceGroup,
   } from "./settingsNav";
   import ModulesSection from "./ModulesSection.vue";
@@ -561,13 +688,21 @@
   import WhatOmegaSends from "./WhatOmegaSends.vue";
   import { useSettingsJump } from "~/composables/settingsJump";
   import { useNarrow } from "~/composables/narrow";
-  import { commitModuleToggle, loadModules, modulesKnown, modulesOff } from "~/composables/moduleState";
+  import {
+    commitModuleToggle,
+    loadModules,
+    moduleRows,
+    modulesKnown,
+    modulesOff,
+  } from "~/composables/moduleState";
+  import { moduleLabel, sortModuleRows } from "../shell/extensionsRows";
   import { openContextMenu } from "~/composables/contextMenu";
   import { settingsMenuItems } from "./settingsMenu";
   import { DEFAULT_TOOL_DISPLAY, type ToolDisplay } from "~/composables/toolDisplay";
   import { DEFAULT_THINKING_DISPLAY, type ThinkingDisplay } from "~/composables/thinkingDisplay";
-  import Icon from "../ui/Icon.vue";
   import BandButton from "../ui/BandButton.vue";
+  import TogglePill from "../ui/TogglePill.vue";
+  import Icon from "../ui/Icon.vue";
   import WorkspaceSelect from "../chat/WorkspaceSelect.vue";
   import {
     DEFAULT_BOTTOM_WIDTH_MODE,
@@ -702,7 +837,6 @@
   );
 
   onMounted(() => {
-    bindIntent(rootEl.value);
     // one always-attached outside-click listener, guarded by the open state, so
     // opening/closing never juggles registrations
     document.addEventListener("click", onDocumentClick);
@@ -720,12 +854,11 @@
     try {
       applyPayload(await fetchSettings());
       refreshModelCatalog();
-      // the document exists only once the payload does, so the anchor restores HERE and
-      // the spy arms over the rendered sections (a save round-trip re-arms, never restores)
+      // the document exists only once the payload does, so the anchor restores HERE (a
+      // save round-trip re-arms, never restores)
       void nextTick(() => {
         restoreAnchor();
-        syncSpy();
-        // a palette jump that arrived before this payload lands HERE.
+        // a palette jump or the dock menu's Settings row that arrived before this payload lands HERE.
         applyJump();
       });
     } catch (err) {
@@ -910,35 +1043,6 @@
   const isPathKnob = (knob: SettingKnob) =>
     knob.key === "server.default_workspace";
 
-  // the curated first group: membership is DATA (one line to change), and each entry is
-  // picked BY KEY out of the loaded registry - the SAME knob objects, no clone and no
-  // second fetch - so an edit writes the draft map / emits exactly as the origin row does.
-  const COMMONLY_USED_KEYS = [
-    "provider.model_name",
-    "provider.vision_model",
-    "provider.title_model",
-    "provider.approvals_model",
-    "provider.compaction_model",
-    "provider.summarizer_model",
-    "provider.skills_model",
-    "chat.theme",
-    "chat.color_mode",
-  ];
-
-  const commonlyUsedGroup = computed<SettingGroup | null>(() => {
-    // the chat group's knobs are rebuilt per render, so the lookup map
-    // is built from the live groups every time - never a stale copy
-    const byKey = new Map<string, SettingKnob>();
-    for (const group of [chatGroup.value, dockGroup.value, ...groups.value])
-      for (const knob of group.knobs) byKey.set(knob.key, knob);
-    const knobs = COMMONLY_USED_KEYS.map((key) => byKey.get(key)).filter(
-      (knob): knob is SettingKnob => knob !== undefined,
-    );
-    // a registry carrying none of the keys (an older server, a 501 seam) renders nothing
-    if (knobs.length === 0) return null;
-    return { key: "common", label: "Commonly Used", knobs };
-  });
-
 
   // mainValues / mainKnobByKey read the MAIN registry only: chat/dock are client state
   // and can never be an agent knob, so one vocabulary serves both tabs.
@@ -1026,10 +1130,7 @@
   const allGroups = computed<SettingGroup[]>(() => {
     // an agent tab's ONE source is the scope's four groups
     if (activeScope.value !== null) return scopeGroups.value;
-    // the curated group is ALWAYS in the list - the nav must keep its shape; the
-    // duplicate-row risk is answered in documentFor, which skips it under a live query.
     return [
-      ...(commonlyUsedGroup.value ? [commonlyUsedGroup.value] : []),
       chatGroup.value,
       dockGroup.value,
       ...developerSwitchers.value,
@@ -1057,27 +1158,130 @@
     ownerMap.value.get(knob.key) ?? { key: "", label: "", knobs: [] };
 
   // The nav builds itself from the per-knob subgroup DATA; empty categories never enter.
-  // The MODULES entry is APPENDED - a document section pinned at the tail - and its count
-  // is the live row total the section reports. The "What omega sends" page is appended
-  // after it, the same shape: a section that is not knobs, reporting its row count.
-  // The sections are GROUPED by surface class, and those groups decide the order as well
-  // as the headers: `nav` is the flattened group list, so jump links, document and spy
-  // all walk ONE order.
+  // The MODULES entry is APPENDED (a page, not knobs) and its count is the live row total
+  // the section reports; the "What omega sends" page closes the list the same way.
   const moduleCount = ref(0);
   const sendsCount = ref(0);
-  const navGroups = computed<SurfaceGroup<NavCategory>[]>(() =>
-    groupBySurface(
-      [
-        ...buildNav(withSubgroups(allGroups.value)),
-        modulesNavCategory(moduleCount.value),
-        sendsNavCategory(sendsCount.value),
-      ],
-      (cat) => cat.surface,
-    ),
+  const nav = computed<NavCategory[]>(() => [
+    ...buildNav(withSubgroups(allGroups.value)),
+    modulesNavCategory(moduleCount.value),
+    sendsNavCategory(sendsCount.value),
+  ]);
+
+  // THE LEFT COLUMN: search, the four groups of omega, then every module with its switch.
+  // The module order is the one server rule (always-on first, then switchable, each
+  // name-ascending) read through sortModuleRows - never a second copy.
+  type ModuleColumnRow = ModuleRow & { label: string };
+  const moduleColumn = computed<ModuleColumnRow[]>(() =>
+    sortModuleRows(moduleRows.value).map((row) => ({ ...row, label: moduleLabel(row.name) })),
   );
-  const nav = computed<NavCategory[]>(() =>
-    navGroups.value.flatMap((group) => group.items),
+  // a host with no toggle seam answers 501 on GET /modules: the store stays empty and
+  // no row renders; every row that renders came from the seam, so its switch is live.
+  const seamAvailable = computed(() => moduleRows.value.length > 0);
+  const omegaGroups: readonly OmegaGroup[] = OMEGA_GROUPS;
+  const groupCounts = computed<Record<string, number>>(() => ({
+    modules: moduleCount.value || moduleRows.value.length,
+    sends: sendsCount.value,
+  }));
+  const groupCount = (group: OmegaGroup): number =>
+    groupPages(group, nav.value, groupCounts.value).reduce((n, page) => n + page.count, 0);
+
+  // selection is what the USER picked: "group:<id>", "module:<name>", a page id, or null.
+  const selection = ref<string | null>(null);
+  const pick = computed(() => parsePick(selection.value));
+  const pickKind = computed(() => pick.value.kind);
+  const pickId = computed(() => pick.value.id);
+  const activeGroupId = computed<string | null>(() => {
+    const p = pick.value;
+    if (p.kind === "group") return p.id;
+    if (p.kind === "page") {
+      const place = pagePlace(p.id);
+      if (place.kind === "group") return place.id;
+    }
+    return null;
+  });
+  const activeModuleName = computed<string | null>(() => {
+    const p = pick.value;
+    if (p.kind === "module") return p.id;
+    if (p.kind === "page") {
+      const place = pagePlace(p.id);
+      if (place.kind === "module") return place.id;
+    }
+    return null;
+  });
+  const currentGroup = computed<OmegaGroup | null>(() =>
+    pick.value.kind === "group"
+      ? OMEGA_GROUPS.find((g) => g.id === pick.value.id) ?? null
+      : null,
   );
+  const currentGroupPages = computed<GroupPageRow[]>(() => {
+    const group = currentGroup.value;
+    if (!group) return [];
+    const rows = groupPages(group, nav.value, groupCounts.value);
+    if (!modifiedOnly.value) return rows;
+    const out: GroupPageRow[] = [];
+    for (const row of rows) {
+      const cat = nav.value.find((c) => c.id === row.id);
+      if (!cat || cat.knobs.length === 0) continue;
+      const count = cat.knobs.filter((knob) => knobModified(knob)).length;
+      if (count > 0) out.push({ ...row, count });
+    }
+    return out;
+  });
+  const currentModule = computed<ModuleColumnRow | null>(() => {
+    if (pick.value.kind !== "module") return null;
+    const row = moduleColumn.value.find((r) => r.name === pick.value.id);
+    if (row) return row;
+    const raw = moduleRows.value.find((r) => r.name === pick.value.id);
+    return raw ? { ...raw, label: moduleLabel(raw.name) } : null;
+  });
+  const currentLives = computed(() => moduleLives(pickId.value));
+  const moduleOptionsMissing = computed(
+    () => pick.value.kind === "module" && modulePageIds(pickId.value, nav.value).length === 0,
+  );
+  const moduleStateWord = computed(() => {
+    const row = currentModule.value;
+    if (!row) return "on";
+    if (!row.toggleable) return "always on";
+    return row.state === "mounted" ? "on" : "off";
+  });
+  const moduleStateLine = computed(() => {
+    const row = currentModule.value;
+    if (row && !row.toggleable) return "this module cannot be switched off";
+    return "off stops its tools, its commands and its page";
+  });
+  const moduleRowHint = (row: ModuleRow): string => toggleNote(row, row.state !== "mounted");
+  const moduleToggleBusy = ref<string | null>(null);
+  const moduleToggleError = ref<string | null>(null);
+  async function onModuleToggle(row: ModuleRow, enable: boolean) {
+    if (moduleToggleBusy.value !== null) return;
+    moduleToggleBusy.value = row.name;
+    moduleToggleError.value = null;
+    try {
+      await commitModuleToggle(row.name, enable);
+    } catch (err) {
+      moduleToggleError.value = err instanceof Error ? err.message : String(err);
+      try {
+        await loadModules();
+      } catch {
+        // the refusal line already names what failed; the store keeps its last state
+      }
+    } finally {
+      moduleToggleBusy.value = null;
+    }
+  }
+  const pageOff = (pageId: string): string => {
+    const cat = nav.value.find((c) => c.id === parseSelection(pageId).category);
+    return cat ? catOff(cat) : "";
+  };
+  function toggleFromPage(enable: boolean) {
+    const row = currentModule.value;
+    if (row) void onModuleToggle(row, enable);
+  }
+  function openLivesPanel() {
+    const dockable = currentLives.value.dockable;
+    if (dockable) emit("open-module", dockable);
+  }
 
   // THE OFF STATE of an entry. The pane reads the SAME module-state store the modules
   // section and the dock's runtime gate read: one copy, no polling. A module that is off
@@ -1111,13 +1315,6 @@
       moduleBusy.value = null;
     }
   }
-
-  // a domain whose knobs all land in ONE child shows no child jump link.
-  const navChildren = (cat: NavCategory): NavSubgroup[] =>
-    cat.subgroups.length > 1 ? cat.subgroups : [];
-
-  // selection is state the USER sets and clears - never a pure read of the scroll.
-  const selection = ref<string | null>(null);
 
   const drawerOpen = ref(false);
 
@@ -1181,141 +1378,7 @@
     }
   }
 
-  // EXPANSION IS DERIVED FROM THE SELECTION: no collapsed set, no per-parent toggle and
-  // nothing remembered - so "what is open" and "where I am" can never disagree.
-  const expandedIds = computed<ReadonlySet<string>>(() =>
-    expandedCategoryIds(
-      selection.value,
-      searching.value ? matchIds.value : null,
-    ),
-  );
-  const openChildren = (cat: NavCategory): NavSubgroup[] =>
-    expandedIds.value.has(cat.id) ? navChildren(cat) : [];
-
   const bodyEl = ref<HTMLElement | null>(null);
-  // id -> element for BOTH levels, rebuilt whenever the document changes (a query, a
-  // scope), so a filtered-away section can never leave a stale target behind.
-  const spyNodes = new Map<string, HTMLElement>();
-  // The observer starts SHUT.
-  let spyLocked = true;
-  let spyTimer: ReturnType<typeof setTimeout> | undefined;
-
-  function lockSpy(ms?: number) {
-    spyLocked = true;
-    if (spyTimer !== undefined) clearTimeout(spyTimer);
-    spyTimer = undefined;
-    if (ms !== undefined) {
-      spyTimer = setTimeout(() => {
-        spyLocked = false;
-        spyTimer = undefined;
-        clampOnLockEnd();
-        settleSpyIfIdle();
-      }, ms);
-    }
-  }
-  function unlockSpy() {
-    if (spyTimer !== undefined) clearTimeout(spyTimer);
-    spyTimer = undefined;
-    spyLocked = false;
-    clampOnLockEnd();
-  }
-
-  // The pane's OWN scrolls. A scrollbar drag, an AT scroll and a programmatic scrollTop
-  // dispatch NONE of INTENT_EVENTS in Chromium, so gating the release on that list left
-  // such a scroll unclamped and the spy unmoved. A duration guess is wrong twice; the gap
-  // timer answers both: the events stop, the scroll is over, the clamp re-measures.
-  const PANE_SCROLL_GAP_MS = 400;
-  // a frame or two of settle: the animation's own trailing repeats must not release.
-  const PANE_SETTLE_GRACE_MS = 200;
-  let paneScroll: PaneScrollState = { target: null, graceUntil: 0, intent: false };
-  let paneScrollTimer: ReturnType<typeof setTimeout> | undefined;
-  function nowMs(): number {
-    return typeof performance !== "undefined" ? performance.now() : Date.now();
-  }
-  function armPaneSettle() {
-    if (paneScrollTimer !== undefined) clearTimeout(paneScrollTimer);
-    paneScrollTimer = setTimeout(() => {
-      paneScrollTimer = undefined;
-      if (paneScroll.target === null) return;
-      paneScroll = paneScrollSettle(nowMs(), PANE_SETTLE_GRACE_MS);
-      // the pane's own scroll is over: hold it to its section again, so an interrupted
-      // animation cannot strand it outside the range
-      if (clampId.value) scheduleClamp();
-      settleSpyIfIdle();
-    }, PANE_SCROLL_GAP_MS);
-  }
-  function endPaneScroll() {
-    paneScroll = { target: null, graceUntil: 0, intent: false };
-    if (paneScrollTimer !== undefined) clearTimeout(paneScrollTimer);
-    paneScrollTimer = undefined;
-  }
-  function notePaneScroll(root: HTMLElement, top: number, intent = false) {
-    const limit = Math.max(root.scrollHeight - root.clientHeight, 0);
-    paneScroll = { target: Math.min(Math.max(top, 0), limit), graceUntil: 0, intent };
-    armPaneSettle();
-  }
-  /** true while a scroll event still belongs to a scroll the pane issued itself */
-  function paneOwnScroll(): boolean {
-    const now = nowMs();
-    if (paneScrollIsUser(paneScroll, now)) return false;
-    if (paneScroll.target !== null) armPaneSettle();
-    return true;
-  }
-
-  // The spy may move the HIGHLIGHT on any delivery, but the remembered anchor is "the
-  // section the user actually scrolled to": a delivery armed by a geometry change (a
-  // resize, a reflow, the clamp's own re-snap) resolves a different id and must not
-  // overrule it.
-  let anchorTrace: SpyAnchorTrace = { userScrollAt: 0, geometryAt: 0, wroteAt: 0 };
-
-  function collectSpyTargets(root: HTMLElement) {
-    spyNodes.clear();
-    // SECTIONS answer first: a flat or one-child category renders one unheaded block.
-    const targets = buildSpyTargets<HTMLElement>({
-      querySelectorAll: (selector) => root.querySelectorAll<HTMLElement>(selector),
-    });
-    for (const [id, node] of targets) spyNodes.set(id, node);
-  }
-
-  function reducedMotion(): boolean {
-    return (
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    );
-  }
-
-  /** the height of the sticky heading a target sits UNDER: a block scrolled to exactly 0
-      would paint its first rows behind it. */
-  function pinnedHeadingHeight(node: HTMLElement): number {
-    const section = node.closest(".settings-category");
-    const heading = section?.querySelector<HTMLElement>(".settings-section-title");
-    return heading ? heading.offsetHeight : 0;
-  }
-
-  function scrollToAnchor(id: string | null) {
-    const root = bodyEl.value;
-    if (!root) return;
-    const behavior: ScrollBehavior = reducedMotion() ? "auto" : "smooth";
-    const node = id
-      ? spyNodes.get(id) ?? spyNodes.get(parseSelection(id).category)
-      : null;
-    if (!node) {
-      notePaneScroll(root, 0, true);
-      root.scrollTo({ top: 0, behavior });
-      return;
-    }
-    // a SECTION lands with its own heading exactly at the top: the clear is measured from
-    // the SAME box closest resolved, so a target answering for its own section never
-    // subtracts the heading it is meant to sit under.
-    const section = targetSection(node);
-    const isBlock = node !== section;
-    const rootTop = root.getBoundingClientRect().top;
-    const delta = node.getBoundingClientRect().top - rootTop;
-    const clear = isBlock ? pinnedHeadingHeight(node) : 0;
-    notePaneScroll(root, root.scrollTop + delta - clear, true);
-    root.scrollTo({ top: root.scrollTop + delta - clear, behavior });
-  }
 
   function persistAnchor(id: string | null) {
     try {
@@ -1328,37 +1391,57 @@
     }
   }
 
-  /**
-   * first click selects, expands and jumps; the second releases. The release must not
-   * depend on where the spy's highlight landed - it moves onto a block while the user
-   * scrolls INSIDE a selected category.
-   */
-  function selectCategory(id: string) {
-    const picked = parseSelection(id);
-    if (
-      selection.value === id ||
-      (picked.subgroup === null && clampId.value === picked.category)
-    ) {
-      deselect();
-      return;
-    }
+  // THE PICK: one click on the column opens that group, module or page on the right. A
+  // pick is remembered as the anchor and written into the URL, so a reload and a deep
+  // link land on it.
+  function choose(id: string) {
     selection.value = id;
-    // a REAL selection clamps the pane to its category; the spy's highlight never does.
-    clampId.value = picked.category;
     persistAnchor(id);
-    // the observer must not fight the smooth scroll it just started
-    lockSpy(650);
-    void nextTick(() => scrollToAnchor(id));
+    writeUrlSection(id);
     if (narrow.value) closeDrawer();
+    if (bodyEl.value) bodyEl.value.scrollTop = 0;
+  }
+  function pickGroup(id: string) {
+    choose(groupSelection(id));
+  }
+  function pickModule(name: string) {
+    choose(moduleSelection(name));
+  }
+  function pickPage(id: string) {
+    choose(id);
   }
 
-  function deselect() {
-    selection.value = null;
-    clampId.value = null;
-    persistAnchor(null);
-    lockSpy(); // stays shut until the NEXT real scroll
-    scrollToAnchor(null);
-    if (narrow.value) closeDrawer();
+  // a search hit opens the page that holds the setting and lands the row in view
+  function openHit(hit: ColumnHit) {
+    query.value = "";
+    choose(hit.page);
+    void nextTick(() => {
+      const root = bodyEl.value;
+      if (!root) return;
+      const row = root.querySelector<HTMLElement>(`[data-knob="${hit.key}"]`);
+      if (!row) return;
+      root.scrollTop =
+        root.scrollTop + row.getBoundingClientRect().top - root.getBoundingClientRect().top - 48;
+    });
+  }
+
+  // THE TECHNICAL INFO SWITCH: off by default, remembered per client. Off hides the lines
+  // about tools and commands and the always-on chips of the Modules page.
+  function readTechnicalInfo(): boolean {
+    try {
+      return parseTechInfo(localStorage.getItem(TECH_INFO_STORAGE_KEY));
+    } catch {
+      return false;
+    }
+  }
+  const technicalInfo = ref(readTechnicalInfo());
+  function toggleTechnicalInfo() {
+    technicalInfo.value = !technicalInfo.value;
+    try {
+      localStorage.setItem(TECH_INFO_STORAGE_KEY, techInfoValue(technicalInfo.value));
+    } catch {
+      // private mode / quota: the switch still holds for this session
+    }
   }
 
   const pendingJump = useSettingsJump();
@@ -1366,26 +1449,10 @@
   function applyJump(): boolean {
     const id = pendingJump.value;
     if (!id) return false;
-    // a SECTION FILTER from an earlier click can be hiding the palette's target.
-    const blocking = filterSection.value;
-    if (blocking !== null && blocking !== id) {
-      selection.value = null;
-      clampId.value = null; // the URL drops its section with it
-      lockSpy();
-      void nextTick(() => {
-        applyJump();
-      });
-      return false;
-    }
-    // a non-knob section the filter hid has no node to land on
-    if (id === MODULES_CATEGORY && !modulesShown.value) return false;
-    if (id === SENDS_CATEGORY && !sendsShown.value) return false;
-    const root = bodyEl.value;
-    if (!root || !root.querySelector(`.settings-category[data-section="${id}"]`)) {
-      return false;
-    }
+    const resolved = resolvePick(nav.value, id);
+    if (!resolved) return false;
     pendingJump.value = null;
-    selectCategory(id);
+    choose(resolved);
     return true;
   }
 
@@ -1394,160 +1461,6 @@
     void nextTick(() => {
       applyJump();
     });
-  });
-
-  const INTENT_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"];
-  let intentTarget: HTMLElement | null = null;
-  const noteUserIntent = () => {
-    // input INTERRUPTS the pane's own animation.
-    endPaneScroll();
-    unlockSpy();
-    // the gesture is ALSO the trigger a scroll EVENT cannot give.
-    if (clampId.value) scheduleClamp();
-  };
-  function bindIntent(el: HTMLElement | null) {
-    if (intentTarget === el) return;
-    if (intentTarget) {
-      for (const type of INTENT_EVENTS)
-        intentTarget.removeEventListener(type, noteUserIntent);
-      intentTarget = null;
-    }
-    if (!el) return;
-    intentTarget = el;
-    for (const type of INTENT_EVENTS)
-      el.addEventListener(type, noteUserIntent, { passive: true });
-  }
-
-  // the document scroll position a cleared query must give back
-  let lastDocScrollTop = 0;
-  function onBodyScroll() {
-    if (!searching.value && bodyEl.value) lastDocScrollTop = bodyEl.value.scrollTop;
-    // a scroll the pane did not issue IS the user's hand, whatever event started it: the
-    // spy answers a scrollbar drag or an AT scroll exactly like a wheel
-    if (bodyEl.value && !paneOwnScroll()) {
-      unlockSpy();
-      // and it is the ONLY kind of scroll that may rewrite the remembered anchor
-      anchorTrace.userScrollAt = nowMs();
-    }
-    if (clampId.value) scheduleClamp();
-  }
-
-  // the SELECTED-SECTION scroll clamp. A RESTORED anchor does not clamp: the spy writes
-  // the remembered id too, so reopening must never trap a scroll in a section the user
-  // merely scrolled past. A URL section is the one restore that DOES clamp.
-  const clampId = ref<string | null>(null);
-  let clampObserver: ResizeObserver | null = null;
-  let clampFrame = 0;
-  // the end the clamp last left the pane ON (and where it left it).
-  let clampHold: ClampHold | null = null;
-
-  /** the CATEGORY section a selection clamps to - the box carrying the sticky heading; a
-      block jump inside it still lands clear of that heading. */
-  function clampNode(id: string): HTMLElement | null {
-    const root = bodyEl.value;
-    if (!root) return null;
-    const category = parseSelection(id).category;
-    return (
-      spyNodes.get(category) ??
-      // SECTIONS only: a flat or one-child category's single block repeats the id.
-      root.querySelector<HTMLElement>(
-        `.settings-category[data-section="${category}"]`,
-      )
-    );
-  }
-
-  /** holds scrollTop inside the selected section's range. It runs on the event, the
-      frame, the resize and the gesture (noteUserIntent): a pass that never runs leaves a
-      window measured from a still-moving box as the last word. */
-  function applyClamp() {
-    // a programmatic jump is intent, not the user's hand: the pane's OWN scroll is the
-    // ONE suppression, so a jump or a deselect's return-to-top is never fought.
-    const root = bodyEl.value;
-    if (!root) return;
-    const id = clampId.value;
-    if (!id) return;
-    // a section a live query or `modified only` filtered out has no node to measure
-    const node = clampNode(id);
-    if (!node) return;
-    const [min, max] = clampedRange({
-      top: node.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop,
-      height: node.offsetHeight,
-      viewport: root.clientHeight,
-      content: root.scrollHeight,
-    });
-    const now = root.scrollTop;
-    // the suppression, asked AFTER the live measurement: only the pane's own DELIBERATE
-    // landing is exempt, never the clamp's own re-snap (its dropped pass would leave a
-    // stale window in place)
-    if (paneScrollOwns(paneScroll)) return;
-    // the end is the ONE side of the window the bound cannot follow BOTH ways.
-    const follow = clampEndFollow(now, clampHold, max);
-    const next = follow ?? Math.min(Math.max(now, min), max);
-    // the pane rests ON the end (or was put there by this pass). Any other resting
-    // place clears the record - a parked pane never follows.
-    clampHold = Math.abs(next - max) < 1 ? { at: next, max } : null;
-    // COMPARE BEFORE ASSIGNING. Sub-pixel positions never settle exactly.
-    if (Math.abs(next - now) < 1) return;
-    // the re-snap is the PANE's own scroll: noting it keeps the event out of the spy's
-    // anchor gate, so a clamp can never arm an anchor write.
-    notePaneScroll(root, next);
-    root.scrollTop = next;
-  }
-
-  /** The clamp lands on the EVENT and again on the frame: an occluded tab throttles
-      requestAnimationFrame to nothing, and the pane would keep a scroll it was never
-      allowed to rest. */
-  function scheduleClamp() {
-    applyClamp();
-    if (clampFrame) return;
-    clampFrame = requestAnimationFrame(() => {
-      clampFrame = 0;
-      applyClamp();
-    });
-  }
-
-  /** clampOnLockEnd: a lock LIFTING is not free scroll. A same-value instant request fires
-      no event, and the intent event that ends the pane's own tracking clears the settle
-      timer that would have re-measured - so one pass runs against where the pane actually
-      sits. Do NOT shorten the timed lock: it keeps the observer from fighting the smooth
-      scroll it started. */
-  function clampOnLockEnd() {
-    if (clampId.value) scheduleClamp();
-  }
-
-  function observeClamp() {
-    if (typeof ResizeObserver === "undefined") return;
-    if (!clampObserver) clampObserver = new ResizeObserver(() => applyClamp());
-    clampObserver.disconnect();
-    const root = bodyEl.value;
-    const id = clampId.value;
-    if (!root || !id) return;
-    clampObserver.observe(root);
-    const node = clampNode(id);
-    if (node) clampObserver.observe(node);
-  }
-
-  watch(clampId, () => {
-    clampHold = null;
-    void nextTick(() => {
-      observeClamp();
-      applyClamp();
-    });
-  });
-
-  onBeforeUnmount(() => {
-    unlockSpy();
-    endPaneScroll();
-    bindIntent(null);
-    document.removeEventListener("click", onDocumentClick);
-    spyObserver?.disconnect();
-    spyObserver = null;
-    paneBoxObserver?.disconnect();
-    paneBoxObserver = null;
-    clampObserver?.disconnect();
-    clampObserver = null;
-    if (clampFrame) cancelAnimationFrame(clampFrame);
-    clampFrame = 0;
   });
 
   const modifiedOnly = ref(false);
@@ -1762,39 +1675,50 @@
     activeScope.value === null ? isModified(group, knob) : scopeDiffersFromMain(knob);
 
 
-  // null means NO query is live; an EMPTY set is a query that matched nothing, and the
-  // two must stay distinguishable (everything vs. the empty state).
-  const searchHits = computed<ReadonlySet<string> | null>(() => {
-    if (query.value.trim() === "") return null;
-    const hits = new Set<string>();
-    for (const group of filterSettingGroups(allGroups.value, query.value))
-      for (const knob of group.knobs) hits.add(knob.key);
-    return hits;
+  // THE COLUMN SEARCH: the query searches every setting and lists the matching knobs in
+  // the column; a click opens the page that holds the setting (openHit).
+  const placeLabelOf = (pageId: string): string => {
+    const place = pagePlace(pageId);
+    return place.kind === "module" ? moduleLabel(place.id) : place.label;
+  };
+  const searchHits = computed<ColumnHit[]>(() => {
+    if (query.value.trim() === "") return [];
+    return columnHits(
+      filterSettingGroups(allGroups.value, query.value),
+      nav.value,
+      placeLabelOf,
+    );
   });
-  const searching = computed(() => searchHits.value !== null);
+  const searching = computed(() => query.value.trim() !== "");
 
-  // The SECTION FILTER reads the REAL selection (clampId, the pane's record of a user
-  // click), never the spy's highlight - a scroll must not collapse the document under
-  // the hand that is scrolling it.
-  const filterSection = computed<string | null>(() =>
-    sectionFilter(clampId.value, searching.value),
-  );
+  // The page the right side renders: a picked page opens that category as it exists
+  // today; a picked module opens its own options (its pages). A group and the landing
+  // render their page lists instead, so the knob document is empty there.
+  const docOnly = computed<string[] | null>(() => {
+    const p = pick.value;
+    if (p.kind === "page") {
+      const category = parseSelection(p.id).category;
+      if (category === MODULES_CATEGORY || category === SENDS_CATEGORY) return null;
+      return [category];
+    }
+    if (p.kind === "module") return modulePageIds(p.id, nav.value);
+    return null;
+  });
+  const filterSection = computed<string | null>(() => {
+    const p = pick.value;
+    if (p.kind === "page") return parseSelection(p.id).category;
+    if (p.kind === "module") return p.id;
+    return null;
+  });
 
-  // the MODULES section is CONFIGURATION over persisted module state, not a knob.
+  // the MODULES page is CONFIGURATION over persisted module state, not a knob.
   const modulesShown = computed(
-    () =>
-      !searching.value &&
-      !modifiedOnly.value &&
-      (filterSection.value === null || filterSection.value === MODULES_CATEGORY),
+    () => pick.value.kind === "page" && parseSelection(pick.value.id).category === MODULES_CATEGORY,
   );
 
-  // the "What omega sends" page is a reference page, not a knob: the same rule as
-  // MODULES - a live query or "modified only" steps it aside.
+  // the "What omega sends" page is a reference page, not a knob.
   const sendsShown = computed(
-    () =>
-      !searching.value &&
-      !modifiedOnly.value &&
-      (filterSection.value === null || filterSection.value === SENDS_CATEGORY),
+    () => pick.value.kind === "page" && parseSelection(pick.value.id).category === SENDS_CATEGORY,
   );
 
   // predicate: the SAME modified test the rows carry, asked through the knob's own
@@ -1802,152 +1726,34 @@
   const knobModified = (knob: SettingKnob): boolean =>
     isModified(owner(knob), knob);
 
-  const docSections = computed<DocSection[]>(() =>
-    documentFor(nav.value, {
-      hits: searchHits.value,
+  const docSections = computed<DocSection[]>(() => {
+    const only = docOnly.value;
+    if (only === null || only.length === 0) return [];
+    return documentFor(nav.value, {
       modifiedOnly: modifiedOnly.value,
       isModified: knobModified,
-      only: filterSection.value,
-    }),
-  );
+      only,
+    });
+  });
   const docGroups = computed<SurfaceGroup<DocSection>[]>(() =>
     groupBySurface(docSections.value, (section) => section.surface),
-  );
-  const matchIds = computed<ReadonlySet<string>>(() =>
-    matchingCategoryIds(nav.value, {
-      hits: searchHits.value,
-      modifiedOnly: modifiedOnly.value,
-      isModified: knobModified,
-    }),
   );
 
   const totalCount = computed(() =>
     docSections.value.reduce((n, section) => n + section.count, 0),
   );
 
-  const spyOrder = computed<string[]>(() => [
-    ...spyTargetIds(docSections.value),
-    ...(modulesShown.value ? [MODULES_CATEGORY] : []),
-    ...(sendsShown.value ? [SENDS_CATEGORY] : []),
-  ]);
-  let spyObserver: IntersectionObserver | null = null;
-  let paneBoxObserver: ResizeObserver | null = null;
-
-  /** the band membership, MEASURED: one thin band at the top of the scrollport, since a
-      generous band would let two neighbours fight over the highlight mid-scroll. */
-  function spyBand(): (id: string) => boolean {
-    const root = bodyEl.value;
-    if (!root) return () => false;
-    const rootTop = root.getBoundingClientRect().top;
-    const bandBottom = rootTop + root.clientHeight * 0.2;
-    return (id) => {
-      const node = spyNodes.get(id);
-      if (!node) return false;
-      const box = node.getBoundingClientRect();
-      return box.bottom > rootTop && box.top < bandBottom;
-    };
-  }
-
-  /**
-   * observePaneBox: the scrollport's own box moving is a geometry change, never a
-   * scroll - the delivery a resize arms must not rewrite the anchor.
-   */
-  function observePaneBox(root: HTMLElement | null) {
-    if (typeof ResizeObserver === "undefined") return;
-    if (!paneBoxObserver)
-      paneBoxObserver = new ResizeObserver(() => {
-        anchorTrace.geometryAt = nowMs();
-      });
-    paneBoxObserver.disconnect();
-    if (root) paneBoxObserver.observe(root);
-  }
-
-  /** pickSpySection is THE selection rule, shared by both membership sources. */
-  function pickSpySection(inBandId: (id: string) => boolean): string | null {
-    const root = bodyEl.value;
-    if (!root) return null;
-    const rootTop = root.getBoundingClientRect().top;
-    let best: string | null = null;
-    let first: string | null = null;
-    for (const id of spyOrder.value) {
-      if (!inBandId(id)) continue;
-      const node = spyNodes.get(id);
-      if (!node) continue;
-      if (first === null) first = id;
-      // a BLOCK lands just BELOW the section's pinned heading, so the edge it must reach
-      // is the heading's bottom - otherwise a re-resolve would put the highlight back on
-      // the block above it
-      const pinned = node.classList.contains("settings-block")
-        ? pinnedHeadingHeight(node)
-        : 0;
-      if (node.getBoundingClientRect().top - rootTop - pinned <= 1) best = id;
-    }
-    return best ?? first;
-  }
-
-  function applySpySelection(best: string | null) {
-    if (best === null || best === selection.value) return;
-    selection.value = best;
-    // a geometry-armed delivery resolves a new id at new boxes and must not write the
-    // anchor the user's own scroll set
-    if (!spyAnchorMayWrite(anchorTrace)) return;
-    anchorTrace.wroteAt = anchorTrace.userScrollAt;
-    persistAnchor(best);
-  }
-
-  /** re-resolves the highlight from the boxes the pane RESTS; it never writes the anchor,
-      since this is a programmatic jump and the click already persisted it. */
-  function resolveSpyAtRest() {
-    if (!bodyEl.value) return;
-    applySpySelection(pickSpySection(spyBand()));
-  }
-
-  /** re-resolves the highlight ONCE the pane has actually come to rest. */
-  function settleSpyIfIdle() {
-    if (spyLocked) return; // the lock's release calls us back
-    if (!paneScrollSettled(paneScroll)) return; // the settle timer calls us back
-    resolveSpyAtRest();
-  }
-
-  function syncSpy() {
-    const root = bodyEl.value;
-    spyObserver?.disconnect();
-    spyObserver = null;
-    // a re-arm is a GEOMETRY change, not a scroll: the boxes below are new
-    anchorTrace.geometryAt = nowMs();
-    observePaneBox(root);
-    if (!root || typeof IntersectionObserver === "undefined") return;
-    collectSpyTargets(root);
-    spyObserver = new IntersectionObserver(
-      () => {
-        if (spyLocked) return;
-        // a scroll the PANE issued is still producing events.
-        if (!paneScrollSettled(paneScroll)) return;
-        // the delivery is the TRIGGER only: resolve from the measured band
-        applySpySelection(pickSpySection(spyBand()));
-      },
-      { root, rootMargin: "0px 0px -80% 0px", threshold: 0 },
-    );
-    for (const node of spyNodes.values()) spyObserver.observe(node);
-  }
-
-  // The remembered selection survives as an ANCHOR: on open the pane restores the scroll
-  // to the remembered id. An id that no longer exists (module unmounted, an agent tab
-  // without that category) opens at the top - no selection is invented, and a DESELECTED
-  // pane stored no anchor.
+  // The remembered selection survives as an ANCHOR: on open the pane restores the pick
+  // (a group, a module or a page). An id the live pane cannot show opens the landing.
   let restored = false;
   function restoreAnchor() {
     if (restored || typeof window === "undefined") return;
     restored = true;
-    // an in-app deep link (`?settings=<section>`) is the EXPLICIT door: unlike the anchor
-    // (a spy highlight, never clamped), a URL section IS a selection, so it clamps too.
+    // an in-app deep link (`?settings=<id>`) is the EXPLICIT door: it outranks the anchor.
     const fromUrl = urlSectionSelection();
     if (fromUrl) {
       selection.value = fromUrl;
-      clampId.value = parseSelection(fromUrl).category;
       persistAnchor(fromUrl);
-      lockSpy(); // a restore is not a scroll: hold it until real input
-      void nextTick(() => scrollToAnchor(fromUrl));
       return;
     }
     let stored: string | null = null;
@@ -1956,25 +1762,18 @@
     } catch {
       return;
     }
-    const id = anchorSelection(nav.value, stored);
-    if (!id) return;
-    selection.value = id;
-    lockSpy(); // a restore is not a scroll: hold it until real input
-    void nextTick(() => scrollToAnchor(id));
+    const id = resolvePick(nav.value, stored);
+    if (id) selection.value = id;
   }
 
-  // The pane keeps ONE thing in the URL - the section it is filtered to - on the QUERY
-  // axis (`?settings=<section>`), because the PATH already owns the focused chat session.
-  // replaceState only, and the write follows `clampId` (a REAL selection), never the spy's
-  // highlight: a scroll must not rewrite the URL a reload lands on.
+  // The pane keeps ONE thing in the URL - the pick (a group, a module or a page) - on the
+  // QUERY axis (`?settings=<id>`), because the PATH already owns the focused chat session.
 
-  /** resolves the section a deep link names against the LIVE nav. */
+  /** resolves the pick a deep link names against the LIVE column and nav. */
   function urlSectionSelection(): string | null {
     const id = parseSettingsSection(window.location.href);
     if (!id) return null;
-    const resolved = resolveSelection(nav.value, id);
-    if (!resolved) return null;
-    return selectionId(resolved.category.id, resolved.subgroup?.id ?? null);
+    return resolvePick(nav.value, id);
   }
 
   function writeUrlSection(section: string | null) {
@@ -1989,46 +1788,22 @@
     }
   }
 
-  watch(clampId, (section) => writeUrlSection(section));
-
-  // a scope that cannot show the selection (an agent tab carries no Commonly Used): the
-  // clamp goes with it, since a section absent from this pane's document cannot bound its
-  // scroll - and reading `selection` alone left the filter on a category the live nav
-  // cannot render, emptying the document while the URL kept the section.
+  // a scope that cannot show the pick (an agent tab carries no module list and no omega
+  // groups): the selection clears rather than filtering a document the live nav cannot
+  // render. A scope switch also drops a module or group pick: those are global settings.
   watch(nav, (next) => {
-    if (!selectionLost(next, [selection.value, clampId.value])) return;
-    selection.value = null;
-    clampId.value = null;
-    lockSpy();
-  });
-
-  watch(docSections, () => {
-    void nextTick(() => {
-      syncSpy();
-      observeClamp();
-      applyClamp();
-    });
-  });
-  watch(searching, (now, was) => {
-    if (now === was) return;
-    lockSpy(400);
-    if (now) return;
-    void nextTick(() => {
-      const node = bodyEl.value;
-      if (node) {
-        // a section filter's return starts at the top; otherwise give the scroll back
-        const top = filterSection.value === null ? lastDocScrollTop : 0;
-        notePaneScroll(node, top, true);
-        node.scrollTop = top;
-      }
-      syncSpy();
-    });
+    const current = pick.value;
+    if (current.kind === "page" && selectionLost(next, [selection.value])) selection.value = null;
+    if (activeScope.value !== null && current.kind !== "page") selection.value = null;
   });
 
   const emptyText = computed(() => {
-    if (query.value.trim() !== "") return `no settings match "${query.value.trim()}"`;
     if (modifiedOnly.value) return "no modified settings";
     return "no settings here";
+  });
+
+  onBeforeUnmount(() => {
+    document.removeEventListener("click", onDocumentClick);
   });
 
   // resetKnob writes the default down the control's OWN set path; a no-default knob has
@@ -2948,5 +2723,199 @@
   }
   .settings.narrow .settings-content {
     flex: 1;
+  }
+
+  /* the column: search, the OMEGA heading and its four groups, the MODULES heading and
+     every module row with its switch (or the always-on chip in place of a switch). */
+  .settings-band-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .settings-tech {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .settings-tech-label {
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+  .settings-nav-search {
+    padding: 2px 4px 8px;
+  }
+  .settings-nav-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 10px 0 2px;
+    padding: 6px 10px 2px;
+    border-top: 1px solid var(--stroke);
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--text-dim);
+  }
+  .settings-nav-module {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-right: 8px;
+    border-radius: var(--r-chip);
+  }
+  .settings-nav-module.active {
+    background: var(--z1-raised);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  .settings-nav-module .settings-nav-cat {
+    flex: 1;
+    min-width: 0;
+  }
+  .settings-nav-module.active .settings-nav-cat {
+    background: transparent;
+    box-shadow: none;
+  }
+  .settings-nav-module .module-toggle,
+  .settings-nav-module .module-alwayson {
+    flex: none;
+  }
+  .settings-nav-module.module-off .settings-nav-label {
+    color: var(--text-dim);
+  }
+  .settings-search-hit {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    width: 100%;
+    padding: 4px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .settings-search-hit:hover,
+  .settings-search-hit:focus-visible {
+    color: var(--text);
+    background: var(--z1-raised);
+    outline: none;
+  }
+  .settings-search-place {
+    font-size: 10px;
+    color: var(--text-dim);
+  }
+  .settings-nav-empty {
+    margin: 4px 10px;
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+  .settings-nav-error {
+    margin: 6px 10px 0;
+    font-size: 11px;
+    color: var(--err);
+  }
+
+  /* the right side: the landing, a group's pages, a module's facts and options */
+  .settings-page-title {
+    margin: 4px 0 2px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .settings-page-line {
+    margin: 0 0 10px;
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+  .settings-page-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--stroke);
+    border-radius: var(--rc);
+    overflow: hidden;
+  }
+  .settings-page-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 2px 12px;
+    align-items: center;
+    padding: 9px 14px;
+    border: 0;
+    border-top: 1px solid var(--stroke);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .settings-page-row:first-child {
+    border-top: 0;
+  }
+  .settings-page-row:hover {
+    background: var(--z2);
+  }
+  .settings-page-row .settings-page-name {
+    grid-column: 1;
+    grid-row: 1;
+    font-size: 12.5px;
+    color: var(--text);
+  }
+  .settings-page-row .settings-page-line {
+    grid-column: 1;
+    grid-row: 2;
+    margin: 0;
+    font-size: 11px;
+  }
+  .settings-page-count {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    font-size: 10.5px;
+    color: var(--text-dim);
+  }
+  .settings-page-row.off .settings-page-name {
+    color: var(--text-dim);
+  }
+  .settings-module-facts {
+    display: flex;
+    flex-direction: column;
+    margin: 8px 0 14px;
+    border: 1px solid var(--stroke);
+    border-radius: var(--rc);
+    overflow: hidden;
+  }
+  .settings-fact {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    border-top: 1px solid var(--stroke);
+  }
+  .settings-fact:first-child {
+    border-top: 0;
+  }
+  .settings-fact-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .settings-fact-label {
+    font-size: 12px;
+    color: var(--text);
+  }
+  .settings-fact-line {
+    font-size: 10.5px;
+    color: var(--text-dim);
+  }
+  .settings-no-options {
+    margin: 8px 0 0;
+    font-size: 12px;
+    color: var(--text-dim);
   }
 </style>
