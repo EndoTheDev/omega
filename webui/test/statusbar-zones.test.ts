@@ -206,19 +206,19 @@ describe("the bar's zones and the closed clickable set", () => {
     // the bar's own buttons: everything before the open panel. A button INSIDE the
     // open panel (the connection switches) is panel content, not a bar segment.
     const segments = bar.slice(0, bar.indexOf('class="health-pop"'));
-    const buttons = [...segments.matchAll(/<button[\s\S]*?class="([^"]*)"/g)].map((m) => m[1]);
+    const buttons = [...segments.matchAll(/<BandButton[\s\S]*?class="([^"]*)"/g)].map((m) => m[1]);
     assert.deepEqual(
       buttons.sort(),
       ["seg seg-btn health", "seg seg-btn pending hide-sm"],
       "exactly the health + pending segments are buttons (workdir rides the picker component)",
     );
     const panel = bar.slice(bar.indexOf('class="health-pop"'));
-    const panelButtons = [...panel.matchAll(/<button[\s\S]*?class="([^"]*)"/g)].map((m) => m[1]);
+    const panelButtons = [...panel.matchAll(/<BandButton[\s\S]*?class="([^"]*)"/g)].map((m) => m[1]);
     assert.ok(panelButtons.length > 0, "the panel carries its own buttons");
     for (const cls of panelButtons) {
       assert.ok(!/(^|\s)seg-btn(\s|$)/.test(cls), `a panel button is never a bar segment: ${cls}`);
     }
-    const blocks = [...segments.matchAll(/<button[\s\S]*?<\/button>/g)].map((m) => m[0]);
+    const blocks = [...segments.matchAll(/<BandButton[\s\S]*?<\/BandButton>/g)].map((m) => m[0]);
     for (const key of ["cache", "liveRate", "throughput", "speed"]) {
       const binding = `:aria-label="METRIC_LABEL.${key}"`;
       assert.ok(bar.includes(binding), `metric zone missing its label: ${key}`);
@@ -473,7 +473,7 @@ describe("narrow collapse (ruling 6)", () => {
     }
     // the health button itself does NOT hide - only its word does
     const left = bar.slice(bar.indexOf('class="zone left"'), bar.indexOf('class="zone right"'));
-    assert.match(left, /class="seg seg-btn health"\s+type="button"[\s\S]{0,400}<span class="hide-sm">/, "only the label hides, the dot stays");
+    assert.match(left, /class="seg seg-btn health"\s+:label="`Connection: \$\{instanceName\}`"[\s\S]{0,400}<span class="hide-sm">/, "only the label hides, the dot stays");
     assert.equal((left.match(/hide-sm/g) ?? []).length, 1, "the dot is the ONLY thing left on a narrow bar besides the picker");
     assert.match(css(), /\.statusbar \.hide-sm \{ display: none; \}/, "the hide-sm utility still backs the collapse");
   });
@@ -484,7 +484,7 @@ describe("narrow collapse (ruling 6)", () => {
 describe("the health popover", () => {
   it("the control is the connection: the dot and the instance's name", () => {
     const bar = statusBar();
-    assert.match(bar, /:aria-label="`Connection: \$\{instanceName\}`"/, "the accessible name is the connection");
+    assert.match(bar, /:label="`Connection: \$\{instanceName\}`"/, "the accessible name is the connection");
     assert.match(
       bar,
       /:title="`\$\{instanceName\} - click for connections and server health`"/,
@@ -747,7 +747,7 @@ describe("the connection rows' state dots", () => {
     assert.match(bar, /:title="connectionTitle\(row\.name, row\.url\)"/, "the reason rides the row's title");
     assert.match(
       bar,
-      /:aria-label="connectionLabel\(`Switch to \$\{row\.name\}`, row\.url\)"/,
+      /:label="connectionLabel\(`Switch to \$\{row\.name\}`, row\.url\)"/,
       "the row's accessible name carries the state word",
     );
   });

@@ -474,7 +474,7 @@ test("the status bar renders the connection control and the panel's rows", () =>
   const bar = read("webui", "app", "components", "shell", "StatusBar.vue");
   // the trigger: the health dot + the connected instance's name, one click opens the list
   assert.match(bar, /class="seg seg-btn health"/, "the bar's health segment IS the control");
-  assert.match(bar, /:aria-label="`Connection: \$\{instanceName\}`"/, "the accessible name is Connection: <name>");
+  assert.match(bar, /:label="`Connection: \$\{instanceName\}`"/, "the accessible name is Connection: <name>");
   assert.match(bar, /<span class="hide-sm">\{\{ instanceName \}\}<\/span>/, "the label is the instance's name");
   assert.doesNotMatch(bar, /"online" : "offline"/, "the words died - the dot is the state");
   assert.match(bar, /:class="\[healthy \? 'ok' : 'down', \{ offline \}\]"/, "the dot keeps ok/down, plus offline for a stale list");
