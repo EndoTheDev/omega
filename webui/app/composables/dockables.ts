@@ -366,14 +366,20 @@ export interface ViewerRef {
   /** the image kind's source: the attachment's data URL. A record never carries it -
    *  an image tab does not survive a reload (the bytes are the transcript's, not a file). */
   src?: string;
+  /** the root folder `name` is read under for a file outside the focused workspace, like
+   *  the settings file under the omega home: the read jail keeps `name` relative to it. */
+  workspace?: string;
 }
 
 export function validViewerRef(
   raw: unknown,
 ): raw is ViewerRef {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
-  const v = raw as { kind?: unknown; name?: unknown; src?: unknown };
+  const v = raw as { kind?: unknown; name?: unknown; src?: unknown; workspace?: unknown };
   if (typeof v.name !== "string" || v.name === "") return false;
+  if (v.workspace !== undefined && (typeof v.workspace !== "string" || v.workspace === "")) {
+    return false;
+  }
   if (v.kind === "image") return v.src === undefined || typeof v.src === "string";
   return v.kind === "file" || v.kind === "skill" || v.kind === "dir";
 }

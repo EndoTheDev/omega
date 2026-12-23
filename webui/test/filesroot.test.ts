@@ -184,7 +184,12 @@ describe("the re-root contract (structural pins)", () => {
   it("the viewer reads under the SAME resolution the tab browsed under", () => {
     assert.match(viewer, /FOCUSED_SESSION_KEY/);
     assert.match(viewer, /FOCUSED_WORKDIR_KEY/);
-    assert.match(viewer, /fetchFilesRead\(\s*props\.viewer\.name,\s*focusedSession\?\.value/);
+    assert.match(
+      viewer,
+      /const sess = props\.viewer\.workspace \? undefined : \(focusedSession\?\.value \?\? undefined\);/,
+      "an unrooted ref names the focused session; a rooted ref reads under its own root",
+    );
+    assert.match(viewer, /fetchFilesRead\(props\.viewer\.name, sess, ws\)/);
     assert.match(viewer, /filesRequestWorkspace\(focusedSession\?\.value, barWorkdir\?\.value\)/);
   });
 

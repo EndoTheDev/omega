@@ -107,6 +107,18 @@ describe("the viewer tab payload (focus-reuse, t_36ceb99b fix 4)", () => {
     assert.ok(!viewerRefEq(fileRef("a"), undefined));
   });
 
+  it("a rooted file ref: workspace validates as a non-empty string and is tab identity", () => {
+    const rooted: ViewerRef = { kind: "file", name: "config.yaml", workspace: "/home/u/.omega/config" };
+    assert.ok(validViewerRef(rooted));
+    assert.ok(validViewerRef({ kind: "file", name: "config.yaml" }), "a ref without a root still reads");
+    for (const bad of [{ kind: "file", name: "a", workspace: "" }, { kind: "file", name: "a", workspace: 7 }]) {
+      assert.equal(validViewerRef(bad), false, JSON.stringify(bad) + " is invalid");
+    }
+    assert.ok(viewerRefEq(rooted, { ...rooted }));
+    assert.ok(!viewerRefEq(rooted, { ...rooted, workspace: "/tmp" }), "another root is another tab");
+    assert.ok(!viewerRefEq(rooted, fileRef("config.yaml")), "a rooted ref never focuses the unrooted twin");
+  });
+
   it("findViewerTab: sees PARKED (inactive) viewer tabs anywhere in the tree", () => {
     const p1 = makePane("chat");
     const p2 = makePane("chat");
@@ -234,6 +246,18 @@ describe("the viewer wiring contracts", () => {
     assert.match(viewer, /binary file - no preview/, "the binary notice");
     assert.match(viewer, /truncated at 64 KiB/, "the truncation notice");
     assert.match(viewer, /viewer-skill-desc/, "the skill's description line");
+  });
+
+  it("ViewerTab reads a rooted ref under its workspace and names no session", () => {
+    assert.match(
+      viewer,
+      /const sess = props\.viewer\.workspace \? undefined : \(focusedSession\?\.value \?\? undefined\);/,
+      "a rooted ref drops the session: the server ranks a pinned session workspace above the request workspace",
+    );
+    assert.match(viewer, /const ws = props\.viewer\.workspace \?\? \(draftWorkspace\.value \|\| undefined\);/);
+    assert.match(viewer, /fetchFilesRead\(props\.viewer\.name, sess, ws\)/);
+    assert.match(viewer, /fetchFilesBrowse\(props\.viewer\.name, sess, ws\)/);
+    assert.match(viewer, /\$\{props\.viewer\.workspace \?\? ""\}/, "the reload watcher keys on the root");
   });
 
   it("ViewerTab hosts a folder body: browse rows that open child refs", () => {

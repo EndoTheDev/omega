@@ -587,6 +587,7 @@
     TECH_INFO_STORAGE_KEY,
     buildNav,
     columnHits,
+    configFileRef,
     documentFor,
     groupBySurface,
     groupPages,
@@ -1210,7 +1211,7 @@
   }
 
   // THE TECHNICAL INFO SWITCH: off by default, remembered per client. Off hides the lines
-  // about tools and commands and the always-on chips of the Modules page.
+  // about tools and commands.
   function readTechnicalInfo(): boolean {
     try {
       return parseTechInfo(localStorage.getItem(TECH_INFO_STORAGE_KEY));
@@ -1234,12 +1235,13 @@
     technicalInfo.value ? "hide the technical rows" : "show the technical rows",
   );
 
-  // THE CONFIG FILE LINK: the settings document opens in the viewer at its resolved path.
+  // THE CONFIG FILE LINK: the settings file opens in the viewer through a ref rooted at
+  // the file's own folder, since an absolute config_path is outside the read jail.
   const openViewerRef = inject(DOCK_VIEWER_OPEN_KEY, null);
   const configPath = ref("");
   function openConfigFile() {
-    if (configPath.value === "") return;
-    openViewerRef?.({ kind: "file", name: configPath.value });
+    const ref = configFileRef(configPath.value);
+    if (ref) openViewerRef?.(ref);
   }
 
   const pendingJump = useSettingsJump();

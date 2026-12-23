@@ -495,7 +495,11 @@ themselves are untouched (modified dot, reset link, draft star, live note).
 - **The group page** closes with one line: how many of the group's rows are shown, a
   link that switches the technical rows on or off (the same "Technical info" switch
   as the band), and a link `open the config file` that opens the resolved settings
-  file (`config_path` from `GET /config/resolved`) in the viewer.
+  file (`config_path` from `GET /config/resolved`) in the viewer. The link's viewer
+  ref (`configFileRef` in `settingsNav.ts`) roots the read at the file's own folder:
+  `workspace` is that folder and `name` is the bare file name, because `GET /files/read`
+  refuses absolute paths. A rooted ref names no session (a pinned session workspace
+  outranks the request workspace) and is its own tab identity.
 - **No page of the old list is lost**: every old category stands in an omega group
   (updates; store and sessions; What omega sends and trust; server, shell, logging,
   runtime, desktop, chat and dock) or under its module (provider, compactor,

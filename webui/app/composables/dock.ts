@@ -1694,14 +1694,14 @@ export function dockDropToZone(
 
 // the content viewer: a viewer tab is a MULTI - opening the same file twice FOCUSES it
 
-/** a viewer ref's equality: kind + name, undefined matches undefined. An image ref also
- *  compares its src - two attachments can share a display name, never their bytes. */
+/** a viewer ref's equality: kind + name + root, undefined matches undefined. An image ref
+ *  also compares its src - two attachments can share a display name, never their bytes. */
 export function viewerRefEq(a?: ViewerRef, b?: ViewerRef): boolean {
   if (a === undefined || b === undefined) return a === b;
   if (a.kind === "image" || b.kind === "image") {
     return a.kind === b.kind && a.name === b.name && a.src === b.src;
   }
-  return a.kind === b.kind && a.name === b.name;
+  return a.kind === b.kind && a.name === b.name && (a.workspace ?? "") === (b.workspace ?? "");
 }
 
 /** the FIRST tab showing `v`, active or not - the identity read must see parked tabs. */

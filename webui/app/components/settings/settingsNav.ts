@@ -1,5 +1,6 @@
 
 import type { SettingGroup, SettingKnob } from "../../composables/omega";
+import type { ViewerRef } from "../../composables/dockables";
 
 export const GENERAL_SUBGROUP = "general";
 export const COMMON_CATEGORY = "common";
@@ -828,4 +829,21 @@ export function parseTechInfo(raw: string | null): boolean {
 
 export function techInfoValue(on: boolean): string {
   return on ? "1" : "0";
+}
+
+/** the settings file's viewer ref: the file's folder is the read root and the bare file
+    name is the relative path the /files/read jail accepts, so an absolute config_path
+    opens in the viewer. Both separators, since the path is the server's spelling. */
+export function configFileRef(configPath: string): ViewerRef | null {
+  const trimmed = configPath.trim();
+  if (trimmed === "") return null;
+  const sep = trimmed.includes("\\") ? "\\" : "/";
+  const parts = trimmed.split(/[\\/]+/);
+  const name = parts.pop() ?? "";
+  if (name === "") return null;
+  let workspace = parts.join(sep);
+  if (workspace === "" && sep === "/") workspace = "/";
+  if (sep === "\\" && /^[A-Za-z]:$/.test(workspace)) workspace += "\\";
+  if (workspace === "") return null;
+  return { kind: "file", name, workspace };
 }

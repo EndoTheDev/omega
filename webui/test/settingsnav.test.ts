@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import type { SettingGroup, SettingKnob } from "../app/composables/omega.ts";
 import { filterSettingGroups } from "../app/composables/omega.ts";
-import { dockTabMenuItems } from "../app/composables/dockables.ts";
+import { dockTabMenuItems, validViewerRef } from "../app/composables/dockables.ts";
 import { sortModuleRows } from "../app/components/shell/extensionsRows.ts";
 import {
   COMMON_CATEGORY,
@@ -27,6 +27,7 @@ import {
   categoryCount,
   categorySurface,
   columnHits,
+  configFileRef,
   documentFor,
   groupPages,
   groupSelection,
@@ -707,14 +708,44 @@ test("the group page ends with its row count, the technical switch and the confi
   assert.match(tab, /label="open the config file"[\s\S]{0,200}@click="openConfigFile\(\)">open the config file<\/BandButton>/, "one link opens the config file");
   assert.match(
     tab,
-    /function openConfigFile\(\) \{\s*if \(configPath\.value === ""\) return;\s*openViewerRef\?\.\(\{ kind: "file", name: configPath\.value \}\);/,
-    "the link opens the settings file in the viewer",
+    /function openConfigFile\(\) \{\s*const ref = configFileRef\(configPath\.value\);\s*if \(ref\) openViewerRef\?\.\(ref\);/,
+    "the link opens the settings file through a ref rooted at the file's folder",
   );
   assert.match(
     tab,
     /fetchResolvedState\(\)[\s\S]{0,140}configPath\.value = state\.config_path;/,
     "the resolved state names the settings file",
   );
+});
+
+test("the config file ref roots the read at the file's folder and keeps the name relative", () => {
+  // GET /files/read refuses every absolute path; the ref sends the config dir as the
+  // workspace root and the bare file name, the shape the read jail accepts.
+  assert.deepEqual(configFileRef("C:\\Users\\User\\.omega\\config\\config.yaml"), {
+    kind: "file",
+    name: "config.yaml",
+    workspace: "C:\\Users\\User\\.omega\\config",
+  });
+  assert.deepEqual(configFileRef("/home/endo/.omega/config/config.yaml"), {
+    kind: "file",
+    name: "config.yaml",
+    workspace: "/home/endo/.omega/config",
+  });
+  assert.deepEqual(configFileRef("C:\\config.yaml"), {
+    kind: "file",
+    name: "config.yaml",
+    workspace: "C:\\",
+  });
+  for (const path of ["C:\\Users\\u\\.omega\\config\\config.yaml", "/home/u/.omega/config/config.yaml"]) {
+    const ref = configFileRef(path);
+    if (!ref) throw new Error(`no ref for ${path}`);
+    assert.ok(validViewerRef(ref), "the ref passes the viewer's own validation");
+    assert.ok(!ref.name.includes("/") && !ref.name.includes("\\"), "the name is one relative segment");
+    assert.ok(!ref.name.startsWith("/") && !ref.name.startsWith("\\"), "the name is never absolute");
+    assert.ok(ref.workspace && !ref.workspace.endsWith("config.yaml"), "the workspace is the folder");
+  }
+  assert.equal(configFileRef(""), null, "no resolved config path -> no ref");
+  assert.equal(configFileRef("   "), null);
 });
 
 test("every page of the old list stands in a group or under a module", () => {
