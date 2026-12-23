@@ -102,7 +102,7 @@ test("the settings pane renders the MODULES section and mounts the moved surface
     "the MODULES entry is the nav's last entry",
   );
   assert.match(settingsTab, /moduleCount = \$event/, "the section reports its row count");
-  assert.match(settingsTab, /@open-module=/, "a has-UI row still opens its module tab");
+  assert.match(settingsTab, /@pick-module="pickModule"/, "a module row opens its own settings page");
 });
 
 test("the section follows the pane's own narrow measurement", () => {
@@ -194,7 +194,11 @@ test("the always-on rows carry a chip, never a disabled switch", () => {
   // the refusal is the Go seam's (api/server_modules.go "module <name> is always on").
   assert.match(section, /class="module-alwayson/, "the always-on chip exists");
   assert.match(section, />always on</, "the chip says what it means");
-  assert.match(section, /v-else-if="row\.state === 'shell'"/, "the shell ring keeps its own badge");
+  assert.match(
+    section,
+    /v-else\s+class="module-alwayson reg-row-ctrl"/,
+    "every row that cannot be switched off shows the always-on chip",
+  );
   assert.match(
     section,
     /v-if="seamAvailable && row\.toggleable"/,

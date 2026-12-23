@@ -209,7 +209,7 @@
   watch(
     () =>
       props.viewer
-        ? `${props.viewer.kind}:${props.viewer.name}:${props.viewer.src ?? ""}`
+        ? `${props.viewer.kind}:${props.viewer.name}:${props.viewer.src ?? ""}:${props.viewer.workspace ?? ""}`
         : "",
     () => void load(),
   );
@@ -231,24 +231,20 @@
       return;
     }
     try {
+      // a ref carrying its own root reads under it and names no session: the server ranks a
+      // pinned session workspace above the request workspace.
+      const sess = props.viewer.workspace ? undefined : (focusedSession?.value ?? undefined);
+      const ws = props.viewer.workspace ?? (draftWorkspace.value || undefined);
       if (props.viewer.kind === "skill") {
         const data = await fetchSkillContent(props.viewer.name);
         content.value = data.content;
         truncated.value = data.truncated;
         skillDesc.value = data.description;
       } else if (props.viewer.kind === "dir") {
-        const data = await fetchFilesBrowse(
-          props.viewer.name,
-          focusedSession?.value ?? undefined,
-          draftWorkspace.value || undefined,
-        );
+        const data = await fetchFilesBrowse(props.viewer.name, sess, ws);
         dirEntries.value = sortFileEntries(data.entries ?? []);
       } else {
-        const data = await fetchFilesRead(
-          props.viewer.name,
-          focusedSession?.value ?? undefined,
-          draftWorkspace.value || undefined,
-        );
+        const data = await fetchFilesRead(props.viewer.name, sess, ws);
         content.value = data.content;
         truncated.value = data.truncated;
         binary.value = data.binary;

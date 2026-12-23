@@ -8,7 +8,7 @@
 #              overridden flags the agent form reads (the page never renders them).
 #   notabs   - the pane renders no scope strip and no content head: no
 #              .settings-scopes, no .settings-content-head, no tablist in settings.
-#   omega    - the column keeps the four omega groups and every module; no row is
+#   omega    - the column keeps the four omega groups and one row Modules; no row is
 #              named after the seeded agent.
 #   novalues - the page shows no value of an agent: the provider module's options
 #              carry no model name row and no serving provider row, the System >
@@ -116,15 +116,21 @@ assert_eq "$tabs" "absent" "the settings page renders no scope strip, no content
 step "ok: no scope tab remains on the settings page"
 
 # --- omega: the column keeps the four groups and every module ----------------
-if ! wait_js '(()=>{const g=[...document.querySelectorAll(".settings-nav-group")].map(e=>(e.getAttribute("data-group")||""));return g.join(",")==="updates,data,safety,system"&&document.querySelectorAll(".settings-nav-module").length>0})()' 15; then
-  die "the column lost the four omega groups or the module list (groups: $(jsq '[...document.querySelectorAll(".settings-nav-group")].map(e=>e.getAttribute("data-group")).join(",")' 2>&1 | plain))"
+# --- omega: the column keeps the four groups and one row Modules --------------
+if ! wait_js '(()=>{const g=[...document.querySelectorAll(".settings-nav-group")].map(e=>(e.getAttribute("data-group")||""));const rows=document.querySelectorAll(".settings-nav .settings-nav-cat");const m=document.querySelector(".settings-nav-modules");return g.join(",")==="updates,data,safety,system"&&rows.length===5&&!!m&&document.querySelectorAll(".settings-nav [data-module]").length===0})()' 15; then
+  die "the column lost the four omega groups or the Modules row (groups: $(jsq '[...document.querySelectorAll(".settings-nav-group")].map(e=>e.getAttribute("data-group")).join(",")' 2>&1 | plain))"
 fi
 named=$(jsq "(()=>{return [...document.querySelectorAll('.settings-nav-cat')].some(e=>(e.textContent||'').includes('$AGENT'))})()" 2>&1 | plain)
 assert_eq "$named" "false" "no row of the column is named after the seeded agent"
-step "ok: the column is the four omega groups and every module, with no agent row"
+step "ok: the column is the four omega groups and one row Modules, with no agent row"
 
 # --- novalues + kept: the provider and runtime pages --------------------------
-clicked=$(jsq '(()=>{const r=document.querySelector(".settings-nav-module[data-module=\"provider\"]");const b=r&&r.querySelector(".settings-nav-module-name");if(!b) return 0;b.click();return 1})()' 2>&1 | plain)
+clicked=$(jsq '(()=>{const b=document.querySelector(".settings-nav-modules");if(!b) return 0;b.click();return 1})()' 2>&1 | plain)
+assert_eq "$clicked" "1" "the Modules row is clickable"
+if ! poll_js '(()=>{const r=document.querySelector(".settings-modules-category .extension-row[data-module=\"provider\"]");return !!r})()' 15; then
+  die "the Modules page never listed the provider module"
+fi
+clicked=$(jsq '(()=>{const r=document.querySelector(".settings-modules-category .extension-row[data-module=\"provider\"]");const b=r&&r.querySelector(".extension-name");if(!b) return 0;b.click();return 1})()' 2>&1 | plain)
 assert_eq "$clicked" "1" "the provider module row is clickable"
 if ! poll_js '(()=>{const s=document.querySelector(".settings-category[data-section=\"provider\"]");return !!s&&!!s.querySelector("[data-knob]")})()' 15; then
   die "the provider module's options never rendered"

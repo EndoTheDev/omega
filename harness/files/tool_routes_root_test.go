@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -205,5 +206,48 @@ func TestFilesConfinementUnderSessionRoot(t *testing.T) {
 	s.ServeHTTP(rec, req)
 	if rec.Result().StatusCode != http.StatusBadRequest {
 		t.Fatalf("traversal under session root: status=%d; want 400", rec.Result().StatusCode)
+	}
+}
+
+func TestFilesReadUnderWorkspaceRoot(t *testing.T) {
+	// The settings pane's "open the config file" link: config_path is the absolute path of
+	// <home>/config/config.yaml, outside any focused workspace. The viewer ref carries the
+	// config folder as the request workspace and the bare file name as the relative path.
+	s, _, _, _ := filesRootServer(t)
+	cfgDir := filepath.Join(t.TempDir(), "config")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatalf("mkdir config dir: %v", err)
+	}
+	body := "provider:\n  model_name: demo\n"
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(body), 0o644); err != nil {
+		t.Fatalf("write config.yaml: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/files/read?path=config.yaml&workspace="+url.QueryEscape(cfgDir), nil)
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Result().StatusCode != http.StatusOK {
+		t.Fatalf("read under the config workspace root: status=%d body=%s",
+			rec.Result().StatusCode, rec.Body.String())
+	}
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode read response: %v", err)
+	}
+	if content, _ := got["content"].(string); content != body {
+		t.Fatalf("content=%q; want %q", content, body)
+	}
+
+	// the absolute-path spelling the old link sent stays refused
+	req = httptest.NewRequest(http.MethodGet,
+		"/files/read?path="+url.QueryEscape(filepath.Join(cfgDir, "config.yaml")), nil)
+	rec = httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Result().StatusCode != http.StatusBadRequest {
+		t.Fatalf("absolute config path: status=%d; want 400", rec.Result().StatusCode)
+	}
+	if !strings.Contains(rec.Body.String(), "absolute paths are not allowed") {
+		t.Fatalf("absolute config path: body=%s", rec.Body.String())
 	}
 }

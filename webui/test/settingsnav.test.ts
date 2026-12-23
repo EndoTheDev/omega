@@ -6,13 +6,14 @@ import { fileURLToPath } from "node:url";
 
 import type { SettingGroup, SettingKnob } from "../app/composables/omega.ts";
 import { filterSettingGroups } from "../app/composables/omega.ts";
-import { dockTabMenuItems } from "../app/composables/dockables.ts";
+import { dockTabMenuItems, validViewerRef } from "../app/composables/dockables.ts";
 import { sortModuleRows } from "../app/components/shell/extensionsRows.ts";
 import {
   COMMON_CATEGORY,
   GENERAL_SUBGROUP,
   KNOB_SUBGROUPS,
   MODULE_PAGES,
+  MODULES_CATEGORY,
   NAV_STORAGE_KEY,
   OMEGA_GROUPS,
   SENDS_CATEGORY,
@@ -26,10 +27,13 @@ import {
   categoryCount,
   categorySurface,
   columnHits,
+  configFileRef,
   documentFor,
   groupPages,
   groupSelection,
+  groupTally,
   knobSubgroup,
+  moduleHits,
   moduleLives,
   modulePageIds,
   moduleSelection,
@@ -501,35 +505,69 @@ const REGISTRY_MODULES = [
   "web",
 ];
 
-test("the column names the four omega groups and every module of the registry once", () => {
+test("the column holds the four omega groups and one Modules row; no module stands in the column", () => {
   assert.deepEqual(
     OMEGA_GROUPS.map((g) => g.label),
     ["Updates", "Data", "Safety", "System"],
     "the four groups of omega, in order",
   );
   assert.ok(OMEGA_GROUPS.every((g) => g.line.trim().length > 0), "each group carries its true line");
+  const column = tab.slice(tab.indexOf('class="settings-nav"'), tab.indexOf('class="settings-content"'));
+  assert.match(column, /v-for="group in omegaGroups"/, "the four groups render from the one data table");
+  assert.match(column, /:data-group="group\.id"/, "each group row carries its id");
+  assert.match(column, /class="settings-nav-cat settings-nav-modules"/, "one row, Modules");
+  assert.match(column, /<span class="settings-nav-label">Modules<\/span>/, "the row is named Modules");
+  assert.match(column, /@click="pickPage\(MODULES_CATEGORY\)"/, "the row opens the modules page");
+  assert.equal(
+    (column.match(/class="settings-nav-cat/g) ?? []).length,
+    2,
+    "two button templates yield exactly five rows: the four groups and Modules",
+  );
+  assert.ok(!column.includes('v-for="row in moduleColumn"'), "no module row renders in the column");
+  assert.ok(!column.includes('class="settings-nav-module"'), "the retired column module row is gone");
+  assert.ok(!column.includes("settings-nav-module-name"), "the retired module name row is gone");
+  assert.ok(!/MODULES\s*</.test(column), "no MODULES heading stands in the column");
+});
+
+test("the Modules page lists every module of the registry once, always-on on top, each part alphabetical", () => {
+  const alwaysOn = ["agent-loop", "notifications", "observability", "prompt", "provider", "server"];
   const rows = REGISTRY_MODULES.map((name) => ({
     name,
     state: "mounted",
-    toggleable: !["agent-loop", "notifications", "observability", "prompt", "provider", "server"].includes(name),
+    toggleable: alwaysOn.includes(name) ? false : true,
+    description: `${name} description`,
   }));
-  const column = sortModuleRows(rows);
-  assert.equal(new Set(column.map((r) => r.name)).size, REGISTRY_MODULES.length, "each module name once");
+  const page = sortModuleRows(rows);
+  assert.equal(new Set(page.map((r) => r.name)).size, REGISTRY_MODULES.length, "each module name once");
   assert.deepEqual(
-    [...column.map((r) => r.name)].sort(),
+    [...page.map((r) => r.name)].sort(),
     [...REGISTRY_MODULES].sort(),
-    "every module of the registry is in the column",
+    "every module of the registry is on the page",
   );
-  // the column is fed by GET /modules through the shared store, never a second list
-  assert.match(tab, /const moduleColumn = computed<ModuleColumnRow\[\]>\(\(\) =>\s*sortModuleRows\(moduleRows\.value\)/, "the column rows come from the module store in the server order");
-  assert.match(tab, /v-for="row in moduleColumn"/, "the column renders every row");
-  assert.match(tab, /:data-module="row\.name"/, "each row names its wire module");
-  assert.match(tab, /<span class="settings-nav-label">\{\{ row\.label \}\}<\/span>/, "the row shows the module name");
-  assert.match(tab, /<TogglePill[\s\S]{0,320}class="module-toggle"/, "a switchable row shows its switch");
-  assert.match(tab, /v-else\s+class="module-alwayson"[\s\S]{0,120}>always on<\/span>/, "an always-on row shows 'always on' in place of a switch");
+  const firstSwitchable = page.findIndex((r) => r.toggleable);
+  assert.deepEqual(
+    page.slice(0, firstSwitchable).map((r) => r.name),
+    [...alwaysOn].sort(),
+    "the always-on rows stand on top, alphabetical",
+  );
+  assert.deepEqual(
+    page.slice(firstSwitchable).map((r) => r.name),
+    REGISTRY_MODULES.filter((name) => !alwaysOn.includes(name)).sort(),
+    "the switchable rows follow, alphabetical",
+  );
+  // the source: the Modules page renders every row with its description and its switch
+  // (or its always-on chip), and a click on the name opens that module's page
+  assert.match(modules, /sortModuleRows\(/, "the page reads the one server order");
+  assert.match(modules, /v-for="row in rows"/, "the page renders every row");
+  assert.match(modules, /:data-module="row\.name"/, "each row carries its wire module");
+  assert.match(modules, /class="reg-row-sub-text extension-desc"/, "the row carries its description");
+  assert.match(modules, /<TogglePill[\s\S]{0,400}class="module-toggle reg-row-ctrl"/, "a switchable row shows its switch");
+  assert.match(modules, /v-else\s+class="module-alwayson reg-row-ctrl"[\s\S]{0,120}>always on<\/span>/, "an always-on row shows 'always on' in place of a switch");
+  assert.match(modules, /@click="\$emit\('pick-module', row\.name\)"/, "a click on a module opens its page");
+  assert.match(tab, /@pick-module="pickModule"/, "the pane opens the picked module's page");
 });
 
-test("the module column order: always-on on top, each part alphabetical, a switched-off row stays in place", () => {
+test("the Modules page order: always-on on top, each part alphabetical, a switched-off row stays in place", () => {
   const rows = [
     { name: "zeta", toggleable: true, state: "mounted" },
     { name: "provider", toggleable: false, state: "mounted" },
@@ -556,7 +594,7 @@ test("the module column order: always-on on top, each part alphabetical, a switc
   );
 });
 
-test("Technical info defaults off, is remembered, and hides the tools/commands lines and always-on chips", () => {
+test("Technical info defaults off, is remembered, and hides the tools/commands lines; the always-on chip stays", () => {
   assert.equal(TECH_INFO_STORAGE_KEY, "omega.settings-technical");
   assert.equal(parseTechInfo(null), false, "off by default");
   assert.equal(parseTechInfo("0"), false);
@@ -574,16 +612,18 @@ test("Technical info defaults off, is remembered, and hides the tools/commands l
   );
   assert.match(tab, /class="settings-tech-toggle"[\s\S]{0,220}:state="technicalInfo"/, "the switch sits at the top of the page");
   assert.match(tab, /<ModulesSection[\s\S]{0,120}:technical="technicalInfo"/, "the Modules page reads the switch");
-  // off hides the lines about tools and commands and the always-on chips; on shows them as today
+  // off hides the lines about tools and commands; on shows them as today. The always-on
+  // chip is a state, never a technical line: a module that cannot be switched off always
+  // says so in place of a switch
   assert.match(modules, /const technicalOn = computed\(\(\) => props\.technical === true\)/);
   assert.match(modules, /v-if="technicalOn" class="extensions-summary"/);
   assert.match(modules, /v-if="technicalOn"\s+class="extension-meta"/);
   assert.match(modules, /v-if="technicalOn && !row\.hasUi"\s+class="extension-noui"/);
-  assert.match(modules, /v-else-if="technicalOn"\s+class="module-alwayson reg-row-ctrl"/);
+  assert.match(modules, /v-else\s+class="module-alwayson reg-row-ctrl"/);
   assert.match(modules, /v-if="isExpanded\(row\.name\) && technicalOn"\s+class="extension-detail"/);
   // the rows' names and switches are NEVER gated on it
   assert.match(modules, /v-if="seamAvailable && row\.toggleable"/);
-  assert.match(modules, /class="extension-name reg-row-name"/);
+  assert.match(modules, /class="extension-name extension-open-name reg-row-name"/);
 });
 
 test("a group click shows its pages with their counts; a module click shows its name, description, place and options", () => {
@@ -622,6 +662,92 @@ test("a group click shows its pages with their counts; a module click shows its 
   assert.match(tab, /function openLivesPanel\(\) \{\s*const dockable = currentLives\.value\.dockable;\s*if \(dockable\) emit\("open-module", dockable\);/, "the link opens the module's panel");
 });
 
+test("the count beside a group is the number of rows the group shows now, through the Technical info switch", () => {
+  const nav = buildNav(
+    withSubgroups([
+      group("store", "store", [knob("store.db_path", "database path"), knob("store.keep", "keep")]),
+      group("sessions", "sessions", [knob("sessions.retention_days", "retention")]),
+    ]),
+  );
+  const data = OMEGA_GROUPS.find((g) => g.id === "data")!;
+  const isTechnical = (k: SettingKnob) => k.key === "store.db_path";
+  // technical info off: the technical row does not count
+  assert.deepEqual(groupTally(data, nav, {}, { technical: false, isTechnical }), {
+    shown: 2,
+    total: 3,
+  });
+  // on: every row counts
+  assert.deepEqual(groupTally(data, nav, {}, { technical: true, isTechnical }), {
+    shown: 3,
+    total: 3,
+  });
+  // no row is marked at this base: every row shows either way
+  assert.deepEqual(groupTally(data, nav, {}), { shown: 3, total: 3 });
+  // a page that carries no knobs counts its reported rows (What omega sends)
+  const safety = OMEGA_GROUPS.find((g) => g.id === "safety")!;
+  assert.deepEqual(groupTally(safety, [...nav, sendsNavCategory(8)], { sends: 8 }), {
+    shown: 8,
+    total: 8,
+  });
+  // the pane reads the switch: the column count and the group page read the one tally
+  assert.match(
+    tab,
+    /const groupCount = \(group: OmegaGroup\): number =>\s*groupTally\(group, nav\.value, groupCounts\.value, rowVisibility\.value\)\.shown;/,
+  );
+  assert.match(
+    tab,
+    /const rowVisibility = computed<RowVisibility>\(\(\) => \(\{ technical: technicalInfo\.value \}\)\)/,
+    "the count follows the Technical info switch",
+  );
+  assert.match(tab, /<span class="settings-nav-count">\{\{ groupCount\(group\) \}\}<\/span>/, "the column prints the count beside the group");
+});
+
+test("the group page ends with its row count, the technical switch and the config file link", () => {
+  assert.match(tab, /\{\{ currentGroupTally\.shown \}\} of \{\{ currentGroupTally\.total \}\} rows shown/, "the line names how many rows show");
+  assert.match(tab, /:label="technicalLinkLabel"[\s\S]{0,120}@click="toggleTechnicalInfo\(\)">\{\{ technicalLinkLabel \}\}<\/BandButton>/, "one link switches the technical rows");
+  assert.match(tab, /label="open the config file"[\s\S]{0,200}@click="openConfigFile\(\)">open the config file<\/BandButton>/, "one link opens the config file");
+  assert.match(
+    tab,
+    /function openConfigFile\(\) \{\s*const ref = configFileRef\(configPath\.value\);\s*if \(ref\) openViewerRef\?\.\(ref\);/,
+    "the link opens the settings file through a ref rooted at the file's folder",
+  );
+  assert.match(
+    tab,
+    /fetchResolvedState\(\)[\s\S]{0,140}configPath\.value = state\.config_path;/,
+    "the resolved state names the settings file",
+  );
+});
+
+test("the config file ref roots the read at the file's folder and keeps the name relative", () => {
+  // GET /files/read refuses every absolute path; the ref sends the config dir as the
+  // workspace root and the bare file name, the shape the read jail accepts.
+  assert.deepEqual(configFileRef("C:\\Users\\User\\.omega\\config\\config.yaml"), {
+    kind: "file",
+    name: "config.yaml",
+    workspace: "C:\\Users\\User\\.omega\\config",
+  });
+  assert.deepEqual(configFileRef("/home/endo/.omega/config/config.yaml"), {
+    kind: "file",
+    name: "config.yaml",
+    workspace: "/home/endo/.omega/config",
+  });
+  assert.deepEqual(configFileRef("C:\\config.yaml"), {
+    kind: "file",
+    name: "config.yaml",
+    workspace: "C:\\",
+  });
+  for (const path of ["C:\\Users\\u\\.omega\\config\\config.yaml", "/home/u/.omega/config/config.yaml"]) {
+    const ref = configFileRef(path);
+    if (!ref) throw new Error(`no ref for ${path}`);
+    assert.ok(validViewerRef(ref), "the ref passes the viewer's own validation");
+    assert.ok(!ref.name.includes("/") && !ref.name.includes("\\"), "the name is one relative segment");
+    assert.ok(!ref.name.startsWith("/") && !ref.name.startsWith("\\"), "the name is never absolute");
+    assert.ok(ref.workspace && !ref.workspace.endsWith("config.yaml"), "the workspace is the folder");
+  }
+  assert.equal(configFileRef(""), null, "no resolved config path -> no ref");
+  assert.equal(configFileRef("   "), null);
+});
+
 test("every page of the old list stands in a group or under a module", () => {
   const OLD_PAGES = [
     "updates",
@@ -646,7 +772,14 @@ test("every page of the old list stands in a group or under a module", () => {
   const placed = new Set<string>();
   for (const g of OMEGA_GROUPS) for (const id of g.pages) placed.add(id);
   for (const ids of Object.values(MODULE_PAGES)) for (const id of ids) placed.add(id);
-  for (const id of OLD_PAGES) assert.ok(placed.has(id), `old page ${id} stands in a group or under a module`);
+  for (const id of OLD_PAGES) {
+    if (id === MODULES_CATEGORY) continue;
+    assert.ok(placed.has(id), `old page ${id} stands in a group or under a module`);
+  }
+  assert.ok(
+    !placed.has(MODULES_CATEGORY),
+    "modules is no page of a group - it is the column's own Modules row",
+  );
   for (const id of placed) assert.ok(OLD_PAGES.includes(id), `no invented page ${id}`);
   assert.equal(pagePlace("store").id, "data");
   assert.equal(pagePlace("sends").id, "safety");
@@ -670,10 +803,26 @@ test("a search hit names its column row and opens the page that holds the settin
   assert.equal(columnHits(filterSettingGroups(groups, "model"), nav, () => "")[0]!.label, "model name");
   // the source: the column's search is the one query ref, and a hit opens its page
   assert.match(tab, /const searchHits = computed<ColumnHit\[\]>\(\(\) => \{/, "the hits are the column's own list");
-  assert.match(tab, /return columnHits\(\s*filterSettingGroups\(allGroups\.value, query\.value\),\s*nav\.value,\s*placeLabelOf,\s*\)/, "one filter across every setting");
+  assert.match(tab, /const knobs = columnHits\(\s*filterSettingGroups\(allGroups\.value, query\.value\),\s*nav\.value,\s*placeLabelOf,\s*\)/, "one filter across every setting, never the shown subset");
+  assert.match(tab, /return \[\.\.\.knobs, \.\.\.moduleHits\(query\.value, moduleColumn\.value\)\]/, "the search also lists the matching modules");
   assert.match(tab, /function openHit\(hit: ColumnHit\) \{\s*query\.value = "";\s*choose\(hit\.page\);/, "a hit click opens the page that holds the setting");
   assert.match(tab, /v-for="hit in searchHits"[\s\S]{0,260}@click="openHit\(hit\)"/, "the column renders the hits as clickable rows");
   assert.match(tab, /class="settings-nav-search"[\s\S]{0,120}<SearchInput\s+v-model="query"/, "the search heads the left column");
+});
+
+test("the column search finds every module too", () => {
+  const rows = [
+    { name: "cron", label: "cron", description: "jobs that run on a schedule" },
+    { name: "server", label: "API server", description: "the API server" },
+  ];
+  const hits = moduleHits("cron", rows);
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0]!.key, "module:cron");
+  assert.equal(hits[0]!.page, "module:cron", "a module hit opens that module's page");
+  assert.equal(hits[0]!.place, "Modules");
+  assert.equal(moduleHits("api", rows)[0]!.label, "API server", "the label matches too");
+  assert.equal(moduleHits("schedule", rows).length, 1, "the description matches too");
+  assert.deepEqual(moduleHits("   ", rows), [], "a blank query has no module hit");
 });
 
 test("the dock tab menu carries one Settings row on a module panel, opening settings with that module picked", () => {
@@ -727,24 +876,30 @@ test("the right side renders the picked page as today's settings section", () =>
 
 test("a column click opens its pick and marks it", () => {
   assert.match(tab, /@click="pickGroup\(group\.id\)"/, "every group row is a pick");
-  assert.match(tab, /@click="pickModule\(row\.name\)"/, "every module row is a pick");
+  assert.match(tab, /@click="pickPage\(MODULES_CATEGORY\)"/, "the Modules row opens the modules page");
   assert.match(tab, /@click="pickPage\(pg\.id\)"/, "every page row is a pick");
   assert.match(tab, /:data-group="group\.id"/, "the group row carries its id");
-  assert.match(tab, /:data-module="row\.name"/, "the module row carries its wire name");
   assert.match(tab, /:class="\{ active: activeGroupId === group\.id \}"/, "the group row marks the active pick");
-  assert.match(tab, /:class="\{ active: activeModuleName === row\.name \}"/, "the module row marks the active pick");
-  assert.match(tab, /:aria-current="activeModuleName === row\.name \? 'true' : undefined"/);
+  assert.match(tab, /:class="\{ active: modulesShown \}"/, "the Modules row marks the active page");
+  assert.match(tab, /:aria-current="modulesShown \? 'true' : undefined"/);
+  assert.match(modules, /@click="\$emit\('pick-module', row\.name\)"/, "a module row on the Modules page opens its module page");
 });
 
 test("a module switch never picks the module; the row's name does", () => {
-  assert.match(tab, /@click="onModuleToggle\(row, row\.state !== 'mounted'\)"/, "the switch commits the toggle only");
-  assert.match(tab, /@click="pickModule\(row\.name\)"/, "the name opens the module page");
+  assert.match(modules, /@click="onToggle\(row, row\.state !== 'mounted'\)"/, "the switch commits the toggle only");
+  assert.match(modules, /@click="\$emit\('pick-module', row\.name\)"/, "the name opens the module page");
+  assert.match(
+    modules,
+    /async function onToggle\(row: ToggleRow, checked: boolean\) \{\s*if \(busy\.value !== null\) return;/,
+    "one flight at a time",
+  );
+  assert.match(modules, /await commitModuleToggle\(row\.name, checked\)/, "the one write path");
   assert.match(
     tab,
     /async function onModuleToggle\(row: ModuleRow, enable: boolean\) \{\s*if \(moduleToggleBusy\.value !== null\) return;/,
-    "one flight at a time",
+    "the module page's switch takes the pane's one flight gate",
   );
-  assert.match(tab, /await commitModuleToggle\(row\.name, enable\)/, "the one write path");
+  assert.match(tab, /await commitModuleToggle\(row\.name, enable\)/, "the module page's switch takes the pane's one write path");
 });
 
 test("the column has no document scroll-spy, clamp or expansion state", () => {
@@ -1150,9 +1305,9 @@ test("every settings action seat is the kit's BandButton", () => {
 
 test("the structures the kit does not model stay native and named", () => {
   const pane = read("app/components/settings/SettingsTab.vue");
-  // the column rows are native buttons carrying their own names (group, module, page)
+  // the column rows are native buttons carrying their own names (group, Modules, page)
   assert.match(pane, /class="settings-nav-cat settings-nav-group"/);
-  assert.match(pane, /class="settings-nav-cat settings-nav-module-name"/);
+  assert.match(pane, /class="settings-nav-cat settings-nav-modules"/);
   assert.match(pane, /class="settings-page-row"/);
   // the anchored config menu names the document it writes above its verbs
   assert.match(pane, /class="settings-config-target"/);

@@ -104,9 +104,10 @@ test("the pane reads the ONE module store and refreshes it when it opens", () =>
   assert.match(navSource, /export function moduleOffName\(/);
 });
 
-test("an off module row is greyed in the column", () => {
-  assert.match(pane, /'module-off': row\.state === 'disabled'/);
-  assert.match(pane, /\.settings-nav-module\.module-off \.settings-nav-label \{/);
+test("an off module row is greyed on the Modules page", () => {
+  const section = read("webui/app/components/settings/ModulesSection.vue");
+  assert.match(section, /'module-off': row\.state === 'disabled'/);
+  assert.match(section, /\.extension-row\.module-off \.extension-name \{/);
 });
 
 test("the page of an off module is one line and one switch", () => {

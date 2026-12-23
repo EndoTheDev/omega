@@ -14,7 +14,8 @@
         v-for="row in rows"
         :key="row.name"
         class="extension-row reg-row"
-        :class="{ 'module-off': row.state === 'disabled' }">
+        :class="{ 'module-off': row.state === 'disabled' }"
+        :data-module="row.name">
         <div class="extension-head reg-row-head">
           <BandButton
             v-if="technicalOn"
@@ -31,17 +32,12 @@
           </BandButton>
           <span v-else class="extension-expand-gap" aria-hidden="true" />
           <div class="reg-row-main">
-            <!-- a module with UI opens through its name. -->
+            <!-- a click on a module opens its own page: state, daily place and options. -->
             <BandButton
-              v-if="row.hasUi"
               class="extension-name extension-open-name reg-row-name"
               :label="row.label"
-              :title="`open ${row.label} panel`"
-              @click="$emit('open-module', row.name)">{{ row.label }}</BandButton>
-            <span
-              v-else
-              class="extension-name reg-row-name"
-              :title="row.description">{{ row.label }}</span>
+              :title="`open ${row.label} settings`"
+              @click="$emit('pick-module', row.name)">{{ row.label }}</BandButton>
             <span class="reg-row-sub">
               <span
                 v-if="row.description"
@@ -57,8 +53,8 @@
           </div>
           <!--
             the right control seat: the shared TogglePill for toggleable rows.
-            ONE click applies. A module in the always-on tier renders a VISIBLE always-on
-            CHIP, never a disabled control - the seam refuses that toggle
+            ONE click applies. A module that cannot be switched off renders a VISIBLE
+            always-on CHIP, never a disabled control - the seam refuses that toggle
             (api/server_modules.go: "module <name> is always on"), so this row is only the
             mirror.
           -->
@@ -71,10 +67,7 @@
             :hint="rowHint(row)"
             @click="onToggle(row, row.state !== 'mounted')" />
           <span
-            v-else-if="row.state === 'shell'"
-            class="extension-state extension-shell reg-row-ctrl">shell</span>
-          <span
-            v-else-if="technicalOn"
+            v-else
             class="module-alwayson reg-row-ctrl"
             :title="`${row.name} is always on - the toggle endpoint refuses it`">always on</span>
         </div>
@@ -190,14 +183,14 @@
 
   const props = defineProps<{
     narrow?: boolean;
-    /** the Technical info switch: off, the tools/commands lines and the always-on chips stay hidden */
+    /** the Technical info switch: off, the tools/commands lines stay hidden */
     technical?: boolean;
   }>();
 
   const technicalOn = computed(() => props.technical === true);
 
   const emit = defineEmits<{
-    (e: "open-module", moduleId: string): void;
+    (e: "pick-module", moduleId: string): void;
     (e: "count", count: number): void;
   }>();
 
@@ -418,10 +411,6 @@
     text-align: left;
   }
   .extension-open-name:hover { text-decoration: underline; }
-  .extension-state {
-    font-size: var(--row-meta);
-  }
-  .extension-shell { font-family: var(--mono); }
   /*
    * the always-on CHIP - the visible mirror of the seam's refusal.
    * A chip, never a disabled switch.
