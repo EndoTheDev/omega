@@ -250,6 +250,51 @@ grep -qxF 'capsules-raw-literals 1' "$b" && ok || bad "--update drop: capsules-r
 grep -qF 'the comment must survive --update' "$b" \
   && ok || bad "--update drop: the rewrite ate the file's comments"
 
+# ---- --update writes all three homes of the SDK numbers ----------------
+# A ratchet that writes only the baseline leaves the test pin and the header
+# example behind, and the suite then reds the tree. The sandbox copy carries
+# the gate, the test, the ledger and a raised fixture baseline: --update must
+# move the baseline, the pinned triple and the example together, changing no
+# other byte. A CH_BASELINE fixture copy in the repo leaves the repo's own
+# files byte-identical.
+sb="$(mktemp -d "${TMPDIR:-/tmp}/ch-sync.XXXXXX")"
+gate_dir="$(dirname "$GATE")"
+cp "$GATE" "$gate_dir/code-health_test.sh" "$gate_dir/sdk-adoption.sh" "$sb/"
+b="$(fx_base 3 1 5 2 2)"
+cp "$b" "$sb/code-health.baseline"
+out="$(CH_DEADCODE_CMD="bash $(emitter dead 3)" CH_GOCYCLO_CMD="bash $(emitter cyc 1)" CH_SDK_ROOT="$SDK_FX" \
+  bash "$sb/code-health.sh" --update 2>&1)"
+rc=$?
+[ "$rc" = 0 ] && ok || bad "update sync: expected rc 0, got $rc: $out"
+grep -qxF 'sdk-legacy-components 2' "$sb/code-health.baseline" \
+  && ok || bad "update sync: the sandbox baseline sdk-legacy-components did not move"
+grep -qxF 'raw-style-literals 1' "$sb/code-health.baseline" \
+  && ok || bad "update sync: the sandbox baseline raw-style-literals did not move"
+grep -qxF 'capsules-raw-literals 1' "$sb/code-health.baseline" \
+  && ok || bad "update sync: the sandbox baseline capsules-raw-literals did not move"
+grep -qxF 'for pair in sdk-legacy-components:2 raw-style-literals:1 capsules-raw-literals:1; do' "$sb/code-health_test.sh" \
+  && ok || bad "update sync: the sandbox test pin did not follow the ratchet"
+grep -qxF '#   code-health: capsules-raw-literals 1 (baseline 1) ok' "$sb/code-health.sh" \
+  && ok || bad "update sync: the sandbox header example did not follow the ratchet"
+[ "$(diff "$GATE" "$sb/code-health.sh" | grep -c '^[<>]')" = 2 ] \
+  && ok || bad "update sync: the script rewrite touched bytes beyond the example line"
+[ "$(diff "$gate_dir/code-health_test.sh" "$sb/code-health_test.sh" | grep -c '^[<>]')" = 2 ] \
+  && ok || bad "update sync: the test rewrite touched bytes beyond the pin line"
+rm -rf "$sb"
+
+before_test="$(sha256sum "$gate_dir/code-health_test.sh" | awk '{print $1}')"
+before_gate="$(sha256sum "$GATE" | awk '{print $1}')"
+b="$(fx_base 3 1 5 2 2)"
+out="$(run "$b" "bash $(emitter dead 3)" "bash $(emitter cyc 1)" --update 2>&1)"
+rc=$?
+[ "$rc" = 0 ] && ok || bad "update temp baseline: expected rc 0, got $rc: $out"
+after_test="$(sha256sum "$gate_dir/code-health_test.sh" | awk '{print $1}')"
+after_gate="$(sha256sum "$GATE" | awk '{print $1}')"
+[ "$before_test" = "$after_test" ] && ok \
+  || bad "update temp baseline: the repo's test file was rewritten ($before_test -> $after_test)"
+[ "$before_gate" = "$after_gate" ] && ok \
+  || bad "update temp baseline: the repo's gate file was rewritten ($before_gate -> $after_gate)"
+
 # ---- --leg isolation ---------------------------------------------------
 b="$(fx_base 3 1)"
 out="$(run "$b" false "bash $(emitter cyc 1)" --leg gocyclo 2>&1)"
@@ -274,7 +319,7 @@ rc=$?
 [ "$rc" = 2 ] && ok || bad "baseline rot: expected rc 2 for a missing leg, got $rc: $out"
 
 # ---- the recorded baseline carries the three SDK keys -----------------
-for pair in sdk-legacy-components:34 raw-style-literals:91 capsules-raw-literals:117; do
+for pair in sdk-legacy-components:34 raw-style-literals:91 capsules-raw-literals:116; do
   key="${pair%%:*}"
   want="${pair##*:}"
   got="$(awk -v k="$key" '$1 == k { print $2; exit }' "$BASELINE_REAL")"

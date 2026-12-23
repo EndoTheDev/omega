@@ -69,7 +69,7 @@ set -uo pipefail
 #   code-health: gocyclo>40 6 (baseline 6) ok
 #   code-health: sdk-legacy-components 34 (baseline 34) ok
 #   code-health: raw-style-literals 91 (baseline 91) ok
-#   code-health: capsules-raw-literals 117 (baseline 117) ok
+#   code-health: capsules-raw-literals 116 (baseline 116) ok
 #   code-health: GREEN (deadcode 40/40, gocyclo>40 6/6, sdk-legacy-components 34/34, ...)
 # A red prints CODE-HEALTH RED plus the measured results that owe a cleanup.
 #
@@ -358,6 +358,38 @@ if want_sdk; then
   measure_sdk || exit 2
 fi
 
+# sync_pins <sdk-legacy> <raw> <capsules>: the SDK numbers live in three
+# homes - the baseline, the pinned triple in the test fixture, and the header
+# example above. --update writes all three so a ratchet cannot leave a pin
+# behind and red the suite. Only the repo's own baseline beside this script
+# qualifies: a CH_BASELINE temp or fixture copy leaves the other two alone.
+sync_pins() {
+  local sl="$1" sr="$2" sc="$3" base_dir base_real gate testf tmp
+  base_dir="$(cd "$(dirname "$BASELINE")" 2>/dev/null && pwd)" || return 0
+  base_real="${base_dir%/}/$(basename "$BASELINE")"
+  [ "$base_real" = "$SCRIPT_DIR/code-health.baseline" ] || return 0
+  gate="$SCRIPT_DIR/code-health.sh"
+  testf="$SCRIPT_DIR/code-health_test.sh"
+  [ -f "$gate" ] && [ -f "$testf" ] || return 0
+  tmp="$(mktemp "${TMPDIR:-/tmp}/code-health-sync.XXXXXX")" || die "mktemp failed (no scratch dir)"
+  awk -v sl="$sl" -v sr="$sr" -v sc="$sc" '
+    /^for pair in sdk-legacy-components:[0-9][0-9]* raw-style-literals:[0-9][0-9]* capsules-raw-literals:[0-9][0-9]*; do$/ {
+      print "for pair in sdk-legacy-components:" sl " raw-style-literals:" sr " capsules-raw-literals:" sc "; do"
+      next
+    }
+    { print }' "$testf" >"$tmp" || { rm -f "$tmp"; die "could not write $tmp"; }
+  cat "$tmp" >"$testf" || { rm -f "$tmp"; die "could not update $testf"; }
+  awk -v sc="$sc" '
+    /^#   code-health: capsules-raw-literals [0-9][0-9]* \(baseline [0-9][0-9]*\) ok$/ {
+      print "#   code-health: capsules-raw-literals " sc " (baseline " sc ") ok"
+      next
+    }
+    { print }' "$gate" >"$tmp" || { rm -f "$tmp"; die "could not write $tmp"; }
+  cat "$tmp" >"$gate" || { rm -f "$tmp"; die "could not update $gate"; }
+  rm -f "$tmp"
+  echo "code-health: synced code-health_test.sh pins and code-health.sh header example"
+}
+
 # ---- --update: ratchet DOWN only ---------------------------------------
 # A raise is refused here, not written: raising a budget is a card with a
 # ruling quote, never a tool run.
@@ -399,6 +431,7 @@ if [ "$UPDATE" = 1 ]; then
     echo "code-health: baseline sdk-legacy-components -> $SDK_LEGACY_N"
     echo "code-health: baseline raw-style-literals -> $SDK_RAW_N"
     echo "code-health: baseline capsules-raw-literals -> $SDK_CAPS_N"
+    sync_pins "$SDK_LEGACY_N" "$SDK_RAW_N" "$SDK_CAPS_N"
   fi
   exit 0
 fi
