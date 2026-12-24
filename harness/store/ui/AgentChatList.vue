@@ -10,8 +10,6 @@
           v-model="query"
           placeholder="Search chats" />
       </div>
-    </TabBand>
-    <div class="agentchat-newbar">
       <SplitButton
         class="agentchat-new"
         :class="{ 'door-dimmed': plusDimmed(DefaultAgentName) }"
@@ -22,7 +20,7 @@
         :menu-open="newMenuOpen"
         @primary="newChat(DefaultAgentName)"
         @menu="openNewMenu" />
-    </div>
+    </TabBand>
     <ul class="agentchat-list">
       <li
         v-if="storeOff"
@@ -1225,16 +1223,9 @@
     background: none;
     color: var(--text);
   }
-  .agentchat-newbar {
-    position: relative;
-    flex: none;
-    display: flex;
-    padding: 4px 8px 0;
-  }
-  /* the split button fills the row: its two parts keep one shared shape. */
+  /* the New split button holds its own width at the band's right end. */
   .agentchat-new {
-    flex: 1;
-    min-width: 0;
+    flex: none;
   }
   .agentchat-chats {
     list-style: none;

@@ -1041,12 +1041,16 @@ describe("the merged list, mounted", () => {
   it("the New button is one split button and its list rides the kit menu", async () => {
     const m = await mountList({ activeId: null });
     assert.deepEqual(m.state.otherAgents.map((a) => a.name), ["scout", "idle"], "every agent but the main one gets an entry");
-    const newbar = listSrc.slice(listSrc.indexOf('class="agentchat-newbar"'), listSrc.indexOf('<ul class="agentchat-list">'));
+    const bandChunk = listSrc.slice(listSrc.indexOf('<TabBand title="Chats">'), listSrc.indexOf("</TabBand>"));
+    const splitAt = bandChunk.indexOf("<SplitButton");
+    assert.ok(splitAt > bandChunk.indexOf('class="band-search"'), "the New button stands at the band's right end, after the search");
+    const newbar = bandChunk.slice(splitAt);
     assert.match(newbar, /<SplitButton/, "the New button is the kit split button");
     assert.match(newbar, /text="New"/, "the button reads New");
     assert.match(newbar, /@primary="newChat\(DefaultAgentName\)"/, "a click on the left part starts the main agent's chat");
     assert.match(newbar, /@menu="openNewMenu"/, "the right part opens the list");
     assert.doesNotMatch(newbar, /agentchat-new-caret|agentchat-newmenu/, "no private caret button or private list remains");
+    assert.doesNotMatch(listSrc, /class="agentchat-newbar"/, "the New button's own row is gone");
 
     menu.closeContextMenu();
     m.state.openNewMenu(fakeEvent());

@@ -1,7 +1,7 @@
 // omega webui: the left bar's ruled top-to-bottom order. The merged agents-and-chats
 // list replaced the old chats list (the switch is gone): AppSidebar is the pane and the
 // list is AgentChatList.
-//   band [title + search] -> New button row -> agent rows -> chat rows
+//   band [title + search + New] -> agent rows -> chat rows
 // The band's 8px inset is the single inset for the whole stack. The node suite has no
 // DOM, so the order AND the geometry are pinned structurally on the source - the same
 // contract style tabband.test.ts uses. The mobile drawer renders the SAME component
@@ -44,22 +44,23 @@ describe("AppSidebar: the merged list is the left bar's only list", () => {
 });
 
 describe("AgentChatList: the ruled panel order", () => {
-  it("renders band [Chats + search] -> New row -> agent rows -> chat rows, top to bottom", () => {
+  it("renders band [Chats + search + New] -> agent rows -> chat rows, top to bottom", () => {
     const band = indexOf(/<TabBand title="Chats">/);
+    const bandClose = indexOf(/<\/TabBand>/);
     const search = indexOf(/<SearchInput/);
-    const newbar = indexOf(/class="agentchat-newbar"/);
+    const split = indexOf(/<SplitButton/);
     const listAt = indexOf(/<ul class="agentchat-list">/);
     const agent = indexOf(/class="agentchat-agent"/);
     const chat = indexOf(/class="agentchat-chat"/);
     assert.ok(band >= 0, "the band renders");
     assert.ok(search >= 0, "the search renders");
-    assert.ok(newbar >= 0, "the New button row renders");
+    assert.ok(split >= 0, "the New button renders");
     assert.ok(listAt >= 0, "the rows render");
     assert.ok(agent >= 0 && chat >= 0, "an agent row opens to its chat rows");
     assert.ok(band < search, "the band comes FIRST");
-    assert.ok(search < listAt, "the search seats INSIDE the band, before the list");
-    assert.ok(band < newbar, "the New row stands under the band");
-    assert.ok(newbar < listAt, "the New row stands above the list");
+    assert.ok(search < split, "the New button stands right of the search on the band line");
+    assert.ok(split < bandClose, "the New button seats INSIDE the band, not on a row of its own");
+    assert.ok(bandClose < listAt, "the band closes above the list");
     assert.ok(listAt < agent, "the band comes BEFORE the rows");
     assert.ok(agent < chat, "the chats render under their agent's row");
   });
@@ -75,18 +76,24 @@ describe("AgentChatList: the ruled panel order", () => {
     assert.match(bandChunk, /placeholder="Search chats"/, "the chats search voice");
   });
 
-  it("the New button stands in the row under the tab as one split button whose list is the kit menu", () => {
-    const bandEnd = list.indexOf("</TabBand>");
-    const newbarStart = list.indexOf('class="agentchat-newbar"');
-    const listAt = list.indexOf('<ul class="agentchat-list">');
-    assert.ok(bandEnd >= 0 && newbarStart > bandEnd && newbarStart < listAt, "the New row sits between the band and the list");
-    const chunk = list.slice(newbarStart, listAt);
+  it("the New button stands at the right end of the band line as one split button whose list is the kit menu", () => {
+    const bandStart = list.indexOf('<TabBand title="Chats">');
+    const bandEnd = list.indexOf("</TabBand>", bandStart);
+    assert.ok(bandStart >= 0 && bandEnd > bandStart, "the band owns a slot");
+    const bandChunk = list.slice(bandStart, bandEnd);
+    const searchAt = bandChunk.indexOf('class="band-search"');
+    const splitAt = bandChunk.indexOf("<SplitButton");
+    assert.ok(searchAt >= 0, "the search rides the band line");
+    assert.ok(splitAt > searchAt, "the New button stands right of the search, at the right end");
+    const chunk = bandChunk.slice(splitAt);
     assert.match(chunk, /<SplitButton/, "one split button from the kit");
     assert.match(chunk, /text="New"/, "the button reads New");
     assert.match(chunk, /@primary="newChat\(DefaultAgentName\)"/, "the left part starts the main agent's chat");
     assert.match(chunk, /@menu="openNewMenu"/, "the right part opens the list");
     assert.match(chunk, /:menu-open="newMenuOpen"/, "the arrow reports the kit menu's open state");
     assert.doesNotMatch(chunk, /agentchat-new-caret|agentchat-newmenu/, "no hand-rolled caret or list remains");
+    assert.doesNotMatch(chunk, /band-search|<SearchInput|<BandButton/, "nothing stands right of the New button");
+    assert.doesNotMatch(list, /class="agentchat-newbar"/, "the New button's own row is gone");
     assert.match(list, /openContextMenu\(x, y, newMenuItems\(\)\)/, "the list opens through the kit's menu");
     assert.match(list, /label: `New chat with \$\{a\.name\}`/, "one entry per other agent");
     assert.match(list, /label: "New ephemeral chat"/, "the ephemeral entry stands last");

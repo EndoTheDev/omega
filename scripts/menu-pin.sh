@@ -76,7 +76,7 @@ SURFACES = [
                           "running": False}},
         "witnesses": [
             ("scripts/journeys/recipes/117-right-click-surfaces.sh", "seq",
-             "an enabled cron row menus Edit scheduled job"),
+             "an enabled cron row menus Edit cron job"),
         ],
     },
     {
@@ -87,7 +87,7 @@ SURFACES = [
                           "running": False}},
         "witnesses": [
             ("scripts/journeys/recipes/117-right-click-surfaces.sh", "seq",
-             "a paused cron row menus Edit scheduled job"),
+             "a paused cron row menus Edit cron job"),
         ],
     },
     {

@@ -247,13 +247,14 @@
           :icon-size="13"
           :disabled="refreshing"
           @click="refresh" />
-        <BandButton
-          class="band-tool"
-          label="add cron job"
-          title="add cron job"
-          icon="plus"
-          :icon-size="13"
-          @click="openCronForm()" />
+        <SplitButton
+          class="cron-new"
+          label="New cron job"
+          menu-label="New cron job options"
+          text="New"
+          :menu-open="newMenuOpen"
+          @primary="openCronForm()"
+          @menu="openNewMenu" />
       </TabBand>
       <div
         class="cron-body"
@@ -303,6 +304,19 @@
           :class="{ disabled: !j.enabled }"
           @contextmenu="onRowMenu($event, j)">
           <div class="cron-head reg-row-head">
+            <!-- the runs expander: the row's leading arrow, in the registry lead slot the
+                 Chats row's expander uses. One click opens the job's recent fires. -->
+            <BandButton
+              class="band-tool cron-runs-ctrl reg-row-lead"
+              :label="`${expanded === cronKeyOf(j) ? 'hide' : 'show'} runs for ${j.name}`"
+              :title="`${expanded === cronKeyOf(j) ? 'hide' : 'show'} runs for ${j.name}`"
+              :aria-expanded="expanded === cronKeyOf(j)"
+              @click.stop="toggleRuns(j)">
+              <Icon
+                name="chevron-down"
+                :size="12"
+                :class="{ 'cron-caret-open': expanded === cronKeyOf(j) }" />
+            </BandButton>
             <div class="reg-row-main">
               <span class="cron-name reg-row-name">
                 <i
@@ -329,18 +343,6 @@
               icon="pencil"
               :icon-size="13"
               @click="openCronForm(j.name)" />
-            <!-- the runs expander: one click opens the job's recent fires under the row. -->
-            <BandButton
-              class="band-tool cron-runs-ctrl"
-              :label="`${expanded === cronKeyOf(j) ? 'hide' : 'show'} runs for ${j.name}`"
-              :title="`${expanded === cronKeyOf(j) ? 'hide' : 'show'} runs for ${j.name}`"
-              :aria-expanded="expanded === cronKeyOf(j)"
-              @click.stop="toggleRuns(j)">
-              <Icon
-                name="chevron-down"
-                :size="13"
-                :class="{ 'cron-caret-open': expanded === cronKeyOf(j) }" />
-            </BandButton>
             <TogglePill
               class="cron-toggle reg-row-ctrl"
               :state="j.enabled"
@@ -419,8 +421,9 @@
   import KitSelect from "~/components/ui/KitSelect.vue";
   import KitTextarea from "~/components/ui/KitTextarea.vue";
   import SegmentedControl from "~/components/ui/SegmentedControl.vue";
+  import SplitButton from "~/components/ui/SplitButton.vue";
   import { isNarrowWidth } from "./narrow";
-  import { openContextMenu } from "~/composables/contextMenu";
+  import { contextMenuOpen, openContextMenu } from "~/composables/contextMenu";
   import { openConfigDocument } from "~/composables/configDocument";
   import { waitingCronChats } from "./waiting";
   import { cronEmptyMenuItems, cronMenuItems } from "./cronMenu";
@@ -491,10 +494,24 @@
   const formName = computed(() => props.formJob ?? "");
   const formError = ref("");
 
-  /** the door the plus button and a row's edit action ride: the shell opens the cron form
-   *  pane in the second split pane (the empty name = create). */
+  /** the door the band's New button, the caret's row and a job row's edit action ride: the
+   *  shell opens the cron form pane in the second split pane (the empty name = create). */
   function openCronForm(name = ""): void {
     window.dispatchEvent(new CustomEvent(CRON_FORM_OPEN_EVENT, { detail: { name } }));
+  }
+
+  // the New button's caret: the tab's one create row, in the kit's menu under the caret.
+  const newMenuOpen = computed(() => contextMenuOpen.value);
+  function openNewMenu(ev?: MouseEvent): void {
+    const el = (ev?.currentTarget as HTMLElement | null) ?? null;
+    let x = 0;
+    let y = 0;
+    if (el && typeof el.getBoundingClientRect === "function") {
+      const rect = el.getBoundingClientRect();
+      x = rect.left;
+      y = rect.bottom + 4;
+    }
+    openContextMenu(x, y, cronEmptyMenuItems({ newJob: () => openCronForm() }));
   }
 
   /** a save, a delete or a cancel closes its own pane so the list is what stands again. */
@@ -960,7 +977,7 @@
     apply(j);
   }
 
-  // the row's right-click: Edit scheduled job opens the job's form pane, Run now is the
+  // the row's right-click: Edit cron job opens the job's form pane, Run now is the
   // settings section's own instant trigger (one fire, no confirmation), Edit as yaml opens
   // the crons.yaml tab through the ONE config-document door, Pause/Resume IS the pill and
   // Delete opens the job's form pane, where the pane's own armed confirm guards the delete.
@@ -981,7 +998,7 @@
   }
 
   // the empty space's right-click: off every row and control, one create row opens the
-  // job form pane (the plus door).
+  // job form pane (the New button's door).
   function onListMenu(e: MouseEvent) {
     const target = e.target as Element | null;
     if (target?.closest?.(".cron-row, .cron-run-view, button, input, select, textarea, a")) return;
@@ -1170,6 +1187,35 @@
     margin: 0;
     padding: 0;
   }
+  /* the New split button holds its own width at the band's right end. */
+  .cron-new {
+    flex: none;
+  }
+  /* rows lift under the mouse as Chats rows do; the 4px side padding matches theirs so the
+     leading arrow stands at the same x in both tabs, and the hairline fades under the chip. */
+  .cron-row {
+    border-radius: var(--r-card);
+    padding: var(--row-pad) 4px;
+    transition: background-color 0.12s ease;
+  }
+  .cron-row:hover {
+    background: var(--z1-raised);
+    border-bottom-color: transparent;
+  }
+  .cron-row:has(+ .cron-row:hover) {
+    border-bottom-color: transparent;
+  }
+  /* the narrow registry rhythm: the row chip's own padding above would win the cascade
+     over `.narrow .reg-row` at equal specificity, so the narrow width is scoped here - the
+     4px vertical rhythm returns and the 4px side inset keeps the leading arrow aligned. */
+  .cron-list.narrow .cron-row {
+    padding: 4px 4px;
+  }
+  /* the 4px lead gap (with the row's 4px inset) puts the runs arrow and the name at the x
+     the Chats row uses: 4 + 16 + 4 = 24 from the row's left edge. */
+  .cron-head {
+    gap: 4px;
+  }
   .cron-waiting {
     flex: none;
     min-width: 16px;
@@ -1317,10 +1363,14 @@
   .cron-result.is-stale {
     color: var(--warn);
   }
-  /* the runs expander: the row's chevron, flipped while the list is open. */
+  /* the runs expander: the row's leading arrow (the registry row's lead slot), flipped while
+     the list is open. */
   .cron-runs-ctrl {
     flex: none;
     align-self: flex-start;
+    align-items: center;
+    width: 16px;
+    padding: 0;
   }
   .cron-runs-ctrl .cron-caret-open {
     transform: rotate(180deg);
