@@ -237,6 +237,7 @@ test("the kit has the five shipped primitives plus the foundation button", () =>
     "BandButton.vue",
     "SplitButton.vue",
     "Tooltip.vue",
+    "KitWaterfall.vue",
   ]) {
     assert.ok(kitFiles.includes(name), `${name} lives in the shell-foundation home`);
   }
@@ -255,13 +256,24 @@ test("no kit component carries a literal color", () => {
   }
 });
 
+// The foundation primitives' OWN custom properties, not omega tokens: a primitive hands a
+// wrapper its part geometry and marks through them (the waterfall places its rows and
+// ticks this way), so a wrapper reads them without registering a theme token.
+const KIT_PRIMITIVE_VARS = [
+  "waterfall-start",
+  "waterfall-size",
+  "waterfall-level",
+  "waterfall-tick",
+  "waterfall-mark",
+];
+
 test("every var(--x) a kit component references is a registered token", () => {
   for (const name of kitFiles) {
     const src = stripComments(read(kitDir, name));
     for (const m of src.matchAll(/var\(--([a-z0-9-]+)/g)) {
       assert.ok(
-        (TOKEN_NAMES as readonly string[]).includes(m[1]!),
-        `${name}: var(--${m[1]}) is registered in the bridge`,
+        (TOKEN_NAMES as readonly string[]).includes(m[1]!) || KIT_PRIMITIVE_VARS.includes(m[1]!),
+        `${name}: var(--${m[1]}) is registered in the bridge or a kit primitive's own`,
       );
     }
   }

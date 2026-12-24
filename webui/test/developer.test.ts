@@ -477,12 +477,13 @@ test("the panel's error sentence is named per route", () => {
   assert.match(describePanelError(ENV_PATH, 500), /GET \/developer\/env: 500/);
 });
 
-test("the views and their labels are the four the ruling names", () => {
-  assert.deepEqual([...VIEWS], ["received", "steps", "requests", "env"]);
+test("the views and their labels are the five the ruling names", () => {
+  assert.deepEqual([...VIEWS], ["received", "steps", "requests", "env", "trace"]);
   assert.equal(VIEW_LABELS.received, "received");
   assert.equal(VIEW_LABELS.steps, "step details");
   assert.equal(VIEW_LABELS.requests, "request log");
   assert.equal(VIEW_LABELS.env, "environment");
+  assert.equal(VIEW_LABELS.trace, "trace");
 });
 
 test("formatBytes reads like a size, never like a float", () => {

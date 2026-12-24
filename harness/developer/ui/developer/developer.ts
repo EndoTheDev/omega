@@ -23,7 +23,7 @@ export const ENV_PATH = "/developer/env";
 /** the client-state knob the Settings switch writes (prefix "developer." is client state) */
 export const DEVELOPER_PANEL_KNOB = "developer.panel";
 
-export const VIEWS = ["received", "steps", "requests", "env"] as const;
+export const VIEWS = ["received", "steps", "requests", "env", "trace"] as const;
 export type DeveloperView = (typeof VIEWS)[number];
 
 export const VIEW_LABELS: Record<DeveloperView, string> = {
@@ -31,6 +31,7 @@ export const VIEW_LABELS: Record<DeveloperView, string> = {
   steps: "step details",
   requests: "request log",
   env: "environment",
+  trace: "trace",
 };
 
 /** the one sentence a missing field shows. A field that is absent is NAMED, never faked. */
@@ -910,4 +911,585 @@ export function describePanelError(path: string, status: number): string {
     return `${path}: 404 - the developer module is not loaded`;
   }
   return `GET ${path}: ${status}`;
+}
+
+// --- the trace: the steps of one run as spans on one time axis ----------------------
+//
+// The trace reads the session's TRANSCRIPT (GET /sessions/<id>/transcript), the record
+// the backend builds in wire order: thinking, message, tool_call and tool_result items,
+// each with its own timing. A run is the stretch from a user request to the next one; the
+// run picked is the one that holds the picked capture (the call the panel follows).
+//
+// What each span's numbers are, and where they come from:
+//   model call  - start = the call's first phase, end = its message stamp
+//                 (a = message.time - response_ms - thinking_ms, b = message.time)
+//   thinking    - duration = thinking_ms; it ends when the response phase began
+//                 (message.time - response_ms), so its start is that minus thinking_ms
+//   tool call   - start = the call's dispatch stamp (the assistant row's stamp, sent as
+//                 the item's time), end = the result item's stamp; a call whose result has
+//                 not landed ends at now, from its elapsed_ms
+//   wait for an approval - start = the call's dispatch stamp, end = the verdict's ts
+//                 (the gate is consulted before the tool's own clock starts)
+//   agent handed work (delegate.task) - its children are the child session's own steps,
+//                 read from that session's transcript and placed on the same clock
+// No start or duration is invented: a step whose stamp the record does not carry leaves
+// the bar out and the view names the run's steps it could not place.
+
+/** GET /sessions/<id>/transcript and GET /sessions share one prefix */
+export const SESSIONS_PATH = "/sessions";
+
+export function transcriptPath(session: string): string {
+  return `${SESSIONS_PATH}/${encodeURIComponent(session)}/transcript`;
+}
+
+/** how many delegate children one trace reads (a run hands off a handful at most) */
+export const TRACE_CHILD_CAP = 8;
+
+/** the line a run with no placeable step shows */
+export const TRACE_EMPTY = "no steps of this run are on record yet";
+
+/** one transcript item, as GET /sessions/<id>/transcript sends it (the fields a trace reads) */
+export interface TraceItem {
+  kind: string;
+  id?: string;
+  time?: string;
+  response_ms?: number;
+  thinking_ms?: number;
+  elapsed_ms?: number;
+  running?: boolean;
+  started_at?: string;
+  tool_call?: { id?: string; name?: string };
+  tool_call_id?: string;
+  is_error?: boolean;
+  gate?: string;
+}
+
+export interface TranscriptPayload {
+  items: TraceItem[];
+  running: boolean;
+}
+
+const optNum = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) ? v : undefined;
+
+export function normalizeTranscriptItem(raw: unknown): TraceItem | null {
+  const it = obj(raw);
+  const kind = str(it.kind);
+  if (!kind) return null;
+  const out: TraceItem = { kind };
+  if (str(it.id)) out.id = str(it.id);
+  if (str(it.time)) out.time = str(it.time);
+  const resp = optNum(it.response_ms);
+  if (resp !== undefined) out.response_ms = resp;
+  const think = optNum(it.thinking_ms);
+  if (think !== undefined) out.thinking_ms = think;
+  const elapsed = optNum(it.elapsed_ms);
+  if (elapsed !== undefined) out.elapsed_ms = elapsed;
+  if (bool(it.running)) out.running = true;
+  if (str(it.started_at)) out.started_at = str(it.started_at);
+  const tc = obj(it.tool_call);
+  if (str(tc.name) || str(tc.id)) {
+    out.tool_call = { id: str(tc.id), name: str(tc.name) };
+  }
+  if (str(it.tool_call_id)) out.tool_call_id = str(it.tool_call_id);
+  if (bool(it.is_error)) out.is_error = true;
+  if (str(it.gate)) out.gate = str(it.gate);
+  return out;
+}
+
+export function parseTranscriptPayload(body: unknown): TranscriptPayload {
+  const b = obj(body);
+  const items: TraceItem[] = [];
+  for (const raw of list(b.items)) {
+    const it = normalizeTranscriptItem(raw);
+    if (it) items.push(it);
+  }
+  return { items, running: bool(b.running) };
+}
+
+/** one session row of GET /sessions: what a delegate child lookup reads */
+export interface TraceSessionRow {
+  id: string;
+  delegate_parent?: string;
+  label?: string;
+  created_at?: string;
+}
+
+export function parseSessionsPayload(body: unknown): TraceSessionRow[] {
+  const out: TraceSessionRow[] = [];
+  for (const raw of list(body)) {
+    const s = obj(raw);
+    const id = str(s.id);
+    if (!id) continue;
+    const row: TraceSessionRow = { id };
+    if (str(s.delegate_parent)) row.delegate_parent = str(s.delegate_parent);
+    if (str(s.label)) row.label = str(s.label);
+    if (str(s.created_at)) row.created_at = str(s.created_at);
+    out.push(row);
+  }
+  return out;
+}
+
+/** the sessions handed work by this chat, oldest first, capped */
+export function delegateChildren(
+  rows: readonly TraceSessionRow[],
+  session: string,
+): TraceSessionRow[] {
+  if (!session) return [];
+  return rows
+    .filter((r) => r.delegate_parent === session)
+    .sort((a, b) => (isoMs(a.created_at) ?? 0) - (isoMs(b.created_at) ?? 0))
+    .slice(0, TRACE_CHILD_CAP);
+}
+
+/** the kind of a step: the colour of its bar */
+export type SpanKind = "model" | "thinking" | "tool" | "approval" | "delegate";
+
+/** where a click on a bar goes in the view "received" */
+export interface TraceRowLink {
+  call: string;
+  /** the open key of the turn entry, when the step has one */
+  key?: string;
+}
+
+/** one span, as the waterfall of the kit takes it */
+export interface WaterfallSpan {
+  value: string;
+  label: string;
+  start: number;
+  duration: number;
+  kind: SpanKind;
+  children?: WaterfallSpan[];
+  row?: TraceRowLink;
+}
+
+/** one delegate child: its session row and its transcript */
+export interface TraceChild {
+  session: string;
+  label: string;
+  items: readonly TraceItem[];
+}
+
+export interface TraceInput {
+  /** the capture the panel follows: it names the run */
+  capture?: ModelCapture;
+  /** every capture on record, oldest first (row links read their turns) */
+  captures: readonly ModelCapture[];
+  /** the verdict trail of the chat (row links and waits) */
+  approvals: readonly ApprovalRow[];
+  /** the session's transcript items */
+  items: readonly TraceItem[];
+  /** the sessions this chat handed work to, with their transcripts */
+  children?: readonly TraceChild[];
+  /** the clock now, for a step still running */
+  now: number;
+}
+
+/** the delegate tool whose call is the handed-off agent */
+export const DELEGATE_TOOL = "delegate.task";
+
+export function isoMs(stamp: string | undefined): number | null {
+  if (!stamp) return null;
+  const t = Date.parse(stamp);
+  return Number.isNaN(t) ? null : t;
+}
+
+/**
+ * traceRunItems picks the run that holds the call at `at` (ms): the stretch from the last
+ * user request at or before it to the next request. No stamp takes the newest run.
+ */
+export function traceRunItems(items: readonly TraceItem[], at: number | null): TraceItem[] {
+  if (!items.length) return [];
+  const users: number[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    if (items[i]!.kind === "user") users.push(i);
+  }
+  if (!users.length) return [...items];
+  let start = users[0]!;
+  if (at === null) {
+    start = users[users.length - 1]!;
+  } else {
+    let found = -1;
+    for (const i of users) {
+      const t = isoMs(items[i]!.time);
+      if (t !== null && t <= at) found = i;
+    }
+    if (found >= 0) start = found;
+  }
+  let end = items.length;
+  for (const i of users) {
+    if (i > start) {
+      end = i;
+      break;
+    }
+  }
+  return items.slice(start, end);
+}
+
+interface CallRec {
+  id: string;
+  name: string;
+  start: number | null;
+  end: number | null;
+  elapsed: number;
+}
+
+interface GroupRec {
+  stamp: number | null;
+  thinkMs: number;
+  thinkEnd: number | null;
+  messageTime: number | null;
+  responseMs: number;
+  calls: CallRec[];
+  /** the end stamp of the step before this call: where a call with no text or thinking began */
+  enterPrev: number | null;
+}
+
+/** groupEnd is when the group's answer closed: its message, else its thinking, else its stamp */
+function groupEnd(g: GroupRec): number | null {
+  return g.messageTime ?? g.thinkEnd ?? g.stamp;
+}
+
+/** the thinking phase ends where the response phase began: the call's text stamp less its response */
+function thinkingEndOf(g: GroupRec): number | null {
+  if (g.messageTime !== null) return g.messageTime - g.responseMs;
+  return g.thinkEnd;
+}
+
+/** spansOfGroups turns the run's ordered groups into the span tree (absolute ms) */
+function spansOfGroups(
+  slice: readonly TraceItem[],
+  now: number,
+): {
+  spans: WaterfallSpan[];
+  calls: Map<string, { span: WaterfallSpan; start: number | null; end: number | null; name: string }>;
+} {
+  const groups: GroupRec[] = [];
+  const byId = new Map<string, GroupRec>();
+  const callsById = new Map<string, CallRec>();
+  let current: GroupRec | null = null;
+  let prevEnd: number | null = null;
+
+  const groupFor = (id: string): GroupRec => {
+    if (id && byId.has(id)) return byId.get(id)!;
+    const g: GroupRec = {
+      stamp: null,
+      thinkMs: 0,
+      thinkEnd: null,
+      messageTime: null,
+      responseMs: 0,
+      calls: [],
+      enterPrev: prevEnd,
+    };
+    if (id) byId.set(id, g);
+    groups.push(g);
+    current = g;
+    return g;
+  };
+
+  for (const it of slice) {
+    switch (it.kind) {
+      case "user": {
+        const t = isoMs(it.time);
+        if (t !== null) prevEnd = Math.max(prevEnd ?? t, t);
+        break;
+      }
+      case "thinking": {
+        const ms = it.thinking_ms ?? (it.running ? (it.elapsed_ms ?? 0) : 0);
+        if (ms <= 0) break;
+        const g = groupFor(it.id ?? "");
+        g.thinkMs = ms;
+        // a reasoning phase still running has no stamp yet: it is at the clock now
+        g.thinkEnd = isoMs(it.time) ?? (it.running ? now : null);
+        if (g.stamp === null) g.stamp = isoMs(it.time);
+        break;
+      }
+      case "message": {
+        const ms = it.response_ms ?? (it.running ? (it.elapsed_ms ?? 0) : 0);
+        // a response still running ends at the clock now
+        const t = isoMs(it.time) ?? (it.running && ms > 0 ? now : null);
+        if (ms <= 0 && t === null) break;
+        const g = groupFor(it.id ?? "");
+        g.responseMs = ms;
+        g.messageTime = t;
+        if (g.stamp === null) g.stamp = t;
+        if (t !== null) prevEnd = Math.max(prevEnd ?? t, t);
+        break;
+      }
+      case "tool_call": {
+        const id = it.tool_call?.id ?? "";
+        const name = it.tool_call?.name || "tool";
+        const at = isoMs(it.time) ?? isoMs(it.started_at) ?? null;
+        // one assistant answer is one group: its text and thinking share the row id the
+        // transcript stamps on them. A live record (no id) carries its calls after its own
+        // text; a call that starts after the open group closed opens the next call.
+        let g: GroupRec;
+        if (id && byId.has(id)) {
+          g = byId.get(id)!;
+        } else if (
+          current !== null &&
+          (at === null || groupEnd(current) === null || at <= groupEnd(current)!)
+        ) {
+          g = current;
+        } else {
+          g = groupFor(id);
+        }
+        const start = at ?? g.stamp;
+        const rec: CallRec = { id, name, start, end: null, elapsed: it.elapsed_ms ?? 0 };
+        if (g.stamp === null) g.stamp = start;
+        g.calls.push(rec);
+        if (id) callsById.set(id, rec);
+        break;
+      }
+      case "tool_result": {
+        const callId = it.tool_call_id ?? "";
+        const rec = callsById.get(callId);
+        if (!rec) break;
+        const t = isoMs(it.time) ?? null;
+        rec.end = t;
+        if (it.elapsed_ms !== undefined) rec.elapsed = it.elapsed_ms;
+        if (t !== null) prevEnd = Math.max(prevEnd ?? t, t);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  const spans: WaterfallSpan[] = [];
+  const callSpans = new Map<string, { span: WaterfallSpan; start: number | null; end: number | null; name: string }>();
+  let seq = 0;
+
+  for (const g of groups) {
+    const responseStart = g.messageTime !== null ? g.messageTime - g.responseMs : null;
+    const thinkEnd = thinkingEndOf(g);
+    const thinkStart = g.thinkMs > 0 && thinkEnd !== null ? thinkEnd - g.thinkMs : null;
+    const firstCall = g.calls[0]?.start ?? null;
+    // a call with text or thinking starts at its first phase; a call that answered with a
+    // tool call alone began where the step before it ended (the request, the last result)
+    const fallbackStart =
+      g.enterPrev !== null && (g.stamp === null || g.enterPrev <= g.stamp) ? g.enterPrev : g.stamp;
+    const start = thinkStart ?? responseStart ?? fallbackStart ?? firstCall;
+    const end = g.messageTime ?? thinkEnd ?? g.stamp ?? firstCall;
+    if (start === null || end === null) continue;
+    const modelSpan: WaterfallSpan = {
+      value: `call-${(seq += 1)}`,
+      label: "model call",
+      kind: "model",
+      start,
+      duration: Math.max(0, end - start),
+    };
+    const kids: WaterfallSpan[] = [];
+    if (thinkStart !== null && g.thinkMs > 0) {
+      kids.push({
+        value: `think-${(seq += 1)}`,
+        label: "thinking",
+        kind: "thinking",
+        start: thinkStart,
+        duration: g.thinkMs,
+      });
+    }
+    for (const call of g.calls) {
+      const callStartAt = call.start;
+      if (callStartAt === null) continue;
+      let callEnd = call.end;
+      if (callEnd === null) {
+        // a call whose result has not landed: its own elapsed reading ends it
+        callEnd = call.elapsed > 0 ? callStartAt + call.elapsed : now;
+      }
+      const span: WaterfallSpan = {
+        value: `tool-${(seq += 1)}`,
+        label: `tool call - ${call.name}`,
+        kind: call.name === DELEGATE_TOOL ? "delegate" : "tool",
+        start: callStartAt,
+        duration: Math.max(0, callEnd - callStartAt),
+      };
+      kids.push(span);
+      callSpans.set(call.id || span.value, { span, start: callStartAt, end: callEnd, name: call.name });
+    }
+    if (kids.length) modelSpan.children = kids;
+    spans.push(modelSpan);
+  }
+  return { spans, calls: callSpans };
+}
+
+/** the bar of a wait for approval: from the call's dispatch to the verdict's stamp */
+function waitSpan(
+  value: string,
+  callStart: number,
+  verdictMs: number,
+): WaterfallSpan {
+  return {
+    value,
+    label: "wait for approval",
+    kind: "approval",
+    start: callStart,
+    duration: Math.max(0, verdictMs - callStart),
+  };
+}
+
+/**
+ * traceSpans turns one run's steps into the span tree the waterfall draws. `start` and
+ * `duration` are milliseconds on the run's own axis (0 = the earliest step).
+ */
+export function traceSpans(input: TraceInput): WaterfallSpan[] {
+  const { capture, captures, approvals, items, children = [], now } = input;
+  if (!items.length) return [];
+  const slice = traceRunItems(items, capture ? isoMs(capture.at) : null);
+  if (!slice.length) return [];
+
+  const { spans, calls: callIndex } = spansOfGroups(slice, now);
+  if (!spans.length) return [];
+
+  // verdicts: each row lands in the tool call it gated (same tool, inside its window)
+  let waitSeq = 0;
+  for (const a of approvals) {
+    const ts = isoMs(a.ts);
+    if (ts === null) continue;
+    let target: { span: WaterfallSpan; start: number | null; end: number | null; name: string } | null = null;
+    for (const c of callIndex.values()) {
+      if (c.start === null || c.end === null) continue;
+      if (c.name !== a.tool) continue;
+      if (ts < c.start || ts > c.end) continue;
+      if (!target || (c.start ?? 0) > (target.start ?? 0)) target = c;
+    }
+    if (!target) continue;
+    const w = waitSpan(`wait-${(waitSeq += 1)}`, target.start!, ts);
+    target.span.children = [...(target.span.children ?? []), w];
+  }
+
+  // handed-off agents: the child's own steps become the delegate call's children
+  if (children.length) {
+    let childSeq = 0;
+    for (const c of callIndex.values()) {
+      if (c.name !== DELEGATE_TOOL) continue;
+      const child = children[childSeq];
+      if (!child) break;
+      childSeq += 1;
+      const childSlice = traceRunItems(child.items, null);
+      const built = spansOfGroups(childSlice, now);
+      if (!built.spans.length) continue;
+      prefixValues(built.spans, `child-${childSeq}-`);
+      c.span.children = [...(c.span.children ?? []), ...built.spans];
+    }
+  }
+
+  // where a click opens a row in the view "received"
+  const turnCache = new Map<string, Turn[]>();
+  const turnsOf = (c: ModelCapture): Turn[] => {
+    let t = turnCache.get(c.id);
+    if (!t) {
+      t = attachApprovals(captureTurns(c, captures), approvals, captures).turns;
+      turnCache.set(c.id, t);
+    }
+    return t;
+  };
+  const callAt = (ms: number): ModelCapture | undefined => {
+    let best: ModelCapture | undefined;
+    for (const c of captures) {
+      const t = isoMs(c.at);
+      if (t !== null && t <= ms) best = c;
+    }
+    return best ?? captures[0];
+  };
+  const entryLink = (c: ModelCapture, match: (e: TurnEntry) => boolean): TraceRowLink => {
+    const turns = turnsOf(c);
+    for (let i = turns.length - 1; i >= 0; i -= 1) {
+      const entries = turns[i]!.entries;
+      for (let j = entries.length - 1; j >= 0; j -= 1) {
+        if (match(entries[j]!)) return { call: c.id, key: entries[j]!.key };
+      }
+    }
+    return { call: c.id };
+  };
+
+  const linkAll = (list: WaterfallSpan[]): void => {
+    for (const s of list) {
+      if (s.kind === "model" && captures.length) {
+        // the capture whose call window ends on this model span's end
+        const end = s.start + s.duration;
+        let best: ModelCapture | undefined;
+        let gap = Number.POSITIVE_INFINITY;
+        for (const c of captures) {
+          const t = isoMs(c.at);
+          if (t === null || !c.duration_ms) continue;
+          const d = Math.abs(t + c.duration_ms - end);
+          if (d < gap) {
+            gap = d;
+            best = c;
+          }
+        }
+        const c = best ?? callAt(s.start);
+        if (c) s.row = { call: c.id };
+      } else if (s.kind === "thinking") {
+        const c = callAt(s.start);
+        if (c) s.row = { call: c.id };
+      } else if (s.kind === "tool" || s.kind === "delegate") {
+        const c = callAt(s.start);
+        if (!c) continue;
+        const name = s.label.replace(/^tool call - /, "");
+        s.row = entryLink(c, (e) => e.kind === "tool_call" && e.label === `tool call ${name}`);
+      } else if (s.kind === "approval") {
+        const ts = s.start + s.duration;
+        const c = callAt(ts);
+        if (!c) continue;
+        s.row = entryLink(c, (e) => e.kind === "approval");
+      }
+      if (s.children?.length) {
+        // only the parent run's own spans link; a child session's steps belong to the child
+        if (s.kind !== "delegate") linkAll(s.children);
+      }
+    }
+  };
+  linkAll(spans);
+
+  return normalizeAxis(spans);
+}
+
+/** prefixValues keeps a child session's span ids unique in the parent's tree */
+function prefixValues(spans: WaterfallSpan[], prefix: string): void {
+  for (const s of spans) {
+    s.value = `${prefix}${s.value}`;
+    if (s.children?.length) prefixValues(s.children, prefix);
+  }
+}
+
+/** normalizeAxis puts the run on a zero-based axis: the earliest step starts at 0 */
+function normalizeAxis(spans: WaterfallSpan[]): WaterfallSpan[] {
+  let min = Number.POSITIVE_INFINITY;
+  const walk = (list: WaterfallSpan[]): void => {
+    for (const s of list) {
+      if (s.start < min) min = s.start;
+      if (s.children?.length) walk(s.children);
+    }
+  };
+  walk(spans);
+  if (!Number.isFinite(min)) min = 0;
+  const shift = (list: WaterfallSpan[]): WaterfallSpan[] =>
+    list.map((s) => ({
+      ...s,
+      start: Math.max(0, s.start - min),
+      ...(s.children?.length ? { children: shift(s.children) } : {}),
+    }));
+  return shift(spans);
+}
+
+/** flatSpans lists every span of the tree, parents first */
+export function flatSpans(spans: readonly WaterfallSpan[]): WaterfallSpan[] {
+  const out: WaterfallSpan[] = [];
+  const walk = (list: readonly WaterfallSpan[]): void => {
+    for (const s of list) {
+      out.push(s);
+      if (s.children?.length) walk(s.children);
+    }
+  };
+  walk(spans);
+  return out;
+}
+
+/** the range the axis shows: [0, latest end], never an empty stretch */
+export function traceRange(spans: readonly WaterfallSpan[]): [number, number] {
+  let end = 0;
+  for (const s of flatSpans(spans)) end = Math.max(end, s.start + s.duration);
+  return [0, Math.max(1, end)];
 }
