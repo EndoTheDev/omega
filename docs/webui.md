@@ -510,8 +510,14 @@ Everything else animates through `transition`, not keyframes.
 ## The dock model
 
 - **The chrome is the kit's.** `DockPane`'s header is the kit's
-  `TabBand` in `strip` mode and its chips are the kit's `TabStrip`
-  (`ui/TabStrip.vue`); the tab and pane right-clicks register rows
+  `TabBand` in `strip` mode and its chips are the foundation's `Tabs`
+  through the wrapper `ui/TabStrip.vue`: `TabsList` is the scrolling
+  `.dock-tabs` row and each chip is a `TabsTab` rendered as omega's own
+  markup through the kit's render slot (glyph, unread badge, title
+  tooltip, close seat). The kit owns the tablist/tab roles, the selected
+  state, the roving tab stop and the arrow keys; the dock owns which tab
+  is active (the controlled value), the drop caret and the persisted
+  layout. The tab and pane right-clicks register rows
   through the injected `CONTEXT_MENU_KEY` service, never a local menu
   store; `DockDivider` renders the foundation's `Separator` (role and
   aria from the behavior package) and keeps the shell's pointer gesture.

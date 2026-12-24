@@ -80,10 +80,28 @@ interface HostNode {
   parent: HostNode | null;
 }
 
+// the minimal document the foundation's parts read when they bind: a part registers focus
+// and key handlers on its element, compares document order and writes its hidden rule
+const fakeDoc: Record<string, unknown> = {
+  activeElement: null,
+  defaultView: undefined,
+  body: {},
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  head: { querySelector: () => null, querySelectorAll: () => [], prepend: () => {} },
+  getElementById: () => null,
+  createElement: () => ({ style: {}, setAttribute: () => {}, textContent: "" }),
+  documentElement: { clientWidth: 0, clientHeight: 0, scrollLeft: 0, scrollTop: 0 },
+  addEventListener: () => {},
+  removeEventListener: () => {},
+};
+
 function hostNode(type: string): HostNode {
   const node: HostNode = { type, tagName: type.toUpperCase(), props: {}, children: [], text: "", parent: null };
   // the foundation's behavior binds to the element; the minimal DOM methods it reads
   Object.assign(node, {
+    nodeType: 1,
+    isConnected: true,
     getAttribute: () => null,
     setAttribute: () => {},
     hasAttribute: () => false,
@@ -92,6 +110,43 @@ function hostNode(type: string): HostNode {
     contains: () => false,
     matches: () => false,
     closest: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    ownerDocument: fakeDoc,
+    style: { getPropertyValue: () => "", getPropertyPriority: () => "", setProperty: () => {}, removeProperty: () => {} },
+    focus(this: HostNode) {
+      fakeDoc.activeElement = this;
+    },
+    getBoundingClientRect: () => ({ x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+    compareDocumentPosition(this: HostNode, other: HostNode): number {
+      if (other === this) return 0;
+      const path = (n: HostNode): HostNode[] => {
+        const out: HostNode[] = [];
+        let at: HostNode | null = n;
+        while (at) {
+          out.unshift(at);
+          at = at.parent;
+        }
+        return out;
+      };
+      const a = path(this);
+      const b = path(other);
+      let i = 0;
+      while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+      if (i >= a.length) return 16;
+      if (i >= b.length) return 8;
+      const siblings = a[i - 1]!.children;
+      return siblings.indexOf(b[i]!) > siblings.indexOf(a[i]!) ? 4 : 2;
+    },
+  });
+  Object.defineProperty(node, "nextElementSibling", {
+    get(): HostNode | null {
+      const siblings = node.parent ? node.parent.children : [];
+      for (let i = siblings.indexOf(node) + 1; i < siblings.length; i += 1) {
+        if (siblings[i]!.type !== "#text" && siblings[i]!.type !== "#comment") return siblings[i]!;
+      }
+      return null;
+    },
   });
   return node;
 }
@@ -307,5 +362,210 @@ describe("SplitButton and Tooltip, mounted", () => {
       "the slotted element itself renders inside the trigger",
     );
     m.unmount();
+  });
+});
+
+// the tabs wrapper ----------------------------------------------------
+
+const mainCss = read("../webui/app/assets/css/main.css");
+
+function all(root: HostNode, pred: (n: HostNode) => boolean): HostNode[] {
+  const out: HostNode[] = [];
+  const visit = (n: HostNode): void => {
+    if (pred(n)) out.push(n);
+    for (const child of n.children) visit(child);
+  };
+  visit(root);
+  return out;
+}
+
+function tokens(value: unknown): string[] {
+  if (typeof value !== "string") return [];
+  return value.split(/\s+/).filter(Boolean);
+}
+
+describe("TabStrip: the pane's tabs are the kit's Tabs", () => {
+  it("stands on the foundation's Tabs through the wrapper; no surface imports it directly", () => {
+    assert.match(tabStripSrc, /import \{ Tabs, TabsList, TabsTab \} from "@ui-sdk\/vue\/tabs"/, "the wrapper stands on the foundation's Tabs");
+    assert.match(tabStripSrc, /<Tabs[\s\S]{0,160}:value="activeValue"[\s\S]{0,160}@value-change="onValueChange"/, "controlled value, the host owns the selection");
+    assert.match(tabStripSrc, /<TabsList[\s\S]{0,140}class="dock-tabs"[\s\S]{0,140}:aria-label="ariaLabel"/, "the kit's tablist IS the scrolling row");
+    assert.match(tabStripSrc, /<TabsTab[\s\S]{0,260}:value="String\(tab\.index\)"/, "each chip is a kit tab keyed by the pane index");
+    assert.match(tabStripSrc, /#render="\{ props: tabProps \}"/, "the kit tab renders omega's own chip markup");
+    assert.doesNotMatch(tabStripSrc, /role="tablist"/, "the role comes from the kit, never hand-drawn");
+    assert.doesNotMatch(tabStripSrc, /role="tab"/, "the role comes from the kit, never hand-drawn");
+    assert.doesNotMatch(tabStripSrc, /aria-selected/, "the selected state comes from the kit");
+    assert.match(tabStripSrc, /const activeValue = computed\(\(\) => \{[\s\S]{0,160}tab\.active/, "the kit value follows the host's active tab");
+    assert.match(tabStripSrc, /emit\("select", index\)/, "a kit selection becomes the host's select");
+    assert.match(mainCss, /\.dock-tabs-root \{ display: contents; \}/, "the kit root adds no layout box to the strip");
+    assert.match(dockPaneSrc, /<TabStrip[\s\S]{0,240}:tabs="stripTabs"/, "the pane still hands the wrapper its data");
+    assert.doesNotMatch(dockPaneSrc, /@ui-sdk\/vue\/tabs/, "the surface never imports the kit's tabs directly");
+  });
+
+  it("the mounted strip renders the kit's tablist and roving tabs with omega's chip chrome", async () => {
+    const Strip = (await server!.ssrLoadModule("/@fs/" + repoRoot.replace(/\/$/, "") + "/webui/app/components/ui/TabStrip.vue")).default;
+    const g = globalThis as Record<string, unknown>;
+    const prevNode = g.Node;
+    const prevStyle = g.getComputedStyle;
+    g.Node = { ELEMENT_NODE: 1, TEXT_NODE: 3 };
+    g.getComputedStyle = () => ({ overflowX: "visible", overflowY: "visible", getPropertyValue: () => "" });
+    fakeDoc.activeElement = null;
+    let m: { root: HostNode; unmount: () => void } | null = null;
+    try {
+      m = mount(Strip, {
+        tabs: [
+          { index: 0, title: "deploy notes", description: "the nightly failed on a missing chmod", active: true, close: true, locked: false, iconOnly: false },
+          { index: 1, title: "files", active: false, close: true, locked: false, iconOnly: false },
+          { index: 2, title: "cron", active: false, close: false, locked: false, iconOnly: false },
+        ],
+        onSelect: () => {},
+      });
+      const list = all(m.root, (n) => n.props.role === "tablist");
+      assert.equal(list.length, 1, "the kit renders one tablist");
+      assert.equal(list[0]!.props.class, "dock-tabs", "the tablist is the scrolling dock row");
+      assert.equal(list[0]!.props["aria-label"], "pane tabs", "the list carries the accessible name");
+      assert.equal(list[0]!.props["data-slot"], "tabs-list");
+
+      const tabs = all(m.root, (n) => n.props.role === "tab");
+      assert.equal(tabs.length, 3, "one kit tab per visible chip");
+      tabs.forEach((tab, i) => {
+        assert.equal(tab.props["data-slot"], "tabs-tab");
+        assert.equal(tab.props["data-index"], i, "the pane index rides the chip for the dock's reads");
+        assert.equal(tab.props["aria-selected"], i === 0 ? "true" : "false", "aria-selected comes from the kit");
+        assert.equal(tab.props.tabindex, i === 0 ? "0" : "-1", "one roving tab stop on the open tab");
+        assert.equal("data-selected" in tab.props, i === 0, "the kit marks the open tab");
+        assert.equal(tab.props.draggable, true, "the chip stays draggable");
+        assert.equal(tokens(tab.props.class).includes("dock-tab"), true, "the chip keeps the dock sheet's class");
+        assert.equal(tokens(tab.props.class).includes("active"), i === 0);
+      });
+      assert.equal(tabs[0]!.props.title, "deploy notes");
+      assert.equal(tabs[0]!.props["aria-label"], undefined, "a text chip reads its own title");
+      const title = find(tabs[0]!, (n) => n.props.class === "dock-tab-title-text");
+      assert.equal(textOf(title!), "deploy notes");
+      const trigger = find(tabs[0]!, (n) => n.props.class === "kit-tooltip-trigger");
+      assert.ok(trigger, "the chat description rides the kit tooltip trigger");
+      const close = find(tabs[0]!, (n) => tokens(n.props.class).includes("dock-tab-close"));
+      assert.ok(close, "the chip keeps its close button");
+      assert.equal(close!.props["aria-label"], "close deploy notes tab");
+      assert.ok(!find(tabs[2]!, (n) => tokens(n.props.class).includes("dock-tab-close")), "a chip with no close seat renders no X");
+
+      m.unmount();
+      m = null;
+
+      // an icon-only locked notifications chip keeps its glyph, badge and named close
+      const icon = mount(Strip, {
+        tabs: [
+          { index: 0, title: "notifications", active: true, close: true, locked: true, iconOnly: true, icon: "inbox", badge: "3" },
+        ],
+        onSelect: () => {},
+      });
+      try {
+        const [chip] = all(icon.root, (n) => n.props.role === "tab");
+        assert.equal(chip!.props["aria-label"], "notifications", "the icon-only chip keeps its accessible name");
+        assert.equal(tokens(chip!.props.class).includes("ic-only"), true);
+        assert.ok(find(chip!, (n) => tokens(n.props.class).includes("dock-tab-ic")), "the icon-only chip renders its glyph");
+        assert.equal(find(chip!, (n) => n.props.class === "dock-tab-title"), null, "an icon-only chip renders no title");
+        const badge = find(chip!, (n) => n.props.class === "dock-tab-badge");
+        assert.ok(badge, "the unread badge stays on the chip");
+        assert.equal(badge!.props.role, "status");
+        assert.equal(badge!.props["aria-label"], "3 unread");
+        assert.equal(textOf(badge!), "3");
+        const close = find(chip!, (n) => tokens(n.props.class).includes("dock-tab-close"));
+        assert.ok(close, "the icon chip keeps its close button");
+        assert.equal(close!.props["aria-label"], "close notifications tab");
+        assert.ok(close!.props["aria-disabled"], "the lone locked tab's X is disabled for assistive tech");
+      } finally {
+        icon.unmount();
+      }
+    } finally {
+      m?.unmount();
+      g.Node = prevNode;
+      g.getComputedStyle = prevStyle;
+      fakeDoc.activeElement = null;
+    }
+  });
+
+  it("a click and an arrow key hand the choice to the host through select; the strip keeps its host listeners", async () => {
+    const Strip = (await server!.ssrLoadModule("/@fs/" + repoRoot.replace(/\/$/, "") + "/webui/app/components/ui/TabStrip.vue")).default;
+    const tabs = [
+      { index: 0, title: "chat", active: true, close: true, locked: false, iconOnly: false },
+      { index: 1, title: "files", active: false, close: true, locked: false, iconOnly: false },
+      { index: 2, title: "cron", active: false, close: true, locked: false, iconOnly: false },
+    ];
+
+    // the strip root is the kit Tabs root: DockPane's auxclick/mousedown listeners fall through
+    const listeners = mount(Strip, { tabs, onSelect: () => {}, onAuxclick: () => {}, onMousedown: () => {} });
+    try {
+      const roots = all(listeners.root, (n) => n.props.class === "dock-tabs-root");
+      assert.equal(roots.length, 1, "the kit Tabs root carries the wrapper's class");
+      assert.equal(typeof roots[0]!.props.onAuxclick, "function", "middle-click reaches the strip root");
+      assert.equal(typeof roots[0]!.props.onMousedown, "function", "the autoscroll arming reaches the strip root");
+    } finally {
+      listeners.unmount();
+    }
+
+    // arrow: the kit's list key handler moves the roving stop and asks for the next tab
+    const g = globalThis as Record<string, unknown>;
+    const prevNode = g.Node;
+    const prevStyle = g.getComputedStyle;
+    g.Node = { ELEMENT_NODE: 1, TEXT_NODE: 3 };
+    g.getComputedStyle = () => ({ overflowX: "visible", overflowY: "visible", getPropertyValue: () => "" });
+    fakeDoc.activeElement = null;
+    const arrowed: number[] = [];
+    let m: { root: HostNode; unmount: () => void } | null = null;
+    try {
+      m = mount(Strip, { tabs, onSelect: (i: number) => arrowed.push(i) });
+      const chips = all(m.root, (n) => n.props.role === "tab");
+      const list = all(m.root, (n) => n.props.role === "tablist")[0]!;
+      const key = {
+        key: "ArrowRight",
+        defaultPrevented: false,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        target: chips[0],
+        preventDefault() {},
+      };
+      (list.props.onKeydown as (e: unknown) => void)(key);
+      await nextTick();
+      assert.deepEqual(arrowed, [1], "ArrowRight selects the next tab through the host's select");
+      assert.equal(fakeDoc.activeElement, chips[1], "focus moved to the next chip");
+    } finally {
+      m?.unmount();
+      g.Node = prevNode;
+      g.getComputedStyle = prevStyle;
+      fakeDoc.activeElement = null;
+    }
+
+    // click: the kit's press handler selects the pressed chip
+    const clicked: number[] = [];
+    const prevMouse = g.MouseEvent;
+    const prevDoc = g.document;
+    g.MouseEvent = class {
+      button = 0;
+      metaKey = false;
+      ctrlKey = false;
+      shiftKey = false;
+      altKey = false;
+      preventDefault() {}
+      stopPropagation() {}
+    };
+    g.document = fakeDoc;
+    let c: { root: HostNode; unmount: () => void } | null = null;
+    try {
+      c = mount(Strip, { tabs, onSelect: (i: number) => clicked.push(i) });
+      const chips = all(c.root, (n) => n.props.role === "tab");
+      const handler = chips[1]!.props.onClick;
+      const handlers = Array.isArray(handler) ? handler : [handler];
+      const event = Object.assign(new (g.MouseEvent as new () => object)(), { target: chips[1], clientX: 1, clientY: 1 });
+      for (const fn of handlers) if (typeof fn === "function") await (fn as (e: unknown) => unknown)(event);
+      await nextTick();
+      assert.deepEqual(clicked, [1], "a press on the second chip selects it through the host's select");
+    } finally {
+      c?.unmount();
+      g.MouseEvent = prevMouse;
+      g.document = prevDoc;
+      fakeDoc.activeElement = null;
+    }
   });
 });

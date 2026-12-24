@@ -390,7 +390,9 @@ test("a pane's strip renders the kit's TabBand (strip mode) around the kit's Tab
     /const stripTabs = computed<TabStripEntry\[\]>\(\(\) =>\s*props\.node\.tabs/,
     "the pane resolves the chips, the kit renders them",
   );
-  assert.match(strip, /class="dock-tabs"\s*\n\s*role="tablist"/, "the kit owns the tablist");
+  assert.match(strip, /import \{ Tabs, TabsList, TabsTab \} from "@ui-sdk\/vue\/tabs"/, "the strip stands on the foundation's Tabs");
+  assert.match(strip, /<TabsList[\s\S]{0,160}class="dock-tabs"/, "the kit's tablist is the scrolling dock row");
+  assert.match(strip, /<TabsTab[\s\S]{0,220}:value="String\(tab\.index\)"/, "each chip is a kit tab");
   assert.match(band, /<template v-if="strip">\s*<slot \/>/, "the strip row renders its slot raw");
   // the strip must not re-declare the dock sheet's row: no height/inset/gap of its own
   const stripBlock = band.match(/\.tab-band\.strip\s*\{[^}]*\}/)?.[0] ?? "";
@@ -408,12 +410,12 @@ test("a pane's strip renders the kit's TabBand (strip mode) around the kit's Tab
   );
 });
 
-test("the strip's DOM contract is unchanged: roles, aria, glyph/badge/close, drag hooks", () => {
+test("the strip's DOM contract: the kit owns roles and selection, the chip keeps its chrome and drag hooks", () => {
   const strip = read("webui", "app", "components", "ui", "TabStrip.vue");
+  assert.match(strip, /<TabsTab[\s\S]{0,240}:value="String\(tab\.index\)"/, "the kit renders the tab role and aria-selected");
+  assert.doesNotMatch(strip, /role="tablist"|role="tab"/, "no hand-drawn tab role survives");
+  assert.doesNotMatch(strip, /:aria-selected/, "the selected state comes from the kit");
   for (const needle of [
-    'role="tablist"',
-    'role="tab"',
-    ':aria-selected="tab.active"',
     ':aria-label="tab.iconOnly ? tab.title : undefined"',
     ':title="tab.title"',
     ':draggable="true"',
@@ -422,7 +424,7 @@ test("the strip's DOM contract is unchanged: roles, aria, glyph/badge/close, dra
     '@dragover="$emit(\'dragover\', $event)"',
     '@drop="$emit(\'drop\', $event)"',
   ]) {
-    assert.ok(strip.includes(needle), `the kit renders ${needle}`);
+    assert.ok(strip.includes(needle), `the strip keeps ${needle}`);
   }
   assert.match(strip, /class="dock-tab"/, "the chip keeps the dock sheet's class");
   assert.match(strip, /class="dock-tab-ic"/);
