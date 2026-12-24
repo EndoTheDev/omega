@@ -39,7 +39,7 @@
                   :fold-key="groupFoldKey(entry.items)"
                   :live="busy" />
                 <RoundFold
-                  v-else-if="isRoundFold(entry)"
+                  v-else-if="isRoundFold(entry) || isRoundStep(entry)"
                   :entry="entry"
                   :session-id="sessionId" />
                 <div
@@ -93,7 +93,7 @@
               :fold-key="groupFoldKey(entry.items)"
               :live="busy" />
             <RoundFold
-              v-else-if="isRoundFold(entry)"
+              v-else-if="isRoundFold(entry) || isRoundStep(entry)"
               :entry="entry"
               :session-id="sessionId" />
             <ChatItem
@@ -298,7 +298,7 @@
   import { copyText, readClipboardText } from "../composables/clipboard";
   import { DOCK_CHAT_OPEN_KEY, type DockTab } from "../composables/dock";
   import { isToolRun, foldAddress } from "../composables/toolGroup";
-  import { foldRounds, isRoundFold, type RoundEntry } from "../composables/roundFold";
+  import { foldRounds, isRoundFold, isRoundStep, type RoundEntry } from "../composables/roundFold";
   import { stripDayStamp, userDayStamp } from "../composables/datestamp";
   import { modulesOff } from "../composables/moduleState";
   import { pendingVerdictList, refreshNotifications } from "./shell/notificationFeed";
@@ -962,7 +962,8 @@
     return variantAnchorMap.value.get(id) ?? null;
   }
 
-  // A finished round folds its steps into one grey line (the steps open on a click);
+  // A finished round with two or more steps folds them into one grey line (the steps
+  // open on a click); a round with one step makes no line and the step stands as one;
   // a round with a waiting question or a branch anchor on a step stays in flow, and the
   // live round renders exactly as it always did. The boundary is the turn-total law's:
   // a round opens at a user row and ends at the answer that carries its turn total.
@@ -979,8 +980,8 @@
   );
   // entry keys ride ITEM identity.
   function entryKey(entry: RoundEntry): number {
-    if (isRoundFold(entry)) {
-      const first = entry.steps[0];
+    if (isRoundFold(entry) || isRoundStep(entry)) {
+      const first = isRoundFold(entry) ? entry.steps[0] : entry.step;
       if (!first) return itemKey(entry);
       return isToolRun(first) ? itemKey(first.items[0]!) : itemKey(first);
     }
@@ -991,7 +992,7 @@
   // day, so the divider rides that row (flat) or its block's head entry (stacked). Row
   // timestamps are never a second source of truth.
   function entryDay(entry: RoundEntry | undefined): string | null {
-    if (!entry || isToolRun(entry) || isRoundFold(entry)) return null;
+    if (!entry || isToolRun(entry) || isRoundFold(entry) || isRoundStep(entry)) return null;
     if (entry.kind !== "message" || entry.role !== "user") return null;
     return userDayStamp(entry.content);
   }
@@ -1038,7 +1039,9 @@
     return map;
   });
   function entryPrevId(entry: RoundEntry): string | undefined {
-    return isToolRun(entry) || isRoundFold(entry) ? undefined : prevIds.value.get(entry.id ?? "");
+    return isToolRun(entry) || isRoundFold(entry) || isRoundStep(entry)
+      ? undefined
+      : prevIds.value.get(entry.id ?? "");
   }
 
   function openRows(rows: readonly ContextMenuEntry[], at: MouseEvent): void {

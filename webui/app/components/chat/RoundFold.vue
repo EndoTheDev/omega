@@ -1,11 +1,16 @@
 <template>
-  <!-- one finished round: its steps fold into this grey line; a click opens them,
-       one line each. The line stands where the first step stood, above the answer. -->
-  <details
+  <!-- one finished round: two or more steps fold under this grey line; a click opens
+       them, one line each. A lone step stands as its own line with no line above it.
+       The steps stand where they ran, above the answer. -->
+  <component
+    :is="folded ? 'details' : 'div'"
     ref="el"
     class="roundfold"
+    :class="{ lone: !folded }"
     :data-round="entry.key">
-    <summary @click="onSummaryClick">
+    <summary
+      v-if="folded"
+      @click="onSummaryClick">
       <span class="roundfold-label">{{ line }}</span>
       <Icon
         name="chevron-right"
@@ -82,7 +87,7 @@
           class="roundstep-detail">{{ step.detail }}</pre>
       </details>
     </div>
-  </details>
+  </component>
 </template>
 
 <script setup lang="ts">
@@ -90,20 +95,26 @@
 
   import Icon from "../ui/Icon.vue";
   import {
+    isRoundFold,
     readRoundFolds,
     rememberRoundFold,
     roundFoldLine,
     roundStepOf,
     type RoundFoldEntry,
+    type RoundStepEntry,
   } from "../../composables/roundFold";
 
   const props = defineProps<{
-    entry: RoundFoldEntry;
+    entry: RoundFoldEntry | RoundStepEntry;
     sessionId?: string | null;
   }>();
 
-  const line = computed(() => roundFoldLine(props.entry));
-  const steps = computed(() => props.entry.steps.map((step, i) => roundStepOf(step, i)));
+  const folded = computed(() => isRoundFold(props.entry));
+  const line = computed(() => (isRoundFold(props.entry) ? roundFoldLine(props.entry) : ""));
+  const steps = computed(() => {
+    const entries = isRoundFold(props.entry) ? props.entry.steps : [props.entry.step];
+    return entries.map((step, i) => roundStepOf(step, i));
+  });
 
   const el = ref<HTMLDetailsElement | null>(null);
 
@@ -115,7 +126,7 @@
   }
 
   function applyRemembered() {
-    if (el.value) el.value.open = rememberedOpen();
+    if (el.value && folded.value) el.value.open = rememberedOpen();
   }
 
   // foldRounds hands a fresh entry object on every transcript recompute (every stream
@@ -126,6 +137,8 @@
     () => `${props.entry.key ?? ""}|${props.sessionId ?? ""}`,
     () => void nextTick(applyRemembered),
   );
+  // a round that grew past one step mounts a fresh fold: its remembered pin applies to it
+  watch(folded, () => void nextTick(applyRemembered));
 
   // Click fires BEFORE the toggle default, so !open is the state it will produce.
   function onSummaryClick() {

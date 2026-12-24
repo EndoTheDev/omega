@@ -154,7 +154,7 @@ test("ChatTab folds rounds and groups at BOTH sites, keyed on item identity", ()
   // a transcript mutation; both sites run the one round derivation, which
   // folds a finished round's steps into one grey line (RoundFold.vue)
   assert.match(t, /import \{ isToolRun, foldAddress \} from "\.\.\/composables\/toolGroup"/);
-  assert.match(t, /import \{ foldRounds, isRoundFold, type RoundEntry \} from "\.\.\/composables\/roundFold"/);
+  assert.match(t, /import \{ foldRounds, isRoundFold, isRoundStep, type RoundEntry \} from "\.\.\/composables\/roundFold"/);
   assert.match(t, /foldRounds\(transcriptItems\.value, roundOptions\(\)\)/);
   assert.match(t, /foldRounds\(block, roundOptions\(\)\)/);
   assert.doesNotMatch(t, /foldRounds\(liveRun\.value\.body/);
