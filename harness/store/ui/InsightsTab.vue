@@ -4,8 +4,8 @@
     <TabBand
       title="Insights"
       :title-attr="data ? `${data.period}${data.period_start ? ': ' + data.period_start + ' — ' + data.period_end : ''}` : undefined">
-      <!-- the window selector rides the themed listbox (BandSelect); the literals are the devProxy contract (nuxt.config keys /insights?days=7|30|90|0). -->
-      <BandSelect
+      <!-- the window selector rides the themed listbox (KitSelect); the literals are the devProxy contract (nuxt.config keys /insights?days=7|30|90|0). -->
+      <KitSelect
         class="insights-days"
         :model-value="days ?? INSIGHTS_DEFAULT_DAYS"
         :options="WINDOW_OPTIONS"
@@ -105,6 +105,7 @@
   import { computed, onMounted, ref, watch } from "vue";
   import RegistryList from "~/components/RegistryList.vue";
   import BandButton from "~/components/ui/BandButton.vue";
+  import KitSelect from "~/components/ui/KitSelect.vue";
   import {
     fetchInsights,
     InsightsPayload,
@@ -224,7 +225,7 @@
     gap: 10px;
     padding: 4px 14px 10px;
   }
-  /* the window select is the shared BandSelect chip: it never shrinks. */
+  /* the window select is the shared KitSelect chip: it never shrinks. */
   .insights-days {
     flex-shrink: 0;
   }

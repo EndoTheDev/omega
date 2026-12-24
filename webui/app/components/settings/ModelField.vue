@@ -18,14 +18,14 @@
       @update:model="commit" />
   </template>
   <template v-else>
-    <input
+    <KitInput
       class="setting-input"
       type="text"
       autocomplete="off"
       spellcheck="false"
-      :value="value"
+      :model-value="value"
       :aria-label="knob.label"
-      @input="$emit('update', ($event.target as HTMLInputElement).value)" />
+      @update:model-value="$emit('update', $event)" />
     <p class="setting-help setting-model-hint">{{ hint }}</p>
   </template>
 </template>
@@ -42,6 +42,7 @@
   } from "~/composables/modelCatalog";
   // THE composer's picker: settings and chat render the SAME popover
   import ModelSelect from "../chat/ModelSelect.vue";
+  import KitInput from "../ui/KitInput.vue";
 
   const props = defineProps<{
     knob: SettingKnob;

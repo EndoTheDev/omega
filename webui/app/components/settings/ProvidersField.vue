@@ -32,19 +32,19 @@
       <div class="provider-row-fields">
         <label class="provider-cell">
           <span>name</span>
-          <input
+          <KitInput
             class="setting-input"
             type="text"
             autocomplete="off"
             spellcheck="false"
             placeholder="my-ollama"
-            :value="inst.name"
+            :model-value="inst.name"
             :aria-label="`instance ${i + 1} name`"
-            @input="setRow(i, 'name', ($event.target as HTMLInputElement).value)" />
+            @update:model-value="setRow(i, 'name', $event)" />
         </label>
         <label class="provider-cell">
           <span>type</span>
-          <BandSelect
+          <KitSelect
             class="setting-select"
             :model-value="inst.type"
             :options="types"
@@ -56,31 +56,31 @@
              what the endpoint is, omega calls whatever the row names -->
         <label class="provider-cell provider-host">
           <span>host</span>
-          <input
+          <KitInput
             class="setting-input"
             type="text"
             autocomplete="off"
             spellcheck="false"
             placeholder="host or url"
-            :value="inst.host"
+            :model-value="inst.host"
             :aria-label="`instance ${i + 1} host`"
-            @input="setRow(i, 'host', ($event.target as HTMLInputElement).value)" />
+            @update:model-value="setRow(i, 'host', $event)" />
         </label>
         <!-- WRITE-ONLY: the wire carries only the mask, focus selects it so the first
              keystroke replaces the secret instead of appending to the dots, and an empty
              cell submits "" - the server's keep path -->
         <label class="provider-cell">
           <span>api key</span>
-          <input
+          <KitInput
             class="setting-input"
             type="password"
             autocomplete="new-password"
             spellcheck="false"
             placeholder="type a key"
-            :value="inst.api_key"
+            :model-value="inst.api_key"
             :aria-label="`instance ${i + 1} api key`"
             @focus="selectMasked"
-            @input="setRow(i, 'api_key', ($event.target as HTMLInputElement).value)" />
+            @update:model-value="setRow(i, 'api_key', $event)" />
         </label>
         <BandButton
           class="provider-remove"
@@ -103,7 +103,8 @@
   import { computed } from "vue";
   import type { SettingKnob, ProviderInstanceRow } from "~/composables/omega";
   // THE shared listbox - never a native select popup (OS chrome over the panes)
-  import BandSelect from "../ui/BandSelect.vue";
+  import KitSelect from "../ui/KitSelect.vue";
+  import KitInput from "../ui/KitInput.vue";
   import BandButton from "../ui/BandButton.vue";
 
   const props = defineProps<{

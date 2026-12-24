@@ -9,8 +9,8 @@
         class="icon-btn"
         :label="`move to ${prevStatus}`"
         @click="$emit('move', prevStatus)">◀</BandButton>
-      <!-- the status selector is the shared BandSelect listbox. -->
-      <BandSelect
+      <!-- the status selector is the shared KitSelect listbox. -->
+      <KitSelect
         class="drawer-status"
         :model-value="task.status"
         :options="statusOptions"
@@ -41,7 +41,7 @@
       v-else
       class="drawer-edit-form"
       @submit.prevent="saveTitle">
-      <input
+      <KitInput
         ref="titleEl"
         v-model="titleDraft"
         class="drawer-edit-input"
@@ -59,7 +59,7 @@
     </form>
 
     <div class="drawer-meta">
-      <BandSelect
+      <KitSelect
         class="drawer-priority"
         :model-value="task.priority"
         :options="priorityOptions()"
@@ -83,7 +83,7 @@
       v-if="editingBody"
       class="drawer-edit-body"
       @submit.prevent="saveBody">
-      <textarea
+      <KitTextarea
         ref="bodyEl"
         v-model="bodyDraft"
         class="drawer-edit-input drawer-body-input"
@@ -151,7 +151,7 @@
       <form
         class="comment-form"
         @submit.prevent="$emit('comment', commentDraft), (commentDraft = '')">
-        <input
+        <KitInput
           v-model="commentDraft"
           class="comment-input"
           placeholder="add comment"
@@ -204,7 +204,9 @@
 <script setup lang="ts">
   import { computed, nextTick, ref, watch } from "vue";
   import BandButton from "~/components/ui/BandButton.vue";
-  import BandSelect from "~/components/ui/BandSelect.vue";
+  import KitInput from "~/components/ui/KitInput.vue";
+  import KitSelect from "~/components/ui/KitSelect.vue";
+  import KitTextarea from "~/components/ui/KitTextarea.vue";
   import {
     BOARD_STATUSES as STATUSES,
     age,
@@ -260,7 +262,7 @@
 
   const editingTitle = ref(false);
   const titleDraft = ref("");
-  const titleEl = ref<HTMLInputElement | null>(null);
+  const titleEl = ref<{ focus: () => void } | null>(null);
   function beginTitleEdit() {
     titleDraft.value = props.task.title;
     editingTitle.value = true;
@@ -283,7 +285,7 @@
 
   const editingBody = ref(false);
   const bodyDraft = ref("");
-  const bodyEl = ref<HTMLTextAreaElement | null>(null);
+  const bodyEl = ref<{ focus: () => void } | null>(null);
   function beginBodyEdit() {
     bodyDraft.value = props.task.body;
     editingBody.value = true;
@@ -601,7 +603,7 @@
     font-size: 12px;
     padding: 2px 4px;
   }
-  /* the status/priority selectors are the shared BandSelect chip. */
+  /* the status/priority selectors are the shared KitSelect chip. */
   .drawer-status {
     margin: 0 auto;
   }

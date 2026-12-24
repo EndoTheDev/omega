@@ -21,7 +21,7 @@
         :icon-size="13"
         :disabled="!canStep(nav, +1)"
         @click="step(+1)" />
-      <input
+      <KitInput
         v-model="urlInput"
         class="browser-url"
         inputmode="url"
@@ -99,6 +99,7 @@
   } from "./browserLogic";
   import { isNarrowWidth } from "./narrow";
   import BandButton from "~/components/ui/BandButton.vue";
+  import KitInput from "~/components/ui/KitInput.vue";
   // the ONE copy path - insecure-context-proof
   import { copyText } from "~/composables/clipboard";
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";

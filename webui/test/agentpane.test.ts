@@ -32,6 +32,7 @@ import {
   AGENT_FORM_OPEN_EVENT,
   AGENT_FORM_CLOSE_EVENT,
   AGENTS_CHANGED_EVENT,
+  scopeValue,
 } from "../../harness/agents/ui/agentsRows.ts";
 import {
   COMPONENT_TITLES,
@@ -1166,7 +1167,7 @@ describe("the agent form layout", () => {
     assert.equal(state.createInheritNote(state.mainScope, "system_prompt"), "system prompt inherited from main (be brief)");
     assert.equal(state.createInheritNote(state.mainScope, "provider.instance"), "provider inherited from main (work)");
     assert.equal(state.createInheritNote(state.mainScope, "max_turns"), "max turns inherited from main (40)");
-    assert.equal(state.scopeValue(state.mainScope, "provider.model_name"), "glm-5.4");
+    assert.equal(scopeValue(state.mainScope as never, "provider.model_name"), "glm-5.4");
     // a named setting rides the follow-up PUT on the new agent; the untouched ones stay absent
     state.create.name = "rook";
     state.create.system_prompt = "patrol prompt";

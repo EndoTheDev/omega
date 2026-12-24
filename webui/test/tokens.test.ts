@@ -228,7 +228,12 @@ const kitFiles = readdirSync(kitDir)
 
 test("the kit has the five shipped primitives plus the foundation button", () => {
   for (const name of [
-    "BandSelect.vue",
+    "KitAutocomplete.vue",
+    "KitCheckbox.vue",
+    "KitInput.vue",
+    "KitNumber.vue",
+    "KitSelect.vue",
+    "KitTextarea.vue",
     "ContextMenu.vue",
     "Icon.vue",
     "TabBand.vue",

@@ -30,12 +30,11 @@
         class="setting-row desktop-window-row"
         :data-window-row="row.key">
         <label class="desktop-window-toggle">
-          <input
-            type="checkbox"
+          <KitCheckbox
             :checked="checked(row.key)"
             :disabled="busy"
             :aria-label="row.label"
-            @change="flip(row.key, ($event.target as HTMLInputElement).checked)" />
+            @update:checked="flip(row.key, $event === true)" />
           <span>{{ row.label }}</span>
         </label>
         <p
@@ -51,6 +50,7 @@
 <script setup lang="ts">
   import { computed, onMounted, ref } from "vue";
   import type { SettingKnob } from "~/composables/omega";
+  import KitCheckbox from "../ui/KitCheckbox.vue";
   import {
     DESKTOP_AUTOSTART_HELP,
     DESKTOP_AUTOSTART_LABEL,

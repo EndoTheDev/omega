@@ -502,9 +502,9 @@ describe("the palette takeover (t_cc6d0920)", () => {
 
   it("the panel TELEPORTS its field into the bar's seat - one element, never a copy", () => {
     assert.equal(
-      (overlay.match(/<input/g) ?? []).length,
+      (overlay.match(/<KitAutocomplete/g) ?? []).length,
       1,
-      "exactly one input: the takeover moves the field, it never clones it",
+      "exactly one field: the takeover moves the field, it never clones it",
     );
     assert.match(overlay, /<Teleport[\s\S]{0,120}to="#nav-palette-slot"/);
     assert.match(

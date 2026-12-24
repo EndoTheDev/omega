@@ -1,4 +1,4 @@
-// omega webui: the THEMED SELECT.
+// omega webui: the THEMED SELECT (KitSelect, on the foundation's Select).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -12,24 +12,28 @@ const repo = join(here, "..", ".."); // the repo root (module UIs)
 const read = (...parts: string[]): string =>
   readFileSync(join(...parts), "utf8");
 
-// strip HTML comments: the files narrate the native-select bug in their
+// strip HTML comments: the files narrate the old native-select bug in their
 // header comments - the pins must see the TEMPLATE, not the narrative
 const stripComments = (src: string): string =>
   src.replace(/<!--[\s\S]*?-->/g, "");
 
-const bandSelect = stripComments(read(webui, "app", "components", "ui", "BandSelect.vue"));
+const kitSelect = stripComments(read(webui, "app", "components", "ui", "KitSelect.vue"));
 
-test("BandSelect is the listbox grammar, not a native select", () => {
-  assert.match(bandSelect, /<BandButton[\s\S]{0,200}class="model-chip"/, "a chip button opens the list");
-  assert.match(bandSelect, /role="listbox"/, "the pop is an ARIA listbox");
-  assert.match(bandSelect, /role="option"/, "each row is an ARIA option");
-  assert.match(bandSelect, /:aria-selected=/, "options state the selection");
-  assert.match(bandSelect, /emit\("update:modelValue"/, "a pick emits the model update");
-  assert.match(bandSelect, /pointerdown/, "outside-pointerdown closes the pop (the native behavior)");
-  assert.match(bandSelect, /generic="V extends string \| number"/, "generic over the value type");
+test("KitSelect is the foundation's Select with omega's chip seat", () => {
+  assert.match(kitSelect, /from "@ui-sdk\/vue\/select"/, "the behavior is the foundation's");
+  assert.match(kitSelect, /<Select[\s\S]{0,200}:items="items"/, "the options are data of the primitive");
+  assert.match(kitSelect, /<SelectTrigger[\s\S]{0,120}class="model-chip kit-tool"/, "the trigger is the band's chip");
+  assert.match(kitSelect, /<SelectValue\s+class="chip-name"/, "the value renders inside the chip");
+  assert.match(kitSelect, /<SelectContent[\s\S]{0,120}class="model-pop"/, "the popup is the shared pop");
+  assert.match(kitSelect, /<SelectItem[\s\S]{0,400}#render="sp"[\s\S]{0,200}<li[\s\S]{0,80}v-bind="sp\.props"/, "each row is a real option row the kit owns");
+  assert.match(kitSelect, /class="model-list"/, "the rows ride the shared list class");
+  assert.match(kitSelect, /emit\("update:modelValue"/, "a pick emits the model update");
+  assert.match(kitSelect, /generic="V extends string \| number"/, "generic over the value type");
   // a host may mark its OWN rows (the kanban board dropdown's armed remove).
-  assert.match(bandSelect, /o\.cls/, "an option's host marker class reaches its row");
-  assert.doesNotMatch(bandSelect, /<select[\s>]/);
+  assert.match(kitSelect, /o\.cls/, "an option's host marker class reaches its row");
+  assert.match(kitSelect, /aria-label="name"/, "the host name reaches the trigger");
+  assert.doesNotMatch(kitSelect, /<select[\s>]/);
+  assert.doesNotMatch(kitSelect, /onRowKey|case "\s*"/, "the kit owns the keyboard - no hand-rolled key switch");
 });
 
 // one entry per converted site: the file, and what must carry the pattern
@@ -37,36 +41,49 @@ const SITES = [
   {
     file: join(webui, "app", "components", "settings", "SettingsTab.vue"),
     label: "settings knobs",
-    select: /<BandSelect[\s\S]*?:options="knobOptions\(knob\)"/,
+    select: /<KitSelect[\s\S]*?:options="knobOptions\(knob\)"/,
     labelProp: /:label="knob\.label"/,
   },
   {
     file: join(webui, "..", "harness", "store", "ui", "InsightsTab.vue"),
     label: "the insights window",
-    select: /<BandSelect[\s\S]*?:options="WINDOW_OPTIONS"/,
+    select: /<KitSelect[\s\S]*?:options="WINDOW_OPTIONS"/,
     labelProp: /label="window in days, 0 = all time"/,
   },
   {
     file: join(repo, "harness", "kanban", "ui", "Board.vue"),
     label: "the board switcher",
     // the ladder is boards + the two board VERBS (rename, remove).
-    select: /<BandSelect[\s\S]*?:options="boardMenu"/,
+    select: /<KitSelect[\s\S]*?:options="boardMenu"/,
     labelProp: /@update:model-value="switchBoard\(\$event\)"/,
   },
   {
     file: join(repo, "harness", "kanban", "ui", "board", "DetailDrawer.vue"),
     label: "the drawer status",
-    select: /<BandSelect[\s\S]*?:options="statusOptions"/,
+    select: /<KitSelect[\s\S]*?:options="statusOptions"/,
     labelProp: /@update:model-value="\$emit\('move', \$event\)"/,
+  },
+  {
+    file: join(webui, "app", "components", "chat", "AppComposer.vue"),
+    label: "the composer effort chip",
+    select: /<KitSelect[\s\S]*?:options="thinkingOptions"/,
+    labelProp: /class="thinking-select"/,
+  },
+  {
+    file: join(webui, "app", "components", "settings", "ProvidersField.vue"),
+    label: "the provider type",
+    select: /<KitSelect[\s\S]*?:options="types"/,
+    labelProp: /label="instance type"/,
   },
 ];
 
 for (const s of SITES) {
-  test(`${s.label} rides the themed listbox (the pattern, not the chrome)`, () => {
+  test(`${s.label} rides the kit select (the pattern, not the chrome)`, () => {
     const src = stripComments(read(s.file));
     assert.match(src, s.select);
     assert.match(src, s.labelProp);
     assert.doesNotMatch(src, /<select[\s>]/);
+    assert.doesNotMatch(src, /<BandSelect/);
   });
 }
 
@@ -95,7 +112,8 @@ test("board radii ride the ladder (the named band-work gaps)", () => {
     assert.equal(bare.length, 0, `no bare ${px} radii left - they ride ${token}`);
   }
 });
-// the KEYBOARD LAW ---------------------------------- The rows carried.
+
+// the KEYBOARD LAW ---------------------------------- the model picker carries its own.
 const modelSelect = stripComments(
   read(webui, "app", "components", "chat", "ModelSelect.vue"),
 );
@@ -122,101 +140,17 @@ const caseBodies = (src: string): Map<string, string> => {
   return out;
 };
 
-test("keyboard law: exactly one row is a tab stop, and it is the active one", () => {
-  assert.match(
-    bandSelect,
-    /:tabindex="i === activeSeat \? 0 : -1"/,
-    "roving tabindex: the ACTIVE row is the only tab stop",
+test("keyboard law: the model picker keeps its named grammar; the select rides the kit's", () => {
+  const law = ['" "', '"ArrowDown"', '"ArrowUp"', '"End"', '"Enter"', '"Escape"', '"Home"', '"Tab"'];
+  assert.deepEqual(
+    keyLabels(modelSelect),
+    law,
+    "the model picker keeps the roving grammar on its own rows",
   );
-  assert.doesNotMatch(bandSelect, /tabindex="0"/, "no row is hardcoded tabbable");
-  assert.match(
-    bandSelect,
-    /const activeSeat = computed\(\(\) => \{[\s\S]*?Math\.min\(Math\.max\(active\.value, 0\), len - 1\)/,
-    "the seat is clamped - a shrinking ladder never leaves zero tab stops",
-  );
-  assert.match(bandSelect, /@focus="seatOn\(i\)"/, "landing on a row seats the cursor there");
-  assert.match(bandSelect, /active: i === activeSeat/, "the highlighted row IS the tab stop");
-  assert.match(
-    bandSelect,
-    /\.model-list li\.active\s*\{[\s\S]*?background: var\(--z1-raised\)/,
-    "the keyboard cursor reads as the hover row",
-  );
-  assert.match(
-    bandSelect,
-    /\.model-list li:focus-visible\s*\{[\s\S]*?outline: 1px solid var\(--accent\)/,
-    "the focus ring is visible on the token ladder",
-  );
+  assert.deepEqual(keyLabels(kitSelect), [], "KitSelect has no hand-rolled keyboard - the primitive owns it");
 });
 
-test("keyboard law: arrows/Home/End walk the rows through clampIndex", () => {
-  assert.match(
-    bandSelect,
-    /import \{ clampIndex \} from "\.\.\/\.\.\/composables\/commandRegistry"/,
-    "the app's ONE arithmetic is imported, never re-derived",
-  );
-  assert.match(
-    bandSelect,
-    /clampIndex\(activeSeat\.value, delta, props\.options\.length\)/,
-    "the walk is clampIndex over the live option count",
-  );
-  assert.doesNotMatch(
-    bandSelect,
-    /%\s*(len|props\.options\.length)/,
-    "no second modulo in this component",
-  );
-  const bodies = caseBodies(bandSelect.slice(bandSelect.indexOf("function onRowKey")));
-  for (const [key, action] of [
-    ["ArrowDown", "moveActive(1)"],
-    ["ArrowUp", "moveActive(-1)"],
-    ["Home", "focusRow(0)"],
-    ["End", "focusRow(props.options.length - 1)"],
-    ["Enter", "pick(value)"],
-    [" ", "pick(value)"],
-    ["Escape", "close()"],
-    ["Tab", "close(false)"],
-  ] as const) {
-    const body = bodies.get(`"${key}"`);
-    assert.ok(body, `the row handler binds ${key}`);
-    assert.ok(body.includes(action), `${key} runs ${action}`);
-  }
-});
-
-test("keyboard law: Escape and a pick hand focus back to the chip (one close path)", () => {
-  assert.equal(
-    (bandSelect.match(/open\.value = false/g) ?? []).length,
-    1,
-    "exactly one close path - no second place that hides the pop",
-  );
-  assert.equal(
-    (bandSelect.match(/chipEl\.value\?\.focus\(\)/g) ?? []).length,
-    1,
-    "exactly one focus-return site",
-  );
-  assert.match(
-    bandSelect,
-    /const hadFocus = !!root\.value\?\.contains\(document\.activeElement\)/,
-    "focus is only reclaimed when the keyboard was actually inside the pop",
-  );
-  assert.match(
-    bandSelect,
-    /if \(restoreFocus && hadFocus\) void nextTick\(\(\) => chipEl\.value\?\.focus\(\)\)/,
-    "the trigger takes focus back after the pop unmounts",
-  );
-  const bodies = caseBodies(bandSelect.slice(bandSelect.indexOf("function onRowKey")));
-  assert.ok(
-    /e\.stopPropagation\(\);[\s\S]*?close\(\)/.test(bodies.get('"Escape"') ?? ""),
-    "Escape stops at the pop - a host drawer binds Escape to its own close",
-  );
-  // Space is the shell's type-to-capture key (app.vue focuses the chat
-  // composer on any PRINTABLE keydown): an activation must not escape the
-  // pop, or the focus return above is dead on the chat view.
-  for (const key of ['"Enter"', '" "']) {
-    assert.ok(
-      /e\.stopPropagation\(\);[\s\S]*?pick\(value\)/.test(bodies.get(key) ?? ""),
-      `${key} stops the act keystroke - type-to-capture must not steal the focus return`,
-    );
-  }
-  // the SAME obligation on the other member of the roving family.
+test("keyboard law: ModelSelect Escape and a pick stop at the pop", () => {
   const modelBodies = caseBodies(
     modelSelect.slice(modelSelect.indexOf("function onRowKey")),
   );
@@ -234,38 +168,4 @@ test("keyboard law: Escape and a pick hand focus back to the chip (one close pat
       `ModelSelect ${key} stops the act keystroke - type-to-capture must not steal the focus return`,
     );
   }
-});
-
-test("one law, two implementations: BandSelect and ModelSelect bind the same key set", () => {
-  const law = ['" "', '"ArrowDown"', '"ArrowUp"', '"End"', '"Enter"', '"Escape"', '"Home"', '"Tab"'];
-  assert.deepEqual(keyLabels(bandSelect), law, "the select's grammar is the named law");
-  assert.deepEqual(
-    keyLabels(modelSelect),
-    law,
-    "the model picker rides the same law - a key added to one reds here (extract the pattern when a third roving listbox lands)",
-  );
-});
-
-test("the chip names its ONE listbox, and opening seats the current value", () => {
-  assert.match(
-    bandSelect,
-    /:aria-controls="open \? listId : undefined"/,
-    "the chip announces the pop it controls",
-  );
-  assert.match(
-    bandSelect,
-    /<div\s+v-if="open"\s+:id="listId"\s+class="model-pop"\s+role="listbox"/,
-    "aria-controls targets the single listbox itself, never a multi-listbox container (the t_a990f422 Nit shape)",
-  );
-  const opened = bandSelect.slice(bandSelect.indexOf("function openNow"));
-  assert.match(
-    opened,
-    /const seat = props\.options\.findIndex\(\(o\) => o\.value === props\.modelValue\)/,
-    "the cursor opens where the knob already points, not on row one",
-  );
-  assert.match(
-    opened,
-    /if \(open\.value\) focusRow\(activeSeat\.value\)/,
-    "the cursor lands once the rows exist (the pop mounts on the next tick)",
-  );
 });

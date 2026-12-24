@@ -326,11 +326,10 @@
           <div class="setting-row-body">
             <span class="setting-name-line">
               <label class="setting-toggle-main">
-                <input
-                  type="checkbox"
+                <KitCheckbox
                   :checked="toggleValue(owner(knob), knob)"
-                  @change="
-                    setToggle(owner(knob), knob, ($event.target as HTMLInputElement).checked)
+                  @update:checked="
+                    setToggle(owner(knob), knob, $event === true)
                   " />
                 <span class="setting-name">{{ knob.label }}</span>
               </label>
@@ -379,7 +378,7 @@
                 @click.stop.prevent="resetKnob(owner(knob), knob)">reset</BandButton>
             </span>
           </div>
-          <BandSelect
+          <KitSelect
             v-if="knob.type === 'select'"
             class="setting-select"
             :model-value="selectValue(owner(knob), knob)"
@@ -403,40 +402,51 @@
             :value="instancesValue(knob)"
             :error="fieldError(knob)"
             @update="setServer(knob, $event)" />
-          <textarea
+          <KitTextarea
             v-else-if="knob.type === 'textarea'"
             class="setting-input setting-textarea"
             rows="3"
-            :value="serverValue(knob)"
-            @input="setServer(knob, ($event.target as HTMLTextAreaElement).value)" />
-          <input
-            v-else-if="knob.type === 'number' || knob.type === 'secret' || !isPathKnob(knob)"
+            :model-value="modelValue(knob)"
+            @update:model-value="setServer(knob, $event)" />
+          <KitNumber
+            v-else-if="knob.type === 'number'"
             class="setting-input"
-            :type="knob.type === 'secret' ? 'password' : knob.type === 'number' ? 'number' : 'text'"
             :min="knob.min"
             :max="knob.max"
-            :step="knob.step ?? (knob.type === 'number' ? 1 : undefined)"
+            :step="knob.step ?? 1"
             :disabled="rowReadonly(knob.key)"
             autocomplete="off"
             spellcheck="false"
-            :value="knob.type === 'number' ? numberValue(knob) : serverValue(knob)"
-            @input="
-              setServer(
-                knob,
-                ($event.target as HTMLInputElement).value,
-                knob.type === 'number',
-              )
-            " />
+            :model-value="numberValue(knob)"
+            @update:model-value="setServer(knob, $event, true)" />
+          <KitInput
+            v-else-if="knob.type === 'secret'"
+            class="setting-input"
+            type="password"
+            :disabled="rowReadonly(knob.key)"
+            autocomplete="off"
+            spellcheck="false"
+            :model-value="modelValue(knob)"
+            @update:model-value="setServer(knob, $event)" />
+          <KitInput
+            v-else-if="!isPathKnob(knob)"
+            class="setting-input"
+            type="text"
+            :disabled="rowReadonly(knob.key)"
+            autocomplete="off"
+            spellcheck="false"
+            :model-value="modelValue(knob)"
+            @update:model-value="setServer(knob, $event)" />
           <div
             v-else
             class="setting-path">
-            <input
+            <KitInput
               class="setting-input"
               type="text"
               autocomplete="off"
               spellcheck="false"
-              :value="serverValue(knob)"
-              @input="setServer(knob, ($event.target as HTMLInputElement).value)" />
+              :model-value="modelValue(knob)"
+              @update:model-value="setServer(knob, $event)" />
             <WorkspaceSelect
               browse-label="browse"
               @update:workspace="(v: string) => setServer(knob, v)" />
@@ -522,7 +532,7 @@
           label="close the config editor"
           @click="closeYamlEditor()">close</BandButton>
       </div>
-      <textarea
+      <KitTextarea
         v-model="yamlText"
         class="settings-yaml-editor"
         aria-label="config yaml"
@@ -659,6 +669,11 @@
   import { DEFAULT_TOOL_DISPLAY, type ToolDisplay } from "~/composables/toolDisplay";
   import { DEFAULT_THINKING_DISPLAY, type ThinkingDisplay } from "~/composables/thinkingDisplay";
   import BandButton from "../ui/BandButton.vue";
+  import KitCheckbox from "../ui/KitCheckbox.vue";
+  import KitInput from "../ui/KitInput.vue";
+  import KitNumber from "../ui/KitNumber.vue";
+  import KitSelect from "../ui/KitSelect.vue";
+  import KitTextarea from "../ui/KitTextarea.vue";
   import TogglePill from "../ui/TogglePill.vue";
   import Icon from "../ui/Icon.vue";
   import WorkspaceSelect from "../chat/WorkspaceSelect.vue";
@@ -1325,9 +1340,9 @@
   };
 
   // an empty value stays empty, so a number input never shows a half-state
-  const numberValue = (knob: SettingKnob): unknown => {
+  const numberValue = (knob: SettingKnob): string | number => {
     const v = serverValue(knob);
-    return v === "" ? "" : v;
+    return v === "" ? "" : (v as string | number);
   };
 
   // providersValue: the list editor's rows - a structural value coerced to its
@@ -2046,7 +2061,7 @@
     color: var(--text);
   }
 
-  /* the knob select is the shared BandSelect chip - never wider than its row */
+  /* the knob select is the shared KitSelect chip - never wider than its row */
   .setting-select {
     max-width: 100%;
   }

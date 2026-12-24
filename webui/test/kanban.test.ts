@@ -366,7 +366,7 @@ test("pickBootBoard: current flagged row wins, first row is the fallback", () =>
 
 test("board view wires the switcher through every board call", () => {
   const boardVue = readFileSync(join(uiRoot, "..", "harness", "kanban", "ui", "Board.vue"), "utf8");
-  assert.match(boardVue, /<BandSelect/, "the switcher rides the shared themed listbox (card t_acad02ec)");
+  assert.match(boardVue, /<KitSelect/, "the switcher rides the shared themed listbox (card t_acad02ec)");
   assert.match(boardVue, /fetch\(tasksPath\(boardName\.value, scope\.value\)\)/, "list calls carry the board + scope through the pure path builder");
   assert.match(boardVue, /fetchBoards\(\)/, "boot reads the registry");
   assert.match(boardVue, /selected\.value = null/, "the drawer resets on board switch");
@@ -553,12 +553,11 @@ test("fetchAgentOptions: reads GET /agents, skips nameless rows, keeps the roste
   );
 });
 
-test("board view carries the assignee combobox: registry-fed list, typing stays legal", () => {
+test("board view carries the assignee suggestions field: registry-fed list, typing stays legal", () => {
   const boardVue = readFileSync(join(uiRoot, "..", "harness", "kanban", "ui", "Board.vue"), "utf8");
   assert.match(boardVue, /fetchAgentOptions\(fetch\)/, "the create form reads the agents registry");
-  assert.match(boardVue, /role="combobox"/, "the assignee field is a combobox");
-  assert.match(boardVue, /role="listbox"/, "with a real listbox");
-  assert.match(boardVue, /@mousedown\.prevent="pickAssignee\(o\.value\)"/, "a row picks without stealing focus");
+  assert.match(boardVue, /<KitAutocomplete[\s\S]{0,300}v-model="createAssignee"/, "the assignee field is the kit's suggestions field");
+  assert.match(boardVue, /:items="agentOptions"/, "with the registry's rows");
   // typing stays legal: the input is BOUND to the free-text value, and a registry.
   assert.match(boardVue, /v-model="createAssignee"/, "the field's value IS what the user typed");
   assert.match(boardVue, /typing a name still works/, "an empty registry says typing still works");
@@ -577,7 +576,7 @@ test("board band: title + chip + count | filter - the cron/agents family shape",
   const bandEndAt = boardVue.indexOf("</TabBand>");
   const leadAt = boardVue.indexOf("<template #lead>");
   assert.ok(bandAt >= 0 && leadAt > bandAt && leadAt < bandEndAt, "the board fills the lead seat");
-  const chipAt = boardVue.indexOf('<BandSelect', leadAt);
+  const chipAt = boardVue.indexOf('<KitSelect', leadAt);
   const countAt = boardVue.indexOf('class="board-switch-count"', leadAt);
   assert.ok(chipAt > leadAt && chipAt < bandEndAt, "the board selector is inside the lead seat");
   assert.ok(countAt > chipAt, "the count follows the chip (name, then how many)");
@@ -1010,7 +1009,7 @@ test("the board and its drawer render their action seats on the kit", () => {
 
   // imported, never an auto-import global (the kit is composed per entry)
   assert.match(boardVue, /import TabBand from "~\/components\/ui\/TabBand\.vue"/, "the band is the kit's");
-  assert.match(boardVue, /import BandSelect from "~\/components\/ui\/BandSelect\.vue"/, "the select is the kit's");
+  assert.match(boardVue, /import KitSelect from "~\/components\/ui\/KitSelect\.vue"/, "the select is the kit's");
   for (const [name, src] of [["Board.vue", boardVue], ["DetailDrawer.vue", drawerVue]]) {
     assert.match(src, /import BandButton from "~\/components\/ui\/BandButton\.vue"/, `${name}: the action seat is the kit's`);
   }

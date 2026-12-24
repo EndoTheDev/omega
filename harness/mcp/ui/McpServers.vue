@@ -39,57 +39,56 @@
       <p class="mcp-editor-title">{{ editor.creating ? "add mcp server" : `edit ${editor.draft.name}` }}</p>
       <label class="mcp-editor-field">
         <span class="mcp-editor-label">name</span>
-        <input
+        <KitInput
           v-model="editor.draft.name"
-          :readonly="!editor.creating"
+          :read-only="!editor.creating"
           class="mcp-editor-input" />
       </label>
       <label
         v-if="editor.creating"
         class="mcp-editor-field">
         <span class="mcp-editor-label">transport</span>
-        <select
+        <KitSelect
           v-model="editor.draft.transport"
-          class="mcp-editor-input">
-          <option value="stdio">stdio (command)</option>
-          <option value="http">http (url)</option>
-        </select>
+          :options="TRANSPORT_OPTIONS"
+          label="transport"
+          drop="down" />
       </label>
       <template v-if="editor.draft.transport === 'stdio'">
         <label class="mcp-editor-field">
           <span class="mcp-editor-label">command</span>
-          <input
+          <KitInput
             v-model="editor.draft.command"
             class="mcp-editor-input" />
         </label>
         <label class="mcp-editor-field">
           <span class="mcp-editor-label">args (one per line)</span>
-          <textarea
+          <KitTextarea
             v-model="editor.draft.args"
             class="mcp-editor-input"
-            rows="2"></textarea>
+            rows="2" />
         </label>
         <label class="mcp-editor-field">
           <span class="mcp-editor-label">env (KEY=VALUE per line)</span>
-          <textarea
+          <KitTextarea
             v-model="editor.draft.env"
             class="mcp-editor-input"
-            rows="2"></textarea>
+            rows="2" />
         </label>
       </template>
       <template v-else>
         <label class="mcp-editor-field">
           <span class="mcp-editor-label">url</span>
-          <input
+          <KitInput
             v-model="editor.draft.url"
             class="mcp-editor-input" />
         </label>
         <label class="mcp-editor-field">
           <span class="mcp-editor-label">headers (key: value per line)</span>
-          <textarea
+          <KitTextarea
             v-model="editor.draft.headers"
             class="mcp-editor-input"
-            rows="2"></textarea>
+            rows="2" />
         </label>
       </template>
       <p
@@ -237,6 +236,9 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
   import BandButton from "~/components/ui/BandButton.vue";
+  import KitInput from "~/components/ui/KitInput.vue";
+  import KitSelect from "~/components/ui/KitSelect.vue";
+  import KitTextarea from "~/components/ui/KitTextarea.vue";
   import { isNarrowWidth } from "./narrow";
   import { reloadMcpServers } from "./reload";
   import { deleteMcpServer } from "./remove";
@@ -269,6 +271,10 @@
   // shipped by the mcp module itself (harness/mcp/ui/) through the module-UI composition.
   // Self-contained wiring (module UI carries its own wiring, the narrow.ts copy law). The
   // wire's `source` field is unread here; it stays for the helpers' contracts.
+  const TRANSPORT_OPTIONS = [
+    { value: "stdio", label: "stdio (command)" },
+    { value: "http", label: "http (url)" },
+  ];
   const rows = ref<McpServerWire[]>(serverRows({}));
   const loaded = ref(false);
   const error = ref("");
@@ -716,6 +722,7 @@
     font-size: 10px;
     opacity: 0.55;
   }
+  .mcp-editor-field .model-chip,
   .mcp-editor-input {
     font: inherit;
     font-family: var(--mono);

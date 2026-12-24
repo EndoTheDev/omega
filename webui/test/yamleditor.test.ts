@@ -264,7 +264,7 @@ test("a keystroke during the save round-trip stays dirty - the writer took the d
       subTree: {
         component: {
           exposed: unknown;
-          setupState: { onInput: (event: { target: { value: string } }) => void };
+          setupState: { onValue: (text: string) => void };
         };
       };
     }
@@ -274,7 +274,7 @@ test("a keystroke during the save round-trip stays dirty - the writer took the d
     dirty: Ref<boolean>;
     error: Ref<string | null>;
   };
-  const type = (text: string) => editor.setupState.onInput({ target: { value: text } });
+  const type = (text: string) => editor.setupState.onValue(text);
 
   const inFlight = CONFIG_DOC.replace("monitor: 5", "monitor: 30");
   const typedLater = CONFIG_DOC.replace("monitor: 5", "monitor: 45");

@@ -26,9 +26,10 @@
     </template>
     <template v-else-if="mode === 'followup'">
       <div class="verdict-free">
-        <input
+        <KitInput
           v-model="draft"
           class="verdict-input"
+          aria-label="what should happen instead"
           :disabled="answering"
           placeholder="what should happen instead"
           @keyup.enter="sendFollowup" />
@@ -80,6 +81,7 @@
   import { computed, ref } from "vue";
 
   import BandButton from "../ui/BandButton.vue";
+  import KitInput from "../ui/KitInput.vue";
   import KitFold from "../ui/KitFold.vue";
   import type { PendingVerdictCard } from "../../composables/omega";
   import {

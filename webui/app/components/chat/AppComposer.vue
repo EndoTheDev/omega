@@ -150,7 +150,7 @@
           :groups="groups"
           @update:model="$emit('update:model', $event)"
           @refresh-models="$emit('refresh-models')" />
-        <BandSelect
+        <KitSelect
           class="thinking-select"
           label="Reasoning effort"
           drop="up"
@@ -176,7 +176,7 @@
 
 <script setup lang="ts">
   import ModelSelect from "./ModelSelect.vue";
-  import BandSelect from "../ui/BandSelect.vue";
+  import KitSelect from "../ui/KitSelect.vue";
   import BandButton from "../ui/BandButton.vue";
   import Icon from "../ui/Icon.vue";
   import ReferencePill from "./ReferencePill.vue";
