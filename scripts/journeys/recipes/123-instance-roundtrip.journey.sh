@@ -142,8 +142,11 @@ open_updates() {
 }
 
 AUTO_CHECK_ROW="(()=>{const rows=[...document.querySelectorAll('.settings-body .setting-row.setting-toggle')];return rows.find(x=>x.getAttribute('data-knob')==='updates.auto_check')||null})()"
-auto_check_state() { jsq "(()=>{const r=$AUTO_CHECK_ROW;if(!r)return 'norow';const c=r.querySelector('input[type=checkbox]');return c?(c.checked?'true':'false'):'nocell'})()" 2>&1 | tail -1 | deq; }
-auto_check_click() { jsq "(()=>{const r=$AUTO_CHECK_ROW;if(!r)return 'norow';const c=r.querySelector('input[type=checkbox]');if(!c)return 'nocell';c.click();return 'clicked'})()" 2>&1 | tail -1 | deq; }
+# the toggle is the kit's checkbox: a button role=checkbox carrying its value on
+# aria-checked; the native input beside it is the form's hidden one and takes no state
+AUTO_CHECK_BOX="(()=>{const r=$AUTO_CHECK_ROW;return r?r.querySelector('[role=checkbox]'):null})()"
+auto_check_state() { jsq "(()=>{const c=$AUTO_CHECK_BOX;return c?(c.getAttribute('aria-checked')==='true'?'true':'false'):'nobox'})()" 2>&1 | tail -1 | deq; }
+auto_check_click() { jsq "(()=>{const c=$AUTO_CHECK_BOX;if(!c)return 'nobox';c.click();return 'clicked'})()" 2>&1 | tail -1 | deq; }
 
 # the knob a lane's own serve answers, read off its wire
 wire_knob() { # wire_knob <base-url> <key>
@@ -294,7 +297,7 @@ was=$(auto_check_state)
 case "$was" in true|false) ;; *) die "the updates section rendered no auto-check toggle ($was)" ;; esac
 want="true"; [ "$was" = "true" ] && want="false"
 assert_eq "$(auto_check_click)" "clicked" "the auto-check toggle takes a press"
-poll_js "(()=>{const r=$AUTO_CHECK_ROW;if(!r)return false;const c=r.querySelector('input[type=checkbox]');return !!c&&String(c.checked)==='$want'})()" 20 \
+poll_js "(()=>{const c=$AUTO_CHECK_BOX;return !!c&&c.getAttribute('aria-checked')==='$want'})()" 20 \
   || die "the auto-check toggle did not flip (state: $(auto_check_state), want $want)"
 wait_js '!!document.querySelector(".settings-save-row")' 20 \
   || die "a changed knob never marked the pane dirty (no save row)"
