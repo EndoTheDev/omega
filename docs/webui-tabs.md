@@ -472,8 +472,21 @@ vertical-rl` uppercase small, the count below when the lane holds
 
 `SettingsTab.vue` is the settings page end state (card t_3f1b016a; design note
 `Workshop/omega/settings-rehome.md`): a LEFT COLUMN and the picked group, module or
-page on the right. A setting lives where the thing it changes lives. The rows
-themselves are untouched (modified dot, reset link, draft star, live note).
+page on the right. A setting lives where the thing it changes lives. Every row of the
+four omega groups carries a plain name, its control, one line of help, the default
+and a reset; a modified row keeps its dot, an unsaved draft keeps its star, and a
+technical row is hidden while Technical info is off.
+
+- **The rows** (`SettingsTab.vue`): the plain name is the knob's `label`; the
+  technical `key` stands beside it only while Technical info is on. The help line
+  says what the setting does and names its unit. The default stands under the
+  control and the reset sets the row back to it; at the default the reset is grey and
+  does nothing. Every row of the four groups is marked in `ROW_MARKS`
+  (`settingsNav.ts`) as `person` or `technical` (limits, timeouts, sizes, file names,
+  paths and operator details); the count beside a group, a page's row count, the
+  document and the group page's closing line read the one `rowVisibility` switch. A
+  row the page cannot change says so in one line (`READONLY_ROWS`: `server.bind` is
+  kept in config.yaml and its control is disabled).
 
 - **The column** holds, top to bottom: the search over all settings, the heading
   OMEGA with the four groups Updates, Data, Safety and System, and one row, Modules.
@@ -518,12 +531,13 @@ themselves are untouched (modified dot, reset link, draft star, live note).
   (`omega.settings-category`) and carried in the in-app URL on the query axis
   (`?settings=<id>`, replaceState only); a deep link outranks the remembered pick.
   The old one-document scroll-spy, section clamp and expansion state are gone.
-- **The search** heads the column: `filterSettingGroups` over the page's groups feeds
-  `columnHits`, which lists each matching knob with the page and place it opens, and
-  `moduleHits` adds the matching modules (label, wire name or description) as hits
-  that open the module's page. A knob hit click opens the page holding the setting
-  and clears the query. The search reads every row, the rows the Technical info
-  switch hides included.
+- **The search** heads the column: `filterSettingRows` over the page's groups matches
+  plain name, help line and technical key, and feeds `columnHits`, which lists each
+  matching knob with the page and place it opens; `moduleHits` adds the matching
+  modules (label, wire name or description) as hits that open the module's page. A
+  knob hit click opens the page holding the setting and clears the query; a technical
+  hit while Technical info is off switches it on, so the row is on screen. The search
+  reads every row, the rows the Technical info switch hides included.
 - **No value of an agent on the page**: the settings of one agent - its provider
   instance, model, system prompt, description and max turns - live in the form of the
   agent (`harness/agents/ui/AgentsPanel.vue`, the group "Settings of this agent").
@@ -532,11 +546,12 @@ themselves are untouched (modified dot, reset link, draft star, live note).
   filtered out of the column, the search, the pages and the owner lookup. The scope
   tabs (Main and one per agent) are gone.
 - **Technical info** sits at the top of the pane, off by default and remembered
-  (`omega.settings-technical`). Off, the Modules page hides the lines about tools
-  and commands (the summary, the `N tools - M commands` meta, the `no UI` chip, the
-  expanded detail); on, they show as today. The always-on chip, the row names and the
-  switches never depend on it. The group counts and the group page's closing line
-  follow it.
+  (`omega.settings-technical`). Off, the technical rows of the four groups hide
+  (`ROW_MARKS`), a row's technical key is not drawn, and the Modules page hides the
+  lines about tools and commands (the summary, the `N tools - M commands` meta, the
+  `no UI` chip, the expanded detail); on, they show. The always-on chip, the row
+  names and the switches never depend on it. The group counts, the page counts, the
+  document and the group page's closing line follow it.
 - **The filter band** carries `modified only` (the pressed-state switch over the
   same `isModified` test the row dots use), the narrow drawer toggle and the config
   menu. The narrow toggle opens the column as a drawer over the right side; a pick

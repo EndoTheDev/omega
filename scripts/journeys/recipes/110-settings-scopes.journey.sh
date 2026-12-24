@@ -148,8 +148,15 @@ if ! poll_js '(()=>{const g=document.querySelector(".settings-group-page");retur
 fi
 clicked=$(jsq '(()=>{const b=document.querySelector(".settings-page-row[data-page=\"runtime\"]");if(!b) return 0;b.click();return 1})()' 2>&1 | plain)
 assert_eq "$clicked" "1" "the runtime page row is clickable"
+if ! poll_js '(()=>{const s=document.querySelector(".settings-category[data-section=\"runtime\"]");return !!s})()' 15; then
+  die "the runtime page never opened"
+fi
+off_row=$(jsq '(()=>{const s=document.querySelector(".settings-category[data-section=\"runtime\"]");return s&&s.querySelector("[data-knob=\"http_timeout\"]")?1:0})()' 2>&1 | plain)
+assert_eq "$off_row" "0" "Technical info off hides the runtime page's technical row"
+clicked=$(jsq '(()=>{const b=document.querySelector(".settings-tech-toggle");if(!b) return 0;b.click();return 1})()' 2>&1 | plain)
+assert_eq "$clicked" "1" "the Technical info switch is clickable"
 if ! poll_js '(()=>{const s=document.querySelector(".settings-category[data-section=\"runtime\"]");return !!s&&!!s.querySelector("[data-knob]")})()' 15; then
-  die "the runtime page never rendered its rows"
+  die "the runtime page never rendered its rows with Technical info on"
 fi
 turns=$(jsq '(()=>{const s=document.querySelector(".settings-category[data-section=\"runtime\"]");return s&&s.querySelector("[data-knob=\"max_turns\"]")?1:0})()' 2>&1 | plain)
 assert_eq "$turns" "0" "the runtime page carries no max turns row (the value lives in the agent form)"

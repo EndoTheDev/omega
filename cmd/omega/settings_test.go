@@ -199,6 +199,49 @@ func TestSettingGroupsCoverEveryConfigKnob(t *testing.T) {
 	}
 }
 
+// TestEveryRowOfTheFourOmegaGroupsHasPlainNameHelpAndDefault pins the short page's rows
+// (the pages of the four omega groups): each carries a plain name, one line of help and
+// a default. runtime.max_turns is the agent's own value, filtered from the page.
+func TestEveryRowOfTheFourOmegaGroupsHasPlainNameHelpAndDefault(t *testing.T) {
+	cfg := DefaultConfig()
+	pageGroups := map[string]bool{
+		"updates": true, "store": true, "sessions": true, "trust": true,
+		"server": true, "shell": true, "logging": true, "runtime": true, "desktop": true,
+	}
+	seen := map[string]bool{}
+	for _, g := range settingGroups(&cfg) {
+		if !pageGroups[g.Key] {
+			continue
+		}
+		for _, k := range g.Knobs {
+			if k.Key == "max_turns" {
+				continue
+			}
+			seen[k.Key] = true
+			name := strings.TrimSpace(k.Label)
+			if name == "" {
+				t.Errorf("%s: no plain name", k.Key)
+			}
+			if name == k.Key || strings.Contains(name, "_") {
+				t.Errorf("%s: name %q reads like a technical key", k.Key, name)
+			}
+			help := strings.TrimSpace(k.Help)
+			if help == "" {
+				t.Errorf("%s: no line of help", k.Key)
+			}
+			if !strings.HasSuffix(help, ".") || strings.Contains(help, ". ") {
+				t.Errorf("%s: help %q is not one sentence", k.Key, help)
+			}
+			if k.Default == nil {
+				t.Errorf("%s: no default on the wire", k.Key)
+			}
+		}
+	}
+	if len(seen) != 26 {
+		t.Errorf("rows of the four omega groups = %d, want 26 (4 updates + 3 data + 6 safety + 13 system)", len(seen))
+	}
+}
+
 // writeTestConfig lands a minimal valid config.yaml in a temp dir.
 func writeTestConfig(t *testing.T, body string) string {
 	t.Helper()

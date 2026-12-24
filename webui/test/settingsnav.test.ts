@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import type { SettingGroup, SettingKnob } from "../app/composables/omega.ts";
-import { filterSettingGroups } from "../app/composables/omega.ts";
+import { filterSettingGroups, knobDiffersFromDefault } from "../app/composables/omega.ts";
 import { dockTabMenuItems, validViewerRef } from "../app/composables/dockables.ts";
 import { sortModuleRows } from "../app/components/shell/extensionsRows.ts";
 import {
@@ -16,6 +16,8 @@ import {
   MODULES_CATEGORY,
   NAV_STORAGE_KEY,
   OMEGA_GROUPS,
+  READONLY_ROWS,
+  ROW_MARKS,
   SENDS_CATEGORY,
   SETTINGS_SECTION_PARAM,
   SUBGROUP_LABELS,
@@ -29,9 +31,12 @@ import {
   columnHits,
   configFileRef,
   documentFor,
+  filterSettingRows,
+  formatDefault,
   groupPages,
   groupSelection,
   groupTally,
+  isTechnicalRow,
   knobSubgroup,
   moduleHits,
   moduleLives,
@@ -44,6 +49,9 @@ import {
   parseTechInfo,
   resolvePick,
   resolveSelection,
+  rowReadonly,
+  rowReadonlyNote,
+  rowShown,
   selectionId,
   selectionLost,
   sendsNavCategory,
@@ -696,7 +704,7 @@ test("the count beside a group is the number of rows the group shows now, throug
   );
   assert.match(
     tab,
-    /const rowVisibility = computed<RowVisibility>\(\(\) => \(\{ technical: technicalInfo\.value \}\)\)/,
+    /const rowVisibility = computed<RowVisibility>\(\(\) => \(\{\s*technical: technicalInfo\.value,\s*isTechnical: isTechnicalRow,\s*\}\)\)/,
     "the count follows the Technical info switch",
   );
   assert.match(tab, /<span class="settings-nav-count">\{\{ groupCount\(group\) \}\}<\/span>/, "the column prints the count beside the group");
@@ -800,12 +808,12 @@ test("a search hit names its column row and opens the page that holds the settin
   assert.deepEqual(hits.map((h) => h.key), ["provider.model_name"]);
   assert.equal(hits[0]!.page, "provider");
   assert.equal(hits[0]!.place, "provider", "the place names the page's home");
-  assert.equal(columnHits(filterSettingGroups(groups, "model"), nav, () => "")[0]!.label, "model name");
+  assert.equal(columnHits(filterSettingRows(groups, "model"), nav, () => "")[0]!.label, "model name");
   // the source: the column's search is the one query ref, and a hit opens its page
   assert.match(tab, /const searchHits = computed<ColumnHit\[\]>\(\(\) => \{/, "the hits are the column's own list");
-  assert.match(tab, /const knobs = columnHits\(\s*filterSettingGroups\(allGroups\.value, query\.value\),\s*nav\.value,\s*placeLabelOf,\s*\)/, "one filter across every setting, never the shown subset");
+  assert.match(tab, /const knobs = columnHits\(\s*filterSettingRows\(allGroups\.value, query\.value\),\s*nav\.value,\s*placeLabelOf,\s*\)/, "one filter across every setting, never the shown subset");
   assert.match(tab, /return \[\.\.\.knobs, \.\.\.moduleHits\(query\.value, moduleColumn\.value\)\]/, "the search also lists the matching modules");
-  assert.match(tab, /function openHit\(hit: ColumnHit\) \{\s*query\.value = "";\s*choose\(hit\.page\);/, "a hit click opens the page that holds the setting");
+  assert.match(tab, /function openHit\(hit: ColumnHit\) \{\s*query\.value = "";[\s\S]{0,260}choose\(hit\.page\);/, "a hit click opens the page that holds the setting");
   assert.match(tab, /v-for="hit in searchHits"[\s\S]{0,260}@click="openHit\(hit\)"/, "the column renders the hits as clickable rows");
   assert.match(tab, /class="settings-nav-search"[\s\S]{0,120}<SearchInput\s+v-model="query"/, "the search heads the left column");
 });
@@ -1003,8 +1011,8 @@ test("the rows are EXACTLY tier 2b's (ruling 10: no restyle)", () => {
   }
 });
 
-test("the search stays ONE filter, wired to filterSettingGroups", () => {
-  assert.match(tab, /filterSettingGroups\(allGroups\.value, query\.value\)/);
+test("the search stays ONE filter, wired to filterSettingRows", () => {
+  assert.match(tab, /filterSettingRows\(allGroups\.value, query\.value\)/);
   assert.equal((tab.match(/<SearchInput/g) ?? []).length, 1, "one input, not one per screen");
   assert.match(tab, /if \(query\.value\.trim\(\) === ""\) return \[\];/, "no query is the empty hit list");
   assert.match(tab, /const searching = computed\(\(\) => query\.value\.trim\(\) !== ""\);/, "the live query is the column's own state");
@@ -1403,4 +1411,215 @@ test("the page rows are the code's outbound census, one row per service", () => 
   assert.ok([...stays.matchAll(/^\s{4}"[^"]+",$/gm)].length >= 3, "the stays list has its lines");
   assert.match(stays, /approval check masks/, "the approval rule is the documented one, not a promise of silence");
   assert.match(stays, /never sends the agent's reasoning/);
+});
+
+// the settings page's FOUR GROUPS ------------------------------------------
+// every row: a plain name, one line of help, the default and a reset; a technical row
+// hides while Technical info is off.
+
+// the 33 rows of the four omega groups at the short page (Updates 4, Data 3, Safety 6,
+// System 20). A row added or removed on the page lands here.
+const FOUR_GROUP_KEYS = [
+  "updates.channel", "updates.auto_check", "updates.auto_update", "updates.managed",
+  "store.db_path", "sessions.retention_days", "sessions.summarize_after_hours",
+  "trust.approval.mode", "trust.approval.smart_policy", "trust.approval.monitor",
+  "trust.approval.judge_fail_closed", "trust.verdict.timeout_s", "trust.levels_file",
+  "server.port", "shell", "server.default_workspace", "server.bind", "server.run_timeout",
+  "server.cron_heartbeat_timeout", "logging.enabled", "logging.file", "desktop.instances",
+  "desktop.start_minimized", "desktop.minimize_to_tray", "desktop.close_to_tray",
+  "http_timeout", "chat.show_thinking", "chat.color_mode", "chat.theme", "chat.appearance",
+  "chat.tool_display", "chat.thinking_display", "dock.bottom_width",
+];
+const CLIENT_GROUP_KEYS = [
+  "chat.show_thinking", "chat.color_mode", "chat.theme", "chat.appearance",
+  "chat.tool_display", "chat.thinking_display", "dock.bottom_width",
+];
+const SERVER_GROUP_KEYS = FOUR_GROUP_KEYS.filter((k) => !CLIENT_GROUP_KEYS.includes(k));
+
+const fourGroupFixture = (): SettingGroup[] => {
+  const page = (key: string, keys: string[]): SettingGroup =>
+    group(
+      key,
+      key,
+      keys.map((k) =>
+        knob(k, k, k === "desktop.instances" ? [] : "v", {
+          default: k === "desktop.instances" ? [] : "d",
+          help: `help for ${k}`,
+        }),
+      ),
+    );
+  return [
+    page("updates", ["updates.channel", "updates.auto_check", "updates.auto_update", "updates.managed"]),
+    page("store", ["store.db_path"]),
+    page("sessions", ["sessions.retention_days", "sessions.summarize_after_hours"]),
+    page("trust", [
+      "trust.approval.mode", "trust.approval.smart_policy", "trust.approval.monitor",
+      "trust.approval.judge_fail_closed", "trust.verdict.timeout_s", "trust.levels_file",
+    ]),
+    page("server", [
+      "server.port", "server.default_workspace", "server.bind", "server.run_timeout",
+      "server.cron_heartbeat_timeout",
+    ]),
+    page("shell", ["shell"]),
+    page("logging", ["logging.enabled", "logging.file"]),
+    page("runtime", ["http_timeout"]),
+    page("desktop", [
+      "desktop.instances", "desktop.start_minimized", "desktop.minimize_to_tray",
+      "desktop.close_to_tray",
+    ]),
+    page("chat", [
+      "chat.show_thinking", "chat.color_mode", "chat.theme", "chat.appearance",
+      "chat.tool_display", "chat.thinking_display",
+    ]),
+    page("dock", ["dock.bottom_width"]),
+  ];
+};
+
+test("every row of the four groups is marked person or technical, and the mark table names exactly those rows", () => {
+  assert.deepEqual(Object.keys(ROW_MARKS).sort(), [...FOUR_GROUP_KEYS].sort());
+  for (const key of FOUR_GROUP_KEYS) {
+    const mark = ROW_MARKS[key];
+    assert.ok(mark === "person" || mark === "technical", `${key} carries one mark`);
+  }
+  const technical = FOUR_GROUP_KEYS.filter((k) => ROW_MARKS[k] === "technical");
+  assert.equal(technical.length, 14, "14 technical rows, 19 person rows");
+  assert.equal(isTechnicalRow(knob("store.db_path", "Database file")), true);
+  assert.equal(isTechnicalRow(knob("server.port", "Port")), false);
+  assert.equal(isTechnicalRow(knob("unmarked.row", "Unmarked")), false, "a row without a mark shows");
+});
+
+test("every row of the four groups carries a plain name, a line of help and a default", () => {
+  const goSettings = readFileSync(`${root}/../cmd/omega/settings.go`, "utf8");
+  for (const key of SERVER_GROUP_KEYS) {
+    const at = goSettings.indexOf(`Key: "${key}",`);
+    assert.ok(at > 0, `${key} stands in cmd/omega/settings.go`);
+    const next = goSettings.indexOf("{Key:", at + 1);
+    const chunk = goSettings.slice(at, next > at ? next : at + 900);
+    const name = chunk.match(/Label: "([^"]+)"/);
+    assert.ok(name && name[1]!.trim().length > 0, `${key}: plain name`);
+    assert.notEqual(name![1], key, `${key}: the name is a plain name, not the key`);
+    assert.doesNotMatch(name![1]!, /_/, `${key}: the plain name has no key spelling`);
+    const help = chunk.match(/Help:\s*"([^"]+)"/);
+    assert.ok(help && help[1]!.trim().length > 0, `${key}: one line of help`);
+    assert.match(help![1]!, /\.$/, `${key}: the help is one line`);
+    assert.match(chunk, /Default:/, `${key}: a default rides the row`);
+  }
+  // the client rows live in SettingsTab.vue: each literal carries name, help and default
+  for (const key of CLIENT_GROUP_KEYS) {
+    const at = tab.indexOf(`key: "${key}"`);
+    assert.ok(at > 0, `${key} stands in SettingsTab.vue`);
+    const chunk = tab.slice(at, at + 700);
+    assert.match(chunk, /label:\s*"/, `${key}: plain name`);
+    assert.match(chunk, /help:\s*/, `${key}: line of help`);
+    assert.match(chunk, /default:\s*/, `${key}: default`);
+  }
+  // the template draws name, key (only with Technical info on), help, default and reset
+  assert.match(tab, /<span class="setting-name">\{\{ knob\.label \}\}<\/span>/);
+  assert.match(tab, /<span v-if="technicalInfo" class="setting-key">\{\{ knob\.key \}\}<\/span>/);
+  assert.match(tab, /<p v-if="knob\.help" class="setting-help">\{\{ knob\.help \}\}<\/p>/);
+  assert.match(tab, /v-if="knobHasDefault\(knob\.default\)" class="setting-default">default \{\{ formatDefault\(knob\.default\) \}\}/);
+});
+
+test("Technical info off hides every technical row; on shows all rows; the group count follows", () => {
+  const nav = buildNav(withSubgroups(fourGroupFixture()));
+  const off = { technical: false, isTechnical: isTechnicalRow };
+  const on = { technical: true, isTechnical: isTechnicalRow };
+  const keysOf = (doc: ReturnType<typeof documentFor>) =>
+    doc.flatMap((s) => s.blocks.flatMap((b) => b.knobs.map((k) => k.key)));
+  const shownOff = keysOf(documentFor(nav, { visibility: off }));
+  const shownOn = keysOf(documentFor(nav, { visibility: on }));
+  assert.equal(shownOff.length, 19, "Technical info off shows the 19 person rows");
+  assert.ok(shownOff.every((k) => ROW_MARKS[k] === "person"), "no technical row shows while the switch is off");
+  assert.equal(shownOn.length, 33, "Technical info on shows every row of the four groups");
+  assert.equal(new Set(shownOn).size, 33, "every row shows once");
+  // the counts beside the groups: off / total, then on / total
+  const byId = Object.fromEntries(OMEGA_GROUPS.map((g) => [g.id, g]));
+  assert.deepEqual(groupTally(byId["updates"]!, nav, {}, off), { shown: 3, total: 4 });
+  assert.deepEqual(groupTally(byId["data"]!, nav, {}, off), { shown: 2, total: 3 });
+  assert.deepEqual(groupTally(byId["safety"]!, nav, {}, off), { shown: 3, total: 6 });
+  assert.deepEqual(groupTally(byId["system"]!, nav, {}, off), { shown: 11, total: 20 });
+  assert.deepEqual(groupTally(byId["system"]!, nav, {}, on), { shown: 20, total: 20 });
+  // a page's row count reads the same switch
+  assert.deepEqual(
+    groupPages(byId["data"]!, nav, {}, off).map((p) => p.count),
+    [0, 2],
+    "store has only a technical row (0 while off); sessions holds two person rows",
+  );
+  assert.deepEqual(groupPages(byId["data"]!, nav, {}, on).map((p) => p.count), [1, 2]);
+  // rowShown: off hides technical, on shows, no mark shows
+  assert.equal(rowShown(knob("store.db_path", "Database file"), off), false);
+  assert.equal(rowShown(knob("store.db_path", "Database file"), on), true);
+  assert.equal(rowShown(knob("server.port", "Port"), off), true);
+  // the pane feeds the ONE visibility to the document and to the tally
+  assert.match(tab, /visibility: rowVisibility\.value,/);
+  assert.match(tab, /groupPages\(group, nav\.value, groupCounts\.value, rowVisibility\.value\)/);
+});
+
+test("the search finds a hidden technical row by its plain name and by its technical key", () => {
+  const groups = [
+    group("updates", "updates", [
+      knob("updates.managed", "Who installs updates", "auto", { help: "Auto lets a release build update itself." }),
+      knob("updates.channel", "Update channel", "stable", { help: "Stable gets finished releases." }),
+    ]),
+    group("store", "store", [
+      knob("store.db_path", "Database file", "omega.db", { help: "The SQLite file that holds your chats." }),
+    ]),
+  ];
+  assert.equal(ROW_MARKS["updates.managed"], "technical");
+  assert.equal(ROW_MARKS["store.db_path"], "technical");
+  // by plain name (technical row, hidden while the switch is off)
+  const byName = filterSettingRows(groups, "who installs");
+  assert.deepEqual(byName.flatMap((g) => g.knobs.map((k) => k.key)), ["updates.managed"]);
+  // by technical key
+  const byKey = filterSettingRows(groups, "store.db_path");
+  assert.deepEqual(byKey.flatMap((g) => g.knobs.map((k) => k.key)), ["store.db_path"]);
+  const byKey2 = filterSettingRows(groups, "updates.managed");
+  assert.deepEqual(byKey2.flatMap((g) => g.knobs.map((k) => k.key)), ["updates.managed"]);
+  // the column lists the hit and names its place
+  const nav = buildNav(withSubgroups(groups));
+  const hits = columnHits(filterSettingRows(groups, "database file"), nav, () => "Data");
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0]!.key, "store.db_path");
+  assert.equal(hits[0]!.label, "Database file");
+  assert.equal(hits[0]!.page, "store");
+  // the pane searches with the key-aware matcher and a technical hit turns the switch on
+  assert.match(tab, /filterSettingRows\(allGroups\.value, query\.value\)/);
+  assert.match(tab, /if \(knob && isTechnicalRow\(knob\)\) setTechnicalInfo\(true\);/);
+});
+
+test("the default line formats every default shape; empty is the word empty", () => {
+  assert.equal(formatDefault(""), "empty");
+  assert.equal(formatDefault("omega.db"), "omega.db");
+  assert.equal(formatDefault(true), "on");
+  assert.equal(formatDefault(false), "off");
+  assert.equal(formatDefault(90), "90");
+  assert.equal(formatDefault(0), "0");
+  assert.equal(formatDefault([]), "none");
+  assert.equal(formatDefault(null), "");
+  assert.equal(formatDefault(undefined), "");
+});
+
+test("a row at its default shows a grey reset that does nothing; a changed row resets to the default", () => {
+  // the reset is shown for every row with a default; it is disabled (and the handler
+  // guards) while the value equals the default
+  assert.match(tab, /const canReset = \(_group: SettingGroup, knob: SettingKnob\): boolean =>\s*knobHasDefault\(knob\.default\);/);
+  assert.match(tab, /:disabled="!isModified\(owner\(knob\), knob\)"/);
+  assert.match(tab, /v-if="canReset\(owner\(knob\), knob\)"\s*class="setting-reset"/);
+  assert.match(tab, /function resetKnob\(group: SettingGroup, knob: SettingKnob\) \{\s*if \(!knobHasDefault\(knob\.default\)\) return;\s*if \(!isModified\(group, knob\)\) return;/);
+  assert.match(tab, /const def = knob\.default;[\s\S]{0,260}writeDraft\(knob\.key, def\);/);
+  // a changed value differs from the default; a value at the default does not
+  const port = knob("server.port", "Port", 9000, { default: 8099, type: "number" });
+  assert.equal(knobDiffersFromDefault(9000, port.default), true);
+  assert.equal(knobDiffersFromDefault(8099, port.default), false);
+  assert.equal(knobDiffersFromDefault("", ""), false);
+});
+
+test("server.bind says in one line that it is kept in config.yaml and its control is disabled", () => {
+  assert.deepEqual(Object.keys(READONLY_ROWS), ["server.bind"]);
+  assert.equal(rowReadonly("server.bind"), true);
+  assert.equal(rowReadonly("server.port"), false);
+  assert.ok(rowReadonlyNote("server.bind").length > 0);
+  assert.match(rowReadonlyNote("server.bind"), /config\.yaml/);
+  assert.match(tab, /:disabled="rowReadonly\(knob\.key\)"/);
+  assert.match(tab, /v-if="rowReadonly\(knob\.key\)" class="setting-readonly">\{\{ rowReadonlyNote\(knob\.key\) \}\}/);
 });

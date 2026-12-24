@@ -19,7 +19,7 @@
           class="settings-tech-toggle"
           :state="technicalInfo"
           label="Technical info"
-          hint="show the lines about tools and commands"
+          hint="show technical rows, keys and tool details"
           @click="toggleTechnicalInfo()" />
       </div>
       <BandButton
@@ -321,33 +321,45 @@
         <div
           v-if="knob.type === 'toggle' && !desktopWindowOwnedKnob(knob.key)"
           class="setting-row setting-toggle"
+          :class="{ 'setting-technical': isTechnicalRow(knob) }"
           :data-knob="knob.key">
-          <label class="setting-toggle-main">
-            <input
-              type="checkbox"
-              :checked="toggleValue(owner(knob), knob)"
-              @change="
-                setToggle(owner(knob), knob, ($event.target as HTMLInputElement).checked)
-              " />
-            <span>{{ knob.label }}</span>
-          </label>
-          <span class="setting-badges">
-            <span
-              v-if="isModified(owner(knob), knob)"
-              class="setting-dot"
-              role="img"
-              :aria-label="dotLabel"
-              :title="dotLabel" />
-            <BandButton
-              v-if="canReset(owner(knob), knob)"
-              class="setting-reset"
-              :label="resetLabel"
-              @click.stop.prevent="resetKnob(owner(knob), knob)">reset</BandButton>
-          </span>
+          <div class="setting-row-body">
+            <span class="setting-name-line">
+              <label class="setting-toggle-main">
+                <input
+                  type="checkbox"
+                  :checked="toggleValue(owner(knob), knob)"
+                  @change="
+                    setToggle(owner(knob), knob, ($event.target as HTMLInputElement).checked)
+                  " />
+                <span class="setting-name">{{ knob.label }}</span>
+              </label>
+              <span v-if="technicalInfo" class="setting-key">{{ knob.key }}</span>
+            </span>
+            <p v-if="knob.help" class="setting-help">{{ knob.help }}</p>
+            <p v-if="knobHasDefault(knob.default)" class="setting-default">default {{ formatDefault(knob.default) }}</p>
+          </div>
+          <div class="setting-row-side">
+            <span class="setting-badges">
+              <span
+                v-if="isModified(owner(knob), knob)"
+                class="setting-dot"
+                role="img"
+                :aria-label="dotLabel"
+                :title="dotLabel" />
+              <BandButton
+                v-if="canReset(owner(knob), knob)"
+                class="setting-reset"
+                :label="resetLabel"
+                :disabled="!isModified(owner(knob), knob)"
+                @click.stop.prevent="resetKnob(owner(knob), knob)">reset</BandButton>
+            </span>
+          </div>
         </div>
-        <div v-else-if="knob.type !== 'toggle'" class="setting-item" :data-knob="knob.key">
+        <div v-else-if="knob.type !== 'toggle'" class="setting-item" :class="{ 'setting-technical': isTechnicalRow(knob) }" :data-knob="knob.key">
           <div class="setting-head">
-            <span>{{ knob.label }}</span>
+            <span class="setting-name">{{ knob.label }}</span>
+            <span v-if="technicalInfo" class="setting-key">{{ knob.key }}</span>
             <span class="setting-badges">
               <span
                 v-if="isModified(owner(knob), knob)"
@@ -363,6 +375,7 @@
                 v-if="canReset(owner(knob), knob)"
                 class="setting-reset"
                 :label="resetLabel"
+                :disabled="!isModified(owner(knob), knob)"
                 @click.stop.prevent="resetKnob(owner(knob), knob)">reset</BandButton>
             </span>
           </div>
@@ -403,6 +416,7 @@
             :min="knob.min"
             :max="knob.max"
             :step="knob.step ?? (knob.type === 'number' ? 1 : undefined)"
+            :disabled="rowReadonly(knob.key)"
             autocomplete="off"
             spellcheck="false"
             :value="knob.type === 'number' ? numberValue(knob) : serverValue(knob)"
@@ -428,6 +442,8 @@
               @update:workspace="(v: string) => setServer(knob, v)" />
           </div>
           <p v-if="knob.help" class="setting-help">{{ knob.help }}</p>
+          <p v-if="rowReadonly(knob.key)" class="setting-readonly">{{ rowReadonlyNote(knob.key) }}</p>
+          <p v-if="knobHasDefault(knob.default)" class="setting-default">default {{ formatDefault(knob.default) }}</p>
         </div>
         </template>
       </div>
@@ -545,7 +561,6 @@
     configExportFilename,
     fetchConfigYaml,
     fetchSettings,
-    filterSettingGroups,
     knobDiffersFromDefault,
     knobHasDefault,
     resetSettings,
@@ -589,10 +604,13 @@
     columnHits,
     configFileRef,
     documentFor,
+    filterSettingRows,
+    formatDefault,
     groupBySurface,
     groupPages,
     groupSelection,
     groupTally,
+    isTechnicalRow,
     moduleHits,
     moduleLives,
     moduleOffName,
@@ -605,6 +623,8 @@
     parseSettingsSection,
     parseTechInfo,
     resolvePick,
+    rowReadonly,
+    rowReadonlyNote,
     sendsNavCategory,
     selectionLost,
     techInfoValue,
@@ -789,61 +809,59 @@
     knobs: [
       {
         key: "chat.show_thinking",
-        label: "show thinking blocks in chat",
+        label: "Show thinking blocks",
         type: "toggle",
         value: props.showThinking,
         default: true,
+        help: "Shows the model's thinking blocks in chats; applies at once.",
       },
       {
         key: "chat.color_mode",
-        label: "color mode",
+        label: "Color mode",
         type: "select",
         value: props.colorMode,
         default: "auto",
         options: [...colorModeOptions],
-        help: "interface colour palette; auto follows the system preference live",
+        help: "The interface palette; auto follows the system setting at once.",
       },
       {
         key: "chat.theme",
-        label: "theme",
+        label: "Theme",
         type: "select",
         value: props.themeId,
         default: DEFAULT_THEME_ID,
         options: themeOptions.value,
-        help: "colour theme; default is the built-in palette, the rest are the server's themes/ folder files",
+        help: "The color theme; default is the built-in palette and the rest come from the themes folder.",
       },
       {
         key: "chat.appearance",
-        label: "chat appearance",
+        label: "Chat appearance",
         type: "select",
         value: props.appearance,
         default: "chat",
         options: ["chat", "stacked"],
         help:
-          "stacked renders each turn as one block and pins it to the top " +
-          "of the pane while the answer streams; chat is the flat chronolog",
+          "Stacked pins each turn to the top while it answers and chat is the flat list; applies at once.",
       },
       {
         key: "chat.tool_display",
-        label: "tool result display",
+        label: "Tool result display",
         type: "select",
         value: props.toolDisplay,
         default: DEFAULT_TOOL_DISPLAY,
         options: ["auto", "expanded", "collapsed"],
         help:
-          "auto expands tool rows while a call runs and collapses them " +
-          "once it settles; a manual toggle pins a row; expanded/collapsed force one state",
+          "Auto expands a tool call while it runs and folds it after; expanded or collapsed keeps it one way.",
       },
       {
         key: "chat.thinking_display",
-        label: "thinking display",
+        label: "Thinking display",
         type: "select",
         value: props.thinkingDisplay,
         default: DEFAULT_THINKING_DISPLAY,
         options: ["auto", "expanded", "collapsed"],
         help:
-          "auto keeps thinking blocks collapsed behind their one-line " +
-          "summary and a manual click pins one open; expanded/collapsed force one state",
+          "Auto keeps thinking folded behind a summary and a click opens it; expanded or collapsed keeps it one way.",
       },
     ],
   }));
@@ -855,15 +873,13 @@
     knobs: [
       {
         key: "dock.bottom_width",
-        label: "bottom panel width",
+        label: "Bottom panel width",
         type: "select",
         value: bottomWidthMode.value,
         default: DEFAULT_BOTTOM_WIDTH_MODE,
         options: ["aligned", "full"],
         help:
-          "aligned matches the bottom panel to the main pane's width " +
-          "(the sidebars stand clear, like the VS Code panel); full " +
-          "spans the whole window",
+          "Aligned matches the bottom panel to the main pane's width and full spans the whole window; applies at once.",
       },
     ],
   }));
@@ -996,7 +1012,7 @@
   const currentGroupPages = computed<GroupPageRow[]>(() => {
     const group = currentGroup.value;
     if (!group) return [];
-    const rows = groupPages(group, nav.value, groupCounts.value);
+    const rows = groupPages(group, nav.value, groupCounts.value, rowVisibility.value);
     if (!modifiedOnly.value) return rows;
     const out: GroupPageRow[] = [];
     for (const row of rows) {
@@ -1196,9 +1212,15 @@
     choose(id);
   }
 
-  // a search hit opens the page that holds the setting and lands the row in view
+  // a search hit opens the page that holds the setting and lands the row in view. A
+  // technical hit while Technical info is off switches it on, so the row it lands on
+  // exists on the page.
   function openHit(hit: ColumnHit) {
     query.value = "";
+    if (!technicalInfo.value) {
+      const knob = allGroups.value.flatMap((g) => g.knobs).find((k) => k.key === hit.key);
+      if (knob && isTechnicalRow(knob)) setTechnicalInfo(true);
+    }
     choose(hit.page);
     void nextTick(() => {
       const root = bodyEl.value;
@@ -1210,8 +1232,9 @@
     });
   }
 
-  // THE TECHNICAL INFO SWITCH: off by default, remembered per client. Off hides the lines
-  // about tools and commands.
+  // THE TECHNICAL INFO SWITCH: off by default, remembered per client. Off hides the
+  // technical rows of the four groups, the technical keys and the lines about tools and
+  // commands.
   function readTechnicalInfo(): boolean {
     try {
       return parseTechInfo(localStorage.getItem(TECH_INFO_STORAGE_KEY));
@@ -1220,17 +1243,23 @@
     }
   }
   const technicalInfo = ref(readTechnicalInfo());
-  function toggleTechnicalInfo() {
-    technicalInfo.value = !technicalInfo.value;
+  function setTechnicalInfo(on: boolean) {
+    technicalInfo.value = on;
     try {
       localStorage.setItem(TECH_INFO_STORAGE_KEY, techInfoValue(technicalInfo.value));
     } catch {
       // private mode / quota: the switch still holds for this session
     }
   }
-  // the one visibility a group's count and its end line read: Technical info off hides
-  // every row marked technical (no row is marked at this base).
-  const rowVisibility = computed<RowVisibility>(() => ({ technical: technicalInfo.value }));
+  function toggleTechnicalInfo() {
+    setTechnicalInfo(!technicalInfo.value);
+  }
+  // the one visibility a group's count, its page counts and its rows read: Technical
+  // info off hides every row marked technical.
+  const rowVisibility = computed<RowVisibility>(() => ({
+    technical: technicalInfo.value,
+    isTechnical: isTechnicalRow,
+  }));
   const technicalLinkLabel = computed(() =>
     technicalInfo.value ? "hide the technical rows" : "show the technical rows",
   );
@@ -1428,15 +1457,17 @@
   const isModified = (group: SettingGroup, knob: SettingKnob): boolean =>
     knobDiffersFromDefault(knobValue(group, knob), knob.default);
 
-  // canReset: a modified row resets to the config default.
-  const canReset = (group: SettingGroup, knob: SettingKnob): boolean =>
-    isModified(group, knob);
+  // canReset: every row with a known default carries the reset; at the default it is
+  // greyed and does nothing.
+  const canReset = (_group: SettingGroup, knob: SettingKnob): boolean =>
+    knobHasDefault(knob.default);
 
 
   // THE COLUMN SEARCH: the query searches every setting and every module; a knob hit
   // lists in the column and a click opens the page that holds the setting (openHit);
   // a module hit opens that module's page. Rows the Technical info switch hides still
-  // match - the search reads the whole group list, never the shown subset.
+  // match by plain name, help line or technical key - the search reads the whole group
+  // list, never the shown subset.
   const placeLabelOf = (pageId: string): string => {
     const place = pagePlace(pageId);
     return place.kind === "module" ? moduleLabel(place.id) : place.label;
@@ -1444,7 +1475,7 @@
   const searchHits = computed<ColumnHit[]>(() => {
     if (query.value.trim() === "") return [];
     const knobs = columnHits(
-      filterSettingGroups(allGroups.value, query.value),
+      filterSettingRows(allGroups.value, query.value),
       nav.value,
       placeLabelOf,
     );
@@ -1493,6 +1524,7 @@
     return documentFor(nav.value, {
       modifiedOnly: modifiedOnly.value,
       isModified: knobModified,
+      visibility: rowVisibility.value,
       only,
     });
   });
@@ -1566,9 +1598,10 @@
   });
 
   // resetKnob writes the default down the control's OWN set path; a no-default knob has
-  // no button, but the guard stays - the reset never invents a value.
+  // no button, and a row already at its default does nothing.
   function resetKnob(group: SettingGroup, knob: SettingKnob) {
     if (!knobHasDefault(knob.default)) return;
+    if (!isModified(group, knob)) return;
     const def = knob.default;
     if (isClient(group)) {
       if (knob.type === "toggle") setToggle(group, knob, def === true);
@@ -2050,6 +2083,58 @@
   .setting-reset:hover,
   .setting-reset:focus-visible {
     color: var(--accent);
+  }
+  .setting-reset:disabled,
+  .setting-reset[aria-disabled="true"] {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .setting-reset:disabled:hover,
+  .setting-reset[aria-disabled="true"]:hover {
+    color: var(--text-dim);
+  }
+  .setting-key {
+    color: var(--text-dim);
+    font-family: var(--mono);
+    font-size: 10px;
+    margin-left: 8px;
+  }
+  .setting-default {
+    margin: 0;
+    color: var(--text-dim);
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
+  .setting-readonly {
+    margin: 0;
+    color: var(--text-dim);
+    font-size: 11px;
+  }
+  .setting-row-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .setting-name-line {
+    display: flex;
+    align-items: baseline;
+    min-width: 0;
+  }
+  .setting-head {
+    justify-content: flex-start;
+    gap: 6px;
+  }
+  .setting-head .setting-badges {
+    margin-left: auto;
+  }
+  .setting-row-side {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
   }
   /* the label carries the row's click target; badges sit outside it so reset never flips
      the checkbox */

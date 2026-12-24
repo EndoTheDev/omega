@@ -141,7 +141,7 @@ open_updates() {
     || die "the updates section never filtered into the document (doc: [$(jsq '(()=>[...document.querySelectorAll(".settings-category")].map(e=>e.getAttribute("data-category")).join(","))()' 2>&1 | tail -1 | deq)])"
 }
 
-AUTO_CHECK_ROW="(()=>{const rows=[...document.querySelectorAll('.settings-body .setting-row.setting-toggle')];return rows.find(x=>{const l=x.querySelector('.setting-toggle-main');return !!l&&(l.textContent||'').trim()==='auto-check'})||null})()"
+AUTO_CHECK_ROW="(()=>{const rows=[...document.querySelectorAll('.settings-body .setting-row.setting-toggle')];return rows.find(x=>x.getAttribute('data-knob')==='updates.auto_check')||null})()"
 auto_check_state() { jsq "(()=>{const r=$AUTO_CHECK_ROW;if(!r)return 'norow';const c=r.querySelector('input[type=checkbox]');return c?(c.checked?'true':'false'):'nocell'})()" 2>&1 | tail -1 | deq; }
 auto_check_click() { jsq "(()=>{const r=$AUTO_CHECK_ROW;if(!r)return 'norow';const c=r.querySelector('input[type=checkbox]');if(!c)return 'nocell';c.click();return 'clicked'})()" 2>&1 | tail -1 | deq; }
 
