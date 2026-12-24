@@ -47,16 +47,16 @@ if ! wait_js "(()=>{const b=document.querySelector('.settings-group-page[data-gr
 fi
 
 # the SPLIT knobs (task t_a94b1cda): two selects in the chat group,
-# one per chip aria-label: color mode (auto/dark/light) and theme
+# found by row key: chat.color_mode (auto/dark/light) and chat.theme
 # (default + themes-folder files). The old merged select retired.
-if ! poll_js '(()=>{const c=[...document.querySelectorAll(".setting-select .model-chip")];
-  return c.some(b=>b.getAttribute("aria-label")==="color mode") && c.some(b=>b.getAttribute("aria-label")==="theme")})()' 10; then
+if ! poll_js '(()=>{const c=k=>document.querySelector(".setting-item[data-knob=\""+k+"\"] .model-chip");
+  return !!(c("chat.color_mode") && c("chat.theme"))})()' 10; then
   die "settings panel never rendered the color mode + theme knobs"
 fi
 step "ok: both knobs render (color mode + theme, split)"
 
 # the theme select lists the built-in default
-hdr=$(jsq '(()=>{const c=[...document.querySelectorAll(".setting-select .model-chip")].find(b=>b.getAttribute("aria-label")==="theme"); if(!c) return 0; c.click(); return 1})()' 2>&1)
+hdr=$(jsq '(()=>{const c=document.querySelector(".setting-item[data-knob=\"chat.theme\"] .model-chip"); if(!c) return 0; c.click(); return 1})()' 2>&1)
 assert_eq "$hdr" "1" "theme chip clicked (pop opens)"
 if ! wait_js '(()=>{return [...document.querySelectorAll(".setting-select .model-list li")].some(l=>(l.textContent||"").trim()==="default")})()' 10; then
   die "theme options never rendered (no default entry)"
@@ -84,7 +84,7 @@ assert_eq "$inline" "" "default theme carries no token overrides"
 jsq 'document.body.click()' >/dev/null 2>&1 || true
 before=$(jsq '(document.documentElement.dataset.theme || "unknown").slice(-6)' 2>&1 | tr -d '"')
 case "$before" in *dark*) want="light";; *light*) want="dark";; *) want="dark" ;; esac
-hdr=$(jsq '(()=>{const c=[...document.querySelectorAll(".setting-select .model-chip")].find(b=>b.getAttribute("aria-label")==="color mode"); if(!c) return 0; c.click(); return 1})()' 2>&1)
+hdr=$(jsq '(()=>{const c=document.querySelector(".setting-item[data-knob=\"chat.color_mode\"] .model-chip"); if(!c) return 0; c.click(); return 1})()' 2>&1)
 assert_eq "$hdr" "1" "color mode chip clicked (pop opens)"
 if ! wait_js '(()=>{return [...document.querySelectorAll(".setting-select .model-list li")].some(l=>(l.textContent||"").trim()=="'"$want"'")})()' 10; then
   die "color mode options never rendered"
@@ -125,7 +125,7 @@ open_app
 if ! poll_js "$GEAR_POLL" 10; then
   die "settings menubar gear never re-rendered"
 fi
-if ! poll_js '(()=>{const c=[...document.querySelectorAll(".setting-select .model-chip")].find(b=>b.getAttribute("aria-label")==="theme"); if(!c) return false; c.click(); return true})()' 10; then
+if ! poll_js '(()=>{const c=document.querySelector(".setting-item[data-knob=\"chat.theme\"] .model-chip"); if(!c) return false; c.click(); return true})()' 10; then
   die "theme chip never rendered on the reload pass"
 fi
 if ! wait_js '(()=>{return [...document.querySelectorAll(".setting-select .model-list li")].some(l=>(l.textContent||"").trim()=="'"$THEME_LABEL"'")})()' 10; then
@@ -157,7 +157,7 @@ case "$persisted2" in light) step "ok: custom theme re-applies after reload" ;; 
 
 # restore: back to the built-in default so the cleanup can delete the
 # file without leaving a dead id persisted
-jsq '(()=>{const c=[...document.querySelectorAll(".setting-select .model-chip")].find(b=>b.getAttribute("aria-label")==="theme"); if(c) c.click(); return !!c})()' >/dev/null 2>&1 || true
+jsq '(()=>{const c=document.querySelector(".setting-item[data-knob=\"chat.theme\"] .model-chip"); if(c) c.click(); return !!c})()' >/dev/null 2>&1 || true
 if ! wait_js '(()=>{return !![...document.querySelectorAll(".setting-select .model-list li")].find(l=>(l.textContent||"").trim()==="default")})()' 10 2>/dev/null; then
   step "note: theme pop did not reopen for the restore pick (state reverts via the fallback anyway)"
 else
