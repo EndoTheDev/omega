@@ -31,6 +31,13 @@ type desktopPlatform struct {
 	navigation events.WindowEventType
 	// trayIcon is the tray glyph. Both backends decode PNG.
 	trayIcon []byte
+	// appIcon is the mark handed to the application options. Windows sets it so the
+	// window opens carrying the big icon at creation; other platforms leave it nil.
+	appIcon []byte
+	// setWindowIcon runs when the window is shown. Windows uses it to send the mark to
+	// the small and big window icons through the handle; Wails v3.1.0 offers no
+	// per-window icon option there.
+	setWindowIcon func(win *application.WebviewWindow) error
 	// trayTemplate marks the glyph as a macOS template image: the status bar tints one
 	// alpha channel for the light and the dark bar, so no colour survives.
 	trayTemplate bool
@@ -85,6 +92,7 @@ func desktopShellLaunch(cfg Config, configPath string, platform desktopPlatform)
 	app = application.New(application.Options{
 		Name:        "omega",
 		Description: "omega desktop",
+		Icon:        platform.appIcon,
 		// Wails' own fatal paths (a window that cannot be created, a service failure)
 		// land here; the WebView2 init failure is caught by the runtime gate above.
 		ErrorHandler: bootErrors.Handle,
@@ -111,7 +119,7 @@ func desktopShellLaunch(cfg Config, configPath string, platform desktopPlatform)
 		// icon, menus and a focusable window, and the tray outlives the window: closing
 		// it is a hide, never a quit.
 		Mac: application.MacOptions{
-			ActivationPolicy:                 application.ActivationPolicyRegular,
+			ActivationPolicy: application.ActivationPolicyRegular,
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 	})
@@ -136,6 +144,16 @@ func desktopShellLaunch(cfg Config, configPath string, platform desktopPlatform)
 	})
 
 	win := app.Window.NewWithOptions(desktopWindowOptions(origin))
+	// The window handle exists only once Wails has created the window during Run, so the
+	// icons that need the handle are sent on every show - before the taskbar button is
+	// drawn for the first time and again after any hide-to-tray cycle.
+	if platform.setWindowIcon != nil {
+		win.RegisterHook(events.Common.WindowShow, func(*application.WindowEvent) {
+			if err := platform.setWindowIcon(win); err != nil {
+				logger.Warnf("desktop: set the window icon: %v", err)
+			}
+		})
+	}
 	// Launch to tray: the window is created without a show. Hide before Run sets the
 	// option the Wails Windows host reads at CreateWindowEx - no WS_VISIBLE, so no flash
 	// and no taskbar seat - and a window that was never meant to show is not a boot

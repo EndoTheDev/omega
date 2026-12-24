@@ -12,18 +12,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/w32"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/EndoTheDev/omega/agent"
 )
 
-// desktopTrayIcon is the tray glyph: a dark disc carrying a white omega, so it reads on
-// both light and dark taskbars.
+// desktopTrayIcon is the omega mark in the ICO's seven sizes: the tray glyph and the
+// window icon (the application icon at creation and both window icons on show), a
+// dark disc carrying a white omega, so it reads on both light and dark taskbars.
 //
 //go:embed assets/omega.ico
 var desktopTrayIcon []byte
@@ -64,10 +67,47 @@ func desktopLaunch(cfg Config, configPath string) error {
 var windowsDesktopPlatform = desktopPlatform{
 	navigation: events.Windows.WebViewNavigationCompleted,
 	trayIcon:   desktopTrayIcon,
-	preflight:  windowsRuntimeGate,
+	appIcon:    desktopTrayIcon,
+	setWindowIcon: func(win *application.WebviewWindow) error {
+		return desktopApplyWindowIcon(w32.HWND(win.NativeWindow()))
+	},
+	preflight: windowsRuntimeGate,
 	showBootError: func(title, msg string) {
 		desktopBootBox(title, msg)
 	},
+}
+
+// desktopWindowIcons caches the HICONs made from the embedded mark: the window keeps
+// the handles it was set to, so they are made once per process.
+var desktopWindowIcons struct {
+	once  sync.Once
+	small w32.HICON
+	big   w32.HICON
+}
+
+// desktopApplyWindowIcon puts the omega mark on the window through its handle:
+// ICON_SMALL is the taskbar button and the preview title line, ICON_BIG the Alt+Tab
+// entry. Wails v3.1.0 only sends ICON_BIG itself (from the application Icon option, or
+// resource id 3 when the build carries it) and exposes no Windows API for the small
+// icon, so both are sent here; the metric-sized ICO entries supply the pixels.
+func desktopApplyWindowIcon(hwnd w32.HWND) error {
+	if hwnd == 0 {
+		return errors.New("the window has no handle yet")
+	}
+	desktopWindowIcons.once.Do(func() {
+		if small, err := w32.CreateSmallHIconFromImage(desktopTrayIcon); err == nil {
+			desktopWindowIcons.small = small
+		}
+		if big, err := w32.CreateLargeHIconFromImage(desktopTrayIcon); err == nil {
+			desktopWindowIcons.big = big
+		}
+	})
+	if desktopWindowIcons.small == 0 || desktopWindowIcons.big == 0 {
+		return errors.New("the embedded icon set did not produce a window icon")
+	}
+	w32.SetWindowIcon(hwnd, desktopWindowIcons.small)
+	w32.SendMessage(hwnd, w32.WM_SETICON, w32.ICON_BIG, uintptr(desktopWindowIcons.big))
+	return nil
 }
 
 // windowsRuntimeGate refuses a host with no WebView2 before an agent or a window exists.

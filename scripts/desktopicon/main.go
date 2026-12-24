@@ -23,6 +23,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -456,6 +457,9 @@ func checkExe(path string) (string, error) {
 		}
 		groups++
 		sort.Ints(sizes)
+		if err := checkGroupSizes(sizes); err != nil {
+			return "", fmt.Errorf("%s: %w", path, err)
+		}
 		names := make([]string, len(sizes))
 		for i, size := range sizes {
 			names[i] = fmt.Sprint(size)
@@ -476,6 +480,18 @@ func checkExe(path string) (string, error) {
 		fmt.Fprintf(&report, "RT_ICON %d: %dx%d %dbpp %d bytes\n", leaf.name, width, height, bits, len(leaf.data))
 	}
 	return report.String(), nil
+}
+
+// checkGroupSizes refuses an icon group that does not hold every size the asset
+// carries: a partial group cannot give the window its 16px taskbar and preview-title
+// glyph as well as the larger Explorer and Alt+Tab views.
+func checkGroupSizes(sizes []int) error {
+	want := append([]int(nil), iconSizes...)
+	sort.Ints(want)
+	if slices.Equal(sizes, want) {
+		return nil
+	}
+	return fmt.Errorf("icon group holds sizes %v, want %v", sizes, want)
 }
 
 // checkSubsystem reads the image's PE subsystem and refuses anything but the

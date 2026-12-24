@@ -185,6 +185,17 @@ func TestCheckAcceptsTheBuiltExecutable(t *testing.T) {
 	}
 }
 
+// TestCheckRefusesAPartialIconGroup pins the group-shape gate: an icon group that
+// misses a size the asset carries cannot give the window that size's glyph.
+func TestCheckRefusesAPartialIconGroup(t *testing.T) {
+	if err := checkGroupSizes([]int{16, 32, 48, 64, 128, 256}); err == nil {
+		t.Fatal("a group missing 24px passed")
+	}
+	if err := checkGroupSizes([]int{16, 24, 32, 48, 64, 128, 256}); err != nil {
+		t.Fatalf("the full seven-size group was refused: %v", err)
+	}
+}
+
 // writePEFixture writes the smallest image the header walk reads: a DOS stub
 // pointing at a PE32+ optional header with the given subsystem, no sections
 // and no code. The gate reads bytes, so the subsystem cases need neither a

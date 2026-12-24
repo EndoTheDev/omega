@@ -295,7 +295,9 @@ jobs:
           go run ./scripts/desktopicon -syso
           GOOS=windows GOARCH=amd64 go build -ldflags "-H=windowsgui -X main.omegaVersion=0.0.0-ci" -o "$RUNNER_TEMP/cross/omega.exe" ./cmd/omega
           GOOS=windows GOARCH=amd64 go build -ldflags "-X main.omegaVersion=0.0.0-ci" -o "$RUNNER_TEMP/cross/omega.com" ./cmd/omega
-          # the packer's invariant, on the images: each twin keeps its subsystem
+          # the packer's invariants, on the images: each twin keeps its icon group and subsystem
+          go run ./scripts/desktopicon -check "$RUNNER_TEMP/cross/omega.exe"
+          go run ./scripts/desktopicon -check "$RUNNER_TEMP/cross/omega.com"
           go run ./scripts/desktopicon -subsystem "$RUNNER_TEMP/cross/omega.exe"
           go run ./scripts/desktopicon -console "$RUNNER_TEMP/cross/omega.com"
       - name: linux/amd64

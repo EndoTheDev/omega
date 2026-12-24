@@ -599,7 +599,19 @@ waits for the child it forked.
 
 The packer reads the image before it stages anything: `scripts/desktopicon -subsystem`
 refuses a PE whose subsystem is not 2 (`IMAGE_SUBSYSTEM_WINDOWS_GUI`), naming the
-subsystem it found and the `-ldflags "-H=windowsgui"` fix.
+subsystem it found and the `-ldflags "-H=windowsgui"` fix. `scripts/desktopicon -check`
+reads the image's icon group and refuses one that carries none; the release build,
+`build.sh`, the lane rebuild and the CI cross-compile all run it on every Windows image
+they produce (the local build and the lane rebuild check both `omega.exe` and
+`omega.com`; the release ships its one `omega.exe`).
+
+The window opens with the omega mark in the taskbar and the preview title line. Wails
+v3.1.0 sets only the big window icon itself (from the application `Icon` option, or
+resource id 3 when the build carries it), so `cmd/omega` hands the embedded ICO to the
+application options and sends `WM_SETICON` `ICON_SMALL` and `ICON_BIG` through the
+window handle when the window is shown (`cmd/omega/desktop_windows.go`,
+`cmd/omega/desktop_shell.go`). The ICO holds all seven sizes; the metric-sized entries
+supply the HICONs.
 
 The copy-boot gate runs BEFORE anything publishes:
 
