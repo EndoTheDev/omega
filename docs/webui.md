@@ -816,23 +816,27 @@ Everything else animates through `transition`, not keyframes.
   and the last badge is the bottom line. Computed on every paint, never
   tracked: the live canvas and a restored transcript render the same
   number. `webui/test/turntotal.test.ts` pins the law.
-- A finished round folds its steps into ONE grey line above the answer:
-  "Worked for <time>, N steps" - the time is the answer's turn total, the
-  count every thinking block, tool call and mid-turn prose segment of
-  the turn (the same boundary: a round opens at each user row and ends at
-  the answer that carries its total). The line stands where the first step stood; a click
-  opens the steps, one line each, in the order they ran: a thought reads
-  "Thought for <time>" and its first sentence (a click shows the whole
-  thought), a file its name plus the write's line delta, a command the
-  agent's intent line (fallback: the tool name and its first argument),
-  and a run of consecutive tool calls one line with the count of the
-  others (a click shows each). A failed step says so in its line with the
-  reason on a click. A round with a question waiting for the operator (a
-  bound approval card or a pending verdict), a live step, or a branch
-  anchor on a step never folds, and the live round renders as it always
-  did. The fold pin is remembered per chat in localStorage
-  (`omega.round-fold.<session>`) so opened rounds stay opened and closed
-  ones stay closed across a reload and a server restart.
+- A finished round with two or more steps folds its steps into ONE grey line
+  above the answer: "Worked for <time>, N steps" - the time is the answer's
+  turn total, the count every thinking block, tool call and mid-turn prose
+  segment of the turn (the same boundary: a round opens at each user row and
+  ends at the answer that carries its total). The line stands where the first
+  step stood; a click opens the steps, one line each, in the order they ran: a
+  thought reads "Thought for <time>" and its first sentence (a click shows the
+  whole thought), a file its name plus the write's line delta, a command the
+  agent's intent line (fallback: the tool name and its first argument), and a
+  run of consecutive tool calls one line with the count of the others (a click
+  shows each). A failed step says so in its line with the reason on a click.
+  A round with exactly one step is not folded: no grey line stands above it
+  and the step stands there as its own line in the same look; a round with no
+  step shows nothing between the message and the answer. A round with a
+  question waiting for the operator (a bound approval card or a pending
+  verdict), a live step, or a branch anchor on a step never folds, and the live
+  round renders as it always did. The fold pin is remembered per chat in
+  localStorage (`omega.round-fold.<session>`) so opened rounds stay opened and
+  closed ones stay closed across a reload and a server restart. A round whose
+  step count changes shows the state its count now fits and keeps its pin for
+  the fold it becomes again.
   `webui/test/roundfold.test.ts` pins the law.
 - Vue reactivity trap (bit once, live-proven): after pushing an item
   into the reactive transcript, re-capture the reactive proxy

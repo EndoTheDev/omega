@@ -1,6 +1,7 @@
-// omega webui: the round fold. A finished round - a prompt's turn from its user row to
-// its answer - folds its steps into one grey line; a click opens the steps, one line
-// each. The fold pin is remembered per chat in localStorage, so it outlives a reload
+// omega webui: the round fold. A finished round with two or more steps - a prompt's turn
+// from its user row to its answer - folds its steps into one grey line; a click opens
+// the steps, one line each. A round with one step is not folded: the step stands as its
+// own line. The fold pin is remembered per chat in localStorage, so it outlives a reload
 // and a server restart. Pure derivation + the pin store + the step-line anatomy.
 
 import {
@@ -27,10 +28,23 @@ export interface RoundFoldEntry {
   count: number;
 }
 
-export type RoundEntry = ChatEntry | RoundFoldEntry;
+/** a round of exactly one step: nothing to fold, the step stands as it ran */
+export interface RoundStepEntry {
+  roundstep: true;
+  /** durable address of the round; absent = instance-local only */
+  key?: string;
+  /** the one step */
+  step: ChatEntry;
+}
+
+export type RoundEntry = ChatEntry | RoundFoldEntry | RoundStepEntry;
 
 export function isRoundFold(entry: RoundEntry): entry is RoundFoldEntry {
   return (entry as RoundFoldEntry).roundfold === true;
+}
+
+export function isRoundStep(entry: RoundEntry): entry is RoundStepEntry {
+  return (entry as RoundStepEntry).roundstep === true;
 }
 
 export interface RoundFoldOptions {
@@ -105,12 +119,18 @@ function foldRound(
   for (const step of steps) {
     if (isUnsettled(step) || hasGateCard(step) || hasVariant(step)) return null;
   }
+  const key = roundKey(head, answer);
+  const grouped = groupToolRuns(steps, hasVariant);
+  // one step has nothing to fold: no line, the step stands where it ran
+  if (steps.length === 1) {
+    return [head, { roundstep: true, key, step: grouped[0]! }, answer, ...span.slice(answerAt + 1)];
+  }
   return [
     head,
     {
       roundfold: true,
-      key: roundKey(head, answer),
-      steps: groupToolRuns(steps, hasVariant),
+      key,
+      steps: grouped,
       timeMs: answer.turnMs,
       count: steps.length,
     },
