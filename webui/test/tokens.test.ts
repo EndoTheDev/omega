@@ -264,7 +264,6 @@ const KIT_PRIMITIVE_VARS = [
   "waterfall-size",
   "waterfall-level",
   "waterfall-tick",
-  "waterfall-mark",
 ];
 
 test("every var(--x) a kit component references is a registered token", () => {

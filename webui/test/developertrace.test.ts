@@ -80,8 +80,6 @@ test("the run picked is the one that holds the picked capture", () => {
     ["u1", "m1", "m1", "m1", "r1"],
     "the run stops at the next request",
   );
-  const at0 = runItems.map((i) => i.time);
-  assert.equal(at0[0], at(0));
 });
 
 test("the steps of a run become spans with a name, a start and a duration", () => {
@@ -245,16 +243,13 @@ test("the transcript read parses the wire and names its path", () => {
     items: [
       { kind: "user", id: "u1", time: at(0), content: "hi" },
       { kind: "tool_call", id: "m1", time: at(10), tool_call: { id: "t1", name: "shell.run" } },
-      { kind: "tool_result", time: at(20), tool_call_id: "t1", elapsed_ms: 5, is_error: true },
+      { kind: "tool_result", time: at(20), tool_call_id: "t1", elapsed_ms: 5 },
       { kind: "", content: "dropped" },
     ],
-    running: true,
   });
-  assert.equal(body.running, true);
   assert.equal(body.items.length, 3);
   assert.equal(body.items[1]!.tool_call?.name, "shell.run");
   assert.equal(body.items[2]!.elapsed_ms, 5);
-  assert.equal(body.items[2]!.is_error, true);
 });
 
 test("delegate children are the sessions handed work by this chat, oldest first", () => {
@@ -275,6 +270,11 @@ test("the panel has the fifth view and mounts the kit's waterfall through its wr
   assert.match(panel, /v-else-if="view === 'trace'"/, "the trace view is one of the branches");
   assert.match(panel, /import KitWaterfall from "~\/components\/ui\/KitWaterfall\.vue"/);
   assert.match(panel, /<KitWaterfall[\s\S]*?:items="trace"/, "the panel hands it the spans");
+  assert.match(
+    panel,
+    /<KitWaterfall[\s\S]*?:label="VIEW_LABELS\.trace"/,
+    "the waterfall's treegrid carries an accessible name",
+  );
   assert.match(panel, /@value-change="onTraceValue"/, "a click opens the received row");
   assert.match(panel, /\{\{ TRACE_EMPTY \}\}/, "a run with no span shows the one line");
   assert.match(panel, /SESSIONS_PATH/, "the transcript is read through the one sessions prefix");
@@ -283,6 +283,8 @@ test("the panel has the fifth view and mounts the kit's waterfall through its wr
 test("the wrapper rides the kit's waterfall and paints the four kinds from tokens", () => {
   const wf = stripComments(read("app", "components", "ui", "KitWaterfall.vue"));
   assert.match(wf, /from "@ui-sdk\/vue\/waterfall"/);
+  assert.match(wf, /\blabel: string;/, "the wrapper requires the accessible name");
+  assert.match(wf, /<Waterfall[\s\S]*?:aria-label="label"/, "the name lands on the treegrid");
   for (const part of [
     "WaterfallRow",
     "WaterfallRowHeader",

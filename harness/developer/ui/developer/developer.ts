@@ -933,7 +933,7 @@ export function describePanelError(path: string, status: number): string {
 //   agent handed work (delegate.task) - its children are the child session's own steps,
 //                 read from that session's transcript and placed on the same clock
 // No start or duration is invented: a step whose stamp the record does not carry leaves
-// the bar out and the view names the run's steps it could not place.
+// the bar out.
 
 /** GET /sessions/<id>/transcript and GET /sessions share one prefix */
 export const SESSIONS_PATH = "/sessions";
@@ -960,13 +960,10 @@ export interface TraceItem {
   started_at?: string;
   tool_call?: { id?: string; name?: string };
   tool_call_id?: string;
-  is_error?: boolean;
-  gate?: string;
 }
 
 export interface TranscriptPayload {
   items: TraceItem[];
-  running: boolean;
 }
 
 const optNum = (v: unknown): number | undefined =>
@@ -992,8 +989,6 @@ export function normalizeTranscriptItem(raw: unknown): TraceItem | null {
     out.tool_call = { id: str(tc.id), name: str(tc.name) };
   }
   if (str(it.tool_call_id)) out.tool_call_id = str(it.tool_call_id);
-  if (bool(it.is_error)) out.is_error = true;
-  if (str(it.gate)) out.gate = str(it.gate);
   return out;
 }
 
@@ -1004,7 +999,7 @@ export function parseTranscriptPayload(body: unknown): TranscriptPayload {
     const it = normalizeTranscriptItem(raw);
     if (it) items.push(it);
   }
-  return { items, running: bool(b.running) };
+  return { items };
 }
 
 /** one session row of GET /sessions: what a delegate child lookup reads */

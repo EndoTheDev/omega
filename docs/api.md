@@ -395,7 +395,7 @@ rebuild measured from the payload's build instant restarted the meter.
 `started_at` cannot go stale: the reader derives `now - started_at` at
 paint time (a reader whose clock sits behind the server's clamps at 0
 rather than rendering a negative meter). Answered calls carry their
-final durations and no stamp.
+final durations and no `started_at`.
 
 Every item also carries `time`, the step's own stamp on the session's
 one clock: a user, message or thinking item its store row's created_at

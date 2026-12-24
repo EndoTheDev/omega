@@ -8,6 +8,7 @@
   -->
   <Waterfall
     class="kit-wf"
+    :aria-label="label"
     :items="items"
     :range="range"
     :value="value"
@@ -69,6 +70,8 @@
 
   const props = withDefaults(
     defineProps<{
+      /** the accessible name of the treegrid: a treegrid is not named from content */
+      label: string;
       items: WfItem[];
       /** the stretch of time the axis shows, as [start, end] in milliseconds */
       range: [number, number];

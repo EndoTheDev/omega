@@ -172,6 +172,7 @@
       <p v-if="!trace.length" class="dev-empty">{{ TRACE_EMPTY }}</p>
       <KitWaterfall
         v-else
+        :label="VIEW_LABELS.trace"
         :items="trace"
         :range="traceAxis"
         :expanded="traceOpen"
@@ -500,16 +501,25 @@
     return out;
   }
 
+  /** the session and call the cached children belong to: the list and the child reads
+   *  do not move under a beat that only refreshes the run's own steps */
+  let traceChildrenKey = "";
+
   async function readTrace(): Promise<void> {
     const session = scopedSession.value;
     if (!session) {
       traceItems.value = [];
       traceChildren.value = [];
+      traceChildrenKey = "";
       return;
     }
     await readReceived();
     traceItems.value = await readTranscript(session);
-    traceChildren.value = await readTraceChildren(session);
+    const key = `${session}|${current.value?.id ?? ""}`;
+    if (key !== traceChildrenKey) {
+      traceChildren.value = await readTraceChildren(session);
+      traceChildrenKey = key;
+    }
     traceNow.value = Date.now();
   }
 
