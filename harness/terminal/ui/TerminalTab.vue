@@ -369,7 +369,8 @@
     padding: 2px;
     display: inline-flex;
   }
-  .terminal-btn:hover {
+  .terminal-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
     color: var(--text, #e6e6e9);
   }
   .terminal-host {

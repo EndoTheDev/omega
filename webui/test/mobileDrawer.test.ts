@@ -5,6 +5,9 @@
 // state).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { drawerTabsForEdge, clampDrawerTab } from "../app/composables/mobileDrawer.ts";
 import {
@@ -87,4 +90,16 @@ test("clampDrawerTab: an out-of-range active index clamps to the last tab", () =
 
 test("clampDrawerTab: an empty tab set yields undefined (no pane, no fallback)", () => {
   assert.equal(clampDrawerTab([], 0), undefined);
+});
+
+test("MobileDrawer.vue: the active tab keeps its raised hover fill over the kit hover", () => {
+  const vue = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "../app/components/shell/MobileDrawer.vue"),
+    "utf8",
+  );
+  assert.match(
+    vue,
+    /\.mobile-drawer-tab\.active:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*background:\s*var\(--z1-raised\)/,
+    "a scoped twin outranks the kit hover (main.css .kit-tool:hover, 0,4,0)",
+  );
 });

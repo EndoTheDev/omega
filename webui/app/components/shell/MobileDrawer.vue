@@ -47,3 +47,10 @@
     (e: "close"): void;
   }>();
 </script>
+
+<style scoped>
+  /* the kit hover (main.css .kit-tool:hover, 0,4,0) would drop the active tab's raised fill */
+  .mobile-drawer-tab.active:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--z1-raised);
+  }
+</style>

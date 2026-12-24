@@ -40,6 +40,7 @@
   }
   .v-arrow:hover:not(:disabled):not([aria-disabled="true"]) {
     background: none;
+    color: var(--accent);
   }
   .v-arrow[aria-disabled="true"] {
     opacity: 0.35;

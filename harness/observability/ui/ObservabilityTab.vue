@@ -569,6 +569,10 @@
     color: var(--src, var(--text));
     border-color: color-mix(in srgb, var(--src, var(--stroke)) 45%, transparent);
   }
+  /* the kit hover (main.css .kit-tool:hover, 0,4,0) would drop a pressed chip's tint */
+  .obs-src[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
+    color: var(--src, var(--text));
+  }
   .obs-src.off {
     opacity: 0.45;
   }

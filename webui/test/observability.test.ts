@@ -553,3 +553,11 @@ test("the tab measures its own container for the narrow flip", () => {
   }
   assert.equal(NARROW_MAX_PX, 360);
 });
+
+test("a pressed source chip keeps its tint while hovered", () => {
+  assert.match(
+    sfc,
+    /\.obs-src\[aria-pressed="true"\]:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*color:\s*var\(--src, var\(--text\)\)/,
+    "a scoped twin outranks the kit hover (main.css .kit-tool:hover, 0,4,0)",
+  );
+});
