@@ -35,6 +35,7 @@ export const TOKENS = {
   "r-chip": { value: "4px", kind: "radius", overridable: false },
   "shadow-1": { value: "0 1px 4px rgba(0, 0, 0, 0.40)", light: "0 1px 4px rgba(0, 0, 0, 0.10)", kind: "shadow", overridable: true },
   "shadow-2": { value: "0 8px 30px rgba(0, 0, 0, 0.5)", light: "0 8px 30px rgba(0, 0, 0, 0.16)", kind: "shadow", overridable: true },
+  scrim: { value: "rgba(0, 0, 0, 0.45)", kind: "color", overridable: true },
   mono: { value: "'JetBrains Mono', ui-monospace, monospace", kind: "font", overridable: false },
   sans: { value: "'Public Sans', system-ui, sans-serif", kind: "font", overridable: false },
   "menubar-h": { value: "35px", kind: "layout", overridable: false },

@@ -148,11 +148,18 @@ const cursor = ref<MenuCursor>({ x: 0, y: 0 });
 const size = ref<MenuSize>({ w: 0, h: 0 });
 const measured = ref(false);
 const active = ref(-1);
+const caption = ref("");
+
+export interface OpenContextMenuOptions {
+  /** a heading line above the rows, e.g. the file an anchored menu writes */
+  caption?: string;
+}
 
 export const contextMenuOpen = open;
 export const contextMenuEntries = entries;
 export const contextMenuActive = active;
 export const contextMenuMeasured = measured;
+export const contextMenuCaption = caption;
 
 function viewportOf(): MenuViewport {
   if (typeof window === "undefined") return { w: 0, h: 0 };
@@ -183,6 +190,7 @@ export function closeContextMenu(): void {
   size.value = { w: 0, h: 0 };
   measured.value = false;
   active.value = -1;
+  caption.value = "";
 }
 
 /** returns false when the list carries nothing to fire - the right-click did nothing */
@@ -190,6 +198,7 @@ export function openContextMenu(
   x: number,
   y: number,
   items: readonly ContextMenuEntry[],
+  options?: OpenContextMenuOptions,
 ): boolean {
   const clean = normalizeMenuEntries(items);
   if (!menuHasActions(clean)) {
@@ -201,6 +210,7 @@ export function openContextMenu(
   size.value = { w: 0, h: 0 };
   measured.value = false;
   active.value = actionIndexes(clean)[0]!;
+  caption.value = options?.caption ?? "";
   open.value = true;
   return true;
 }
@@ -249,7 +259,11 @@ export interface ContextMenuPointer {
  */
 export interface ContextMenuService {
   /** false when the declaration carries nothing to fire - the right-click did nothing */
-  open(rows: readonly ContextMenuEntry[], at: ContextMenuPointer): boolean;
+  open(
+    rows: readonly ContextMenuEntry[],
+    at: ContextMenuPointer,
+    options?: OpenContextMenuOptions,
+  ): boolean;
 }
 
 export const CONTEXT_MENU_KEY: InjectionKey<ContextMenuService> =
@@ -257,6 +271,6 @@ export const CONTEXT_MENU_KEY: InjectionKey<ContextMenuService> =
 
 export function createContextMenuService(): ContextMenuService {
   return {
-    open: (rows, at) => openContextMenu(at.clientX, at.clientY, rows),
+    open: (rows, at, options) => openContextMenu(at.clientX, at.clientY, rows, options),
   };
 }

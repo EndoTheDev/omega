@@ -136,11 +136,13 @@ function bandSlice(): string {
 
 test("the three config actions live in the BAND, never the scroll body", () => {
   const band = bandSlice();
+  assert.match(band, /class="settings-config"/);
+  assert.match(band, /class="settings-config-btn"/, "the config chip is in the band");
+  assert.doesNotMatch(band, /role="menu"/, "the popup is the shared kit menu, not a local box");
+  const menu = tab.slice(tab.indexOf("function configRows"), tab.indexOf("function closeConfigMenu"));
   for (const action of ["reset to default", "export to yaml", "edit as yaml"]) {
-    assert.ok(band.includes(action), `${action} is seated in the settings band`);
+    assert.ok(menu.includes(action), `${action} is a row of the shared config menu`);
   }
-  assert.match(band, /ref="configMenuEl" class="settings-config"/);
-  assert.match(band, /role="menu"/, "the actions ride one anchored menu");
   const body = tab.slice(tab.indexOf('<div class="settings-split">'), tab.indexOf("</aside>"));
   for (const action of ["export to yaml", "edit as yaml"]) {
     assert.ok(!body.includes(action), `${action} must not float in the scroll body`);
@@ -155,8 +157,8 @@ test("reset ships no client-side default set", () => {
   );
   assert.match(
     tab,
-    /if \(!resetArmed\.value\) \{\s*resetArmed\.value = true;\s*return;\s*\}/,
-    "the reset arms before it applies",
+    /if \(!resetArmed\.value\) \{\s*resetArmed\.value = true;\s*armSurvivesClose = true;\s*return;\s*\}/,
+    "the reset arms before it applies, and keeps the arm across its own menu close",
   );
   assert.match(tab, /confirm: reset all\?/, "the armed label names what the second click does");
   // never a hand-built values map (a second default set would drift)
@@ -190,18 +192,29 @@ test("edit as yaml opens a NATIVE dialog and saves through the write path", () =
   assert.match(tab, /@close="yamlOpen = false"/, "the open state follows the element's own close");
 });
 
-test("the config menu closes on an outside click and dies with the pane", () => {
-  assert.match(tab, /document\.addEventListener\("click", onDocumentClick\)/);
-  assert.match(tab, /document\.removeEventListener\("click", onDocumentClick\)/);
-  assert.match(tab, /function onDocumentClick\(event: MouseEvent\)[\s\S]{0,400}configMenuEl\.value/);
+test("the config menu closes through the shared menu and dies with the pane", () => {
+  assert.match(tab, /function toggleConfigMenu\(e\?: MouseEvent\)/);
+  assert.match(
+    tab,
+    /configAnchor\.value = r \? \{ x: r\.left, y: r\.bottom \} : \{ x: 0, y: 0 \}/,
+    "the menu hangs from the chip's left edge, under it",
+  );
+  assert.match(tab, /openContextMenu\(at\.x, at\.y, configRows\(\), \{ caption: configTargetLabel \}\)/);
+  assert.match(tab, /configMenuOpen\.value = opened/, "the chip reports the shared menu's open state");
+  assert.match(
+    tab,
+    /watch\(contextMenuOpen, \(open\) => \{\s*if \(open\) return;\s*configMenuOpen\.value = false;\s*if \(armSurvivesClose\) armSurvivesClose = false;\s*else resetArmed\.value = false;/,
+    "a dismissal disarms the reset; the reset row's own close keeps the arm",
+  );
+  assert.doesNotMatch(tab, /onDocumentClick/, "the shared menu owns the outside press");
 });
 
 test("the config menu names its target and the editor takes cmd+enter", () => {
-  // The chip acts on the main config.yaml - the page's one document.
-  const band = bandSlice();
+  // The chip acts on the main config.yaml - the page's one document; the shared menu's
+  // caption line names the file the three actions write.
   assert.match(
-    band,
-    /<p class="settings-config-target">\{\{ configTargetLabel \}\}<\/p>/,
+    tab,
+    /\{ caption: configTargetLabel \}/,
     "the menu names the file the three actions write",
   );
   assert.match(

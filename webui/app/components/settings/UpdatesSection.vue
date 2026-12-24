@@ -52,13 +52,17 @@
         @click="discard">discard</BandButton>
     </div>
 
-    <div v-if="prompt" class="updates-confirm" role="alertdialog" aria-label="restart confirmation">
-      <p>{{ prompt }}</p>
-      <div class="updates-actions">
+    <KitAlertDialog
+      :open="prompt"
+      aria-label="restart confirmation"
+      actions-class="updates-actions"
+      :description="updateRestartPrompt(status)"
+      @cancel="prompt = false">
+      <template #actions>
         <BandButton class="updates-btn primary" label="restart anyway" :disabled="busy" @click="confirmRestart">restart anyway</BandButton>
         <BandButton class="updates-btn" label="cancel" :disabled="busy" @click="prompt = false">cancel</BandButton>
-      </div>
-    </div>
+      </template>
+    </KitAlertDialog>
 
     <p v-if="error" class="updates-error">{{ error }}</p>
     <p v-if="status?.receipt" class="updates-receipt">{{ updateReceiptLine(status.receipt) }}</p>
@@ -81,6 +85,7 @@
     type UpdateStatus,
   } from "../../composables/updates";
   import BandButton from "../ui/BandButton.vue";
+  import KitAlertDialog from "../ui/KitAlertDialog.vue";
 
   const status = ref<UpdateStatus | null>(null);
   const error = ref("");
@@ -218,18 +223,6 @@
   }
   .updates-btn.primary {
     border-color: var(--accent);
-  }
-  .updates-confirm {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 8px;
-    border: 1px solid var(--stroke);
-    border-radius: var(--r-chip);
-  }
-  .updates-confirm p {
-    margin: 0;
-    color: var(--text);
   }
   .updates-receipt {
     margin: 0;

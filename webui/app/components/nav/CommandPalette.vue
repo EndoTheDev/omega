@@ -1,10 +1,20 @@
 <template>
-  <div
-    ref="rootEl"
-    v-if="open"
-    class="command-palette"
-    role="dialog"
-    aria-label="Command palette">
+  <!--
+    the command palette: fixed top-center above every chrome, and it never touches the
+    agent. Its FIELD is not rendered here - it teleports into the top bar's palette
+    seat, leaving this panel as the results dropdown hanging below the bar. The dialog
+    behavior (role, Escape, outside press) comes from the kit's Dialog wrapper.
+  -->
+  <KitDialog
+    :open="open"
+    :modal="false"
+    :dismissible="true"
+    :close-on-outside-press="true"
+    :persistent-elements="persistent"
+    initial-focus="none"
+    content-class="command-palette"
+    aria-label="Command palette"
+    @close="$emit('close')">
     <!--
       the seat swap: `disabled` is the mobile fallback - below 768px the nav cluster is
       display:none, so there is no seat to fill and the input renders here in the panel.
@@ -53,7 +63,7 @@
         no matching command
       </li>
     </ul>
-  </div>
+  </KitDialog>
 </template>
 
 <script setup lang="ts">
@@ -61,8 +71,6 @@
     Teleport,
     computed,
     nextTick,
-    onBeforeUnmount,
-    onMounted,
     ref,
     watch,
   } from "vue";
@@ -72,6 +80,7 @@
     type PaletteCommand,
   } from "../../composables/commandRegistry";
   import KitAutocomplete from "../ui/KitAutocomplete.vue";
+  import KitDialog from "../ui/KitDialog.vue";
 
   const props = defineProps<{
     open: boolean;
@@ -87,7 +96,6 @@
 
   const query = ref("");
   const active = ref(0);
-  const rootEl = ref<HTMLElement | null>(null);
   const inputEl = ref<{ focus: () => void; contains: (node: Node | null) => boolean } | null>(null);
   const listEl = ref<HTMLUListElement | null>(null);
 
@@ -150,24 +158,14 @@
     void c.run();
   }
 
-  // click anywhere OUTSIDE the palette closes it. The overlay has no scrim on purpose (the
-  // panes stay readable behind it), so the "outside" click rides the document.
-  // pointerdown, not click: it lands BEFORE the opening gesture's own click, so a click that
-  // opens the palette can never close it on the way out. Exemptions: the shell's trigger
-  // button (`data-palette-trigger`) and the TELEPORTED live field, which is the palette's own
-  // surface even though it is not a rootEl descendant.
-  function onDocPointer(e: PointerEvent) {
-    if (!props.open) return;
-    const target = e.target as Element | null;
-    if (target instanceof Element && target.closest("[data-palette-trigger]"))
-      return;
-    if (target instanceof Element && inputEl.value?.contains(target)) return;
-    if (rootEl.value?.contains(target as Node)) return;
-    emit("close");
+  // the teleported field and the shell trigger are the palette's own surfaces even
+  // though they sit outside the results panel; every other press is outside.
+  function persistent(): Element[] {
+    if (typeof document === "undefined") return [];
+    const out: Element[] = [];
+    const seat = document.querySelector("#nav-palette-slot");
+    if (seat) out.push(seat);
+    out.push(...document.querySelectorAll("[data-palette-trigger]"));
+    return out;
   }
-
-  onMounted(() => document.addEventListener("pointerdown", onDocPointer));
-  onBeforeUnmount(() =>
-    document.removeEventListener("pointerdown", onDocPointer),
-  );
 </script>

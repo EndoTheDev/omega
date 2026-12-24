@@ -478,8 +478,6 @@ test("the status bar renders the connection control and the panel's rows", () =>
   assert.match(bar, /<span class="hide-sm">\{\{ instanceName \}\}<\/span>/, "the label is the instance's name");
   assert.doesNotMatch(bar, /"online" : "offline"/, "the words died - the dot is the state");
   assert.match(bar, /:class="\[healthy \? 'ok' : 'down', \{ offline \}\]"/, "the dot keeps ok/down, plus offline for a stale list");
-  assert.match(bar, /aria-haspopup="dialog"/);
-  assert.match(bar, /:aria-expanded="healthOpen"/);
   // the panel: the current row marked, then the saved rows as switches
   assert.match(bar, /<span class="hp-head">connections<\/span>/);
   assert.match(bar, /class="hp-crow hp-cur"[\s\S]{0,120}aria-current="true"/, "the current connection is marked");
@@ -520,20 +518,26 @@ test("the menubar carries no connection control, and the pill component is gone"
   assert.match(app, /window\.location\.origin/, "the origin is the page's own");
 });
 
-// source pin: the panel's narrow shape. The labelled bar is wider than a phone window,
-// so under the squeeze the panel spans the bar instead of a 280px card anchored at its
-// left edge - a 340px window never measures past its own width.
-test("the status bar panel squeezes below the narrow breakpoint", () => {
+// source pin: the panel's narrow shape. The kit popover places the panel beside its
+// trigger with a collision padding, so no local width breakpoint overrides it; the
+// 280px card at its 12px inset still fits the narrowest window.
+test("the status bar panel fits a narrow window through the kit's placement", () => {
   const src = read("webui", "app", "components", "shell", "StatusBar.vue");
-  const block = src.match(/@media \(max-width: (\d+)px\) \{([\s\S]*?)\n  \}/);
-  assert.ok(block, "the panel carries a width breakpoint");
-  const px = Number(block![1]);
-  assert.ok(px >= NARROW_MAX_PX, `the squeeze covers the pane-narrow width (breakpoint ${px} >= ${NARROW_MAX_PX})`);
-  assert.ok(px <= 480, `the squeeze stays off a desktop bar (breakpoint ${px} <= 480)`);
-  assert.match(block![2], /\.health-pop \{[^}]*left: 8px/, "the panel sheds its left anchor");
-  assert.match(block![2], /\.health-pop \{[^}]*right: 8px/, "and spans the bar to the right edge");
-  assert.match(block![2], /\.health-pop \{[^}]*width: auto/, "a bar-wide sheet, not a 280px box");
+  assert.match(
+    src,
+    /<KitPopover[\s\S]{0,400}:collision-padding="8"/,
+    "the kit's collision padding keeps the panel inside the viewport",
+  );
+  assert.doesNotMatch(src, /@media \(max-width: \d+px\),?[\s\S]{0,200}\.health-pop/, "no local rule fights the kit's inline placement");
   assert.doesNotMatch(src, /class="dot hide-sm"/, "the dot never hides - only the name does");
+  const css = read("webui", "app", "assets", "css", "main.css");
+  const width = Number(/\.health-pop \{[\s\S]*?width: (\d+)px/.exec(css)?.[1] ?? 0);
+  assert.ok(width > 0, "the panel keeps its 280px card width");
+  assert.ok(
+    12 + width <= NARROW_MAX_PX,
+    `a narrow window holds the card (${width}px + 12px inset <= ${NARROW_MAX_PX}px)`,
+  );
+  assert.ok(12 + width <= 340, `the narrowest phone window holds the card (${width}px + 12px inset <= 340px)`);
 });
 
 // --- the add-time probe and the add action ---------------------------------------

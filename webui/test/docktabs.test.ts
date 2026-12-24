@@ -88,8 +88,9 @@ describe("the wiring: one pin predicate, two strip menus", () => {
 
   it("the pane actions menu carries the active tab's verbs and the clipped rows, measured when it opens", () => {
     assert.match(pane, /@click\.stop="toggleActionsMenu"/);
-    assert.match(pane, /v-for="row in menuRows"/);
+    assert.match(pane, /function paneActionRows\(\): ContextMenuEntry\[\]/);
     assert.match(pane, /menuRows\.value = \[\.\.\.activeTabRows\(\), \.\.\.clippedRowsNow\(\)\];/);
+    assert.match(pane, /openRows\(rows, \{/, "the rows ride the shared kit menu");
   });
 
   it("the rows are measured from the strip's scroll band, never from a stale list", () => {

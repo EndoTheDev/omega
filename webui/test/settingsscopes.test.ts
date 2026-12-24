@@ -160,7 +160,7 @@ test("the settings page's dot and reset name the config default", () => {
 
 test("the config menu acts on the main config.yaml only", () => {
   assert.match(SETTINGS_TAB, /const configTargetLabel = "main config\.yaml";/);
-  assert.match(SETTINGS_TAB, /<p class="settings-config-target">\{\{ configTargetLabel \}\}<\/p>/);
+  assert.match(SETTINGS_TAB, /caption: configTargetLabel/);
 });
 
 // the agent form owns the settings of one agent

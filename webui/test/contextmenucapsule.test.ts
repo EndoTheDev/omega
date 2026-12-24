@@ -79,10 +79,10 @@ describe("the service: a capsule's rows reach the kit's one menu", () => {
     assert.deepEqual(ids(contextMenuEntries.value), ids(rows));
   });
 
-  it("the handle forwards the pointer untouched - the pointer is the placement's whole input", () => {
+  it("the handle forwards the pointer and the optional caption untouched - the pointer is the placement's whole input", () => {
     assert.match(
       read("webui", "app", "composables", "contextMenu.ts"),
-      /open: \(rows, at\) => openContextMenu\(at\.clientX, at\.clientY, rows\)/,
+      /open: \(rows, at, options\) => openContextMenu\(at\.clientX, at\.clientY, rows, options\)/,
     );
   });
 

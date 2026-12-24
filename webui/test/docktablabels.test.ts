@@ -193,7 +193,11 @@ test("the pane menu keeps its close row beside the inline X", () => {
     /if \(!tab \|\| lastTabLocked\.value \|\| !tabClosable\(tab\)\) return \[\];/,
     "one tab left keeps the dock's refusal, exactly where the inline X would be dimmed",
   );
-  assert.match(pane, /v-for="row in menuRows"/, "the menu renders those rows");
+  assert.match(
+    pane,
+    /const rows: ContextMenuEntry\[\] = \[\.\.\.menuRows\.value, \.\.\.paneActionRows\(\)\];/,
+    "the menu renders those rows through the shared kit menu",
+  );
 });
 
 test("a narrow strip is icon-only and keeps the pane's one band", () => {

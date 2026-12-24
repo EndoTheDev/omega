@@ -151,46 +151,7 @@
       v-else
       class="dock-empty" />
 
-    <div
-      v-if="menuOpen"
-      class="dock-menu"
-      role="menu"
-      aria-label="pane actions"
-      @click.stop>
-      <BandButton
-        v-for="row in menuRows"
-        :key="row.id"
-        class="dock-menu-btn"
-        role="menuitem"
-        :label="row.label"
-        @click="row.run()">
-        {{ row.label }}
-      </BandButton>
-      <BandButton
-        v-if="canSplit('row')"
-        class="dock-menu-btn"
-        role="menuitem"
-        label="split right"
-        @click="api.split(node.id, 'row', 'after')">
-        split right
-      </BandButton>
-      <BandButton
-        v-if="canSplit('column')"
-        class="dock-menu-btn"
-        role="menuitem"
-        label="split down"
-        @click="api.split(node.id, 'column', 'after')">
-        split down
-      </BandButton>
-      <BandButton
-        v-if="api.canRemovePane(node.id)"
-        class="dock-menu-btn danger"
-        role="menuitem"
-        label="remove pane"
-        @click="api.remove(node.id)">
-        remove pane
-      </BandButton>
-    </div>
+    <!-- the pane-actions menu rides the shell's ONE context-menu surface (ContextMenu.vue) -->
     <div
       v-if="dropZone"
       class="dock-drop-overlay"
@@ -730,7 +691,6 @@
     }
     return out;
   }
-  const menuOpen = ref(false); // the pane-actions (split / remove) menu
   // the pane-actions menu's rows, measured when it opens: the active tab's close door,
   // then the chips the band cuts off
   const menuRows = ref<ContextMenuItem[]>([]);
@@ -738,13 +698,43 @@
   const tabBandRef = ref<{ $el?: HTMLElement } | null>(null);
   const tabsEl = computed(() => tabBandRef.value?.$el ?? null);
 
-  function toggleActionsMenu(): void {
-    if (menuOpen.value) {
-      menuOpen.value = false;
-      return;
+  function paneActionRows(): ContextMenuEntry[] {
+    const rows: ContextMenuEntry[] = [];
+    if (canSplit("row")) {
+      rows.push({
+        id: "pane:split-right",
+        label: "split right",
+        run: () => api.split(props.node.id, "row", "after"),
+      });
     }
+    if (canSplit("column")) {
+      rows.push({
+        id: "pane:split-down",
+        label: "split down",
+        run: () => api.split(props.node.id, "column", "after"),
+      });
+    }
+    if (api.canRemovePane(props.node.id)) {
+      rows.push({
+        id: "pane:remove",
+        label: "remove pane",
+        danger: true,
+        run: () => api.remove(props.node.id),
+      });
+    }
+    return rows;
+  }
+
+  function toggleActionsMenu(e?: Event): void {
     menuRows.value = [...activeTabRows(), ...clippedRowsNow()];
-    menuOpen.value = true;
+    const rows: ContextMenuEntry[] = [...menuRows.value, ...paneActionRows()];
+    if (!rows.length) return;
+    const target = e?.currentTarget;
+    const r = target instanceof HTMLElement ? target.getBoundingClientRect() : null;
+    openRows(rows, {
+      clientX: r ? r.right : 0,
+      clientY: r ? r.bottom : 0,
+    });
   }
 
   // THE ACTIVE TAB'S CLOSE: an icon-only chip renders no inline X (chipSeats), so the
@@ -1048,31 +1038,14 @@
     insertEdge.value = null;
   };
   const unbindGesture = onGestureEnd(clearLocal);
-  onMounted(() => {
-    document.addEventListener("click", onDocClick);
-  });
-  function onDocClick() {
-    menuOpen.value = false;
-  }
   onBeforeUnmount(() => {
     stripObserver?.disconnect();
     stripObserver = null;
-    document.removeEventListener("click", onDocClick);
     stopSash?.();
     unbindGesture();
   });
 </script>
 <style scoped>
-  /* the pane menu rows keep body type and left alignment over the kit button's band base */
-  .dock-menu-btn {
-    --band-tool-tone: var(--text);
-    justify-content: flex-start;
-    font: inherit;
-    font-size: 13px;
-  }
-  .dock-menu-btn.danger {
-    --band-tool-tone: var(--err, var(--accent));
-  }
   /* the kit hover outranks main.css: the strip's chips keep their raised fill */
   .dock-tab-new:hover:not(:disabled):not([aria-disabled="true"]),
   .dock-tab-btn:hover:not(:disabled):not([aria-disabled="true"]) {

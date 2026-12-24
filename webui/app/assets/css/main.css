@@ -38,6 +38,9 @@
   --shadow-1: 0 1px 4px rgba(0, 0, 0, 0.40);
   --shadow-2: 0 8px 30px rgba(0, 0, 0, 0.5);
 
+  /* the modal backdrop veil: the kit's dialog and alert-dialog scrims paint it, so the
+     light theme dims the page behind the box the same way the dark theme does */
+  --scrim: rgba(0, 0, 0, 0.45);
   --mono: 'JetBrains Mono', ui-monospace, monospace;
   --sans: 'Public Sans', system-ui, sans-serif;
 
@@ -1634,18 +1637,8 @@ a.row-export { text-decoration: none; color: var(--text-dim); }
 }
 .session-list li.bucket-archived button.bucket-label:hover { color: var(--text); }
 
-/* destructive confirm scrim + dialog: same frosted language as the
-   mobile scrim, centered box */
-.confirm-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(2px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
+/* destructive confirm window: the kit's alert-dialog paints the scrim and the box's
+   place; the look of the box stays omega's */
 .confirm-dialog {
   background: var(--z0);
   border: 1px solid var(--stroke);
