@@ -81,15 +81,15 @@ func TestTranscriptItemsWireOrder(t *testing.T) {
 	if tc == nil || tc.ID != "tc1" || tc.Name != "go_test" || tc.Arguments["pkg"] != "./..." {
 		t.Fatalf("tool_call = %+v", tc)
 	}
-	for i, wantTime := range map[int]string{0: "2026-10-19T01:00:00Z", 1: "2026-10-19T01:00:01Z", 2: "2026-10-19T01:00:01Z", 5: "2026-10-19T01:00:03Z"} {
+	for i, wantTime := range map[int]string{0: "2026-10-19T01:00:00Z", 1: "2026-10-19T01:00:01Z", 2: "2026-10-19T01:00:01Z", 3: "2026-10-19T01:00:01Z", 4: "2026-10-19T01:00:02Z", 5: "2026-10-19T01:00:03Z"} {
 		if items[i].Time != wantTime {
 			t.Fatalf("items[%d].time = %q, want %q", i, items[i].Time, wantTime)
 		}
 	}
-	for _, i := range []int{3, 4} {
-		if items[i].Time != "" {
-			t.Fatalf("items[%d] (kind %s) carries time %q - tool items are elapsed-only", i, items[i].Kind, items[i].Time)
-		}
+	// a tool call is stamped at its dispatch (its assistant row's stamp); its result at the
+	// moment it landed - the trace places both from these two stamps
+	if items[3].StartedAt != "" {
+		t.Fatalf("an answered call carries started_at %q - that field is the open wall clock", items[3].StartedAt)
 	}
 	// is_error rides only when true (omitempty): a clean result must not leak a false flag
 	// the client would read identically, but the error result below must carry it

@@ -168,6 +168,20 @@
       </table>
     </div>
 
+    <div v-else-if="view === 'trace'" class="dev-body dev-trace">
+      <p v-if="!trace.length" class="dev-empty">{{ TRACE_EMPTY }}</p>
+      <KitWaterfall
+        v-else
+        :label="VIEW_LABELS.trace"
+        :items="trace"
+        :range="traceAxis"
+        :expanded="traceOpen"
+        :value="tracePicked"
+        :bar-label="traceBarLabel"
+        @value-change="onTraceValue"
+        @expanded-change="traceOpen = $event" />
+    </div>
+
     <dl v-else class="dev-fields dev-env">
       <template v-for="row in envValues" :key="row.label">
         <dt>{{ row.label }}</dt>
@@ -195,10 +209,12 @@
     captureTotals,
     DECIDER_NOTE,
     defaultOpenKeys,
+    delegateChildren,
     describePanelError,
     ENV_PATH,
     envQuery,
     envRows,
+    flatSpans,
     formatBytes,
     HISTORY_PART,
     isNewest,
@@ -209,8 +225,11 @@
     parseEnvPayload,
     parseOpenParts,
     parseRequestsPayload,
+    parseSessionsPayload,
+    parseTranscriptPayload,
     requestStatus,
     REQUESTS_PATH,
+    SESSIONS_PATH,
     sectionRows,
     sectionText,
     stepCall,
@@ -218,6 +237,10 @@
     stepRows,
     TEXT_NOT_STORED,
     toggleOpen,
+    TRACE_EMPTY,
+    traceRange,
+    traceSpans,
+    transcriptPath,
     turnKey,
     usageText,
     VIEW_LABELS,
@@ -232,7 +255,10 @@
     type RequestRow,
     type RequestsPayload,
     type SectionRow,
+    type TraceChild,
+    type TraceItem,
     type Turn,
+    type WaterfallSpan,
   } from "./developer";
   import {
     eventsQuery,
@@ -242,6 +268,7 @@
     parseEventsPayload,
     REFRESH_MS,
   } from "../events";
+  import KitWaterfall from "~/components/ui/KitWaterfall.vue";
 
   const props = defineProps<{ session?: string | null }>();
 
@@ -259,6 +286,13 @@
   const requests = ref<RequestRow[]>([]);
   const env = ref<EnvPayload | null>(null);
 
+  /** the trace view's own reads: the session's transcript, its delegate children, the clock */
+  const traceItems = ref<TraceItem[]>([]);
+  const traceChildren = ref<TraceChild[]>([]);
+  const traceOpen = ref<string[]>([]);
+  const tracePicked = ref<string | null>(null);
+  const traceNow = ref(Date.now());
+
   const approvals = ref<ApprovalRow[]>([]);
   const approvalError = ref("");
   /** the open keys of the history: turns and the entries inside them. Panel state, no
@@ -268,6 +302,8 @@
   let keysTouched = false;
   /** the call whose open state the keys belong to: a reader's state belongs to its call */
   let keysCall = "";
+  /** the entry a trace bar asked for: opened once its call's turns land */
+  let pendingOpenKey = "";
 
   const scopedSession = computed(() => props.session ?? "");
 
@@ -305,6 +341,27 @@
   });
   const windowLine = computed(() => windowNote(captures.value));
   const envValues = computed<EnvRow[]>(() => (env.value ? envRows(env.value) : []));
+
+  // the picked run's steps as spans: the picked capture names the run, the transcript
+  // gives its steps, the approvals give the waits and the captures give the row links
+  const trace = computed<WaterfallSpan[]>(() =>
+    traceSpans({
+      capture: current.value,
+      captures: captures.value,
+      approvals: approvals.value,
+      items: traceItems.value,
+      children: traceChildren.value,
+      now: traceNow.value,
+    }),
+  );
+  const traceAxis = computed<[number, number]>(() => traceRange(trace.value));
+
+  function traceBarLabel(
+    item: { label: string },
+    details: { start: string; duration: string },
+  ): string {
+    return `${item.label}, starts at ${details.start}, lasts ${details.duration}`;
+  }
 
   function isOpen(name: string): boolean {
     return openParts.value.includes(name);
@@ -400,6 +457,11 @@
     }
     await readApprovals();
     if (!keysTouched) openKeys.value = defaultOpenKeys(grouped.value.turns);
+    if (pendingOpenKey) {
+      keysTouched = true;
+      if (!openKeys.value.includes(pendingOpenKey)) openKeys.value = [...openKeys.value, pendingOpenKey];
+      pendingOpenKey = "";
+    }
   }
 
   async function readSteps(): Promise<void> {
@@ -420,12 +482,66 @@
     env.value = parseEnvPayload(await getJSON(`${ENV_PATH}?${envQuery(scopedSession.value)}`));
   }
 
+  async function readTranscript(session: string): Promise<TraceItem[]> {
+    return parseTranscriptPayload(await getJSON(transcriptPath(session))).items;
+  }
+
+  // the sessions this chat handed work to: a delegate child is its own session, found by
+  // delegate_parent and read for its own steps
+  async function readTraceChildren(session: string): Promise<TraceChild[]> {
+    const rows = parseSessionsPayload(await getJSON(SESSIONS_PATH));
+    const out: TraceChild[] = [];
+    for (const kid of delegateChildren(rows, session)) {
+      try {
+        out.push({ session: kid.id, label: kid.label ?? kid.id, items: await readTranscript(kid.id) });
+      } catch {
+        // a child the read cannot reach leaves the handed-off bar with no children
+      }
+    }
+    return out;
+  }
+
+  /** the session and call the cached children belong to: the list and the child reads
+   *  do not move under a beat that only refreshes the run's own steps */
+  let traceChildrenKey = "";
+
+  async function readTrace(): Promise<void> {
+    const session = scopedSession.value;
+    if (!session) {
+      traceItems.value = [];
+      traceChildren.value = [];
+      traceChildrenKey = "";
+      return;
+    }
+    await readReceived();
+    traceItems.value = await readTranscript(session);
+    const key = `${session}|${current.value?.id ?? ""}`;
+    if (key !== traceChildrenKey) {
+      traceChildren.value = await readTraceChildren(session);
+      traceChildrenKey = key;
+    }
+    traceNow.value = Date.now();
+  }
+
+  /** onTraceValue is the waterfall's click or Enter/Space: it opens the step's received row */
+  function onTraceValue(value: string | null): void {
+    tracePicked.value = value;
+    if (!value) return;
+    const row = flatSpans(trace.value).find((s) => s.value === value)?.row;
+    if (!row) return;
+    pendingOpenKey = row.key ?? "";
+    picked.value = row.call;
+    view.value = "received";
+    void load();
+  }
+
   async function load(): Promise<void> {
     readError.value = "";
     try {
       if (view.value === "received") await readReceived();
       else if (view.value === "steps") await readSteps();
       else if (view.value === "requests") await readRequests();
+      else if (view.value === "trace") await readTrace();
       else await readEnv();
     } catch (e) {
       fail(e);

@@ -32,7 +32,11 @@ type transcriptItem struct {
 	Kind       string         `json:"kind"`
 	ID         string         `json:"id,omitempty"`
 	Content    string         `json:"content,omitempty"`
-	Time       string         `json:"time,omitempty"` // user/message: store created_at, message timestamp as fallback
+	// Time is the step's own stamp on the session's one clock: a user/message/thinking item
+	// carries its store row's created_at (the message timestamp as fallback), a tool_call
+	// the moment the call was dispatched (its assistant row's stamp) and a tool_result the
+	// moment it landed. A trace places every step from it.
+	Time       string         `json:"time,omitempty"`
 	ResponseMs int64          `json:"response_ms,omitempty"`
 	ThinkingMs int64          `json:"thinking_ms,omitempty"`
 	ToolCall   *core.ToolCall `json:"tool_call,omitempty"`
@@ -166,9 +170,13 @@ func buildTranscriptItems(msgs []core.StoredMessage) []transcriptItem {
 			}
 			for i := range m.ToolCalls {
 				tc := m.ToolCalls[i]
-				it := transcriptItem{Kind: "tool_call", ToolCall: &tc}
+				it := transcriptItem{
+					Kind:     "tool_call",
+					Time:     transcriptTime(sm.CreatedAt, m.Timestamp),
+					ToolCall: &tc,
+				}
 				if !answered[tc.ID] {
-					it.StartedAt = transcriptTime(sm.CreatedAt, m.Timestamp)
+					it.StartedAt = it.Time
 				}
 				items = append(items, it)
 			}
@@ -179,6 +187,7 @@ func buildTranscriptItems(msgs []core.StoredMessage) []transcriptItem {
 			it := transcriptItem{
 				Kind:       "tool_result",
 				ID:         id,
+				Time:       transcriptTime(sm.CreatedAt, m.Timestamp),
 				ToolCallID: m.ToolCallID,
 				Content:    m.Content,
 				IsError:    m.IsError,
@@ -196,6 +205,7 @@ func buildTranscriptItems(msgs []core.StoredMessage) []transcriptItem {
 			it := transcriptItem{
 				Kind:       "tool_result",
 				ID:         id,
+				Time:       transcriptTime(sm.CreatedAt, m.Timestamp),
 				ToolCallID: m.ToolCallID,
 				Content:    m.Content,
 				IsError:    m.IsError,
@@ -325,12 +335,15 @@ func appendRecordItems(items []transcriptItem, rec assistantRecord, open bool, n
 	for i := range rec.toolCalls {
 		tc := rec.toolCalls[i]
 		it := transcriptItem{Kind: "tool_call", ToolCall: &tc}
+		if start, ok := rec.callStarts[tc.ID]; ok && !start.IsZero() {
+			it.Time = callStartStamp(start)
+		}
 		if !resulted[tc.ID] {
 			it.Running = true
-			if start, ok := rec.callStarts[tc.ID]; ok && !start.IsZero() {
-				it.ElapsedMs = now.Sub(start).Milliseconds()
+			if it.Time != "" {
+				it.ElapsedMs = now.Sub(rec.callStarts[tc.ID]).Milliseconds()
 				// the same clock as a start STAMP.
-				it.StartedAt = callStartStamp(start)
+				it.StartedAt = it.Time
 			}
 		}
 		items = append(items, it)
@@ -338,6 +351,7 @@ func appendRecordItems(items []transcriptItem, rec assistantRecord, open bool, n
 	for _, r := range rec.results {
 		it := transcriptItem{
 			Kind:       "tool_result",
+			Time:       r.Timestamp,
 			ToolCallID: r.ToolCallID,
 			Content:    r.Content,
 			IsError:    r.IsError,

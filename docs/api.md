@@ -395,7 +395,15 @@ rebuild measured from the payload's build instant restarted the meter.
 `started_at` cannot go stale: the reader derives `now - started_at` at
 paint time (a reader whose clock sits behind the server's clamps at 0
 rather than rendering a negative meter). Answered calls carry their
-final durations and no stamp.
+final durations and no `started_at`.
+
+Every item also carries `time`, the step's own stamp on the session's
+one clock: a user, message or thinking item its store row's created_at
+(the message timestamp as fallback), a tool_call item the moment the
+call was dispatched (its assistant row's stamp) and a tool_result item
+the moment it landed. The developer panel's "trace" view places each
+step of a run from these stamps (it reads this transcript through the
+sessions prefix, plus the child sessions a chat handed work to).
 
 The response may also carry `files`: the last finished run's write
 record - the workspace-relative paths that run's file tools wrote,
