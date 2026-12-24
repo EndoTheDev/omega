@@ -162,7 +162,7 @@ describe("the band contract (structural pins, no DOM)", () => {
     assert.match(tab, /import TabBand from "~\/components\/ui\/TabBand\.vue"/, "imported, never an auto-import global");
     assert.doesNotMatch(tab, /class="files-tool"/, "the private band look is gone (band-tool is the contract)");
     assert.match(tab, /import BandButton from "~\/components\/ui\/BandButton\.vue"/, "the action seat is the kit's");
-    assert.equal((tab.match(/<BandButton/g) ?? []).length, 4, "exactly the four band actions ride BandButton");
+    assert.equal((tab.match(/<BandButton/g) ?? []).length, 5, "the four band actions and the form submit ride BandButton");
     for (const label of ["add file", "add folder", "refresh files", "collapse folders"]) {
       assert.match(
         tab,

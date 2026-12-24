@@ -84,7 +84,7 @@ test("the pane claims (reattach-else-spawn) and never gates", () => {
     "and the method is POST",
   );
   assert.doesNotMatch(
-    tabVue,
+    tabVue.replace(/<style[\s\S]*?<\/style>/g, ""),
     /confirm|disabled[^-]|opt-in/i,
     "NO confirm-gate, NO opt-in - the owner's ruling",
   );
@@ -223,5 +223,13 @@ describe("the terminal pane can shrink under its xterm (t_5b269761)", () => {
     assert.match(tabVue, /new ResizeObserver\(/, "the host is observed");
     assert.match(tabVue, /observer\.observe\(host\.value\)/, "observed on the host box");
     assert.match(tabVue, /f\.fit\(\)/, "the fit addon refits on every size change");
+  });
+
+  it("the toolbar glyphs keep their fill-free hover over the kit hover", () => {
+    assert.match(
+      tabVue,
+      /\.terminal-btn:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*background:\s*none/,
+      "at base the glyphs had no hover fill; the kit hover (0,4,0) would add one",
+    );
   });
 });

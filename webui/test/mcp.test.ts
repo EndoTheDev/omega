@@ -177,10 +177,10 @@ test("the refresh button renders the FilesTab toolbar pattern", () => {
   const band = read(root, "webui", "app", "components", "ui", "TabBand.vue");
   assert.ok(band.includes('role="toolbar"') && band.includes("actions"), "the single header row is the toolbar (the shared band)");
   assert.match(src, /<TabBand[\s\S]{0,80}title="MCP">/, "the composes band carries the tab's title");
-  assert.ok(src.includes('aria-label="refresh mcp servers"'), "the refresh action's accessible name");
+  assert.ok(src.includes('label="refresh mcp servers"'), "the refresh action's accessible name");
   assert.ok(src.includes('title="refresh"'), "the hover title");
   assert.ok(src.includes(':disabled="reloading"') && src.includes('@click="reload"'), "the click fires the reload chain");
-  assert.ok(src.includes('<Icon') && src.includes('name="refresh"'), "the iconset's refresh glyph (the membership law)");
+  assert.ok(src.includes('icon="refresh"'), "the iconset's refresh glyph (the membership law)");
 });
 
 test("the dockable declaration matches the registry voice", () => {

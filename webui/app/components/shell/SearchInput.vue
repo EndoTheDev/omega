@@ -12,20 +12,20 @@
       autocomplete="off"
       @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
       @keydown.esc.prevent="clear()" />
-    <button
+    <BandButton
       v-if="modelValue.length > 0"
       class="search-clear"
-      type="button"
+      label="Clear search"
       title="Clear"
-      aria-label="Clear search"
       @click="clear()">
       &#215;
-    </button>
+    </BandButton>
   </span>
 </template>
 
 <script setup lang="ts">
   import { ref } from "vue";
+  import BandButton from "../ui/BandButton.vue";
 
   const inputEl = ref<HTMLInputElement | null>(null);
 

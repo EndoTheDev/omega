@@ -5,46 +5,42 @@
     :class="{ narrow }">
     <TabBand title="Logs">
       <!-- the SESSION scope: the open session by default. -->
-      <button
+      <BandButton
         class="band-tool obs-chip obs-scope"
-        type="button"
-        :aria-pressed="allScope"
-        :aria-label="scopeAria"
+        :label="scopeAria"
+        :pressed="allScope"
         :title="scopeTitle"
         :disabled="!session"
         @click="toggleScopeAll">
         {{ scopeLabel }}
-      </button>
+      </BandButton>
       <!-- the errors-only chip: a view filter over the fetched page, never a server. -->
-      <button
+      <BandButton
         class="band-tool obs-chip obs-errors"
         :class="{ off: !errorsOnly }"
-        type="button"
-        :aria-pressed="errorsOnly"
-        aria-label="toggle errors only"
+        label="toggle errors only"
+        :pressed="errorsOnly"
         title="errors only"
         @click="errorsOnly = !errorsOnly">
         errors
-      </button>
-      <button
+      </BandButton>
+      <BandButton
         class="band-tool obs-chip obs-tail"
         :class="{ off: !tailOpen }"
-        type="button"
-        :aria-pressed="tailOpen"
-        aria-label="toggle raw log tail"
+        label="toggle raw log tail"
+        :pressed="tailOpen"
         title="raw log tail"
         @click="tailOpen = !tailOpen">
         tail
-      </button>
-      <button
+      </BandButton>
+      <BandButton
         class="band-tool obs-chip obs-clear"
-        type="button"
+        :label="clearAria"
         :disabled="tailOpen || !events.length"
-        :aria-label="clearAria"
         :title="clearTitle"
         @click="clearStream">
         clear
-      </button>
+      </BandButton>
     </TabBand>
 
     <!-- the SOURCE family: one toggle per source, multi-select, AND-composed with the
@@ -55,18 +51,17 @@
       class="obs-sources"
       role="toolbar"
       aria-label="source filters">
-      <button
+      <BandButton
         v-for="s in SOURCES"
         :key="s"
         class="obs-src"
         :class="['src-' + s, { off: !sourceOn(s) }]"
-        type="button"
-        :aria-pressed="sourceOn(s)"
-        :aria-label="'toggle ' + s + ' records'"
+        :label="'toggle ' + s + ' records'"
+        :pressed="sourceOn(s)"
         :title="sourceTitle(s)"
         @click="toggleSource(s)">
         <span class="obs-src-dot" aria-hidden="true"></span>{{ s }}
-      </button>
+      </BandButton>
     </div>
 
     <p
@@ -134,6 +129,7 @@
 
 <script setup lang="ts">
   import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+  import BandButton from "~/components/ui/BandButton.vue";
   import { isNarrowWidth } from "./narrow";
   import {
     describeReadError,
@@ -572,6 +568,10 @@
   .obs-src[aria-pressed="true"] {
     color: var(--src, var(--text));
     border-color: color-mix(in srgb, var(--src, var(--stroke)) 45%, transparent);
+  }
+  /* the kit hover (main.css .kit-tool:hover, 0,4,0) would drop a pressed chip's tint */
+  .obs-src[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
+    color: var(--src, var(--text));
   }
   .obs-src.off {
     opacity: 0.45;

@@ -18,13 +18,13 @@
         v-if="scopedPaths"
         class="git-scope">
         <span class="git-scope-label">run scope: {{ label }}</span>
-        <button
-          type="button"
+        <BandButton
           class="git-scope-clear"
+          label="show all"
           title="show every changed path again"
           @click="clearScope">
           show all
-        </button>
+        </BandButton>
       </div>
       <p
         v-if="statusError"
@@ -362,6 +362,9 @@
     padding: 0;
     cursor: pointer;
     text-decoration: underline;
+  }
+  .git-scope-clear:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: transparent;
   }
 
   /* the changed-path list: a scroll region of its own, bounded so the diff keeps room */

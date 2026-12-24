@@ -44,14 +44,14 @@ describe("the bottom pane's X", () => {
     // the menubar toggle's hide, which is what remembers the closed edge.
     assert.match(
       pane,
-      /v-if="node\.edge === 'bottom'"\s+class="dock-tab-btn dock-pane-close"\s+aria-label="close bottom panel"\s+title="close bottom panel"\s+@click\.stop="api\.toggleBottom\(\)">\s+×\s+<\/button>/,
+      /v-if="node\.edge === 'bottom'"\s+class="dock-tab-btn dock-pane-close"\s+label="close bottom panel"\s+title="close bottom panel"\s+@click\.stop="api\.toggleBottom\(\)">\s+×\s+<\/BandButton>/,
       "the bottom band carries the X, wired to the edge hide",
     );
     const glyphs = pane.match(/>\s*×\s*</g) ?? [];
     assert.equal(glyphs.length, 2, "two X doors: the empty-pane remove and the bottom close");
     // the OTHER X stays the removable-pane door; a pinned side pane never reaches it
     // (canRemovePane refuses pinned panes), so no side pane gains a second close.
-    assert.match(pane, /v-if="api\.canRemovePane\(node\.id\)"\s+class="dock-tab-btn"\s+aria-label="remove pane"/);
+    assert.match(pane, /v-if="api\.canRemovePane\(node\.id\)"\s+class="dock-tab-btn"\s+label="remove pane"/);
     assert.doesNotMatch(
       pane,
       /v-if="node\.edge === 'bottom'"[^>]*api\.remove/,

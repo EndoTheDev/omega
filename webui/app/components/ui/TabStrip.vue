@@ -51,17 +51,17 @@
         <!-- the close is an INLINE seat on a named chip; an icon chip seats it in its
              top-right corner (main.css), because the fixed 32px seat holds no glyph beside
              it - the chip carries one X either way and never changes width when it shows -->
-        <button
+        <BandButton
           v-if="tab.close"
           class="dock-tab-close"
           :class="{ locked: tab.locked }"
+          :label="'close ' + tab.title + ' tab'"
           :aria-disabled="tab.locked || undefined"
           :tabindex="tab.locked ? -1 : undefined"
-          :aria-label="'close ' + tab.title + ' tab'"
           :title="tab.locked ? 'the last tab cannot close' : 'close tab'"
           @click.stop="$emit('close', tab.index)">
           ×
-        </button>
+        </BandButton>
       </div>
     </template>
     <!-- the host's trailing door (the '+' new session / the empty pane's remove X) -->
@@ -71,6 +71,7 @@
 
 <script setup lang="ts">
   import Icon from "./Icon.vue";
+  import BandButton from "./BandButton.vue";
   import Tooltip from "./Tooltip.vue";
   import type { TabStripEntry } from "./tabStrip";
 

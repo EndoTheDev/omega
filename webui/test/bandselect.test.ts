@@ -20,7 +20,7 @@ const stripComments = (src: string): string =>
 const bandSelect = stripComments(read(webui, "app", "components", "ui", "BandSelect.vue"));
 
 test("BandSelect is the listbox grammar, not a native select", () => {
-  assert.match(bandSelect, /<button[^>]*class="model-chip"/, "a chip button opens the list");
+  assert.match(bandSelect, /<BandButton[\s\S]{0,200}class="model-chip"/, "a chip button opens the list");
   assert.match(bandSelect, /role="listbox"/, "the pop is an ARIA listbox");
   assert.match(bandSelect, /role="option"/, "each row is an ARIA option");
   assert.match(bandSelect, /:aria-selected=/, "options state the selection");
@@ -82,7 +82,7 @@ test("insights rides the token ladder (audit M7)", () => {
   assert.doesNotMatch(insights, /border-radius:\s*3px/);
   assert.doesNotMatch(insights, /border: 1px solid var\(--z1-raised\)/, "--z1-raised is a fill, not a border");
   assert.doesNotMatch(insights, /&#8635;/, "the recompute glyph is the Icon vocabulary, not an HTML entity");
-  assert.match(insights, /<Icon[^>]*name="refresh"/);
+  assert.match(insights, /icon="refresh"/, "the recompute glyph rides the kit button's icon prop");
 });
 
 test("board radii ride the ladder (the named band-work gaps)", () => {

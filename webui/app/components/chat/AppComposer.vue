@@ -17,11 +17,11 @@
         class="attach-thumb"
         :title="'attached image ' + (i + 1)">
         <img :src="dataUrl(img)" alt="" />
-        <button
+        <BandButton
           class="attach-remove"
-          type="button"
+          label="remove attachment"
           title="remove attachment"
-          @click="$emit('remove-attachment', i)">&times;</button>
+          @click="$emit('remove-attachment', i)">&times;</BandButton>
       </div>
       <!-- file attachments: name + size only - the bytes never reach the browser -->
       <div
@@ -34,32 +34,30 @@
           :size="14" />
         <span class="attach-file-name">{{ f.name }}</span>
         <span class="attach-file-size">{{ attachmentSizeLabel(f.size) }}</span>
-        <button
+        <BandButton
           class="attach-remove attach-file-remove"
-          type="button"
+          :label="'remove ' + f.name"
           :title="'remove ' + f.name"
-          :aria-label="'remove ' + f.name"
-          @click="$emit('remove-file-attachment', i)">&times;</button>
+          @click="$emit('remove-file-attachment', i)">&times;</BandButton>
       </div>
     </div>
     <div
       v-if="forkAnchor"
       class="fork-chip">
       <span>fork: next send continues from this point</span>
-      <button
+      <BandButton
         class="fork-clear"
-        type="button"
+        label="drop the fork anchor"
         title="drop the fork anchor"
-        @click="$emit('clear-fork')">&times;</button>
+        @click="$emit('clear-fork')">&times;</BandButton>
     </div>
     <div class="composer-row">
-      <button
+      <BandButton
         v-if="!expanded"
         class="plus-btn"
-        type="button"
+        label="attach files"
         title="attach files"
-        aria-label="attach files"
-        @click="fileInput?.click()">+</button>
+        @click="fileInput?.click()">+</BandButton>
       <!-- THE EDITOR: a contenteditable div, not a textarea - chips must render inline.
            Its children are NEVER Vue-patched (the typed DOM is the live truth); the
            sync below rebuilds them only when the plan and the DOM disagree, so native
@@ -123,26 +121,25 @@
       multiple
       style="display: none"
       @change="onFilesPicked" />
-    <button
+    <BandButton
       v-if="overflowing || expanded"
       class="expand-btn"
-      type="button"
+      :label="expanded ? 'collapse composer' : 'expand composer'"
       :title="expanded ? 'collapse composer' : 'expand composer'"
       @click="toggleExpand">
       {{ expanded ? "▾" : "▴" }}
-    </button>
+    </BandButton>
     <!-- the bottom control row. The two + seats are exclusive: compact keeps this
          one, fullscreen the toolbar seat, so the compact DOM never changes. -->
     <div
       class="toolbar"
       :class="{ 'composer-bottom': expanded }">
-      <button
+      <BandButton
         v-if="expanded"
         class="plus-btn"
-        type="button"
+        label="attach files"
         title="attach files"
-        aria-label="attach files"
-        @click="fileInput?.click()">+</button>
+        @click="fileInput?.click()">+</BandButton>
       <!-- model + effort are ONE wrap unit (.model-group, nowrap): the toolbar wraps
            where it runs out of room, but the model name must never strand the effort
            chip on a second row. -->
@@ -164,15 +161,15 @@
       <!-- ONE morphing button: the stop control while a run streams. The replay
            affordance renders in the newest response's action row (ChatMessage's
            msg-retry chip), never here. -->
-      <button
+      <BandButton
         class="send"
         :class="{ cancel: face === 'stop' }"
-        type="button"
+        :label="faceLabel"
         :title="faceTitle"
         :disabled="face === 'send' && !canSend"
         @click="onButton">
         {{ faceLabel }}
-      </button>
+      </BandButton>
     </div>
   </div>
 </template>
@@ -180,6 +177,7 @@
 <script setup lang="ts">
   import ModelSelect from "./ModelSelect.vue";
   import BandSelect from "../ui/BandSelect.vue";
+  import BandButton from "../ui/BandButton.vue";
   import Icon from "../ui/Icon.vue";
   import ReferencePill from "./ReferencePill.vue";
   import { computed, getCurrentInstance, h, render } from "vue";
@@ -1157,5 +1155,42 @@
     position: absolute;
     inset: 0;
     z-index: 20;
+  }
+  /* the composer seats keep their own paint over the kit button's band base */
+  .attach-remove {
+    min-height: 16px;
+  }
+  .attach-file .attach-remove {
+    min-height: 15px;
+  }
+  .fork-clear {
+    min-height: 0;
+  }
+  .plus-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: transparent;
+    color: var(--accent);
+  }
+  /* the kit hover outranks main.css: the strip's remove keeps its accent ink */
+  .attach-remove:hover:not(:disabled):not([aria-disabled="true"]) {
+    color: var(--accent);
+  }
+  .send {
+    --band-tool-tone: var(--z0);
+    font: inherit;
+    font-weight: 700;
+    font-size: 13px;
+  }
+  .send:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--accent);
+  }
+  .send.cancel:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--text-dim);
+  }
+  .send[aria-disabled="true"] {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .composer-bottom .send[aria-disabled="true"] {
+    opacity: 1;
   }
 </style>

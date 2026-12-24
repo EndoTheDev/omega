@@ -27,12 +27,11 @@
         <div
           class="reg-row-head"
           @click="onHeadClick($event, r)">
-          <button
+          <BandButton
             v-if="hasDetail(r)"
             class="registry-expander reg-row-lead"
-            type="button"
+            :label="isExpanded(r.name) ? `collapse ${r.name}` : `expand ${r.name}`"
             :aria-expanded="isExpanded(r.name)"
-            :aria-label="isExpanded(r.name) ? `collapse ${r.name}` : `expand ${r.name}`"
             @click.stop="flipExpand(r)">
             <!-- the expander glyph is the CONSUMER's -->
             <Icon
@@ -42,15 +41,15 @@
               name="chevron-right"
               :size="12" />
             <template v-else>{{ isExpanded(r.name) ? "▾" : "▸" }}</template>
-          </button>
+          </BandButton>
           <div class="reg-row-main">
             <div class="reg-row-name-line">
-              <button
+              <BandButton
                 v-if="openableRow(r)"
-                type="button"
                 class="reg-row-name registry-open"
+                :label="r.name"
                 :title="`open ${r.name}`"
-                @click.stop="emit('open', r)">{{ r.name }}</button>
+                @click.stop="emit('open', r)">{{ r.name }}</BandButton>
               <span
                 v-else
                 class="reg-row-name">{{ r.name }}</span>
@@ -133,6 +132,7 @@
 <script setup lang="ts">
   import { ref } from "vue";
   import Icon from "./ui/Icon.vue";
+  import BandButton from "./ui/BandButton.vue";
   import { openContextMenu, type ContextMenuEntry } from "~/composables/contextMenu";
   import {
     registryNote,
@@ -262,6 +262,10 @@
     padding: 0;
   }
   .registry-open {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 0;
     border: none;
     background: none;
     color: inherit;
@@ -270,13 +274,18 @@
     font-family: inherit;
     text-align: left;
   }
-  .registry-open:hover {
+  .registry-open:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
     text-decoration: underline;
   }
   .registry-off .reg-row-name {
     opacity: 0.55;
   }
   .registry-expander {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 0;
     border: none;
     background: none;
     color: inherit;
@@ -285,7 +294,8 @@
     font-size: 10px;
     padding: 0 2px;
   }
-  .registry-expander:hover {
+  .registry-expander:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
     opacity: 0.9;
   }
   .registry-expander-icon {

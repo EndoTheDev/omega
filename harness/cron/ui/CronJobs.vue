@@ -148,17 +148,16 @@
                 <span
                   v-if="!skillChips.length"
                   class="cron-skills-placeholder">choose skills</span>
-                <button
+                <BandButton
                   v-for="s in skillChips"
                   :key="s"
-                  type="button"
                   class="cron-skill-chip"
-                  :aria-label="`remove skill ${s}`"
+                  :label="`remove skill ${s}`"
                   @click.stop="removeSkill(s)">
                   {{ s }}<span
                     class="cron-skill-x"
                     aria-hidden="true">&times;</span>
-                </button>
+                </BandButton>
                 <Icon
                   class="cron-skills-caret"
                   name="chevron-down"
@@ -220,25 +219,28 @@
           v-if="editor.error"
           class="cron-editor-error">{{ editor.error }}</p>
         <div class="cron-editor-actions">
-          <button
+          <BandButton
             class="cron-editor-btn primary"
+            :label="editor.busy ? 'saving...' : 'save job'"
             :disabled="editor.busy"
             @click="commitEditor">
             {{ editor.busy ? "saving..." : "save job" }}
-          </button>
-          <button
+          </BandButton>
+          <BandButton
             class="cron-editor-btn"
+            label="cancel"
             :disabled="editor.busy"
             @click="cancelEditor">
             cancel
-          </button>
-          <button
+          </BandButton>
+          <BandButton
             v-if="!editor.creating"
             class="cron-editor-btn danger"
+            :label="editor.armedDelete ? 'confirm delete?' : 'delete job'"
             :disabled="editor.busy"
             @click="onDeleteFromEditor">
             {{ editor.armedDelete ? "confirm delete?" : "delete job" }}
-          </button>
+          </BandButton>
         </div>
       </div>
       <p
@@ -266,25 +268,21 @@
             v-model="query"
             placeholder="Search cron jobs" />
         </div>
-        <button
+        <BandButton
           class="band-tool"
+          label="refresh cron jobs"
           title="refresh"
-          aria-label="refresh cron jobs"
+          icon="refresh"
+          :icon-size="13"
           :disabled="refreshing"
-          @click="refresh">
-          <Icon
-            name="refresh"
-            :size="13" />
-        </button>
-        <button
+          @click="refresh" />
+        <BandButton
           class="band-tool"
+          label="add cron job"
           title="add cron job"
-          aria-label="add cron job"
-          @click="openCronForm()">
-          <Icon
-            name="plus"
-            :size="13" />
-        </button>
+          icon="plus"
+          :icon-size="13"
+          @click="openCronForm()" />
       </TabBand>
       <div
         class="cron-body"
@@ -295,13 +293,13 @@
           v-if="openedRun"
           class="cron-run-view">
           <div class="cron-run-head">
-            <button
-              type="button"
+            <BandButton
               class="cron-editor-btn cron-run-back"
-              aria-label="back to cron jobs"
+              label="back to cron jobs"
+              title="back to cron jobs"
               @click="closeRun">
               back
-            </button>
+            </BandButton>
             <span class="cron-run-job">{{ openedRun.job }}</span>
           </div>
           <p
@@ -352,26 +350,26 @@
                   :title="triggerLine(j)">{{ triggerLine(j) }}</span>
               </span>
             </div>
-            <button
+            <BandButton
               v-if="editableOf(j)"
               class="band-tool cron-edit-ctrl"
-              :aria-label="`edit cron job ${j.name}`"
-              @click="openCronForm(j.name)">
-              <Icon
-                name="pencil"
-                :size="13" />
-            </button>
+              :label="`edit cron job ${j.name}`"
+              :title="`edit cron job ${j.name}`"
+              icon="pencil"
+              :icon-size="13"
+              @click="openCronForm(j.name)" />
             <!-- the runs expander: one click opens the job's recent fires under the row. -->
-            <button
+            <BandButton
               class="band-tool cron-runs-ctrl"
+              :label="`${expanded === cronKeyOf(j) ? 'hide' : 'show'} runs for ${j.name}`"
+              :title="`${expanded === cronKeyOf(j) ? 'hide' : 'show'} runs for ${j.name}`"
               :aria-expanded="expanded === cronKeyOf(j)"
-              :aria-label="`${expanded === cronKeyOf(j) ? 'hide' : 'show'} runs for ${j.name}`"
               @click.stop="toggleRuns(j)">
               <Icon
                 name="chevron-down"
                 :size="13"
                 :class="{ 'cron-caret-open': expanded === cronKeyOf(j) }" />
-            </button>
+            </BandButton>
             <TogglePill
               class="cron-toggle reg-row-ctrl"
               :state="j.enabled"
@@ -442,6 +440,7 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+  import BandButton from "~/components/ui/BandButton.vue";
   import { isNarrowWidth } from "./narrow";
   import { openContextMenu } from "~/composables/contextMenu";
   import { openConfigDocument } from "~/composables/configDocument";
@@ -1336,14 +1335,28 @@
     padding: 3px 10px;
     cursor: pointer;
   }
-  .cron-editor-btn:hover {
+  .cron-editor-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
+    color: inherit;
     border-color: var(--text, currentColor);
   }
   .cron-editor-btn.primary {
     background: var(--bg-elev, rgba(128, 128, 128, 0.12));
   }
+  .cron-editor-btn.primary:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--z2);
+    color: var(--text);
+  }
   .cron-editor-btn.danger {
+    --band-tool-tone: var(--danger, currentColor);
     color: var(--danger, #e5484d);
+  }
+  .cron-editor-btn.danger:hover:not(:disabled):not([aria-disabled="true"]) {
+    color: var(--danger, currentColor);
+  }
+  .cron-editor-btn[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
   }
   .cron-edit-ctrl {
     margin-right: 2px;
@@ -1643,6 +1656,7 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
+    min-height: 0;
     font: inherit;
     font-size: 10.5px;
     font-family: var(--mono, monospace);
@@ -1652,6 +1666,10 @@
     border-radius: var(--r-chip, 4px);
     padding: 0 4px;
     cursor: pointer;
+  }
+  .cron-skill-chip:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--z1-raised, var(--z2));
+    color: inherit;
   }
   .cron-skill-x {
     opacity: 0.55;

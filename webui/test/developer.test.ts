@@ -902,7 +902,7 @@ test("the received view shows one call, opens and closes its parts, and remember
   // a part is its own collapsible block: the title line is a button that flips one part
   assert.match(
     panel,
-    /<button\s+class="dev-sec-head"\s+type="button"\s+:aria-expanded="isOpen\(s\.name\)"\s+@click="togglePart\(s\.name\)">/,
+    /<BandButton\s+class="dev-sec-head"\s+:label="s\.name"\s+:aria-expanded="isOpen\(s\.name\)"\s+@click="togglePart\(s\.name\)">/,
     "the title line is the open/close control",
   );
   assert.match(panel, /<pre v-if="isOpen\(s\.name\)"/, "the body renders only while open");

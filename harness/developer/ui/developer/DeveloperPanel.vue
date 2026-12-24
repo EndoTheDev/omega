@@ -2,16 +2,16 @@
   <section class="dev-panel" aria-label="developer panel">
     <header class="dev-head">
       <span class="dev-title">developer panel</span>
-      <button
+      <BandButton
         v-for="v in VIEWS"
         :key="v"
         class="dev-view"
         :class="{ on: view === v }"
-        type="button"
-        :aria-pressed="view === v"
+        :label="VIEW_LABELS[v]"
+        :pressed="view === v"
         @click="view = v">
         {{ VIEW_LABELS[v] }}
-      </button>
+      </BandButton>
       <span class="dev-readonly">read-only</span>
     </header>
 
@@ -23,30 +23,30 @@
       </p>
       <template v-else-if="current">
         <div class="dev-callbar">
-          <button
+          <BandButton
             class="dev-pick"
-            type="button"
+            label="previous call"
+            title="previous call"
             :disabled="!canBack"
-            aria-label="previous call"
             @click="step(-1)">
             back
-          </button>
+          </BandButton>
           <span class="dev-pos">{{ barLabel }}</span>
-          <button
+          <BandButton
             class="dev-pick"
-            type="button"
+            label="next call"
+            title="next call"
             :disabled="!canForward"
-            aria-label="next call"
             @click="step(1)">
             forward
-          </button>
-          <button
+          </BandButton>
+          <BandButton
             class="dev-pick"
-            type="button"
+            label="newest"
             :disabled="onNewest"
             @click="pickNewest">
             newest
-          </button>
+          </BandButton>
         </div>
         <p v-if="windowLine" class="dev-meta">{{ windowLine }}</p>
         <p class="dev-meta">
@@ -57,16 +57,16 @@
           v-for="(s, index) in parts"
           :key="index"
           class="dev-section">
-          <button
+          <BandButton
             class="dev-sec-head"
-            type="button"
+            :label="s.name"
             :aria-expanded="isOpen(s.name)"
             @click="togglePart(s.name)">
             <strong>{{ s.name }}</strong>
             <span>~{{ s.tokens }} tokens · {{ formatBytes(s.bytes) }}</span>
             <span v-if="s.truncated" class="dev-trunc">truncated (live copy)</span>
             <span class="dev-fold">{{ isOpen(s.name) ? "-" : "+" }}</span>
-          </button>
+          </BandButton>
           <pre v-if="isOpen(s.name)" class="dev-pre" :class="{ 'dev-missing': s.textMissing }">{{ sectionText(s) }}</pre>
         </section>
 
@@ -80,31 +80,31 @@
           <div v-else class="dev-turns">
             <p v-if="!turns.length" class="dev-empty">this call carries no message in its history yet</p>
             <div v-for="t in turns" :key="t.number" class="dev-turn">
-              <button
+              <BandButton
                 class="dev-turn-head"
-                type="button"
+                :label="`turn ${t.number}`"
                 :aria-expanded="isOpenKey(turnKey(t.number))"
                 @click="toggleKey(turnKey(t.number))">
                 <strong>turn {{ t.number }}</strong>
                 <span>{{ t.at ? formatEventTime(t.at) : NOT_RECORDED }}</span>
                 <span class="dev-dim">{{ t.title }}</span>
                 <span class="dev-fold">{{ isOpenKey(turnKey(t.number)) ? "-" : "+" }}</span>
-              </button>
+              </BandButton>
               <div v-if="isOpenKey(turnKey(t.number))" class="dev-entries">
                 <div
                   v-for="e in t.entries"
                   :key="e.key"
                   class="dev-entry"
                   :class="'dev-entry-' + e.kind">
-                  <button
+                  <BandButton
                     class="dev-entry-head"
-                    type="button"
+                    :label="e.label"
                     :aria-expanded="isOpenKey(e.key)"
                     @click="toggleKey(e.key)">
                     <strong>{{ e.label }}</strong>
                     <span class="dev-dim">{{ e.oneLine }}</span>
                     <span class="dev-fold">{{ isOpenKey(e.key) ? "-" : "+" }}</span>
-                  </button>
+                  </BandButton>
                   <pre v-if="isOpenKey(e.key)" class="dev-pre">{{ e.text }}</pre>
                 </div>
               </div>
@@ -179,6 +179,7 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+  import BandButton from "~/components/ui/BandButton.vue";
   import {
     APPROVALS_PATH,
     APPROVAL_PAGE,
@@ -518,9 +519,16 @@
     min-width: 9ch;
     text-align: center;
   }
-  .dev-pick:disabled {
+  .dev-pick:disabled,
+  .dev-pick[aria-disabled="true"] {
     opacity: 0.45;
     cursor: default;
+  }
+  /* the fold heads are left-aligned rows; the kit button centers its content */
+  .dev-sec-head,
+  .dev-turn-head,
+  .dev-entry-head {
+    justify-content: flex-start;
   }
   .dev-static {
     cursor: default;

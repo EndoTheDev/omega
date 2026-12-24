@@ -11,11 +11,10 @@
         The dot is the state (ok / down, plus offline for a stale cached list);
         the name is the label, and it sheds on narrow while the dot never does.
       -->
-      <button
+      <BandButton
         class="seg seg-btn health"
-        type="button"
+        :label="`Connection: ${instanceName}`"
         :title="`${instanceName} - click for connections and server health`"
-        :aria-label="`Connection: ${instanceName}`"
         aria-haspopup="dialog"
         :aria-expanded="healthOpen"
         @click="toggleHealth">
@@ -24,7 +23,7 @@
           :class="[healthy ? 'ok' : 'down', { offline }]"
           aria-hidden="true" />
         <span class="hide-sm">{{ instanceName }}</span>
-      </button>
+      </BandButton>
       <WorkspaceSelect
         :workspace="workdir"
         variant="bar"
@@ -37,15 +36,14 @@
         transcript, never a machine-wide number.
       -->
       <template v-if="shows('pending')">
-      <button
+      <BandButton
         v-if="pending > 0"
         class="seg seg-btn pending hide-sm"
-        type="button"
+        :label="`${pending} pending tool calls, focus the session pane`"
         :title="`${pending} pending tool calls in the open session - click to focus the pane`"
-        :aria-label="`${pending} pending tool calls, focus the session pane`"
         @click="$emit('focus-pending')">
         {{ pending }} pending
-      </button>
+      </BandButton>
       </template>
       <!-- every metric zone: the kit glyph carries the meaning, and the label word rides
            the zone as ITS OWN hover title AND accessible name. The source order below IS
@@ -196,12 +194,11 @@
               unverified
             </span>
           </div>
-          <button
+          <BandButton
             v-if="homeRow"
-            type="button"
             class="hp-crow hp-switch"
+            :label="connectionLabel(`Switch to ${homeRow.name}`, homeRow.url)"
             :title="connectionTitle(homeRow.name, homeRow.url)"
-            :aria-label="connectionLabel(`Switch to ${homeRow.name}`, homeRow.url)"
             @click="switchTo(homeRow)">
             <span
               v-if="stateOf(homeRow.url)"
@@ -211,14 +208,13 @@
             <span class="hp-cname">{{ homeRow.name }}</span>
             <span class="hp-curl">{{ homeRow.url }}</span>
             <span class="hp-default">default</span>
-          </button>
-          <button
+          </BandButton>
+          <BandButton
             v-for="row in savedRows"
             :key="row.url"
-            type="button"
             class="hp-crow hp-switch"
+            :label="connectionLabel(`Switch to ${row.name}`, row.url)"
             :title="connectionTitle(row.name, row.url)"
-            :aria-label="connectionLabel(`Switch to ${row.name}`, row.url)"
             @click="switchTo(row)">
             <span
               v-if="stateOf(row.url)"
@@ -236,7 +232,7 @@
             <span
               v-if="row.url === lastUsed"
               class="hp-used">last used</span>
-          </button>
+          </BandButton>
           <p
             v-if="switchNote"
             class="hp-note"
@@ -371,6 +367,7 @@
   import WorkspaceSelect from "../chat/WorkspaceSelect.vue";
   import UpdateChip from "./UpdateChip.vue";
   import Icon from "../ui/Icon.vue";
+  import BandButton from "../ui/BandButton.vue";
 
   const props = defineProps<{
     healthy: boolean;
@@ -766,6 +763,7 @@
     color: var(--text);
   }
   .hp-switch {
+    justify-content: flex-start;
     background: 0 0;
     border: 0;
     font: inherit;
@@ -773,7 +771,7 @@
     color: var(--text-dim);
     cursor: pointer;
   }
-  .hp-switch:hover {
+  .hp-switch:hover:not(:disabled):not([aria-disabled="true"]) {
     background: var(--z1-raised);
     color: var(--text);
   }

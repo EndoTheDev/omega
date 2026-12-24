@@ -869,9 +869,18 @@ SPA bundles only the parts the kit uses.
   `iconSize` (13 by default, the band/row-action size), `text` (visible
   text when no default slot), `pressed` (renders `aria-pressed`),
   `disabled`, `tone: "plain" | "danger"` (danger rides `--err` through
-  the bridge). A disabled button reports `aria-disabled` and keeps focus
-  (DESIGN.md's a11y law). Enter/Space are the native click; no key
-  handler exists. It emits one `click`.
+  the bridge), `type: "button" | "submit" | "reset"` (a form's submit
+  seat passes `submit`). A disabled button reports `aria-disabled` and
+  keeps focus (DESIGN.md's a11y law). Enter/Space are the native click;
+  no key handler exists. It emits one `click` and exposes `focus()`, so
+  a surface that held a ref on the native button keeps its focus return.
+- `KitFold.vue` - the fold, built on the foundation's `Collapsible`
+  (`Collapsible`, `CollapsibleTrigger`, `CollapsiblePanel`). Public
+  props: `summary` (the trigger text), `summaryClass`, `open` (the
+  starting and controlled state), `disabled`; the default slot is the
+  panel content. The trigger is the kit's native button (aria-expanded
+  and aria-controls come from the kit) and the panel leaves the page
+  while closed.
 - `TabBand.vue` - the universal panel top bar (title left, actions
   right, outside every scrollport). Its `strip` variant is the PANE TAB
   STRIP's row: it renders its default slot raw (the host's tablist and
@@ -914,6 +923,12 @@ tokens).
 Kit checklist: a text-only button on the kit must set
 `justify-content: flex-start` - the kit button centers its content by
 default, so a title inside it drifts to the middle.
+
+A plain `<button>` is the kit's button through `BandButton` unless it is
+a whole-row control of a list or menu (a changed-path row, the viewer's
+directory row, a run record, a context menu item, the TogglePill
+switch face): those keep their own markup because the kit has no part
+for a list row.
 
 - `app.vue` - orchestrator: open/create routing (open in the main pane,
   focus-existing), URL sync (`/chat/<id>` vs `/`, plus the settings claim

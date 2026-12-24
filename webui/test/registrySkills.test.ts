@@ -239,13 +239,13 @@ test("the skills tab refresh button renders in the tab band", () => {
     band.includes('class="tab-band-actions"') && band.includes('role="toolbar"'),
     "the band's actions strip is the toolbar (the TabBand contract)",
   );
-  assert.ok(src.includes('aria-label="refresh skills"'), "the refresh action's accessible name");
+  assert.ok(src.includes('label="refresh skills"'), "the refresh action's accessible name");
   assert.ok(src.includes('title="refresh"'), "the hover title");
   assert.ok(
     src.includes(':disabled="refreshing"') && src.includes('@click="refresh"'),
     "the click fires the refresh chain",
   );
-  assert.ok(src.includes("<Icon") && src.includes('name="refresh"'), "the iconset's refresh glyph (the membership law)");
+  assert.ok(src.includes('icon="refresh"'), "the iconset's refresh glyph (the membership law)");
 });
 // the registry rows' toggle is the shared TogglePill.
 test("RegistryList's toggle is the shared TogglePill; the checkbox shape is dead", () => {

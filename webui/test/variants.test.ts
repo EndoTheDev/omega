@@ -270,6 +270,13 @@ describe("ChatMessage markup: switcher + fork affordance", () => {
     assert.match(variantSwitcher, /:disabled="vLabel\.index <= 0"/);
     assert.match(variantSwitcher, /:disabled="vLabel\.index >= vLabel\.count - 1"/);
   });
+  it("the arrows keep their accent hover ink over the kit hover", () => {
+    assert.match(
+      variantSwitcher,
+      /\.v-arrow:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*color:\s*var\(--accent\)/,
+      "a scoped twin restates main.css:2158's hover ink, outranking the kit hover",
+    );
+  });
   it("the fork button is historical-only (an id, not streaming)", () => {
     assert.match(chatMessage, /v-if="itemId && !streaming"/);
     assert.match(chatMessage, /class="msg-fork"/);

@@ -106,7 +106,7 @@ describe("tools: the band carries the refresh tool (card t_f1a034dc)", () => {
     assert.ok(bandEnd > bandStart, "the Tools band closes");
     const bandChunk = tools.slice(bandStart, bandEnd);
     assert.ok(
-      bandChunk.includes('aria-label="refresh tools"'),
+      bandChunk.includes('label="refresh tools"'),
       "the refresh tool lives INSIDE the band",
     );
     assert.match(
@@ -114,7 +114,7 @@ describe("tools: the band carries the refresh tool (card t_f1a034dc)", () => {
       /class="band-tool"/,
       "it uses the one action-button look",
     );
-    assert.match(bandChunk, /name="refresh"/, "the Icon vocabulary glyph");
+    assert.match(bandChunk, /icon="refresh"/, "the Icon vocabulary glyph");
   });
 
   it("the refresh re-runs the fetch chain without a remount", () => {
@@ -129,7 +129,7 @@ describe("tools: the band carries the refresh tool (card t_f1a034dc)", () => {
     const skBandAt = skills.indexOf('<TabBand title="Skills">');
     const skBandEnd = skills.indexOf("</TabBand>", skBandAt);
     const skChunk = skills.slice(skBandAt, skBandEnd);
-    for (const marker of ['aria-label="refresh skills"', 'class="band-tool"', "name=\"refresh\""]) {
+    for (const marker of ['label="refresh skills"', 'class="band-tool"', 'icon="refresh"']) {
       assert.ok(skChunk.includes(marker));
       assert.ok(tools.includes(marker.replace("skills", "tools")), `tools carries ${marker}`);
     }
@@ -152,7 +152,7 @@ describe("insights: ONE window control (card t_f1a034dc)", () => {
     const bandChunk = insights.slice(bandStart, bandEnd);
     assert.equal((bandChunk.match(/<BandSelect/g) ?? []).length, 1, "exactly one window control");
     assert.ok(bandChunk.includes('label="window in days, 0 = all time"'));
-    assert.ok(bandChunk.includes('aria-label="recompute insights"'), "the refresh icon stays");
+    assert.ok(bandChunk.includes('label="recompute insights"'), "the refresh icon stays");
     assert.match(insights, /title-attr=/);
   });
 });

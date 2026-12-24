@@ -1015,16 +1015,16 @@ test("the board and its drawer render their action seats on the kit", () => {
     assert.match(src, /import BandButton from "~\/components\/ui\/BandButton\.vue"/, `${name}: the action seat is the kit's`);
   }
 
-  // every seat but the form submits is the kit's
-  assert.equal((boardVue.match(/<BandButton/g) ?? []).length, 15, "band + lane + card + lane-rename and lane-default seats all ride the kit");
-  assert.equal((drawerVue.match(/<BandButton/g) ?? []).length, 11, "the drawer's seats ride the kit");
+  // every seat is the kit's, form submits included through the wrapper's type prop
+  assert.equal((boardVue.match(/<BandButton/g) ?? []).length, 17, "band + lane + card + lane-rename, lane-default and the board/column submit seats all ride the kit");
+  assert.equal((drawerVue.match(/<BandButton/g) ?? []).length, 13, "the drawer's seats ride the kit");
   for (const [name, src] of [["Board.vue", boardVue], ["DetailDrawer.vue", drawerVue]]) {
     const natives = src.match(/<button/g) ?? [];
-    assert.equal(natives.length, 2, `${name}: only its two form submits stay native buttons`);
+    assert.equal(natives.length, 0, `${name}: no native button is left`);
     assert.equal(
-      (src.match(/<button[\s\S]{0,140}?type="submit"/g) ?? []).length,
+      (src.match(/<BandButton[\s\S]{0,140}?type="submit"/g) ?? []).length,
       2,
-      `${name}: and both carry type=submit (the kit's seat is type=button)`,
+      `${name}: both form submits ride the kit with type=submit`,
     );
   }
 
@@ -1217,4 +1217,12 @@ test("the lane's default assignee is set and cleared from the header menu", () =
   // clearing is the same PUT with an empty value: the lane seeds nothing after it
   const clear = boardVue.slice(boardVue.indexOf("function clearLaneAssignee"));
   assert.match(clear.slice(0, clear.indexOf("\n  }")), /saveLaneAssignee\(status, ""\)/, "clearing sends the empty seed");
+});
+
+test("Board.vue: the card's move glyphs keep their raised hover fill over the kit", () => {
+  const boardVue = readFileSync(join(uiRoot, "..", "harness", "kanban", "ui", "Board.vue"), "utf8");
+  assert.match(
+    boardVue,
+    /\.icon-btn:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*background:\s*var\(--z1-raised\)/,
+  );
 });

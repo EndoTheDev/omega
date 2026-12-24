@@ -12,16 +12,14 @@
         label="window in days, 0 = all time"
         drop="down"
         @update:model-value="days = $event" />
-      <button
+      <BandButton
         class="insights-refresh band-tool"
+        label="recompute insights"
         title="recompute"
-        aria-label="recompute insights"
+        icon="refresh"
+        :icon-size="13"
         :disabled="loading"
-        @click="load()">
-        <Icon
-          name="refresh"
-          :size="13" />
-      </button>
+        @click="load()" />
     </TabBand>
 
     <div class="insights-scroll">
@@ -106,7 +104,7 @@
 <script setup lang="ts">
   import { computed, onMounted, ref, watch } from "vue";
   import RegistryList from "~/components/RegistryList.vue";
-  import Icon from "~/components/ui/Icon.vue";
+  import BandButton from "~/components/ui/BandButton.vue";
   import {
     fetchInsights,
     InsightsPayload,

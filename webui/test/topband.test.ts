@@ -69,9 +69,9 @@ describe("top band: one anatomy at every width", () => {
     assert.doesNotMatch(tagAfter(menubar, navMount), /v-if/);
     // the arrows and the Ctrl+K toggle carry no fold guard: they never hide
     for (const label of ["Back", "Forward", "Command palette"]) {
-      const at = cluster.indexOf(`aria-label="${label}"`);
+      const at = cluster.indexOf(`label="${label}"`);
       assert.ok(at > 0, `${label} is in the cluster`);
-      const open = cluster.lastIndexOf("<button", at);
+      const open = cluster.lastIndexOf("<BandButton", at);
       assert.doesNotMatch(tagAfter(cluster, open), /v-if/, `${label} never folds`);
     }
   });
@@ -79,7 +79,7 @@ describe("top band: one anatomy at every width", () => {
   it("the clock seat folds first and the palette stays one click / one chord away", () => {
     const seat = cluster.indexOf("class=\"nav-palette-input\"");
     assert.ok(seat > 0, "the clock seat is the palette's trigger");
-    const seatTag = tagAfter(cluster, cluster.lastIndexOf("<button", seat));
+    const seatTag = tagAfter(cluster, cluster.lastIndexOf("<BandButton", seat));
     assert.match(seatTag, /v-if="!paletteOpen"/);
     assert.match(
       seatTag,
@@ -100,9 +100,9 @@ describe("top band: one anatomy at every width", () => {
       "Toggle right sidebar",
       "Open settings",
     ]) {
-      assert.match(menubar, new RegExp(`aria-label="${label}"`));
+      assert.match(menubar, new RegExp(`label="${label}"`));
     }
-    assert.match(menubar, /aria-label="Layout"/);
+    assert.match(menubar, /label="Layout"/);
     assert.match(menubar, /@click="openLayoutMenu\(\$event\)"/);
     for (const row of ["band:left", "band:bottom", "band:right", "band:settings"]) {
       assert.match(menubar, new RegExp(`id: "${row}"`), row);

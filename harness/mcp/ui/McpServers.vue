@@ -9,26 +9,22 @@
           v-model="query"
           placeholder="Search MCP servers" />
       </div>
-      <button
+      <BandButton
         class="band-tool"
+        label="refresh mcp servers"
         title="refresh"
-        aria-label="refresh mcp servers"
+        icon="refresh"
+        :icon-size="13"
         :disabled="reloading"
-        @click="reload">
-        <Icon
-          name="refresh"
-          :size="13" />
-      </button>
-      <button
+        @click="reload" />
+      <BandButton
         class="band-tool"
+        label="add mcp server"
         :title="addTitle"
-        aria-label="add mcp server"
+        icon="plus"
+        :icon-size="13"
         :disabled="!docWritable"
-        @click="startNew">
-        <Icon
-          name="plus"
-          :size="13" />
-      </button>
+        @click="startNew" />
     </TabBand>
     <div class="mcp-body">
     <!--
@@ -100,17 +96,17 @@
         v-if="editorError"
         class="mcp-detail-error">{{ editorError }}</p>
       <div class="mcp-editor-actions">
-        <button
-          type="button"
+        <BandButton
           class="mcp-editor-save"
+          :label="editor.creating ? 'add server' : 'save entry'"
           :disabled="busy !== null"
           @click="saveEditor">
           {{ editor.creating ? "add server" : "save entry" }}
-        </button>
-        <button
-          type="button"
+        </BandButton>
+        <BandButton
           class="mcp-editor-cancel"
-          @click="cancelEditor">cancel</button>
+          label="cancel"
+          @click="cancelEditor">cancel</BandButton>
       </div>
     </div>
     <p
@@ -220,15 +216,15 @@
               <p class="mcp-confirm-text">
                 delete {{ s.name }}? its mcp.yaml entry goes, and its connections close
               </p>
-              <button
-                type="button"
+              <BandButton
                 class="mcp-confirm-go"
+                label="delete"
                 :disabled="busy !== null"
-                @click="removeServer(s)">delete</button>
-              <button
-                type="button"
+                @click="removeServer(s)">delete</BandButton>
+              <BandButton
                 class="mcp-confirm-cancel"
-                @click="confirming = ''">cancel</button>
+                label="cancel"
+                @click="confirming = ''">cancel</BandButton>
             </div>
           </div>
         </li>
@@ -240,6 +236,7 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+  import BandButton from "~/components/ui/BandButton.vue";
   import { isNarrowWidth } from "./narrow";
   import { reloadMcpServers } from "./reload";
   import { deleteMcpServer } from "./remove";
@@ -691,6 +688,10 @@
     padding: 1px 8px;
     cursor: pointer;
   }
+  .mcp-confirm-go:hover:not(:disabled):not([aria-disabled="true"]),
+  .mcp-confirm-cancel:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
+  }
   /* the entry form: one field per line, the name and transport fixed (identity) */
   .mcp-editor {
     display: flex;
@@ -746,18 +747,26 @@
     padding: 1px 8px;
     cursor: pointer;
   }
-  .mcp-editor-save:disabled {
+  .mcp-editor-save:hover:not(:disabled):not([aria-disabled="true"]),
+  .mcp-editor-cancel:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
+  }
+  .mcp-editor-save:disabled,
+  .mcp-editor-save[aria-disabled="true"] {
     opacity: 0.4;
     cursor: default;
   }
   .mcp-editor-save {
+    --band-tool-tone: var(--ok);
     color: var(--ok);
   }
-  .mcp-confirm-go:disabled {
+  .mcp-confirm-go:disabled,
+  .mcp-confirm-go[aria-disabled="true"] {
     opacity: 0.4;
     cursor: default;
   }
   .mcp-confirm-go {
+    --band-tool-tone: var(--err);
     color: var(--err);
   }
   .mcp-off .mcp-name,

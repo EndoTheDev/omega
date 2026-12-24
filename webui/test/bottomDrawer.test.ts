@@ -179,10 +179,10 @@ test("the bottom drawer reads the LIVE bottom pane's tabs when the tree holds on
 
 test("MobileDrawer renders the icon chip, not the text title", () => {
   const sfc = read("app/components/shell/MobileDrawer.vue");
-  assert.ok(sfc.includes("<Icon"), "the chip renders through the iconset wrapper");
-  assert.ok(sfc.includes(":name=\"t.icon\""), "the glyph comes from the tab's registry icon");
+  assert.ok(sfc.includes("<BandButton"), "the chip renders through the kit button wrapper");
+  assert.ok(sfc.includes(':icon="t.icon || undefined"'), "the glyph comes from the tab's registry icon");
   // .and the title is the accessible name + tooltip, never body text
-  assert.ok(sfc.includes(':aria-label="t.title"'), "the title rides the accessible name");
+  assert.ok(sfc.includes(':label="t.title"'), "the title rides the accessible name");
   assert.ok(!/\{\{\s*t\.title\s*\}\}/.test(sfc), "no text title renders inside the chip");
   assert.ok(sfc.includes('"left" | "right" | "bottom"'), "side covers bottom");
 });

@@ -173,7 +173,7 @@ describe("composer structure: one button, + in the input row", () => {
     assert.ok(m, "composer has a toolbar");
     const start = composer.indexOf(m[0]);
     const toolbar = composer.slice(start, composer.indexOf("</template>", start));
-    const slot = toolbar.match(/<button/g) ?? [];
+    const slot = toolbar.match(/<BandButton/g) ?? [];
     assert.equal(slot.length, 2, "toolbar: the morphing slot + the fullscreen + seat");
     assert.match(
       toolbar,
@@ -231,5 +231,20 @@ describe("the squeeze: the ladder owns it, no label ever dies mid-word", () => {
   it("the + input row never contributes to the toolbar wrap", () => {
     assert.match(css, /\.composer-row\s*\{[^}]*display: flex/);
     assert.match(css, /\.plus-btn\s*\{[^}]*flex: none/);
+  });
+});
+
+describe("the composer's and the picker's buttons keep their own hover paint over the kit", () => {
+  it("the attachment remove restates its accent ink", () => {
+    assert.match(
+      composer,
+      /\.attach-remove:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*color:\s*var\(--accent\)/,
+    );
+  });
+  it("the model section head restates its raised fill", () => {
+    assert.match(
+      modelSelect,
+      /\.model-sec-head:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*background:\s*var\(--z1-raised\)/,
+    );
   });
 });

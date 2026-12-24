@@ -130,3 +130,12 @@ describe("the wiring (ChatMessage.vue + ChatTab.vue + main.css)", () => {
     );
   });
 });
+
+describe("ChatMessage.vue: the verbs keep their accent hover over the kit", () => {
+  it("fork and retry restate the accent ink in a scoped twin", () => {
+    assert.match(
+      chatMessage,
+      /\.msg-fork:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\),\s*\n\s*\.msg-retry:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*color:\s*var\(--accent\)/,
+    );
+  });
+});

@@ -11,22 +11,22 @@
       the feed never moves it.
     -->
     <TabBand title="Notifications">
-      <button
+      <BandButton
         class="band-tool"
+        label="mark all read"
         title="mark all read"
-        aria-label="mark all read"
+        icon="mailOpen"
+        :icon-size="13"
         :disabled="notificationsUnread === 0"
-        @click="markAll">
-        <Icon name="mailOpen" :size="13" />
-      </button>
-      <button
+        @click="markAll" />
+      <BandButton
         class="band-tool"
+        label="clear all"
         title="clear all"
-        aria-label="clear all"
+        icon="trash"
+        :icon-size="13"
         :disabled="clearingAll || notificationsList.length === 0"
-        @click="clearAllRecords">
-        <Icon name="trash" :size="13" />
-      </button>
+        @click="clearAllRecords" />
     </TabBand>
     <ul
       v-if="pendingVerdictList.length"
@@ -47,14 +47,16 @@
             <template v-else-if="answerOptionsFor(p)">
               <span class="notif-verdict pending">pending question</span>
               <span class="notif-answer-btns">
-                <button
+                <BandButton
                   class="notif-answer-btn"
+                  label="approve"
                   :disabled="answeringId === p.id"
-                  @click.stop="answerQuestion(p, 'approve')">approve</button>
-                <button
+                  @click.stop="answerQuestion(p, 'approve')">approve</BandButton>
+                <BandButton
                   class="notif-answer-btn"
+                  label="deny"
                   :disabled="answeringId === p.id"
-                  @click.stop="answerQuestion(p, 'deny')">deny</button>
+                  @click.stop="answerQuestion(p, 'deny')">deny</BandButton>
               </span>
             </template>
             <template v-else>
@@ -98,6 +100,7 @@
 
 <script setup lang="ts">
   import { onMounted, reactive, ref } from "vue";
+  import BandButton from "~/components/ui/BandButton.vue";
   import {
     notificationsList,
     notificationsUnread,
@@ -279,6 +282,7 @@
     gap: 4px;
   }
   .notif-answer-btn {
+    min-height: 0;
     font: inherit;
     font-size: 10.5px;
     font-family: var(--mono);
@@ -289,8 +293,14 @@
     padding: 1px 8px;
     cursor: pointer;
   }
-  .notif-answer-btn:hover:not(:disabled) {
+  .notif-answer-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--z0);
+    color: var(--text);
     border-color: var(--accent, #e8833a);
+  }
+  .notif-answer-btn[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
   }
   .notif-answer-btn:disabled {
     opacity: 0.5;

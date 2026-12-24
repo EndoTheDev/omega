@@ -3,20 +3,20 @@
     The status bar's update chip: staged, or restart-ready. Quiet by design - it appears
     only while a release is on deck, and a click opens the Updates section of Settings.
   -->
-  <button
+  <BandButton
     v-if="label"
     class="seg seg-btn update-chip"
     :class="chipClass"
-    type="button"
+    :label="label"
     :title="title"
-    :aria-label="title"
     @click="openPane">
     {{ label }}
-  </button>
+  </BandButton>
 </template>
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+  import BandButton from "../ui/BandButton.vue";
   import { fetchUpdateStatus, type UpdateStatus } from "../../composables/updates";
   import { withSettingsSection } from "../settings/settingsNav";
 

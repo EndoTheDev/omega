@@ -13,21 +13,18 @@
       class="mobile-drawer-tabbar"
       role="tablist"
       :aria-label="ariaLabel + ' tabs'">
-      <button
+      <BandButton
         v-for="(t, i) in tabs"
         :key="t.id"
         class="mobile-drawer-tab"
         :class="{ active: i === modelValue }"
         role="tab"
+        :label="t.title"
         :aria-selected="i === modelValue"
-        :aria-label="t.title"
         :title="t.title"
-        @click="$emit('update:modelValue', i)">
-        <Icon
-          v-if="t.icon"
-          :name="t.icon"
-          size="13" />
-      </button>
+        :icon="t.icon || undefined"
+        :icon-size="13"
+        @click="$emit('update:modelValue', i)" />
     </div>
     <div class="mobile-drawer-content">
       <slot />
@@ -36,7 +33,7 @@
 </template>
 
 <script setup lang="ts">
-  import Icon from "../ui/Icon.vue";
+  import BandButton from "../ui/BandButton.vue";
 
   defineProps<{
     open: boolean;
@@ -50,3 +47,10 @@
     (e: "close"): void;
   }>();
 </script>
+
+<style scoped>
+  /* the kit hover (main.css .kit-tool:hover, 0,4,0) would drop the active tab's raised fill */
+  .mobile-drawer-tab.active:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--z1-raised);
+  }
+</style>

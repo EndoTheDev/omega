@@ -151,10 +151,9 @@ describe("the stacked sidebar's section order and header contract", () => {
 
   it("each row is a real button: titled, aria-expanded, Enter/Space toggles", () => {
     const stackHeader = src("app/components/ui/StackHeader.vue");
-    const head = stackHeader.match(/<button[\s\S]*?class="stack-header-toggle"[\s\S]*?>/)?.[0] ?? "";
+    const head = stackHeader.match(/<BandButton[\s\S]*?class="stack-header-toggle"[\s\S]*?>/)?.[0] ?? "";
     assert.ok(head.length > 0, "the row renders");
-    assert.match(head, /type="button"/, "a real button: Enter and Space fire its click natively");
-    assert.match(head, /:aria-label="label"/, "the view's title is the accessible name");
+    assert.match(head, /:label="label"/, "the view's title is the accessible name");
     assert.match(head, /:aria-expanded="expanded"/, "the row reports its state");
     assert.match(head, /:aria-controls="controls"/, "the row names the body it controls");
     assert.match(dockSection, /role="region"/, "the body is a named region");

@@ -190,17 +190,18 @@ describe("WindowControls.vue: three equal cells, no fakes", () => {
         `the ${kind} cell publishes its native kind`,
       );
     }
-    for (const name of ['aria-label="Minimise"', 'aria-label="Close"']) {
+    for (const name of ['label="Minimise"', 'label="Close"']) {
       assert.ok(src.includes(name), `missing ${name}`);
     }
     assert.ok(
-      src.includes(`:aria-label="maximised ? 'Restore' : 'Maximise'"`),
+      src.includes(`:label="maximised ? 'Restore' : 'Maximise'"`),
       "the maximize cell renames itself from the real state",
     );
   });
 
   it("draws no glyph of its own: the iconset renders them", () => {
-    assert.ok(src.includes(`from "../ui/Icon.vue"`), "the shared Icon wrapper");
+    assert.ok(src.includes(`from "../ui/BandButton.vue"`), "the kit button wrapper carries the glyph");
+    assert.ok(src.includes('icon="minus"') && src.includes(`:icon="maximised ? 'copy' : 'square'"`) && src.includes('icon="x"'), "the iconset renders the glyphs");
     assert.ok(!src.includes("<svg"), "no inline svg");
     assert.ok(!src.includes("lucide"), "no direct lucide import");
   });
@@ -221,7 +222,7 @@ describe("WindowControls.vue: three equal cells, no fakes", () => {
 
   it("flips the restore glyph from the state prop", () => {
     assert.ok(
-      src.includes(`:name="maximised ? 'copy' : 'square'"`),
+      src.includes(`:icon="maximised ? 'copy' : 'square'"`),
       "square at rest, copy when restored",
     );
   });
@@ -433,5 +434,25 @@ describe("the chrome announcement the host's frame rule waits for", () => {
     assert.match(src, /let chromeReadySent = false;/, "the composable remembers that it spoke");
     assert.match(src, /if \(!chromeReadySent\) \{[\s\S]{0,120}chromeReadySent = true;[\s\S]{0,120}shim\.invoke\?\.\(chromeReadyMessage\(\)\);/, "one post per arm");
     assert.match(src, /desktop\.value = true;/, "the lane renders on every desktop page, not only where the native route is on");
+  });
+});
+
+describe("WindowControls.vue: the scoped twins keep the title bar's paint over the kit hover", () => {
+  const src = read("app/components/shell/WindowControls.vue");
+
+  it("keeps the square cells square and the pressed fill", () => {
+    assert.match(src, /\.win-cell\s*\{[^}]*border-radius:\s*0;/);
+    assert.match(
+      src,
+      /\.win-cell:active:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*background:\s*var\(--stroke\)/,
+      "the pressed fill outranks the kit hover",
+    );
+  });
+
+  it("keeps the close cell's danger hover", () => {
+    assert.match(
+      src,
+      /\.win-close:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{[^}]*background:\s*var\(--err\)/,
+    );
   });
 });

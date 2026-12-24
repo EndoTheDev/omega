@@ -939,7 +939,7 @@ describe("the main-pane '+' mints a session, no menu", () => {
   const pane = src("app/components/DockPane.vue");
 
   it("the '+' body mints a session through newSession() - no dropdown wiring survives", () => {
-    assert.match(pane, /aria-label="new session"/);
+    assert.match(pane, /label="new session"/);
     assert.match(pane, /@click\.stop="newSession\(\)"/);
     assert.doesNotMatch(pane, /newTabMenu/, "the newTabMenu state must be gone");
     assert.doesNotMatch(pane, /new tab components/, "the '+' popup markup must be gone");

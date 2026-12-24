@@ -17,13 +17,14 @@
       <div
         v-if="item.options.length"
         class="verdict-options">
-        <button
+        <BandButton
           v-for="(opt, i) in item.options"
           :key="opt.label"
           class="verdict-option-row"
           :class="{ selected: item.multi && selected.has(i + 1) }"
+          :label="opt.label"
           :disabled="answering"
-          :aria-pressed="item.multi ? selected.has(i + 1) : undefined"
+          :pressed="item.multi ? selected.has(i + 1) : undefined"
           @click="item.multi ? toggle(i + 1) : pick(i + 1)">
           <span
             v-if="item.multi"
@@ -34,13 +35,14 @@
               v-if="opt.description"
               class="verdict-desc">{{ opt.description }}</span>
           </span>
-        </button>
+        </BandButton>
       </div>
-      <button
+      <BandButton
         v-if="item.multi && item.options.length"
         class="verdict-confirm"
+        label="confirm"
         :disabled="answering || !selected.size"
-        @click="confirmMulti">confirm</button>
+        @click="confirmMulti">confirm</BandButton>
       <div
         v-if="item.allowText"
         class="verdict-free">
@@ -51,15 +53,17 @@
           :disabled="answering"
           placeholder="your answer"
           @keyup.enter="sendFree" />
-        <button
+        <BandButton
           class="verdict-free-send"
+          label="answer"
           :disabled="answering || !draft.trim()"
-          @click="sendFree">answer</button>
+          @click="sendFree">answer</BandButton>
       </div>
-      <button
+      <BandButton
         class="verdict-skip"
+        label="skip"
         :disabled="answering"
-        @click="skip">skip</button>
+        @click="skip">skip</BandButton>
       <p
         v-if="error"
         class="verdict-error">{{ error }}</p>
@@ -74,6 +78,7 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
+  import BandButton from "../ui/BandButton.vue";
   import type { VerdictItem } from "../../composables/omega";
   import { postVerdict } from "../../composables/omega";
 
@@ -215,6 +220,7 @@
   .verdict-option-row {
     display: flex;
     align-items: baseline;
+    justify-content: flex-start;
     gap: 6px;
     padding: 5px 10px;
     border: 1px solid var(--stroke, #444);
@@ -225,15 +231,21 @@
     text-align: left;
     font: inherit;
   }
-  .verdict-option-row:hover:not(:disabled) {
+  .verdict-option-row:hover:not(:disabled):not([aria-disabled="true"]) {
     border-color: var(--accent, #e8833a);
+    background: var(--z0);
+    color: var(--text);
   }
-  .verdict-option-row:disabled {
+  .verdict-option-row:disabled,
+  .verdict-option-row[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;
   }
   .verdict-option-row.selected {
     border-color: var(--accent, #e8833a);
+    background: var(--accent-dim, var(--z0));
+  }
+  .verdict-option-row.selected:hover:not(:disabled):not([aria-disabled="true"]) {
     background: var(--accent-dim, var(--z0));
   }
   .verdict-check {
@@ -264,7 +276,12 @@
     cursor: pointer;
     font: inherit;
   }
-  .verdict-confirm:disabled {
+  .verdict-confirm:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--z0);
+    color: var(--text);
+  }
+  .verdict-confirm:disabled,
+  .verdict-confirm[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;
   }
@@ -288,6 +305,8 @@
     color: var(--text);
   }
   .verdict-free-send {
+    display: inline-flex;
+    align-items: center;
     padding: 4px 12px;
     border: 1px solid var(--stroke, #444);
     border-radius: 6px;
@@ -296,11 +315,20 @@
     cursor: pointer;
     font: inherit;
   }
-  .verdict-free-send:disabled {
+  .verdict-free-send:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--z0);
+    color: var(--text);
+  }
+  .verdict-free-send:disabled,
+  .verdict-free-send[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;
   }
   .verdict-skip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 0;
     margin-top: 6px;
     background: none;
     border: none;
@@ -308,7 +336,16 @@
     color: var(--text-dim);
     text-decoration: underline;
     cursor: pointer;
+    font: inherit;
     font-size: 0.85em;
+  }
+  .verdict-skip:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: none;
+    color: var(--text-dim);
+  }
+  .verdict-skip[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
   }
   .verdict-error {
     margin: 6px 0 0;
