@@ -10,6 +10,7 @@
     :min="min"
     :max="max"
     :step="step"
+    :format="format"
     :disabled="disabled"
     :read-only="readOnly"
     @update:model-value="onUpdate">
@@ -36,6 +37,8 @@
       min?: number;
       max?: number;
       step?: number;
+      /** the control text options; digits render ungrouped unless a host overrides them */
+      format?: Intl.NumberFormatOptions;
       disabled?: boolean;
       readOnly?: boolean;
     }>(),
@@ -44,6 +47,7 @@
       min: undefined,
       max: undefined,
       step: undefined,
+      format: () => ({ useGrouping: false }),
       disabled: false,
       readOnly: false,
     },
