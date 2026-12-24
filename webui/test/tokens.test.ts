@@ -269,6 +269,12 @@ const KIT_PRIMITIVE_VARS = [
   "waterfall-size",
   "waterfall-level",
   "waterfall-tick",
+  "segmented-control-indicator-left",
+  "segmented-control-indicator-right",
+  "segmented-control-indicator-top",
+  "segmented-control-indicator-bottom",
+  "segmented-control-indicator-width",
+  "segmented-control-indicator-height",
 ];
 
 test("every var(--x) a kit component references is a registered token", () => {

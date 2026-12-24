@@ -503,14 +503,16 @@ test("boardOf: a mixed row names its own board; a scoped row falls back to the v
   assert.equal(boardOf(task({}), "main"), "main");
 });
 
-test("board view carries the search seat: one input, a scope chip that rides the query", () => {
+test("board view carries the search seat: one input, a scope choice that rides the query", () => {
   const boardVue = readFileSync(join(uiRoot, "..", "harness", "kanban", "ui", "Board.vue"), "utf8");
   assert.match(boardVue, /class="board-search"/, "the filter seat");
   assert.match(boardVue, /aria-label="filter cards"/, "the seat is labelled");
-  assert.match(boardVue, /@click="toggleScope"/, "the scope chip flips the scope");
-  assert.match(boardVue, /scope === "all" \? "all boards" : "this board"/, "the chip says which scope is live");
+  assert.match(boardVue, /@update:model-value="setScope"/, "the scope seat is the kit's segmented control");
+  assert.match(boardVue, /\{ value: "board", label: "this board" \}/, "the scoped option names itself");
+  assert.match(boardVue, /\{ value: "all", label: "all boards" \}/, "the mixed option names itself");
   // the scope UI is GATED on the query.
-  assert.match(boardVue, /v-if="filtering"[\s\S]{0,120}board-scope-chip/, "the scope chip renders only while a query runs");
+  assert.match(boardVue, /<SegmentedControl[\s\S]{0,60}?v-if="filtering"[\s\S]{0,60}?class="board-scope"/, "the scope seat renders only while a query runs");
+  assert.match(boardVue, /\.board\.narrow:has\(\.board-scope\) \.board-switch-count \{[\s\S]{0,30}?display: none;/, "the narrow rule keys on the live scope control, not the retired chip");
   assert.match(boardVue, /const filtering = computed\(\(\) => query\.value\.trim\(\) !== ""\)/, "one predicate for the chip + the count");
   assert.match(boardVue, /watch\(query,/, "clearing the seat returns the read to this board");
   assert.match(boardVue, /const visibleTasks = computed\(\(\) => filterTasks\(tasks\.value, query\.value\)\)/, "the grid renders the filtered list");
@@ -1015,7 +1017,7 @@ test("the board and its drawer render their action seats on the kit", () => {
   }
 
   // every seat is the kit's, form submits included through the wrapper's type prop
-  assert.equal((boardVue.match(/<BandButton/g) ?? []).length, 17, "band + lane + card + lane-rename, lane-default and the board/column submit seats all ride the kit");
+  assert.equal((boardVue.match(/<BandButton/g) ?? []).length, 16, "band + lane + card + lane-rename, lane-default and the board/column submit seats all ride the kit (the scope choice rides the segmented control)");
   assert.equal((drawerVue.match(/<BandButton/g) ?? []).length, 13, "the drawer's seats ride the kit");
   for (const [name, src] of [["Board.vue", boardVue], ["DetailDrawer.vue", drawerVue]]) {
     const natives = src.match(/<button/g) ?? [];
@@ -1031,8 +1033,7 @@ test("the board and its drawer render their action seats on the kit", () => {
   const names = [
     "save the new name",
     "keep the old name",
-    "filtering every board - click to filter this board only",
-    "filtering this board - click to filter every board",
+    "filter scope",
     "open the linked conversation",
     "close",
     "edit title",
@@ -1047,8 +1048,8 @@ test("the board and its drawer render their action seats on the kit", () => {
   assert.match(boardVue, /:label="`new card in \$\{BOARD_STATUSES\[i\]\}`"/, "and so is every lane's create seat");
   assert.match(boardVue, /:label="`move to \$\{step\(BOARD_STATUSES\[i\], -1\)\}`"/, "the card's move seats keep their names");
 
-  // the kit owns the states: a pressed toggle is aria-pressed, a disabled seat aria-disabled
-  assert.match(boardVue, /:pressed="scope === 'all'"/, "the scope chip reports its pressed state through the kit");
+  // the kit owns the states: the scope choice is the kit's segmented control, a disabled seat aria-disabled
+  assert.match(boardVue, /<SegmentedControl[\s\S]{0,160}?label="filter scope"[\s\S]{0,160}?:options="SCOPE_OPTIONS"/, "the scope choice rides the kit's segmented control");
   assert.match(boardVue, /\.col-fold-btn\[aria-disabled="true"\]/, "the narrowed fold seat dims through the kit's disabled law");
   assert.match(drawerVue, /\.comment-send\[aria-disabled="true"\]/, "the empty reply seat dims through the same law");
 

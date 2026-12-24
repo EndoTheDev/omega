@@ -48,17 +48,13 @@
           class="board-search"
           placeholder="filter cards"
           aria-label="filter cards" />
-        <BandButton
+        <SegmentedControl
           v-if="filtering"
-          class="board-scope-chip"
-          :class="{ on: scope === 'all' }"
-          :pressed="scope === 'all'"
-          :label="scope === 'all'
-            ? 'filtering every board - click to filter this board only'
-            : 'filtering this board - click to filter every board'"
-          @click="toggleScope">
-          {{ scope === "all" ? "all boards" : "this board" }}
-        </BandButton>
+          class="board-scope"
+          label="filter scope"
+          :model-value="scope"
+          :options="SCOPE_OPTIONS"
+          @update:model-value="setScope" />
       </template>
     </TabBand>
     <p
@@ -348,6 +344,7 @@
   import KitAutocomplete from "~/components/ui/KitAutocomplete.vue";
   import KitInput from "~/components/ui/KitInput.vue";
   import KitSelect from "~/components/ui/KitSelect.vue";
+  import SegmentedControl from "~/components/ui/SegmentedControl.vue";
   import KitTextarea from "~/components/ui/KitTextarea.vue";
   import DetailDrawer from "./board/DetailDrawer.vue";
   import { cardMenuItems } from "./board/cardMenu";
@@ -425,6 +422,11 @@
   // the filter seat: ONE input, TWO scopes.
   const query = ref("");
   const scope = ref<SearchScope>("board");
+  // the two scopes are the segmented control's data.
+  const SCOPE_OPTIONS = [
+    { value: "board", label: "this board" },
+    { value: "all", label: "all boards" },
+  ];
   const visibleTasks = computed(() => filterTasks(tasks.value, query.value));
   // the scope UI exists only while the seat holds a query.
   const filtering = computed(() => query.value.trim() !== "");
@@ -487,17 +489,19 @@
     fetchBoard();
   }
 
-  function toggleScope() {
-    scope.value = scope.value === "all" ? "board" : "all";
+  function setScope(next: string): void {
+    const want: SearchScope = next === "all" ? "all" : "board";
+    if (want === scope.value) return;
+    scope.value = want;
     selected.value = null; // the drawer's card belongs to the other scope
     fetchBoard();
   }
 
-  // the scope chip only RENDERS while a query runs, so an emptied seat must fall back to
+  // the scope only RENDERS while a query runs, so an emptied seat must fall back to
   // this board rather than leave a stale all-boards scope behind.
   watch(query, (q) => {
     if (q.trim() !== "" || scope.value === "board") return;
-    toggleScope();
+    setScope("board");
   });
 
   // create board: the empty state's only control.
@@ -1518,9 +1522,9 @@
     font-size: 10.5px;
     opacity: 0.5;
   }
-  /* a NARROW pane with a live filter: the width where "title + chip + count | filter + chip"
-     cannot all be one row, so the count drops. */
-  .board.narrow:has(.board-scope-chip) .board-switch-count {
+  /* a NARROW pane with a live filter: the width where "title + selector + count | filter +
+     scope choice" cannot all be one row, so the count drops. */
+  .board.narrow:has(.board-scope) .board-switch-count {
     display: none;
   }
   /* the rename seat takes the selector's place. */
@@ -1550,17 +1554,9 @@
   .board-search::placeholder {
     opacity: 0.5;
   }
-  /* the scope chip: the family.band-tool look, tightened, and no wrap. */
-  .board-scope-chip {
-    flex: none;
-    font-size: 10.5px;
-    padding: 0 5px;
+  /* the scope seat rides the shared segmented control: no local paint, no wrap. */
+  .board-scope {
     white-space: nowrap;
-  }
-  .board-scope-chip.on {
-    background: var(--z1-raised);
-    font-weight: 600;
-    opacity: 0.95;
   }
   .board-empty {
     flex: 1;

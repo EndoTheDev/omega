@@ -1,30 +1,30 @@
 <template>
   <!--
-    omega webui: THE TOGGLE PILL.
-    The pill carries NO armed state and NO confirm label any more, so that shape cannot
-    come back through the shared component: one activation emits exactly one intent and
-    the host applies it.
-    The consequence text that used to gate the second click now rides the pill's title
+    omega webui: THE TOGGLE PILL - the row switch, now the foundation's Switch through
+    SwitchControl. The pill carries NO armed state and NO confirm label, so that shape
+    cannot come back through the shared component: one activation emits exactly one
+    intent and the host applies it.
+    The consequence text that used to gate the second click rides the switch's title
     (`hint`) - readable on hover, never a gate - and it is folded into the accessible
     name: a screen reader never sees a title tooltip, so `:aria-label="label"` alone
     left the consequence (module dependents, registry exclusions) unheard.
-    No:checked prop exists for Vue's prop diff to skip, so the stale-arm trap stays
-    structurally dead.
+    The host's `state` is the only value this wrapper reads; there is no `checked` prop
+    for Vue's prop diff to skip, so the stale-arm trap stays structurally dead, and the
+    `on` class rides the switch so the host's own paint hooks keep working.
   -->
-  <button
-    type="button"
+  <SwitchControl
     class="toggle-pill"
     :class="{ on: state }"
+    :checked="state"
     :disabled="disabled"
     :aria-label="accessibleName"
     :title="accessibleName"
-    @click="emit('click')">
-    <span class="toggle-pill-thumb"></span>
-  </button>
+    @update:checked="emit('click')" />
 </template>
 
 <script setup lang="ts">
   import { computed } from "vue";
+  import SwitchControl from "./SwitchControl.vue";
 
   const props = withDefaults(
     defineProps<{
@@ -42,42 +42,9 @@
     props.hint ? `${props.label} - ${props.hint}` : props.label,
   );
 
+  // ONE activation, ONE intent: the kit reports the flip it wants, the host toggles its
+  // own live state - the wrapper never holds a next value.
   const emit = defineEmits<{
     (e: "click"): void;
   }>();
 </script>
-
-<style scoped>
-  /* the pill: the MCP tab's toggle, byte-for-byte. */
-  .toggle-pill {
-    width: 26px;
-    height: 15px;
-    padding: 0;
-    border: 1px solid color-mix(in srgb, currentcolor 30%, transparent);
-    border-radius: 8px;
-    background: transparent;
-    position: relative;
-    cursor: pointer;
-    flex-shrink: 0;
-  }
-  .toggle-pill:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
-  .toggle-pill-thumb {
-    position: absolute;
-    top: 1px;
-    left: 1px;
-    width: 11px;
-    height: 11px;
-    border-radius: 50%;
-    background: var(--text-dim);
-  }
-  .toggle-pill.on {
-    border-color: var(--accent);
-  }
-  .toggle-pill.on .toggle-pill-thumb {
-    left: 12px;
-    background: var(--accent);
-  }
-</style>

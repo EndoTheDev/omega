@@ -473,17 +473,21 @@ test("app.vue binds the tab from the tabs manifest, never a hardcoded import", (
 
 // the SFC wiring (shape pins) ------------------------------------
 
-test("the band carries the three toggles plus the clear action, aria-pressed throughout", () => {
+test("the band carries the segmented scope, the two toggles plus the clear action, aria-pressed throughout", () => {
   assert.ok(sfc.includes('title="Logs"'), "the universal band");
-  assert.ok(sfc.includes('class="band-tool obs-chip obs-scope"'), "the session scope chip");
+  assert.match(
+    sfc,
+    /<SegmentedControl[\s\S]{0,200}?class="obs-scope"[\s\S]{0,200}?label="log scope"/,
+    "the session scope seat is the kit's segmented control",
+  );
   assert.ok(sfc.includes('label="toggle errors only"'), "the errors-only chip");
   assert.ok(sfc.includes('class="band-tool obs-chip obs-tail"'), "the tail view chip");
   assert.ok(sfc.includes('class="band-tool obs-chip obs-clear"'), "the clear action");
   assert.ok(!sfc.includes('aria-pressed="clear'), "clear is an action, never a toggle");
   assert.ok(sfc.includes(':disabled="tailOpen || !events.length"'), "nothing to clear in the tail view");
   assert.ok(sfc.includes(':disabled="!session"'), "a shell with no open session cannot scope");
-  // three toggle bindings in the band + the strip's ONE binding repeated per source chip
-  assert.equal(sfc.split(':pressed=').length - 1, 4, "every toggle says its state; no others do");
+  // two toggle bindings in the band + the strip's ONE binding repeated per source chip
+  assert.equal(sfc.split(':pressed=').length - 1, 3, "every toggle says its state; no others do");
 });
 
 test("the source strip is one toggle per source, multi-select", () => {

@@ -21,14 +21,15 @@
               :disabled="!editor.creating"
               placeholder="my-job" />
           </label>
-          <label class="cron-editor-field">
+          <div class="cron-editor-field">
             <span>kind</span>
-            <KitSelect
-              v-model="editor.draft.kind"
-              :options="KIND_OPTIONS"
+            <SegmentedControl
+              class="cron-kind"
               label="kind"
-              drop="down" />
-          </label>
+              :model-value="editor.draft.kind"
+              :options="KIND_OPTIONS"
+              @update:model-value="setEditorKind" />
+          </div>
           <label
             v-if="editor.draft.kind === 'cron'"
             class="cron-editor-field">
@@ -46,14 +47,15 @@
               :min="1"
               placeholder="5" />
           </label>
-          <label class="cron-editor-field">
+          <div class="cron-editor-field">
             <span>deliver</span>
-            <KitSelect
-              v-model="editor.draft.deliver"
-              :options="DELIVER_OPTIONS"
+            <SegmentedControl
+              class="cron-deliver"
               label="deliver"
-              drop="down" />
-          </label>
+              :model-value="editor.draft.deliver"
+              :options="DELIVER_OPTIONS"
+              @update:model-value="setEditorDeliver" />
+          </div>
           <label
             v-if="editor.draft.deliver === 'append-to-file'"
             class="cron-editor-field">
@@ -416,6 +418,7 @@
   import KitNumber from "~/components/ui/KitNumber.vue";
   import KitSelect from "~/components/ui/KitSelect.vue";
   import KitTextarea from "~/components/ui/KitTextarea.vue";
+  import SegmentedControl from "~/components/ui/SegmentedControl.vue";
   import { isNarrowWidth } from "./narrow";
   import { openContextMenu } from "~/composables/contextMenu";
   import { openConfigDocument } from "~/composables/configDocument";
@@ -708,6 +711,17 @@
     { value: "interval", label: "interval" },
   ];
   const DELIVER_OPTIONS = DELIVER_TARGETS.map((t) => ({ value: t, label: t }));
+
+  // the two segmented picks write the draft through typed setters: the wire vocabulary
+  // stays the closed list, so a stray value can never enter the draft.
+  function setEditorKind(value: string): void {
+    if (!editor.value) return;
+    editor.value.draft.kind = value === "interval" ? "interval" : "cron";
+  }
+  function setEditorDeliver(value: string): void {
+    if (!editor.value) return;
+    if ((DELIVER_TARGETS as readonly string[]).includes(value)) editor.value.draft.deliver = value;
+  }
 
   // the suggestions' rows: the whole registry, filtered by the suggestions field itself.
   function fieldOptions(field: ComboField): FieldOption[] {
