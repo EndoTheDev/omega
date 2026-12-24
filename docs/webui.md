@@ -903,7 +903,9 @@ SPA bundles only the parts the kit uses.
   (`textarea`), `KitCheckbox.vue` (`checkbox`, a boolean or an array v-model
   with `value`), `KitSelect.vue` (`select`), `KitAutocomplete.vue`
   (`autocomplete`, the suggestions field: options while typing, or a plain
-  text field when the host filters its own list).
+  text field when the host filters its own list; the kit filters `label` and
+  `keywords` only, so the wrapper maps each option's `value` and `hint` into
+  its keywords - typing a word of the hint or the value still matches).
   `SplitButton.vue` - one pressable control with two parts and a thin divider
   inside, both parts the foundation's `Button` (the New button: left starts a
   chat, right opens the list; both stay in the Tab order and press on their

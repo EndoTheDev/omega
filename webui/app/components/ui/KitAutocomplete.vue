@@ -8,7 +8,7 @@
   -->
   <Autocomplete
     :model-value="modelValue"
-    :items="items"
+    :items="kitItems"
     :open-on-focus="openOnFocus"
     :loop="loop"
     :disabled="disabled"
@@ -68,6 +68,14 @@
     value: string;
     label?: string;
     hint?: string;
+    keywords?: string[];
+    disabled?: boolean;
+  }
+
+  interface KitItem {
+    value: string;
+    label: string;
+    keywords: string[];
     disabled?: boolean;
   }
 
@@ -75,6 +83,7 @@
     value: string;
     label: string;
     hint: string;
+    keywords: string[];
     disabled: boolean;
   }
 
@@ -114,6 +123,20 @@
     ),
   );
 
+  // the kit's filter reads `label` and `keywords` only; the value and the hint
+  // must still match, as the hand-drawn value-or-hint filter did.
+  const kitItems = computed<KitItem[]>(() =>
+    options.value.map((option) => {
+      const label = option.label ?? option.value;
+      const keywords = [option.value, option.hint ?? "", ...(option.keywords ?? [])].filter(
+        (word, index, all) => word.length > 0 && all.indexOf(word) === index,
+      );
+      return option.disabled
+        ? { value: option.value, label, keywords, disabled: true }
+        : { value: option.value, label, keywords };
+    }),
+  );
+
   const hintOf = computed(() => {
     const map = new Map<string, string>();
     for (const option of options.value) {
@@ -130,18 +153,25 @@
           value: entry,
           label: entry,
           hint: hintOf.value.get(entry) ?? "",
+          keywords: [entry],
           disabled: false,
         });
         continue;
       }
       if (!entry || typeof entry !== "object") continue;
-      const item = entry as { value?: unknown; label?: unknown; disabled?: boolean };
+      const item = entry as {
+        value?: unknown;
+        label?: unknown;
+        keywords?: unknown;
+        disabled?: boolean;
+      };
       if (item.value === undefined) continue;
       const value = String(item.value);
       rows.push({
         value,
         label: typeof item.label === "string" ? item.label : value,
         hint: hintOf.value.get(value) ?? "",
+        keywords: Array.isArray(item.keywords) ? item.keywords.map(String) : [],
         disabled: !!item.disabled,
       });
     }

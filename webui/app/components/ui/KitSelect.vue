@@ -58,7 +58,7 @@
 </template>
 
 <script setup lang="ts" generic="V extends string | number">
-  import { computed, ref, useAttrs } from "vue";
+  import { computed, useAttrs } from "vue";
   import {
     Select,
     SelectContent,
@@ -118,17 +118,9 @@
     whiteSpace: "nowrap",
   } as const;
 
-  const trigger = ref<HTMLElement | null>(null);
-
   function onPick(value: V) {
     emit("update:modelValue", value);
   }
-
-  function focus() {
-    trigger.value?.querySelector("button")?.focus();
-  }
-
-  defineExpose({ focus });
 </script>
 
 <style scoped>

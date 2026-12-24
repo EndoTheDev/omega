@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRenderer, createSSRApp, defineComponent, h, nextTick, ssrContextKey } from "vue";
+import { createRenderer, createSSRApp, defineComponent, h, nextTick, ref, ssrContextKey } from "vue";
 import { renderToString } from "vue/server-renderer";
 import vue from "@vitejs/plugin-vue";
 import { createServer, type ViteDevServer } from "vite";
@@ -77,6 +77,7 @@ describe("the field wrappers stand on the kit parts", () => {
     assert.match(kitSelect, /<SelectItem[\s\S]*?#render="sp"[\s\S]*?<li[\s\S]*?v-bind="sp\.props"/);
     assert.match(kitSelect, /emit\("update:modelValue", value\)/);
     assert.doesNotMatch(kitSelect, /<select[\s>]/);
+    assert.doesNotMatch(kitSelect, /trigger\.value|defineExpose/, "no dead focus path in the wrapper");
   });
 
   it("KitAutocomplete is the foundation's Autocomplete", () => {
@@ -173,9 +174,29 @@ interface HostNode {
   parent: HostNode | null;
   style: Record<string, unknown>;
   listeners: Map<string, Array<(event: unknown) => void>>;
+  attrs: Map<string, string>;
+  value: string;
+  focused: boolean;
+  getAttribute(name: string): string | null;
+  isConnected: boolean;
 }
 
-// the kit's ref bindings read the element's nodeType and attach native listeners to it
+interface FakeEvent {
+  key: string;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+  defaultPrevented: boolean;
+  preventDefault(): void;
+  stopPropagation(): void;
+  composedPath(): unknown[];
+  target: unknown;
+  currentTarget: unknown;
+}
+
+// the kit's ref bindings read the element's nodeType; its popup reads isConnected,
+// closest and the document; its controls read getAttribute and focus
 const fakeNodeGlobal = {
   ELEMENT_NODE: 1,
   TEXT_NODE: 3,
@@ -185,15 +206,116 @@ const fakeNodeGlobal = {
 };
 (globalThis as Record<string, unknown>)["Node"] ??= fakeNodeGlobal;
 
+class FakeElement {}
+class FakeHTMLElement extends FakeElement {}
+class FakeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+const docEvents = new Map<string, Array<(event: unknown) => void>>();
+const windowStub = {
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  innerWidth: 1280,
+  innerHeight: 800,
+  devicePixelRatio: 1,
+  visualViewport: {
+    width: 1280,
+    height: 800,
+    offsetTop: 0,
+    offsetLeft: 0,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  },
+};
+
+const docStub = {
+  defaultView: windowStub,
+  addEventListener: (name: string, fn: (event: unknown) => void) => {
+    const list = docEvents.get(name) ?? [];
+    list.push(fn);
+    docEvents.set(name, list);
+  },
+  removeEventListener: (name: string, fn: (event: unknown) => void) => {
+    const list = docEvents.get(name) ?? [];
+    const at = list.indexOf(fn);
+    if (at >= 0) list.splice(at, 1);
+  },
+  activeElement: null as HostNode | null,
+  createElement: (type: string) => hostNode(type),
+  documentElement: null as HostNode | null,
+  body: null as HostNode | null,
+  scrollingElement: null as HostNode | null,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  hasFocus: () => true,
+  getSelection: () => null,
+};
+
+const globalStubs = globalThis as Record<string, unknown>;
+globalStubs["HTMLElement"] ??= FakeHTMLElement;
+globalStubs["Element"] ??= FakeElement;
+globalStubs["SVGElement"] ??= FakeElement;
+for (const name of [
+  "HTMLFieldSetElement",
+  "HTMLInputElement",
+  "HTMLButtonElement",
+  "HTMLTextAreaElement",
+  "HTMLSelectElement",
+  "HTMLFormElement",
+  "HTMLDivElement",
+  "HTMLSpanElement",
+  "HTMLLIElement",
+  "HTMLUListElement",
+]) {
+  globalStubs[name] ??= FakeHTMLElement;
+}
+globalStubs["document"] ??= docStub;
+globalStubs["window"] ??= windowStub;
+globalStubs["navigator"] ??= { userAgent: "node", platform: "Linux", maxTouchPoints: 0 };
+globalStubs["getComputedStyle"] ??= () =>
+  new Proxy(
+    { getPropertyValue: () => "", getPropertyPriority: () => "" } as Record<string | symbol, unknown>,
+    { get: (target, key) => (key in target ? target[key] : "") },
+  );
+globalStubs["ResizeObserver"] ??= FakeObserver;
+globalStubs["MutationObserver"] ??= FakeObserver;
+globalStubs["IntersectionObserver"] ??= FakeObserver;
+globalStubs["requestAnimationFrame"] ??= (cb: (time: number) => void) =>
+  setTimeout(() => cb(Date.now()), 0);
+globalStubs["cancelAnimationFrame"] ??= (id: number) => clearTimeout(id);
+globalStubs["matchMedia"] ??= () => ({
+  matches: false,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  addListener: () => {},
+  removeListener: () => {},
+});
+
+function matchesSimple(node: HostNode, selector: string): boolean {
+  for (const part of selector.split(",").map((s) => s.trim())) {
+    if (!part) continue;
+    const m = part.match(/^([a-zA-Z][\w-]*)?(?:\[([\w-]+)(?:="([^"]*)")?\])?$/);
+    if (!m) continue;
+    const [, tag, name, value] = m;
+    if (!tag && !name) continue;
+    if (tag && node.tagName !== tag.toUpperCase()) continue;
+    if (name) {
+      const got = node.getAttribute(name);
+      if (got === null) continue;
+      if (value !== undefined && got !== value) continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 function hostNode(type: string): HostNode {
   const nodeType = type === "#text" ? 3 : type === "#comment" ? 8 : 1;
   const listeners = new Map<string, Array<(event: unknown) => void>>();
-  const doc = {
-    defaultView: {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  };
-  const node: HostNode = {
+  const node: HostNode = Object.assign(Object.create(FakeHTMLElement.prototype) as HostNode, {
     type,
     tagName: type.toUpperCase(),
     nodeType,
@@ -201,9 +323,16 @@ function hostNode(type: string): HostNode {
     children: [],
     text: "",
     parent: null,
-    style: { setProperty: () => {}, removeProperty: () => {} },
+    style: {
+      setProperty: () => {},
+      removeProperty: () => {},
+      getPropertyValue: () => "",
+      getPropertyPriority: () => "",
+    },
     listeners,
-  };
+    attrs: new Map<string, string>(),
+    focused: false,
+  });
   let fieldValue = "";
   Object.defineProperty(node, "value", {
     configurable: true,
@@ -214,43 +343,111 @@ function hostNode(type: string): HostNode {
     },
   });
   Object.assign(node, {
-    ownerDocument: doc,
+    ownerDocument: docStub,
     form: null,
     defaultValue: "",
     selectionStart: null,
-    get parentElement() {
-      return node.parent && node.parent.nodeType === 1 ? node.parent : null;
+    getAttribute: (name: string) => {
+      const own = node.attrs.get(name);
+      if (own !== undefined) return own;
+      const prop = node.props[name];
+      return prop !== undefined && prop !== null && typeof prop !== "function" && typeof prop !== "object"
+        ? String(prop)
+        : null;
     },
-    getAttribute: () => null,
-    setAttribute: () => {},
-    removeAttribute: () => {},
-    hasAttribute: () => false,
+    setAttribute: (name: string, value: unknown) => {
+      node.attrs.set(name, String(value));
+    },
+    removeAttribute: (name: string) => {
+      node.attrs.delete(name);
+    },
+    hasAttribute: (name: string) => node.attrs.has(name) || node.props[name] !== undefined,
+    toggleAttribute: (name: string, force?: boolean) => {
+      const on = force ?? !node.attrs.has(name);
+      if (on) node.attrs.set(name, "");
+      else node.attrs.delete(name);
+    },
+    getRootNode: () => docStub,
+    isContentEditable: false,
+    scrollTop: 0,
+    scrollLeft: 0,
     addEventListener: (name: string, fn: (event: unknown) => void) => {
       const list = listeners.get(name) ?? [];
       list.push(fn);
       listeners.set(name, list);
     },
+    dispatchEvent: () => true,
     removeEventListener: (name: string, fn: (event: unknown) => void) => {
       const list = listeners.get(name) ?? [];
       const at = list.indexOf(fn);
       if (at >= 0) list.splice(at, 1);
     },
-    contains: () => false,
-    matches: () => false,
-    closest: () => null,
-    focus: () => {},
-    blur: () => {},
+    contains: (other: unknown) => {
+      let cur = other as HostNode | null;
+      while (cur) {
+        if (cur === node) return true;
+        cur = cur.parent;
+      }
+      return false;
+    },
+    matches: (selector: string) => matchesSimple(node, selector),
+    closest: (selector: string) => {
+      let cur: HostNode | null = node;
+      while (cur) {
+        if (cur.tagName && matchesSimple(cur, selector)) return cur;
+        cur = cur.parent;
+      }
+      return null;
+    },
+    focus: () => {
+      node.focused = true;
+      docStub.activeElement = node;
+    },
+    blur: () => {
+      node.focused = false;
+      if (docStub.activeElement === node) docStub.activeElement = null;
+    },
     select: () => {},
     setSelectionRange: () => {},
     scrollIntoView: () => {},
+    scrollTo: () => {},
+    getBoundingClientRect: () => ({
+      top: 0,
+      left: 0,
+      bottom: 20,
+      right: 100,
+      width: 100,
+      height: 20,
+      x: 0,
+      y: 0,
+    }),
+    getClientRects: () => [],
+  });
+  Object.defineProperty(node, "parentElement", {
+    configurable: true,
+    get: () => (node.parent && node.parent.nodeType === 1 ? node.parent : null),
+  });
+  Object.defineProperty(node, "isConnected", {
+    configurable: true,
+    get: () => {
+      let cur: HostNode | null = node;
+      while (cur) {
+        if (cur === docStub.body || cur === docStub.documentElement) return true;
+        cur = cur.parent;
+      }
+      return false;
+    },
   });
   return node;
 }
+docStub.documentElement = hostNode("html");
+docStub.body = hostNode("body");
+docStub.scrollingElement = docStub.documentElement;
 
 const renderer = createRenderer<HostNode, HostNode>({
   createElement: (type) => hostNode(type),
-  createText: (text) => ({ ...hostNode("#text"), text }),
-  createComment: (text) => ({ ...hostNode("#comment"), text }),
+  createText: (text) => Object.assign(hostNode("#text"), { text }),
+  createComment: (text) => Object.assign(hostNode("#comment"), { text }),
   setText: (node, text) => {
     node.text = text;
   },
@@ -345,6 +542,28 @@ async function ssr(
   return renderToString(createSSRApp({ render: () => h(component as never, props, slots as never) }));
 }
 
+function appFor(parent: unknown): { root: HostNode; unmount: () => void } {
+  const app = renderer.createApp(parent as never);
+  app.provide(ssrContextKey, { modules: new Set<string>() });
+  app.config.warnHandler = () => {};
+  app.config.errorHandler = () => {};
+  const rootNode = hostNode("#test");
+  docStub.body!.children.push(rootNode);
+  rootNode.parent = docStub.body;
+  docStub.activeElement = null;
+  app.mount(rootNode);
+  return {
+    root: rootNode,
+    unmount: () => {
+      app.unmount();
+      const at = docStub.body!.children.indexOf(rootNode);
+      if (at >= 0) docStub.body!.children.splice(at, 1);
+      rootNode.parent = null;
+      docStub.activeElement = null;
+    },
+  };
+}
+
 function mount(
   component: unknown,
   props: Record<string, unknown>,
@@ -353,13 +572,83 @@ function mount(
   const parent = defineComponent({
     setup: () => () => h(component as never, props, slots as never),
   });
-  const app = renderer.createApp(parent);
-  app.provide(ssrContextKey, { modules: new Set<string>() });
-  app.config.warnHandler = () => {};
-  app.config.errorHandler = () => {};
-  const rootNode = hostNode("#test");
-  app.mount(rootNode);
-  return { root: rootNode, unmount: () => app.unmount() };
+  return appFor(parent);
+}
+
+function mountBound(
+  component: unknown,
+  initial: string,
+  props: (value: string) => Record<string, unknown>,
+): { root: HostNode; unmount: () => void; value: () => string; emitted: string[] } {
+  const model = ref(initial);
+  const emitted: string[] = [];
+  const parent = defineComponent({
+    setup: () => () =>
+      h(component as never, {
+        ...props(model.value),
+        "onUpdate:modelValue": (value: string) => {
+          emitted.push(value);
+          model.value = value;
+        },
+      }),
+  });
+  return { ...appFor(parent), value: () => model.value, emitted };
+}
+
+const settle = async (): Promise<void> => {
+  await nextTick();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  await nextTick();
+};
+
+const hasClass = (node: HostNode, name: string): boolean =>
+  typeof node.props.class === "string" && node.props.class.split(/\s+/).includes(name);
+
+function keyEvent(node: HostNode, key: string): FakeEvent {
+  const event: FakeEvent = {
+    key,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    defaultPrevented: false,
+    preventDefault() {
+      event.defaultPrevented = true;
+    },
+    stopPropagation: () => {},
+    composedPath: () => [node],
+    target: node,
+    currentTarget: node,
+  };
+  return event;
+}
+
+// a keydown bubbles from the focused element up to the document, where the kit dismisses
+async function pressKey(node: HostNode, key: string): Promise<void> {
+  const event = keyEvent(node, key);
+  let current: HostNode | null = node;
+  while (current) {
+    event.currentTarget = current;
+    for (const fn of current.listeners.get("keydown") ?? []) fn(event);
+    const handler = current.props.onKeydown;
+    for (const fn of Array.isArray(handler) ? handler : [handler]) {
+      if (typeof fn === "function") fn(event);
+    }
+    current = current.parent;
+  }
+  event.currentTarget = docStub;
+  for (const fn of docEvents.get("keydown") ?? []) fn(event);
+  await nextTick();
+}
+
+async function typeInto(node: HostNode, text: string): Promise<void> {
+  node.value = text;
+  const event = keyEvent(node, "");
+  const handler = node.props.onInput;
+  for (const fn of Array.isArray(handler) ? handler : [handler]) {
+    if (typeof fn === "function") fn(event);
+  }
+  await nextTick();
 }
 
 async function fire(
@@ -585,8 +874,121 @@ describe("the wrappers mounted", () => {
     assert.doesNotMatch(html, /role="option"/, "a closed suggestions list renders no rows");
     assert.match(html, /role="combobox"/);
     const src = kitAutocomplete;
-    assert.match(src, /:items="items"/, "the options are handed to the primitive as data");
+    assert.match(src, /:items="kitItems"/, "the options are handed to the primitive as data");
+    assert.match(
+      src,
+      /const keywords = \[option\.value, option\.hint \?\? "", \.\.\.\(option\.keywords \?\? \[\]\)\]/,
+      "the kit filters label + keywords only, so the value and the hint ride the keywords",
+    );
+    assert.match(
+      src,
+      /keywords: Array\.isArray\(item\.keywords\) \? item\.keywords\.map\(String\) : \[\]/,
+      "the rendered row carries the keywords too",
+    );
     assert.match(src, /v-if="options\.length"/, "no options, no popup - a search filtering its own list stays plain");
     assert.match(src, /function rowsOf\(entries: readonly unknown\[\] \| undefined\)/, "the filtered list is rendered through the kit's items");
+  });
+});
+
+describe("the wrappers keep the kit's keyboard law", () => {
+  it("KitSelect opens on ArrowDown, walks arrows/Home/End, picks on Enter and hands focus back on Escape", async () => {
+    const C = await load("KitSelect.vue");
+    const m = mountBound(C, "b", (value) => ({
+      modelValue: value,
+      label: "window in days",
+      options: [
+        { value: "a", label: "7 days" },
+        { value: "b", label: "30 days" },
+        { value: "c", label: "all time" },
+      ],
+    }));
+    const trigger = () => find(m.root, (n) => n.props.role === "combobox");
+    const popup = () => find(docStub.body!, (n) => hasClass(n, "model-pop"));
+    const rows = () => (popup() ? findAll(popup()!, (n) => n.props.role === "option") : []);
+    const highlighted = () => rows().find((row) => row.attrs.has("data-highlighted"));
+
+    assert.ok(trigger(), "the kit trigger renders");
+    assert.equal(String(trigger()!.props["aria-expanded"]), "false");
+    assert.equal(rows().length, 0, "no rows while closed");
+
+    await pressKey(trigger()!, "ArrowDown");
+    await settle();
+    assert.equal(String(trigger()!.props["aria-expanded"]), "true", "ArrowDown opens the list");
+    assert.equal(rows().length, 3, "the list renders the three options");
+    assert.equal(textOf(highlighted() ?? rows()[0]!), "30 days", "the current value starts highlighted");
+    assert.equal(docStub.activeElement, highlighted(), "the highlighted row owns focus (one row at a time)");
+
+    await pressKey(highlighted()!, "ArrowDown");
+    await settle();
+    assert.equal(textOf(highlighted()!), "all time", "ArrowDown moves the highlight down");
+    await pressKey(highlighted()!, "ArrowUp");
+    await settle();
+    assert.equal(textOf(highlighted()!), "30 days", "ArrowUp moves it back");
+    await pressKey(highlighted()!, "Home");
+    await settle();
+    assert.equal(textOf(highlighted()!), "7 days", "Home jumps to the first row");
+    await pressKey(highlighted()!, "End");
+    await settle();
+    assert.equal(textOf(highlighted()!), "all time", "End jumps to the last row");
+
+    await pressKey(highlighted()!, "Enter");
+    await settle();
+    assert.deepEqual(m.emitted, ["c"], "Enter picks the highlighted row and emits its value");
+    assert.equal(m.value(), "c", "the host model holds the picked value");
+    assert.equal(String(trigger()!.props["aria-expanded"]), "false", "a pick closes the list");
+    assert.equal(rows().length, 0, "the popup leaves the page");
+    assert.equal(docStub.activeElement, trigger(), "a pick hands focus back to the chip");
+
+    await pressKey(trigger()!, "ArrowDown");
+    await settle();
+    assert.equal(textOf(highlighted()!), "all time", "a reopened list highlights the new value");
+    await pressKey(highlighted()!, "Escape");
+    await settle();
+    assert.equal(String(trigger()!.props["aria-expanded"]), "false", "Escape closes the list");
+    assert.equal(rows().length, 0, "the popup leaves the page on Escape");
+    assert.equal(docStub.activeElement, trigger(), "Escape hands focus back to the chip");
+    assert.deepEqual(m.emitted, ["c"], "Escape picks nothing");
+    m.unmount();
+  });
+
+  it("KitAutocomplete matches an option by its hint and its value, and Escape keeps the typed text", async () => {
+    const C = await load("KitAutocomplete.vue");
+    const m = mountBound(C, "", (value) => ({
+      modelValue: value,
+      "aria-label": "agent",
+      items: [
+        { value: "cody", label: "cody", hint: "worker of the factory" },
+        { value: "vera", label: "vera", hint: "reviewer of the cards" },
+        { value: "agent-7", label: "Worker", hint: "runs the jobs" },
+      ],
+    }));
+    const input = find(m.root, (n) => n.type === "input");
+    const popup = () => find(docStub.body!, (n) => hasClass(n, "kit-autocomplete-pop"));
+    const rows = () => (popup() ? findAll(popup()!, (n) => n.type === "li") : []);
+
+    assert.ok(input, "the kit renders the native input");
+    assert.equal(String(input!.props["aria-expanded"]), "false");
+
+    // a word of the hint, not of the label: the kit filters label + keywords only
+    await typeInto(input!, "factory");
+    await settle();
+    assert.equal(String(input!.props["aria-expanded"]), "true", "typing opens the suggestions");
+    assert.ok(popup(), "the popup renders on the page");
+    assert.equal(rows().length, 1, "the hint word matches the one option whose label does not carry it");
+    assert.match(textOf(rows()[0]!), /cody/);
+    assert.match(textOf(rows()[0]!), /worker of the factory/);
+
+    // the raw value matches too, where the label differs
+    await typeInto(input!, "agent-7");
+    await settle();
+    assert.equal(rows().length, 1, "the value matches an option whose label differs");
+    assert.match(textOf(rows()[0]!), /Worker/);
+
+    await pressKey(input!, "Escape");
+    await settle();
+    assert.equal(String(input!.props["aria-expanded"]), "false", "Escape closes the suggestions");
+    assert.equal(popup() ?? null, null, "the popup leaves the page");
+    assert.equal(m.value(), "agent-7", "the typed text stays the value");
+    m.unmount();
   });
 });
