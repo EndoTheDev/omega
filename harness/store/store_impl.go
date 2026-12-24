@@ -190,18 +190,15 @@ func openStore(dsn string) (*Store, error) {
 }
 
 // openIndexDB opens the derived index with the pragmas every pooled connection needs: WAL
-// mode for concurrent readers plus one writer across processes, and a busy timeout so a
-// second writer waits instead of failing. The index declares no foreign keys - lineage
-// lives in the session files and the store enforces it on the write path - so no FK
-// pragma rides here.
+// mode for concurrent readers plus one writer across processes, a busy timeout so a
+// second writer waits instead of failing, and immediate transactions so a writer takes
+// the lock at BEGIN and waits out that same timeout. A deferred transaction that reads
+// first and upgrades to a write answers SQLITE_BUSY at once when another writer
+// committed in between, and no busy timeout can wait that out. The index declares no
+// foreign keys - lineage lives in the session files and the store enforces it on the
+// write path - so no FK pragma rides here.
 func openIndexDB(dsn string) (*sql.DB, error) {
-	dsnParams := dsn
-	switch {
-	case !strings.Contains(dsn, "?"):
-		dsnParams += "?_journal_mode=WAL&_busy_timeout=5000"
-	case !strings.Contains(dsn, "_journal_mode="):
-		dsnParams += "&_journal_mode=WAL&_busy_timeout=5000"
-	}
+	dsnParams := withOpenPragmas(dsn)
 	db, err := sql.Open("sqlite", dsnParams)
 	if err != nil {
 		return nil, err
@@ -214,6 +211,27 @@ func openIndexDB(dsn string) (*sql.DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+// withOpenPragmas adds the DSN parameters openIndexDB requires, keeping any the caller
+// already set.
+func withOpenPragmas(dsn string) string {
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	for _, kv := range [][2]string{
+		{"_journal_mode", "WAL"},
+		{"_busy_timeout", "5000"},
+		{"_txlock", "immediate"},
+	} {
+		if strings.Contains(dsn, kv[0]+"=") {
+			continue
+		}
+		dsn += sep + kv[0] + "=" + kv[1]
+		sep = "&"
+	}
+	return dsn
 }
 
 // Close closes the underlying database and every agent home store this one opened.

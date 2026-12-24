@@ -150,15 +150,61 @@ func (s *Store) ensureIndexSchema() error {
 	if err := s.ensureSessionColumns(); err != nil {
 		return err
 	}
-	// Standalone FTS tables have no 'rebuild': repopulate the label/summary index from
-	// the rows on every open. One row per session, so the cost is a scan we already pay.
-	// The error is NOT discarded: a silent failure here degrades label and summary search
-	// with nothing in the log to say why.
-	if _, err := s.db.Exec(`DELETE FROM sessions_fts;
-INSERT INTO sessions_fts(session_id, label, summary) SELECT id, label, summary FROM sessions;`); err != nil {
+	return s.repairLabelIndex()
+}
+
+// repairLabelIndex rebuilds the standalone label/summary index when its row count
+// disagrees with the sessions table. The triggers in indexSchema keep it in sync on
+// every write, so an open over a consistent index only reads - a reader mounting the
+// home beside a live writer must not queue on that writer's lock. The repopulate still
+// covers the two states the triggers cannot: an index created empty beside rows an
+// earlier binary wrote (it had no triggers), and a crash between a sessions write and
+// its trigger.
+func (s *Store) repairLabelIndex() error {
+	ctx := context.Background()
+	drifted, err := labelIndexDrifted(ctx, s.db)
+	if err != nil || !drifted {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: repopulate label index: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	// The transaction waited for the writer lock: re-check, another open may have
+	// repaired the index while this one waited.
+	if drifted, err = labelIndexDrifted(ctx, tx); err != nil || !drifted {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions_fts`); err != nil {
+		return fmt.Errorf("store: repopulate label index: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO sessions_fts(session_id, label, summary) SELECT id, label, summary FROM sessions`); err != nil {
+		return fmt.Errorf("store: repopulate label index: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: repopulate label index: %w", err)
 	}
 	return nil
+}
+
+// rowQuerier is what both *sql.DB and *sql.Tx offer a single-row read.
+type rowQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// labelIndexDrifted reports whether the label/summary index holds a different number of
+// rows than the sessions table: one row per session is the index's shape.
+func labelIndexDrifted(ctx context.Context, q rowQuerier) (bool, error) {
+	var sessions, indexed int
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&sessions); err != nil {
+		return false, fmt.Errorf("store: count sessions: %w", err)
+	}
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions_fts`).Scan(&indexed); err != nil {
+		return false, fmt.Errorf("store: count label index: %w", err)
+	}
+	return sessions != indexed, nil
 }
 
 // ensureSessionColumns adds the additive session columns a previous binary's index
@@ -354,6 +400,11 @@ func (s *Store) pruneVanished(ctx context.Context, present map[string]bool) erro
 		return err
 	}
 	rows.Close()
+	if len(gone) == 0 {
+		// Nothing to prune: an open over a home with no vanished session takes no
+		// write lock at all.
+		return nil
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
