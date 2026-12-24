@@ -678,6 +678,9 @@ body {
 }
 .dock-tabs::-webkit-scrollbar { display: none; }
 .dock-tabs.empty { flex: 1; } /* spacer: the empty pane's × hugs the right */
+/* the kit's Tabs root wraps the tablist only for its state: display: contents keeps the
+   .dock-tabs row the strip's own flex child, so the .dock-tabbar geometry never moves */
+.dock-tabs-root { display: contents; }
 .dock-tab {
   position: relative;
   display: flex;
