@@ -1,13 +1,23 @@
 <template>
   <!--
     omega webui: THE small window beside a mark. The foundation's Popover owns the role,
-    the anchoring, Escape and the outside press; omega's tokens paint the panel.
+    the anchoring, Escape and the outside press; omega's tokens paint the panel. When the
+    mark is inside the wrapper (`#trigger`), it is the kit's own trigger so a press on it
+    toggles the panel instead of reading as an outside press.
   -->
   <Popover
     :open="open"
     :modal="modal"
     :dismissible="dismissible"
     @update:open="onOpen">
+    <PopoverTrigger v-if="$slots.trigger">
+      <template #render="tp">
+        <slot
+          name="trigger"
+          :props="tp.props"
+          :state="tp.state" />
+      </template>
+    </PopoverTrigger>
     <PopoverContent
       :anchor="anchor"
       :side="side"
@@ -36,7 +46,7 @@
 </template>
 
 <script setup lang="ts">
-  import { Popover, PopoverContent } from "@ui-sdk/vue/popover";
+  import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/vue/popover";
 
   type PopoverAnchor =
     | string

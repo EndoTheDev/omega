@@ -149,10 +149,12 @@
     display: flex;
     gap: 8px;
     font-size: 10.5px;
+    font-family: var(--mono);
     color: var(--text-dim);
     opacity: 0.65;
   }
   .notif-toasts .notif-kind {
+    font-family: var(--mono);
     font-size: 12px;
     color: var(--text-dim);
     opacity: 0.7;

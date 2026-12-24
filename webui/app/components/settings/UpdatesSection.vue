@@ -224,18 +224,6 @@
   .updates-btn.primary {
     border-color: var(--accent);
   }
-  .updates-confirm {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 8px;
-    border: 1px solid var(--stroke);
-    border-radius: var(--r-chip);
-  }
-  .updates-confirm p {
-    margin: 0;
-    color: var(--text);
-  }
   .updates-receipt {
     margin: 0;
     color: var(--text-dim);

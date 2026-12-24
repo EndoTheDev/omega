@@ -186,6 +186,7 @@
             :open="confirmingDelete"
             aria-label="confirm card delete"
             actions-class="drawer-confirm-actions"
+            return-focus=".drawer-delete"
             @cancel="disarmDelete">
             <template #body>
               <p class="drawer-confirm-text">{{ deleteConfirmLabel }}</p>
@@ -449,11 +450,6 @@
     opacity: 1;
     border-color: color-mix(in srgb, currentcolor 45%, transparent);
     font-weight: 600;
-  }
-  .drawer-confirm {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
   }
   .drawer-confirm-text {
     margin: 0;

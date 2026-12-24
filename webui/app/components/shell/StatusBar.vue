@@ -10,153 +10,8 @@
         One click opens the panel - the connection list above the health facts.
         The dot is the state (ok / down, plus offline for a stale cached list);
         the name is the label, and it sheds on narrow while the dot never does.
+        The button is the kit popover's own trigger, so a press on it toggles the panel.
       -->
-      <BandButton
-        class="seg seg-btn health"
-        :label="`Connection: ${instanceName}`"
-        :title="`${instanceName} - click for connections and server health`"
-        aria-haspopup="dialog"
-        :aria-expanded="healthOpen"
-        @click="toggleHealth">
-        <span
-          class="dot"
-          :class="[healthy ? 'ok' : 'down', { offline }]"
-          aria-hidden="true" />
-        <span class="hide-sm">{{ instanceName }}</span>
-      </BandButton>
-      <WorkspaceSelect
-        :workspace="workdir"
-        variant="bar"
-        @update:workspace="$emit('update:workdir', $event)" />
-    </div>
-
-    <div class="zone right">
-      <!--
-        the OPEN SESSION's pending calls: the count is the focused chat's own
-        transcript, never a machine-wide number.
-      -->
-      <template v-if="shows('pending')">
-      <BandButton
-        v-if="pending > 0"
-        class="seg seg-btn pending hide-sm"
-        :label="`${pending} pending tool calls, focus the session pane`"
-        :title="`${pending} pending tool calls in the open session - click to focus the pane`"
-        @click="$emit('focus-pending')">
-        {{ pending }} pending
-      </BandButton>
-      </template>
-      <!-- every metric zone: the kit glyph carries the meaning, and the label word rides
-           the zone as ITS OWN hover title AND accessible name. The source order below IS
-           the bar's order, left to right, and the version closes it. -->
-      <!--
-        the context piece: the total current context over the model's window, one figure
-        and its fill. The first number is the active branch's latest completed run
-        (provider-reported, so the fixed opening is in it); before the first reply it is
-        the wire estimate, marked with "~". The window follows, then the flat fill and the
-        percent - the fill and the percent both read that one first number.
-        Spent left the bar: it rides this piece's hover and accessible name, with the
-        chat's call count, so hiding the piece hides the spent figure with it.
-      -->
-      <template v-if="shows('context')">
-      <span
-        v-if="meterPercent != null"
-        class="seg hide-sm ctx-meter"
-        :title="contextTitle"
-        :aria-label="contextTitle">
-        <Icon name="context" />
-        <span class="ctx-used">{{ usedText }}</span>
-        <span class="ctx-window">/ {{ formatCtx }} -</span>
-        <span
-          class="meter-track"
-          aria-hidden="true">
-          <span
-            class="meter-fill"
-            :style="{ width: meterPercent + '%' }" />
-        </span>
-        <span class="meter-pct">{{ meterPercent }}%</span>
-      </span>
-      </template>
-
-      <template v-if="shows('cache')">
-      <!-- the provider's own figure, and NO row when it reported none: a slot reading
-           "not reported" is noise on the bar -->
-      <span
-        v-if="cachePercent != null"
-        class="seg hide-sm"
-        :title="METRIC_LABEL.cache"
-        :aria-label="METRIC_LABEL.cache">
-        <Icon name="cache" />
-        <span>{{ formatCacheShare(cachePercent) }}</span>
-      </span>
-      </template>
-      <template v-if="shows('speed')">
-      <span
-        v-if="tokensPerSecond"
-        class="seg hide-sm"
-        :title="METRIC_LABEL.speed"
-        :aria-label="METRIC_LABEL.speed">
-        <Icon name="speed" />
-        <span>{{ tokensPerSecond }}</span>
-      </span>
-      </template>
-      <template v-if="shows('messages')">
-      <span class="seg hide-sm">
-        <span
-          v-if="streaming"
-          class="streaming-seg"
-          >streaming</span
-        >
-        <span v-else>{{ messageCount }} messages</span>
-      </span>
-      </template>
-      <template v-if="shows('throughput')">
-      <span
-        v-if="streaming && liveDeltasPerSecond"
-        class="seg hide-sm"
-        :title="METRIC_LABEL.liveRate"
-        :aria-label="METRIC_LABEL.liveRate">
-        <Icon name="throughput" />
-        <span>{{ liveDeltasPerSecond }}</span>
-      </span>
-      <span
-        v-else-if="lastChunksPerSecond"
-        class="seg hide-sm"
-        :title="METRIC_LABEL.throughput"
-        :aria-label="METRIC_LABEL.throughput">
-        <Icon name="throughput" />
-        <span>{{ lastChunksPerSecond }}</span>
-      </span>
-      </template>
-      <UpdateChip />
-
-      <!--
-        the version LAST: the rightmost thing on the bar, and its hover names the
-        focused session's hash. The cap rides the inner span, never this.seg: a display
-        declaration here would out-rule .hide-sm and put the build back on the narrow bar
-        (the seg itself stays flex + hide-sm).
-      -->
-      <template v-if="shows('version')">
-      <!--
-        the BUNDLE beside the server's version: this page's own build stamp, which /health
-        can never speak for (it describes the server, not the tab). When the server serves a
-        different bundle the segment reads `stale <sha>` - the mismatch at a glance.
-      -->
-      <span
-        v-if="bundle.page"
-        class="seg hide-sm build-seg"
-        :class="{ stale: bundle.stale }"
-        :title="bundleTitle(bundle)"
-        :aria-label="`Bundle build: ${bundleText(bundle)}`">
-        <span class="build-text">{{ bundleText(bundle) }}</span>
-      </span>
-      <span
-        v-if="version"
-        class="seg hide-sm"
-        :title="versionTitle">
-        <span class="build-text">{{ shortVersion(version) }}</span>
-      </span>
-      </template>
-
       <KitPopover
         :open="healthOpen"
         anchor=".statusbar .seg.seg-btn.health"
@@ -167,6 +22,19 @@
         content-class="health-pop"
         aria-label="server health detail"
         @update:open="healthOpen = $event">
+        <template #trigger="tp">
+          <BandButton
+            v-bind="tp.props"
+            class="seg seg-btn health"
+            :label="`Connection: ${instanceName}`"
+            :title="`${instanceName} - click for connections and server health`">
+            <span
+              class="dot"
+              :class="[healthy ? 'ok' : 'down', { offline }]"
+              aria-hidden="true" />
+            <span class="hide-sm">{{ instanceName }}</span>
+          </BandButton>
+        </template>
         <!--
           the connection list: who this page is talking to, and the saved rows one
           click away. The list is settings' write surface - this panel only reads
@@ -330,6 +198,138 @@
           <span>socket {{ socket }}</span>
         </div>
       </KitPopover>
+      <WorkspaceSelect
+        :workspace="workdir"
+        variant="bar"
+        @update:workspace="$emit('update:workdir', $event)" />
+    </div>
+
+    <div class="zone right">
+      <!--
+        the OPEN SESSION's pending calls: the count is the focused chat's own
+        transcript, never a machine-wide number.
+      -->
+      <template v-if="shows('pending')">
+      <BandButton
+        v-if="pending > 0"
+        class="seg seg-btn pending hide-sm"
+        :label="`${pending} pending tool calls, focus the session pane`"
+        :title="`${pending} pending tool calls in the open session - click to focus the pane`"
+        @click="$emit('focus-pending')">
+        {{ pending }} pending
+      </BandButton>
+      </template>
+      <!-- every metric zone: the kit glyph carries the meaning, and the label word rides
+           the zone as ITS OWN hover title AND accessible name. The source order below IS
+           the bar's order, left to right, and the version closes it. -->
+      <!--
+        the context piece: the total current context over the model's window, one figure
+        and its fill. The first number is the active branch's latest completed run
+        (provider-reported, so the fixed opening is in it); before the first reply it is
+        the wire estimate, marked with "~". The window follows, then the flat fill and the
+        percent - the fill and the percent both read that one first number.
+        Spent left the bar: it rides this piece's hover and accessible name, with the
+        chat's call count, so hiding the piece hides the spent figure with it.
+      -->
+      <template v-if="shows('context')">
+      <span
+        v-if="meterPercent != null"
+        class="seg hide-sm ctx-meter"
+        :title="contextTitle"
+        :aria-label="contextTitle">
+        <Icon name="context" />
+        <span class="ctx-used">{{ usedText }}</span>
+        <span class="ctx-window">/ {{ formatCtx }} -</span>
+        <span
+          class="meter-track"
+          aria-hidden="true">
+          <span
+            class="meter-fill"
+            :style="{ width: meterPercent + '%' }" />
+        </span>
+        <span class="meter-pct">{{ meterPercent }}%</span>
+      </span>
+      </template>
+
+      <template v-if="shows('cache')">
+      <!-- the provider's own figure, and NO row when it reported none: a slot reading
+           "not reported" is noise on the bar -->
+      <span
+        v-if="cachePercent != null"
+        class="seg hide-sm"
+        :title="METRIC_LABEL.cache"
+        :aria-label="METRIC_LABEL.cache">
+        <Icon name="cache" />
+        <span>{{ formatCacheShare(cachePercent) }}</span>
+      </span>
+      </template>
+      <template v-if="shows('speed')">
+      <span
+        v-if="tokensPerSecond"
+        class="seg hide-sm"
+        :title="METRIC_LABEL.speed"
+        :aria-label="METRIC_LABEL.speed">
+        <Icon name="speed" />
+        <span>{{ tokensPerSecond }}</span>
+      </span>
+      </template>
+      <template v-if="shows('messages')">
+      <span class="seg hide-sm">
+        <span
+          v-if="streaming"
+          class="streaming-seg"
+          >streaming</span
+        >
+        <span v-else>{{ messageCount }} messages</span>
+      </span>
+      </template>
+      <template v-if="shows('throughput')">
+      <span
+        v-if="streaming && liveDeltasPerSecond"
+        class="seg hide-sm"
+        :title="METRIC_LABEL.liveRate"
+        :aria-label="METRIC_LABEL.liveRate">
+        <Icon name="throughput" />
+        <span>{{ liveDeltasPerSecond }}</span>
+      </span>
+      <span
+        v-else-if="lastChunksPerSecond"
+        class="seg hide-sm"
+        :title="METRIC_LABEL.throughput"
+        :aria-label="METRIC_LABEL.throughput">
+        <Icon name="throughput" />
+        <span>{{ lastChunksPerSecond }}</span>
+      </span>
+      </template>
+      <UpdateChip />
+
+      <!--
+        the version LAST: the rightmost thing on the bar, and its hover names the
+        focused session's hash. The cap rides the inner span, never this.seg: a display
+        declaration here would out-rule .hide-sm and put the build back on the narrow bar
+        (the seg itself stays flex + hide-sm).
+      -->
+      <template v-if="shows('version')">
+      <!--
+        the BUNDLE beside the server's version: this page's own build stamp, which /health
+        can never speak for (it describes the server, not the tab). When the server serves a
+        different bundle the segment reads `stale <sha>` - the mismatch at a glance.
+      -->
+      <span
+        v-if="bundle.page"
+        class="seg hide-sm build-seg"
+        :class="{ stale: bundle.stale }"
+        :title="bundleTitle(bundle)"
+        :aria-label="`Bundle build: ${bundleText(bundle)}`">
+        <span class="build-text">{{ bundleText(bundle) }}</span>
+      </span>
+      <span
+        v-if="version"
+        class="seg hide-sm"
+        :title="versionTitle">
+        <span class="build-text">{{ shortVersion(version) }}</span>
+      </span>
+      </template>
     </div>
   </footer>
 </template>
@@ -703,30 +703,18 @@
   }
 
   const healthOpen = ref(false);
-  function toggleHealth() {
-    healthOpen.value = !healthOpen.value;
-  }
   // OPEN the poll with the panel, CLOSE it with the panel: a shut panel costs no traffic.
   // A page that cannot see the home's network opens no batch at all.
   watch([healthOpen, honestStates], ([open, honest]) => {
     if (open && honest) statusPoll.start(statusRows.value);
     else statusPoll.stop();
   });
-  // outside click closes it (the WorkspaceSelect / ModelSelect family)
-  function onDocClick(e: MouseEvent) {
-    if (!healthOpen.value) return;
-    if (!(e.target instanceof Element) || !e.target.closest(".health-pop, .health")) {
-      healthOpen.value = false;
-    }
-  }
   onMounted(() => {
-    document.addEventListener("mousedown", onDocClick);
     window.addEventListener(INSTANCE_CHANGED_EVENT, onInstancesChanged);
     window.addEventListener(RUNTIME_CONFIG_READY, onRuntimeReady);
     void refreshInstances();
   });
   onBeforeUnmount(() => {
-    document.removeEventListener("mousedown", onDocClick);
     window.removeEventListener(INSTANCE_CHANGED_EVENT, onInstancesChanged);
     window.removeEventListener(RUNTIME_CONFIG_READY, onRuntimeReady);
     statusPoll.stop();
@@ -829,19 +817,5 @@
   .dot.offline {
     background: var(--text-dim);
     opacity: 0.6;
-  }
-  /*
-   * the squeeze: below 480px the panel spans the bar instead of a 280px card
-   * anchored at its left edge, so a 340px window keeps the whole sheet inside
-   * the viewport (the name already sheds with .hide-sm). The panel stays a child
-   * of the bar - absolute, not fixed - so it opens directly above it at every
-   * width and never needs viewport math.
-   */
-  @media (max-width: 480px) {
-    .health-pop {
-      left: 8px;
-      right: 8px;
-      width: auto;
-    }
   }
 </style>

@@ -1649,17 +1649,26 @@
   /** the reset action's arm: the FIRST click asks, the second applies */
   const resetArmed = ref(false);
   const configBusy = ref(false);
+  /** the chip's left/bottom corner, the shared menu's anchor */
+  const configAnchor = ref<{ x: number; y: number } | null>(null);
+  /** true while the reset row's own close is on its way through the watcher */
+  let armSurvivesClose = false;
 
   // The chip and all three actions act on the main config.yaml: the page's one document.
   const configTargetLabel = "main config.yaml";
   const configChipHint = computed(() => `config file actions - ${configTargetLabel}`);
 
+  // A dismissal (Escape, an outside press) disarms the reset; the reset row's own close
+  // keeps the arm so the next open of the chip menu asks `confirm: reset all?`.
   watch(contextMenuOpen, (open) => {
-    if (!open) configMenuOpen.value = false;
+    if (open) return;
+    configMenuOpen.value = false;
+    if (armSurvivesClose) armSurvivesClose = false;
+    else resetArmed.value = false;
   });
 
-  function toggleConfigMenu(e?: MouseEvent) {
-    const rows: ContextMenuEntry[] = [
+  function configRows(): ContextMenuEntry[] {
+    return [
       {
         id: "config:reset",
         label: resetArmed.value ? "confirm: reset all?" : "reset to default",
@@ -1679,15 +1688,21 @@
         run: () => void onEditYaml(),
       },
     ];
+  }
+
+  function openConfigMenu(): boolean {
+    const at = configAnchor.value;
+    if (!at) return false;
+    const opened = openContextMenu(at.x, at.y, configRows(), { caption: configTargetLabel });
+    configMenuOpen.value = opened;
+    return opened;
+  }
+
+  function toggleConfigMenu(e?: MouseEvent) {
     const target = e?.currentTarget;
     const r = target instanceof HTMLElement ? target.getBoundingClientRect() : null;
-    const opened = openContextMenu(
-      r ? r.right : 0,
-      r ? r.bottom : 0,
-      rows,
-      { caption: configTargetLabel },
-    );
-    configMenuOpen.value = opened;
+    configAnchor.value = r ? { x: r.left, y: r.bottom } : { x: 0, y: 0 };
+    openConfigMenu();
   }
 
   function closeConfigMenu() {
@@ -1700,6 +1715,7 @@
   async function onResetToDefaults() {
     if (!resetArmed.value) {
       resetArmed.value = true;
+      armSurvivesClose = true;
       return;
     }
     resetArmed.value = false;

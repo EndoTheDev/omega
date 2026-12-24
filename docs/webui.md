@@ -52,12 +52,12 @@ light | dark` (`ThemeMode`, composables/omega.ts) plus `theme:<name>`
   `:root` value, its light-ladder value where the light block overrides
   it, its kind (`color`, `radius`, `shadow`, `font`, `layout`), and
   whether a user theme may override it. The overridable half is exactly
-  the `api/themes.go` `themeTokenKeys` allowlist (15 keys: the thirteen
-  color tokens including `warn`, plus the two layer shadows; the kit's
-  `--ui-text-dim` is one of them and its value is `var(--text-dim)`, so
-  the kit inherits the app gray instead of a second copy); radii, the
-  type sizes, the families and `--menubar-h` are structural and never
-  overridable.
+  the `api/themes.go` `themeTokenKeys` allowlist (16 keys: the fourteen
+  color tokens - including `warn` and the modal backdrop's `--scrim` -
+  plus the two layer shadows; the kit's `--ui-text-dim` is one of them and
+  its value is `var(--text-dim)`, so the kit inherits the app gray instead
+  of a second copy); radii, the type sizes, the families and `--menubar-h`
+  are structural and never overridable.
   Primitives read the bridge (`cssVar()`); styles name the same tokens,
   and `webui/test/tokens.test.ts` pins both directions - a `main.css`
   rename or a Go allowlist change without the bridge is a red test, and
@@ -924,22 +924,35 @@ SPA bundles only the parts the kit uses.
   surface serves anchored menus through `openContextMenu(x, y, rows, { caption })`
   (the pane actions and the settings config menu name their target in the
   caption line). `KitAlertDialog.vue` - the window that asks, built on the
-  foundation's `AlertDialog` (modal role, focus trap and return, Escape
-  answers cancel); public props: `open`, `title`, `ariaLabel`, `description`,
-  `contentClass`, `titleClass`, `actionsClass`, `maxWidth`, `initialFocus`,
-  `dismissible`; slots: `description`, `body`, `actions`.
+  foundation's `AlertDialog` (modal role, focus trap, Escape answers
+  cancel). The box sizes to its content (`width`/`height: fit-content`,
+  centred by `inset: 0; margin: auto`) with the `--scrim` veil; focus starts
+  inside and returns on the kit's `open-change-complete` seam, to the
+  element that had focus when the window opened or to the `returnFocus`
+  target (selector, element or function) when the surface replaced that
+  element while the window was up; public props: `open`, `title`,
+  `ariaLabel`, `description`, `contentClass`, `titleClass`, `actionsClass`,
+  `maxWidth`, `initialFocus`, `dismissible`, `returnFocus`; slots:
+  `description`, `body`, `actions`.
   `KitDialog.vue` - the dialog window, built on the foundation's `Dialog`
   with the same focus return and an `inline` mode for drawers seated in the
-  page's own layout (the mobile drawer and the board detail drawer); public
-  props: `open`, `modal`, `closeOnOutsidePress`, `dismissible`, `inline`,
-  `keepMounted`, `backdrop`, `title`, `contentClass`, `ariaLabel`,
-  `initialFocus`, `finalFocus`, `persistentElements`; a `surface` slot lets a
-  styled surface render its own root with the kit's props.
+  page's own layout (the mobile drawer and the board detail drawer). A
+  surface places itself (the command palette keeps its 420px under the top
+  bar); `centered` opts into a viewport-centred box that fits its content.
+  Public props: `open`, `modal`, `closeOnOutsidePress`, `dismissible`,
+  `inline`, `keepMounted`, `backdrop`, `centered`, `title`, `contentClass`,
+  `ariaLabel`, `initialFocus`, `finalFocus`, `persistentElements`,
+  `returnFocus`; a `surface` slot lets a styled surface render its own root
+  with the kit's props.
   `KitPopover.vue` - the small window beside a mark, built on the
   foundation's `Popover` (anchored by selector, point or element; the health
-  segments' connection/health panel is the first surface); public props:
-  `open`, `anchor`, `side`, `align`, `sideOffset`, `collisionPadding`,
-  `modal`, `dismissible`, `contentClass`, `ariaLabel`.
+  segments' connection/health panel is the first surface). When the mark is
+  inside the wrapper, a `#trigger` slot renders it with the kit's
+  `PopoverTrigger` props (`v-bind="tp.props"`), so a press on the mark
+  toggles the panel instead of reading as an outside press and the kit owns
+  `aria-haspopup`/`aria-expanded`; public props: `open`, `anchor`, `side`,
+  `align`, `sideOffset`, `collisionPadding`, `modal`, `dismissible`,
+  `contentClass`, `ariaLabel`; slot: `trigger`.
   `KitToast.vue` - the messages that fade out, built on the foundation's
   `Toast` region, toast and close parts; the store keeps the dwell and the
   durable notifications row. `Icon.vue` - the icon wrapper (lucide by name,

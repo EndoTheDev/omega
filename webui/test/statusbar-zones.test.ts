@@ -155,7 +155,7 @@ describe("the bar's zones and the closed clickable set", () => {
 
   it("the version is the LAST item on the bar, the bundle right before it", () => {
     const bar = statusBar();
-    const right = bar.slice(bar.indexOf('class="zone right"'), bar.indexOf('class="health-pop"'));
+    const right = bar.slice(bar.indexOf('class="zone right"'), bar.indexOf("</footer>"));
     const segs = [...right.matchAll(/class="(seg[^"]*)"/g)].map((m) => m[1]);
     assert.deepEqual(
       segs.slice(-2),
@@ -174,7 +174,7 @@ describe("the bar's zones and the closed clickable set", () => {
 
   it("reads left to right: the context piece, cache, tok/s, messages, ch/s, version", () => {
     const bar = statusBar();
-    const right = bar.slice(bar.indexOf('class="zone right"'), bar.indexOf('class="health-pop"'));
+    const right = bar.slice(bar.indexOf('class="zone right"'), bar.indexOf("</footer>"));
     const order = [
       'class="seg hide-sm ctx-meter"',
       'METRIC_LABEL.cache',
@@ -203,16 +203,18 @@ describe("the bar's zones and the closed clickable set", () => {
 
   it("the clickable set is CLOSED: workdir, health, pending - nothing else", () => {
     const bar = statusBar();
-    // the bar's own buttons: everything before the open panel. A button INSIDE the
-    // open panel (the connection switches) is panel content, not a bar segment.
-    const segments = bar.slice(0, bar.indexOf('class="health-pop"'));
+    // the bar's own buttons: the template minus the open panel's body. A button INSIDE
+    // the open panel (the connection switches) is panel content, not a bar segment.
+    const panelAt = bar.indexOf('<div class="hp-conn">');
+    const panelEnd = bar.indexOf("</KitPopover>");
+    const panel = bar.slice(panelAt, panelEnd);
+    const segments = bar.slice(0, panelAt) + bar.slice(panelEnd);
     const buttons = [...segments.matchAll(/<BandButton[\s\S]*?class="([^"]*)"/g)].map((m) => m[1]);
     assert.deepEqual(
       buttons.sort(),
       ["seg seg-btn health", "seg seg-btn pending hide-sm"],
       "exactly the health + pending segments are buttons (workdir rides the picker component)",
     );
-    const panel = bar.slice(bar.indexOf('class="health-pop"'));
     const panelButtons = [...panel.matchAll(/<BandButton[\s\S]*?class="([^"]*)"/g)].map((m) => m[1]);
     assert.ok(panelButtons.length > 0, "the panel carries its own buttons");
     for (const cls of panelButtons) {
@@ -526,12 +528,15 @@ describe("the health popover", () => {
 
   it("opens from the health segment through the kit popover and names its role + state to AT", () => {
     const bar = statusBar();
-    assert.match(bar, /aria-haspopup="dialog"/);
-    assert.match(bar, /:aria-expanded="healthOpen"/);
     assert.match(bar, /import KitPopover from "\.\.\/ui\/KitPopover\.vue"/);
     assert.match(bar, /<KitPopover[\s\S]{0,400}content-class="health-pop"[\s\S]{0,200}aria-label="server health detail"/);
-    assert.match(bar, /function toggleHealth\(\)/);
-    assert.match(bar, /closest\("\.health-pop, \.health"\)/, "an outside click closes it");
+    assert.match(
+      bar,
+      /<template #trigger="tp">\s*<BandButton\s+v-bind="tp\.props"\s+class="seg seg-btn health"/,
+      "the health segment is the kit popover's own trigger (aria-haspopup / aria-expanded ride tp.props)",
+    );
+    assert.doesNotMatch(bar, /function toggleHealth\(\)/, "the kit trigger owns the toggle - no hand-rolled flip");
+    assert.doesNotMatch(bar, /closest\("\.health-pop, \.health"\)/, "the kit popover owns the outside press");
   });
 
   it("carries the five ruled facts - and never invents a value it has no source for", () => {

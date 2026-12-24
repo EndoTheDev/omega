@@ -1,13 +1,16 @@
 <template>
   <!--
     omega webui: THE window that asks. The foundation's AlertDialog owns the role, the
-    modal focus trap, Escape (the no-change answer) and the focus return; omega's tokens
-    paint it through the confirm-dialog seats.
+    modal focus trap and return, and Escape (the no-change answer); omega's tokens
+    paint it through the confirm-dialog seats. The box sizes to its content and centres in
+    the viewport; focus returns to the opener after the kit's close completes, since the
+    opener may be a control the surface replaced while the question was up.
   -->
   <AlertDialog
     :open="open"
     :dismissible="dismissible"
-    @update:open="onOpen">
+    @update:open="onOpen"
+    @open-change-complete="onComplete">
     <AlertDialogBackdrop
       class="kit-alert-backdrop"
       @click="onDismiss" />
@@ -43,7 +46,7 @@
 </template>
 
 <script setup lang="ts">
-  import { nextTick, onBeforeUnmount, watch } from "vue";
+  import { nextTick, watch } from "vue";
   import {
     AlertDialog,
     AlertDialogBackdrop,
@@ -51,6 +54,8 @@
     AlertDialogDescription,
     AlertDialogTitle,
   } from "@ui-sdk/vue/alert-dialog";
+
+  type FocusTarget = string | HTMLElement | (() => HTMLElement | null | undefined);
 
   const props = withDefaults(
     defineProps<{
@@ -68,6 +73,9 @@
       /** a dialog element by default, so Enter never fires the primary action by accident */
       initialFocus?: "auto" | "content" | "none" | string;
       dismissible?: boolean;
+      /** where focus returns on close (selector, element or function); default: the
+       *  element that had focus when the window opened, when it is still in the page */
+      returnFocus?: FocusTarget;
     }>(),
     {
       title: undefined,
@@ -79,6 +87,7 @@
       maxWidth: undefined,
       initialFocus: "content",
       dismissible: true,
+      returnFocus: undefined,
     },
   );
 
@@ -89,33 +98,41 @@
   }>();
 
   // the window opened from a prop (a store flag, not a trigger button): remember where
-  // the focus came from and give it back when the window closes
+  // the focus came from and give it back once the kit's close has finished
   let opener: HTMLElement | null = null;
-
-  function restoreFocus() {
-    const target = opener;
-    opener = null;
-    if (!target || typeof document === "undefined") return;
-    void nextTick(() => {
-      if (target.isConnected && typeof target.focus === "function") target.focus();
-    });
-  }
 
   watch(
     () => props.open,
     (open, wasOpen) => {
-      if (open) {
-        if (typeof document !== "undefined") {
-          opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        }
-      } else if (wasOpen) {
-        restoreFocus();
-      }
+      if (!open || wasOpen) return;
+      if (typeof document === "undefined") return;
+      const active = document.activeElement;
+      opener = active instanceof HTMLElement && active !== document.body ? active : null;
     },
     { immediate: true },
   );
 
-  onBeforeUnmount(() => restoreFocus());
+  function returnTarget(): HTMLElement | null {
+    const explicit = props.returnFocus;
+    let target: HTMLElement | null | undefined;
+    if (typeof explicit === "function") target = explicit();
+    else if (typeof explicit === "string") {
+      target = typeof document === "undefined" ? null : document.querySelector<HTMLElement>(explicit);
+    } else target = explicit;
+    if (!target || !target.isConnected) target = opener;
+    opener = null;
+    return target && target.isConnected ? target : null;
+  }
+
+  // the kit's close seam: by the time the leave completes, the page is out of inert and
+  // the surface has re-rendered whatever the window replaced (a remounted opener button)
+  function onComplete(open: boolean) {
+    if (open) return;
+    void nextTick(() => {
+      const target = returnTarget();
+      if (target && typeof target.focus === "function") target.focus();
+    });
+  }
 
   function onOpen(open: boolean) {
     emit("update:open", open);
@@ -131,7 +148,7 @@
   .kit-alert-backdrop {
     position: fixed;
     inset: 0;
-    background: color-mix(in srgb, var(--z0) 55%, transparent);
+    background: var(--scrim);
     backdrop-filter: blur(2px);
   }
   .kit-alert-dialog {
@@ -139,6 +156,7 @@
     inset: 0;
     margin: auto;
     width: fit-content;
+    height: fit-content;
     max-height: calc(100vh - 48px);
     overflow-y: auto;
   }

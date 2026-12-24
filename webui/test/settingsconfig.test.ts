@@ -139,7 +139,7 @@ test("the three config actions live in the BAND, never the scroll body", () => {
   assert.match(band, /class="settings-config"/);
   assert.match(band, /class="settings-config-btn"/, "the config chip is in the band");
   assert.doesNotMatch(band, /role="menu"/, "the popup is the shared kit menu, not a local box");
-  const menu = tab.slice(tab.indexOf("function toggleConfigMenu"), tab.indexOf("function closeConfigMenu"));
+  const menu = tab.slice(tab.indexOf("function configRows"), tab.indexOf("function closeConfigMenu"));
   for (const action of ["reset to default", "export to yaml", "edit as yaml"]) {
     assert.ok(menu.includes(action), `${action} is a row of the shared config menu`);
   }
@@ -157,8 +157,8 @@ test("reset ships no client-side default set", () => {
   );
   assert.match(
     tab,
-    /if \(!resetArmed\.value\) \{\s*resetArmed\.value = true;\s*return;\s*\}/,
-    "the reset arms before it applies",
+    /if \(!resetArmed\.value\) \{\s*resetArmed\.value = true;\s*armSurvivesClose = true;\s*return;\s*\}/,
+    "the reset arms before it applies, and keeps the arm across its own menu close",
   );
   assert.match(tab, /confirm: reset all\?/, "the armed label names what the second click does");
   // never a hand-built values map (a second default set would drift)
@@ -194,9 +194,18 @@ test("edit as yaml opens a NATIVE dialog and saves through the write path", () =
 
 test("the config menu closes through the shared menu and dies with the pane", () => {
   assert.match(tab, /function toggleConfigMenu\(e\?: MouseEvent\)/);
-  assert.match(tab, /openContextMenu\(\s*r \? r\.right : 0,\s*r \? r\.bottom : 0,\s*rows,\s*\{ caption: configTargetLabel \},?\s*\)/);
+  assert.match(
+    tab,
+    /configAnchor\.value = r \? \{ x: r\.left, y: r\.bottom \} : \{ x: 0, y: 0 \}/,
+    "the menu hangs from the chip's left edge, under it",
+  );
+  assert.match(tab, /openContextMenu\(at\.x, at\.y, configRows\(\), \{ caption: configTargetLabel \}\)/);
   assert.match(tab, /configMenuOpen\.value = opened/, "the chip reports the shared menu's open state");
-  assert.match(tab, /watch\(contextMenuOpen, \(open\) => \{\s*if \(!open\) configMenuOpen\.value = false;/);
+  assert.match(
+    tab,
+    /watch\(contextMenuOpen, \(open\) => \{\s*if \(open\) return;\s*configMenuOpen\.value = false;\s*if \(armSurvivesClose\) armSurvivesClose = false;\s*else resetArmed\.value = false;/,
+    "a dismissal disarms the reset; the reset row's own close keeps the arm",
+  );
   assert.doesNotMatch(tab, /onDocumentClick/, "the shared menu owns the outside press");
 });
 

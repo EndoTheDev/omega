@@ -68,6 +68,14 @@ describe("the overlay wrappers stand on the foundation's parts", () => {
     assert.match(wrappers.alert, /initialFocus: "content"/, "a dialog element, not a primary button");
     assert.match(wrappers.alert, /@update:open="onOpen"/);
     assert.match(wrappers.alert, /if \(!open\) emit\("cancel"\)/, "Escape answers with the no-change choice");
+    assert.match(wrappers.alert, /@open-change-complete="onComplete"/, "focus returns on the kit's close-complete seam");
+    assert.match(
+      wrappers.alert,
+      /\.kit-alert-dialog \{[\s\S]{0,160}width: fit-content;[\s\S]{0,80}height: fit-content;/,
+      "the box sizes to its content - a fixed box with inset 0 must not stretch to the viewport",
+    );
+    assert.match(wrappers.alert, /background: var\(--scrim\)/, "the veil is the registered scrim token, in both themes");
+    assert.match(wrappers.alert, /returnFocus\?: FocusTarget/, "an opener the surface replaced can name its return target");
   });
 
   it("KitDialog is the foundation's Dialog with an in-place (inline) mode for drawers", () => {
@@ -80,6 +88,19 @@ describe("the overlay wrappers stand on the foundation's parts", () => {
     assert.match(wrappers.dialog, /:persistent-elements="persistentElements"/);
     assert.match(wrappers.dialog, /:inline="inline"/);
     assert.match(wrappers.dialog, /if \(!open\) emit\("close"\)/);
+    assert.doesNotMatch(
+      wrappers.dialog,
+      /\.kit-dialog-surface\[popover\]/,
+      "no centring rule on every surface - a surface that places itself (the command palette) keeps its place",
+    );
+    assert.match(wrappers.dialog, /'kit-dialog-centered': centered/, "the centred box is opt-in");
+    assert.match(
+      wrappers.dialog,
+      /\.kit-dialog-centered\[popover\] \{[\s\S]{0,160}width: fit-content;[\s\S]{0,80}height: fit-content;/,
+      "the centred box fits its content",
+    );
+    assert.match(wrappers.dialog, /@open-change-complete="onComplete"/, "focus returns on the kit's close-complete seam");
+    assert.match(wrappers.dialog, /returnFocus\?: FocusTarget/);
   });
 
   it("KitPopover is the foundation's Popover, anchored beside its mark", () => {
@@ -88,6 +109,12 @@ describe("the overlay wrappers stand on the foundation's parts", () => {
     assert.match(wrappers.popover, /<PopoverContent[\s\S]{0,220}:anchor="anchor"/);
     assert.match(wrappers.popover, /:side="side"[\s\S]{0,120}:align="align"[\s\S]{0,120}:side-offset="sideOffset"/);
     assert.match(wrappers.popover, /if \(!open\) emit\("close"\)/);
+    assert.match(wrappers.popover, /PopoverTrigger/, "a mark inside the wrapper is the kit's own trigger");
+    assert.match(
+      wrappers.popover,
+      /<PopoverTrigger v-if="\$slots\.trigger">[\s\S]{0,180}<slot\s+name="trigger"\s+:props="tp\.props"/,
+      "the #trigger slot receives the kit's trigger props",
+    );
   });
 
   it("KitToast is the foundation's Toast: region, toast, close, leaving animation", () => {
@@ -117,6 +144,7 @@ describe("the surfaces go through the wrappers, never the kit directly", () => {
     const detail = read("../harness/kanban/ui/board/DetailDrawer.vue");
     assert.match(detail, /<KitDialog\b[\s\S]{0,120}inline/);
     assert.match(detail, /<KitAlertDialog\b[\s\S]{0,160}confirm card delete/);
+    assert.match(detail, /return-focus="\.drawer-delete"/, "the confirm returns focus to the delete button it replaced");
     assert.match(read("app/components/nav/CommandPalette.vue"), /<KitDialog\b/);
     assert.match(read("app/components/shell/MobileDrawer.vue"), /<KitDialog\b[\s\S]{0,120}inline/);
     assert.match(read("app/components/shell/StatusBar.vue"), /<KitPopover\b[\s\S]{0,300}content-class="health-pop"/);
@@ -718,6 +746,60 @@ describe("the overlay wrappers mounted", () => {
     }
   });
 
+  it("KitAlertDialog returns focus to a replacement opener named by returnFocus after close completes", async () => {
+    const C = await load("KitAlertDialog.vue");
+    const opener = hostNode("button");
+    docStub.body!.append(opener);
+    const replacement = hostNode("button");
+    let cancelled = 0;
+    const open = ref(false);
+    const Parent = defineComponent({
+      setup() {
+        return () =>
+          h(
+            C as never,
+            {
+              open: open.value,
+              title: "Delete card?",
+              returnFocus: () => replacement,
+              onCancel: () => {
+                cancelled += 1;
+              },
+              "onUpdate:open": (v: boolean) => {
+                if (!v) open.value = false;
+              },
+            },
+            { actions: () => h("button", { class: "confirm-danger" }, "delete") },
+          );
+      },
+    });
+    const m = mount(Parent, {});
+    try {
+      opener.focus();
+      open.value = true;
+      await settle();
+      // the surface replaces the opener button while the question is up
+      const at = docStub.body!.children.indexOf(opener);
+      if (at >= 0) docStub.body!.children.splice(at, 1);
+      opener.parent = null;
+      docStub.body!.append(replacement);
+      const dialog = find(docStub.body!, (n) => n.props.role === "alertdialog");
+      assert.ok(dialog, "the alertdialog is up");
+      const key = keyEvent("Escape");
+      key.target = dialog;
+      key.currentTarget = dialog;
+      for (const fn of dialog!.listeners.get("keydown") ?? []) fn(key);
+      for (const fn of docEvents.get("keydown") ?? []) fn(key);
+      await settle();
+      assert.equal(cancelled, 1, "Escape answered with cancel");
+      assert.ok(docStub.activeElement === replacement, "focus returns to the replacement opener after the close completes");
+    } finally {
+      m.unmount();
+      opener.parent = null;
+      replacement.parent = null;
+    }
+  });
+
   it("KitAlertDialog renders the kit alertdialog with its question, body and choices", async () => {
     const C = await load("KitAlertDialog.vue");
     const m = mount(
@@ -777,6 +859,51 @@ describe("the overlay wrappers mounted", () => {
       assert.equal(panel!.props.role, "dialog", "the kit names the popover a dialog");
       assert.equal(panel!.props["aria-label"], "server health detail");
       assert.match(textOf(panel!), /server reachable/, "the facts render inside");
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it("KitPopover's #trigger slot is the kit trigger: aria state and a press toggle", async () => {
+    const C = await load("KitPopover.vue");
+    const open = ref(false);
+    const seen: boolean[] = [];
+    const Parent = defineComponent({
+      setup() {
+        return () =>
+          h(
+            C as never,
+            {
+              open: open.value,
+              anchor: { x: 10, y: 10 },
+              contentClass: "health-pop",
+              "onUpdate:open": (v: boolean) => {
+                seen.push(v);
+                open.value = v;
+              },
+            },
+            {
+              trigger: (tp: any) =>
+                h("button", { ...tp.props, class: "seg seg-btn health" }, "health"),
+              default: () => h("p", { class: "hp-row" }, "server reachable"),
+            },
+          );
+      },
+    });
+    const m = mount(Parent, {});
+    try {
+      await settle();
+      const mark = find(docStub.body!, (n) => classHas(n, "health") && classHas(n, "seg-btn") && classHas(n, "seg"));
+      assert.ok(mark, "the trigger slot renders its mark inside the wrapper");
+      assert.equal(mark!.props["aria-haspopup"], "dialog", "the kit names what the mark opens");
+      assert.equal(mark!.props["aria-expanded"], "false", "a shut panel reads collapsed");
+      const press = { target: mark, currentTarget: mark, preventDefault() {}, stopPropagation() {} };
+      for (const fn of mark!.listeners.get("click") ?? []) fn(press);
+      const direct = mark!.props.onClick;
+      for (const fn of Array.isArray(direct) ? direct : [direct]) if (typeof fn === "function") fn(press);
+      await settle();
+      assert.equal(seen.at(-1), true, "a press on the mark opens the kit popover");
+      assert.ok(find(docStub.body!, (n) => classHas(n, "health-pop")), "the panel is up");
     } finally {
       m.unmount();
     }
