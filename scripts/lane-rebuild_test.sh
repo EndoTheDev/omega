@@ -9,9 +9,10 @@ set -uo pipefail
 # against a health server the test owns. `taskkill` and `schtasks` are stubs that
 # record a call: a run that reaches either one touches the host, and the case fails.
 #
-# K1 the good pair: both subsystems are read from the PE headers, both images print
-#    the checkout's version, the pair replaces the folder's copies, and the run ends
-#    `done` with no real kill and no scheduled task.
+# K1 the good pair: both icon groups and subsystems are read from the PE headers, the
+#    icon object is generated before the build, both images print the checkout's
+#    version, the pair replaces the folder's copies, and the run ends `done` with no
+#    real kill and no scheduled task.
 # K2 a build without the GUI setting: the run stops at the check, replaces nothing,
 #    names the reason, and restarts the lane it stopped on the old binary.
 # K3 a foreign listener on the lane port: a process that is not the lane image stops
@@ -19,6 +20,10 @@ set -uo pipefail
 #    Two ways: a foreign row in the fixture table, and a live python socket.
 # K4 a health answer with another version than the checkout is a stop with a reason.
 # K5 a port with no listener is not a failure: the run proceeds and ends `done`.
+# K6 a console twin with no icon group stops at the check, replaces nothing, and
+#    restarts the lane it stopped on the old binary.
+# K7 a failed icon-object generation stops before the pair builds, replaces nothing,
+#    notes the tool's error, and leaves the lane it stopped down.
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root" || exit 2
@@ -83,17 +88,37 @@ short="$(git rev-parse --short=8 HEAD 2>/dev/null || true)"
 version="$tag-$short"
 
 # --- fixtures ---------------------------------------------------------------
-# Two real PE images, one per subsystem, each printing the version the script
+# Real PE images, one per subsystem, each printing the version the script
 # computes. The PE reader is the repository's own tool, built once and handed to
-# the stub, so the subsystem the check reads is a real header.
+# the stub, so the subsystem and icon-group checks read real headers. The icon
+# object is the tool's own output, linked into the marked fixtures from a
+# throwaway copy of the asset path (never into the repository).
 
-mkdir -p "$work/fixtures" "$work/src" "$work/stub"
-cat >"$work/src/go.mod" <<'EOF'
+mkdir -p "$work/fixtures" "$work/src" "$work/src-noicon" "$work/stub"
+
+(cd "$root" && "$go_bin" build -o "$work/stub/desktopicon" ./scripts/desktopicon) || {
+	echo "lane-rebuild_test: the desktopicon checker did not build" >&2
+	exit 2
+}
+
+(
+	cd "$work" &&
+		mkdir -p cmd/omega/assets &&
+		cp "$root/cmd/omega/assets/omega.ico" cmd/omega/assets/omega.ico &&
+		"$work/stub/desktopicon" -syso &&
+		cp cmd/omega/rsrc_windows_amd64.syso "$work/src/rsrc_windows_amd64.syso"
+) || {
+	echo "lane-rebuild_test: the fixture icon object did not build" >&2
+	exit 2
+}
+
+for dir in "$work/src" "$work/src-noicon"; do
+	cat >"$dir/go.mod" <<'EOF'
 module lanefixture
 
 go 1.22
 EOF
-cat >"$work/src/main.go" <<'EOF'
+	cat >"$dir/main.go" <<'EOF'
 package main
 
 import "fmt"
@@ -102,6 +127,7 @@ var stamp = "unstamped"
 
 func main() { fmt.Println("omega " + stamp) }
 EOF
+done
 
 (
 	cd "$work/src" &&
@@ -109,11 +135,16 @@ EOF
 			-o "$work/fixtures/omega-window.exe" . &&
 		"$go_bin" build -ldflags "-X main.stamp=$version" -o "$work/fixtures/omega-twin.exe" .
 ) || {
-	echo "lane-rebuild_test: the fixture images did not build" >&2
+	echo "lane-rebuild_test: the marked fixture images did not build" >&2
 	exit 2
 }
-(cd "$root" && "$go_bin" build -o "$work/stub/desktopicon" ./scripts/desktopicon) || {
-	echo "lane-rebuild_test: the desktopicon checker did not build" >&2
+(
+	cd "$work/src-noicon" &&
+		"$go_bin" build -ldflags "-H=windowsgui -X main.stamp=$version" \
+			-o "$work/fixtures/omega-window-nomark.exe" . &&
+		"$go_bin" build -ldflags "-X main.stamp=$version" -o "$work/fixtures/omega-twin-nomark.exe" .
+) || {
+	echo "lane-rebuild_test: the unmarked fixture images did not build" >&2
 	exit 2
 }
 
@@ -121,9 +152,21 @@ cat >"$work/stub/go" <<'STUB'
 #!/usr/bin/env bash
 set -uo pipefail
 # fixture go: the desktopicon runs are the real checker; the two image builds copy
-# a fixture. FIXTURE_WRONG=1 makes the window build a console image on purpose.
+# a fixture. FIXTURE_WRONG=1 makes the window build a console image on purpose;
+# FIXTURE_NOMARK_TWIN=1 makes the console twin an image with no icon group;
+# FIXTURE_SYSO_FAIL=1 makes the icon-object generation fail; the -syso run is
+# recorded instead of writing the repository's object (the marked fixtures already
+# carry it).
 if [ "${1:-}" = "run" ]; then
 	shift 2
+	if [ "${1:-}" = "-syso" ]; then
+		if [ "${FIXTURE_SYSO_FAIL:-0}" = "1" ]; then
+			echo "desktopicon: cannot write cmd/omega/rsrc_windows_amd64.syso: permission denied" >&2
+			exit 1
+		fi
+		echo "syso" >>"$FIXTURE_STEPS"
+		exit 0
+	fi
 	exec "$FIXTURE_CHECKER" "$@"
 fi
 if [ "${1:-}" = "build" ]; then
@@ -152,6 +195,11 @@ if [ "${1:-}" = "build" ]; then
 			src="$FIXTURE_WINDOW"
 		fi
 		;;
+	*)
+		if [ "${FIXTURE_NOMARK_TWIN:-0}" = "1" ]; then
+			src="$FIXTURE_TWIN_NOMARK"
+		fi
+		;;
 	esac
 	cp "$src" "$out"
 	exit $?
@@ -171,8 +219,11 @@ chmod +x "$work/stub/go" "$work/stub/taskkill" "$work/stub/schtasks"
 export FIXTURE_CHECKER="$work/stub/desktopicon"
 export FIXTURE_WINDOW="$work/fixtures/omega-window.exe"
 export FIXTURE_TWIN="$work/fixtures/omega-twin.exe"
+export FIXTURE_TWIN_NOMARK="$work/fixtures/omega-twin-nomark.exe"
 export FIXTURE_TRIP="$work/tripwire.log"
+export FIXTURE_STEPS="$work/steps.log"
 : >"$FIXTURE_TRIP"
+: >"$FIXTURE_STEPS"
 
 cat >"$work/health.py" <<'PY'
 import json
@@ -295,8 +346,11 @@ chk "K1: step 1 names the lane and its port" has "$work/k1.out" "1/7 stop (fixtu
 chk "K1: step 1 names no other pid" bash -c '! grep -E "^1/7 " "$1" | grep -qE "\b(2696|777|9001)\b"' _ "$work/k1.out"
 chk "K1: the window subsystem is read from the PE header" has "$work/k1.out" "subsystem 2 (IMAGE_SUBSYSTEM_WINDOWS_GUI)"
 chk "K1: the twin subsystem is read from the PE header" has "$work/k1.out" "subsystem 3 (IMAGE_SUBSYSTEM_WINDOWS_CUI)"
+chk "K1: the icon object is generated before the pair builds" has "$FIXTURE_STEPS" "syso"
+chk "K1: both images carry the icon group" bash -c \
+	'[ "$(grep -cF "icon group 1: 16 24 32 48 64 128 256" "$1")" -eq 2 ]' _ "$work/k1.out"
 chk "K1: both images print the checkout's version" has "$work/k1.out" \
-	"4/7 check: both images carry their subsystem and print omega $version"
+	"4/7 check: both images carry their subsystem and icon group and print omega $version"
 chk "K1: the window program replaced omega.exe" cmp -s "$work/fixtures/omega-window.exe" "$bin1/omega.exe"
 chk "K1: the console twin replaced omega.com" cmp -s "$work/fixtures/omega-twin.exe" "$bin1/omega.com"
 chk "K1: the replace line names both programs" has "$work/k1.out" \
@@ -328,6 +382,50 @@ chk "K2: the stopped lane is restarted on the old binary" has "$work/k2.out" \
 	"restart (fixture): schtasks /run /tn omega-dev-lane"
 chk "K2: nothing past the check ran" bash -c '! grep -qE "^5/7 " "$1"' _ "$work/k2.out"
 chk "K2: no process was stopped for real" hasnt "$FIXTURE_TRIP" "taskkill"
+
+# --- K6: a console twin with no icon group stops at the check -----------------
+
+bin6="$work/bin-six"
+seed_bin "$bin6"
+write_table "$work/table-six.txt" "$bin6" "4242|omega.exe|omega.exe serve|$(cygpath -m "$bin6")|8098"
+run_lane "$bin6" "$work/table-six.txt" "http://127.0.0.1:1/health" FIXTURE_NOMARK_TWIN=1 >"$work/k6.out" 2>&1
+k6_rc=$?
+
+chk "K6: the run fails" test "$k6_rc" -ne 0
+chk "K6: the last line is the reason it stopped" bash -c \
+	'case "$(tail -1 "$1")" in stop:*) exit 0 ;; *) exit 1 ;; esac' _ "$work/k6.out"
+chk "K6: the check names the twin's missing icon mark" has "$work/k6.out" \
+	"the console twin carries no icon mark"
+chk "K6: the check step is the one that failed" has "$work/k6.out" \
+	"4/7 check: the console twin carries no icon mark"
+chk "K6: bin/omega.exe was not replaced" has "$bin6/omega.exe" "old window"
+chk "K6: bin/omega.com was not replaced" has "$bin6/omega.com" "old console"
+chk "K6: the stopped lane is restarted on the old binary" has "$work/k6.out" \
+	"restart (fixture): schtasks /run /tn omega-dev-lane"
+chk "K6: nothing past the check ran" bash -c '! grep -qE "^5/7 " "$1"' _ "$work/k6.out"
+chk "K6: no process was stopped for real" hasnt "$FIXTURE_TRIP" "taskkill"
+
+# --- K7: a failed icon-object generation stops before the pair builds --------
+
+bin7="$work/bin-seven"
+seed_bin "$bin7"
+write_table "$work/table-seven.txt" "$bin7" "4242|omega.exe|omega.exe serve|$(cygpath -m "$bin7")|8098"
+run_lane "$bin7" "$work/table-seven.txt" "http://127.0.0.1:1/health" FIXTURE_SYSO_FAIL=1 >"$work/k7.out" 2>&1
+k7_rc=$?
+
+chk "K7: the run fails" test "$k7_rc" -ne 0
+chk "K7: the last line is the reason it stopped" bash -c \
+	'case "$(tail -1 "$1")" in stop:*) exit 0 ;; *) exit 1 ;; esac' _ "$work/k7.out"
+chk "K7: the stop names the failed icon object" has "$work/k7.out" \
+	"stop: the icon resource object did not generate"
+chk "K7: the tool's own error is noted" has "$work/k7.out" \
+	"desktopicon: cannot write cmd/omega/rsrc_windows_amd64.syso"
+chk "K7: nothing past the icon step ran" bash -c '! grep -qE "^(2|3|4|5|6|7)/7 " "$1"' _ "$work/k7.out"
+chk "K7: bin/omega.exe was not replaced" has "$bin7/omega.exe" "old window"
+chk "K7: bin/omega.com was not replaced" has "$bin7/omega.com" "old console"
+chk "K7: the stopped lane stays down" bash -c '! grep -q "^restart" "$1"' _ "$work/k7.out"
+chk "K7: no process was stopped for real" hasnt "$FIXTURE_TRIP" "taskkill"
+chk "K7: no scheduled task was started" hasnt "$FIXTURE_TRIP" "schtasks"
 
 # --- K3: a foreign listener on the lane port stops the run -------------------
 #

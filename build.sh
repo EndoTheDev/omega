@@ -51,6 +51,7 @@ if [ "$HOST_OS" = "windows" ]; then
 	go build -ldflags "-H=windowsgui $LDFLAGS" -o "$BIN" ./cmd/omega
 	go build -ldflags "$LDFLAGS" -o bin/omega.com ./cmd/omega
 	go run ./scripts/desktopicon -check "$BIN"
+	go run ./scripts/desktopicon -check bin/omega.com
 	go run ./scripts/desktopicon -subsystem "$BIN"
 	go run ./scripts/desktopicon -console bin/omega.com
 else

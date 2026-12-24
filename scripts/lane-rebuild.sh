@@ -10,16 +10,19 @@ set -uo pipefail
 #
 # The fixed order. Each step prints one line; the last line is `done` or `stop: why`.
 #   1 stop the lane only - the omega image that listens on the port from under bin/
-#   2 build the window program (GUI subsystem) into the throwaway folder
+#   2 build the window program (GUI subsystem) into the throwaway folder, regenerating
+#     the gitignored icon resource object beside cmd/omega first
 #   3 build the console twin (console subsystem) into the same folder
-#   4 check the pair there: each image's subsystem read from its PE header, and the
-#     version each image prints. A failure replaces nothing and restarts the old lane.
+#   4 check the pair there: each image's icon group and subsystem read from its PE
+#     header, and the version each image prints. A failure replaces nothing and
+#     restarts the old lane.
 #   5 replace bin/omega.exe and bin/omega.com
 #   6 start the lane through the scheduled task
 #   7 poll /health until it answers and its version equals the checkout's
 #
 # The script builds from the current checkout and changes no code: the caller decides
-# which code is checked out. It writes nothing outside bin/ and the staging folder.
+# which code is checked out. It writes nothing outside bin/, the staging folder and the
+# gitignored icon resource object in cmd/omega that the build regenerates.
 #
 # The lane is identified by two facts, never by its name alone: it listens on the port
 # and its image sits under bin/. Every other omega process is recorded before and after
@@ -526,6 +529,14 @@ fi
 
 # --- 2 and 3: both programs, into the throwaway folder ------------------------
 
+# The icon group is a PE resource object beside the package sources, and *.syso is
+# gitignored: a fresh worktree or CI checkout has none until the tool writes it, so
+# regenerate it before the pair builds or both lane images ship faceless.
+if ! (cd "$repo" && go run ./scripts/desktopicon -syso) >"$staging/icon.log" 2>&1; then
+  note "$(tr -d '\r' <"$staging/icon.log" | tail -3)"
+  stop "the icon resource object did not generate; bin/ is untouched and the lane is down"
+fi
+
 build_image() { # build_image <out> <ldflags>
   local out=$1
   shift
@@ -576,6 +587,16 @@ if ! twin_kind="$(cd "$repo" && go run ./scripts/desktopicon -console "$(winpath
 fi
 note "$(printf '%s' "$twin_kind" | tr -d '\r' | head -1)"
 
+if ! window_icons="$(cd "$repo" && go run ./scripts/desktopicon -check "$(winpath "$staged_window")" 2>&1)"; then
+  check_failed "the window program carries no icon mark: $(printf '%s' "$window_icons" | tr -d '\r' | head -1)"
+fi
+note "$(printf '%s' "$window_icons" | tr -d '\r' | head -1)"
+
+if ! twin_icons="$(cd "$repo" && go run ./scripts/desktopicon -check "$(winpath "$staged_twin")" 2>&1)"; then
+  check_failed "the console twin carries no icon mark: $(printf '%s' "$twin_icons" | tr -d '\r' | head -1)"
+fi
+note "$(printf '%s' "$twin_icons" | tr -d '\r' | head -1)"
+
 for pair in "window program:$staged_window" "console twin:$staged_twin"; do
   label="${pair%%:*}"
   image="${pair#*:}"
@@ -586,7 +607,7 @@ for pair in "window program:$staged_window" "console twin:$staged_twin"; do
   [ "$printed" = "omega $version" ] ||
     check_failed "the $label prints \"$printed\", the checkout gives \"omega $version\""
 done
-say 4 "check: both images carry their subsystem and print omega $version"
+say 4 "check: both images carry their subsystem and icon group and print omega $version"
 
 # --- 5: the swap -------------------------------------------------------------
 #

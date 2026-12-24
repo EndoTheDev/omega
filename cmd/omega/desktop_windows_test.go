@@ -3,14 +3,21 @@
 package main
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
+	"github.com/wailsapp/wails/v3/pkg/w32"
 	"golang.org/x/sys/windows"
 )
 
@@ -203,6 +210,9 @@ func TestDesktopWindowOptionsIsAFramelessHostOwnedTitleBar(t *testing.T) {
 	if opts.Windows.DisableFramelessWindowDecorations {
 		t.Error("DisableFramelessWindowDecorations is on: the Win11 shadow and rounded corners go with it")
 	}
+	if opts.Windows.DisableIcon {
+		t.Error("DisableIcon is on: the window would carry no icon path at all")
+	}
 	if opts.DisableResize {
 		t.Error("DisableResize is on: a frameless window then has no resize borders")
 	}
@@ -229,4 +239,293 @@ func TestDesktopWindowOptionsIsAFramelessHostOwnedTitleBar(t *testing.T) {
 	if opts.URL != origin {
 		t.Errorf("URL = %q, want %q", opts.URL, origin)
 	}
+}
+
+// TestDesktopApplicationCarriesTheWindowMark pins the wiring that puts the omega mark on
+// the window: the application options the Windows launch hands Wails carry the embedded
+// ICO (Wails turns it into ICON_BIG at creation) and the platform supplies the show hook
+// that sends the small icon through the handle. Dropping either reds the suite.
+func TestDesktopApplicationCarriesTheWindowMark(t *testing.T) {
+	icon := desktopApplicationOptions(windowsDesktopPlatform, desktopApplicationCallbacks{}).Icon
+	if len(icon) == 0 {
+		t.Fatal("the application options carry no window icon: Wails falls back to the generic class icon")
+	}
+	if !bytes.Equal(icon, desktopTrayIcon) {
+		t.Fatal("the application options carry bytes other than the embedded omega mark")
+	}
+	if got, want := icoSizes(t, icon), []int{16, 24, 32, 48, 64, 128, 256}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the application mark holds sizes %v, want %v", got, want)
+	}
+	if windowsDesktopPlatform.setWindowIcon == nil {
+		t.Fatal("windowsDesktopPlatform.setWindowIcon is nil: nothing sends WM_SETICON ICON_SMALL to the window")
+	}
+	if err := windowsDesktopPlatform.setWindowIcon(0); err == nil {
+		t.Fatal("windowsDesktopPlatform.setWindowIcon(0) succeeded: a missing window handle must be a refused call")
+	}
+}
+
+// TestDesktopWindowIconCallSetsBothWindowIcons drives the Windows call on a real hidden
+// window: before it the window owns no icon, after it WM_GETICON returns the omega mark
+// for both ICON_SMALL (taskbar button and preview title) and ICON_BIG (Alt+Tab).
+func TestDesktopWindowIconCallSetsBothWindowIcons(t *testing.T) {
+	hwnd := w32.CreateWindowEx(0,
+		w32.MustStringToUTF16Ptr("STATIC"), w32.MustStringToUTF16Ptr("omega-icon-test"),
+		0, 0, 0, 16, 16, 0, 0, w32.GetModuleHandle(""), nil)
+	if hwnd == 0 {
+		t.Fatal("CreateWindowEx returned no window")
+	}
+	t.Cleanup(func() { w32.DestroyWindow(hwnd) })
+
+	if got := w32.SendMessage(w32.HWND(hwnd), w32.WM_GETICON, w32.ICON_SMALL, 0); got != 0 {
+		t.Fatalf("a fresh window already answers ICON_SMALL %#x", got)
+	}
+	if err := desktopApplyWindowIcon(hwnd); err != nil {
+		t.Fatalf("desktopApplyWindowIcon: %v", err)
+	}
+	if err := desktopApplyWindowIcon(0); err == nil {
+		t.Fatal("desktopApplyWindowIcon(0) succeeded: a missing window handle must be a refused call")
+	}
+	small := windows.Handle(w32.SendMessage(w32.HWND(hwnd), w32.WM_GETICON, w32.ICON_SMALL, 0))
+	big := windows.Handle(w32.SendMessage(w32.HWND(hwnd), w32.WM_GETICON, w32.ICON_BIG, 0))
+	if small == 0 {
+		t.Fatal("WM_GETICON ICON_SMALL is 0: the taskbar button and the preview title fall back to the class icon")
+	}
+	if big == 0 {
+		t.Fatal("WM_GETICON ICON_BIG is 0")
+	}
+	for _, entry := range []struct {
+		name string
+		icon windows.Handle
+	}{{"ICON_SMALL", small}, {"ICON_BIG", big}} {
+		problem, err := iconCarriesTheMark(entry.icon)
+		if err != nil {
+			t.Fatalf("read %s: %v", entry.name, err)
+		}
+		if problem != "" {
+			t.Fatalf("%s does not carry the omega mark: %s", entry.name, problem)
+		}
+	}
+
+	// The check above proves nothing unless the generic Windows icon reads as absent.
+	generic, _, _ := procLoadIcon.Call(0, 32512)
+	if generic == 0 {
+		t.Fatal("LoadIconW(IDI_APPLICATION) returned no icon")
+	}
+	if problem, err := iconCarriesTheMark(windows.Handle(generic)); err == nil && problem == "" {
+		t.Fatal("the generic Windows application icon reads as the omega mark")
+	}
+}
+
+// TestOpenDesktopWindowCarriesTheOmegaMark is the open-window check: OMEGA_CHECK_WINDOW
+// names the desktop pid, or "any" for the first visible omega window. It reads the
+// window's own icons and fails when the window carries none or carries something other
+// than the mark. Without the variable it skips, so a host with no window open stays
+// green; the worker or main runs it with the desktop up.
+func TestOpenDesktopWindowCarriesTheOmegaMark(t *testing.T) {
+	want := os.Getenv("OMEGA_CHECK_WINDOW")
+	if want == "" {
+		t.Skip("set OMEGA_CHECK_WINDOW=<desktop pid> or OMEGA_CHECK_WINDOW=any with the omega window open")
+	}
+	hwnd, err := findOmegaWindow(want)
+	if err != nil {
+		t.Fatalf("OMEGA_CHECK_WINDOW=%q: %v", want, err)
+	}
+	small := windows.Handle(w32.SendMessage(w32.HWND(hwnd), w32.WM_GETICON, w32.ICON_SMALL, 0))
+	big := windows.Handle(w32.SendMessage(w32.HWND(hwnd), w32.WM_GETICON, w32.ICON_BIG, 0))
+	if small == 0 {
+		t.Fatalf("window %#x answers no WM_GETICON ICON_SMALL: the taskbar button and the preview title carry the class icon", hwnd)
+	}
+	if big == 0 {
+		t.Fatalf("window %#x answers no WM_GETICON ICON_BIG", hwnd)
+	}
+	for _, entry := range []struct {
+		name string
+		icon windows.Handle
+	}{{"ICON_SMALL", small}, {"ICON_BIG", big}} {
+		problem, err := iconCarriesTheMark(entry.icon)
+		if err != nil {
+			t.Fatalf("read the window's %s icon: %v", entry.name, err)
+		}
+		if problem != "" {
+			t.Fatalf("window %#x %s does not carry the omega mark: %s", hwnd, entry.name, problem)
+		}
+	}
+	t.Logf("window %#x carries the omega mark in ICON_SMALL=%#x and ICON_BIG=%#x", hwnd, small, big)
+}
+
+// icoSizes reads an ICO container's entry sizes. The mark must carry the whole set so
+// the metric-sized HICONs (SM_CXSMICON, SM_CXICON) select a real entry.
+func icoSizes(t *testing.T, data []byte) []int {
+	t.Helper()
+	if len(data) < 6 || binary.LittleEndian.Uint16(data[2:]) != 1 {
+		t.Fatal("the embedded mark is not an ICO container")
+	}
+	count := int(binary.LittleEndian.Uint16(data[4:]))
+	if len(data) < 6+16*count {
+		t.Fatal("the ICO directory is truncated")
+	}
+	sizes := make([]int, count)
+	for i := range sizes {
+		size := int(data[6+i*16])
+		if size == 0 {
+			size = 256
+		}
+		sizes[i] = size
+	}
+	return sizes
+}
+
+var (
+	testUser32                   = windows.NewLazySystemDLL("user32.dll")
+	testGdi32                    = windows.NewLazySystemDLL("gdi32.dll")
+	procEnumWindows              = testUser32.NewProc("EnumWindows")
+	procGetWindowTextW           = testUser32.NewProc("GetWindowTextW")
+	procGetClassNameW            = testUser32.NewProc("GetClassNameW")
+	procIsWindowVisible          = testUser32.NewProc("IsWindowVisible")
+	procGetWindowThreadProcessID = testUser32.NewProc("GetWindowThreadProcessId")
+	procGetIconInfo              = testUser32.NewProc("GetIconInfo")
+	procGetDC                    = testUser32.NewProc("GetDC")
+	procReleaseDC                = testUser32.NewProc("ReleaseDC")
+	procLoadIcon                 = testUser32.NewProc("LoadIconW")
+	procGetObjectW               = testGdi32.NewProc("GetObjectW")
+	procGetDIBits                = testGdi32.NewProc("GetDIBits")
+	procDeleteObject             = testGdi32.NewProc("DeleteObject")
+)
+
+// findOmegaWindow locates the visible desktop window: title "omega", Wails' class, and
+// the pid when one is named.
+func findOmegaWindow(want string) (windows.Handle, error) {
+	var wantPID uint32
+	if want != "any" {
+		pid, err := strconv.Atoi(want)
+		if err != nil || pid <= 0 {
+			return 0, fmt.Errorf("expected a desktop pid or \"any\", got %q", want)
+		}
+		wantPID = uint32(pid)
+	}
+	var found windows.Handle
+	cb := syscall.NewCallback(func(hwnd windows.Handle, _ uintptr) uintptr {
+		if windowText(hwnd, procGetWindowTextW) != "omega" ||
+			windowText(hwnd, procGetClassNameW) != "WailsWebviewWindow" {
+			return 1
+		}
+		if visible, _, _ := procIsWindowVisible.Call(uintptr(hwnd)); visible == 0 {
+			return 1
+		}
+		var pid uint32
+		procGetWindowThreadProcessID.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&pid)))
+		if wantPID != 0 && pid != wantPID {
+			return 1
+		}
+		found = hwnd
+		return 0
+	})
+	procEnumWindows.Call(cb, 0)
+	if found == 0 {
+		return 0, fmt.Errorf("no visible window titled omega (class WailsWebviewWindow) for %q", want)
+	}
+	return found, nil
+}
+
+func windowText(hwnd windows.Handle, proc *windows.LazyProc) string {
+	buf := make([]uint16, 256)
+	n, _, _ := proc.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	return windows.UTF16ToString(buf[:n])
+}
+
+type testIconInfo struct {
+	fIcon    int32
+	xHotspot uint32
+	yHotspot uint32
+	hbmMask  windows.Handle
+	hbmColor windows.Handle
+}
+
+type testBitmap struct {
+	bmType       int32
+	bmWidth      int32
+	bmHeight     int32
+	bmWidthBytes int32
+	bmPlanes     uint16
+	bmBitsPixel  uint16
+	bmBits       uintptr
+}
+
+type testBitmapInfoHeader struct {
+	biSize          uint32
+	biWidth         int32
+	biHeight        int32
+	biPlanes        uint16
+	biBitCount      uint16
+	biCompression   uint32
+	biSizeImage     uint32
+	biXPelsPerMeter int32
+	biYPelsPerMeter int32
+	biClrUsed       uint32
+	biClrImportant  uint32
+}
+
+// iconPixels renders an HICON to top-down 32bpp BGRA bytes and its edge in pixels.
+func iconPixels(icon windows.Handle) (width, height int, pixels []byte, err error) {
+	var info testIconInfo
+	if ok, _, callErr := procGetIconInfo.Call(uintptr(icon), uintptr(unsafe.Pointer(&info))); ok == 0 {
+		return 0, 0, nil, fmt.Errorf("GetIconInfo: %v", callErr)
+	}
+	defer procDeleteObject.Call(uintptr(info.hbmMask))
+	defer procDeleteObject.Call(uintptr(info.hbmColor))
+	var bmp testBitmap
+	if n, _, callErr := procGetObjectW.Call(uintptr(info.hbmColor), uintptr(unsafe.Sizeof(bmp)), uintptr(unsafe.Pointer(&bmp))); n == 0 {
+		return 0, 0, nil, fmt.Errorf("GetObjectW: %v", callErr)
+	}
+	w, h := int(bmp.bmWidth), int(bmp.bmHeight)
+	if w <= 0 || h <= 0 {
+		return 0, 0, nil, fmt.Errorf("icon bitmap is %dx%d", w, h)
+	}
+	header := testBitmapInfoHeader{
+		biSize:        uint32(unsafe.Sizeof(testBitmapInfoHeader{})),
+		biWidth:       int32(w),
+		biHeight:      int32(-h),
+		biPlanes:      1,
+		biBitCount:    32,
+		biCompression: 0,
+	}
+	pixels = make([]byte, w*h*4)
+	hdc, _, _ := procGetDC.Call(0)
+	defer procReleaseDC.Call(0, hdc)
+	if got, _, callErr := procGetDIBits.Call(hdc, uintptr(info.hbmColor), 0, uintptr(h),
+		uintptr(unsafe.Pointer(&pixels[0])), uintptr(unsafe.Pointer(&header)), 0); got == 0 {
+		return 0, 0, nil, fmt.Errorf("GetDIBits: %v", callErr)
+	}
+	return w, h, pixels, nil
+}
+
+// iconCarriesTheMark reports whether an HICON is the omega mark: the centre pixel is the
+// disc ink (0x242A31) and the white glyph ink is present. An empty problem means the mark
+// is there; a non-empty problem names what was found instead.
+func iconCarriesTheMark(icon windows.Handle) (problem string, err error) {
+	w, h, px, err := iconPixels(icon)
+	if err != nil {
+		return "", err
+	}
+	at := func(x, y int) (r, g, b, a uint8) {
+		i := (y*w + x) * 4
+		return px[i+2], px[i+1], px[i], px[i+3]
+	}
+	r, g, b, a := at(w/2, h/2)
+	if a < 0x80 || r != 0x24 || g != 0x2A || b != 0x31 {
+		return fmt.Sprintf("%dx%d centre pixel is (%#x,%#x,%#x,%#x), want the disc ink (0x24,0x2a,0x31)", w, h, r, g, b, a), nil
+	}
+	glyph := 0
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			r, g, b, a := at(x, y)
+			if a >= 0xC0 && r >= 0xE0 && g >= 0xE0 && b >= 0xE0 {
+				glyph++
+			}
+		}
+	}
+	if glyph == 0 {
+		return fmt.Sprintf("%dx%d is a plain disc with no glyph ink", w, h), nil
+	}
+	return "", nil
 }
