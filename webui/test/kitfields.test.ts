@@ -41,6 +41,7 @@ describe("the field wrappers stand on the kit parts", () => {
   it("KitNumber is the foundation's NumberInput and keeps a string draft", () => {
     assert.match(kitNumber, /from "@ui-sdk\/vue\/number-input"/);
     assert.match(kitNumber, /<NumberInput[\s\S]*?:model-value="numeric"/);
+    assert.match(kitNumber, /:format="format"[\s\S]*?useGrouping: false/, "the field renders digits as typed");
     assert.match(kitNumber, /<NumberInputControl/);
     assert.match(kitNumber, /v-bind="\$attrs"/, "class and aria land on the control");
     assert.match(kitNumber, /emit\("update:modelValue", value === null \? "" : String\(value\)\)/);
@@ -745,6 +746,28 @@ describe("the wrappers mounted", () => {
     await fire(input!, "onInput", { target: { value: "" } });
     assert.deepEqual(emitted, ["12", ""], "an empty field stays empty (the inherit state)");
     m.unmount();
+
+    const raw = mount(C, { modelValue: "8098" });
+    const control = find(raw.root, (n) => n.props["data-slot"] === "number-input-control");
+    const field = (
+      control as unknown as {
+        __vueParentComponent?: {
+          parent?: { type?: { name?: string }; props?: Record<string, unknown> };
+        };
+      }
+    ).__vueParentComponent?.parent;
+    assert.equal(field?.type?.name, "NumberInput");
+    assert.deepEqual(
+      field?.props?.format,
+      { useGrouping: false },
+      "the wrapper hands NumberInput an ungrouped format",
+    );
+    assert.equal(
+      String(control!.props.value),
+      "8098",
+      "a port reads as the digits typed, never the grouped 8,098",
+    );
+    raw.unmount();
   });
 
   it("KitCheckbox renders the kit checkbox button and emits a boolean", async () => {
