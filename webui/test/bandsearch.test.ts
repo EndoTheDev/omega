@@ -45,8 +45,18 @@ describe("TabBand: the shared compact search seat (card t_529628d5)", () => {
   it("the band-tool vocabulary owns ONE seat definition", () => {
     assert.match(tabband, /\.tab-band-actions :deep\(\.band-search\)/, "the seat lives in TabBand");
     const seat = tabband.match(/\.tab-band-actions :deep\(\.band-search\)\s*\{[^}]*\}/)?.[0] ?? "";
-    assert.match(seat, /width:\s*128px/, "the comfortable fixed width (the sessions seat)");
+    assert.match(seat, /flex:\s*0\s+1\s+128px/, "the comfortable 128px seat, shrinkable in the band");
+    assert.match(seat, /max-width:\s*128px/, "never wider than the seat (the sessions width)");
     assert.match(seat, /min-width:\s*96px/, "the floor");
+  });
+
+  it("the band shares one line with the New split button: the actions give ground before it wraps", () => {
+    const line = tabband.match(/\.tab-band-actions:has\(\.band-search\)\s*\{[^}]*\}/)?.[0] ?? "";
+    assert.match(line, /flex:\s*1\s+1\s+0/, "the actions take the room the title leaves and may shrink");
+    assert.match(line, /min-width:\s*min-content/, "the wrap happens at the content's floor, never inside the title");
+    assert.match(line, /justify-content:\s*flex-end/, "the buttons stay at the right end");
+    const title = tabband.match(/\.tab-band:has\(\.band-search\) \.tab-band-title\s*\{[^}]*\}/)?.[0] ?? "";
+    assert.match(title, /flex-shrink:\s*0/, "the title stays whole while the seat gives ground");
   });
 
   it("the seat's input is compact - the shared 5px vertical padding would grow the band", () => {
@@ -69,6 +79,90 @@ describe("TabBand: the shared compact search seat (card t_529628d5)", () => {
     assert.match(chunk, /<SearchInput/, "the shared search input in the band");
     // the sidebar keeps only its STACK rules; the seat geometry is gone
     assert.doesNotMatch(list, /^\.band-search \{/m, "the old per-tab seat copy is deleted");
+  });
+});
+
+describe("the Cron line: the search, then the New split button at the right end", () => {
+  const cron = read("../harness/cron/ui/CronJobs.vue");
+  const chunk = bandChunk(cron);
+
+  it("the band closes with the kit SplitButton - the search and the refresh icon stand left of it", () => {
+    const searchAt = chunk.indexOf('class="band-search"');
+    const refreshAt = chunk.indexOf('label="refresh cron jobs"');
+    const splitAt = chunk.indexOf("<SplitButton");
+    assert.ok(searchAt >= 0, "the search seat rides the line");
+    assert.ok(refreshAt > searchAt, "the refresh icon stands beside it");
+    assert.ok(splitAt > refreshAt, "the New button stands at the right end");
+    const tail = chunk.slice(splitAt);
+    assert.doesNotMatch(tail, /<BandButton|<button|<input/, "nothing stands right of the New button");
+    assert.match(tail, /label="New cron job"/, "the button names what is new");
+    assert.match(tail, /menu-label="New cron job options"/, "the caret has its own name");
+    assert.match(tail, /text="New"/, "the button reads New");
+    assert.match(tail, /@primary="openCronForm\(\)"/, "the left part opens the create form");
+    assert.match(tail, /@menu="openNewMenu"/, "the caret opens the menu");
+    assert.match(tail, /:menu-open="newMenuOpen"/, "the caret reports the menu's state");
+    assert.doesNotMatch(chunk, /label="add cron job"/, "the plus of today is gone");
+  });
+
+  it("the caret's one row is the same create door (no second action)", () => {
+    assert.match(
+      cron,
+      /openContextMenu\(x, y, cronEmptyMenuItems\(\{ newJob: \(\) => openCronForm\(\) \}\)\)/,
+      "the caret opens the tab's one create row through the kit menu",
+    );
+  });
+
+  it("the runs arrow leads the row, in the place the Chats arrow stands", () => {
+    const rowStart = cron.indexOf('class="cron-head reg-row-head"');
+    const mainAt = cron.indexOf('class="reg-row-main"', rowStart);
+    const runsAt = cron.indexOf("cron-runs-ctrl", rowStart);
+    const pencilAt = cron.indexOf("cron-edit-ctrl", rowStart);
+    assert.ok(rowStart >= 0 && mainAt > rowStart, "the row head renders");
+    assert.ok(runsAt > rowStart && runsAt < mainAt, "the arrow is the head's first child, before the name");
+    assert.match(cron.slice(rowStart, mainAt), /reg-row-lead/, "it rides the shared leading slot");
+    const head = cron.match(/\.cron-head\s*\{[^}]*\}/)?.[0] ?? "";
+    assert.match(head, /gap:\s*4px/, "the lead gap matches the Chats row's 4px so the arrow and the name line up");
+    assert.ok(pencilAt > mainAt, "the edit control stays among the right-hand controls");
+  });
+
+  it("the row lifts under the mouse as a Chats row does, from the tokens", () => {
+    const row = cron.match(/\.cron-row\s*\{[^}]*\}/)?.[0] ?? "";
+    const hover = cron.match(/\.cron-row:hover\s*\{[^}]*\}/)?.[0] ?? "";
+    assert.match(row, /border-radius:\s*var\(--r-card\)/, "the same rounded chip as the Chats rows");
+    assert.match(row, /padding:\s*var\(--row-pad\)\s+4px/, "the Chats row's side inset, so the leading arrows align");
+    assert.match(hover, /background:\s*var\(--z1-raised\)/, "the same raised chip as the Chats rows");
+    assert.match(hover, /border-bottom-color:\s*transparent/, "the hairline fades under the raised chip");
+  });
+
+  it("below the narrow width the row keeps the registry rhythm (4px) and its side inset", () => {
+    const narrow = cron.match(/\.cron-list\.narrow \.cron-row\s*\{[^}]*\}/)?.[0] ?? "";
+    assert.match(narrow, /padding:\s*4px\s+4px/, "the narrow row keeps 4px top and bottom beside the 4px inset of the Chats row");
+  });
+});
+
+describe("the Chats line: the search, then the New split button at the right end", () => {
+  const store = read("../harness/store/ui/AgentChatList.vue");
+  const chunk = bandChunk(store);
+
+  it("the band closes with the kit SplitButton - the search stands left of it", () => {
+    const searchAt = chunk.indexOf('class="band-search"');
+    const splitAt = chunk.indexOf("<SplitButton");
+    assert.ok(searchAt >= 0, "the search seat rides the line");
+    assert.ok(splitAt > searchAt, "the New button stands at the right end");
+    const tail = chunk.slice(splitAt);
+    assert.doesNotMatch(tail, /<BandButton|<button|<input|<SearchInput|band-search/, "nothing stands right of the New button");
+    assert.match(tail, /label="New chat"/, "the button names what is new");
+    assert.match(tail, /menu-label="New chat options"/, "the caret has its own name");
+    assert.match(tail, /text="New"/, "the button reads New");
+    assert.match(tail, /@primary="newChat\(DefaultAgentName\)"/, "the left part starts the main agent's chat");
+    assert.match(tail, /@menu="openNewMenu"/, "the caret opens the menu");
+    assert.match(tail, /:menu-open="newMenuOpen"/, "the caret reports the menu's state");
+    assert.doesNotMatch(store, /class="agentchat-newbar"/, "the New button's own row under the band is gone");
+  });
+
+  it("the split button holds its own width at the band's right end", () => {
+    const rule = store.match(/\.agentchat-new\s*\{[^}]*\}/)?.[0] ?? "";
+    assert.match(rule, /flex:\s*none/, "the button keeps its width beside the shrinking search seat");
   });
 });
 

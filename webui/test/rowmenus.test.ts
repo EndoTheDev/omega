@@ -195,7 +195,7 @@ describe("agent rows: Edit agent, Sleep, Delete", () => {
   });
 });
 
-describe("cron rows: Run now or Stop run, Edit scheduled job, Edit as yaml, Pause or Resume, Delete", () => {
+describe("cron rows: Run now or Stop run, Edit cron job, Edit as yaml, Pause or Resume, Delete", () => {
   const deps = (log?: string[]) => ({
     editJob: () => log?.push("edit-job"),
     runNow: () => log?.push("run"),
@@ -205,12 +205,12 @@ describe("cron rows: Run now or Stop run, Edit scheduled job, Edit as yaml, Paus
     remove: () => log?.push("delete"),
   });
 
-  it("offers Run now first on an idle job and Stop run first on a live one, then Edit scheduled job", () => {
+  it("offers Run now first on an idle job and Stop run first on a live one, then Edit cron job", () => {
     const idle = cronMenuItems({ name: "digest", enabled: true }, deps());
     assert.equal((idle[0] as { id?: string }).id, "cron:run-now");
     assert.equal((idle[0] as { label: string }).label, "Run now");
     assert.equal((idle[1] as { id?: string }).id, "cron:edit");
-    assert.equal((idle[1] as { label: string }).label, "Edit scheduled job");
+    assert.equal((idle[1] as { label: string }).label, "Edit cron job");
     const live = cronMenuItems({ name: "digest", enabled: true, running: true }, deps());
     assert.equal((live[0] as { id?: string }).id, "cron:stop-run");
     assert.equal((live[0] as { label: string }).label, "Stop run");
@@ -261,13 +261,13 @@ describe("cron rows: Run now or Stop run, Edit scheduled job, Edit as yaml, Paus
     assert.deepEqual(ids(items), ["cron:run-now", "cron:edit", "cron:edit-yaml", "cron:toggle"]);
   });
 
-  it("the cron list's empty space offers one row: New scheduled job", () => {
+  it("the cron list's empty space offers one row: New cron job", () => {
     const log: string[] = [];
     const items = cronEmptyMenuItems({ newJob: () => log.push("new") });
     assert.deepEqual(ids(items), ["cron:new"]);
     assert.deepEqual(
       items.map((e) => (e as { label?: string }).label),
-      ["New scheduled job"],
+      ["New cron job"],
     );
     for (const item of items) (item as { run?: () => void }).run?.();
     assert.deepEqual(log, ["new"]);
@@ -318,7 +318,7 @@ describe("the wiring: each row surface registers into the ONE shared menu", () =
   it("the cron row right-clicks into the cron builder and shows the status dot", () => {
     assert.match(cron, /@contextmenu="onRowMenu\(\$event, j\)"/);
     assert.match(cron, /cronMenuItems\(/);
-    assert.match(cron, /editJob: \(\) => openCronForm\(j\.name\)/, "Edit scheduled job is the row's pencil door");
+    assert.match(cron, /editJob: \(\) => openCronForm\(j\.name\)/, "Edit cron job is the row's pencil door");
     assert.match(
       cron,
       /runNow: \(\) => void applyRun\(j, triggerJob\)/,

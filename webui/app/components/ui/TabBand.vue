@@ -129,6 +129,19 @@
     gap: 2px;
     flex-shrink: 0;
   }
+  /*
+   * A band with the search seat gives the seat ground before it wraps: the title stays
+   * whole, the buttons keep their width, and the seat shrinks to its floor, so title +
+   * search + buttons hold one line. Below the floor the band wraps as before.
+   */
+  .tab-band:has(.band-search) .tab-band-title {
+    flex-shrink: 0;
+  }
+  .tab-band-actions:has(.band-search) {
+    flex: 1 1 0;
+    min-width: min-content;
+    justify-content: flex-end;
+  }
   .tab-band-lead {
     display: flex;
     align-items: center;
@@ -152,11 +165,13 @@
     font-family: var(--mono);
     font-size: 12px;
   }
-  /* the search seat, the AppSidebar's pattern promoted here */
+  /* the search seat, the AppSidebar's pattern promoted here: a 128px basis that shrinks to
+     its 96px floor, so the band shares one line with the New split button beside it. */
   .tab-band-actions :deep(.band-search) {
-    width: 128px;
+    flex: 0 1 128px;
+    width: auto;
+    max-width: 128px;
     min-width: 96px;
-    flex: 0 0 auto;
   }
   /*
    * INSIDE A STACK the row spends its width on the member's name first: the search seat

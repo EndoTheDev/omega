@@ -58,12 +58,12 @@ tabclicked=$(jsq '(()=>{const name=(t)=>((t.getAttribute("aria-label")||"")||t.t
  const t=[...document.querySelectorAll(".dock-tab")].find((t)=>name(t).toLowerCase()==="cron");
  if(!t) return 0; t.click(); return 1})()')
 assert_eq "$tabclicked" "1" "cron tab clicked"
-wait_js '(()=>{const b=[...document.querySelectorAll(".cron-list .band-tool")];return b.some((x)=>x.getAttribute("aria-label")==="add cron job")})()' 15
-step "ok: cron tab renders (band + add tool)"
+wait_js '(()=>{const b=[...document.querySelectorAll(".cron-list .split-button-main")];return b.some((x)=>x.getAttribute("aria-label")==="New cron job")})()' 15
+step "ok: cron tab renders (band + New button)"
 
 # --- a: create -----------------------------------------------------------
-add=$(jsq '(()=>{const b=[...document.querySelectorAll(".cron-list .band-tool")].find((x)=>x.getAttribute("aria-label")==="add cron job");if(!b) return 0;b.click();return 1})()')
-assert_eq "$add" "1" "add cron job tool clicked"
+add=$(jsq '(()=>{const b=[...document.querySelectorAll(".cron-list .split-button-main")].find((x)=>x.getAttribute("aria-label")==="New cron job");if(!b) return 0;b.click();return 1})()')
+assert_eq "$add" "1" "New cron job button clicked"
 # ponytail: bare-arrow evals with `!==` return {} on this agent-browser CLI
 # (proven live 2026-11-07) - every wait uses the block-return shape instead.
 wait_js '(()=>{return !!document.querySelector(".cron-editor")})()' 10

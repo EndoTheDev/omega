@@ -258,8 +258,22 @@ describe("the door and the pane's wiring", () => {
     assert.ok(!block.includes("isMobile"), "no viewport guard: the + and edit doors work below 360px");
   });
 
-  it("the plus button and the row's edit action both ride the one door", () => {
-    assert.match(panel, /label="add cron job"[\s\S]{0,120}@click="openCronForm\(\)"/, "the plus opens the create form pane");
+  it("the band's New button and the row's edit action both ride the one door", () => {
+    assert.match(
+      panel,
+      /<SplitButton[\s\S]{0,120}label="New cron job"[\s\S]{0,160}@primary="openCronForm\(\)"/,
+      "the band's New button opens the create form pane",
+    );
+    assert.match(
+      panel,
+      /@menu="openNewMenu"/,
+      "the button's caret opens the kit menu",
+    );
+    assert.match(
+      panel,
+      /openContextMenu\(x, y, cronEmptyMenuItems\(\{ newJob: \(\) => openCronForm\(\) \}\)\)/,
+      "the caret's one row is the same create door",
+    );
     assert.match(panel, /:label="`edit cron job \$\{j\.name\}`"[\s\S]{0,220}@click="openCronForm\(j\.name\)"/, "the row's edit opens the pane pre-filled");
     assert.match(
       panel,
