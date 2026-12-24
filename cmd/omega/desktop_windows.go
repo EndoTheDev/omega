@@ -68,8 +68,8 @@ var windowsDesktopPlatform = desktopPlatform{
 	navigation: events.Windows.WebViewNavigationCompleted,
 	trayIcon:   desktopTrayIcon,
 	appIcon:    desktopTrayIcon,
-	setWindowIcon: func(win *application.WebviewWindow) error {
-		return desktopApplyWindowIcon(w32.HWND(win.NativeWindow()))
+	setWindowIcon: func(nativeWindow uintptr) error {
+		return desktopApplyWindowIcon(w32.HWND(nativeWindow))
 	},
 	preflight: windowsRuntimeGate,
 	showBootError: func(title, msg string) {

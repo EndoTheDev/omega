@@ -22,6 +22,8 @@ set -uo pipefail
 # K5 a port with no listener is not a failure: the run proceeds and ends `done`.
 # K6 a console twin with no icon group stops at the check, replaces nothing, and
 #    restarts the lane it stopped on the old binary.
+# K7 a failed icon-object generation stops before the pair builds, replaces nothing,
+#    notes the tool's error, and leaves the lane it stopped down.
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root" || exit 2
@@ -151,12 +153,17 @@ cat >"$work/stub/go" <<'STUB'
 set -uo pipefail
 # fixture go: the desktopicon runs are the real checker; the two image builds copy
 # a fixture. FIXTURE_WRONG=1 makes the window build a console image on purpose;
-# FIXTURE_NOMARK_TWIN=1 makes the console twin an image with no icon group; the
-# -syso run is recorded instead of writing the repository's object (the marked
-# fixtures already carry it).
+# FIXTURE_NOMARK_TWIN=1 makes the console twin an image with no icon group;
+# FIXTURE_SYSO_FAIL=1 makes the icon-object generation fail; the -syso run is
+# recorded instead of writing the repository's object (the marked fixtures already
+# carry it).
 if [ "${1:-}" = "run" ]; then
 	shift 2
 	if [ "${1:-}" = "-syso" ]; then
+		if [ "${FIXTURE_SYSO_FAIL:-0}" = "1" ]; then
+			echo "desktopicon: cannot write cmd/omega/rsrc_windows_amd64.syso: permission denied" >&2
+			exit 1
+		fi
 		echo "syso" >>"$FIXTURE_STEPS"
 		exit 0
 	fi
@@ -397,6 +404,28 @@ chk "K6: the stopped lane is restarted on the old binary" has "$work/k6.out" \
 	"restart (fixture): schtasks /run /tn omega-dev-lane"
 chk "K6: nothing past the check ran" bash -c '! grep -qE "^5/7 " "$1"' _ "$work/k6.out"
 chk "K6: no process was stopped for real" hasnt "$FIXTURE_TRIP" "taskkill"
+
+# --- K7: a failed icon-object generation stops before the pair builds --------
+
+bin7="$work/bin-seven"
+seed_bin "$bin7"
+write_table "$work/table-seven.txt" "$bin7" "4242|omega.exe|omega.exe serve|$(cygpath -m "$bin7")|8098"
+run_lane "$bin7" "$work/table-seven.txt" "http://127.0.0.1:1/health" FIXTURE_SYSO_FAIL=1 >"$work/k7.out" 2>&1
+k7_rc=$?
+
+chk "K7: the run fails" test "$k7_rc" -ne 0
+chk "K7: the last line is the reason it stopped" bash -c \
+	'case "$(tail -1 "$1")" in stop:*) exit 0 ;; *) exit 1 ;; esac' _ "$work/k7.out"
+chk "K7: the stop names the failed icon object" has "$work/k7.out" \
+	"stop: the icon resource object did not generate"
+chk "K7: the tool's own error is noted" has "$work/k7.out" \
+	"desktopicon: cannot write cmd/omega/rsrc_windows_amd64.syso"
+chk "K7: nothing past the icon step ran" bash -c '! grep -qE "^(2|3|4|5|6|7)/7 " "$1"' _ "$work/k7.out"
+chk "K7: bin/omega.exe was not replaced" has "$bin7/omega.exe" "old window"
+chk "K7: bin/omega.com was not replaced" has "$bin7/omega.com" "old console"
+chk "K7: the stopped lane stays down" bash -c '! grep -q "^restart" "$1"' _ "$work/k7.out"
+chk "K7: no process was stopped for real" hasnt "$FIXTURE_TRIP" "taskkill"
+chk "K7: no scheduled task was started" hasnt "$FIXTURE_TRIP" "schtasks"
 
 # --- K3: a foreign listener on the lane port stops the run -------------------
 #

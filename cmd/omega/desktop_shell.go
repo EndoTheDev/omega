@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -34,10 +35,10 @@ type desktopPlatform struct {
 	// appIcon is the mark handed to the application options. Windows sets it so the
 	// window opens carrying the big icon at creation; other platforms leave it nil.
 	appIcon []byte
-	// setWindowIcon runs when the window is shown. Windows uses it to send the mark to
-	// the small and big window icons through the handle; Wails v3.1.0 offers no
-	// per-window icon option there.
-	setWindowIcon func(win *application.WebviewWindow) error
+	// setWindowIcon runs when the window is shown, with the window's native handle.
+	// Windows uses it to send the mark to the small and big window icons; Wails v3.1.0
+	// offers no per-window icon option there.
+	setWindowIcon func(nativeWindow uintptr) error
 	// trayTemplate marks the glyph as a macOS template image: the status bar tints one
 	// alpha channel for the light and the dark bar, so no colour survives.
 	trayTemplate bool
@@ -64,6 +65,66 @@ type desktopPlatform struct {
 // wakes the first window instead of starting a second shell.
 const desktopSingleInstanceID = "dev.omega.desktop"
 
+// desktopWindowHook is the window surface the icon hook is registered on. Wails'
+// *application.WebviewWindow satisfies it; the handle is read when the show event fires,
+// because Wails creates the window during Run, after this registration.
+type desktopWindowHook interface {
+	RegisterHook(events.WindowEventType, func(*application.WindowEvent)) func()
+	NativeWindow() unsafe.Pointer
+}
+
+// desktopRegisterWindowIconHook registers the show hook that hands the platform the
+// window's handle on every show: before the taskbar button is drawn for the first time
+// and again after each hide-to-tray cycle. A platform with no icon setter registers
+// nothing.
+func desktopRegisterWindowIconHook(win desktopWindowHook, platform desktopPlatform, warnf func(string, ...any)) {
+	if platform.setWindowIcon == nil {
+		return
+	}
+	win.RegisterHook(events.Common.WindowShow, func(*application.WindowEvent) {
+		if err := platform.setWindowIcon(uintptr(win.NativeWindow())); err != nil {
+			warnf("desktop: set the window icon: %v", err)
+		}
+	})
+}
+
+// desktopApplicationCallbacks are the shell-bound halves of the application options; the
+// shell supplies the ones that close over its later locals.
+type desktopApplicationCallbacks struct {
+	errorHandler   func(error)
+	notifier       *notifications.NotificationService
+	rawMessage     func(application.Window, string, *application.OriginInfo)
+	secondInstance func(application.SecondInstanceData)
+}
+
+// desktopApplicationOptions is the Wails application the shell runs. The mark comes from
+// the platform here, so the options the launch hands Wails are pinned by a test.
+func desktopApplicationOptions(platform desktopPlatform, callbacks desktopApplicationCallbacks) application.Options {
+	return application.Options{
+		Name:        "omega",
+		Description: "omega desktop",
+		Icon:        platform.appIcon,
+		// Wails' own fatal paths (a window that cannot be created, a service failure)
+		// land here; the WebView2 init failure is caught by the runtime gate above.
+		ErrorHandler: callbacks.errorHandler,
+		Services: []application.Service{
+			application.NewService(callbacks.notifier),
+		},
+		RawMessageHandler: callbacks.rawMessage,
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID:               desktopSingleInstanceID,
+			OnSecondInstanceLaunch: callbacks.secondInstance,
+		},
+		// macOS reads these; the other backends ignore them. A regular app has a dock
+		// icon, menus and a focusable window, and the tray outlives the window: closing
+		// it is a hide, never a quit.
+		Mac: application.MacOptions{
+			ActivationPolicy: application.ActivationPolicyRegular,
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
+		},
+	}
+}
+
 // desktopShellLaunch is the launch every desktop build runs: runtime gate, agent,
 // window, the page's surfaces, the tray, then the app loop.
 func desktopShellLaunch(cfg Config, configPath string, platform desktopPlatform) error {
@@ -89,17 +150,10 @@ func desktopShellLaunch(cfg Config, configPath string, platform desktopPlatform)
 	// route. The handler is installed at New and bound to the window below, so a message
 	// that arrives before the window exists is dropped rather than misrouted.
 	var host *desktopHost
-	app = application.New(application.Options{
-		Name:        "omega",
-		Description: "omega desktop",
-		Icon:        platform.appIcon,
-		// Wails' own fatal paths (a window that cannot be created, a service failure)
-		// land here; the WebView2 init failure is caught by the runtime gate above.
-		ErrorHandler: bootErrors.Handle,
-		Services: []application.Service{
-			application.NewService(notifier),
-		},
-		RawMessageHandler: func(_ application.Window, message string, info *application.OriginInfo) {
+	app = application.New(desktopApplicationOptions(platform, desktopApplicationCallbacks{
+		errorHandler: bootErrors.Handle,
+		notifier:     notifier,
+		rawMessage: func(_ application.Window, message string, info *application.OriginInfo) {
 			if host == nil {
 				return
 			}
@@ -107,22 +161,12 @@ func desktopShellLaunch(cfg Config, configPath string, platform desktopPlatform)
 				logger.Warnf("desktop: dropped a page message: %v", err)
 			}
 		},
-		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: desktopSingleInstanceID,
-			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
-				if shell != nil {
-					shell.openWindow()
-				}
-			},
+		secondInstance: func(application.SecondInstanceData) {
+			if shell != nil {
+				shell.openWindow()
+			}
 		},
-		// macOS reads these; the other backends ignore them. A regular app has a dock
-		// icon, menus and a focusable window, and the tray outlives the window: closing
-		// it is a hide, never a quit.
-		Mac: application.MacOptions{
-			ActivationPolicy: application.ActivationPolicyRegular,
-			ApplicationShouldTerminateAfterLastWindowClosed: false,
-		},
-	})
+	}))
 
 	// The owner is this process's hold on an agent the launch SPAWNED, and nil when it
 	// connected to one already running. It is held for the whole run: the platform's
@@ -144,16 +188,7 @@ func desktopShellLaunch(cfg Config, configPath string, platform desktopPlatform)
 	})
 
 	win := app.Window.NewWithOptions(desktopWindowOptions(origin))
-	// The window handle exists only once Wails has created the window during Run, so the
-	// icons that need the handle are sent on every show - before the taskbar button is
-	// drawn for the first time and again after any hide-to-tray cycle.
-	if platform.setWindowIcon != nil {
-		win.RegisterHook(events.Common.WindowShow, func(*application.WindowEvent) {
-			if err := platform.setWindowIcon(win); err != nil {
-				logger.Warnf("desktop: set the window icon: %v", err)
-			}
-		})
-	}
+	desktopRegisterWindowIconHook(win, platform, logger.Warnf)
 	// Launch to tray: the window is created without a show. Hide before Run sets the
 	// option the Wails Windows host reads at CreateWindowEx - no WS_VISIBLE, so no flash
 	// and no taskbar seat - and a window that was never meant to show is not a boot

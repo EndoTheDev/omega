@@ -7,12 +7,16 @@ package main
 // bound and the caption presses. Every platform's desktop build runs these.
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/EndoTheDev/omega/core"
 )
@@ -615,5 +619,91 @@ func TestDesktopCaptionPressesReachTheShell(t *testing.T) {
 	desktopWindowAction(win, shell, desktopWindowEventClose)
 	if win.toggled != 1 || win.closed != 1 {
 		t.Fatalf("toggles = %d closes = %d, want one each", win.toggled, win.closed)
+	}
+}
+
+// TestDesktopApplicationOptionsCarryTheWindowMark pins the application Icon option the
+// launch hands Wails: the mark comes from the platform, so a platform that supplies none
+// hands Wails no icon and a drop of the field reds this test.
+func TestDesktopApplicationOptionsCarryTheWindowMark(t *testing.T) {
+	mark := []byte{0, 0, 1, 0, 1, 0, 16, 16}
+	opts := desktopApplicationOptions(desktopPlatform{appIcon: mark}, desktopApplicationCallbacks{})
+	if !bytes.Equal(opts.Icon, mark) {
+		t.Fatalf("options Icon = %v, want the platform's mark %v", opts.Icon, mark)
+	}
+	if opts.Name != "omega" || opts.Description != "omega desktop" {
+		t.Fatalf("options Name = %q Description = %q, want the omega application", opts.Name, opts.Description)
+	}
+	if opts.SingleInstance == nil || opts.SingleInstance.UniqueID != desktopSingleInstanceID {
+		t.Fatalf("options SingleInstance = %+v, want the one desktop lock %q", opts.SingleInstance, desktopSingleInstanceID)
+	}
+	if opts := desktopApplicationOptions(desktopPlatform{}, desktopApplicationCallbacks{}); len(opts.Icon) != 0 {
+		t.Fatalf("a platform without appIcon handed Wails Icon %v, want nil", opts.Icon)
+	}
+}
+
+// fakeDesktopWindowHook records the hooks registered on the window and answers the
+// native handle the shell reads when a show fires.
+type fakeDesktopWindowHook struct {
+	native unsafe.Pointer
+	hooks  map[events.WindowEventType][]func(*application.WindowEvent)
+}
+
+func (f *fakeDesktopWindowHook) NativeWindow() unsafe.Pointer { return f.native }
+
+func (f *fakeDesktopWindowHook) RegisterHook(eventType events.WindowEventType, callback func(*application.WindowEvent)) func() {
+	f.hooks[eventType] = append(f.hooks[eventType], callback)
+	return func() {}
+}
+
+// TestDesktopShellRegistersTheWindowIconHook pins the show hook: it registers on
+// WindowShow, hands the platform the handle the window answers when the show fires, and
+// warns when the platform's icon call fails. A platform with no setter registers nothing.
+func TestDesktopShellRegistersTheWindowIconHook(t *testing.T) {
+	var handle byte
+	win := &fakeDesktopWindowHook{
+		native: unsafe.Pointer(&handle),
+		hooks:  map[events.WindowEventType][]func(*application.WindowEvent){},
+	}
+	var got []uintptr
+	platform := desktopPlatform{setWindowIcon: func(nativeWindow uintptr) error {
+		got = append(got, nativeWindow)
+		return nil
+	}}
+	var warns []string
+	desktopRegisterWindowIconHook(win, platform, func(format string, args ...any) {
+		warns = append(warns, fmt.Sprintf(format, args...))
+	})
+
+	callbacks := win.hooks[events.Common.WindowShow]
+	if len(callbacks) != 1 {
+		t.Fatalf("WindowShow hooks = %d, want one that sets the window icon", len(callbacks))
+	}
+	callbacks[0](nil)
+	want := uintptr(unsafe.Pointer(&handle))
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("setWindowIcon handles = %#x, want the window's %#x", got, want)
+	}
+	if len(warns) != 0 {
+		t.Fatalf("a clean icon call warned %q", warns)
+	}
+
+	platform.setWindowIcon = nil
+	failing := desktopPlatform{setWindowIcon: func(uintptr) error { return errors.New("no icon") }}
+	desktopRegisterWindowIconHook(win, failing, func(format string, args ...any) {
+		warns = append(warns, fmt.Sprintf(format, args...))
+	})
+	if len(callbacks) != 1 || len(win.hooks[events.Common.WindowShow]) != 2 {
+		t.Fatalf("WindowShow hooks = %d, want a second hook for the failing platform", len(win.hooks[events.Common.WindowShow]))
+	}
+	win.hooks[events.Common.WindowShow][1](nil)
+	if len(warns) != 1 || !strings.Contains(warns[0], "set the window icon: no icon") {
+		t.Fatalf("warnings = %q, want the failed icon call named", warns)
+	}
+
+	noIcon := &fakeDesktopWindowHook{hooks: map[events.WindowEventType][]func(*application.WindowEvent){}}
+	desktopRegisterWindowIconHook(noIcon, desktopPlatform{}, func(string, ...any) {})
+	if len(noIcon.hooks) != 0 {
+		t.Fatalf("a platform with no setWindowIcon registered hooks %v, want none", noIcon.hooks)
 	}
 }

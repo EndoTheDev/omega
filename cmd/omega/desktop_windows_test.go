@@ -242,22 +242,25 @@ func TestDesktopWindowOptionsIsAFramelessHostOwnedTitleBar(t *testing.T) {
 }
 
 // TestDesktopApplicationCarriesTheWindowMark pins the wiring that puts the omega mark on
-// the window: the application options carry the embedded ICO (Wails turns it into
-// ICON_BIG at creation) and the platform supplies the show hook that sends the small
-// icon through the handle. Dropping either reds the suite.
+// the window: the application options the Windows launch hands Wails carry the embedded
+// ICO (Wails turns it into ICON_BIG at creation) and the platform supplies the show hook
+// that sends the small icon through the handle. Dropping either reds the suite.
 func TestDesktopApplicationCarriesTheWindowMark(t *testing.T) {
-	icon := windowsDesktopPlatform.appIcon
+	icon := desktopApplicationOptions(windowsDesktopPlatform, desktopApplicationCallbacks{}).Icon
 	if len(icon) == 0 {
-		t.Fatal("windowsDesktopPlatform.appIcon is empty: the application options carry no window icon")
+		t.Fatal("the application options carry no window icon: Wails falls back to the generic class icon")
 	}
 	if !bytes.Equal(icon, desktopTrayIcon) {
-		t.Fatal("windowsDesktopPlatform.appIcon is not the embedded omega mark")
+		t.Fatal("the application options carry bytes other than the embedded omega mark")
 	}
 	if got, want := icoSizes(t, icon), []int{16, 24, 32, 48, 64, 128, 256}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the application mark holds sizes %v, want %v", got, want)
 	}
 	if windowsDesktopPlatform.setWindowIcon == nil {
 		t.Fatal("windowsDesktopPlatform.setWindowIcon is nil: nothing sends WM_SETICON ICON_SMALL to the window")
+	}
+	if err := windowsDesktopPlatform.setWindowIcon(0); err == nil {
+		t.Fatal("windowsDesktopPlatform.setWindowIcon(0) succeeded: a missing window handle must be a refused call")
 	}
 }
 
