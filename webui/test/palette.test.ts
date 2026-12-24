@@ -346,7 +346,7 @@ describe("command palette overlay + wiring (t_6215474b)", () => {
   const css = readFileSync(join(here, "../app/assets/css/main.css"), "utf8");
 
   it("the overlay: input autofocus, listbox rows, the keyboard grammar", () => {
-    assert.ok(overlay.includes('role="dialog"'), "it is a dialog overlay");
+    assert.ok(overlay.includes("<KitDialog"), "it rides the kit dialog");
     assert.ok(overlay.includes('role="listbox"') && overlay.includes('role="option"'));
     assert.ok(overlay.includes("inputEl.value?.focus()"), "input autofocus on open");
     for (const k of ["ArrowDown", "ArrowUp", "Enter", "Escape"]) {
@@ -392,21 +392,12 @@ describe("command palette overlay + wiring (t_6215474b)", () => {
   // no scrim by design, so the outside click is a document listener bounded by the root
   // ref - and it must be pointerdown so the opening click cannot immediately re-close
   // the palette.
-  it("an outside click closes the overlay (no scrim, document listener)", () => {
-    assert.ok(overlay.includes('ref="rootEl"'), "the surface is ref-bound");
-    assert.ok(
-      overlay.includes('document.addEventListener("pointerdown", onDocPointer)'),
-      "outside clicks are caught on the document",
-    );
-    assert.ok(
-      overlay.includes('document.removeEventListener("pointerdown", onDocPointer)'),
-      "the listener dies with the component",
-    );
-    assert.ok(
-      overlay.includes("rootEl.value?.contains(target as Node)"),
-      "only clicks OUTSIDE the surface close it",
-    );
-    assert.ok(overlay.includes('emit("close")'), "the close rides the existing @close seam");
+  it("an outside click closes the overlay through the kit dialog (no scrim)", () => {
+    assert.ok(overlay.includes(':close-on-outside-press="true"'), "outside presses dismiss through the kit");
+    assert.ok(overlay.includes(':persistent-elements="persistent"'), "the palette's own surfaces stay exempt");
+    assert.ok(overlay.includes("@close=\"$emit('close')\""), "the close rides the existing @close seam");
+    assert.ok(overlay.includes('document.querySelector("#nav-palette-slot")'), "the teleported field's seat is exempt");
+    assert.ok(overlay.includes('document.querySelectorAll("[data-palette-trigger]")'), "the shell trigger is exempt");
     // Escape must still be the same path (no key handler rewrite)
     assert.ok(/e\.key === "Escape"[\s\S]{0,80}emit\("close"\)/.test(overlay));
     assert.ok(/@click="run\(c\)"/.test(overlay), "row clicks still run the command");
@@ -420,7 +411,7 @@ describe("command palette overlay + wiring (t_6215474b)", () => {
     );
     assert.ok(cluster.includes("data-palette-trigger"), "the trigger is marked");
     assert.ok(
-      overlay.includes('target.closest("[data-palette-trigger]")'),
+      overlay.includes('querySelectorAll("[data-palette-trigger]")'),
       "the outside handler skips the trigger",
     );
     assert.ok(app.includes('@open-palette="togglePalette"'), "the trigger rides the toggle");
@@ -518,9 +509,9 @@ describe("the palette takeover (t_cc6d0920)", () => {
       "one field, two seats: the bar's chip or the panel's own row",
     );
     // the field is not a descendant of the panel root, so the outside-click
-    // close must exempt it by ref
+    // close must exempt its seat by ref
     assert.ok(
-      overlay.includes("inputEl.value?.contains(target)"),
+      overlay.includes('document.querySelector("#nav-palette-slot")'),
       "a pointerdown in the teleported field never closes the palette",
     );
     assert.match(overlay, /inPlace: boolean/, "the seat bit is a declared prop");

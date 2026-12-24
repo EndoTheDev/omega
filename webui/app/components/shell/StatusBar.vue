@@ -157,11 +157,16 @@
       </span>
       </template>
 
-      <div
-        v-if="healthOpen"
-        class="health-pop"
-        role="dialog"
-        aria-label="server health detail">
+      <KitPopover
+        :open="healthOpen"
+        anchor=".statusbar .seg.seg-btn.health"
+        side="top"
+        align="start"
+        :side-offset="8"
+        :collision-padding="8"
+        content-class="health-pop"
+        aria-label="server health detail"
+        @update:open="healthOpen = $event">
         <!--
           the connection list: who this page is talking to, and the saved rows one
           click away. The list is settings' write surface - this panel only reads
@@ -324,7 +329,7 @@
           <span>{{ version || "build unknown" }}</span>
           <span>socket {{ socket }}</span>
         </div>
-      </div>
+      </KitPopover>
     </div>
   </footer>
 </template>
@@ -336,6 +341,7 @@
     shortVersion,
   } from "../../composables/omega";
   import { openContextMenu } from "../../composables/contextMenu";
+  import KitPopover from "../ui/KitPopover.vue";
   import { formatCacheShare, meterTokens } from "../../composables/tokenstat";
   import { BUNDLE_BUILD } from "../../composables/buildstamp.generated.ts";
   import {

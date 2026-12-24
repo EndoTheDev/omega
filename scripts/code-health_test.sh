@@ -319,7 +319,7 @@ rc=$?
 [ "$rc" = 2 ] && ok || bad "baseline rot: expected rc 2 for a missing leg, got $rc: $out"
 
 # ---- the recorded baseline carries the three SDK keys -----------------
-for pair in sdk-legacy-components:34 raw-style-literals:91 capsules-raw-literals:108; do
+for pair in sdk-legacy-components:34 raw-style-literals:89 capsules-raw-literals:108; do
   key="${pair%%:*}"
   want="${pair##*:}"
   got="$(awk -v k="$key" '$1 == k { print $2; exit }' "$BASELINE_REAL")"

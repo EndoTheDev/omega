@@ -152,12 +152,13 @@ describe("the wiring (SFC source pins)", () => {
   });
 
   it("the dialog is a modal alertdialog with exactly three outcomes", () => {
-    assert.match(dialog, /role="alertdialog"/);
-    assert.match(dialog, /aria-modal="true"/);
+    assert.match(dialog, /import KitAlertDialog from "\.\.\/ui\/KitAlertDialog\.vue"/);
+    assert.match(dialog, /<KitAlertDialog\b/);
+    assert.match(dialog, /:open="true"/);
     assert.match(dialog, /compact and switch/);
     assert.match(dialog, /switch anyway/);
     assert.match(dialog, /\n\s+cancel\n/, "the third outcome is a Cancel button");
-    assert.match(dialog, /Teleport to="body"/, "the modal paints above the dock chrome");
+    assert.match(dialog, /@cancel="\$emit\('cancel'\)"/, "Escape cancels through the wrapper");
   });
 
   it("the dialog shows current, window, and the loss", () => {

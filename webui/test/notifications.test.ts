@@ -282,10 +282,10 @@ test("the toast stack renders from the canvas - no per-frontend SSE stream (t_18
   assert.ok(!store.includes("subscribeNotifications"),
     "the private SSE toast client is deleted, not just unused");
   assert.ok(!store.includes("/notifications/events"), "no SSE toast stream stays reachable from the shell");
-  // the toast stack component renders FROM THE STORE and stays fixed positioned.
+  // the toast stack component renders FROM THE STORE and rides the kit's Toast region.
   const toasts = read("webui", "app", "components", "shell", "NotificationToasts.vue");
   assert.ok(toasts.includes("notificationToasts"), "the stack renders the store's toast rows");
-  assert.ok(toasts.includes("transition-group"), "the merge behavior (12833fd) keeps its enter/leave group");
+  assert.ok(toasts.includes("<KitToast"), "the stack rides the kit's Toast wrapper");
   assert.match(toasts, /position: fixed/, "the stack is chrome, not pane content");
 });
 

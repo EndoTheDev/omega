@@ -1,28 +1,23 @@
 <template>
-  <transition-group name="toast" tag="div" class="notif-toasts">
-    <div
-      v-for="t in notificationToasts"
-      :key="t.key"
-      class="notif-toast"
-      :class="{ failed: t.kind === 'record' && t.record.verdict === 'failed', approval: t.kind === 'verdict' }"
-      role="status"
-      @click="open(t)">
-      <span class="notif-kind" :data-kind="t.kind === 'record' ? t.record.kind : 'verdict'">{{ glyph(t) }}</span>
+  <KitToast
+    class="notif-toasts"
+    :items="rows"
+    @dismiss="dismissToast">
+    <template #default="{ item }">
+      <span
+        class="notif-kind"
+        :data-kind="item.data.kind">{{ item.glyph }}</span>
       <span class="notif-toast-body">
-        <span class="notif-row-title">{{ title(t) }}</span>
-        <span class="notif-row-meta">{{ meta(t) }}</span>
+        <span class="notif-row-title">{{ item.title }}</span>
+        <span class="notif-row-meta">{{ item.meta }}</span>
       </span>
-      <BandButton
-        class="notif-toast-x"
-        label="Dismiss"
-        @click.stop="dismiss(t.key)">×</BandButton>
-    </div>
-  </transition-group>
+    </template>
+  </KitToast>
 </template>
 
 <script setup lang="ts">
-  import { onMounted, onUnmounted } from "vue";
-  import BandButton from "../ui/BandButton.vue";
+  import { computed, onMounted, onUnmounted } from "vue";
+  import KitToast, { type KitToastItem } from "../ui/KitToast.vue";
   import {
     notificationToasts,
     notificationAge,
@@ -69,6 +64,34 @@
     }
   }
 
+  type NotifToastItem = KitToastItem & {
+    meta?: string;
+    glyph?: string;
+    failed?: boolean;
+    approval?: boolean;
+    onPick?: () => void;
+    data?: { kind: string };
+  };
+
+  const rows = computed<NotifToastItem[]>(() =>
+    notificationToasts.value.map((t) => {
+      const failed = t.kind === 'record' && t.record.verdict === 'failed';
+      const approval = t.kind === 'verdict';
+      return {
+        key: t.key,
+        title: title(t),
+        description: meta(t),
+        meta: meta(t),
+        glyph: glyph(t),
+        failed,
+        approval: t.kind === 'verdict',
+        cls: `notif-toast${failed ? " failed" : ""}${approval ? " approval" : ""}`,
+        data: { kind: t.kind === "record" ? t.record.kind : "verdict" },
+        onPick: () => void open(t),
+      };
+    }),
+  );
+
   onMounted(() => {
     startNotificationFeed();
   });
@@ -77,7 +100,7 @@
   });
 </script>
 
-<style scoped>
+<style>
   .notif-toasts {
     position: fixed;
     right: 12px;
@@ -87,11 +110,8 @@
        without this opt-out is a caption rectangle, so a toast click would drag the
        window instead of opening the row */
     -webkit-app-region: no-drag;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
   }
-  .notif-toast {
+  .notif-toasts .notif-toast {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -104,57 +124,38 @@
     width: 280px;
     cursor: pointer;
   }
-  .notif-toast.failed {
+  .notif-toasts .notif-toast.failed {
     border-left-color: var(--err);
   }
   /*
    * an approval is a QUESTION, not a report - the accent rail (never the error red).
    */
-  .notif-toast.approval {
+  .notif-toasts .notif-toast.approval {
     border-left-color: var(--accent);
   }
-  .notif-toast-body {
+  .notif-toasts .notif-toast-body {
     display: flex;
     flex-direction: column;
     gap: 1px;
     min-width: 0;
     flex: 1;
   }
-  .notif-row-title {
+  .notif-toasts .notif-row-title {
     font-size: 12px;
+    color: var(--text);
     overflow-wrap: anywhere;
   }
-  .notif-row-meta {
+  .notif-toasts .notif-row-meta {
     display: flex;
     gap: 8px;
     font-size: 10.5px;
-    font-family: var(--mono);
+    color: var(--text-dim);
     opacity: 0.65;
   }
-  .notif-kind {
-    font-family: var(--mono);
+  .notif-toasts .notif-kind {
     font-size: 12px;
+    color: var(--text-dim);
     opacity: 0.7;
     flex: none;
-  }
-  .notif-toast-x {
-    color: var(--text-dim);
-    background: 0 0;
-    border: none;
-    cursor: pointer;
-    font-size: 13px;
-    padding: 0 2px;
-  }
-  .notif-toast-x:hover {
-    color: var(--text);
-  }
-  .toast-enter-active,
-  .toast-leave-active {
-    transition: transform 0.15s ease-out, opacity 0.15s ease-out;
-  }
-  .toast-enter-from,
-  .toast-leave-to {
-    opacity: 0;
-    transform: translateY(6px);
   }
 </style>

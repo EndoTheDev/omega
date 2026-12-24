@@ -524,11 +524,12 @@ describe("the health popover", () => {
     assert.doesNotMatch(panel, /(aria-label|title)="[^"]*reconnect/i, "no reconnect control");
   });
 
-  it("opens from the health segment and names its role + state to AT", () => {
+  it("opens from the health segment through the kit popover and names its role + state to AT", () => {
     const bar = statusBar();
     assert.match(bar, /aria-haspopup="dialog"/);
     assert.match(bar, /:aria-expanded="healthOpen"/);
-    assert.match(bar, /class="health-pop"\s+role="dialog"\s+aria-label="server health detail"/);
+    assert.match(bar, /import KitPopover from "\.\.\/ui\/KitPopover\.vue"/);
+    assert.match(bar, /<KitPopover[\s\S]{0,400}content-class="health-pop"[\s\S]{0,200}aria-label="server health detail"/);
     assert.match(bar, /function toggleHealth\(\)/);
     assert.match(bar, /closest\("\.health-pop, \.health"\)/, "an outside click closes it");
   });

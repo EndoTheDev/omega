@@ -366,9 +366,10 @@ the store does the rest.
   and a list with no fireable row opens nothing at all - the right-click
   does nothing rather than showing a menu that lies. Leading, trailing
   and doubled separators are trimmed at registration.
-- **Placement.** The menu opens at the cursor, flips up/left when the
-  measured box would run past the viewport edge, then clamps to a 4px
-  margin, so it is always fully on screen.
+- **Placement.** The menu opens at the cursor (the foundation menu's virtual
+  anchor at the click point), flips up/left when the measured box would run
+  past the viewport edge, then clamps to a 4px margin, so it is always fully on
+  screen.
 - **Keys.** Escape closes, ArrowUp/ArrowDown move the selection over the
   fireable rows (wrapping, skipping separators), Enter fires. A press
   outside closes; the surface is invisible for the frame before its own
@@ -917,7 +918,31 @@ SPA bundles only the parts the kit uses.
   the close affordance and the drag hooks, and emits the host's dock
   semantics (select, tabmenu, close, dragstart, dragover, drop).
   `ContextMenu.vue` - the one menu surface (store-fed, injected by
-  `CONTEXT_MENU_KEY`). `Icon.vue` - the icon wrapper (lucide by name,
+  `CONTEXT_MENU_KEY`), built on the foundation's `Menu`: the kit owns the
+  role, the items and the dismissal, the store keeps the click point and the
+  keyboard grammar so a focused terminal cannot swallow Escape. The same
+  surface serves anchored menus through `openContextMenu(x, y, rows, { caption })`
+  (the pane actions and the settings config menu name their target in the
+  caption line). `KitAlertDialog.vue` - the window that asks, built on the
+  foundation's `AlertDialog` (modal role, focus trap and return, Escape
+  answers cancel); public props: `open`, `title`, `ariaLabel`, `description`,
+  `contentClass`, `titleClass`, `actionsClass`, `maxWidth`, `initialFocus`,
+  `dismissible`; slots: `description`, `body`, `actions`.
+  `KitDialog.vue` - the dialog window, built on the foundation's `Dialog`
+  with the same focus return and an `inline` mode for drawers seated in the
+  page's own layout (the mobile drawer and the board detail drawer); public
+  props: `open`, `modal`, `closeOnOutsidePress`, `dismissible`, `inline`,
+  `keepMounted`, `backdrop`, `title`, `contentClass`, `ariaLabel`,
+  `initialFocus`, `finalFocus`, `persistentElements`; a `surface` slot lets a
+  styled surface render its own root with the kit's props.
+  `KitPopover.vue` - the small window beside a mark, built on the
+  foundation's `Popover` (anchored by selector, point or element; the health
+  segments' connection/health panel is the first surface); public props:
+  `open`, `anchor`, `side`, `align`, `sideOffset`, `collisionPadding`,
+  `modal`, `dismissible`, `contentClass`, `ariaLabel`.
+  `KitToast.vue` - the messages that fade out, built on the foundation's
+  `Toast` region, toast and close parts; the store keeps the dwell and the
+  durable notifications row. `Icon.vue` - the icon wrapper (lucide by name,
   unknown name throws). `TogglePill.vue` - the one switch: the
   foundation's `Switch` through `SwitchControl`, with the pill's props
   (`state`, `label`, `hint`, `disabled`) and its one `click` intent.

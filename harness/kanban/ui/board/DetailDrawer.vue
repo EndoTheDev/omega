@@ -1,9 +1,15 @@
 <template>
-  <aside
-    class="drawer"
-    role="dialog"
-    aria-modal="false">
-    <header class="drawer-head">
+  <KitDialog
+    :open="true"
+    inline
+    :modal="false"
+    @close="$emit('close')">
+    <template #surface="sp">
+      <aside
+        v-bind="sp.props"
+        class="drawer"
+        aria-modal="false">
+        <header class="drawer-head">
       <BandButton
         v-if="prevStatus"
         class="icon-btn"
@@ -168,42 +174,48 @@
 
     <!-- the card DELETE rides the drawer, never the board canvas: a destructive act must not
          sit one stray click away on the grid. There is deliberately NO undo. -->
-    <div class="drawer-danger">
-      <BandButton
-        v-if="!confirmingDelete"
-        class="drawer-delete"
-        label="delete this card"
-        @click="armDelete">
-        delete card
-      </BandButton>
-      <div
-        v-else
-        class="drawer-confirm"
-        role="alertdialog"
-        aria-label="confirm card delete">
-        <p class="drawer-confirm-text">{{ deleteConfirmLabel }}</p>
-        <div class="drawer-confirm-actions">
+        <div class="drawer-danger">
           <BandButton
-            class="drawer-delete armed"
-            label="delete"
-            @click="confirmDelete">
-            delete
+            v-if="!confirmingDelete"
+            class="drawer-delete"
+            label="delete this card"
+            @click="armDelete">
+            delete card
           </BandButton>
-          <BandButton
-            class="drawer-cancel"
-            label="keep"
-            @click="disarmDelete">
-            keep
-          </BandButton>
+          <KitAlertDialog
+            :open="confirmingDelete"
+            aria-label="confirm card delete"
+            actions-class="drawer-confirm-actions"
+            @cancel="disarmDelete">
+            <template #body>
+              <p class="drawer-confirm-text">{{ deleteConfirmLabel }}</p>
+            </template>
+            <template #actions>
+              <BandButton
+                class="drawer-delete armed"
+                label="delete"
+                @click="confirmDelete">
+                delete
+              </BandButton>
+              <BandButton
+                class="drawer-cancel"
+                label="keep"
+                @click="disarmDelete">
+                keep
+              </BandButton>
+            </template>
+          </KitAlertDialog>
         </div>
-      </div>
-    </div>
-  </aside>
+      </aside>
+    </template>
+  </KitDialog>
 </template>
 
 <script setup lang="ts">
   import { computed, nextTick, ref, watch } from "vue";
   import BandButton from "~/components/ui/BandButton.vue";
+  import KitAlertDialog from "~/components/ui/KitAlertDialog.vue";
+  import KitDialog from "~/components/ui/KitDialog.vue";
   import KitInput from "~/components/ui/KitInput.vue";
   import KitSelect from "~/components/ui/KitSelect.vue";
   import KitTextarea from "~/components/ui/KitTextarea.vue";

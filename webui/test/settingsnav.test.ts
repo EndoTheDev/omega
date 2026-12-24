@@ -968,7 +968,7 @@ test("the content head is gone: no scope strip and no mirror stripe", () => {
 });
 
 test("the modified-only switch and the config menu sit in the band; the search in the column", () => {
-  const bar = tab.match(/<div class="settings-filterbar">[\s\S]*?<div ref="configMenuEl"/)?.[0] ?? "";
+  const bar = tab.match(/<div class="settings-filterbar">[\s\S]*?<div class="settings-config"/)?.[0] ?? "";
   assert.match(
     bar,
     /class="settings-modified"[\s\S]{0,200}:pressed="modifiedOnly"/,
@@ -1317,8 +1317,8 @@ test("the structures the kit does not model stay native and named", () => {
   assert.match(pane, /class="settings-nav-cat settings-nav-group"/);
   assert.match(pane, /class="settings-nav-cat settings-nav-modules"/);
   assert.match(pane, /class="settings-page-row"/);
-  // the anchored config menu names the document it writes above its verbs
-  assert.match(pane, /class="settings-config-target"/);
+  // the anchored config menu names the document it writes in the shared menu's caption
+  assert.match(pane, /caption: configTargetLabel/);
 });
 
 // the page "What omega sends" ------------------------------------------

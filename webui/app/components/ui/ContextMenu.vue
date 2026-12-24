@@ -1,62 +1,117 @@
 <template>
   <!--
     omega webui: THE context menu surface. ONE instance for the window (app.vue mounts it);
-    every surface feeds the store, so no component ever owns a private menu.
-    The surface measures itself once per open: the placement math needs the real box, so it
-    stays invisible for the frame before the measure lands (never a visible jump).
+    every surface feeds the store, so no component ever owns a private menu. The behavior
+    (role=menu, items, Escape, outside press) is the foundation's Menu; the store keeps the
+    placement input and the keyboard grammar so a focused terminal cannot swallow Escape.
   -->
   <Teleport to="body">
-    <div
+    <Menu
       v-if="contextMenuOpen"
-      ref="rootEl"
-      class="context-menu"
-      :class="{ measured: contextMenuMeasured }"
-      role="menu"
-      aria-label="context menu"
-      :style="style"
-      @contextmenu.prevent
-      @pointerdown.stop>
-      <template
-        v-for="(entry, i) in contextMenuEntries"
-        :key="entryKey(entry, i)">
-        <div
-          v-if="isSeparator(entry)"
-          class="context-menu-sep"
-          role="separator" />
-        <button
-          v-else
-          type="button"
-          class="context-menu-item"
-          :class="{ active: i === contextMenuActive, danger: entry.danger, nested: entry.nested }"
-          :role="entry.checked === undefined ? 'menuitem' : 'menuitemcheckbox'"
-          :aria-checked="entry.checked"
-          :disabled="entry.disabled"
-          @mouseenter="setContextMenuActive(i)"
-          @click="runContextMenuItem(i)">
-          <span
-            v-if="entry.checked !== undefined"
-            class="context-menu-check"
-            aria-hidden="true">{{ entry.checked ? "✓" : "" }}</span>
-          <Icon
-            v-if="entry.icon"
-            class="context-menu-icon"
-            :name="entry.icon"
-            :size="13" />
-          <span class="context-menu-label">{{ entry.label }}</span>
-          <span
-            v-if="entry.shortcut"
-            class="context-menu-shortcut">{{ entry.shortcut }}</span>
-        </button>
-      </template>
-    </div>
+      :open="contextMenuOpen"
+      :modal="'pointer'"
+      @update:open="onMenuOpen">
+      <MenuContent
+        :anchor="anchor"
+        side="bottom"
+        align="start"
+        :side-offset="0"
+        :collision-padding="CONTEXT_MENU_MARGIN_PX">
+        <template #render="sp">
+          <div
+            v-bind="sp.props"
+            ref="rootEl"
+            class="context-menu"
+            :class="{ measured: contextMenuMeasured }"
+            aria-label="context menu"
+            @contextmenu.prevent
+            @pointerdown.stop>
+            <p
+              v-if="contextMenuCaption"
+              class="context-menu-caption">
+              {{ contextMenuCaption }}
+            </p>
+            <template
+              v-for="(entry, i) in contextMenuEntries"
+              :key="entryKey(entry, i)">
+              <MenuSeparator
+                v-if="isSeparator(entry)"
+                class="context-menu-sep" />
+              <MenuCheckboxItem
+                v-else-if="entry.checked !== undefined"
+                :value="entry.id"
+                :label="entry.label"
+                :checked="entry.checked"
+                :disabled="entry.disabled"
+                @update:checked="runContextMenuItem(i)">
+                <template #render="ip">
+                  <button
+                    v-bind="ip.props"
+                    type="button"
+                    class="context-menu-item"
+                    :class="{ active: i === contextMenuActive, danger: entry.danger, nested: entry.nested }"
+                    :disabled="entry.disabled"
+                    @mouseenter="setContextMenuActive(i)">
+                    <span
+                      class="context-menu-check"
+                      aria-hidden="true">{{ entry.checked ? "✓" : "" }}</span>
+                    <Icon
+                      v-if="entry.icon"
+                      class="context-menu-icon"
+                      :name="entry.icon"
+                      :size="13" />
+                    <span class="context-menu-label">{{ entry.label }}</span>
+                    <span
+                      v-if="entry.shortcut"
+                      class="context-menu-shortcut">{{ entry.shortcut }}</span>
+                  </button>
+                </template>
+              </MenuCheckboxItem>
+              <MenuItem
+                v-else
+                :value="entry.id"
+                :label="entry.label"
+                :disabled="entry.disabled"
+                :destructive="entry.danger"
+                :shortcut="entry.shortcut"
+                @select="runContextMenuItem(i)">
+                <template #render="ip">
+                  <button
+                    v-bind="ip.props"
+                    type="button"
+                    class="context-menu-item"
+                    :class="{ active: i === contextMenuActive, danger: entry.danger, nested: entry.nested }"
+                    :disabled="entry.disabled"
+                    @mouseenter="setContextMenuActive(i)">
+                    <Icon
+                      v-if="entry.icon"
+                      class="context-menu-icon"
+                      :name="entry.icon"
+                      :size="13" />
+                    <span class="context-menu-label">{{ entry.label }}</span>
+                    <span
+                      v-if="entry.shortcut"
+                      class="context-menu-shortcut">{{ entry.shortcut }}</span>
+                  </button>
+                </template>
+              </MenuItem>
+            </template>
+          </div>
+        </template>
+      </MenuContent>
+    </Menu>
   </Teleport>
 </template>
 
 <script setup lang="ts">
-  import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+  import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+  import { Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuSeparator } from "@ui-sdk/vue/menu";
   import Icon from "./Icon.vue";
   import {
+    CONTEXT_MENU_MARGIN_PX,
+    closeContextMenu,
     contextMenuActive,
+    contextMenuCaption,
     contextMenuEntries,
     contextMenuMeasured,
     contextMenuOpen,
@@ -71,20 +126,22 @@
   import { installContentMenuFallback } from "../../composables/contentMenus.ts";
 
   const rootEl = ref<HTMLElement | null>(null);
-
-  const style = computed(() => {
-    const p = contextMenuPlacement.value;
-    if (!p) return {};
-    return { left: p.left + "px", top: p.top + "px" };
-  });
+  const anchor = ref<{ x: number; y: number }>({ x: 0, y: 0 });
 
   function entryKey(entry: ContextMenuEntry, index: number): string {
     return isSeparator(entry) ? "sep-" + index : entry.id;
   }
 
-  // the real box decides the flip, so it is read after the row set has a layout
+  function onMenuOpen(open: boolean) {
+    if (!open) closeContextMenu();
+  }
+
+  // the store's placement at open time is the click point; the kit flips and clamps from it
+  // while the real box is measured for the store's pure placement contract
   watch(contextMenuOpen, async (o) => {
     if (!o) return;
+    const p = contextMenuPlacement.value;
+    anchor.value = { x: p?.left ?? 0, y: p?.top ?? 0 };
     await nextTick();
     const el = rootEl.value;
     if (!el) return;
@@ -150,11 +207,20 @@
   .context-menu.measured {
     visibility: visible;
   }
+  .context-menu-caption {
+    margin: 0;
+    padding: 2px 8px 4px;
+    border-bottom: 1px solid var(--stroke);
+    color: var(--text-dim);
+    font-size: 10px;
+    white-space: nowrap;
+  }
   .context-menu-item {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 18px;
+    width: 100%;
     padding: 6px 10px;
     background: none;
     border: none;
@@ -206,5 +272,8 @@
     height: 1px;
     margin: 4px 2px;
     background: var(--stroke);
+  }
+  .context-menu-sep:empty {
+    display: block;
   }
 </style>

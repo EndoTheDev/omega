@@ -39,7 +39,7 @@
         <Icon class="settings-jump-icon" name="chevron-down" :size="12" />
         <span>categories</span>
       </BandButton>
-      <div ref="configMenuEl" class="settings-config">
+      <div class="settings-config">
         <BandButton
           class="settings-config-btn"
           label="config file actions"
@@ -47,48 +47,10 @@
           :aria-expanded="configMenuOpen"
           aria-haspopup="menu"
           :disabled="configBusy"
-          @click="toggleConfigMenu()">
+          @click="toggleConfigMenu($event)">
           <span>config</span>
           <Icon class="settings-config-caret" name="chevron-down" :size="10" />
         </BandButton>
-        <div
-          v-if="configMenuOpen"
-          class="settings-config-menu"
-          @click.stop>
-          <p class="settings-config-target">{{ configTargetLabel }}</p>
-          <div
-            class="settings-config-items"
-            role="menu"
-            aria-label="config file actions">
-            <button
-              class="settings-config-item"
-              role="menuitem"
-              type="button"
-              :disabled="configBusy"
-              :title="resetHint"
-              @click="onResetToDefaults()">
-              {{ resetArmed ? "confirm: reset all?" : "reset to default" }}
-            </button>
-            <button
-              class="settings-config-item"
-              role="menuitem"
-              type="button"
-              :disabled="configBusy"
-              title="download the config as a yaml file"
-              @click="onExportYaml()">
-              export to yaml
-            </button>
-            <button
-              class="settings-config-item"
-              role="menuitem"
-              type="button"
-              :disabled="configBusy"
-              title="edit the config file as yaml"
-              @click="onEditYaml()">
-              edit as yaml
-            </button>
-          </div>
-        </div>
       </div>
     </div>
 
@@ -561,7 +523,6 @@
     computed,
     inject,
     nextTick,
-    onBeforeUnmount,
     onMounted,
     ref,
     watch,
@@ -664,7 +625,7 @@
     modulesOff,
   } from "~/composables/moduleState";
   import { moduleLabel, sortModuleRows } from "../shell/extensionsRows";
-  import { openContextMenu } from "~/composables/contextMenu";
+  import { openContextMenu, contextMenuOpen, type ContextMenuEntry } from "~/composables/contextMenu";
   import { settingsMenuItems } from "./settingsMenu";
   import { DEFAULT_TOOL_DISPLAY, type ToolDisplay } from "~/composables/toolDisplay";
   import { DEFAULT_THINKING_DISPLAY, type ThinkingDisplay } from "~/composables/thinkingDisplay";
@@ -752,9 +713,6 @@
     "knobs marked live apply to the running server; the rest take effect on restart.";
 
   onMounted(() => {
-    // one always-attached outside-click listener, guarded by the open state, so
-    // opening/closing never juggles registrations
-    document.addEventListener("click", onDocumentClick);
     void reload();
     // the entries answer to the module list: a switch made in another window is true the
     // moment this pane opens. One fetch through the shared store; no polling.
@@ -1608,10 +1566,6 @@
     return "no settings here";
   });
 
-  onBeforeUnmount(() => {
-    document.removeEventListener("click", onDocumentClick);
-  });
-
   // resetKnob writes the default down the control's OWN set path; a no-default knob has
   // no button, and a row already at its default does nothing.
   function resetKnob(group: SettingGroup, knob: SettingKnob) {
@@ -1691,37 +1645,54 @@
   }
 
 
-  const configMenuEl = ref<HTMLElement | null>(null);
   const configMenuOpen = ref(false);
   /** the reset action's arm: the FIRST click asks, the second applies */
   const resetArmed = ref(false);
   const configBusy = ref(false);
 
-  const resetHint = computed(() =>
-    resetArmed.value
-      ? "click again to restore every knob that has a default"
-      : "restore every knob that has a default; the api key, bind addresses and named instances are kept",
-  );
-
   // The chip and all three actions act on the main config.yaml: the page's one document.
   const configTargetLabel = "main config.yaml";
   const configChipHint = computed(() => `config file actions - ${configTargetLabel}`);
 
-  function toggleConfigMenu() {
-    configMenuOpen.value = !configMenuOpen.value;
-    resetArmed.value = false;
+  watch(contextMenuOpen, (open) => {
+    if (!open) configMenuOpen.value = false;
+  });
+
+  function toggleConfigMenu(e?: MouseEvent) {
+    const rows: ContextMenuEntry[] = [
+      {
+        id: "config:reset",
+        label: resetArmed.value ? "confirm: reset all?" : "reset to default",
+        disabled: configBusy.value,
+        run: () => void onResetToDefaults(),
+      },
+      {
+        id: "config:export",
+        label: "export to yaml",
+        disabled: configBusy.value,
+        run: () => void onExportYaml(),
+      },
+      {
+        id: "config:edit",
+        label: "edit as yaml",
+        disabled: configBusy.value,
+        run: () => void onEditYaml(),
+      },
+    ];
+    const target = e?.currentTarget;
+    const r = target instanceof HTMLElement ? target.getBoundingClientRect() : null;
+    const opened = openContextMenu(
+      r ? r.right : 0,
+      r ? r.bottom : 0,
+      rows,
+      { caption: configTargetLabel },
+    );
+    configMenuOpen.value = opened;
   }
 
   function closeConfigMenu() {
     configMenuOpen.value = false;
     resetArmed.value = false;
-  }
-
-  function onDocumentClick(event: MouseEvent) {
-    if (!configMenuOpen.value) return;
-    const el = configMenuEl.value;
-    if (el && event.target instanceof Node && el.contains(event.target)) return;
-    closeConfigMenu();
   }
 
   /** restores the host's defaults. The client ships NO values: the defaults are the
@@ -1900,55 +1871,6 @@
   }
   .settings-config-btn[aria-expanded="true"] .settings-config-caret {
     transform: rotate(180deg);
-  }
-  .settings-config-menu {
-    position: absolute;
-    top: calc(100% + 4px);
-    right: 0;
-    z-index: 40;
-    min-width: 150px;
-    padding: 4px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    background: var(--z1-raised);
-    border: 1px solid var(--stroke);
-    border-radius: 6px;
-    box-shadow: var(--shadow-1);
-  }
-  .settings-config-target {
-    margin: 0;
-    padding: 2px 8px 4px;
-    border-bottom: 1px solid var(--stroke);
-    color: var(--text-dim);
-    font-size: 10px;
-    white-space: nowrap;
-  }
-  .settings-config-items {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .settings-config-item {
-    display: flex;
-    align-items: center;
-    padding: 6px 8px;
-    border: 0;
-    border-radius: 4px;
-    background: none;
-    color: var(--text);
-    font: inherit;
-    font-size: 11.5px;
-    text-align: left;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .settings-config-item:hover {
-    background: var(--z2);
-  }
-  .settings-config-item:disabled {
-    opacity: 0.5;
-    cursor: default;
   }
   .settings-yaml {
     width: min(760px, 92vw);

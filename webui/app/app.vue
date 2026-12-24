@@ -393,38 +393,29 @@
          into the store; nothing here is surface-specific. -->
     <ContextMenu />
 
-    <div
-      v-if="deleteId"
-      class="confirm-scrim"
-      @click.self="cancelDelete">
-      <div
-        class="confirm-dialog"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="confirm-delete-title">
-        <p
-          id="confirm-delete-title"
-          class="confirm-title">Delete session?</p>
-        <p class="confirm-body">
-          "{{ deleteLabel }}" and its full history are removed
-          permanently. There is no undo.
-        </p>
-        <div class="confirm-actions">
-          <BandButton
-            class="new-btn"
-            label="cancel"
-            @click="cancelDelete">
-            cancel
-          </BandButton>
-          <BandButton
-            class="confirm-danger"
-            label="delete"
-            @click="confirmDelete">
-            delete
-          </BandButton>
-        </div>
-      </div>
-    </div>
+    <KitAlertDialog
+      :open="!!deleteId"
+      title="Delete session?"
+      @cancel="cancelDelete">
+      <template #description>
+        "{{ deleteLabel }}" and its full history are removed
+        permanently. There is no undo.
+      </template>
+      <template #actions>
+        <BandButton
+          class="new-btn"
+          label="cancel"
+          @click="cancelDelete">
+          cancel
+        </BandButton>
+        <BandButton
+          class="confirm-danger"
+          label="delete"
+          @click="confirmDelete">
+          delete
+        </BandButton>
+      </template>
+    </KitAlertDialog>
 
     <StatusBar
       :healthy="healthy"
@@ -465,6 +456,7 @@
 <script setup lang="ts">
   import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from "vue";
   import BandButton from "./components/ui/BandButton.vue";
+  import KitAlertDialog from "./components/ui/KitAlertDialog.vue";
   import { modulePanels } from "./composables/module-panels.generated";
   import { moduleTabs } from "./composables/module-tabs.generated";
   // app.vue binds the tab views explicitly: files' ui/ carries two.vue views, so the
