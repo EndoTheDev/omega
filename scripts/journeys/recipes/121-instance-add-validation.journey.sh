@@ -124,6 +124,12 @@ open_settings_desktop() {
     || die "the System group row never rendered in the settings column"
   poll_js '(()=>{const b=document.querySelector(".settings-group-page[data-group=\"system\"] .settings-page-row[data-page=\"desktop\"]");if(!b) return false;b.click();return true})()' 10 \
     || die "the desktop page row never rendered under the System group"
+  # the desktop page holds only technical rows (desktop.instances and the three tray
+  # toggles); Technical info off draws its empty line, so switch it on for the editor
+  poll_js '(()=>{const b=document.querySelector(".settings-tech-toggle");if(!b) return false;if(!b.classList.contains("on"))b.click();return true})()' 10 \
+    || die "the Technical info switch never rendered in the settings band"
+  poll_js '(()=>{const b=document.querySelector(".settings-tech-toggle");return !!b&&b.classList.contains("on")})()' 10 \
+    || die "the Technical info switch never turned on"
   wait_js '!!document.querySelector(".instances-editor .instance-add-btn")' 15 \
     || die "the connections editor never rendered"
 }

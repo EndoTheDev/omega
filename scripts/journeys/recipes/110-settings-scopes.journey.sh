@@ -148,7 +148,9 @@ if ! poll_js '(()=>{const g=document.querySelector(".settings-group-page");retur
 fi
 clicked=$(jsq '(()=>{const b=document.querySelector(".settings-page-row[data-page=\"runtime\"]");if(!b) return 0;b.click();return 1})()' 2>&1 | plain)
 assert_eq "$clicked" "1" "the runtime page row is clickable"
-if ! poll_js '(()=>{const s=document.querySelector(".settings-category[data-section=\"runtime\"]");return !!s})()' 15; then
+# the runtime page holds one technical row (http_timeout) and nothing else omega-wide;
+# with Technical info off the picked page draws its empty line and no section
+if ! poll_js '(()=>{const e=document.querySelector(".settings-empty");const u=new URL(window.location.href).searchParams.get("settings");return u==="runtime"&&!!e&&(e.textContent||"").includes("no settings here")})()' 15; then
   die "the runtime page never opened"
 fi
 off_row=$(jsq '(()=>{const s=document.querySelector(".settings-category[data-section=\"runtime\"]");return s&&s.querySelector("[data-knob=\"http_timeout\"]")?1:0})()' 2>&1 | plain)

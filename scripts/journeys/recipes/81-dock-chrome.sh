@@ -63,17 +63,17 @@ fi
 if ! poll_js '(()=>{const b=document.querySelector(".settings-group-page[data-group=\"system\"] .settings-page-row[data-page=\"dock\"]");if(!b) return false;b.click();return true})()' 10; then
   die "the dock page row never rendered under the System group"
 fi
-if ! wait_js '!!document.querySelector(".setting-item[data-knob=\"dock.bottom_width\"] .setting-select .model-chip")' 10; then
+if ! wait_js '!!document.querySelector(".setting-item[data-knob=\"dock.bottom_width\"] [role=\"combobox\"]")' 10; then
   die "the dock page never rendered the bottom panel width row"
 fi
-# card t_acad02ec: the knob select rides the BandSelect listbox - open
-# the pop (chip aria-label = the knob label), pick the option
-full=$(jsq '(()=>{const c=document.querySelector(".setting-item[data-knob=\"dock.bottom_width\"] .setting-select .model-chip"); if(!c||c.getAttribute("aria-label")!=="bottom panel width") return 0; c.click(); return 1})()')
+# card t_acad02ec: the knob select rides the kit listbox - its trigger is the row's
+# combobox, named by the knob label; the choices are the listbox's options
+full=$(jsq '(()=>{const c=document.querySelector(".setting-item[data-knob=\"dock.bottom_width\"] [role=\"combobox\"]"); if(!c||c.getAttribute("aria-label")!=="Bottom panel width") return 0; c.click(); return 1})()')
 assert_eq "$full" "1" "width chip clicked"
-if ! wait_js '(()=>{return [...document.querySelectorAll(".setting-select .model-list li")].some(l=>(l.textContent||"").trim()==="full")})()' 10; then
+if ! wait_js '(()=>{return [...document.querySelectorAll("[role=\"listbox\"] [role=\"option\"]")].some(l=>(l.textContent||"").trim()==="full")})()' 10; then
   die "width-mode options never rendered"
 fi
-full=$(jsq '(()=>{const o=[...document.querySelectorAll(".setting-select .model-list li")].find(l=>(l.textContent||"").trim()==="full"); if(!o) return 0; o.click(); return 1})()')
+full=$(jsq '(()=>{const o=[...document.querySelectorAll("[role=\"listbox\"] [role=\"option\"]")].find(l=>(l.textContent||"").trim()==="full"); if(!o) return 0; o.click(); return 1})()')
 assert_eq "$full" "1" "width-mode flipped to full"
 i=0; ok=0
 while [ "$i" -lt 20 ]; do
@@ -86,12 +86,12 @@ done
 [ "$ok" = "1" ] || die "full mode never spanned the dock area (last: [$got])"
 step "ok: full mode spans the dock area"
 
-back=$(jsq '(()=>{const c=document.querySelector(".setting-item[data-knob=\"dock.bottom_width\"] .setting-select .model-chip"); if(!c||c.getAttribute("aria-label")!=="bottom panel width") return 0; c.click(); return 1})()')
+back=$(jsq '(()=>{const c=document.querySelector(".setting-item[data-knob=\"dock.bottom_width\"] [role=\"combobox\"]"); if(!c||c.getAttribute("aria-label")!=="Bottom panel width") return 0; c.click(); return 1})()')
 assert_eq "$back" "1" "width chip clicked (back)"
-if ! wait_js '(()=>{return [...document.querySelectorAll(".setting-select .model-list li")].some(l=>(l.textContent||"").trim()==="aligned")})()' 10; then
+if ! wait_js '(()=>{return [...document.querySelectorAll("[role=\"listbox\"] [role=\"option\"]")].some(l=>(l.textContent||"").trim()==="aligned")})()' 10; then
   die "width-mode options never rendered (back)"
 fi
-back=$(jsq '(()=>{const o=[...document.querySelectorAll(".setting-select .model-list li")].find(l=>(l.textContent||"").trim()==="aligned"); if(!o) return 0; o.click(); return 1})()')
+back=$(jsq '(()=>{const o=[...document.querySelectorAll("[role=\"listbox\"] [role=\"option\"]")].find(l=>(l.textContent||"").trim()==="aligned"); if(!o) return 0; o.click(); return 1})()')
 assert_eq "$back" "1" "width-mode flipped back to aligned"
 i=0; ok=0
 while [ "$i" -lt 20 ]; do
