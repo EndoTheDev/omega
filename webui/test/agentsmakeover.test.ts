@@ -487,7 +487,8 @@ test("the panel DELETEs the home and names the count before the trigger", () => 
 
 test("the provider renders as a referenced instance picker from settings", () => {
   assert.match(panelSrc, /aria-label="provider instance"/);
-  assert.match(panelSrc, /v-for="inst in providerInstances"/, "the options come from settings");
+  assert.match(panelSrc, /:options="createInstanceOptions"/, "the create select offers the settings instances");
+  assert.match(panelSrc, /providerInstances\.value\.map/, "the options come from settings");
   assert.match(
     panelSrc,
     /const path = wantsDefault \? "\/settings\?default=1" : "\/settings";/,

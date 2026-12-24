@@ -16,23 +16,24 @@
         <div class="cron-editor-grid">
           <label class="cron-editor-field">
             <span>name</span>
-            <input
+            <KitInput
               v-model="editor.draft.name"
               :disabled="!editor.creating"
               placeholder="my-job" />
           </label>
           <label class="cron-editor-field">
             <span>kind</span>
-            <select v-model="editor.draft.kind">
-              <option value="cron">cron (5-field)</option>
-              <option value="interval">interval</option>
-            </select>
+            <KitSelect
+              v-model="editor.draft.kind"
+              :options="KIND_OPTIONS"
+              label="kind"
+              drop="down" />
           </label>
           <label
             v-if="editor.draft.kind === 'cron'"
             class="cron-editor-field">
             <span>schedule</span>
-            <input
+            <KitInput
               v-model="editor.draft.schedule"
               placeholder="0 8 * * *" />
           </label>
@@ -40,33 +41,32 @@
             v-if="editor.draft.kind === 'interval'"
             class="cron-editor-field">
             <span>minutes</span>
-            <input
+            <KitNumber
               v-model="editor.draft.minutes"
-              type="number"
-              min="1"
+              :min="1"
               placeholder="5" />
           </label>
           <label class="cron-editor-field">
             <span>deliver</span>
-            <select v-model="editor.draft.deliver">
-              <option
-                v-for="t in DELIVER_TARGETS"
-                :key="t"
-                :value="t">{{ t }}</option>
-            </select>
+            <KitSelect
+              v-model="editor.draft.deliver"
+              :options="DELIVER_OPTIONS"
+              label="deliver"
+              drop="down" />
           </label>
           <label
             v-if="editor.draft.deliver === 'append-to-file'"
             class="cron-editor-field">
             <span>file</span>
-            <input
+            <KitInput
               v-model="editor.draft.file"
               placeholder="journal (empty = dated journal file)" />
           </label>
           <!--
-            agent and model are COMBOBOXES: picking is the fast path, typing stays legal (a
-            job may reference an agent home or a model that no longer exists), and an EMPTY
-            field is the inheritance chain - agent from main, model from the agent's own.
+            agent and model are SUGGESTIONS fields: picking is the fast path, typing stays
+            legal (a job may reference an agent home or a model that no longer exists), and
+            an EMPTY field is the inheritance chain - agent from main, model from the
+            agent's own.
           -->
           <div
             v-for="f in COMBO_FIELDS"
@@ -81,44 +81,14 @@
                 :title="chainOf(f.field).note">inherited</span>
             </div>
             <div class="cron-combo">
-              <input
+              <KitAutocomplete
                 v-model="editor.draft[f.field]"
-                role="combobox"
+                class="cron-combo-input"
                 :aria-label="f.label"
-                :aria-expanded="combo.field === f.field"
-                aria-autocomplete="list"
-                :aria-controls="`cron-${f.field}-options`"
-                autocomplete="off"
-                spellcheck="false"
                 :placeholder="f.placeholder"
-                @focus="openCombo(f.field)"
-                @input="onComboInput(f.field)"
-                @keydown="onComboKeydown($event, f.field)"
-                @blur="closeCombo" />
-              <ul
-                v-if="combo.field === f.field"
-                :id="`cron-${f.field}-options`"
-                class="cron-combo-list"
-                role="listbox">
-                <li
-                  v-for="(o, i) in comboRows(f.field)"
-                  :key="o.value"
-                  class="cron-combo-row"
-                  :class="{ active: i === combo.index }"
-                  role="option"
-                  :aria-selected="i === combo.index"
-                  @mousedown.prevent="pickCombo(f.field, o.value)">
-                  <span class="cron-combo-label">{{ o.label }}</span>
-                  <span
-                    v-if="o.hint"
-                    class="cron-combo-hint">{{ o.hint }}</span>
-                </li>
-                <li
-                  v-if="!comboRows(f.field).length"
-                  class="cron-combo-empty">
-                  {{ optionStatus(f.field) }}
-                </li>
-              </ul>
+                :items="fieldOptions(f.field)"
+                :empty-text="optionStatus(f.field)"
+                open-on-focus />
             </div>
             <p
               v-if="chainOf(f.field).inherited"
@@ -166,7 +136,7 @@
               <div
                 v-if="skillsOpen"
                 class="cron-skills-panel">
-                <input
+                <KitInput
                   v-model="skillQuery"
                   class="cron-skills-search"
                   aria-label="search skills"
@@ -183,10 +153,9 @@
                     <label
                       class="cron-skill-row"
                       :title="o.hint || o.value">
-                      <input
-                        type="checkbox"
+                      <KitCheckbox
                         :checked="skillChips.includes(o.value)"
-                        @change="toggleSkill(o.value)" />
+                        @update:checked="toggleSkill(o.value)" />
                       <span class="cron-skill-name">{{ o.value }}</span>
                       <span
                         v-if="o.hint"
@@ -209,7 +178,7 @@
           </div>
           <label class="cron-editor-field cron-editor-wide">
             <span>prompt</span>
-            <textarea
+            <KitTextarea
               v-model="editor.draft.prompt"
               rows="4"
               placeholder="the user message the fire sends" />
@@ -441,6 +410,12 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
   import BandButton from "~/components/ui/BandButton.vue";
+  import KitAutocomplete from "~/components/ui/KitAutocomplete.vue";
+  import KitCheckbox from "~/components/ui/KitCheckbox.vue";
+  import KitInput from "~/components/ui/KitInput.vue";
+  import KitNumber from "~/components/ui/KitNumber.vue";
+  import KitSelect from "~/components/ui/KitSelect.vue";
+  import KitTextarea from "~/components/ui/KitTextarea.vue";
   import { isNarrowWidth } from "./narrow";
   import { openContextMenu } from "~/composables/contextMenu";
   import { openConfigDocument } from "~/composables/configDocument";
@@ -490,7 +465,6 @@
     jobMeta,
     mainAgentOf,
     modelChain,
-    moveComboIndex,
     optionKnown,
     parseSkills,
     saveCronJob,
@@ -728,76 +702,16 @@
     },
   ];
 
-  const combo = ref<{ field: ComboField | null; index: number }>({
-    field: null,
-    index: -1,
-  });
-  const comboQuery = ref("");
+  // the two list knobs' rows (the values and labels the wire names)
+  const KIND_OPTIONS = [
+    { value: "cron", label: "cron (5-field)" },
+    { value: "interval", label: "interval" },
+  ];
+  const DELIVER_OPTIONS = DELIVER_TARGETS.map((t) => ({ value: t, label: t }));
 
-  function comboRows(field: ComboField): FieldOption[] {
-    const source = field === "agent" ? agentOptions.value : modelOptions.value;
-    return filterFieldOptions(source, comboQuery.value);
-  }
-
-  function openCombo(field: ComboField) {
-    combo.value = { field, index: -1 };
-    comboQuery.value = ""; // opening shows the whole catalog
-  }
-
-  function closeCombo() {
-    combo.value = { field: null, index: -1 };
-  }
-
-  function onComboInput(field: ComboField) {
-    if (!editor.value) return;
-    comboQuery.value =
-      field === "agent" ? editor.value.draft.agent : editor.value.draft.model;
-    if (combo.value.field !== field) combo.value = { field, index: -1 };
-    else combo.value.index = -1;
-  }
-
-  function pickCombo(field: ComboField, value: string) {
-    if (!editor.value) return;
-    if (field === "agent") editor.value.draft.agent = value;
-    else editor.value.draft.model = value;
-    closeCombo();
-  }
-
-  function onComboKeydown(e: KeyboardEvent, field: ComboField) {
-    const list = comboRows(field);
-    if (combo.value.field !== field) {
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        openCombo(field);
-      }
-      return;
-    }
-    switch (e.key) {
-      case "ArrowDown":
-        e.preventDefault();
-        combo.value.index = moveComboIndex(combo.value.index, 1, list.length);
-        break;
-      case "ArrowUp":
-        e.preventDefault();
-        combo.value.index = moveComboIndex(combo.value.index, -1, list.length);
-        break;
-      case "Enter": {
-        const pick =
-          combo.value.index >= 0 ? list[combo.value.index] : undefined;
-        if (pick) {
-          e.preventDefault();
-          pickCombo(field, pick.value);
-        }
-        break;
-      }
-      case "Escape":
-        e.preventDefault();
-        closeCombo();
-        break;
-      case "Tab":
-        closeCombo();
-        break;
-    }
+  // the suggestions' rows: the whole registry, filtered by the suggestions field itself.
+  function fieldOptions(field: ComboField): FieldOption[] {
+    return field === "agent" ? agentOptions.value : modelOptions.value;
   }
 
   function optionStatus(field: "agent" | "model" | "skills"): string {
@@ -903,7 +817,6 @@
     formError.value = "";
     editorSeq += 1;
     const token = editorSeq;
-    closeCombo();
     skillsOpen.value = false;
     skillsDropped.value = [];
     try {
@@ -945,7 +858,6 @@
 
   function cancelEditor() {
     editor.value = null;
-    closeCombo();
     skillsOpen.value = false;
     skillsDropped.value = [];
     closeFormPane();
@@ -1296,12 +1208,14 @@
   .cron-editor-field.cron-editor-wide {
     grid-column: 1 / -1;
   }
-  .cron-editor-field span {
+  .cron-editor-field > span,
+  .cron-field-head > span {
     opacity: 0.6;
   }
   .cron-editor-field input,
   .cron-editor-field select,
-  .cron-editor-field textarea {
+  .cron-editor-field textarea,
+  .cron-editor-field .model-chip {
     font: inherit;
     color: inherit;
     background: var(--bg-elev, rgba(128, 128, 128, 0.08));
@@ -1576,50 +1490,6 @@
   }
   .cron-combo input {
     width: 100%;
-  }
-  .cron-combo-list {
-    position: absolute;
-    top: calc(100% + 2px);
-    left: 0;
-    right: 0;
-    z-index: 30;
-    margin: 0;
-    padding: 2px;
-    list-style: none;
-    max-height: 180px;
-    overflow-y: auto;
-    background: var(--z2, #26262a);
-    border: 1px solid var(--stroke, #2e2e31);
-    border-radius: var(--r-chip, 4px);
-    box-shadow: var(--shadow-2, 0 8px 30px rgba(0, 0, 0, 0.5));
-  }
-  .cron-combo-row {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    padding: 3px 6px;
-    border-radius: 3px;
-    cursor: pointer;
-  }
-  .cron-combo-row.active {
-    background: color-mix(in srgb, var(--accent, #e8833a) 18%, transparent);
-  }
-  .cron-combo-label {
-    flex: none;
-    max-width: 60%;
-    font-size: 11px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .cron-combo-hint {
-    flex: 1 1 auto;
-    min-width: 0;
-    font-size: 10.5px;
-    color: var(--text-dim, #8a8a92);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .cron-combo-empty {
     padding: 3px 6px;

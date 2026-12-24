@@ -11,7 +11,7 @@
       <template #lead>
         <template v-if="boards.length > 0">
           <template v-if="renaming">
-            <input
+            <KitInput
               v-model="renameDraft"
               class="board-rename-input"
               aria-label="new board name"
@@ -27,8 +27,8 @@
               label="keep the old name"
               @click="cancelRename">cancel</BandButton>
           </template>
-          <!-- the switcher is the shared BandSelect listbox. -->
-          <BandSelect
+          <!-- the switcher is the shared KitSelect listbox. -->
+          <KitSelect
             v-else
             class="board-switch-select"
             :model-value="boardName"
@@ -43,10 +43,9 @@
       </template>
       <template v-if="boards.length > 0">
         <!-- ONE filter seat, TWO scopes. -->
-        <input
+        <KitAutocomplete
           v-model="query"
           class="board-search"
-          type="search"
           placeholder="filter cards"
           aria-label="filter cards" />
         <BandButton
@@ -82,7 +81,7 @@
       <form
         class="board-empty-create"
         @submit.prevent="submitCreateBoard">
-        <input
+        <KitInput
           v-model="newBoardName"
           class="board-empty-input"
           placeholder="board name (a-z, 0-9, - or _)"
@@ -144,7 +143,7 @@
               class="lane-rename"
               @submit.prevent="submitLaneRename"
               @keydown.esc.prevent="cancelLaneRename">
-              <input
+              <KitInput
                 v-model="laneDraft"
                 class="lane-rename-input"
                 :aria-label="`new name for ${BOARD_STATUSES[i]} lane`" />
@@ -162,18 +161,13 @@
                 class="lane-default"
                 @submit.prevent="submitLaneAssignee"
                 @keydown.esc.prevent="cancelLaneAssignee">
-                <input
+                <KitAutocomplete
                   v-model="laneAssigneeDraft"
                   class="lane-default-input"
-                  role="combobox"
                   :aria-label="`default assignee for ${BOARD_STATUSES[i]} lane`"
                   placeholder="assignee (empty clears)"
-                  list="board-lane-assignee-options"
-                  autocomplete="off"
-                  spellcheck="false" />
-                <datalist id="board-lane-assignee-options">
-                  <option v-for="o in agentOptions" :key="o.value" :value="o.value" />
-                </datalist>
+                  :items="agentOptions"
+                  :empty-text="agentOptionsError || 'no agents in the registry - typing a name still works'" />
                 <BandButton
                   class="lane-default-save"
                   label="save the lane default assignee"
@@ -209,60 +203,29 @@
             class="col-create"
             @submit.prevent="submitCreate"
             @keydown.esc="closeCreate">
-            <input
+            <KitInput
               v-model="createTitle"
               class="col-create-title"
               placeholder="title"
               aria-label="new card title" />
-            <textarea
+            <KitTextarea
               v-model="createBody"
               class="col-create-body"
               placeholder="body (optional)"
               aria-label="new card body" />
-            <!-- the assignee is a COMBOBOX fed by the agent registry; typing stays legal, since a
-                 card may name a worker the registry no longer lists. -->
+            <!-- the assignee is a SUGGESTIONS field fed by the agent registry; typing stays
+                 legal, since a card may name a worker the registry no longer lists. -->
             <div class="col-create-combo">
-              <input
+              <KitAutocomplete
                 v-model="createAssignee"
                 class="col-create-assignee"
-                role="combobox"
                 aria-label="new card assignee"
-                aria-autocomplete="list"
-                aria-controls="board-assignee-options"
-                :aria-expanded="comboOpen"
-                autocomplete="off"
-                spellcheck="false"
                 placeholder="assignee (optional)"
-                @focus="openAssigneeCombo"
-                @input="onAssigneeInput"
-                @keydown="onAssigneeKeydown"
-                @blur="closeAssigneeCombo" />
-              <ul
-                v-if="comboOpen"
-                id="board-assignee-options"
-                class="col-create-combo-list"
-                role="listbox">
-                <li
-                  v-for="(o, i) in assigneeRows"
-                  :key="o.value"
-                  class="col-create-combo-row"
-                  :class="{ active: i === comboIndex }"
-                  role="option"
-                  :aria-selected="i === comboIndex"
-                  @mousedown.prevent="pickAssignee(o.value)">
-                  <span class="col-create-combo-label">{{ o.label }}</span>
-                  <span
-                    v-if="o.hint"
-                    class="col-create-combo-hint">{{ o.hint }}</span>
-                </li>
-                <li
-                  v-if="!assigneeRows.length"
-                  class="col-create-combo-empty">
-                  {{ agentOptionsError || "no agents in the registry - typing a name still works" }}
-                </li>
-              </ul>
+                :items="agentOptions"
+                :empty-text="agentOptionsError || 'no agents in the registry - typing a name still works'"
+                open-on-focus />
             </div>
-            <BandSelect
+            <KitSelect
               class="col-create-prio"
               :model-value="createPriority"
               :options="priorityOptions()"
@@ -382,7 +345,10 @@
   import { CONTEXT_MENU_KEY } from "~/composables/contextMenu";
   import TabBand from "~/components/ui/TabBand.vue";
   import BandButton from "~/components/ui/BandButton.vue";
-  import BandSelect from "~/components/ui/BandSelect.vue";
+  import KitAutocomplete from "~/components/ui/KitAutocomplete.vue";
+  import KitInput from "~/components/ui/KitInput.vue";
+  import KitSelect from "~/components/ui/KitSelect.vue";
+  import KitTextarea from "~/components/ui/KitTextarea.vue";
   import DetailDrawer from "./board/DetailDrawer.vue";
   import { cardMenuItems } from "./board/cardMenu";
   import { boardMenuItems, laneMenuItems } from "./board/boardMenu";
@@ -466,7 +432,7 @@
     boardCount(visibleTasks.value.length, tasks.value.length, filtering.value),
   );
 
-  // the chip's dropdown ladder rides BandSelect.
+  // the chip's dropdown ladder rides KitSelect.
   const boardMenu = computed(() => boardMenuOptions(boards.value, confirmingRemove.value));
 
   // Lane labels: the board row carries its status->label overrides, so the nine
@@ -970,7 +936,7 @@
     cancelLaneRename();
     laneAssigning.value = status;
     laneAssigneeDraft.value = laneAssignee(status, laneAssignees.value);
-    void ensureAgentOptions(); // the datalist's source, loaded on first use
+    void ensureAgentOptions(); // the suggestions' source, loaded on first use
     void nextTick(() => {
       boardEl.value
         ?.querySelector<HTMLInputElement>(`.board-col[data-status="${status}"] .lane-default-input`)
@@ -1043,7 +1009,6 @@
     createBody.value = "";
     createAssignee.value = laneAssignee(status, laneAssignees.value); // the lane's seed
     createPriority.value = 0;
-    closeAssigneeCombo();
     void ensureAgentOptions(); // the assignee's source, loaded on first use
     requestAnimationFrame(() => {
       boardEl.value
@@ -1494,58 +1459,6 @@
     return agentsInflight;
   }
 
-  const comboOpen = ref(false);
-  const comboIndex = ref(-1);
-  // the rows on offer: the registry filtered by what has been typed. An
-  // empty list is honest (the panel says so) - it never blocks the field.
-  const assigneeRows = computed(() => {
-    const q = createAssignee.value.trim().toLowerCase();
-    if (q === "") return agentOptions.value;
-    return agentOptions.value.filter((o) =>
-      `${o.value} ${o.hint}`.toLowerCase().includes(q),
-    );
-  });
-
-  function openAssigneeCombo() {
-    comboOpen.value = true;
-    comboIndex.value = -1;
-    void ensureAgentOptions();
-  }
-  function closeAssigneeCombo() {
-    comboOpen.value = false;
-    comboIndex.value = -1;
-  }
-  function onAssigneeInput() {
-    comboOpen.value = true;
-    comboIndex.value = -1;
-  }
-  function pickAssignee(name: string) {
-    createAssignee.value = name;
-    closeAssigneeCombo();
-  }
-  function onAssigneeKeydown(ev: KeyboardEvent) {
-    if (ev.key === "Escape") {
-      closeAssigneeCombo();
-      return;
-    }
-    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
-      const n = assigneeRows.value.length;
-      if (!comboOpen.value) comboOpen.value = true;
-      if (n === 0) return;
-      ev.preventDefault();
-      const dir = ev.key === "ArrowDown" ? 1 : -1;
-      comboIndex.value = (comboIndex.value + dir + n) % n;
-      return;
-    }
-    if (ev.key === "Enter") {
-      const rows = assigneeRows.value;
-      if (comboOpen.value && comboIndex.value >= 0 && comboIndex.value < rows.length) {
-        ev.preventDefault(); // pick, do not submit the form
-        pickAssignee(rows[comboIndex.value].value);
-      }
-    }
-  }
-
   onMounted(() => {
     fetchBoards().then(() => fetchBoard());
     window.addEventListener(CANVAS_DELTA_EVENT, onCanvasDelta);
@@ -1595,7 +1508,7 @@
   .board-switch-select :deep(.model-list li:nth-last-child(2)) {
     border-top: 1px solid color-mix(in srgb, currentcolor 12%, transparent);
   }
-  /* the armed remove ROW: BandSelect's `cls` seam carries the marker; the tint is the
+  /* the armed remove ROW: KitSelect's `cls` seam carries the marker; the tint is the
      second-click warning. */
   .board-switch-select :deep(.model-list li.armed) {
     color: var(--err);
@@ -1912,61 +1825,12 @@
     min-height: 40px;
     resize: vertical;
   }
-  /* the assignee combobox, floating over the card body. */
+  /* the assignee suggestions field, over the card body. */
   .col-create-combo {
     position: relative;
     display: flex;
     flex-direction: column;
     min-width: 0;
-  }
-  .col-create-combo-list {
-    position: absolute;
-    top: calc(100% + 2px);
-    left: 0;
-    right: 0;
-    z-index: 30;
-    margin: 0;
-    padding: 2px;
-    list-style: none;
-    max-height: 180px;
-    overflow-y: auto;
-    background: var(--z2, #26262a);
-    border: 1px solid var(--stroke, #2e2e31);
-    border-radius: var(--r-chip);
-    box-shadow: var(--shadow-2, 0 8px 30px rgba(0, 0, 0, 0.5));
-  }
-  .col-create-combo-row {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    padding: 3px 6px;
-    border-radius: 3px;
-    cursor: pointer;
-  }
-  .col-create-combo-row.active {
-    background: color-mix(in srgb, currentcolor 18%, transparent);
-  }
-  .col-create-combo-label {
-    flex: none;
-    max-width: 60%;
-    font-size: 11px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .col-create-combo-hint {
-    flex: 1 1 auto;
-    min-width: 0;
-    font-size: 10.5px;
-    opacity: 0.55;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .col-create-combo-empty {
-    padding: 3px 6px;
-    font-size: 10.5px;
-    opacity: 0.55;
   }
   .col-create-actions {
     display: flex;

@@ -39,20 +39,20 @@
           <label class="skill-editor-field">
             <span>name</span>
             <!-- the name IS the identity (the folder-name law). -->
-            <input
+            <KitInput
               v-model="editor.draft.name"
               :disabled="!editor.creating"
               placeholder="my-skill" />
           </label>
           <label class="skill-editor-field">
             <span>description</span>
-            <input
+            <KitInput
               v-model="editor.draft.description"
               placeholder="one line - the Available Skills entry" />
           </label>
           <label class="skill-editor-field skill-editor-wide">
             <span>body</span>
-            <textarea
+            <KitTextarea
               v-model="editor.draft.content"
               rows="10"
               placeholder="the markdown under the frontmatter fence (no leading ---)" />
@@ -127,6 +127,8 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
   import BandButton from "~/components/ui/BandButton.vue";
+  import KitInput from "~/components/ui/KitInput.vue";
+  import KitTextarea from "~/components/ui/KitTextarea.vue";
   import { isNarrowWidth } from "./narrow";
   import { refreshSkills, type SkillInfo } from "./refresh";
   import { filterSearchableRows } from "./search";

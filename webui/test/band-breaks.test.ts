@@ -150,7 +150,7 @@ describe("insights: ONE window control (card t_f1a034dc)", () => {
     const bandStart = insights.indexOf("<TabBand");
     const bandEnd = insights.indexOf("</TabBand>", bandStart);
     const bandChunk = insights.slice(bandStart, bandEnd);
-    assert.equal((bandChunk.match(/<BandSelect/g) ?? []).length, 1, "exactly one window control");
+    assert.equal((bandChunk.match(/<KitSelect/g) ?? []).length, 1, "exactly one window control");
     assert.ok(bandChunk.includes('label="window in days, 0 = all time"'));
     assert.ok(bandChunk.includes('label="recompute insights"'), "the refresh icon stays");
     assert.match(insights, /title-attr=/);

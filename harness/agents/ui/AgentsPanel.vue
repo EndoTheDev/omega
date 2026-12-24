@@ -14,34 +14,30 @@
         <div class="agents-editor-grid">
           <label class="agents-editor-field">
             <span class="agents-field-label">name</span>
-            <input
+            <KitInput
               v-model="create.name"
               placeholder="scout"
               aria-label="agent name" />
           </label>
           <label class="agents-editor-field">
             <span class="agents-field-label">kind</span>
-            <select
+            <KitSelect
               v-model="create.kind"
-              aria-label="agent kind">
-              <option
-                v-for="k in AGENT_KINDS"
-                :key="k"
-                :value="k"
-                :disabled="kindNeedsWake(k) && !wakeAvailable">{{ agentKindOption(k) }}</option>
-            </select>
+              :options="kindOptions"
+              aria-label="agent kind"
+              drop="down" />
           </label>
           <template v-if="create.kind === 'wake'">
             <label class="agents-editor-field agents-editor-wide">
               <span class="agents-field-label">directive</span>
-              <input
+              <KitInput
                 v-model="create.directive"
                 placeholder="the standing intent this agent wakes to"
                 aria-label="directive" />
             </label>
             <label class="agents-editor-field">
               <span class="agents-field-label">wake schedule</span>
-              <input
+              <KitInput
                 v-model="create.schedule"
                 placeholder="17 * * * *"
                 aria-label="wake schedule" />
@@ -50,15 +46,11 @@
           <template v-else-if="create.kind === 'clone'">
             <label class="agents-editor-field">
               <span class="agents-field-label">copy from</span>
-              <select
+              <KitSelect
                 v-model="create.inherit_from"
-                aria-label="inherit from agent">
-                <option value="">choose the agent to copy</option>
-                <option
-                  v-for="p in cloneCandidates"
-                  :key="p.name"
-                  :value="p.name">{{ p.name }}</option>
-              </select>
+                :options="cloneFromOptions"
+                aria-label="inherit from agent"
+                drop="down" />
             </label>
             <p class="agents-field-note agents-editor-wide">
               a full materialized copy at birth - definition, skills, toggles,
@@ -76,7 +68,7 @@
           <p class="agents-group-title agents-editor-wide">Settings of this agent</p>
           <label class="agents-editor-field agents-editor-wide">
             <span class="agents-field-label">description</span>
-            <input
+            <KitInput
               v-model="create.description"
               placeholder="one line about what this agent is for (optional)"
               aria-label="agent description" />
@@ -88,11 +80,11 @@
                 v-if="!create.system_prompt"
                 class="agents-inherit-chip">inherited from main</span>
             </div>
-            <textarea
+            <KitTextarea
               v-model="create.system_prompt"
               class="agents-edit-input agents-edit-prompt"
               rows="3"
-              aria-label="system prompt"></textarea>
+              aria-label="system prompt" />
             <p
               v-if="!create.system_prompt"
               class="agents-field-note">{{ createInheritNote(mainScope, "system_prompt") }}</p>
@@ -109,17 +101,11 @@
                 v-if="!create.provider_instance"
                 class="agents-inherit-chip">inherited from main</span>
             </div>
-            <select
+            <KitSelect
               v-model="create.provider_instance"
-              class="agents-edit-input"
-              aria-label="provider instance">
-              <option value="">inherit from main ({{ scopeValue(mainScope, "provider.instance") || "default" }})</option>
-              <option value="default">default - the host's own provider</option>
-              <option
-                v-for="inst in providerInstances"
-                :key="inst"
-                :value="inst">{{ inst }}</option>
-            </select>
+              :options="createInstanceOptions"
+              aria-label="provider instance"
+              drop="down" />
             <p
               v-if="!create.provider_instance"
               class="agents-field-note">{{ createInheritNote(mainScope, "provider.instance") }}</p>
@@ -166,11 +152,10 @@
                 v-if="!String(create.max_turns ?? '').trim()"
                 class="agents-inherit-chip">inherited from main</span>
             </div>
-            <input
+            <KitNumber
               v-model="create.max_turns"
               class="agents-edit-input"
-              type="number"
-              min="0"
+              :min="0"
               aria-label="max turns" />
             <p
               v-if="!String(create.max_turns ?? '').trim()"
@@ -194,15 +179,11 @@
           </div>
           <label class="agents-editor-field">
             <span class="agents-field-label">acting mode</span>
-            <select
+            <KitSelect
               v-model="create.acting_mode"
-              class="agents-edit-input"
-              aria-label="acting mode">
-              <option
-                v-for="m in AGENT_ACTING_MODES"
-                :key="m"
-                :value="m">{{ agentActingModeLabel(m) }}</option>
-            </select>
+              :options="actingModeOptions"
+              aria-label="acting mode"
+              drop="down" />
             <p class="agents-field-note">explain only answers in words; dry run shows the plan first</p>
           </label>
           <div class="agents-editor-field agents-editor-wide">
@@ -222,9 +203,8 @@
                 v-for="f in createFeatures"
                 :key="f"
                 class="agents-check">
-                <input
-                  v-model="create.switches[f]"
-                  type="checkbox" />{{ f }}
+                <KitCheckbox
+                  v-model="create.switches[f]" />{{ f }}
               </label>
             </div>
             <p class="agents-field-note">{{ agentFeaturesNote() }}</p>
@@ -246,9 +226,8 @@
                 v-for="m in createToolChoices"
                 :key="m"
                 class="agents-check">
-                <input
+                <KitCheckbox
                   v-model="create.toggles"
-                  type="checkbox"
                   :value="m" />{{ m }}
               </label>
             </div>
@@ -272,9 +251,8 @@
                 v-for="s in createSkills"
                 :key="s"
                 class="agents-check">
-                <input
+                <KitCheckbox
                   v-model="create.skills_allow"
-                  type="checkbox"
                   :value="s" />{{ s }}
               </label>
             </div>
@@ -297,9 +275,8 @@
                 v-for="kind in AGENT_INHERIT_KINDS"
                 :key="kind"
                 class="agents-check">
-                <input
-                  v-model="create.inherit[kind]"
-                  type="checkbox" />{{ kind }}
+                <KitCheckbox
+                  v-model="create.inherit[kind]" />{{ kind }}
               </label>
             </div>
             <p class="agents-field-note">{{ agentCopyNote() }}</p>
@@ -337,7 +314,7 @@
             <p class="agents-group-title agents-editor-wide">Settings of this agent</p>
             <div class="agents-editor-field agents-editor-wide">
               <span class="agents-field-label">description</span>
-              <input
+              <KitInput
                 v-model="editDraft[formName].description"
                 class="agents-edit-input"
                 placeholder="one-line description"
@@ -352,11 +329,11 @@
                   class="agents-inherit-chip"
                   :title="chipNote(formName, 'system_prompt')">{{ chipText(formName, "system_prompt") }}</span>
               </div>
-              <textarea
+              <KitTextarea
                 v-model="editDraft[formName].system_prompt"
                 class="agents-edit-input agents-edit-prompt"
                 rows="3"
-                aria-label="system prompt"></textarea>
+                aria-label="system prompt" />
               <p
                 v-if="!isDefaultForm && chipInherited(formName, 'system_prompt')"
                 class="agents-field-note">{{ fieldNote(formName, "system_prompt") }}</p>
@@ -376,16 +353,11 @@
                   :title="chipNote(formName, 'provider.instance')">{{ chipText(formName, "provider.instance") }}</span>
               </div>
               <!-- a REFERENCED instance from settings. -->
-              <select
+              <KitSelect
                 v-model="editDraft[formName].provider_instance"
-                class="agents-edit-input"
-                aria-label="provider instance">
-                <option value="default">default - the host's own provider</option>
-                <option
-                  v-for="inst in providerInstances"
-                  :key="inst"
-                  :value="inst">{{ inst }}</option>
-              </select>
+                :options="editInstanceOptions"
+                aria-label="provider instance"
+                drop="down" />
               <p
                 v-if="!isDefaultForm && chipInherited(formName, 'provider.instance')"
                 class="agents-field-note">{{ fieldNote(formName, "provider.instance") }}</p>
@@ -436,11 +408,10 @@
                   class="agents-inherit-chip"
                   :title="chipNote(formName, 'max_turns')">{{ chipText(formName, "max_turns") }}</span>
               </div>
-              <input
+              <KitNumber
                 v-model="editDraft[formName].max_turns"
                 class="agents-edit-input"
-                type="number"
-                min="0"
+                :min="0"
                 aria-label="max turns" />
               <p
                 v-if="!isDefaultForm && chipInherited(formName, 'max_turns')"
@@ -466,15 +437,11 @@
 
             <label class="agents-editor-field">
               <span class="agents-field-label">acting mode</span>
-              <select
+              <KitSelect
                 v-model="editDraft[formName].acting_mode"
-                class="agents-edit-input"
-                aria-label="acting mode">
-                <option
-                  v-for="m in AGENT_ACTING_MODES"
-                  :key="m"
-                  :value="m">{{ agentActingModeLabel(m) }}</option>
-              </select>
+                :options="actingModeOptions"
+                aria-label="acting mode"
+                drop="down" />
               <p class="agents-field-note">explain only answers in words; dry run shows the plan first</p>
             </label>
 
@@ -496,9 +463,8 @@
                   v-for="f in editFeatures"
                   :key="f"
                   class="agents-check">
-                  <input
-                    v-model="editDraft[formName].switches[f]"
-                    type="checkbox" />{{ f }}
+                  <KitCheckbox
+                    v-model="editDraft[formName].switches[f]" />{{ f }}
                 </label>
               </div>
               <p class="agents-field-note">{{ agentFeaturesNote() }}</p>
@@ -526,9 +492,8 @@
                   :key="m"
                   :class="['agents-check', { 'agents-check-off': !toggleNames.includes(m) }]"
                   :title="toggleNames.includes(m) ? '' : `${m} is off on the host - uncheck it here, or re-enable the capsule in settings`">
-                  <input
+                  <KitCheckbox
                     v-model="editDraft[formName].toggles"
-                    type="checkbox"
                     :value="m" />{{ m }}
                 </label>
               </div>
@@ -557,9 +522,8 @@
                   v-for="s in skillOptionsFor(formName)"
                   :key="s"
                   class="agents-check">
-                  <input
+                  <KitCheckbox
                     v-model="editDraft[formName].skills_allow"
-                    type="checkbox"
                     :value="s" />{{ s }}
                 </label>
               </div>
@@ -588,9 +552,8 @@
                   v-for="kind in AGENT_INHERIT_KINDS"
                   :key="kind"
                   class="agents-check">
-                  <input
-                    v-model="editDraft[formName].inherit[kind]"
-                    type="checkbox" />{{ kind }}
+                  <KitCheckbox
+                    v-model="editDraft[formName].inherit[kind]" />{{ kind }}
                 </label>
               </div>
               <p class="agents-field-note">{{ agentCopyNote() }}</p>
@@ -681,6 +644,11 @@ import { AUX_DEFAULT_VALUE, knobModelValue } from "~/composables/modelCatalog";
 import ModelSelect from "~/components/chat/ModelSelect.vue";
 import SwitchControl from "~/components/ui/SwitchControl.vue";
 import BandButton from "~/components/ui/BandButton.vue";
+import KitCheckbox from "~/components/ui/KitCheckbox.vue";
+import KitInput from "~/components/ui/KitInput.vue";
+import KitNumber from "~/components/ui/KitNumber.vue";
+import KitSelect from "~/components/ui/KitSelect.vue";
+import KitTextarea from "~/components/ui/KitTextarea.vue";
 import { PANEL_JSON_HEADERS, panelCheck, readPanelJSON } from "./panelJson.ts";
 
 const props = defineProps<{ formAgent?: string }>();
@@ -866,6 +834,35 @@ function scopeOf(name: string): SettingsScope | undefined {
 
 /** the default agent's own values: main's values the create form's inherit notes name. */
 const mainScope = computed<SettingsScope | undefined>(() => scopeOf(DefaultAgentName));
+
+// the select rows: the same values and words the native selects carried
+const kindOptions = computed(() =>
+  AGENT_KINDS.map((k) => ({
+    value: k,
+    label: agentKindOption(k),
+    disabled: kindNeedsWake(k) && !wakeAvailable.value,
+  })),
+);
+const cloneFromOptions = computed(() => [
+  { value: "", label: "choose the agent to copy" },
+  ...cloneCandidates.value.map((p) => ({ value: p.name, label: p.name })),
+]);
+const actingModeOptions = AGENT_ACTING_MODES.map((m) => ({
+  value: m,
+  label: agentActingModeLabel(m),
+}));
+const createInstanceOptions = computed(() => [
+  {
+    value: "",
+    label: `inherit from main (${scopeValue(mainScope.value, "provider.instance") || "default"})`,
+  },
+  { value: "default", label: "default - the host's own provider" },
+  ...providerInstances.value.map((inst) => ({ value: inst, label: inst })),
+]);
+const editInstanceOptions = computed(() => [
+  { value: "default", label: "default - the host's own provider" },
+  ...providerInstances.value.map((inst) => ({ value: inst, label: inst })),
+]);
 
 /** chipFor resolves one knob's authored-vs-inherited state for a row. */
 function chipFor(name: string, key: string) {
@@ -1351,6 +1348,7 @@ onMounted(() => {
 .agents-editor-field input,
 .agents-editor-field select,
 .agents-editor-field textarea,
+.agents-editor-field .model-chip,
 .agents-edit-input {
   font: inherit;
   color: inherit;

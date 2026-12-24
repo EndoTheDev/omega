@@ -30,7 +30,7 @@
     <div
       v-if="open"
       class="model-pop">
-      <input
+      <KitInput
         ref="searchEl"
         v-model="query"
         class="model-search"
@@ -153,24 +153,20 @@
       <div
         v-if="adding"
         class="model-addform">
-        <select
+        <KitSelect
           v-model="addProvider"
           class="model-addprov"
-          aria-label="provider for the new custom model">
-          <option
-            v-for="g in mergedGroups"
-            :key="g.name"
-            :value="g.name">
-            {{ g.name }}
-          </option>
-        </select>
-        <input
+          :options="mergedGroups.map((g) => ({ value: g.name, label: g.name }))"
+          label="provider for the new custom model"
+          drop="down" />
+        <KitInput
           v-model="addName"
           class="model-addname"
           type="text"
           placeholder="model name"
           autocomplete="off"
           spellcheck="false"
+          aria-label="model name"
           @keydown.enter.prevent="addCustom"
           @keydown.escape.stop="close" />
         <BandButton
@@ -209,6 +205,8 @@
 <script setup lang="ts">
   import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
   import BandButton from "../ui/BandButton.vue";
+  import KitInput from "../ui/KitInput.vue";
+  import KitSelect from "../ui/KitSelect.vue";
   import type { ModelProviderSection } from "../../composables/omega";
   import { AUX_DEFAULT_VALUE } from "../../composables/modelCatalog";
   // the app's ONE keyboard arithmetic (the command palette's wrap).
@@ -265,7 +263,7 @@
   const query = ref("");
   const root = ref<HTMLElement | null>(null);
   const chipEl = ref<HTMLButtonElement | null>(null);
-  const searchEl = ref<HTMLInputElement | null>(null);
+  const searchEl = ref<{ focus: () => void } | null>(null);
 
   const CUSTOMS_KEY = "omega.model-picker.customs";
   const customs = ref<Record<string, string[]>>(loadCustoms());
@@ -693,5 +691,22 @@
   .model-foot-btn[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;
+  }
+  /* the provider picker is the compact select seat: the root carries no box, the chip does */
+  .model-addprov {
+    flex: 0 1 auto;
+    min-width: 80px;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .model-addprov :deep(.model-chip) {
+    width: 100%;
+    padding: 4px 6px;
+    font-size: 11px;
+    color: var(--text);
+    background: var(--z1);
+    border: 1px solid var(--stroke);
+    border-radius: var(--r-chip);
   }
 </style>

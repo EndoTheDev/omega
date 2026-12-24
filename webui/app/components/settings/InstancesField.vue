@@ -35,27 +35,27 @@
       <div class="instance-row-fields">
         <label class="instance-cell">
           <span>name</span>
-          <input
+          <KitInput
             class="setting-input"
             type="text"
             autocomplete="off"
             spellcheck="false"
             placeholder="laptop"
-            :value="row.name"
+            :model-value="row.name"
             :aria-label="`connection ${i + 1} name`"
-            @input="setRow(i, 'name', ($event.target as HTMLInputElement).value)" />
+            @update:model-value="setRow(i, 'name', $event)" />
         </label>
         <label class="instance-cell instance-address">
           <span>address</span>
-          <input
+          <KitInput
             class="setting-input"
             type="text"
             autocomplete="off"
             spellcheck="false"
             placeholder="http://host:port"
-            :value="row.url"
+            :model-value="row.url"
             :aria-label="`connection ${i + 1} address`"
-            @input="setRow(i, 'url', ($event.target as HTMLInputElement).value)" />
+            @update:model-value="setRow(i, 'url', $event)" />
         </label>
         <BandButton
           class="instance-remove"
@@ -83,7 +83,7 @@
     <div class="instance-add">
       <label class="instance-cell">
         <span>name</span>
-        <input
+        <KitInput
           v-model="draftName"
           class="setting-input"
           type="text"
@@ -91,11 +91,11 @@
           spellcheck="false"
           placeholder="laptop"
           aria-label="new connection name"
-          @input="refusal = null" />
+          @update:model-value="refusal = null" />
       </label>
       <label class="instance-cell instance-address">
         <span>address</span>
-        <input
+        <KitInput
           v-model="draftURL"
           class="setting-input"
           type="text"
@@ -103,7 +103,7 @@
           spellcheck="false"
           placeholder="http://host:port"
           aria-label="new connection address"
-          @input="refusal = null" />
+          @update:model-value="refusal = null" />
       </label>
       <BandButton
         class="instance-add-btn"
@@ -157,6 +157,7 @@
     type InstanceState,
   } from "~/composables/instancesStatus";
   import BandButton from "../ui/BandButton.vue";
+  import KitInput from "../ui/KitInput.vue";
 
   const props = defineProps<{
     knob: SettingKnob;

@@ -895,7 +895,17 @@ SPA bundles only the parts the kit uses.
   `CONTEXT_MENU_KEY`). `Icon.vue` - the icon wrapper (lucide by name,
   unknown name throws). `TogglePill.vue` - the one switch.
   `SwitchControl.vue` - the form switch, built on the foundation's `Switch`
-  with the omega look. `BandSelect.vue` - the themed select (chip + listbox).
+  with the omega look. `KitSelect.vue` - the themed select (chip + listbox),
+  built on the foundation's `Select` with omega's chip and row hooks.
+  The field wrappers, each built on one foundation part and used by every
+  surface (never the kit directly): `KitInput.vue` (`input`), `KitNumber.vue`
+  (`number-input`, a string draft mapped to the number), `KitTextarea.vue`
+  (`textarea`), `KitCheckbox.vue` (`checkbox`, a boolean or an array v-model
+  with `value`), `KitSelect.vue` (`select`), `KitAutocomplete.vue`
+  (`autocomplete`, the suggestions field: options while typing, or a plain
+  text field when the host filters its own list; the kit filters `label` and
+  `keywords` only, so the wrapper maps each option's `value` and `hint` into
+  its keywords - typing a word of the hint or the value still matches).
   `SplitButton.vue` - one pressable control with two parts and a thin divider
   inside, both parts the foundation's `Button` (the New button: left starts a
   chat, right opens the list; both stay in the Tab order and press on their
@@ -985,7 +995,7 @@ for a list row.
   and a disagreement reads `stale <sha>`), `SearchInput`,
   `PaneDivider`, `TabBand` (the universal panel top bar: title left,
   actions right, outside every scrollport), `TogglePill` (the one
-  switch, see above), `BandSelect` (the themed select - chip button +
+  switch, see above), `KitSelect` (the themed select - chip button +
   role="listbox" pop, generalized over short option ladders: band
   toggles, the board switcher, the drawer status, settings knobs, the
   composer's reasoning-effort chip).
@@ -1051,8 +1061,8 @@ for a list row.
   picker, see [webui-tabs.md](webui-tabs.md); the composer shape law lives in
   [`.agents/DESIGN.md`](../.agents/DESIGN.md),
   pinned by the 22-composer journey and
-  `webui/test/composershape.test.ts`; `ModelSelect` + the shared `BandSelect` effort chip (the dedicated
-  ThinkingSelect retired - the BandSelect owns the select grammar; the
+  `webui/test/composershape.test.ts`; `ModelSelect` + the shared `KitSelect` effort chip (the dedicated
+  ThinkingSelect retired - the KitSelect owns the select grammar; the
   model+effort pair is one nowrap wrap unit), `ChatMessage`,
   `ThinkingBlock`, `ToolCallLine` (running/done/error, expandable
   result), `ToolGroup` (the tool-group RENDERING law:
@@ -1106,7 +1116,7 @@ for a list row.
   scope tabs and the agent's own knobs are gone; a dock-tab singleton; the theme
   picker is
   TWO knobs - color mode and the custom theme; model slots ride `ModelField`,
-  the BandSelect listbox with capability filters; `docs/webui-tabs.md` is the
+  the KitSelect listbox with capability filters; `docs/webui-tabs.md` is the
   pane reference).
   Terminal view: `harness/terminal/ui/TerminalTab` (the bottom-host PTY
   over the terminal module's routes; a fresh spawn lands in the

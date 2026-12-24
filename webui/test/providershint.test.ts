@@ -92,9 +92,9 @@ test("the host cell is free text - no wall, no scheme forcing", () => {
     "no pattern wall");
   assert.doesNotMatch(hostCell, /\srequired\b/,
     "the host is never required - a row may ride the provider default");
-  assert.match(hostCell, /@input="setRow\(i, 'host',/,
+  assert.match(hostCell, /@update:model-value="setRow\(i, 'host',/,
     "host edits write the row");
-  assert.match(hostCell, /:value="inst\.host"/,
+  assert.match(hostCell, /:model-value="inst\.host"/,
     "the stored host renders as written");
   assert.doesNotMatch(field, /provider-door/,
     "the config.yaml door marker is gone");
@@ -110,9 +110,9 @@ test("the api key cell is write-only: masked on render, typed over", () => {
     "the key renders as dots");
   assert.doesNotMatch(keyCell, /\sdisabled\s/,
     "the key cell is LIVE - a new value overwrites the stored secret");
-  assert.match(keyCell, /:value="inst\.api_key"/,
+  assert.match(keyCell, /:model-value="inst\.api_key"/,
     "the cell binds the wire value: a saved key renders ONLY the server's mask");
-  assert.match(keyCell, /@input="setRow\(i, 'api_key',/,
+  assert.match(keyCell, /@update:model-value="setRow\(i, 'api_key',/,
     "a typed key writes the row");
   assert.match(keyCell, /@focus="selectMasked"/,
     "focus handles the mask instead of appending to it");

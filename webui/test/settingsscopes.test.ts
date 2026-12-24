@@ -193,7 +193,7 @@ test("the agent form carries the group Settings of this agent on both forms", ()
   assert.match(AGENTS_PANEL, /createInheritNote\(mainScope, "system_prompt"\)/);
   assert.match(AGENTS_PANEL, /createInheritNote\(mainScope, "provider\.instance"\)/);
   assert.match(AGENTS_PANEL, /createInheritNote\(mainScope, "max_turns"\)/);
-  assert.match(AGENTS_PANEL, /scopeValue\(mainScope, "provider\.instance"\)/, "the inherit option names main's instance");
+  assert.match(AGENTS_PANEL, /scopeValue\(mainScope(?:\.value)?, "provider\.instance"\)/, "the inherit option names main's instance");
 });
 
 test("the edit form's inherit notes show the value of the main agent beside it", () => {

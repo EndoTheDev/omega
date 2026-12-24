@@ -42,7 +42,7 @@
           v-if="creating"
           class="files-add"
           @submit.prevent="confirmCreate">
-          <input
+          <KitInput
             v-model="createName"
             class="files-add-name"
             :placeholder="creating === 'file' ? 'new file name' : creating === 'folder' ? 'new folder name' : 'new name'"
@@ -127,6 +127,7 @@
   import FileTree from "./FileTree.vue";
   import TabBand from "~/components/ui/TabBand.vue";
   import BandButton from "~/components/ui/BandButton.vue";
+  import KitInput from "~/components/ui/KitInput.vue";
 
   // `open` is the mobile drawer overlay state.
   defineProps<{

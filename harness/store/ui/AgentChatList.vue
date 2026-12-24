@@ -92,7 +92,7 @@
                     name="star"
                     :size="12" /></span>
                 </BandButton>
-                <input
+                <KitInput
                   v-if="renamingId === c.id"
                   class="agentchat-rename"
                   aria-label="Rename session"
@@ -227,7 +227,7 @@
                         name="star"
                         :size="12" /></span>
                     </BandButton>
-                    <input
+                    <KitInput
                       v-if="renamingId === c.id"
                       class="agentchat-rename"
                       aria-label="Rename session"
@@ -342,6 +342,7 @@
   import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
   import BandButton from "~/components/ui/BandButton.vue";
   import Icon from "~/components/ui/Icon.vue";
+  import KitInput from "~/components/ui/KitInput.vue";
   import SplitButton from "~/components/ui/SplitButton.vue";
   import TabBand from "~/components/ui/TabBand.vue";
   import Tooltip from "~/components/ui/Tooltip.vue";

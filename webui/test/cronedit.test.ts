@@ -456,15 +456,15 @@ test("CronJobs.vue wires the three controls to their sources", () => {
     fileURLToPath(new URL("../../harness/cron/ui/CronJobs.vue", import.meta.url)),
     "utf8",
   );
-  // ONE combobox block driven by COMBO_FIELDS (agent + model), each control pointing.
+  // ONE suggestions block driven by COMBO_FIELDS (agent + model), each control pointing.
   assert.match(src, /v-for="f in COMBO_FIELDS"/);
-  assert.match(src, /role="combobox"/);
-  assert.match(src, /v-model="editor\.draft\[f\.field\]"/, "the combobox binds the draft field as free text");
-  assert.match(src, /:aria-controls="`cron-\$\{f\.field\}-options`"/);
-  assert.match(src, /function comboRows\(field: ComboField\)/);
+  assert.match(src, /<KitAutocomplete/);
+  assert.match(src, /v-model="editor\.draft\[f\.field\]"/, "the field binds the draft field as free text");
+  assert.match(src, /:items="fieldOptions\(f\.field\)"/);
+  assert.match(src, /function fieldOptions\(field: ComboField\)/);
   assert.match(src, /class="cron-skills-search"/);
   assert.match(src, /role="listbox"[\s\S]{0,400}aria-multiselectable="true"/);
-  assert.match(src, /type="checkbox"[\s\S]{0,120}@change="toggleSkill\(o\.value\)"/);
+  assert.match(src, /<KitCheckbox[\s\S]{0,120}@update:checked="toggleSkill\(o\.value\)"/);
   assert.match(src, /class="cron-skill-chip"/);
   // the old comma-separated text input is GONE (the revert target)
   assert.ok(

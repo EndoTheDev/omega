@@ -12,15 +12,13 @@
     <Teleport
       to="#nav-palette-slot"
       :disabled="!inPlace">
-      <input
+      <KitAutocomplete
         ref="inputEl"
         :class="inPlace ? 'nav-palette-input is-live' : 'command-palette-input'"
-        :value="query"
-        type="text"
+        :model-value="query"
         placeholder="Type a command..."
-        autocomplete="off"
         aria-label="Command palette search"
-        @input="onInput"
+        @update:model-value="onQuery"
         @keydown="onKey" />
     </Teleport>
     <ul
@@ -73,6 +71,7 @@
     filterPaletteCommands,
     type PaletteCommand,
   } from "../../composables/commandRegistry";
+  import KitAutocomplete from "../ui/KitAutocomplete.vue";
 
   const props = defineProps<{
     open: boolean;
@@ -89,7 +88,7 @@
   const query = ref("");
   const active = ref(0);
   const rootEl = ref<HTMLElement | null>(null);
-  const inputEl = ref<HTMLInputElement | null>(null);
+  const inputEl = ref<{ focus: () => void; contains: (node: Node | null) => boolean } | null>(null);
   const listEl = ref<HTMLUListElement | null>(null);
 
   const visible = computed(() =>
@@ -117,8 +116,8 @@
     },
   );
 
-  function onInput(e: Event) {
-    query.value = (e.target as HTMLInputElement).value;
+  function onQuery(value: string) {
+    query.value = value;
     active.value = 0;
   }
 

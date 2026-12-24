@@ -38,8 +38,8 @@ describe("composer model+effort wrap group (t_641c2870)", () => {
     );
     assert.match(
       group[0],
-      /<BandSelect[\s\S]*?\/>/,
-      "the effort chip must live inside .model-group (the shared BandSelect since the v0.14.1 review-lens migration)",
+      /<KitSelect[\s\S]*?\/>/,
+      "the effort chip must live inside .model-group (the shared KitSelect since the v0.14.1 review-lens migration)",
     );
   });
 

@@ -1,16 +1,17 @@
 <template>
   <!--
-    ONE search input, shared by the sidebar (session search) and the settings pane.
+    ONE search input, shared by the sidebar (session search) and the settings pane. The
+    field is the kit's suggestions field (the text is the value); the host filters its
+    own list below.
   -->
   <span class="search-input">
-    <input
+    <KitAutocomplete
       ref="inputEl"
-      :value="modelValue"
-      type="search"
+      :model-value="modelValue"
       :placeholder="placeholder"
       :aria-label="placeholder"
-      autocomplete="off"
-      @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
+      class="search-field"
+      @update:model-value="emit('update:modelValue', $event)"
       @keydown.esc.prevent="clear()" />
     <BandButton
       v-if="modelValue.length > 0"
@@ -26,10 +27,11 @@
 <script setup lang="ts">
   import { ref } from "vue";
   import BandButton from "../ui/BandButton.vue";
+  import KitAutocomplete from "../ui/KitAutocomplete.vue";
 
-  const inputEl = ref<HTMLInputElement | null>(null);
+  const inputEl = ref<{ focus: () => void } | null>(null);
 
-  const props = defineProps<{
+  defineProps<{
     modelValue: string;
     placeholder: string;
   }>();

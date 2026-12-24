@@ -47,9 +47,10 @@
         v-if="item.allowText"
         class="verdict-free">
         <span class="verdict-free-label">type your own answer</span>
-        <input
+        <KitInput
           v-model="draft"
           class="verdict-input"
+          aria-label="your answer"
           :disabled="answering"
           placeholder="your answer"
           @keyup.enter="sendFree" />
@@ -79,6 +80,7 @@
   import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
   import BandButton from "../ui/BandButton.vue";
+  import KitInput from "../ui/KitInput.vue";
   import type { VerdictItem } from "../../composables/omega";
   import { postVerdict } from "../../composables/omega";
 

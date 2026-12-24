@@ -4,15 +4,15 @@
       <span class="yaml-editor-label">{{ label }}</span>
       <span v-if="dirty" class="yaml-editor-dirty">unsaved</span>
     </div>
-    <textarea
+    <KitTextarea
       class="yaml-editor-text"
-      :value="modelValue"
+      :model-value="modelValue"
       :aria-label="label"
-      :readonly="!writer"
+      :read-only="!writer"
       rows="12"
       spellcheck="false"
       autocomplete="off"
-      @input="onInput"
+      @update:model-value="onValue"
       @keydown.ctrl.enter.prevent="save"
       @keydown.meta.enter.prevent="save" />
     <p v-if="error" class="yaml-editor-error" role="alert" :title="error">{{ error }}</p>
@@ -36,6 +36,7 @@
   import { computed, ref, watch } from "vue";
   import { saveYamlText, type YamlWriter } from "../../composables/yaml";
   import BandButton from "../ui/BandButton.vue";
+  import KitTextarea from "../ui/KitTextarea.vue";
 
   const props = withDefaults(
     defineProps<{
@@ -65,8 +66,7 @@
 
   const dirty = computed(() => props.modelValue !== baseline.value);
 
-  function onInput(event: Event) {
-    const text = (event.target as HTMLTextAreaElement).value;
+  function onValue(text: string) {
     emitted = text;
     emit("update:modelValue", text);
   }

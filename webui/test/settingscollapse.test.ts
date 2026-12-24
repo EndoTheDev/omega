@@ -59,9 +59,10 @@ const compAt = (dir: string, name: string) =>
 const comp = (name: string, area: string) =>
   compAt(`app/components/${area}`, name);
 
-test("SearchInput owns exactly one input (no duplicated look)", () => {
+test("SearchInput owns exactly one field (no duplicated look)", () => {
   const src = comp("SearchInput", "shell");
-  assert.equal((src.match(/<input/g) ?? []).length, 1);
+  assert.equal((src.match(/<KitAutocomplete/g) ?? []).length, 1, "one kit field");
+  assert.doesNotMatch(src, /<input\b/, "no hand-drawn input beside it");
   assert.ok(src.includes('class="search-clear"'), "has its clear affordance");
   assert.ok(
     src.includes('keydown.esc.prevent'),
