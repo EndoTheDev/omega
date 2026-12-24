@@ -620,6 +620,11 @@ describe("the segmented control wrapper stands on the kit part", () => {
     assert.match(src, /\.segmented-control \{[\s\S]*?position: relative;/, "the indicator measures against the root");
     assert.match(src, /var\(--segmented-control-indicator-left/, "the indicator reads the kit's measured box");
     assert.match(src, /\.segmented-control-item\[aria-checked="true"\]/, "the checked option is painted through the kit's state");
+    assert.match(
+      src,
+      /\.segmented-control \.segmented-control-item\[aria-checked="true"\]:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\) \{\s*background: transparent;/,
+      "the kit hover paint never covers the checked indicator",
+    );
     assert.doesNotMatch(src, /#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z_-])|\b(?:rgba?|hsla?)\(/, "no literal color");
   });
 });

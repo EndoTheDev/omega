@@ -1522,9 +1522,9 @@
     font-size: 10.5px;
     opacity: 0.5;
   }
-  /* a NARROW pane with a live filter: the width where "title + chip + count | filter + chip"
-     cannot all be one row, so the count drops. */
-  .board.narrow:has(.board-scope-chip) .board-switch-count {
+  /* a NARROW pane with a live filter: the width where "title + selector + count | filter +
+     scope choice" cannot all be one row, so the count drops. */
+  .board.narrow:has(.board-scope) .board-switch-count {
     display: none;
   }
   /* the rename seat takes the selector's place. */

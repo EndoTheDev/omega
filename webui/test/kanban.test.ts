@@ -512,6 +512,7 @@ test("board view carries the search seat: one input, a scope choice that rides t
   assert.match(boardVue, /\{ value: "all", label: "all boards" \}/, "the mixed option names itself");
   // the scope UI is GATED on the query.
   assert.match(boardVue, /<SegmentedControl[\s\S]{0,60}?v-if="filtering"[\s\S]{0,60}?class="board-scope"/, "the scope seat renders only while a query runs");
+  assert.match(boardVue, /\.board\.narrow:has\(\.board-scope\) \.board-switch-count \{[\s\S]{0,30}?display: none;/, "the narrow rule keys on the live scope control, not the retired chip");
   assert.match(boardVue, /const filtering = computed\(\(\) => query\.value\.trim\(\) !== ""\)/, "one predicate for the chip + the count");
   assert.match(boardVue, /watch\(query,/, "clearing the seat returns the read to this board");
   assert.match(boardVue, /const visibleTasks = computed\(\(\) => filterTasks\(tasks\.value, query\.value\)\)/, "the grid renders the filtered list");

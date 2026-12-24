@@ -94,4 +94,8 @@
     color: var(--text);
     font-weight: 600;
   }
+  /* the kit hover (main.css .kit-tool:hover) would paint over the checked indicator */
+  .segmented-control .segmented-control-item[aria-checked="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: transparent;
+  }
 </style>
