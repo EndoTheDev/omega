@@ -259,6 +259,8 @@ test("RegistryList's toggle is the shared TogglePill; the checkbox shape is dead
   assert.ok(!src.includes("confirm-label"), "no armed confirm relabel on the pill");
   assert.ok(!src.includes("registry-confirm"), "the armed confirm note under the row is gone");
   const css = readFileSync(join(root, "webui", "app", "components", "ui", "TogglePill.vue"), "utf8");
-  assert.match(css, /width:\s*26px/, "the MCP reference's pill dimensions live once, in ui/");
-  assert.match(css, /border-color:\s*var\(--accent\)/, "the on border rides the accent token (ok is the success token)");
+  assert.ok(!css.includes("<style"), "the pill carries no look of its own - SwitchControl owns the switch paint");
+  const sw = readFileSync(join(root, "webui", "app", "components", "ui", "SwitchControl.vue"), "utf8");
+  assert.match(sw, /width:\s*34px;[\s\S]*?height:\s*18px;/, "the one switch look lives in ui/SwitchControl (the kit Switch)");
+  assert.match(sw, /\.switch-control\[aria-checked="true"\] \{[^}]*background:\s*var\(--accent\)/, "the on fill rides the accent token (ok is the success token)");
 });

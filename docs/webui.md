@@ -290,25 +290,50 @@ mcp, modules). Status dots speak dot + word: green active, dim
 sleeping (the agents roster's law); an enabled/disabled text label is
 dead - the control column rides the pill.
 
-**The toggle pill** (`components/ui/TogglePill.vue`):
-the 26px rounded pill with the 11px state DOT inside (dot shifts,
-border goes `--ok` when on, transparent background). No `:checked`
-prop exists for Vue's prop diff to skip, so the stale-arm re-render
-trap is structurally dead for every host that adopts it. ONE CLICK IS
-ONE SWITCH: the pill emits a single intent per
-activation and carries no armed state and no confirm label, so the
-arm/confirm two-step that used to make every toggle need a double
-click cannot come back through the shared component. The host owns the
-write path and re-renders the row from the server's answer; the
-consequence text (what an exclusion means, a module's dependents)
+**The toggle pill** (`components/ui/TogglePill.vue`): the row switch,
+built on the foundation's `Switch` through `SwitchControl` - the kit
+switch look (34x18 track, 14px thumb, `--accent` when on, `--stroke`
+at rest) lives in `SwitchControl.vue` once, and the pill carries no
+look of its own. The host passes `state`, `label`, `hint` and
+`disabled`; the `state` is the switch's controlled value and the kit's
+flip emits the one `click` intent, so a host never holds a next value.
+No `:checked` prop exists on the pill itself for Vue's prop diff to
+skip, so the stale-arm re-render trap is structurally dead for every
+host that adopts it. ONE CLICK IS ONE SWITCH: the pill emits a single
+intent per activation and carries no armed state and no confirm label,
+so the arm/confirm two-step that used to make every toggle need a
+double click cannot come back through the shared component. The host
+owns the write path and re-renders the row from the server's answer;
+the consequence text (what an exclusion means, a module's dependents)
 rides the pill's `hint` in BOTH the accessible name and the title
 (one composed string, so a screen reader hears the
 consequence a hover tooltip would hide) - always informative, never a
-gate. Adopted across the registry tabs (skills, tools, agents, MCP,
+gate. The host's class and its `on` class ride the switch button, so
+the row paint hooks and every journey selector keep working. The
+kit's native button is the keyboard path: Tab reaches it, Enter and
+Space fire the same single switch, and no key handler rides the
+wrapper. Adopted across the registry tabs (skills, tools, agents, MCP,
 modules) and the agents roster; the MCP tab's "from mcp.yaml" caption
 is gone (rows speak transport + live state from GET /mcp/servers). The
-default agent's pill is locked-on and non-interactive - the default
+default agent's pill is non-interactive - the default
 agent cannot be disabled (api.md's 409).
+
+**The segmented control** (`components/ui/SegmentedControl.vue`): the
+choice between two or three options, built on the foundation's
+`SegmentedControl`, `SegmentedControlItem` and
+`SegmentedControlIndicator`. The options are the host's
+`{value, label, disabled?}` data; the wrapper emits
+`update:modelValue` on a pick. The kit owns the radiogroup roles, the
+one roving tab stop, the arrow keys, Enter/Space and the hidden radio
+that takes part in a form; the indicator slides to the checked option
+through the kit's measured `--segmented-control-indicator-*` box. The
+look is the band chip paint (`.band-tool .kit-tool`) plus the token
+fill and the `--text` weight on the checked option. The choices that
+use it: the cron job form's kind (2) and deliver target (3), and the
+board and logs band scopes (this board / all boards, this session /
+all sessions). Every other choice (settings knob selects, the agent
+form selects, the board switcher, the insights window) stays the
+themed select `KitSelect`.
 
 ## The context menu
 
@@ -893,9 +918,17 @@ SPA bundles only the parts the kit uses.
   semantics (select, tabmenu, close, dragstart, dragover, drop).
   `ContextMenu.vue` - the one menu surface (store-fed, injected by
   `CONTEXT_MENU_KEY`). `Icon.vue` - the icon wrapper (lucide by name,
-  unknown name throws). `TogglePill.vue` - the one switch.
-  `SwitchControl.vue` - the form switch, built on the foundation's `Switch`
-  with the omega look. `KitSelect.vue` - the themed select (chip + listbox),
+  unknown name throws). `TogglePill.vue` - the one switch: the
+  foundation's `Switch` through `SwitchControl`, with the pill's props
+  (`state`, `label`, `hint`, `disabled`) and its one `click` intent.
+  `SwitchControl.vue` - the switch face, built on the foundation's
+  `Switch` with the omega look. `SegmentedControl.vue` - the choice
+  between two or three options, built on the foundation's
+  `SegmentedControl` (its indicator, its item, the radiogroup roles and
+  the roving keyboard); public props: `label` (the group's accessible
+  name), `options` (`{value, label, disabled?}`), `modelValue`,
+  `disabled`, `orientation`; it emits `update:modelValue`.
+  `KitSelect.vue` - the themed select (chip + listbox),
   built on the foundation's `Select` with omega's chip and row hooks.
   The field wrappers, each built on one foundation part and used by every
   surface (never the kit directly): `KitInput.vue` (`input`), `KitNumber.vue`
@@ -936,9 +969,8 @@ default, so a title inside it drifts to the middle.
 
 A plain `<button>` is the kit's button through `BandButton` unless it is
 a whole-row control of a list or menu (a changed-path row, the viewer's
-directory row, a run record, a context menu item, the TogglePill
-switch face): those keep their own markup because the kit has no part
-for a list row.
+directory row, a run record, a context menu item): those keep their own
+markup because the kit has no part for a list row.
 
 - `app.vue` - orchestrator: open/create routing (open in the main pane,
   focus-existing), URL sync (`/chat/<id>` vs `/`, plus the settings claim
@@ -995,7 +1027,10 @@ for a list row.
   and a disagreement reads `stale <sha>`), `SearchInput`,
   `PaneDivider`, `TabBand` (the universal panel top bar: title left,
   actions right, outside every scrollport), `TogglePill` (the one
-  switch, see above), `KitSelect` (the themed select - chip button +
+  switch, the foundation's `Switch` through `SwitchControl`, see above),
+  `SegmentedControl` (the choice between two or three options on the
+  foundation's segmented control: the cron form's kind and deliver and
+  the board and logs band scopes), `KitSelect` (the themed select - chip button +
   role="listbox" pop, generalized over short option ladders: band
   toggles, the board switcher, the drawer status, settings knobs, the
   composer's reasoning-effort chip).

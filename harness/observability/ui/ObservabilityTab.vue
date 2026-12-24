@@ -4,16 +4,15 @@
     class="obs-pane"
     :class="{ narrow }">
     <TabBand title="Logs">
-      <!-- the SESSION scope: the open session by default. -->
-      <BandButton
-        class="band-tool obs-chip obs-scope"
-        :label="scopeAria"
-        :pressed="allScope"
+      <!-- the SESSION scope: the open session by default, a two-option segmented choice. -->
+      <SegmentedControl
+        class="obs-scope"
+        label="log scope"
         :title="scopeTitle"
+        :model-value="allScope ? 'all' : 'session'"
+        :options="SCOPE_OPTIONS"
         :disabled="!session"
-        @click="toggleScopeAll">
-        {{ scopeLabel }}
-      </BandButton>
+        @update:model-value="setScopeAll" />
       <!-- the errors-only chip: a view filter over the fetched page, never a server. -->
       <BandButton
         class="band-tool obs-chip obs-errors"
@@ -130,6 +129,7 @@
 <script setup lang="ts">
   import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
   import BandButton from "~/components/ui/BandButton.vue";
+  import SegmentedControl from "~/components/ui/SegmentedControl.vue";
   import { isNarrowWidth } from "./narrow";
   import {
     describeReadError,
@@ -182,18 +182,18 @@
   const allScope = computed(() => scopeAll.value || !props.session);
   const scopedSession = computed(() => (allScope.value ? "" : (props.session ?? "")));
 
-  const scopeLabel = computed(() => (allScope.value ? "all sessions" : "this session"));
-  const scopeAria = computed(() =>
-    props.session ? "toggle all sessions" : "all sessions (no open session)",
-  );
+  const SCOPE_OPTIONS = [
+    { value: "session", label: "this session" },
+    { value: "all", label: "all sessions" },
+  ];
   const scopeTitle = computed(() => {
     if (!props.session) return "no open session - every session is in scope";
     return scopeAll.value ? "showing every session" : `showing session ${props.session}`;
   });
 
-  function toggleScopeAll() {
+  function setScopeAll(next: string): void {
     if (!props.session) return; // nothing to switch to
-    scopeAll.value = !scopeAll.value;
+    scopeAll.value = next === "all";
   }
 
   function sourceOn(s: Source): boolean {

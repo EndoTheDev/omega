@@ -123,14 +123,17 @@ js 'Array.from(document.querySelectorAll(".dock-pane.edge-bottom .dock-tab")).fi
 poll_js 'document.querySelectorAll(".dock-pane.edge-bottom .obs-pane").length === 1' 15 \
   || die "the Logs tab mounts no view (the observability capsule's obs-pane is missing)"
 
-# --- 1: the band's chips, and the retired shape staying retired -----------
-# Exactly four: session scope, errors-only, raw tail, clear. A fifth band chip is
-# the RETURN of the retired three-way severity filter (or a new control nobody
-# pinned), so the count is asserted, not just the presence of the ones under test.
+# --- 1: the band's seats, and the retired shape staying retired -----------
+# Exactly three chips (errors-only, raw tail, clear) plus the segmented scope seat.
+# A fourth band chip is the RETURN of the retired three-way severity filter (or a new
+# control nobody pinned), so the count is asserted, not just the presence of the ones
+# under test.
 chipcount=$(jsq 'document.querySelectorAll(".dock-pane.edge-bottom .obs-pane .tab-band .obs-chip").length')
-assert_eq "$chipcount" "4" "the Logs band carries exactly four chips: session scope, errors-only, raw tail, clear"
-scopecount=$(jsq 'document.querySelectorAll(".dock-pane.edge-bottom .obs-pane .obs-chip.obs-scope").length')
-assert_eq "$scopecount" "1" "the session-scope chip still leads the band"
+assert_eq "$chipcount" "3" "the Logs band carries exactly three chips: errors-only, raw tail, clear"
+scopecount=$(jsq 'document.querySelectorAll(".dock-pane.edge-bottom .obs-pane .tab-band .segmented-control .segmented-control-item").length')
+assert_eq "$scopecount" "2" "the session scope is the kit's segmented control (this session / all sessions)"
+scopearia=$(jsq 'document.querySelector(".dock-pane.edge-bottom .obs-pane .tab-band .segmented-control")?.getAttribute("aria-label") || ""' | tr -d '"')
+assert_eq "$scopearia" "log scope" "the scope seat names itself"
 errlbl=$(jsq 'document.querySelector(".dock-pane.edge-bottom .obs-pane .obs-chip.obs-errors")?.getAttribute("aria-label") || ""' | tr -d '"')
 assert_eq "$errlbl" "toggle errors only" "the severity filter survives as the errors-only chip (t_01c53e78)"
 taillbl=$(jsq 'document.querySelector(".dock-pane.edge-bottom .obs-pane .obs-chip.obs-tail")?.getAttribute("aria-label") || ""' | tr -d '"')
