@@ -94,10 +94,10 @@ wait_js '!!document.querySelector(".command-palette")' 5 \
   || die "clicking the fake-input affordance did not open the command palette"
 step "ok: the affordance opens the ctrl+k palette"
 
-# the rider: a pointerdown anywhere outside the overlay closes it (no
-# scrim exists, so the document seam owns it). pointerdown, not click -
-# the same seam the overlay listens on.
-js 'document.body.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}))' >/dev/null 2>&1
+# the rider: a whole press anywhere outside the overlay closes it (no
+# scrim exists, so the document seam owns it). The palette closes on the
+# press release, so the journey sends both halves, the way a real click does.
+js '(()=>{const o={bubbles:true,pointerType:"mouse",button:0};document.body.dispatchEvent(new PointerEvent("pointerdown",o));document.body.dispatchEvent(new PointerEvent("pointerup",o));return "sent"})()' >/dev/null 2>&1
 wait_js '!document.querySelector(".command-palette")' 5 \
   || die "an outside pointerdown did not close the palette (the rider is dead)"
 step "ok: an outside click closes the palette"
