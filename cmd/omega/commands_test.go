@@ -378,7 +378,7 @@ func TestPlainOutputGoldens(t *testing.T) {
 		{"mcp list", []string{"mcp", "list"}, "[mcp] no servers configured (source: none)\n"},
 		{"insights", []string{"insights"}, "No sessions in the last 30 days.\n"},
 		{"export takes a session", []string{"export"}, ""},
-		{"health with nothing listening", []string{"health"}, ""},
+		{"health with nothing listening", []string{"health", "--config", writeTempConfig(t, "provider:\n  model_name: test-model\nserver:\n  port: 1\n")}, ""},
 	}
 	for _, c := range cases {
 		out, err := runCaptured(t, c.argv...)
