@@ -383,14 +383,16 @@ done
 grep -qE 'GOOS="\$DEADCODE_TARGET_OS" GOARCH="\$DEADCODE_TARGET_ARCH"' "$GATE" \
   && ok || bad "fixed target: the deadcode tool call does not name the target"
 if command -v go >/dev/null 2>&1; then
-  linux_out="$(bash "$GATE" --leg deadcode 2>&1)"
-  linux_n="$(sed -n 's/^code-health: deadcode \([0-9][0-9]*\) .*/\1/p' <<<"$linux_out")"
-  other_out="$(CH_DEADCODE_TARGET_OS=darwin bash "$GATE" --leg deadcode 2>&1)"
-  other_n="$(sed -n 's/^code-health: deadcode \([0-9][0-9]*\) .*/\1/p' <<<"$other_out")"
-  if [ -n "$linux_n" ] && [ -n "$other_n" ] && [ "$linux_n" != "$other_n" ]; then
+  # One run, on any machine: the leg reports the baseline's own number. The
+  # old host-dependent measure gives another number, because it counts the
+  # host's build and not the fixed target.
+  base_n="$(sed -n 's/^deadcode \([0-9][0-9]*\)$/\1/p' "$BASELINE_REAL")"
+  out="$(bash "$GATE" --leg deadcode 2>&1)"
+  got_n="$(sed -n 's/^code-health: deadcode \([0-9][0-9]*\) .*/\1/p' <<<"$out")"
+  if [ -n "$base_n" ] && [ "$got_n" = "$base_n" ]; then
     ok
   else
-    bad "fixed target: the target setting does not reach the tool (linux $linux_n, darwin $other_n): $linux_out | $other_out"
+    bad "fixed target: the leg reports $got_n, want the baseline's $base_n: $out"
   fi
 else
   echo "SKIP: fixed-target leg - no go on PATH"
