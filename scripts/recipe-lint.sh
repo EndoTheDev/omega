@@ -95,7 +95,9 @@ done
 # so for|while|until|select against done needs no other block bookkeeping. A
 # `done` that closes nothing is reported as `unbalanced`, so a file the parser
 # misreads is loud instead of silently clean.
-AWK_PROG=$(cat <<'AWK'
+AWK_FILE="$(mktemp "${TMPDIR:-/tmp}/recipe-lint.XXXXXX")" || exit 2
+trap 'rm -f "$AWK_FILE"' EXIT
+cat > "$AWK_FILE" <<'AWK'
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 
 # unquote: drop '...' and "..." segments - a keyword inside a probe string is
@@ -304,12 +306,11 @@ END {
   }
 }
 AWK
-)
 
 findings=0
 LEGACY="$LINT_DIR/journeys/recipe-lint.legacy"
 for f in "${FILES[@]}"; do
-  out="$(awk -v LEGACY="$LEGACY" "$AWK_PROG" "$f")"
+  out="$(awk -v LEGACY="$LEGACY" -f "$AWK_FILE" "$f")"
   if [ -n "$out" ]; then
     printf '%s\n' "$out"
     findings=$((findings + $(printf '%s\n' "$out" | grep -c .)))
