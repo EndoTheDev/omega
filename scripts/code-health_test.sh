@@ -375,6 +375,28 @@ for key in sdk-legacy-components raw-style-literals capsules-raw-literals; do
     && ok || bad "real tree: no '$key' measurement: $out"
 done
 
+# ---- the deadcode target is fixed: one build, one number ----------------
+# The count belongs to the build. A leg that measures for the host gives a
+# different number on every system, and a baseline from one host is wrong on
+# the next. Two pins: the tool call names the target, and a change of the
+# target through its setting changes the count.
+grep -qE 'GOOS="\$DEADCODE_TARGET_OS" GOARCH="\$DEADCODE_TARGET_ARCH"' "$GATE" \
+  && ok || bad "fixed target: the deadcode tool call does not name the target"
+if command -v go >/dev/null 2>&1; then
+  linux_out="$(bash "$GATE" --leg deadcode 2>&1)"
+  linux_n="$(sed -n 's/^code-health: deadcode \([0-9][0-9]*\) .*/\1/p' <<<"$linux_out")"
+  other_out="$(CH_DEADCODE_TARGET_OS=darwin bash "$GATE" --leg deadcode 2>&1)"
+  other_n="$(sed -n 's/^code-health: deadcode \([0-9][0-9]*\) .*/\1/p' <<<"$other_out")"
+  if [ -n "$linux_n" ] && [ -n "$other_n" ] && [ "$linux_n" != "$other_n" ]; then
+    ok
+  else
+    bad "fixed target: the target setting does not reach the tool (linux $linux_n, darwin $other_n): $linux_out | $other_out"
+  fi
+else
+  echo "SKIP: fixed-target leg - no go on PATH"
+  ok
+fi
+
 echo "code-health_test: $pass ok, $fail fail"
 [ "$fail" -eq 0 ] || exit 1
 exit 0
