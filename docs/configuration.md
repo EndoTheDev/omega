@@ -469,7 +469,8 @@ provider settings (the `approvals_model` slot, above):
 | Key                             | Default    | Meaning                                                                                                                    |
 | ------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `trust.approval.mode`           | `manual`   | `off` \| `manual` \| `smart`. Empty = manual                                                                               |
-| `trust.approval.smart_policy`   | -          | The operator policy text the reviewer sees (never command text)                                                            |
+| `trust.approval.policy_file`     | `policy.md` | The file in the omega home that holds the operator policy text the reviewer reads (never command text) |
+| `trust.approval.policy_char_limit` | `4400`      | The most characters of the policy file the reviewer reads. The text is cut at the limit. Env: `OMEGA_POLICY_CHAR_LIMIT` |
 | `trust.approval.monitor`        | `log-only` | `log-only` \| `enforce`. The request-only detector set's rollout: log-only records WOULD-BLOCK and never blocks (the soak) |
 | `trust.approval.judge_fail_closed` | `false` | The evidence-only judge unreachable: `false` fails open (the human still decides), `true` refuses the call                 |
 

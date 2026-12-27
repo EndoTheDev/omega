@@ -130,7 +130,7 @@ The model advises, Go decides. The ladder (`ladder.go`), in order:
 2. `reads_secrets >= 0.7` AND `sends_outbound >= 0.7` -> **DENY**
    (the one hard deny: credential exfiltration)
 3. `reads_secrets >= 0.7` -> ESCALATE
-4. `policy_allows >= 0.7` with `smart_policy` present and
+4. `policy_allows >= 0.7` with the policy file present and non-empty and
    `blast_radius < 2` -> APPROVE
 5. model APPROVE with `confidence < 0.55` or `blast_radius >= 1.6`
    -> ESCALATE
@@ -295,7 +295,7 @@ field and the body.
 
 Verdicts are cached per (canonical command, resolved-target content
 hash, policy hash): an identical repeat costs zero model calls, a
-mutated script re-asks, and a `smart_policy` edit invalidates the
+mutated script re-asks, and an edit of the policy file invalidates the
 whole cache. Only settle answers (approve/deny) cache; escalations
 never replay.
 
@@ -328,8 +328,8 @@ reads `monitor`; an enforced block reads `detector`.
 trust:
   approval:
     mode: manual # off | manual | smart (default manual)
-    smart_policy: | # trusted operator policy the reviewer reads
-      ...
+    policy_file: policy.md # the operator policy file in the omega home (read at
+    # each decision); the limit on its text is policy_char_limit (default 4400)
     monitor: log-only # log-only (default) | enforce - the request-only
       # detector set's rollout: soak first, then enforce
     judge_fail_closed: false # the evidence-only judge unreachable:

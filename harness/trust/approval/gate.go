@@ -575,7 +575,8 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 	if p.ParseErr != nil {
 		sanitized, redacted = sanitize(command)
 	}
-	key := g.cache.Key(sanitized, targets, live.SmartPolicy)
+	policy := PolicyText(live.Home, live.PolicyFile, live.PolicyCharLimit)
+	key := g.cache.Key(sanitized, targets, policy)
 	background := !mayAskHuman(ctx, live.Home)
 
 	if rec, ok := g.cache.Lookup(key); ok {
@@ -607,12 +608,12 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 	case ModeSmart:
 		reviewer := Reviewer{Host: live.HTTPHost, APIKey: live.APIKey, Model: live.Model}
 		answers, reviewErr = reviewer.Review(ctx, sanitized,
-			strings.Join(risk.Reasons, ", "), live.SmartPolicy, live.SmartPolicy != "")
+			strings.Join(risk.Reasons, ", "), policy, policy != "")
 		if reviewErr != nil {
 			outcome = Outcome{VerdictEscalate, "reviewer_failure",
 				fmt.Sprintf("reviewer unreachable (%v) - escalating, nothing runs on a dead review", reviewErr)}
 		} else {
-			answers.HasPolicy = live.SmartPolicy != ""
+			answers.HasPolicy = policy != ""
 			outcome = Ladder(answers)
 		}
 	default: // defensively off - a mounted gate never answers here
@@ -1146,6 +1147,7 @@ func (g *Gate) row(in rowInput) AuditRow {
 		answers, outcome = in.rec.answers, in.rec.outcome
 	}
 	live := g.config()
+	policy := PolicyText(live.Home, live.PolicyFile, live.PolicyCharLimit)
 	tool := in.tool
 	if tool == "" {
 		tool = "shell.run"
@@ -1183,8 +1185,8 @@ func (g *Gate) row(in rowInput) AuditRow {
 		ReadsSecrets:   answers.ReadsSecrets,
 		SendsOutbound:  answers.SendsOutbound,
 		Model:          live.Model,
-		HasPolicy:      live.SmartPolicy != "",
-		PolicyHash:     policyHash(live.SmartPolicy),
+		HasPolicy:      policy != "",
+		PolicyHash:     policyHash(policy),
 		DecidedBy:      decidedBy,
 		CacheKey:       in.key,
 		Cached:         in.cached,

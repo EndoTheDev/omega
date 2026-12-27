@@ -572,10 +572,14 @@ func settingGroups(cfg *Config) []core.SettingsGroup {
 					Default: def.Trust.Approval.Mode,
 					Help:    "Manual asks you before a risky command, smart lets a judge decide first, and off turns the gate off."},
 				// The decision model moved to provider settings: provider.approvals_model.
-				{Key: "trust.approval.smart_policy", Label: "Your own words for the judge", Type: "textarea",
-					Value: cfg.Trust.Approval.SmartPolicy, Live: true,
-					Default: def.Trust.Approval.SmartPolicy,
-					Help:    "One line per routine operation the judge should allow without asking you; editing it clears the judge cache."},
+				{Key: "trust.approval.policy_file", Label: "Policy file", Type: "text",
+					Value: cfg.Trust.Approval.PolicyFile, Live: true,
+					Default: def.Trust.Approval.PolicyFile,
+					Help:    "The file in the omega home that holds your words for the judge, read again at each decision without a restart."},
+				{Key: "trust.approval.policy_char_limit", Label: "Policy char limit", Type: "number",
+					Value: cfg.Trust.Approval.PolicyCharLimit, Live: true,
+					Default: def.Trust.Approval.PolicyCharLimit,
+					Help:    "The most characters of the policy file the judge reads, cut at the limit."},
 				// The safeagents detector set's rollout. New detectors ship in the log-only
 				// soak: findings land in the audit log as WOULD-BLOCK and no call is touched
 				// until a real-run soak shows no false-positive pile.
@@ -887,8 +891,10 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 				return fmt.Errorf("%s: must be off, manual, or smart, got %q", key, m)
 			}
 			cfg.Trust.Approval.Mode = m
-		case "trust.approval.smart_policy":
+		case "trust.approval.policy_file":
 			err = setStringField(cfg, key, raw)
+		case "trust.approval.policy_char_limit":
+			err = setInt(&cfg.Trust.Approval.PolicyCharLimit, key, raw, 1, math.MaxInt32)
 		case "trust.verdict.timeout_s":
 			err = setInt(&cfg.Trust.Verdict.TimeoutS, key, raw, 0, math.MaxInt32) // 0 = no timer
 		case "trust.approval.monitor":
@@ -1011,8 +1017,17 @@ func setStringField(cfg *Config, key string, raw any) error {
 		cfg.Memory.UserProfileFile = v
 	case "logging.file":
 		cfg.Logging.File = v
-	case "trust.approval.smart_policy":
-		cfg.Trust.Approval.SmartPolicy = v
+	case "trust.approval.policy_file":
+		cfg.Trust.Approval.PolicyFile = v
+	case "trust.approval.policy_char_limit":
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("invalid value for %s: %v", key, err)
+		}
+		if n <= 0 {
+			return fmt.Errorf("%s must be > 0", key)
+		}
+		cfg.Trust.Approval.PolicyCharLimit = n
 	case "trust.levels_file":
 		cfg.Trust.LevelsFile = v
 	default:

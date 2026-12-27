@@ -149,8 +149,12 @@ trust:
     # The decision model is the provider.approvals_model picker in the
     # settings pane. Empty in smart mode = every flagged command escalates
     # (fail-closed).
-    # Operator policy text the reviewer reads beside every command.
-    # smart_policy: |
+    # Operator policy text the reviewer reads beside every command. The text
+    # lives in the file named here, in the omega home (default: policy.md),
+    # one line per routine operation.
+    # policy_file: policy.md
+    # policy_char_limit: 4400
+    # The file, for example:
     #   Killing browser processes and deleting cache or temporary
     #   directories are routine. Ordinary git and gh operations on
     #   feature branches are routine. Production databases, shared
