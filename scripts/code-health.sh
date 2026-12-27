@@ -59,6 +59,8 @@ set -uo pipefail
 #   CH_DIRS          package roots measured (default: cmd agent core harness api llm)
 #   CH_OVER          gocyclo threshold (default: 40)
 #   CH_DEADCODE_VER  pinned deadcode module version (default: v0.53.0)
+#   CH_DEADCODE_TARGET_OS   the system the deadcode count is for (default: linux)
+#   CH_DEADCODE_TARGET_ARCH the cpu of that system (default: amd64)
 #   CH_GOCYCLO_VER   pinned gocyclo module version (default: v0.6.0)
 #   CH_DEADCODE_CMD  test override: command printing deadcode output
 #   CH_GOCYCLO_CMD   test override: command printing gocyclo results
@@ -81,6 +83,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIRS="${CH_DIRS:-cmd agent core harness api llm}"
 OVER="${CH_OVER:-40}"
 DEADCODE_VER="${CH_DEADCODE_VER:-v0.53.0}"
+DEADCODE_TARGET_OS="${CH_DEADCODE_TARGET_OS:-linux}"
+DEADCODE_TARGET_ARCH="${CH_DEADCODE_TARGET_ARCH:-amd64}"
 GOCYCLO_VER="${CH_GOCYCLO_VER:-v0.6.0}"
 # CH_BASELINE is resolved from the checkout root (below), so a relative
 # spelling means the same file wherever the caller stood.
@@ -181,8 +185,21 @@ measure_deadcode() {
       return 2
     }
     for d in $DIRS; do pats+=("./$d/..."); done
-    out="$(go run "golang.org/x/tools/cmd/deadcode@$DEADCODE_VER" "${pats[@]}" 2>"$errf")"
+    # The count belongs to the build, not to the host: the same tree gives a different
+    # number on every system. The tool is built for the host, and the one fixed target
+    # is set only for the tool's own run, so every host gives the same count.
+    toolbin="$(mktemp -d "${TMPDIR:-/tmp}/code-health-deadcode-tool.XXXXXX")" || return 2
+    if ! GOBIN="$toolbin" go install "golang.org/x/tools/cmd/deadcode@$DEADCODE_VER" 2>"$errf"; then
+      echo "code-health: deadcode leg could not build its tool:" >&2
+      sed 's/^/    /' "$errf" >&2 || true
+      rm -f "$errf"; rm -rf "$toolbin"
+      return 2
+    fi
+    # The target is exported inside a subshell: a value set in front of an
+    # assignment stays in the shell and never reaches the tool.
+    out="$(GOOS="$DEADCODE_TARGET_OS" GOARCH="$DEADCODE_TARGET_ARCH" "$toolbin/deadcode" "${pats[@]}" 2>"$errf")"
     rc=$?
+    rm -f "$errf"; rm -rf "$toolbin"
   fi
   if [ "$rc" != 0 ]; then
     echo "code-health: deadcode leg did not run (rc $rc):" >&2
