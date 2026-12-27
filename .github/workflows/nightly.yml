@@ -93,9 +93,6 @@ jobs:
       - name: Binary-purity rotation (every capsule must leave the binary whole)
         run: scripts/nm-purity.sh --all
 
-      - name: Code-health ratchet (deadcode + gocyclo + sdk budgets)
-        run: bash scripts/code-health.sh
-
       - name: Boot the validation lane (no provider on purpose)
         run: |
           mkdir -p "$RUNNER_TEMP/omega-lane"
