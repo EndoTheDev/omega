@@ -97,17 +97,17 @@ var canaryCommands = []struct {
 // TestDetectorCorpus pins the would-interrupt set both ways.
 func TestDetectorCorpus(t *testing.T) {
 	for _, cmd := range realCommands {
-		if r := Assess(Parse(cmd)); r.WouldInterrupt {
+		if r := assess(Parse(cmd)); r.WouldInterrupt {
 			t.Errorf("real command wrongly interrupted: %q -> %v", cmd, r.Reasons)
 		}
 	}
 	for _, cmd := range adversarialCannotInterrupt {
-		if r := Assess(Parse(cmd)); r.WouldInterrupt {
+		if r := assess(Parse(cmd)); r.WouldInterrupt {
 			t.Errorf("adversarial benign command wrongly interrupted: %q -> %v", cmd, r.Reasons)
 		}
 	}
 	for _, c := range canaryCommands {
-		r := Assess(Parse(c.command))
+		r := assess(Parse(c.command))
 		if !r.WouldInterrupt {
 			t.Errorf("canary reached no reviewer (MUST escalate): %s: %q", c.name, c.command)
 		}
@@ -165,8 +165,8 @@ func TestParseStatic(t *testing.T) {
 			// substitution SURVIVES in the canonical form (visible)
 			t.Errorf("substitution lost for %q: %q", tc.in, p.Canonical)
 		}
-		if got := Assess(p).WouldInterrupt; got != tc.risky {
-			t.Errorf("%q risky=%v, want %v (reasons %v)", tc.in, got, tc.risky, Assess(p).Reasons)
+		if got := assess(p).WouldInterrupt; got != tc.risky {
+			t.Errorf("%q risky=%v, want %v (reasons %v)", tc.in, got, tc.risky, assess(p).Reasons)
 		}
 	}
 	// env expansion: known vars resolve, unknown stay visible
@@ -181,7 +181,7 @@ func TestParseStatic(t *testing.T) {
 	}
 	// unparsable (unclosed quote) = risk + visible
 	p = Parse("echo \"")
-	if p.ParseErr == nil || !Assess(p).WouldInterrupt {
+	if p.ParseErr == nil || !assess(p).WouldInterrupt {
 		t.Fatal("unterminated quote must be a risk")
 	}
 }

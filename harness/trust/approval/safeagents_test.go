@@ -277,7 +277,7 @@ func TestSafeagentsRealFactoryTraffic(t *testing.T) {
 // TestLegacyFindingsCarrySeverity: the legacy shell rules keep their
 // routing (Tiered=false) and gain an informational tier.
 func TestLegacyFindingsCarrySeverity(t *testing.T) {
-	r := Assess(Parse("rm notes.md"))
+	r := assess(Parse("rm notes.md"))
 	if !r.WouldInterrupt || len(r.Findings) != len(r.Reasons) {
 		t.Fatalf("legacy risk = %+v, want one finding per reason", r)
 	}
@@ -286,11 +286,11 @@ func TestLegacyFindingsCarrySeverity(t *testing.T) {
 			t.Fatalf("legacy finding %q claims the tiered route", f.Detector)
 		}
 	}
-	if MaxSeverity(r.Findings) != SeverityHigh {
-		t.Fatalf("file-writes severity = %q, want high", MaxSeverity(r.Findings))
+	if maxSeverity(r.Findings) != SeverityHigh {
+		t.Fatalf("file-writes severity = %q, want high", maxSeverity(r.Findings))
 	}
-	if r := Assess(Parse("echo hi 2> out.txt")); MaxSeverity(r.Findings) != SeverityLow {
-		t.Fatalf("redirect-writes severity = %q, want low", MaxSeverity(r.Findings))
+	if r := assess(Parse("echo hi 2> out.txt")); maxSeverity(r.Findings) != SeverityLow {
+		t.Fatalf("redirect-writes severity = %q, want low", maxSeverity(r.Findings))
 	}
 }
 

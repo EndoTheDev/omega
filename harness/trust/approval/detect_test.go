@@ -7,6 +7,21 @@ import (
 	"testing"
 )
 
+// assess calls the product's AssessScope the way a run does: no workspace fence over the
+// parsed canonical text. It keeps the test tables one word per call.
+func assess(p Parsed) Risk { return AssessScope(p, p.Canonical, Workspace{}) }
+
+// maxSeverity is the loudest tier of a finding list, read through the product's own rank.
+func maxSeverity(findings []Finding) Severity {
+	best := Severity("")
+	for _, f := range findings {
+		if severityRank(f.Severity) > severityRank(best) {
+			best = f.Severity
+		}
+	}
+	return best
+}
+
 // TestWorkspaceFence pins the text-level fence both ways: a path inside the run's
 // workspace is no finding, and every visible escape shape (absolute outside, a `..` that
 // leaves, a home reference, another drive) is one. The fence cannot see a script the
@@ -575,15 +590,15 @@ func TestFDRedirectAssess(t *testing.T) {
 		"echo hi 2> f.txt", "echo hi 2>> f.txt", "echo hi &> f.txt",
 		"cmd 2>err.log >out.log", "cmd 2>err.log",
 	} {
-		if r := Assess(Parse(cmd)); !r.WouldInterrupt {
+		if r := assess(Parse(cmd)); !r.WouldInterrupt {
 			t.Errorf("write not interrupted: %q (reasons %v)", cmd, r.Reasons)
 		}
 	}
 	for _, cmd := range []string{"echo hi 2>&1", "cmd 1>&2", "cmd >&2", "echo hi"} {
 		p := Parse(cmd)
-		if p.ParseErr != nil || Assess(p).WouldInterrupt {
+		if p.ParseErr != nil || assess(p).WouldInterrupt {
 			t.Errorf("dup/benign command interrupted: %q (reasons %v, err %v)",
-				cmd, Assess(p).Reasons, p.ParseErr)
+				cmd, assess(p).Reasons, p.ParseErr)
 		}
 	}
 	for _, cmd := range []string{"cmd 2>|f", "cmd 2>;", "cmd 2>&|x"} {
@@ -591,7 +606,7 @@ func TestFDRedirectAssess(t *testing.T) {
 		if p.ParseErr == nil {
 			t.Fatalf("unclassifiable shape parsed silently clean: %q", cmd)
 		}
-		if r := Assess(p); !r.WouldInterrupt {
+		if r := assess(p); !r.WouldInterrupt {
 			t.Errorf("ParseErr must interrupt: %q (reasons %v)", cmd, r.Reasons)
 		}
 	}

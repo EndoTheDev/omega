@@ -56,17 +56,6 @@ func severityRank(s Severity) int {
 	return 0
 }
 
-// MaxSeverity returns the loudest tier across findings ("" when none).
-func MaxSeverity(findings []Finding) Severity {
-	best := Severity("")
-	for _, f := range findings {
-		if severityRank(f.Severity) > severityRank(best) {
-			best = f.Severity
-		}
-	}
-	return best
-}
-
 // reasonSeverity assigns the legacy shell rules their informational tier. Routine dev
 // traffic (a package install, a git branch, a redirect write) reads milder than the
 // machine's destructive set - the label tells the truth about the rule, it does not change
@@ -1017,12 +1006,10 @@ func redirectWrite(w string) (target string, awaits, isRedirect bool) {
 	return "", false, false
 }
 
-// Assess runs the rule set over the parsed command. Substitution presence and an
-// unparsable command are risks in themselves: a command whose static form cannot be
-// certified is treated as would-interrupt.
-func Assess(p Parsed) Risk { return AssessScope(p, p.Canonical, Workspace{}) }
-
-// AssessScope is Assess with the run's workspace fence applied over the raw command text.
+// AssessScope runs the rule set over the parsed command, with the run's workspace fence
+// applied over the raw command text. Substitution presence and an unparsable command
+// are risks in themselves: a command whose static form cannot be certified is treated as
+// would-interrupt.
 func AssessScope(p Parsed, command string, ws Workspace) Risk {
 	reasons := map[string]bool{}
 	shell := p.Shell
