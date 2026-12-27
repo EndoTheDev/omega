@@ -75,7 +75,8 @@ func settingsKnobKeys(t *testing.T) map[string]bool {
 		"logging.enabled":                   true,
 		"logging.file":                      true,
 		"trust.approval.mode":               true,
-		"trust.approval.smart_policy":       true,
+		"trust.approval.policy_file":        true,
+		"trust.approval.policy_char_limit":  true,
 		"trust.approval.monitor":            true,
 		"trust.approval.judge_fail_closed":  true,
 		"trust.levels_file":                 true,
@@ -237,8 +238,8 @@ func TestEveryRowOfTheFourOmegaGroupsHasPlainNameHelpAndDefault(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 26 {
-		t.Errorf("rows of the four omega groups = %d, want 26 (4 updates + 3 data + 6 safety + 13 system)", len(seen))
+	if len(seen) != 27 {
+		t.Errorf("rows of the four omega groups = %d, want 27 (4 updates + 3 data + 6 safety + 14 system)", len(seen))
 	}
 }
 

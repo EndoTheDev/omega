@@ -1422,7 +1422,7 @@ test("the page rows are the code's outbound census, one row per service", () => 
 const FOUR_GROUP_KEYS = [
   "updates.channel", "updates.auto_check", "updates.auto_update", "updates.managed",
   "store.db_path", "sessions.retention_days", "sessions.summarize_after_hours",
-  "trust.approval.mode", "trust.approval.smart_policy", "trust.approval.monitor",
+  "trust.approval.mode", "trust.approval.policy_file", "trust.approval.monitor",
   "trust.approval.judge_fail_closed", "trust.verdict.timeout_s", "trust.levels_file",
   "server.port", "shell", "server.default_workspace", "server.bind", "server.run_timeout",
   "server.cron_heartbeat_timeout", "logging.enabled", "logging.file", "desktop.instances",
@@ -1453,7 +1453,7 @@ const fourGroupFixture = (): SettingGroup[] => {
     page("store", ["store.db_path"]),
     page("sessions", ["sessions.retention_days", "sessions.summarize_after_hours"]),
     page("trust", [
-      "trust.approval.mode", "trust.approval.smart_policy", "trust.approval.monitor",
+      "trust.approval.mode", "trust.approval.policy_file", "trust.approval.monitor",
       "trust.approval.judge_fail_closed", "trust.verdict.timeout_s", "trust.levels_file",
     ]),
     page("server", [

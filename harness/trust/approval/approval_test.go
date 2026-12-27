@@ -335,7 +335,7 @@ func (f *fakeVerdicts) Resolved(string, string) (core.QuestionPrompt, core.Quest
 func newTestGate(t *testing.T, mode string) *Gate {
 	t.Helper()
 	home := t.TempDir()
-	cfg := Config{Mode: mode, Model: "clef:27b", SmartPolicy: "", HTTPHost: "http://127.0.0.1:1", APIKey: "", Home: home}
+	cfg := Config{Mode: mode, Model: "clef:27b", HTTPHost: "http://127.0.0.1:1", APIKey: "", Home: home, PolicyFile: DefaultPolicyFile, PolicyCharLimit: DefaultPolicyCharLimit}
 	return NewGate(cfg, func() verdictHub { return nil }, func() finishedThings { return nil }, nil)
 }
 
@@ -926,8 +926,13 @@ func TestSetConfigGoesLive(t *testing.T) {
 	mu.Lock()
 	requests = nil
 	mu.Unlock()
-	g.SetConfig(Config{Mode: ModeSmart, Model: "flip:b", SmartPolicy: "routine rm -rf inside the project dir",
-		HTTPHost: srv.URL, Home: g.config().Home})
+	// The operator policy now lives in the policy file of the home, read at the decision.
+	home := g.config().Home
+	if err := os.WriteFile(filepath.Join(home, DefaultPolicyFile), []byte("routine rm -rf inside the project dir"), 0o600); err != nil {
+		t.Fatalf("write policy file: %v", err)
+	}
+	g.SetConfig(Config{Mode: ModeSmart, Model: "flip:b", PolicyFile: DefaultPolicyFile, PolicyCharLimit: DefaultPolicyCharLimit,
+		HTTPHost: srv.URL, Home: home})
 	line, err = g.Gate(ctx, "shell.run", map[string]any{"command": "rm live2.md"})
 	if err != nil || line != GateAutoApproved {
 		t.Fatalf("post-policy-flip smart decision: stamp=%q err=%v", line, err)

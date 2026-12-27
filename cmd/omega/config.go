@@ -38,15 +38,15 @@ import (
 )
 
 type Config struct {
-	Provider     ProviderConfig                  `yaml:"provider"`
-	Providers    map[string]legacyProviderConfig `yaml:"providers,omitempty"`
-	Server       ServerConfig                    `yaml:"server"`
-	Store        StoreConfig                     `yaml:"store"`
-	Compaction   agent.CompactionConfig          `yaml:"compaction"`
+	Provider   ProviderConfig                  `yaml:"provider"`
+	Providers  map[string]legacyProviderConfig `yaml:"providers,omitempty"`
+	Server     ServerConfig                    `yaml:"server"`
+	Store      StoreConfig                     `yaml:"store"`
+	Compaction agent.CompactionConfig          `yaml:"compaction"`
 	// Description is the main agent's one-line description: the home config is the
 	// default agent's definition layer, and description is one of its fields.
-	Description  string                          `yaml:"description,omitempty"`
-	SystemPrompt string                          `yaml:"system_prompt"`
+	Description  string `yaml:"description,omitempty"`
+	SystemPrompt string `yaml:"system_prompt"`
 	// Shell is the shell BOTH shell faces run - the agent's shell.run tool and the
 	// terminal tab's pty - per home. The word is a detected id (cmd / powershell /
 	// git-bash, sh / bash / zsh / fish); empty means the platform default omega always
@@ -490,8 +490,11 @@ type TrustConfig struct {
 }
 
 type ApprovalConfig struct {
-	Mode        string `yaml:"mode"`
-	SmartPolicy string `yaml:"smart_policy"`
+	Mode string `yaml:"mode"`
+	// PolicyFile names the operator policy file in the omega home (default: policy.md).
+	PolicyFile string `yaml:"policy_file"`
+	// PolicyCharLimit caps the policy text the reviewer reads (default: 4400).
+	PolicyCharLimit int `yaml:"policy_char_limit"`
 	// Monitor is the safeagents detector set's rollout: "log-only" (or empty) reports
 	// WOULD-BLOCK findings and never blocks - the soak; "enforce" lets the severity tiers
 	// decide.
@@ -587,8 +590,10 @@ func DefaultConfig() Config {
 		// field directly, no helper.
 		Trust: TrustConfig{
 			Approval: ApprovalConfig{
-				Mode:    "manual",
-				Monitor: approval.MonitorLogOnly,
+				Mode:            "manual",
+				Monitor:         approval.MonitorLogOnly,
+				PolicyFile:      approval.DefaultPolicyFile,
+				PolicyCharLimit: approval.DefaultPolicyCharLimit,
 			},
 			// The verdict timer's default IS the hub's own floor, read from one constant so
 			// a config-less hub and a default config can never disagree.
@@ -635,6 +640,26 @@ var warnRetiredSection = func(old, now string) {
 }
 
 // mappingKey returns the content index of key in a mapping node, or -1.
+// refuseRetiredPolicyKey fails a config that still carries text under the retired
+// operator policy key. The policy text lives in the file named by
+// trust.approval.policy_file. An empty or absent old key loads as before.
+func refuseRetiredPolicyKey(data []byte) error {
+	var doc struct {
+		Trust struct {
+			Approval struct {
+				SmartPolicy *string `yaml:"smart_policy"`
+			} `yaml:"approval"`
+		} `yaml:"trust"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil // the main decode reports a broken file
+	}
+	if doc.Trust.Approval.SmartPolicy == nil || strings.TrimSpace(*doc.Trust.Approval.SmartPolicy) == "" {
+		return nil
+	}
+	return fmt.Errorf("config: trust.approval.smart_policy was removed: the operator policy now lives in the file named by trust.approval.policy_file (default: policy.md in the omega home). Move the text there, then start again")
+}
+
 func mappingKey(m *yaml.Node, key string) int {
 	for k := 0; k+1 < len(m.Content); k += 2 {
 		if m.Content[k].Value == key {
@@ -718,6 +743,9 @@ func LoadConfig(path string) (Config, error) {
 		}
 		if err := yaml.Unmarshal(data, &cfg); err != nil {
 			return Config{}, fmt.Errorf("parse config: %w", err)
+		}
+		if err := refuseRetiredPolicyKey(data); err != nil {
+			return Config{}, err
 		}
 	}
 
@@ -1078,6 +1106,7 @@ func applyEnv(cfg *Config) {
 		{"OMEGA_HTTP_TIMEOUT", &cfg.HTTPTimeout, 1},
 		{"OMEGA_MAX_TURNS", &cfg.MaxTurns, 1},
 		{"OMEGA_MEMORY_CHAR_LIMIT", &cfg.Memory.CharLimit, 1},
+		{"OMEGA_POLICY_CHAR_LIMIT", &cfg.Trust.Approval.PolicyCharLimit, 1},
 		{"OMEGA_USER_CHAR_LIMIT", &cfg.Memory.UserProfileCharLimit, 1},
 	} {
 		if v := os.Getenv(n.env); v != "" {
@@ -1128,6 +1157,9 @@ func (c Config) Validate() error {
 	}
 	if c.Memory.UserProfileEnabled && c.Memory.UserProfileCharLimit <= 0 {
 		return fmt.Errorf("config: memory.user_char_limit must be > 0 when user profile is enabled")
+	}
+	if c.Trust.Approval.PolicyCharLimit <= 0 {
+		return fmt.Errorf("config: trust.approval.policy_char_limit must be > 0")
 	}
 	if c.MaxTurns < 0 {
 		return fmt.Errorf("config: max_turns must be >= 0, got %d", c.MaxTurns)
@@ -1284,7 +1316,8 @@ func approvalSection(c Config) approval.Config {
 	return approval.Config{
 		Mode:                 c.Trust.Approval.Mode,
 		Model:                model,
-		SmartPolicy:          c.Trust.Approval.SmartPolicy,
+		PolicyFile:           c.Trust.Approval.PolicyFile,
+		PolicyCharLimit:      c.Trust.Approval.PolicyCharLimit,
 		Monitor:              c.Trust.Approval.Monitor,
 		JudgeFailClosed:      c.Trust.Approval.JudgeFailClosed,
 		TestLaneAllowWorkdir: c.Trust.Approval.TestLaneAllowWorkdir,

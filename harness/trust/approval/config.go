@@ -3,9 +3,13 @@ package approval
 type Config struct {
 	Mode  string `yaml:"mode"`
 	Model string `yaml:"model"`
-	// SmartPolicy is operator policy text for the reviewer - trusted config, never command
-	// text.
-	SmartPolicy string `yaml:"smart_policy"`
+	// PolicyFile names the file in the omega home that holds the operator policy text the
+	// reviewer reads. The file is read at each decision, so an edit reaches the next
+	// decision. The text is trusted config, never command text.
+	PolicyFile string `yaml:"policy_file"`
+	// PolicyCharLimit caps the policy text the reviewer reads. The text is cut at the
+	// limit.
+	PolicyCharLimit int `yaml:"policy_char_limit"`
 	// Monitor is the safeagents detector set's rollout mode: "log-only" (or empty) records
 	// WOULD-BLOCK findings in the audit log and never blocks - the soak every new detector
 	// ships through; "enforce" lets the severity tiers decide.
@@ -34,8 +38,16 @@ const (
 )
 
 func Default() Config {
-	return Config{Mode: ModeManual, Monitor: MonitorLogOnly}
+	return Config{Mode: ModeManual, Monitor: MonitorLogOnly, PolicyFile: DefaultPolicyFile, PolicyCharLimit: DefaultPolicyCharLimit}
 }
+
+const (
+	// DefaultPolicyFile is the operator policy file in the omega home, beside memory.md
+	// and user.md.
+	DefaultPolicyFile = "policy.md"
+	// DefaultPolicyCharLimit is the default cap on the policy text.
+	DefaultPolicyCharLimit = 4400
+)
 
 func (c Config) NormalizedMode() string {
 	if c.Mode == "" {
