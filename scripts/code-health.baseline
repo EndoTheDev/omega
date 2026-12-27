@@ -14,7 +14,7 @@
 #             style LINES per tree. Recorded at the 2026-12-07 tree (67
 #             components; the vault snapshot in Workshop/omega/todos/
 #             sdk-adoption.md).
-deadcode 38
+deadcode 37
 gocyclo40 6
 sdk-legacy-components 34
 raw-style-literals 91

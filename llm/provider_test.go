@@ -174,34 +174,6 @@ func TestHTTPClient(t *testing.T) {
 	}
 }
 
-func TestThinkingEnabled(t *testing.T) {
-	cases := []struct {
-		level string
-		want  bool
-	}{
-		{"", false},
-		{"none", false},
-		{"off", false},
-		{"on", true},
-		{"minimal", true},
-		{"low", true},
-		{"medium", true},
-		{"high", true},
-		{"extra high", true},
-		{"max", true},
-		{"ultra", true},
-		{"anything-else", true},
-	}
-
-	for _, tc := range cases {
-		t.Run(fmt.Sprintf("level_%q", tc.level), func(t *testing.T) {
-			if got := ThinkingEnabled(tc.level); got != tc.want {
-				t.Errorf("ThinkingEnabled(%q) = %v, want %v", tc.level, got, tc.want)
-			}
-		})
-	}
-}
-
 // RetryHTTP / retryHTTP via httptest
 
 // newRetryReq builds a retryable GET request (bytes.Reader body => GetBody set).
