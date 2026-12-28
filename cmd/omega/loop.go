@@ -475,7 +475,9 @@ func (lo *cliLoop) hostAction(ctx context.Context, a core.CmdAction) error {
 // printCompact is the terminal's one compact sink: the chat line on stdout and the log line
 // in omega.log, both from the words the shared helper decided.
 func (lo *cliLoop) printCompact(words agent.CompactWords) {
-	lo.printf("%s\n", words.Text)
+	if words.Text != "" {
+		lo.printf("%s\n", words.Text)
+	}
 	if lo.logger != nil {
 		lo.logger.Printf("%s", words.Log)
 	}

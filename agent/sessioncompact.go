@@ -31,11 +31,13 @@ type CompactRequest struct {
 }
 
 // CompactPlan is the growth gate's answer for the automatic arm: whether to compact now,
-// the tail to retain, and - when it refuses - the reason in one clause.
+// the tail to retain, and - when it refuses - the reason in one clause. Gate carries the
+// refusal's log line with its numbers, empty when the plan fires.
 type CompactPlan struct {
 	Fire bool
 	Keep int
 	Why  string
+	Gate CompactWords
 }
 
 // CompactAnswer is what the summarizer produced: the summary text (empty = there was
@@ -116,6 +118,24 @@ type CompactWords struct {
 	// it left behind (empty when there is none). Both ride the notice to the chat.
 	Summary string
 	File    string
+}
+
+// CompactGateWords words the automatic arm's refusal: the gate's reason with the numbers it
+// decided on. Provider is the newest run's own count on the wire, 0 when the wire carries
+// none. Growth is the tokens added since the last compact; growthKnown false omits it, for
+// a refusal decided before the gate looked at the session's baseline.
+// The line goes to the log only: the chat stays as it was for a gate that stayed silent.
+func CompactGateWords(why string, estimate, provider, budget, window, growth int, growthKnown bool) CompactWords {
+	nums := fmt.Sprintf("estimate %d, provider %d, budget %d, window %d",
+		estimate, provider, budget, window)
+	if growthKnown {
+		nums += fmt.Sprintf(", growth %d", growth)
+	}
+	return CompactWords{
+		State: CompactStateSkipped,
+		Text:  "",
+		Log:   "compact: skipped, " + why + " (" + nums + ")",
+	}
 }
 
 // CompactSay words a finished compact. Refusals that mean "too little to fold" say so;

@@ -183,11 +183,12 @@ func (s *Server) logCompact(words agent.CompactWords) {
 }
 
 // compactNotice is the automatic arm's sink: the log line plus a chat frame, from the same
-// words the human's /compact uses.
+// words the human's /compact uses. Words with no chat text (the growth gate's refusal) go
+// to the log alone.
 func (s *Server) compactNotice(run *activeRun) agent.CompactNoticeFunc {
 	return func(words agent.CompactWords) {
 		s.logCompact(words)
-		if run == nil {
+		if run == nil || words.Text == "" {
 			return
 		}
 		data, err := json.Marshal(map[string]any{
