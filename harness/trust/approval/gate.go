@@ -614,12 +614,19 @@ func (g *Gate) decide(ctx context.Context, toolName string, args map[string]any,
 				fmt.Sprintf("reviewer unreachable (%v) - escalating, nothing runs on a dead review", reviewErr)}
 		} else {
 			answers.HasPolicy = policy != ""
+			answers.CredentialHostTrusted = CredentialHostsTrusted(sanitized, prov.WithPolicy(policy))
 			outcome = Ladder(answers)
 		}
 	default: // defensively off - a mounted gate never answers here
 		return "", nil
 	}
 
+	// A ladder deny in a chat is a question to the human, not a dead end: the card carries
+	// the command, the step that fired and the reason. A worker keeps the deny as a deny,
+	// through the branch below, which never asks.
+	if outcome.Verdict == VerdictDeny && !background {
+		outcome = Outcome{Verdict: VerdictEscalate, Step: outcome.Step, Reason: outcome.Reason}
+	}
 	if outcome.Verdict == VerdictEscalate {
 		if background {
 			// workers never block on a human. Not cached: a background refusal must not
