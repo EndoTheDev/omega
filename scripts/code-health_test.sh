@@ -399,6 +399,16 @@ else
   ok
 fi
 
+# ---- the baseline is LF on every checkout --------------------------------
+# The ratchet reads the baseline line by line. A checkout with CRLF puts a
+# carriage return behind every number, and the leg fails on an integer it
+# cannot read. The attribute rule keeps the file LF; this pin sees that it holds.
+if grep -q "$(printf '\r')" "$BASELINE_REAL"; then
+  bad "line endings: the baseline holds a carriage return (the LF rule in .gitattributes is gone or not applied)"
+else
+  ok
+fi
+
 echo "code-health_test: $pass ok, $fail fail"
 [ "$fail" -eq 0 ] || exit 1
 exit 0
