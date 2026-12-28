@@ -2,5 +2,12 @@
 # CRLF blob can enter and survive, turning any formatter run into a
 # full-file rewrite.
 *.go text eol=lf
+# the code-health ratchet parses its baseline and its scripts line by line: a CRLF
+# checkout puts a carriage return behind every number (the Windows runner read
+# 'deadcode' as not an integer), so these three stay LF in the working tree too
+scripts/code-health.baseline text eol=lf
+scripts/code-health.sh text eol=lf
+scripts/code-health_test.sh text eol=lf
+
 # golden files are compared byte for byte; a CRLF checkout must not touch them
 **/testdata/*.txt text eol=lf
