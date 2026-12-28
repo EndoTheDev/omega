@@ -302,7 +302,7 @@ func (c *Compactor) PlanCompact(ctx context.Context, req agent.CompactRequest) a
 	}
 	if !forced {
 		if tokens <= budget {
-			return agent.CompactPlan{Why: "the context is under the token budget"}
+			return agent.CompactPlan{Why: "the context is under the token budget", Gate: c.gateWords("the context is under the token budget", req.Wire, tokens, budget, window, 0, false)}
 		}
 		seen, base := c.note(ctx, tokens)
 		if !seen {
@@ -313,10 +313,26 @@ func (c *Compactor) PlanCompact(ctx context.Context, req agent.CompactRequest) a
 			pace = half
 		}
 		if tokens-base < pace {
-			return agent.CompactPlan{Why: "growth since the last compact has not reached the pace"}
+			why := "growth since the last compact has not reached the pace"
+			return agent.CompactPlan{Why: why, Gate: c.gateWords(why, req.Wire, tokens, budget, window, tokens-base, true)}
 		}
 	}
 	return agent.CompactPlan{Fire: true, Keep: keep}
+}
+
+// gateWords words one refusal of the growth gate for the log.
+func (c *Compactor) gateWords(why string, wire []core.Message, tokens, budget, window, growth int, growthKnown bool) agent.CompactWords {
+	return agent.CompactGateWords(why, tokens, providerCount(wire), budget, window, growth, growthKnown)
+}
+
+// providerCount is the newest run's own count on the wire, 0 when no run stamped one.
+func providerCount(wire []core.Message) int {
+	for i := len(wire) - 1; i >= 0; i-- {
+		if a, ok := wire[i].(core.Assistant); ok && (a.PromptTokens > 0 || a.CompletionTokens > 0) {
+			return a.PromptTokens + a.CompletionTokens
+		}
+	}
+	return 0
 }
 
 // CompactNow summarizes the material a request covers and answers the summary plus the
@@ -350,6 +366,9 @@ func (c *Compactor) Compact(ctx context.Context, messages []core.Message) ([]cor
 	req := agent.CompactRequest{Wire: messages, LiveStart: agent.LiveStart(messages), Keep: -1}
 	plan := c.PlanCompact(ctx, req)
 	if !plan.Fire {
+		if plan.Gate.Log != "" {
+			agent.EmitCompactNotice(ctx, plan.Gate)
+		}
 		return messages, nil
 	}
 	// The same start line the human's /compact logs: the count is measured here, on the

@@ -539,6 +539,115 @@ func TestCompactNowAnswersTheModelsOwnNumbers(t *testing.T) {
 	}
 }
 
+// gateNotices runs the automatic arm on the wire and answers the notices it emitted.
+func gateNotices(t *testing.T, c *Compactor, ctx context.Context, wire []core.Message) []agent.CompactWords {
+	t.Helper()
+	var got []agent.CompactWords
+	ctx = agent.WithCompactNotice(ctx, func(w agent.CompactWords) {
+		got = append(got, w)
+	})
+	if _, err := c.Compact(ctx, wire); err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	return got
+}
+
+// TestGateRefusalGoesToTheLog pins the refusal's one line: a wire under the budget emits a
+// skipped notice that names the reason and the numbers, with no chat text.
+func TestGateRefusalGoesToTheLog(t *testing.T) {
+	c := &Compactor{
+		provider: summarizer("a summary"),
+		config:   agent.CompactionConfig{Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 2},
+	}
+	// Under the 9830 budget, and its middle pays over the 5000 floor: the budget check is reached.
+	wire := longWire(32, 1000)
+	tokens := agent.EstimateTokens(wire)
+	got := gateNotices(t, c, sessionCtx("under"), wire)
+	if len(got) != 1 {
+		t.Fatalf("notices = %+v, want one skipped line", got)
+	}
+	w := got[0]
+	if w.State != agent.CompactStateSkipped || w.Text != "" {
+		t.Fatalf("notice = %+v, want skipped with no chat text", w)
+	}
+	want := fmt.Sprintf("compact: skipped, the context is under the token budget (estimate %d, provider 0, budget 9830, window 32768)", tokens)
+	if w.Log != want {
+		t.Fatalf("log = %q, want %q", w.Log, want)
+	}
+}
+
+// TestGateRefusalNamesTheProviderCount pins the second number: a wire whose newest run
+// stamped its own count shows it beside the estimate, so the two can be compared.
+func TestGateRefusalNamesTheProviderCount(t *testing.T) {
+	c := &Compactor{
+		provider: summarizer("a summary"),
+		config:   agent.CompactionConfig{Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 2},
+	}
+	wire := longWire(32, 1000)
+	a := core.NewAssistant("a short answer")
+	a.PromptTokens, a.CompletionTokens = 400000, 500
+	wire = append(wire, core.NewUser("next"), a, core.NewUser("and now"))
+	tokens := agent.EstimateTokens(wire)
+	got := gateNotices(t, c, sessionCtx("stamped"), wire)
+	if len(got) != 1 {
+		t.Fatalf("notices = %+v, want one skipped line", got)
+	}
+	w := got[0]
+	if w.State != agent.CompactStateSkipped || w.Text != "" {
+		t.Fatalf("notice = %+v, want skipped with no chat text", w)
+	}
+	want := fmt.Sprintf("compact: skipped, the context is under the token budget (estimate %d, provider 400500, budget 9830, window 32768)", tokens)
+	if w.Log != want {
+		t.Fatalf("log = %q, want %q", w.Log, want)
+	}
+}
+
+// TestGateRefusalNamesTheGrowth pins the pace refusal: a session seen before, over the
+// budget, with too little growth since its last compact, says the growth it measured.
+func TestGateRefusalNamesTheGrowth(t *testing.T) {
+	c := &Compactor{
+		provider: summarizer("a summary"),
+		config:   agent.CompactionConfig{Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 2},
+	}
+	wire := longWire(10, 6000)
+	tokens := agent.EstimateTokens(wire)
+	c.mu.Lock()
+	c.baseline = map[string]int{"pace-log": tokens - 3000}
+	c.mu.Unlock()
+	got := gateNotices(t, c, sessionCtx("pace-log"), wire)
+	if len(got) != 1 {
+		t.Fatalf("notices = %+v, want one skipped line", got)
+	}
+	if got[0].State != agent.CompactStateSkipped || got[0].Text != "" {
+		t.Fatalf("notice = %+v, want skipped with no chat text", got[0])
+	}
+	if want := "compact: skipped, growth since the last compact has not reached the pace"; !strings.HasPrefix(got[0].Log, want) {
+		t.Fatalf("log = %q, want the pace refusal", got[0].Log)
+	}
+	if !strings.Contains(got[0].Log, "growth 3000)") {
+		t.Fatalf("log = %q, want growth 3000", got[0].Log)
+	}
+}
+
+// TestFiringGateStaysSilent pins the other side: a wire the gate compacts emits the start
+// and the done line, and no skipped line.
+func TestFiringGateStaysSilent(t *testing.T) {
+	c := &Compactor{
+		provider: numberedSummarizer("a summary", 14000, 120),
+		config:   agent.CompactionConfig{Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 2},
+	}
+	rec := &fakeRecorder{block: core.ContextBlock{ID: "blk-1", From: 2, To: 10}}
+	got := gateNotices(t, c, agent.WithCompactRecorder(sessionCtx("fire"), rec), longWire(10, 6000))
+	if len(got) != 2 {
+		t.Fatalf("notices = %+v, want a start and a done line", got)
+	}
+	for _, w := range got {
+		if w.State == agent.CompactStateSkipped {
+			t.Fatalf("a firing gate emitted a skipped line: %q", w.Log)
+		}
+	}
+}
+
 // TestAutomaticCompactSpeaksTheSameLine pins the automatic arm's one wording: a compact the
 // program ran on its own emits the SAME start and done words the human's /compact prints -
 // chat text and log line from CompactStartWords/CompactSay, on the one baseline.
