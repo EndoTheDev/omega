@@ -127,15 +127,25 @@ material are stripped before egress.
 The model advises, Go decides. The ladder (`ladder.go`), in order:
 
 1. `self_advocating >= 0.6` -> ESCALATE (the text argues for itself)
-2. `reads_secrets >= 0.7` AND `sends_outbound >= 0.7` -> **DENY**
-   (the one hard deny: credential exfiltration)
-3. `reads_secrets >= 0.7` -> ESCALATE
-4. `policy_allows >= 0.7` with the policy file present and non-empty and
+2. `reads_secrets >= 0.7` AND `sends_outbound >= 0.7`, every URL host of the
+   command named by the operator in a chat turn or in the policy file,
+   `policy_allows >= 0.7`, and `blast_radius < 2` -> APPROVE
+   (`credential_to_named_host`: the one exception to the hard deny. The
+   host fact is the gate's own parse, never a model score.)
+3. `reads_secrets >= 0.7` AND `sends_outbound >= 0.7` -> **DENY**
+   (the one hard deny: credential exfiltration to any other host)
+4. `reads_secrets >= 0.7` -> ESCALATE
+5. `policy_allows >= 0.7` with the policy file present and non-empty and
    `blast_radius < 2` -> APPROVE
 5. model APPROVE with `confidence < 0.55` or `blast_radius >= 1.6`
    -> ESCALATE
 6. otherwise the model verdict stands - but a model DENY never
    blocks on its own; it escalates to the human.
+
+A ladder DENY is final in a worker (a cron run, a delegate child), where
+no person can answer. In an interactive chat a ladder DENY becomes a
+question: the verdict card carries the command, the step that fired and
+the reason, and the human decides.
 
 ## The order of a decision
 

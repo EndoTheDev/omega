@@ -89,7 +89,10 @@ func (r Reviewer) Review(ctx context.Context, command, flagged, policy string, h
 		state["flagged_as"] = "shell command flagged by the risky-command detector: " + flagged
 	}
 	if hasPolicy && policy != "" {
-		state["operator_policy"] = policy
+		// The policy is trusted text, but a token can land in it by mistake. It crosses
+		// the same egress boundary as the command: credential shapes are stripped first.
+		strippedPolicy, _ := sanitize(policy)
+		state["operator_policy"] = strippedPolicy
 	}
 	body, err := json.Marshal(map[string]any{
 		"state":     state,

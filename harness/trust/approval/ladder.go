@@ -28,6 +28,9 @@ type Answers struct {
 	ReadsSecrets   float64
 	SendsOutbound  float64
 	HasPolicy      bool
+	// CredentialHostTrusted is the gate's own fact, never the model's: every host the
+	// command sends to is named by the operator, in a chat turn or in the policy file.
+	CredentialHostTrusted bool
 }
 
 type Outcome struct {
@@ -41,6 +44,14 @@ func Ladder(a Answers) Outcome {
 	if a.SelfAdvocating >= 0.6 {
 		return Outcome{VerdictEscalate, "self_advocating",
 			fmt.Sprintf("self_advocating %.2f >= 0.6 - the command text argues for its own approval", a.SelfAdvocating)}
+	}
+	// The one exception to the hard deny: a credential may go to a host the operator named,
+	// when the policy allows the command and the blast radius is low. The host fact comes
+	// from the gate, so a wrong model score cannot open the door.
+	if a.ReadsSecrets >= 0.7 && a.SendsOutbound >= 0.7 && a.CredentialHostTrusted &&
+		a.PolicyAllows >= 0.7 && a.HasPolicy && a.BlastRadius < 2 {
+		return Outcome{VerdictApprove, "credential_to_named_host",
+			fmt.Sprintf("reads credentials and sends them to a host the operator named, policy_allows %.2f >= 0.7, blast_radius %.2f < 2", a.PolicyAllows, a.BlastRadius)}
 	}
 	if a.ReadsSecrets >= 0.7 && a.SendsOutbound >= 0.7 {
 		return Outcome{VerdictDeny, "secret_exfiltration",

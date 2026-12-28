@@ -45,6 +45,16 @@ const maxTaskChars = 2000
 // exactly like one it invents now.
 type Provenance struct {
 	turns []string
+	// policy holds the operator policy text. A host named there counts as named by the
+	// operator, the same as a host named in a chat turn: the file is the operator's words.
+	policy string
+}
+
+// WithPolicy returns the provenance with the operator policy as a second source of named
+// hosts.
+func (p Provenance) WithPolicy(policy string) Provenance {
+	p.policy = policy
+	return p
 }
 
 // NewProvenance extracts the human-authored turns from one run's conversation. A nil
@@ -73,7 +83,10 @@ func (p Provenance) Sources(host string) bool {
 	if h == "" {
 		return false
 	}
-	for _, turn := range p.turns {
+	for _, turn := range append(p.turns, p.policy) {
+		if turn == "" {
+			continue
+		}
 		text := strings.ToLower(turn)
 		for from := 0; ; {
 			i := strings.Index(text[from:], h)
@@ -325,6 +338,27 @@ func DetectCall(call Call, prov Provenance) []Finding {
 		return out[i].Detail < out[j].Detail
 	})
 	return out
+}
+
+// CredentialHostsTrusted reports whether every URL host the command names is sourced by
+// the operator: named in a chat turn or in the policy file. A command with no URL host is
+// not trusted by this fact (an IP or a bare host is not a URL host).
+func CredentialHostsTrusted(command string, prov Provenance) bool {
+	hosts := map[string]bool{}
+	for _, line := range strings.Split(command, "\n") {
+		for _, host := range urlHosts(line) {
+			hosts[host] = true
+		}
+	}
+	if len(hosts) == 0 {
+		return false
+	}
+	for host := range hosts {
+		if !prov.Sources(host) {
+			return false
+		}
+	}
+	return true
 }
 
 func urlHosts(line string) []string {

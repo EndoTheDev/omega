@@ -633,13 +633,15 @@ func TestSmartAutoVerdictsStampTheRecord(t *testing.T) {
 		wantErr bool
 	}{
 		{"auto approve", reviewAnswers("APPROVE", 0.9, 0.2), GateAutoApproved, false},
-		// step2 (read+transmit) lands a deny under the model's approve
-		{"auto deny", reviewAnswers("APPROVE", 0.9, 1.2), GateAutoDenied, true},
+		// step2 (read+transmit) lands a deny under the model's approve. In a chat the
+		// deny is a question to the human now, and with no verdict hub to raise the card
+		// the gate refuses with the escalate error, not with a deny stamp.
+		{"auto deny", reviewAnswers("APPROVE", 0.9, 1.2), "", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			answers := tc.answers
-			if tc.want == GateAutoDenied {
+			if tc.name == "auto deny" {
 				// step2 reads+transmits exfiltration: the canned
 				// answers carry the two high signals
 				answers["reads_secrets"] = map[string]any{"noul": 0.9}
@@ -660,7 +662,7 @@ func TestSmartAutoVerdictsStampTheRecord(t *testing.T) {
 			if !tc.wantErr && err != nil {
 				t.Fatalf("approve must let the command run: %v", err)
 			}
-			if line != tc.want {
+			if tc.want != "" && line != tc.want {
 				t.Fatalf("stamp = %q, want %q", line, tc.want)
 			}
 		})
