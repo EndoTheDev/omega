@@ -576,8 +576,34 @@ func TestGateRefusalGoesToTheLog(t *testing.T) {
 	}
 }
 
+// TestGateFiresOnTheProviderCount pins the gate's read: a wire far under the budget by
+// the estimate, whose newest run stamped a count far over it, fires. The same wire with
+// no stamp stays under the budget.
+func TestGateFiresOnTheProviderCount(t *testing.T) {
+	c := &Compactor{
+		provider: summarizer("a summary"),
+		config:   agent.CompactionConfig{Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 2},
+	}
+	a := core.NewAssistant("a short answer")
+	a.PromptTokens, a.CompletionTokens = 400000, 500
+	stamped := append(longWire(32, 1000), core.NewUser("next"), a, core.NewUser("and now"))
+	if plan := c.PlanCompact(sessionCtx("fresh"), agent.CompactRequest{Wire: stamped, LiveStart: 1, Keep: -1}); !plan.Fire {
+		t.Fatalf("stamped wire did not fire: %+v", plan)
+	}
+	plain := append(longWire(32, 1000), core.NewUser("next"), core.NewAssistant("a short answer"), core.NewUser("and now"))
+	plan := c.PlanCompact(sessionCtx("fresh"), agent.CompactRequest{Wire: plain, LiveStart: 1, Keep: -1})
+	if plan.Fire {
+		t.Fatalf("unstamped wire fired: %+v", plan)
+	}
+	if !strings.Contains(plan.Why, "under the token budget") {
+		t.Fatalf("unstamped wire refused for another reason: %q", plan.Why)
+	}
+}
+
 // TestGateRefusalNamesTheProviderCount pins the second number: a wire whose newest run
-// stamped its own count shows it beside the estimate, so the two can be compared.
+// stamped its own count shows it beside the estimate, so the two can be compared. The
+// gate reads that count, so this wire is over the budget. A session seen before with
+// almost no growth since its last compact is refused, and the refusal names both numbers.
 func TestGateRefusalNamesTheProviderCount(t *testing.T) {
 	c := &Compactor{
 		provider: summarizer("a summary"),
@@ -588,6 +614,10 @@ func TestGateRefusalNamesTheProviderCount(t *testing.T) {
 	a.PromptTokens, a.CompletionTokens = 400000, 500
 	wire = append(wire, core.NewUser("next"), a, core.NewUser("and now"))
 	tokens := agent.EstimateTokens(wire)
+	// Seen before, 100 tokens ago on the gate's own count: over the budget, under the pace.
+	c.mu.Lock()
+	c.baseline = map[string]int{"stamped": 400500 - 100}
+	c.mu.Unlock()
 	got := gateNotices(t, c, sessionCtx("stamped"), wire)
 	if len(got) != 1 {
 		t.Fatalf("notices = %+v, want one skipped line", got)
@@ -596,7 +626,7 @@ func TestGateRefusalNamesTheProviderCount(t *testing.T) {
 	if w.State != agent.CompactStateSkipped || w.Text != "" {
 		t.Fatalf("notice = %+v, want skipped with no chat text", w)
 	}
-	want := fmt.Sprintf("compact: skipped, the context is under the token budget (estimate %d, provider 400500, budget 9830, window 32768)", tokens)
+	want := fmt.Sprintf("compact: skipped, growth since the last compact has not reached the pace (estimate %d, provider 400500, budget 9830, window 32768, growth 100)", tokens)
 	if w.Log != want {
 		t.Fatalf("log = %q, want %q", w.Log, want)
 	}
