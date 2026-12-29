@@ -25,6 +25,13 @@ import (
 // instance to connect to, so the wizard runs in its own console and this launch exits.
 var ErrNeedsSetup = errors.New("desktop: no config.yaml - run `omega setup` first")
 
+// instanceBootWaitEnv names the first-boot health wait for the agent the desktop spawns.
+// The desktop launcher waits instanceHealthBudget for its agent, and the agent it starts
+// must wait as long for its own first /health answer: without this mark a spawned serve
+// keeps the 5s a terminal uses, and on a loaded machine it quits before the slow first
+// boot can answer.
+const instanceBootWaitEnv = "OMEGA_BOOT_WAIT"
+
 // instanceHealthBudget bounds the wait for a spawned serve to answer /health. A boot
 // that never turns green is a diagnosed failure, never a silent spinner.
 const instanceHealthBudget = 15 * time.Second
@@ -45,6 +52,11 @@ type instanceOwner interface {
 // back the handle that owns it. The test seam: a fake proves the green path spawns
 // nothing.
 var spawnInstanceServe = func(configPath string) (instanceProcess, instanceOwner, error) {
+	// The mark is set here, at the one door every desktop launch goes through, so each
+	// platform spawn hands it on with no copy of the line. The child reads it at its own
+	// start, a moment later, and inherits the environment this process has now.
+	os.Setenv(instanceBootWaitEnv, instanceHealthBudget.String())
+	defer os.Unsetenv(instanceBootWaitEnv)
 	return spawnDetachedServe(configPath)
 }
 

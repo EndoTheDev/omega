@@ -907,10 +907,30 @@ type serveRuntime struct {
 	once     sync.Once
 }
 
+// terminalBootWait is the first-boot health wait for a serve a person started at a
+// terminal: a fast answer for a fast failure.
+const terminalBootWait = 5 * time.Second
+
 // startRuntime boots everything a serve does after config load, and returns once
-// /health answers ok. The caller owns the runtime and must shutdown it.
+// /health answers ok. The caller owns the runtime and must shutdown it. The wait is the
+// desktop's when the launcher marked this serve, else the terminal's.
 func startRuntime(cfg Config, configPath string, appendPrompts []string, trust trustFlags) (*serveRuntime, error) {
-	return startRuntimeWithin(cfg, configPath, appendPrompts, trust, 5*time.Second)
+	return startRuntimeWithin(cfg, configPath, appendPrompts, trust, bootWait())
+}
+
+// bootWait is the first-boot health wait: the value the desktop launcher set for the
+// serve it spawned, when it is a sound duration, else the terminal's. A bad value is
+// ignored and the terminal wait is used. A sound value above the launcher's own budget
+// is cut to that budget: no first boot waits longer than the desktop would wait for it.
+func bootWait() time.Duration {
+	v, err := time.ParseDuration(os.Getenv(instanceBootWaitEnv))
+	if err != nil || v <= 0 {
+		return terminalBootWait
+	}
+	if v > instanceHealthBudget {
+		return instanceHealthBudget
+	}
+	return v
 }
 
 // startRuntimeWithin is startRuntime with an explicit health deadline: a probe run
