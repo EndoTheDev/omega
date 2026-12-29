@@ -246,12 +246,10 @@ func (m *Machine) CreateHome(name, directive, schedule string) error {
 	if err := agent.ScaffoldAgent(m.home, name, directive); err != nil {
 		return err
 	}
+	// The directive is the agent's description (scaffolded above) and, with a schedule,
+	// the prompt of its first wake job. It is NOT prompt text: a task is a message, and
+	// the agent's own character lives in its soul.md, which a new home never seeds.
 	dir := agent.AgentDir(m.home, name)
-	if directive != "" {
-		if err := seedSystemPrompt(dir, directive); err != nil {
-			return fmt.Errorf("seed directive: %w", err)
-		}
-	}
 	if schedule != "" {
 		if err := seedWakeSchedule(dir, schedule, directive); err != nil {
 			return fmt.Errorf("seed schedule: %w", err)
@@ -272,19 +270,6 @@ func (m *Machine) CreateHome(name, directive, schedule string) error {
 		return fmt.Errorf("create canonical chat: %w", err)
 	}
 	return nil
-}
-
-func seedSystemPrompt(dir, directive string) error {
-	configPath := filepath.Join(dir, "config", "config.yaml")
-	existing, err := os.ReadFile(configPath)
-	if err != nil {
-		return err
-	}
-	text := strings.TrimRight(string(existing), "\n")
-	if !strings.Contains(text, "system_prompt:") {
-		text += fmt.Sprintf("\nsystem_prompt: %s\n", yamlScalar(directive))
-	}
-	return os.WriteFile(configPath, []byte(text), 0o644)
 }
 
 func seedWakeSchedule(dir, schedule, directive string) error {

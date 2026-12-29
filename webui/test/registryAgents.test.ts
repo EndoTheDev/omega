@@ -57,7 +57,7 @@ test("AgentsPanel expansion: config edit wire, plus the agent's OWN sessions", (
   assert.ok(panel.includes('"PUT"'), "the edit is a PUT");
   assert.ok(panel.includes("saveAgentEdit"), "the save affordance exists");
   // the definition layer's field set (0.17.3).
-  for (const field of ["provider instance", "model name", "max turns", "system prompt", "agent description"]) {
+  for (const field of ["provider instance", "model name", "max turns", "agent description"]) {
     assert.ok(panel.includes(`aria-label="${field}"`), `the ${field} affordance rides the draft form`);
   }
   assert.ok(!panel.includes('aria-label="api key"'), "no api key input survives the secret-free law");

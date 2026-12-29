@@ -87,12 +87,9 @@ func defaultAgentScope(cfg *Config) core.SettingsScope {
 				own("provider.model_name", cfg.Provider.ModelName),
 			}},
 			{Key: scopeGroupKeys[1], Overridden: true, Knobs: []core.SettingsScopeKnob{
-				own("system_prompt", cfg.SystemPrompt),
-			}},
-			{Key: scopeGroupKeys[2], Overridden: true, Knobs: []core.SettingsScopeKnob{
 				own("description", cfg.Description),
 			}},
-			{Key: scopeGroupKeys[3], Overridden: true, Knobs: []core.SettingsScopeKnob{
+			{Key: scopeGroupKeys[2], Overridden: true, Knobs: []core.SettingsScopeKnob{
 				own("max_turns", cfg.MaxTurns),
 			}},
 		},
@@ -120,7 +117,7 @@ func settingsScopeHome(configPath string) string {
 }
 
 // scopeGroupKeys is the R2 vocabulary in render order.
-var scopeGroupKeys = []string{"provider", "system_prompt", "description", "max_turns"}
+var scopeGroupKeys = []string{"provider", "description", "max_turns"}
 
 // settingsScopes renders one scope per agent home under <home>/agents/. The scope NAMES
 // come from agent.LoadProfiles - the roster scan the agents tab already reads, so the
@@ -178,13 +175,10 @@ func scopeGroups(cfg *Config, lay agent.AgentConfigLayer, inheritedTurns int) []
 	}
 	return []core.SettingsScopeGroup{
 		{Key: scopeGroupKeys[0], Overridden: anyOverridden(provider), Knobs: provider},
-		{Key: scopeGroupKeys[1], Overridden: lay.SystemPrompt.Set, Knobs: []core.SettingsScopeKnob{
-			value("system_prompt", lay.SystemPrompt, cfg.SystemPrompt),
-		}},
-		{Key: scopeGroupKeys[2], Overridden: lay.Description.Set, Knobs: []core.SettingsScopeKnob{
+		{Key: scopeGroupKeys[1], Overridden: lay.Description.Set, Knobs: []core.SettingsScopeKnob{
 			value("description", lay.Description, ""),
 		}},
-		{Key: scopeGroupKeys[3], Overridden: turns.Overridden, Knobs: []core.SettingsScopeKnob{turns}},
+		{Key: scopeGroupKeys[2], Overridden: turns.Overridden, Knobs: []core.SettingsScopeKnob{turns}},
 	}
 }
 
@@ -798,7 +792,7 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 			// gated knobs: config.yaml is the only door - bind is the escalation lever for the
 			// whole LAN surface, api_key is the provider credential.
 			err = fmt.Errorf("%s: config.yaml is the only door for this knob - not settable over the API", key)
-		case "description", "system_prompt":
+		case "description":
 			// the default agent's own definition fields: its form is their door.
 			err = setStringField(cfg, key, raw)
 		case "mode":
@@ -987,8 +981,6 @@ func setStringField(cfg *Config, key string, raw any) error {
 	switch key {
 	case "description":
 		cfg.Description = v
-	case "system_prompt":
-		cfg.SystemPrompt = v
 	case "provider.model_name":
 		cfg.Provider.ModelName = v
 	case "provider.serving":
@@ -1498,7 +1490,7 @@ func hotApply(cfg Config, prevWorkspace string, pctx *agent.Context, setFilesWor
 	// The runtime knobs land on the AGENTS. Nil hook = the surface is not mounted (host
 	// fallback supply, tests).
 	if setAgentConfig != nil {
-		setAgentConfig(cfg.SystemPrompt, cfg.MaxTurns)
+		setAgentConfig("", cfg.MaxTurns)
 	}
 	pushRunTimeout(pctx, cfg)
 	pushHeartbeatTimeout(pctx, cfg)

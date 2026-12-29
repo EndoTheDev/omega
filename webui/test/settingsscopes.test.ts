@@ -37,11 +37,6 @@ function scopePayload(overrides: Record<string, unknown> = {}) {
       ],
     },
     {
-      key: "system_prompt",
-      overridden: false,
-      knobs: [knob("system_prompt", overrides.system_prompt ?? "", "system_prompt" in overrides)],
-    },
-    {
       key: "description",
       overridden: false,
       knobs: [knob("description", overrides.description ?? "helper agent", "description" in overrides)],
@@ -67,7 +62,7 @@ test("normalize keeps a well-formed scope: name, group order, overridden flags",
   assert.equal(scope.name, "alpha");
   assert.deepEqual(
     scope.groups.map((g) => g.key),
-    ["provider", "system_prompt", "description", "max_turns"],
+    ["provider", "description", "max_turns"],
   );
   const model = scope.groups[0].knobs.find((k) => k.key === "provider.model_name");
   assert.equal(model?.overridden, true);
@@ -177,27 +172,28 @@ test("the agent form carries the group Settings of this agent on both forms", ()
   );
   for (const label of [
     "agent description",
-    "system prompt",
     "provider instance",
     "model name",
     "max turns",
   ]) {
     assert.ok(create.includes(`aria-label="${label}"`), `the create form carries the ${label} field`);
   }
-  // a new agent starts on inherit: the empty draft value is the inherit state
-  assert.equal(
-    (AGENTS_PANEL.match(/v-if="!create\.system_prompt"/g) ?? []).length,
-    2,
-    "the system prompt chip and its note share one inherited state on the create form",
-  );
-  assert.match(AGENTS_PANEL, /createInheritNote\(mainScope, "system_prompt"\)/);
+  // the agent's own text lives in soul.md: the form carries no prompt field at all
+  assert.equal(AGENTS_PANEL.includes('aria-label="system prompt"'), false, "the form carries no system prompt field");
+  assert.equal(AGENTS_PANEL.includes("system_prompt"), false, "the form never names the retired key");
   assert.match(AGENTS_PANEL, /createInheritNote\(mainScope, "provider\.instance"\)/);
   assert.match(AGENTS_PANEL, /createInheritNote\(mainScope, "max_turns"\)/);
   assert.match(AGENTS_PANEL, /scopeValue\(mainScope(?:\.value)?, "provider\.instance"\)/, "the inherit option names main's instance");
 });
 
+test("the form carries no Copy button and no inherit switches", () => {
+  // a folder agent reads main's files live when it has none of its own: there is no
+  // switch to copy, so the form shows no copy block and names no inherit kinds
+  assert.equal(AGENTS_PANEL.includes("copy from the main agent"), false, "the copy block is gone from both forms");
+  assert.equal(AGENTS_PANEL.includes("AGENT_INHERIT_KINDS"), false, "the panel imports no inherit kinds");
+});
+
 test("the edit form's inherit notes show the value of the main agent beside it", () => {
-  assert.match(AGENTS_PANEL, /chipInherited\(formName, 'system_prompt'\)[\s\S]{0,360}?fieldNote\(formName, "system_prompt"\)/);
   assert.match(AGENTS_PANEL, /chipInherited\(formName, 'provider\.instance'\)[\s\S]{0,360}?fieldNote\(formName, "provider\.instance"\)/);
   assert.match(AGENTS_PANEL, /chipInherited\(formName, 'provider\.model_name'\)[\s\S]{0,360}?fieldNote\(formName, "provider\.model_name"\)/);
   assert.match(AGENTS_PANEL, /chipInherited\(formName, 'max_turns'\)[\s\S]{0,360}?fieldNote\(formName, "max_turns"\)/);

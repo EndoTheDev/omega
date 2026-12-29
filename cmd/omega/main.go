@@ -760,7 +760,6 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 	ag := agent.NewFromContext(ctx, agent.AgentOptions{
 		MaxTurns:      cfg.MaxTurns,
 		MaxToolOutput: cfg.Compaction.MaxToolOutput,
-		PromptCustom:  cfg.SystemPrompt,
 		PromptAppend:  appendPrompts,
 		PromptContext: trustGate(ctx, cwd(), trust, false),
 		CWD:           cwd(),
@@ -977,7 +976,7 @@ func startRuntimeWithin(cfg Config, configPath string, appendPrompts []string, t
 		registries.Sync(newCfg.Disabled) // hand edits follow the toggle path
 	})
 	if setAgentConfig != nil {
-		setAgentConfig(cfg.SystemPrompt, cfg.MaxTurns)
+		setAgentConfig("", cfg.MaxTurns)
 	}
 	// The cron fire's cap, boot half: the scheduler bounds a hung turn with
 	// server.run_timeout and cannot see the config file THIS process booted on (an

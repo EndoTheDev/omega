@@ -520,7 +520,6 @@ func TestAgentUpdateEndpointUnset(t *testing.T) {
 	srv, _, home := newAgentsFixture(t)
 
 	if res, body := putAny(t, srv.URL+"/agents/scout", map[string]any{
-		"system_prompt":     "be terse",
 		"max_turns":         42,
 		"model_name":        "claude-4",
 		"provider_instance": agent.DefaultProviderInstance,
@@ -529,7 +528,7 @@ func TestAgentUpdateEndpointUnset(t *testing.T) {
 	}
 
 	if res, body := putAny(t, srv.URL+"/agents/scout", map[string]any{
-		"unset": []string{"system_prompt", "max_turns"},
+		"unset": []string{"max_turns"},
 	}); res != http.StatusOK {
 		t.Fatalf("unset status = %d (%s)", res, body)
 	}
@@ -537,7 +536,7 @@ func TestAgentUpdateEndpointUnset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lay.SystemPrompt.Set || lay.MaxTurns != nil {
+	if lay.MaxTurns != nil {
 		t.Fatalf("after unset the layer still overrides: %+v", lay)
 	}
 	if !lay.ModelName.Set || lay.ModelName.Value != "claude-4" {
@@ -1240,7 +1239,6 @@ func TestAgentFormSettingsRoundTrip(t *testing.T) {
 
 	code, body := putAny(t, srv.URL+"/agents/scout", map[string]any{
 		"description":       "patrol duty",
-		"system_prompt":     "you patrol",
 		"provider_instance": "work",
 		"model_name":        "scout-model",
 		"max_turns":         9,
@@ -1252,9 +1250,6 @@ func TestAgentFormSettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadAgentConfigLayer: %v", err)
 	}
-	if lay.SystemPrompt.Value != "you patrol" || !lay.SystemPrompt.Set {
-		t.Errorf("system_prompt layer = %+v, want you patrol", lay.SystemPrompt)
-	}
 	if lay.MaxTurns == nil || *lay.MaxTurns != 9 {
 		t.Errorf("max_turns layer = %v, want 9", lay.MaxTurns)
 	}
@@ -1263,7 +1258,7 @@ func TestAgentFormSettingsRoundTrip(t *testing.T) {
 	}
 
 	code, body = putAny(t, srv.URL+"/agents/scout", map[string]any{
-		"unset": []string{"description", "system_prompt", "provider.instance", "provider.model_name", "max_turns"},
+		"unset": []string{"description", "provider.instance", "provider.model_name", "max_turns"},
 	})
 	if code != http.StatusOK {
 		t.Fatalf("unset status = %d (%s)", code, body)
@@ -1272,7 +1267,7 @@ func TestAgentFormSettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadAgentConfigLayer after unset: %v", err)
 	}
-	if lay.SystemPrompt.Set || lay.MaxTurns != nil || lay.ProviderInstance.Set || lay.ModelName.Set || lay.Description.Set {
+	if lay.MaxTurns != nil || lay.ProviderInstance.Set || lay.ModelName.Set || lay.Description.Set {
 		t.Errorf("layer after the inherit verb still names a setting: %+v", lay)
 	}
 }

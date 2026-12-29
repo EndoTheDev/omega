@@ -29,16 +29,22 @@ func TestAgentRunFactoryLayersTheHome(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(home, "config", "config.yaml"), []byte(
 		"provider:\n  type: ollama\n  model_name: daemon-model\n"+
-			"system_prompt: daemon prompt\nmax_turns: 3\nserver:\n  port: 8099\n",
+			"max_turns: 3\nserver:\n  port: 8099\n",
 	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "soul.md"), []byte("daemon prompt"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := agent.ScaffoldAgent(home, "scout", "probe duty"); err != nil {
 		t.Fatalf("scaffold scout: %v", err)
 	}
 	if err := os.WriteFile(agent.AgentConfigPath(home, "scout"), []byte(
-		"provider:\n  model_name: scout-model\nsystem_prompt: scout prompt\nmax_turns: 9\n",
+		"provider:\n  model_name: scout-model\nmax_turns: 9\n",
 	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "agents", "scout", "soul.md"), []byte("scout prompt"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -54,9 +60,6 @@ func TestAgentRunFactoryLayersTheHome(t *testing.T) {
 	}()
 	if got := ag.ModelName(); got != "scout-model" {
 		t.Fatalf("agent model = %q, want the layer's scout-model", got)
-	}
-	if got := ag.PromptCustom(); got != "scout prompt" {
-		t.Fatalf("agent system prompt = %q, want the layer's", got)
 	}
 	if got := ag.MaxTurns(); got != 9 {
 		t.Fatalf("agent max_turns = %d, want the layer's 9", got)
@@ -74,9 +77,9 @@ func TestAgentRunFactoryLayersTheHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload base config: %v", err)
 	}
-	if base.Provider.ModelName != "daemon-model" || base.SystemPrompt != "daemon prompt" || base.MaxTurns != 3 {
-		t.Fatalf("base config = %q / %q / %d, want the daemon's own values",
-			base.Provider.ModelName, base.SystemPrompt, base.MaxTurns)
+	if base.Provider.ModelName != "daemon-model" || base.MaxTurns != 3 {
+		t.Fatalf("base config = %q / %d, want the daemon's own values",
+			base.Provider.ModelName, base.MaxTurns)
 	}
 }
 
@@ -95,16 +98,22 @@ func scoutTestHome(t *testing.T) (home, configPath string) {
 	configPath = filepath.Join(home, "config", "config.yaml")
 	if err := os.WriteFile(configPath, []byte(
 		"provider:\n  type: ollama\n  model_name: daemon-model\n"+
-			"system_prompt: daemon prompt\nmax_turns: 3\nserver:\n  port: 8099\n",
+			"max_turns: 3\nserver:\n  port: 8099\n",
 	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "soul.md"), []byte("daemon prompt"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := agent.ScaffoldAgent(home, "scout", "probe duty"); err != nil {
 		t.Fatalf("scaffold scout: %v", err)
 	}
 	if err := os.WriteFile(agent.AgentConfigPath(home, "scout"), []byte(
-		"provider:\n  model_name: scout-model\nsystem_prompt: scout prompt\nmax_turns: 9\n",
+		"provider:\n  model_name: scout-model\nmax_turns: 9\n",
 	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "agents", "scout", "soul.md"), []byte("scout prompt"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return home, configPath
@@ -116,7 +125,7 @@ func scoutTestHome(t *testing.T) (home, configPath string) {
 func TestCronToggledAgentStartsNoCronRunner(t *testing.T) {
 	scoutTestHome(t)
 	if err := os.WriteFile(agent.AgentConfigPath(omegaHome(), "scout"), []byte(
-		"provider:\n  model_name: scout-model\nsystem_prompt: scout prompt\nmax_turns: 9\ntoggles: [cron]\n",
+		"provider:\n  model_name: scout-model\nmax_turns: 9\ntoggles: [cron]\n",
 	), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -314,17 +323,23 @@ func TestAgentRunsReleaseClosesOneHome(t *testing.T) {
 	home, configPath := scoutTestHome(t)
 	if err := os.WriteFile(configPath, []byte(
 		"provider:\n  type: ollama\n  model_name: daemon-model\n"+
-			"system_prompt: daemon prompt\nmax_turns: 3\nserver:\n  port: 8099\n"+
+			"max_turns: 3\nserver:\n  port: 8099\n"+
 			"logging:\n  enabled: true\n",
 	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "soul.md"), []byte("daemon prompt"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := agent.ScaffoldAgent(home, "pilot", "second duty"); err != nil {
 		t.Fatalf("scaffold pilot: %v", err)
 	}
 	if err := os.WriteFile(agent.AgentConfigPath(home, "pilot"), []byte(
-		"provider:\n  model_name: pilot-model\nsystem_prompt: pilot prompt\nmax_turns: 4\n",
+		"provider:\n  model_name: pilot-model\nmax_turns: 4\n",
 	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "agents", "pilot", "soul.md"), []byte("pilot prompt"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -408,7 +423,7 @@ func TestSecondaryAgentPromptNamesTheAgent(t *testing.T) {
 	}
 	customAt := strings.Index(scoutSys, "scout prompt")
 	if customAt < 0 {
-		t.Fatalf("scout prompt missing the operator's system_prompt:\n%s", scoutSys)
+		t.Fatalf("scout prompt missing the soul.md text:\n%s", scoutSys)
 	}
 	if customAt < len(wantScout) {
 		t.Fatalf("scout operator prompt stands before the named sentence:\n%s", scoutSys)
@@ -451,7 +466,7 @@ func TestSecondaryAgentPromptNamesTheAgent(t *testing.T) {
 		t.Fatalf("main prompt claimed a secondary agent name:\n%s", mainSys)
 	}
 	if !strings.Contains(mainSys, "daemon prompt") {
-		t.Fatalf("main prompt missing the operator's system_prompt:\n%s", mainSys)
+		t.Fatalf("main prompt missing the soul.md text:\n%s", mainSys)
 	}
 }
 

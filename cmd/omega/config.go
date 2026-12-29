@@ -45,8 +45,7 @@ type Config struct {
 	Compaction agent.CompactionConfig          `yaml:"compaction"`
 	// Description is the main agent's one-line description: the home config is the
 	// default agent's definition layer, and description is one of its fields.
-	Description  string `yaml:"description,omitempty"`
-	SystemPrompt string `yaml:"system_prompt"`
+	Description string `yaml:"description,omitempty"`
 	// Shell is the shell BOTH shell faces run - the agent's shell.run tool and the
 	// terminal tab's pty - per home. The word is a detected id (cmd / powershell /
 	// git-bash, sh / bash / zsh / fish); empty means the platform default omega always
@@ -745,6 +744,9 @@ func LoadConfig(path string) (Config, error) {
 			return Config{}, fmt.Errorf("parse config: %w", err)
 		}
 		if err := refuseRetiredPolicyKey(data); err != nil {
+			return Config{}, err
+		}
+		if err := agent.RefuseRetiredSystemPrompt(data); err != nil {
 			return Config{}, err
 		}
 	}

@@ -166,6 +166,7 @@ type PromptBuildOptions struct {
 	Extensions     []ExtensionInfo
 	ProjectContext string   // AGENTS.md contents, already trust-gated by Go
 	Custom         string   // user-supplied prompt from config, may be empty
+	SoulText       string   // the agent's soul file, read at each run, may be empty
 	Append         []string // extra prompts from --append-system-prompt, may be nil
 	// AgentName is the secondary agent home's folder name; empty = the main agent,
 	// whose posture line stays unchanged.
@@ -274,6 +275,7 @@ const (
 	PartVerdictCards        = 35
 	PartApprovalRule        = 36
 	PartEnvironment         = 40
+	PartSoul                = 44
 	PartCustom              = 45
 	PartAppend              = 46
 	PartExtensionGuidelines = 47

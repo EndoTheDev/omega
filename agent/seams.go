@@ -110,6 +110,7 @@ type LoopOptions struct {
 	MaxToolOutput      int
 	CWD                string
 	PromptCustom       string
+	SoulText           string
 	PromptAppend       []string
 	PromptContext      string // trust-gated AGENTS.md project context
 	AgentName          string // secondary agent home's folder name; empty = main

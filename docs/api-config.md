@@ -31,10 +31,11 @@ single value without decoding the group envelope. An unknown key is
 full payload answers). The one-knob read is the same masked schema
 the full read serves (`provider.instances` rows still ride `****`).
 
-`system_prompt` is not a knob: the settings tree carries no runtime row for
-it and its single-knob read is the same 404. The default agent's form is
-its door: `PUT /agents/default` maps the form's system prompt onto this
-key (the values map accepts it for the same reason). The `runtime` group
+The agent's own text is not a setting: it lives in `soul.md` in the omega
+home, beside memory.md, and the settings tree carries no row for it. A
+request to `PUT /agents/default` or `PUT /agents/{name}` that still carries
+the retired key `system_prompt` is refused with a 400 that names `soul.md`.
+The `runtime` group
 carries `http_timeout` and `max_turns` only. The agents editor carries the
 per-agent override (tier 3a scopes below) - that lane writes an agent's
 own config layer, not the settings tree.
@@ -69,9 +70,9 @@ its definition layer, so the values are the file's: a hand edit answers
 on the next read. The plain `/settings` payload never carries this
 scope and the settings page renders no agent value.
 
-Each scope is `{name, groups[], error?}`. `groups` is the four
+Each scope is `{name, groups[], error?}`. `groups` is the three
 overridable knob groups in render order - `provider`,
-`system_prompt`, `description`, `max_turns` - each with a roll-up
+`description`, `max_turns` - each with a roll-up
 `overridden` and its `knobs[]`. Each knob is
 `{key, value, overridden}`: `key` is the same dotted path the main
 payload's knob uses, `value` is the EFFECTIVE value (the agent layer's
@@ -494,7 +495,7 @@ true|false}`; the write lands in config.yaml's `disabled:` fold and a
   leaves config.yaml untouched.
 - `PUT /agents/{name}` - the node-preserving agent DEFINITION layer
   editor (0.17.3 make-over). The field set is the whole agent:
-  `description`, `system_prompt`, `provider` (`instance` + `model_name`),
+  `description`, `provider` (`instance` + `model_name`),
   `max_turns`, `toggles`, `skills_allow`, `inherit`. Absent/nil fields
   leave the layer untouched. This route serves the agent homes; the
   default agent's values are the home config and its form save rides the
@@ -504,7 +505,7 @@ true|false}`; the write lands in config.yaml's `disabled:` fold and a
 
   `PUT /agents/default` - the default agent's form save. The body is the
   same agent-form diff as `PUT /agents/{name}`; each field maps onto its
-  home config key (`description`, `system_prompt`, `provider_instance` ->
+  home config key (`description`, `provider_instance` ->
   `provider.serving`, `model_name` -> `provider.model_name`, `max_turns`,
   `mode`, `acting_mode`, `switches`) and the save rides the settings seam
   (`core.Settings.Save` - the writer `PUT /settings` uses: one value, one
@@ -538,7 +539,7 @@ true|false}`; the write lands in config.yaml's `disabled:` fold and a
   - `max_turns` is a JSON **number** written as a yaml int (`0` = no
     cap; absent = inherit); a negative answers **400**.
   - `unset` is the RESET verb: an array of dotted knob paths
-    (`description`, `system_prompt`, `provider.instance`,
+    (`description`, `provider.instance`,
     `provider.model_name`, `provider.type`, `provider.host`,
     `provider.api_key`, `max_turns`, `toggles`, `skills.allow`,
     `inherit`). The four provider keys are the LEGACY layer vocabulary:

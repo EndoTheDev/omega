@@ -301,7 +301,6 @@ const defaultAgentConfigTemplate = `# omega agent: %s
 #   provider:
 #     instance: default
 #     model_name: glm-5.3
-#   system_prompt: ""
 #
 # ALWAYS OFF: the locked pair (agent-loop + provider) runs; nothing else
 # does until it is named here. An agent can only enable what its host
@@ -401,12 +400,13 @@ func VisibleSkillNames(home, name string, inheritMain bool) []string {
 	return deduped
 }
 
-// MaterializeInheritance makes an enabled inherit kind real: main's soul.md / user.md /
+// MaterializeInheritance makes an enabled inherit kind real: main's user.md and
 // memory.md are copied into the agent home, and main's skills named in the allowlist
 // are copied into the agent's own skills/ - always WITHOUT clobbering a file or skill
 // the agent already owns. Copies, never links (the clone law's philosophy): once
 // materialized, the agent's artifact diverges freely, and switching a flag back off
-// never deletes what the agent has since made its own.
+// never deletes what the agent has since made its own. soul.md is not on the list: its
+// inherit is a live read of main's file at each run (SoulTextFor), never a copy.
 func MaterializeInheritance(home, name string, lay AgentConfigLayer) error {
 	if name == DefaultAgentName {
 		return nil
@@ -416,7 +416,6 @@ func MaterializeInheritance(home, name string, lay AgentConfigLayer) error {
 		on   bool
 		file string
 	}{
-		{lay.Inherit.Soul, SoulFileName},
 		{lay.Inherit.User, "user.md"},
 		{lay.Inherit.Memory, "memory.md"},
 	} {

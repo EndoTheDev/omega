@@ -394,9 +394,10 @@ func (ar *agentRoutes) handleAgentUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var req struct {
-		Description      *string             `json:"description"`
-		ProviderInstance *string             `json:"provider_instance"`
-		ModelName        *string             `json:"model_name"`
+		Description      *string `json:"description"`
+		ProviderInstance *string `json:"provider_instance"`
+		ModelName        *string `json:"model_name"`
+		// SystemPrompt is decoded only so its refusal is loud (below): the key is retired.
 		SystemPrompt     *string             `json:"system_prompt"`
 		MaxTurns         *int                `json:"max_turns"`
 		Mode             *string             `json:"mode"`
@@ -417,11 +418,16 @@ func (ar *agentRoutes) handleAgentUpdate(w http.ResponseWriter, r *http.Request)
 		httpError(w, http.StatusBadRequest, "invalid request: %v", err)
 		return
 	}
+	if req.SystemPrompt != nil {
+		// Retired like the secret knobs below: the agent's own text lives in soul.md in
+		// its home. A body that still carries the key is refused by name, never dropped.
+		httpError(w, http.StatusBadRequest, "system_prompt was removed: the agent's own text lives in soul.md in its home")
+		return
+	}
 	updates := agent.AgentConfigUpdates{
 		Description:      req.Description,
 		ProviderInstance: req.ProviderInstance,
 		ModelName:        req.ModelName,
-		SystemPrompt:     req.SystemPrompt,
 		MaxTurns:         req.MaxTurns,
 		Mode:             req.Mode,
 		ActingMode:       req.ActingMode,

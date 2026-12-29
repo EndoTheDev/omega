@@ -71,6 +71,19 @@ func scopeNames(schema *core.SettingsSchema) []string {
 }
 
 // scopeKnob locates one knob inside a scope by its dotted key.
+// hasKnob reports whether a scope carries a knob at all: a missing knob is a valid
+// answer for a key the form no longer has, where scopeKnob would fail the test.
+func hasKnob(scope core.SettingsScope, key string) bool {
+	for _, g := range scope.Groups {
+		for _, k := range g.Knobs {
+			if k.Key == key {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func scopeKnob(t *testing.T, scope core.SettingsScope, key string) core.SettingsScopeKnob {
 	t.Helper()
 	for _, g := range scope.Groups {
@@ -116,16 +129,14 @@ providers:
     type: openai
     host: http://work-host:9000
     api_key: work-secret
-system_prompt: main prompt
 max_turns: 55
 `
 
-// alpha overrides: provider.instance, system_prompt, description, max_turns. It leaves
+// alpha overrides: provider.instance, description, max_turns. It leaves
 // provider.model_name INHERITED - the mixed shape a group roll-up must catch.
 const scopeAlphaConfig = `description: alpha agent
 provider:
   instance: work
-system_prompt: alpha prompt
 max_turns: 7
 `
 
@@ -147,8 +158,8 @@ func TestSettingsScopesListsAgentHomes(t *testing.T) {
 	for _, g := range alpha.Groups {
 		groupKeys = append(groupKeys, g.Key)
 	}
-	if strings.Join(groupKeys, ",") != "provider,system_prompt,description,max_turns" {
-		t.Fatalf("alpha groups = %v, want the four R2 groups in order", groupKeys)
+	if strings.Join(groupKeys, ",") != "provider,description,max_turns" {
+		t.Fatalf("alpha groups = %v, want the three R2 groups in order (the prompt key lives in soul.md)", groupKeys)
 	}
 	if k := scopeKnob(t, alpha, "provider.instance"); k.Value != "work" || !k.Overridden {
 		t.Errorf("provider.instance = %+v, want work/overridden", k)
@@ -171,8 +182,8 @@ func TestSettingsScopesListsAgentHomes(t *testing.T) {
 			}
 		}
 	}
-	if k := scopeKnob(t, alpha, "system_prompt"); k.Value != "alpha prompt" || !k.Overridden {
-		t.Errorf("system_prompt = %+v, want alpha prompt/overridden", k)
+	if hasKnob(alpha, "system_prompt") {
+		t.Error("the scope still carries a system_prompt knob - the key lives in soul.md now")
 	}
 	if k := scopeKnob(t, alpha, "description"); k.Value != "alpha agent" || !k.Overridden {
 		t.Errorf("description = %+v, want alpha agent/overridden", k)
@@ -181,7 +192,7 @@ func TestSettingsScopesListsAgentHomes(t *testing.T) {
 		t.Errorf("max_turns = %+v, want the layer's 7", k)
 	}
 	// Group roll-ups: provider overridden (type + api_key), all four groups.
-	for _, key := range []string{"provider", "system_prompt", "description", "max_turns"} {
+	for _, key := range []string{"provider", "description", "max_turns"} {
 		if !scopeGroup(t, alpha, key).Overridden {
 			t.Errorf("group %q not flagged overridden for a layer that names its knob", key)
 		}
@@ -203,10 +214,9 @@ func TestSettingsScopesListsAgentHomes(t *testing.T) {
 			t.Errorf("beta %s = %v, want main's %v", key, got, want)
 		}
 	}
-	// system_prompt has no main knob to compare with - the main pane inspects the prompt
-	// instead of editing it - so the inherited base is the config key itself.
-	if k := scopeKnob(t, beta, "system_prompt"); k.Value != "main prompt" || k.Overridden {
-		t.Errorf("beta system_prompt = %+v, want the inherited config key / not overridden", k)
+	// system_prompt is no agent setting: the scope carries no such knob.
+	if hasKnob(beta, "system_prompt") {
+		t.Error("the scope still carries a system_prompt knob - the key lives in soul.md now")
 	}
 	// main has no instance of its own: an agent that names none reads the reserved word,
 	// which is exactly what ApplyAgentLayer resolves to the host's provider: section.
@@ -377,7 +387,6 @@ const defaultAgentHomeConfig = `provider:
     - name: work
       type: openai
       host: http://work-host:9000
-system_prompt: main prompt
 description: the main agent
 max_turns: 55
 `
@@ -401,7 +410,6 @@ func TestDefaultAgentScopeReadsTheHomeConfig(t *testing.T) {
 	}{
 		{"provider.instance", "work"},
 		{"provider.model_name", "main-model"},
-		{"system_prompt", "main prompt"},
 		{"description", "the main agent"},
 		{"max_turns", 55},
 	} {
@@ -414,7 +422,6 @@ func TestDefaultAgentScopeReadsTheHomeConfig(t *testing.T) {
 	// A hand edit of the home config: the next read answers the file's values.
 	writeScopeFile(t, path, `provider:
   model_name: edited-model
-system_prompt: edited prompt
 description: edited agent
 max_turns: 7
 `)
@@ -425,8 +432,8 @@ max_turns: 7
 	if k := scopeKnob(t, scope, "provider.model_name"); k.Value != "edited-model" {
 		t.Errorf("provider.model_name = %v, want the hand-edited value", k.Value)
 	}
-	if k := scopeKnob(t, scope, "system_prompt"); k.Value != "edited prompt" {
-		t.Errorf("system_prompt = %v, want the hand-edited value", k.Value)
+	if hasKnob(scope, "system_prompt") {
+		t.Error("the default scope still carries a system_prompt knob - the key lives in soul.md now")
 	}
 	if k := scopeKnob(t, scope, "description"); k.Value != "edited agent" {
 		t.Errorf("description = %v, want the hand-edited value", k.Value)
@@ -450,7 +457,6 @@ func TestSaveSettingsKeepsLinesTheFormDoesNotKnow(t *testing.T) {
 provider:
   model_name: old-model # the model's own comment
   serving: default
-system_prompt: old prompt
 max_turns: 12
 kanban:
   db_path: custom/kanban.db # a module key
@@ -504,12 +510,11 @@ func TestDefaultAgentFormSaveReachesTheHomeConfig(t *testing.T) {
 provider:
   model_name: old-model
   serving: default
-system_prompt: old prompt
 max_turns: 12
 `)
 	srv := agentapi.NewServer(nil, nil, nil, &omegaSettings{path: path}, nil, nil)
 
-	body := `{"model_name":"new-model","system_prompt":"new prompt","description":"the main agent","max_turns":9,"provider_instance":"default","mode":"one-tool","acting_mode":"explain-only","switches":{"memory":false}}`
+	body := `{"model_name":"new-model","description":"the main agent","max_turns":9,"provider_instance":"default","mode":"one-tool","acting_mode":"explain-only","switches":{"memory":false}}`
 	req := httptest.NewRequest(http.MethodPut, "/agents/default", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -524,7 +529,7 @@ max_turns: 12
 		t.Fatalf("LoadConfig: %v", err)
 	}
 	if cfg.Provider.ModelName != "new-model" || cfg.Description != "the main agent" ||
-		cfg.SystemPrompt != "new prompt" || cfg.MaxTurns != 9 ||
+		cfg.MaxTurns != 9 ||
 		cfg.Mode != agent.ModeOneTool || cfg.ActingMode != agent.ActingExplainOnly {
 		t.Fatalf("home config after the save = %+v", cfg)
 	}
@@ -558,7 +563,6 @@ max_turns: 12
 		want string
 	}{
 		{"provider.model_name", "new-model"},
-		{"system_prompt", "new prompt"},
 		{"description", "the main agent"},
 		{"max_turns", "9"},
 		{"provider.instance", "default"},
@@ -575,9 +579,6 @@ max_turns: 12
 	}
 	if runCfg.Provider.ModelName != "new-model" {
 		t.Errorf("inheriting agent model = %q, want the default agent's new-model", runCfg.Provider.ModelName)
-	}
-	if runCfg.SystemPrompt != "new prompt" {
-		t.Errorf("inheriting agent system_prompt = %q, want new prompt", runCfg.SystemPrompt)
 	}
 	if runCfg.MaxTurns != 9 {
 		t.Errorf("inheriting agent max_turns = %d, want 9", runCfg.MaxTurns)
@@ -615,7 +616,6 @@ func readScopeOwnValues(t *testing.T, schema *core.SettingsSchema, name string) 
 	return agentOwnValues{
 		Instance:    fmt.Sprint(scopeKnob(t, s, "provider.instance").Value),
 		Model:       fmt.Sprint(scopeKnob(t, s, "provider.model_name").Value),
-		Prompt:      fmt.Sprint(scopeKnob(t, s, "system_prompt").Value),
 		Description: fmt.Sprint(scopeKnob(t, s, "description").Value),
 		Turns:       fmt.Sprint(scopeKnob(t, s, "max_turns").Value),
 	}
@@ -637,9 +637,10 @@ func readRunOwnValues(t *testing.T, home, name string) agentOwnValues {
 		instance = agent.DefaultProviderInstance
 	}
 	return agentOwnValues{
-		Instance:    instance,
-		Model:       cfg.Provider.ModelName,
-		Prompt:      cfg.SystemPrompt,
+		Instance: instance,
+		Model:    cfg.Provider.ModelName,
+		// main carries no prompt key: a folder agent that sets none inherits an empty text
+		Prompt:      "",
 		Description: cfg.Description,
 		Turns:       fmt.Sprint(cfg.MaxTurns),
 	}
@@ -655,7 +656,6 @@ func TestAgentFormWriteSetsTheAgentsOwnValues(t *testing.T) {
 	turns := 9
 	updates := agent.AgentConfigUpdates{
 		Description:      strPtr("scout desc"),
-		SystemPrompt:     strPtr("scout prompt"),
 		ProviderInstance: strPtr("work"),
 		ModelName:        strPtr("scout-model"),
 		MaxTurns:         &turns,
@@ -670,7 +670,7 @@ func TestAgentFormWriteSetsTheAgentsOwnValues(t *testing.T) {
 	want := agentOwnValues{
 		Instance:    "work",
 		Model:       "scout-model",
-		Prompt:      "scout prompt",
+		Prompt:      "",
 		Description: "scout desc",
 		Turns:       "9",
 	}
@@ -680,7 +680,7 @@ func TestAgentFormWriteSetsTheAgentsOwnValues(t *testing.T) {
 	if got := readRunOwnValues(t, home, "scout"); got != want {
 		t.Errorf("run values after the form save = %+v, want %+v", got, want)
 	}
-	for _, key := range []string{"provider.instance", "provider.model_name", "system_prompt", "description", "max_turns"} {
+	for _, key := range []string{"provider.instance", "provider.model_name", "description", "max_turns"} {
 		if k := scopeKnob(t, scopeByName(t, schema, "scout"), key); !k.Overridden {
 			t.Errorf("%s not marked overridden after the form saved it", key)
 		}
@@ -688,7 +688,7 @@ func TestAgentFormWriteSetsTheAgentsOwnValues(t *testing.T) {
 
 	// the form's inherit verb (unset) deletes the layer key: main's value answers again.
 	if err := agent.UpdateAgentConfigLayer(home, "scout", agent.AgentConfigUpdates{
-		Unset: []string{"provider.instance", "provider.model_name", "system_prompt", "description", "max_turns"},
+		Unset: []string{"provider.instance", "provider.model_name", "description", "max_turns"},
 	}); err != nil {
 		t.Fatalf("UpdateAgentConfigLayer (unset): %v", err)
 	}
@@ -699,7 +699,7 @@ func TestAgentFormWriteSetsTheAgentsOwnValues(t *testing.T) {
 	inherited := agentOwnValues{
 		Instance:    agent.DefaultProviderInstance,
 		Model:       "main-model",
-		Prompt:      "main prompt",
+		Prompt:      "",
 		Description: "",
 		Turns:       "55",
 	}
@@ -707,7 +707,7 @@ func TestAgentFormWriteSetsTheAgentsOwnValues(t *testing.T) {
 		t.Errorf("scope values after the inherit verb = %+v, want main's %+v", got, inherited)
 	}
 	scout := scopeByName(t, schema, "scout")
-	for _, key := range []string{"provider.instance", "provider.model_name", "system_prompt", "description", "max_turns"} {
+	for _, key := range []string{"provider.instance", "provider.model_name", "description", "max_turns"} {
 		if k := scopeKnob(t, scout, key); k.Overridden {
 			t.Errorf("%s still marked overridden after the inherit verb", key)
 		}
@@ -721,14 +721,14 @@ func TestAgentFormWriteSetsTheAgentsOwnValues(t *testing.T) {
 // reads both lanes again.
 func TestAgentEffectiveValuesStayTheSameAfterTheFormSave(t *testing.T) {
 	home := scopeHome(t, scopeMainConfig, map[string]string{
-		"alpha": "description: alpha agent\nprovider:\n  instance: work\n  model_name: alpha-model\nsystem_prompt: alpha prompt\nmax_turns: 7\n",
+		"alpha": "description: alpha agent\nprovider:\n  instance: work\n  model_name: alpha-model\nmax_turns: 7\n",
 		"beta":  "# inherits every setting\n",
 	})
 	path := filepath.Join(home, "config", "config.yaml")
 
 	want := map[string]agentOwnValues{
-		"alpha": {Instance: "work", Model: "alpha-model", Prompt: "alpha prompt", Description: "alpha agent", Turns: "7"},
-		"beta":  {Instance: "default", Model: "main-model", Prompt: "main prompt", Description: "", Turns: "55"},
+		"alpha": {Instance: "work", Model: "alpha-model", Prompt: "", Description: "alpha agent", Turns: "7"},
+		"beta":  {Instance: "default", Model: "main-model", Prompt: "", Description: "", Turns: "55"},
 	}
 	snapshot := func() (scope, run map[string]agentOwnValues) {
 		schema, err := settingsSchema(path)
@@ -783,7 +783,7 @@ func TestNewAgentStartsOnInherit(t *testing.T) {
 		t.Fatalf("settingsSchema: %v", err)
 	}
 	fresh := scopeByName(t, schema, "fresh")
-	for _, key := range []string{"provider.instance", "provider.model_name", "system_prompt", "max_turns"} {
+	for _, key := range []string{"provider.instance", "provider.model_name", "max_turns"} {
 		if k := scopeKnob(t, fresh, key); k.Overridden {
 			t.Errorf("a new agent's %s is marked overridden (value %v) - it must start on inherit", key, k.Value)
 		}
@@ -791,7 +791,7 @@ func TestNewAgentStartsOnInherit(t *testing.T) {
 	want := agentOwnValues{
 		Instance:    agent.DefaultProviderInstance,
 		Model:       "main-model",
-		Prompt:      "main prompt",
+		Prompt:      "",
 		Description: "",
 		Turns:       "55",
 	}

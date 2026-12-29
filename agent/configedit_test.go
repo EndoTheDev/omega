@@ -92,6 +92,47 @@ func TestUpdateAgentConfigLayerUpsertsAndPreserves(t *testing.T) {
 	}
 }
 
+// TestReadAgentConfigLayerRefusesTheRetiredSystemPromptKey pins the card's rule for a
+// folder agent's config: text under the retired key fails the read by name, like the
+// home config. An empty or absent key loads as before.
+func TestReadAgentConfigLayerRefusesTheRetiredSystemPromptKey(t *testing.T) {
+	home := t.TempDir()
+	homeConfig(t, home)
+	if err := ScaffoldAgent(home, "scout", "probe duty"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		body string
+		want string // "" = the read must pass
+	}{
+		{"text under the key", "provider:\n  model_name: scout-model\nsystem_prompt: be terse\n", "system_prompt"},
+		{"empty key", "provider:\n  model_name: scout-model\nsystem_prompt: \"\"\n", ""},
+		{"absent key", "provider:\n  model_name: scout-model\n", ""},
+	} {
+		if err := WriteFileAtomic(AgentConfigPath(home, "scout"), []byte(tc.body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		lay, err := ReadAgentConfigLayer(home, "scout")
+		if tc.want == "" {
+			if err != nil {
+				t.Errorf("%s: ReadAgentConfigLayer = %v, want a clean load", tc.name, err)
+			}
+			continue
+		}
+		if err == nil {
+			t.Errorf("%s: ReadAgentConfigLayer passed, want a refusal", tc.name)
+			continue
+		}
+		if !strings.Contains(err.Error(), "system_prompt") || !strings.Contains(err.Error(), "soul.md") {
+			t.Errorf("%s: error = %q, want it to name the key and soul.md", tc.name, err)
+		}
+		if lay.Description.Set || lay.ModelName.Set {
+			t.Errorf("%s: a refused file still filled the layer: %+v", tc.name, lay)
+		}
+	}
+}
+
 // TestUpdateAgentConfigLayerFreshFile writes a missing layer file.
 func TestUpdateAgentConfigLayerFreshFile(t *testing.T) {
 	home := t.TempDir()
@@ -104,13 +145,12 @@ func TestUpdateAgentConfigLayerFreshFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := UpdateAgentConfigLayer(home, "writer", AgentConfigUpdates{
-		SystemPrompt:     strPtr("be terse"),
 		ProviderInstance: strPtr(DefaultProviderInstance),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	body := readConfigBody(t, home, "writer")
-	if !strings.Contains(body, "system_prompt: be terse") || !strings.Contains(body, "instance: default") {
+	if !strings.Contains(body, "instance: default") {
 		t.Errorf("fresh layer body:\n%s", body)
 	}
 }
@@ -142,7 +182,7 @@ func TestUpdateAgentConfigLayerRefusals(t *testing.T) {
 		{"instance", AgentConfigUpdates{ProviderInstance: strPtr("nope")}, "not defined in settings"},
 		{"negative turns", AgentConfigUpdates{MaxTurns: func() *int { n := -1; return &n }()}, "negative"},
 		{"unknown unset", AgentConfigUpdates{Unset: []string{"provider.model"}}, "unknown unset key"},
-		{"set and unset", AgentConfigUpdates{SystemPrompt: strPtr("x"), Unset: []string{"system_prompt"}}, "both set and unset"},
+		{"set and unset", AgentConfigUpdates{Description: strPtr("x"), Unset: []string{"description"}}, "both set and unset"},
 		{"toggling the always-on tier", AgentConfigUpdates{Toggles: &[]string{"provider"}}, "always-on tier"},
 		{"toggling the prompt builder", AgentConfigUpdates{Toggles: &[]string{"prompt"}}, "always-on tier"},
 		{"toggling a host-off capsule", AgentConfigUpdates{Toggles: &[]string{"cron"}}, "subset law"},
@@ -311,7 +351,7 @@ func TestUpdateAgentConfigLayerSkillsAllowlist(t *testing.T) {
 }
 
 // TestInheritMaterializesACopy pins INHERIT-AS-DISABLED.
-func TestInheritMaterializesACopy(t *testing.T) {
+func TestInheritCopiesMemoryAndSkillsAndReadsSoulLive(t *testing.T) {
 	home := t.TempDir()
 	homeConfig(t, home)
 	if err := ScaffoldAgent(home, "scout", ""); err != nil {
@@ -339,9 +379,29 @@ func TestInheritMaterializesACopy(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	soul, err := os.ReadFile(filepath.Join(AgentDir(home, "scout"), SoulFileName))
-	if err != nil || string(soul) != "main soul\n" {
-		t.Errorf("soul not materialized: %q (err %v)", soul, err)
+	// soul is a live read, never a copy: the agent owns no soul file after the switch...
+	if _, err := os.Stat(filepath.Join(AgentDir(home, "scout"), SoulFileName)); !os.IsNotExist(err) {
+		t.Errorf("inherit materialized a soul copy - soul is read live from main, err %v", err)
+	}
+	// ...and each read answers main's text while it has none of its own.
+	t.Setenv("OMEGA_HOME", home)
+	if text, exists := SoulTextFor("scout"); text != "main soul" || !exists {
+		t.Errorf("SoulTextFor(scout) = %q exists %v, want main's live text", text, exists)
+	}
+	// An edit of main's file reaches the next read, no restart.
+	if err := os.WriteFile(filepath.Join(home, SoulFileName), []byte("edited soul\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := SoulTextFor("scout"); text != "edited soul" {
+		t.Errorf("SoulTextFor(scout) after the edit = %q, want the edited text", text)
+	}
+	// An empty own file is the agent's own, on purpose: no inherit reaches it.
+	ownSoul := filepath.Join(AgentDir(home, "scout"), SoulFileName)
+	if err := os.WriteFile(ownSoul, []byte("   \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if text, exists := SoulTextFor("scout"); text != "" || !exists {
+		t.Errorf("SoulTextFor(scout) with an empty own file = %q exists %v, want empty and its own", text, exists)
 	}
 	if got, _ := os.ReadFile(own); string(got) != "agent memory\n" {
 		t.Errorf("the agent's own memory.md was clobbered: %q", got)

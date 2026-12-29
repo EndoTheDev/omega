@@ -73,27 +73,6 @@
               placeholder="one line about what this agent is for (optional)"
               aria-label="agent description" />
           </label>
-          <div class="agents-editor-field agents-editor-wide">
-            <div class="agents-field-head">
-              <span class="agents-field-label">system prompt</span>
-              <span
-                v-if="!create.system_prompt"
-                class="agents-inherit-chip">inherited from main</span>
-            </div>
-            <KitTextarea
-              v-model="create.system_prompt"
-              class="agents-edit-input agents-edit-prompt"
-              rows="3"
-              aria-label="system prompt" />
-            <p
-              v-if="!create.system_prompt"
-              class="agents-field-note">{{ createInheritNote(mainScope, "system_prompt") }}</p>
-            <BandButton
-              v-else
-              class="agents-reset"
-              label="inherit system prompt from main"
-              @click="create.system_prompt = ''">inherit from main</BandButton>
-          </div>
           <div class="agents-editor-field">
             <div class="agents-field-head">
               <span class="agents-field-label">provider instance</span>
@@ -258,29 +237,6 @@
             </div>
             <p class="agents-field-note">{{ agentSkillsNote(create.skills_allow) }}</p>
           </div>
-          <div class="agents-editor-field agents-editor-wide">
-            <div class="agents-field-head">
-              <span class="agents-field-label">copy from the main agent</span>
-              <span class="agents-list-count">{{ agentCountLine("Copy", createCopyOn, AGENT_INHERIT_KINDS.length) }}</span>
-              <span class="agents-list-actions">
-                <BandButton class="agents-mini-btn" label="all on" @click="setCreateCopy(true)">all on</BandButton>
-                <BandButton class="agents-mini-btn" label="all off" @click="setCreateCopy(false)">all off</BandButton>
-              </span>
-            </div>
-            <div
-              class="agents-check-list"
-              role="group"
-              aria-label="copy from the main agent">
-              <label
-                v-for="kind in AGENT_INHERIT_KINDS"
-                :key="kind"
-                class="agents-check">
-                <KitCheckbox
-                  v-model="create.inherit[kind]" />{{ kind }}
-              </label>
-            </div>
-            <p class="agents-field-note">{{ agentCopyNote() }}</p>
-          </div>
         </div>
       </div>
       <div class="agents-savebar">
@@ -319,29 +275,6 @@
                 class="agents-edit-input"
                 placeholder="one-line description"
                 aria-label="agent description" />
-            </div>
-
-            <div class="agents-editor-field agents-editor-wide">
-              <div class="agents-field-head">
-                <span class="agents-field-label">system prompt</span>
-                <span
-                  v-if="!isDefaultForm && chipInherited(formName, 'system_prompt')"
-                  class="agents-inherit-chip"
-                  :title="chipNote(formName, 'system_prompt')">{{ chipText(formName, "system_prompt") }}</span>
-              </div>
-              <KitTextarea
-                v-model="editDraft[formName].system_prompt"
-                class="agents-edit-input agents-edit-prompt"
-                rows="3"
-                aria-label="system prompt" />
-              <p
-                v-if="!isDefaultForm && chipInherited(formName, 'system_prompt')"
-                class="agents-field-note">{{ fieldNote(formName, "system_prompt") }}</p>
-              <BandButton
-                v-else-if="!isDefaultForm"
-                class="agents-reset"
-                label="inherit system prompt from main"
-                @click="resetField(formName, 'system_prompt')">inherit from main</BandButton>
             </div>
 
             <div class="agents-editor-field">
@@ -529,35 +462,6 @@
               </div>
               <p class="agents-field-note">{{ agentSkillsNote(editDraft[formName].skills_allow) }}</p>
             </div>
-
-            <!-- copy-as-disabled: main's artifacts stay visible and inert until the kind is
-                 switched on; enabling copies the artifact into this home, never a live link.
-                 The default agent IS the main agent, so it carries no copy rows. -->
-            <div
-              v-if="!isDefaultForm"
-              class="agents-editor-field agents-editor-wide">
-              <div class="agents-field-head">
-                <span class="agents-field-label">copy from the main agent</span>
-                <span class="agents-list-count">{{ agentCountLine("Copy", editCopyOn(formName), AGENT_INHERIT_KINDS.length) }}</span>
-                <span class="agents-list-actions">
-                  <BandButton class="agents-mini-btn" label="all on" @click="setEditCopy(formName, true)">all on</BandButton>
-                  <BandButton class="agents-mini-btn" label="all off" @click="setEditCopy(formName, false)">all off</BandButton>
-                </span>
-              </div>
-              <div
-                class="agents-check-list"
-                role="group"
-                aria-label="copy from the main agent">
-                <label
-                  v-for="kind in AGENT_INHERIT_KINDS"
-                  :key="kind"
-                  class="agents-check">
-                  <KitCheckbox
-                    v-model="editDraft[formName].inherit[kind]" />{{ kind }}
-                </label>
-              </div>
-              <p class="agents-field-note">{{ agentCopyNote() }}</p>
-            </div>
           </div>
         </div>
         <div class="agents-savebar">
@@ -603,11 +507,9 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import {
   AGENT_ACTING_MODES,
   AGENT_FORM_CLOSE_EVENT,
-  AGENT_INHERIT_KINDS,
   AGENT_KINDS,
   AGENTS_CHANGED_EVENT,
   agentActingModeLabel,
-  agentCopyNote,
   agentCountLine,
   agentDeleteConfirm,
   agentFeatures,
@@ -703,9 +605,6 @@ const createToolOn = computed<number>(() =>
 );
 const createSkillOn = computed<number>(() =>
   createSkills.value.filter((s) => create.skills_allow.includes(s)).length,
-);
-const createCopyOn = computed<number>(() =>
-  AGENT_INHERIT_KINDS.filter((kind) => create.inherit[kind]).length,
 );
 
 /** the feature switches the edit form renders: this agent's own row. */
@@ -876,7 +775,6 @@ function chipInherited(name: string, key: string): boolean {
   if (!chip?.inherited) return false;
   const d = editDraft[name];
   if (!d) return false;
-  if (key === "system_prompt") return d.system_prompt === chip.value;
   if (key === "provider.instance") {
     return d.provider_instance.trim() === (chip.value || "default");
   }
@@ -950,10 +848,6 @@ function setCreateSkills(on: boolean): void {
   create.skills_allow = listAll(createSkills.value, on);
 }
 
-function setCreateCopy(on: boolean): void {
-  for (const kind of AGENT_INHERIT_KINDS) create.inherit[kind] = on;
-}
-
 function setEditFeatures(name: string, on: boolean): void {
   const d = editDraft[name];
   if (!d) return;
@@ -971,12 +865,6 @@ function setEditSkills(name: string, on: boolean): void {
   const d = editDraft[name];
   if (!d) return;
   d.skills_allow = listAll(skillOptionsFor(name), on);
-}
-
-function setEditCopy(name: string, on: boolean): void {
-  const d = editDraft[name];
-  if (!d) return;
-  for (const kind of AGENT_INHERIT_KINDS) d.inherit[kind] = on;
 }
 
 function editFeatureOn(name: string): number {
@@ -997,12 +885,6 @@ function editSkillOn(name: string): number {
   const d = editDraft[name];
   if (!d) return 0;
   return skillOptionsFor(name).filter((s) => d.skills_allow.includes(s)).length;
-}
-
-function editCopyOn(name: string): number {
-  const d = editDraft[name];
-  if (!d) return 0;
-  return AGENT_INHERIT_KINDS.filter((kind) => d.inherit[kind]).length;
 }
 
 function sessionCountOf(name: string): number {
@@ -1358,10 +1240,6 @@ onMounted(() => {
   padding: 3px 6px;
   min-width: 0;
   box-sizing: border-box;
-}
-.agents-edit-prompt {
-  font-family: var(--mono);
-  resize: vertical;
 }
 .agents-field-note {
   margin: 2px 0 0;

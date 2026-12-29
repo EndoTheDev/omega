@@ -163,7 +163,7 @@ func TestSplitRunAgentRefusesAMalformedAgentHome(t *testing.T) {
 // delegated child gets, applied by the CLI-named path.
 func TestApplyAgentRunLayerAppliesTheProfile(t *testing.T) {
 	home := runTestHome(t, "scout")
-	layer := "provider:\n  model_name: qwen3-coder\nsystem_prompt: \"You are scout.\"\n"
+	layer := "provider:\n  model_name: qwen3-coder\n"
 	if err := os.WriteFile(agent.AgentConfigPath(home, "scout"), []byte(layer), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -179,9 +179,6 @@ func TestApplyAgentRunLayerAppliesTheProfile(t *testing.T) {
 	}
 	if cfg.Provider.ModelName != "qwen3-coder" {
 		t.Errorf("model = %q, want the layer's", cfg.Provider.ModelName)
-	}
-	if cfg.SystemPrompt != "You are scout." {
-		t.Errorf("system_prompt = %q", cfg.SystemPrompt)
 	}
 	// The agent's own memory file, not the home's: the layer the tools read.
 	if want := canonPath(filepath.Join(home, "agents", "scout", "memory.md")); cfg.Memory.File != want {

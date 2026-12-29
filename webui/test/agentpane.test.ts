@@ -622,18 +622,14 @@ interface PaneState {
   createFeatureOn: number;
   createToolOn: number;
   createSkillOn: number;
-  createCopyOn: number;
   setCreateFeatures: (on: boolean) => void;
   setCreateTools: (on: boolean) => void;
   setCreateSkills: (on: boolean) => void;
-  setCreateCopy: (on: boolean) => void;
   submitCreate: () => Promise<void>;
   editFeatureOn: (name: string) => number;
   editToolOn: (name: string) => number;
   editSkillOn: (name: string) => number;
-  editCopyOn: (name: string) => number;
   setEditTools: (name: string, on: boolean) => void;
-  setEditCopy: (name: string, on: boolean) => void;
   modelNames: string[];
   modelGroups: Array<{ name: string; models: string[] }>;
   mainModel: string;
@@ -854,11 +850,6 @@ describe("the agent form layout", () => {
       /class="agents-editor-field agents-editor-wide">\s*<span class="agents-field-label">description/,
       "edit: description spans both columns",
     );
-    assert.match(
-      editSlice,
-      /class="agents-editor-field agents-editor-wide">\s*<div class="agents-field-head">\s*<span class="agents-field-label">system prompt/,
-      "edit: system prompt spans both columns",
-    );
     assert.match(panel, /\.agents-editor-grid \{[\s\S]{0,80}?grid-template-columns: 1fr 1fr;/);
     assert.match(
       panel,
@@ -982,11 +973,6 @@ describe("the agent form layout", () => {
     const { state, unmount } = await mountForm({ formAgent: "" });
     assert.deepEqual(state.create.toggles, ["cron", "skills", "trust"], "main's absent list means every offered tool is on, trust included");
     assert.deepEqual(state.create.skills_allow, ["probe"], "every skill in main's registry is on");
-    assert.deepEqual(
-      state.create.inherit,
-      { skills: false, soul: false, user: false, memory: false },
-      "main carries no copy kinds: absent inherits means none on",
-    );
     assert.equal(state.create.switches.memory, true, "a main-on feature starts on");
     assert.equal(state.create.switches.web, false, "a main-off feature starts off");
     assert.deepEqual(
@@ -998,7 +984,6 @@ describe("the agent form layout", () => {
     assert.equal(state.createFeatureOn, 3, "memory, cron and skills are on");
     assert.equal(state.createToolOn, 3);
     assert.equal(state.createSkillOn, 1);
-    assert.equal(state.createCopyOn, 0);
 
     // all off on the tools list flips that list alone
     state.setCreateTools(false);
@@ -1007,13 +992,6 @@ describe("the agent form layout", () => {
     assert.equal(state.create.switches.memory, true, "the feature boxes stayed on");
     state.setCreateTools(true);
     assert.deepEqual(state.create.toggles, ["cron", "skills", "trust"], "all on brings them back");
-
-    // all on on the copy list flips that list alone
-    state.setCreateCopy(true);
-    assert.equal(state.createCopyOn, 4);
-    assert.equal(state.createToolOn, 3, "the tools list stayed on");
-    state.setCreateCopy(false);
-    assert.equal(state.createCopyOn, 0);
 
     // the save sends the lists of the form: switches in POST, lists in the follow-up PUT
     state.create.name = "rook";
@@ -1028,8 +1006,7 @@ describe("the agent form layout", () => {
     assert.deepEqual(put?.body, {
       toggles: ["cron", "skills", "trust"],
       skills_allow: ["probe"],
-      inherit: { skills: false, soul: false, user: false, memory: false },
-    }, "the lists ride the PUT; the copy list was cleared before the save");
+    }, "the lists ride the PUT");
     unmount();
   });
 
@@ -1038,19 +1015,12 @@ describe("the agent form layout", () => {
       ...AGENT_MAIN,
       toggles: ["cron", "skills"],
       skills_allow: ["probe"],
-      inherits: ["skills", "memory"],
     };
     const { state, unmount } = await mountForm({ formAgent: "" }, explicitMain);
     assert.deepEqual(state.create.toggles, ["cron", "skills"], "trust is off when main's explicit tools leave it out");
     assert.equal(state.createToolOn, 2);
     assert.deepEqual(state.create.skills_allow, ["probe"]);
-    assert.deepEqual(
-      state.create.inherit,
-      { skills: true, soul: false, user: false, memory: true },
-      "main's copy kinds are on",
-    );
-    assert.equal(state.createCopyOn, 2);
-    state.setCreateCopy(false);
+    state.setCreateSkills(false);
     assert.equal(state.createToolOn, 2, "the tools list stayed as main had it");
     unmount();
   });
@@ -1059,15 +1029,10 @@ describe("the agent form layout", () => {
     const { state, unmount } = await mountForm({ formAgent: "scout" });
     assert.deepEqual(state.editDraft.scout!.toggles, ["cron"], "the agent's own tools, not main's");
     assert.equal(state.editToolOn("scout"), 1);
-    assert.equal(state.editCopyOn("scout"), 0, "the agent had no copy kinds on");
     state.setEditTools("scout", true);
     assert.deepEqual(state.editDraft.scout!.toggles, ["cron", "skills", "trust"], "all on takes the offered union");
-    assert.equal(state.editCopyOn("scout"), 0, "the copy list stayed untouched");
     state.setEditTools("scout", false);
     assert.deepEqual(state.editDraft.scout!.toggles, [], "all off empties the list");
-    state.setEditCopy("scout", true);
-    assert.equal(state.editCopyOn("scout"), 4);
-    assert.equal(state.editToolOn("scout"), 0, "the tools list stayed empty");
     unmount();
   });
 
@@ -1160,28 +1125,23 @@ describe("the agent form layout", () => {
   it("a new agent starts on inherit for every setting of its own, with main's value beside it", async () => {
     const { state, unmount } = await mountForm({ formAgent: "" });
     assert.ok(calls.some((c) => c.url === "/settings?default=1"), "the create form reads the default slice");
-    assert.equal(state.create.system_prompt, "", "system prompt starts on inherit");
     assert.equal(state.create.provider_instance, "", "provider instance starts on inherit");
     assert.equal(state.create.model_name, "", "model starts on inherit");
     assert.equal(String(state.create.max_turns), "", "max turns start on inherit");
-    assert.equal(state.createInheritNote(state.mainScope, "system_prompt"), "system prompt inherited from main (be brief)");
     assert.equal(state.createInheritNote(state.mainScope, "provider.instance"), "provider inherited from main (work)");
     assert.equal(state.createInheritNote(state.mainScope, "max_turns"), "max turns inherited from main (40)");
     assert.equal(scopeValue(state.mainScope as never, "provider.model_name"), "glm-5.4");
     // a named setting rides the follow-up PUT on the new agent; the untouched ones stay absent
     state.create.name = "rook";
-    state.create.system_prompt = "patrol prompt";
     state.create.provider_instance = "work";
     state.create.max_turns = 7;
     await state.submitCreate();
     const put = calls.find((c) => c.method === "PUT" && c.url === "/agents/rook");
     assert.deepEqual(put?.body, {
-      system_prompt: "patrol prompt",
       provider_instance: "work",
       max_turns: 7,
       toggles: ["cron", "skills", "trust"],
       skills_allow: ["probe"],
-      inherit: { skills: false, soul: false, user: false, memory: false },
     });
     // a bad turn count is refused before the wire
     state.create.name = "rook2";
@@ -1194,38 +1154,38 @@ describe("the agent form layout", () => {
 
   it("a changed value loses the inherited badge and the button brings the inherited value back", async () => {
     const { state, unmount } = await mountForm({ formAgent: "scout" });
-    assert.equal(state.chipInherited("scout", "system_prompt"), true, "an omitted field inherits");
+    assert.equal(state.chipInherited("scout", "provider.instance"), true, "an omitted field inherits");
     assert.equal(
-      state.fieldNote("scout", "system_prompt"),
-      "system prompt inherited from main (be brief)",
+      state.fieldNote("scout", "provider.instance"),
+      "provider inherited from main (default)",
       "the grey line under the field",
     );
-    state.editDraft.scout!.system_prompt = "custom prompt";
+    state.editDraft.scout!.provider_instance = "other";
     assert.equal(
-      state.chipInherited("scout", "system_prompt"),
+      state.chipInherited("scout", "provider.instance"),
       false,
       "a changed value loses the inherited badge",
     );
-    await state.resetField("scout", "system_prompt");
+    await state.resetField("scout", "provider.instance");
     await new Promise((r) => setTimeout(r, 10));
     await nextTick();
     const put = calls.find((c) => c.method === "PUT" && c.url === "/agents/scout");
-    assert.deepEqual(put?.body, { unset: ["system_prompt"] }, "the button unsets the override");
-    assert.equal(state.editDraft.scout!.system_prompt, "be brief", "the inherited value returns");
+    assert.deepEqual(put?.body, { unset: ["provider.instance"] }, "the button unsets the override");
+    assert.equal(state.editDraft.scout!.provider_instance, "default", "the inherited value returns");
     assert.equal(
-      state.chipInherited("scout", "system_prompt"),
+      state.chipInherited("scout", "provider.instance"),
       true,
       "the badge returns with the inherited value",
     );
     const panel = src();
     assert.match(
       panel,
-      /v-if="!isDefaultForm && chipInherited\(formName, 'system_prompt'\)"[\s\S]{0,360}?class="agents-field-note">\{\{ fieldNote\(formName, "system_prompt"\) \}\}/,
+      /v-if="!isDefaultForm && chipInherited\(formName, 'provider\.instance'\)"[\s\S]{0,360}?class="agents-field-note">\{\{ fieldNote\(formName, "provider\.instance"\) \}\}/,
       "the badge and the grey line share one inherited state (the default agent's form has neither)",
     );
     assert.match(
       panel,
-      /v-else-if="!isDefaultForm"[\s\S]{0,120}?class="agents-reset"[\s\S]{0,160}?@click="resetField\(formName, 'system_prompt'\)"/,
+      /v-else-if="!isDefaultForm"[\s\S]{0,120}?class="agents-reset"[\s\S]{0,160}?@click="resetField\(formName, 'provider\.instance'\)"/,
       "the reset button brings the inherited value back",
     );
     unmount();
@@ -1237,13 +1197,11 @@ describe("the agent form layout", () => {
     const draft = state.editDraft.default!;
     assert.ok(draft, "the default agent's draft seeded");
     assert.equal(draft.description, "the main agent", "description from the home config scope");
-    assert.equal(draft.system_prompt, "be brief", "system prompt from the home config scope");
     assert.equal(draft.provider_instance, "work", "provider instance from the home config scope");
     assert.equal(draft.model_name, "glm-5.4", "model name from the home config scope");
     assert.equal(String(draft.max_turns), "40", "max turns from the home config scope");
-    assert.deepEqual(draft.inherit, { skills: false, soul: false, user: false, memory: false });
-    assert.equal(state.chipInherited("default", "system_prompt"), false, "no inherited value exists above it");
-    assert.equal(state.fieldNote("default", "system_prompt"), "", "no inherited chip line");
+    assert.equal(state.chipInherited("default", "provider.instance"), false, "no inherited value exists above it");
+    assert.equal(state.fieldNote("default", "provider.instance"), "", "no inherited chip line");
     assert.equal(state.editModelValue("default"), "glm-5.4", "the picker shows the home config's model");
     assert.equal(state.defaultConfigLabel, "/home/x/.omega/config/config.yaml", "the note names the home config path");
     assert.ok(calls.some((c) => c.url === "/settings?default=1"), "the default scope is read");
