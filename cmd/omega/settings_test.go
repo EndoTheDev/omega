@@ -60,6 +60,7 @@ func settingsKnobKeys(t *testing.T) map[string]bool {
 		"compaction.threshold":              true,
 		"compaction.context_window":         true,
 		"compaction.keep_last":              true,
+		"compaction.keep_first":             true,
 		"compaction.reserve_tokens":         true,
 		"compaction.max_tool_output":        true,
 		"compaction.max_tool_result_tokens": true,
@@ -181,6 +182,37 @@ func TestSettingGroupModules(t *testing.T) {
 		if got := want[g.Key]; got != g.Module {
 			t.Errorf("%s module = %q, want %q", g.Key, g.Module, got)
 		}
+	}
+}
+
+// TestKeepFirstIsASettingsRow pins the door for the kept start: the compaction group
+// carries compaction.keep_first with the config default, and a saved value reaches the
+// config field the compactor reads.
+func TestKeepFirstIsASettingsRow(t *testing.T) {
+	cfg := DefaultConfig()
+	var row *core.SettingsKnob
+	for _, g := range settingGroups(&cfg) {
+		if g.Key != "compaction" {
+			continue
+		}
+		for _, k := range g.Knobs {
+			if k.Key == "compaction.keep_first" {
+				row = &k
+			}
+		}
+	}
+	if row == nil {
+		t.Fatal("the compaction group carries no compaction.keep_first row")
+	}
+	if row.Default != cfg.Compaction.KeepFirst {
+		t.Errorf("row default = %v, want the config default %d", row.Default, cfg.Compaction.KeepFirst)
+	}
+	saved := DefaultConfig()
+	if err := applySettingValues(&saved, map[string]any{"compaction.keep_first": float64(0)}); err != nil {
+		t.Fatalf("save keep_first 0: %v", err)
+	}
+	if saved.Compaction.KeepFirst != 0 {
+		t.Errorf("saved keep_first = %d, want 0", saved.Compaction.KeepFirst)
 	}
 }
 

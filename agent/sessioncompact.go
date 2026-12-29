@@ -49,6 +49,7 @@ type CompactPlan struct {
 type CompactAnswer struct {
 	Summary       string
 	Keep          int
+	First         int
 	ReadTokens    int
 	SummaryTokens int
 	File          string
@@ -84,6 +85,7 @@ type CompactOutcome struct {
 	Carrier   string // the compress tool call that carries its summary
 	Rows      int    // messages the compact removed from the live context
 	Kept      int    // messages the next context keeps verbatim
+	First     int    // messages kept at the start of the chat, before the summary
 	Summary   string // the text the compact wrote, shown when the block is opened
 	File      string // the folded section it wrote, empty when it wrote none
 	// Before is the conversation's token count when the compact started (the number the
@@ -150,8 +152,8 @@ func CompactSay(out CompactOutcome) CompactWords {
 	}
 	return CompactWords{
 		State:   CompactStateDone,
-		Text:    CompactDoneLine(out.Before, out.After, out.Rows, out.Kept),
-		Log:     fmt.Sprintf("compact: done, from %d to %d tokens, %d messages folded, %d kept verbatim, block %s", out.Before, out.After, out.Rows, out.Kept, out.Block),
+		Text:    CompactDoneLine(out.Before, out.After, out.Rows, out.First, out.Kept),
+		Log:     fmt.Sprintf("compact: done, from %d to %d tokens, %d rows folded, %d kept at the start, %d kept verbatim, block %s", out.Before, out.After, out.Rows, out.First, out.Kept, out.Block),
 		Before:  out.Before,
 		After:   out.After,
 		Folded:  out.Rows,
@@ -163,10 +165,11 @@ func CompactSay(out CompactOutcome) CompactWords {
 // CompactDoneLine words the done moment's chat line. The two ends are different measures on
 // purpose - the start is the count the start line logged, the end is the estimate of what the
 // fold left in place - so the line says "about" on both; a value of a thousand or more is
-// rounded to the nearest hundred, a smaller one is printed exactly.
-func CompactDoneLine(before, after, folded, kept int) string {
-	return fmt.Sprintf("Done: from about %s to about %s tokens, %d messages folded, %d kept unchanged.",
-		compactTokenWord(before), compactTokenWord(after), folded, kept)
+// rounded to the nearest hundred, a smaller one is printed exactly. first is the row count
+// kept at the start of the chat; kept is the row count kept at its end.
+func CompactDoneLine(before, after, folded, first, kept int) string {
+	return fmt.Sprintf("Done: from about %s to about %s tokens, %d rows folded, %d kept at the start, %d kept unchanged.",
+		compactTokenWord(before), compactTokenWord(after), folded, first, kept)
 }
 
 // compactTokenWord renders one estimate as a human reads it.
@@ -338,16 +341,25 @@ func planFromRows(rows []core.StoredMessage, blocks []core.ContextBlock, sess co
 		}
 		return plan.withLiveStart()
 	}
-	wire, ids, applied := deriveFromBlocks(rows, blocks)
+	wire, ids, applied := deriveFromBlocks(rows, blocks, keepFirstOf(sess))
 	return ContextPlan{Wire: wire, IDs: ids, Blocks: applied}.withLiveStart()
 }
+
+// DefaultKeepFirst is the kept start for a derivation that holds no compactor: the
+// product default, so a wire built outside a compact keeps the same turns a compact
+// with the default would.
+const DefaultKeepFirst = 3
+
+// keepFirstOf answers the kept start for a session row. A row carries no compaction
+// config, so the product default stands in.
+func keepFirstOf(core.Session) int { return DefaultKeepFirst }
 
 // deriveFromBlocks is the block derivation: first user message, then every carrier in
 // compact order, then the rows the last compact left live. Only the blocks the handed rows
 // can carry apply; with none of them the rows replay whole (a fork or a retry at a row that
 // predates the compact hands a truncated path, and its block summarizes rows the branch
 // never saw).
-func deriveFromBlocks(rows []core.StoredMessage, blocks []core.ContextBlock) ([]core.Message, []int64, []core.ContextBlock) {
+func deriveFromBlocks(rows []core.StoredMessage, blocks []core.ContextBlock, keepFirst int) ([]core.Message, []int64, []core.ContextBlock) {
 	byID := make(map[int64]core.StoredMessage, len(rows))
 	for _, sm := range rows {
 		byID[sm.ID] = sm
@@ -380,11 +392,16 @@ func deriveFromBlocks(rows []core.StoredMessage, blocks []core.ContextBlock) ([]
 		wire = append(wire, msg)
 		ids = append(ids, id)
 	}
-	var firstUser int64
+	keptTurns := 0
+	keptRows := make(map[int64]bool, 8)
 	for _, sm := range rows {
-		if _, ok := sm.Message.(core.User); ok {
-			firstUser = sm.ID
-			add(sm.ID, sm.Message)
+		if _, ok := sm.Message.(core.User); !ok {
+			continue
+		}
+		keptTurns++
+		keptRows[sm.ID] = true
+		add(sm.ID, sm.Message)
+		if keptTurns == keepFirst {
 			break
 		}
 	}
@@ -403,7 +420,7 @@ func deriveFromBlocks(rows []core.StoredMessage, blocks []core.ContextBlock) ([]
 	}
 	last := blocks[len(blocks)-1]
 	for _, sm := range rows {
-		if carrier[sm.ID] || (firstUser != 0 && sm.ID == firstUser) {
+		if carrier[sm.ID] || keptRows[sm.ID] {
 			continue
 		}
 		if last.Keep > 0 {
@@ -500,7 +517,13 @@ func HeadEnd(wire []core.Message) int {
 // summarizer reads the same text the model read.
 func FoldMaterial(wire []core.Message) []core.Message {
 	var out []core.Message
-	for i := HeadEnd(wire); i+1 < len(wire) && IsCarrierCall(wire[i]) && IsCarrierResult(wire[i+1]); i += 2 {
+	// The kept start can hold the first turns ahead of the carriers, so the walk passes
+	// over plain rows until it meets the first carrier pair.
+	i := HeadEnd(wire)
+	for i+1 < len(wire) && !IsCarrierCall(wire[i]) {
+		i++
+	}
+	for ; i+1 < len(wire) && IsCarrierCall(wire[i]) && IsCarrierResult(wire[i+1]); i += 2 {
 		out = append(out, wire[i+1])
 	}
 	if len(out) < 2 {
@@ -544,13 +567,13 @@ func CarrierMessages(summary string, from, to int64) (core.Assistant, core.ToolR
 	return call, core.NewToolResult(summary, callID, false)
 }
 
-// CarrierWire is the wire after a compact: the head, the carrier pair, then the retained
-// tail. It is what an in-run compact hands back to the loop; the store's derivation lands
-// on the same shape.
-func CarrierWire(wire []core.Message, start, end int, summary string, from, to int64) []core.Message {
+// CarrierWire is the wire after a compact: the kept start up to first, the carrier pair
+// for the summary, then the retained tail from end. It is what an in-run compact hands
+// back to the loop; the store's derivation lands on the same shape.
+func CarrierWire(wire []core.Message, first, end int, summary string, from, to int64) []core.Message {
 	call, result := CarrierMessages(summary, from, to)
-	out := make([]core.Message, 0, len(wire)-(end-start)+2)
-	out = append(out, wire[:start]...)
+	out := make([]core.Message, 0, len(wire)-(end-first)+2)
+	out = append(out, wire[:first]...)
 	out = append(out, call, result)
 	return append(out, wire[end:]...)
 }
@@ -688,19 +711,18 @@ func compactSessionKeep(ctx context.Context, store StoreProvider, eph EphBlockSt
 	// third compact writes lands one level higher and names the live summaries it carries,
 	// so the next derivation shows one carrier where the chat used to show two.
 	tier, sources := core.FoldTarget(plan.Blocks)
-	// The kept wire is what the derived context holds once this block lands: the head, the
-	// carriers that stay live, and the retained tail. A fold collapses the older carrier
+	// The kept wire is what the derived context holds once this block lands: the kept start,
+	// the carriers that stay live, and the retained tail. A fold collapses the older carrier
 	// pairs into the new one, so they leave the wire and stop counting here.
-	headEnd := plan.LiveStart
-	if len(sources) > 0 {
-		headEnd = HeadEnd(plan.Wire)
-	}
-	keptWire := make([]core.Message, 0, headEnd+keep)
-	keptWire = append(keptWire, plan.Wire[:headEnd]...)
+	// The kept start is the answer's, the same number the compactor's own arm keeps, so the
+	// two arms of a compact agree on what the wire holds.
+	first := answer.First
+	keptWire := make([]core.Message, 0, first+keep)
+	keptWire = append(keptWire, plan.Wire[:first]...)
 	keptWire = append(keptWire, plan.Wire[tailStart:]...)
 	before, after := CompactNumbers(baseline, answer, keptWire)
 	kept := len(plan.Wire) - plan.LiveStart - rows
-	line := CompactDoneLine(before, after, rows, kept)
+	line := CompactDoneLine(before, after, rows, first, kept)
 	block, err := appendCompact(core.CompactWrite{
 		Summary: answer.Summary,
 		From:    from,
@@ -723,6 +745,7 @@ func compactSessionKeep(ctx context.Context, store StoreProvider, eph EphBlockSt
 		Block:     block.ID,
 		Carrier:   fmt.Sprintf("%s-%d", core.CompressToolName, block.Call),
 		Rows:      rows,
+		First:     first,
 		Kept:      kept,
 		Before:    before,
 		After:     after,

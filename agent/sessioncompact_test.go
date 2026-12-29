@@ -120,10 +120,55 @@ func TestCompactSessionAppendsTheCarrier(t *testing.T) {
 	if out.Before <= 0 || out.After <= 0 {
 		t.Fatalf("outcome = %+v, want the compact's two token numbers", out)
 	}
-	want := CompactDoneLine(out.Before, out.After, 3, out.Kept)
+	want := CompactDoneLine(out.Before, out.After, 3, out.First, out.Kept)
 	if got := CompactSay(out).Text; got != want {
 		t.Fatalf("line = %q, want %q", got, want)
 	}
+}
+
+// TestDeriveWireKeepsTheFirstTurns pins the rebuild's kept start against the rule a
+// compact applies: a stored chat with one compact keeps its first turns word for word,
+// before the summary carrier, and a folded turn never rides the rebuilt wire.
+func TestDeriveWireKeepsTheFirstTurns(t *testing.T) {
+	rows := userRows(30)
+	rows, callID, carrierID := carrierRows(rows, "the middle")
+	block := core.ContextBlock{ID: "blk-1", Tier: 1, From: 4, To: 20, Keep: 21, Call: callID, Carrier: carrierID}
+	wire := DeriveWire(rows, []core.ContextBlock{block}, core.Session{})
+
+	var users []string
+	for _, m := range wire {
+		if u, ok := m.(core.User); ok {
+			users = append(users, u.Content)
+		}
+	}
+	// The first three rows ride before the carrier, then the tail from row 21.
+	wantHead := []string{"row 1", "row 2", "row 3"}
+	if len(users) < len(wantHead) {
+		t.Fatalf("the rebuilt wire holds %d user rows, want at least %d: %q", len(users), len(wantHead), users)
+	}
+	for i, want := range wantHead {
+		if users[i] != want {
+			t.Fatalf("the rebuilt wire's start = %q, want it to begin %q", users[:min(len(users), 6)], wantHead)
+		}
+	}
+	for _, u := range users {
+		if u == "row 4" || u == "row 19" || u == "row 20" {
+			t.Fatalf("a folded turn rode the rebuilt wire: %q", users)
+		}
+	}
+}
+
+// firstCarrier answers the wire's summary carrier, found by its shape and never by a
+// position: the kept start moves the carrier when the wire grows.
+func firstCarrier(t *testing.T, wire []core.Message) core.Message {
+	t.Helper()
+	for _, m := range wire {
+		if IsCarrierResult(m) {
+			return m
+		}
+	}
+	t.Fatalf("no summary carrier in the wire")
+	return nil
 }
 
 // TestDeriveWireKeepsThePrefix is the carrier law: a compact never rewrites a byte the
@@ -136,22 +181,24 @@ func TestDeriveWireKeepsThePrefix(t *testing.T) {
 	block := core.ContextBlock{ID: "blk-1", Tier: 1, From: 2, To: 5, Keep: 5, Call: callID, Carrier: carrierID}
 	after := DeriveWire(rows, []core.ContextBlock{block}, core.Session{})
 
-	if len(after) != 4 {
-		t.Fatalf("wire after compact = %d messages, want 4 (first user + carrier pair + kept tail)", len(after))
+	// The kept start keeps the first 3 user rows, so two more rows ride before the carrier.
+	if len(after) != 6 {
+		t.Fatalf("wire after compact = %d messages, want 6 (3 kept start rows + carrier pair + kept tail)", len(after))
 	}
 	if !sameMessage(before[0], after[0]) {
 		t.Fatalf("the pre-carrier prefix changed: %#v -> %#v", before[0], after[0])
 	}
-	call, ok := after[1].(core.Assistant)
+	call, ok := after[3].(core.Assistant)
 	if !ok || len(call.ToolCalls) != 1 || call.ToolCalls[0].Name != core.CompressToolName {
-		t.Fatalf("second message = %#v, want the compress tool call", after[1])
+		t.Fatalf("message after the kept start = %#v, want the compress tool call", after[3])
 	}
-	result, ok := after[2].(core.ToolResult)
+	// The wire is rows 1 to 3, the carrier pair at 3 and 4, then the retained row.
+	result, ok := after[4].(core.ToolResult)
 	if !ok || result.Content != "the middle" {
-		t.Fatalf("third message = %#v, want the summary carrier", after[2])
+		t.Fatalf("fifth message = %#v, want the summary carrier", after[4])
 	}
-	if MessageText(after[3]) != "row 5" {
-		t.Fatalf("tail = %q, want the retained row", MessageText(after[3]))
+	if MessageText(after[5]) != "row 5" {
+		t.Fatalf("tail = %q, want the retained row", MessageText(after[5]))
 	}
 	// The first user message is never pruned: it is the wire's legal head.
 	if MessageText(after[0]) != "row 1" {
@@ -170,8 +217,8 @@ func TestDeriveWireForkBeforeTheCompact(t *testing.T) {
 	blocks := []core.ContextBlock{{ID: "blk-1", Tier: 1, From: 1, To: 6, Call: call, Carrier: carrier}}
 
 	full := DeriveWire(rows, blocks, core.Session{})
-	if len(full) != 4 {
-		t.Fatalf("full wire = %d messages, want 4 (head + carrier pair + tail)", len(full))
+	if len(full) != 6 {
+		t.Fatalf("full wire = %d messages, want 6 (3 kept start rows + carrier pair + tail)", len(full))
 	}
 	forked := DeriveWire(rows[:3], blocks, core.Session{})
 	if len(forked) != 3 {
@@ -200,14 +247,14 @@ func TestDeriveWireForkAfterTheCompactKeepsTheCarrier(t *testing.T) {
 	blocks := []core.ContextBlock{{ID: "blk-1", Tier: 1, From: 1, To: 6, Call: call, Carrier: carrier}}
 
 	forked := DeriveWire(rows[:9], blocks, core.Session{})
-	if len(forked) != 4 {
-		t.Fatalf("fork wire = %d messages, want 4 (head + carrier pair + fork row)", len(forked))
+	if len(forked) != 6 {
+		t.Fatalf("fork wire = %d messages, want 6 (3 kept start rows + carrier pair + fork row)", len(forked))
 	}
-	if !IsCarrierResult(forked[2]) || MessageText(forked[2]) != "the summary" {
-		t.Fatalf("fork wire[2] = %q, want the summary carrier", MessageText(forked[2]))
+	if c := firstCarrier(t, forked); MessageText(c) != "the summary" {
+		t.Fatalf("fork carrier = %q, want the summary carrier", MessageText(c))
 	}
-	if got := MessageText(forked[3]); got != "row 9" {
-		t.Fatalf("fork wire[3] = %q, want the fork row", got)
+	if got := MessageText(forked[5]); got != "row 9" {
+		t.Fatalf("fork wire[5] = %q, want the fork row after the 3 kept rows and the carrier pair", got)
 	}
 	// A prefix that ends between a carrier's call and its result applies no block at all:
 	// a half-carrier is never a wire.
@@ -238,11 +285,12 @@ func TestDeriveWireTruncatedKeepsOnlyCoveredBlocks(t *testing.T) {
 
 	// Prefix through row 9: the first compact applies, the second one's carriers are absent.
 	wire := DeriveWire(rows[:9], blocks, core.Session{})
-	if len(wire) != 5 {
-		t.Fatalf("wire = %d messages, want 5 (head + first carrier + rows 8-9)", len(wire))
+	// The kept start keeps the first 3 user rows, so two more rows ride before the carrier.
+	if len(wire) != 7 {
+		t.Fatalf("wire = %d messages, want 7 (3 kept start rows + first carrier + rows 8-9)", len(wire))
 	}
-	if MessageText(wire[2]) != "first summary" {
-		t.Fatalf("wire[2] = %q, want the first carrier", MessageText(wire[2]))
+	if MessageText(firstCarrier(t, wire)) != "first summary" {
+		t.Fatalf("first carrier = %q, want the first summary", MessageText(firstCarrier(t, wire)))
 	}
 	if got := MessageText(wire[len(wire)-1]); got != "row 9" {
 		t.Fatalf("wire tail = %q, want row 9", got)
@@ -274,14 +322,14 @@ func TestDeriveWireStacksCarriers(t *testing.T) {
 	blocks = append(blocks, core.ContextBlock{ID: "blk-2", Tier: 1, From: 8, To: 10, Keep: 10, Call: call2, Carrier: carrier2})
 
 	wire := DeriveWire(rows, blocks, core.Session{})
-	if len(wire) != 6 {
-		t.Fatalf("wire = %d messages, want 6 (first user + two carriers + kept tail)", len(wire))
+	if len(wire) != 8 {
+		t.Fatalf("wire = %d messages, want 8 (3 kept start rows + two carriers + kept tail)", len(wire))
 	}
-	if MessageText(wire[0]) != "row 1" || MessageText(wire[2]) != "first summary" || MessageText(wire[4]) != "second summary" {
+	if MessageText(wire[0]) != "row 1" || MessageText(wire[4]) != "first summary" || MessageText(wire[6]) != "second summary" {
 		t.Fatalf("wire = %#v, want the head and both carriers in order", wire)
 	}
-	if got := MessageText(wire[5]); got != "row 10" {
-		t.Fatalf("wire[5] = %q, want the retained tail row", got)
+	if got := MessageText(wire[7]); got != "row 10" {
+		t.Fatalf("wire[7] = %q, want the retained tail row after the 3 kept rows and two carrier pairs", got)
 	}
 }
 
@@ -354,14 +402,15 @@ func TestSessionContextReadsTheBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SessionContext: %v", err)
 	}
-	if len(msgs) != 4 {
-		t.Fatalf("context = %d messages, want 4 (head + carrier + kept tail)", len(msgs))
+	if len(msgs) != 6 {
+		t.Fatalf("context = %d messages, want 6 (3 kept start rows + carrier + kept tail)", len(msgs))
 	}
-	if _, ok := msgs[1].(core.Assistant); !ok {
-		t.Fatalf("msgs[1] = %T, want the carrier's call", msgs[1])
+	// The 3 kept start rows ride first, then the carrier pair.
+	if _, ok := msgs[3].(core.Assistant); !ok {
+		t.Fatalf("msgs[3] = %T, want the carrier's call", msgs[3])
 	}
-	if MessageText(msgs[2]) != "the middle" {
-		t.Fatalf("msgs[2] = %q, want the summary", MessageText(msgs[2]))
+	if MessageText(msgs[4]) != "the middle" {
+		t.Fatalf("msgs[4] = %q, want the summary", MessageText(msgs[4]))
 	}
 }
 
@@ -448,8 +497,8 @@ func TestCompactSayIsTheOneWording(t *testing.T) {
 			name:  "done",
 			words: CompactSay(CompactOutcome{Compacted: true, Rows: 24, Kept: 10, Before: 12000, After: 900, Block: "blk-7"}),
 			state: CompactStateDone,
-			text:  "Done: from about 12000 to about 900 tokens, 24 messages folded, 10 kept unchanged.",
-			log:   "compact: done, from 12000 to 900 tokens, 24 messages folded, 10 kept verbatim, block blk-7",
+			text:  "Done: from about 12000 to about 900 tokens, 24 rows folded, 0 kept at the start, 10 kept unchanged.",
+			log:   "compact: done, from 12000 to 900 tokens, 24 rows folded, 0 kept at the start, 10 kept verbatim, block blk-7",
 		},
 		{
 			name:  "failed",
@@ -479,15 +528,15 @@ func TestCompactSayIsTheOneWording(t *testing.T) {
 // count beside the folded one.
 func TestCompactDoneLineRoundsBigNumbers(t *testing.T) {
 	cases := []struct {
-		before, after, folded, kept int
-		want                        string
+		before, after, folded, first, kept int
+		want                               string
 	}{
-		{83791, 5343, 123, 6, "Done: from about 83800 to about 5300 tokens, 123 messages folded, 6 kept unchanged."},
-		{1049, 999, 12, 1, "Done: from about 1000 to about 999 tokens, 12 messages folded, 1 kept unchanged."},
-		{1000, 1050, 2, 0, "Done: from about 1000 to about 1100 tokens, 2 messages folded, 0 kept unchanged."},
+		{83791, 5343, 123, 3, 6, "Done: from about 83800 to about 5300 tokens, 123 rows folded, 3 kept at the start, 6 kept unchanged."},
+		{1049, 999, 12, 3, 1, "Done: from about 1000 to about 999 tokens, 12 rows folded, 3 kept at the start, 1 kept unchanged."},
+		{1000, 1050, 2, 0, 0, "Done: from about 1000 to about 1100 tokens, 2 rows folded, 0 kept at the start, 0 kept unchanged."},
 	}
 	for _, tt := range cases {
-		if got := CompactDoneLine(tt.before, tt.after, tt.folded, tt.kept); got != tt.want {
+		if got := CompactDoneLine(tt.before, tt.after, tt.folded, tt.first, tt.kept); got != tt.want {
 			t.Fatalf("line = %q, want %q", got, tt.want)
 		}
 	}
@@ -704,8 +753,9 @@ func TestCompactSessionFoldsTheOldestSummariesAtTheThirdCompact(t *testing.T) {
 	if len(levels) > 2 {
 		t.Fatalf("wire holds %d summary levels, want at most two", len(levels))
 	}
-	if len(msgs) != 4 || MessageText(msgs[0]) != "row 1" || MessageText(msgs[3]) != "row 9" {
-		t.Fatalf("wire = %d messages, want head + one carrier pair + kept row 9", len(msgs))
+	// The kept start keeps rows 1 to 3, then the carrier pair, then the kept row 9.
+	if len(msgs) != 6 || MessageText(msgs[0]) != "row 1" || MessageText(msgs[5]) != "row 9" {
+		t.Fatalf("wire = %d messages, want the 3 kept start rows + one carrier pair + kept row 9", len(msgs))
 	}
 
 	// The two older summaries were the summarizer's material: the fold is what puts them
@@ -724,7 +774,7 @@ func TestCompactSessionFoldsTheOldestSummariesAtTheThirdCompact(t *testing.T) {
 	if out.After <= 0 || out.After >= out.Before {
 		t.Fatalf("after = %d, want a smaller positive count than the %d before", out.After, out.Before)
 	}
-	want := CompactDoneLine(out.Before, out.After, out.Rows, out.Kept)
+	want := CompactDoneLine(out.Before, out.After, out.Rows, out.First, out.Kept)
 	if got := CompactSay(out).Text; got != want {
 		t.Fatalf("line = %q, want %q", got, want)
 	}

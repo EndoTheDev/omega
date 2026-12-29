@@ -18,6 +18,7 @@ type CompactionConfig struct {
 	Threshold     float64 `yaml:"threshold"`
 	ContextWindow int     `yaml:"context_window"`
 	KeepLast      int     `yaml:"keep_last"`
+	KeepFirst     int     `yaml:"keep_first"`
 	ReserveTokens int     `yaml:"reserve_tokens"`
 	MaxToolOutput int     `yaml:"max_tool_output"`
 	// MaxToolResultTokens bounds a tool result that ENTERS the chat, in estimated tokens.

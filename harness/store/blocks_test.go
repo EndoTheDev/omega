@@ -37,6 +37,19 @@ func seedRows(t *testing.T, s *Store, sessionID string, n int) []int64 {
 	return ids
 }
 
+// firstCarrier answers the wire's summary carrier, found by its shape and never by a
+// position: the kept start moves the carrier when the wire grows.
+func firstCarrier(t *testing.T, wire []core.Message) core.Message {
+	t.Helper()
+	for _, m := range wire {
+		if agent.IsCarrierResult(m) {
+			return m
+		}
+	}
+	t.Fatalf("no summary carrier in the wire")
+	return nil
+}
+
 // TestAppendCompactRoundTrip pins the compact's one append: the carrier pair lands on the
 // active path, the block names it with its lineage, and both survive a reopen.
 func TestAppendCompactRoundTrip(t *testing.T) {
@@ -95,8 +108,9 @@ func TestAppendCompactRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("context: %v", err)
 	}
-	if len(wire) != 4 {
-		t.Fatalf("wire = %d messages, want head + carrier pair + kept tail", len(wire))
+	// The kept start keeps the first 3 user rows, then the carrier pair, then the kept tail.
+	if len(wire) != 6 {
+		t.Fatalf("wire = %d messages, want the 3 kept start rows, the carrier pair and the kept tail", len(wire))
 	}
 }
 
@@ -231,10 +245,11 @@ func TestAncientBlockIsNeverAgedOut(t *testing.T) {
 	}
 	blocks[0].At = "2001-01-01T00:00:00Z"
 	wire := agent.DeriveWire(mustRows(t, s, "old"), blocks, core.Session{})
-	if len(wire) != 4 {
-		t.Fatalf("an ancient block was dropped from the wire: %d messages", len(wire))
+	// The kept start keeps the first 3 user rows, then the carrier pair, then the kept tail.
+	if len(wire) != 6 {
+		t.Fatalf("an ancient block was dropped from the wire: %d messages, want 6", len(wire))
 	}
-	if msg := agent.MessageText(wire[2]); msg != "ancient context" {
+	if msg := agent.MessageText(firstCarrier(t, wire)); msg != "ancient context" {
 		t.Fatalf("carrier = %q, want the ancient block's summary", msg)
 	}
 }
@@ -276,11 +291,12 @@ func TestStoreTurnSinkInstallsTheCompactRecorder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("context: %v", err)
 	}
-	if len(wire) != 4 {
-		t.Fatalf("wire = %d messages, want head + carrier pair + kept tail", len(wire))
+	// The kept start keeps the first 3 user rows, then the carrier pair, then the kept tail.
+	if len(wire) != 6 {
+		t.Fatalf("wire = %d messages, want the 3 kept start rows, the carrier pair and the kept tail", len(wire))
 	}
-	if !agent.IsCarrierResult(wire[2]) || agent.MessageText(wire[2]) != "the middle" {
-		t.Fatalf("carrier = %q, want the recorded summary", agent.MessageText(wire[2]))
+	if msg := agent.MessageText(firstCarrier(t, wire)); msg != "the middle" {
+		t.Fatalf("carrier = %q, want the recorded summary", msg)
 	}
 }
 

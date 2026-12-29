@@ -152,7 +152,7 @@ func TestCompactMovesTheSession(t *testing.T) {
 	if b.Tier != 1 || b.From != 2 || b.To != 3 || b.Keep != 3 || b.Call == 0 || b.Carrier == 0 {
 		t.Fatalf("block = %+v, want tier 1 spanning rows 2-3 with a kept tail at 3", b)
 	}
-	want := agent.CompactDoneLine(b.Before, b.After, 1, 1)
+	want := agent.CompactDoneLine(b.Before, b.After, 1, 0, 1)
 	if got.Text != want {
 		t.Fatalf("answer = %q, want %q", got.Text, want)
 	}
@@ -168,11 +168,12 @@ func TestCompactMovesTheSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("context: %v", err)
 	}
-	if len(msgs) != 4 {
-		t.Fatalf("context = %d messages, want 4 (head + carrier pair + kept tail)", len(msgs))
+	// The kept start keeps the first turns, then the carrier pair, then the kept tail.
+	if len(msgs) != 5 {
+		t.Fatalf("context = %d messages, want 5 (kept start rows + carrier pair + kept tail)", len(msgs))
 	}
-	if !agent.IsCarrierResult(msgs[2]) || agent.MessageText(msgs[2]) != "the middle of it" {
-		t.Fatalf("msgs[2] = %q, want the summary carrier", agent.MessageText(msgs[2]))
+	if msg := agent.MessageText(firstCarrierOf(t, msgs)); msg != "the middle of it" {
+		t.Fatalf("carrier = %q, want the summary carrier", msg)
 	}
 	transcript, err := st.GetMessages(ctx, "s-1")
 	if err != nil {
@@ -296,8 +297,9 @@ func TestSessionHistoryForkIntoACompactedSpan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fork after compact: %v", err)
 	}
-	if got := render(after); got != "one|<compress>|<summary:the middle>|five|six|seven" {
-		t.Fatalf("fork-after-compact branch = %q, want head + carrier + tail", got)
+	// The kept start keeps one, two and three ahead of the carrier.
+	if got := render(after); got != "one|two|three|<compress>|<summary:the middle>|five|six|seven" {
+		t.Fatalf("fork-after-compact branch = %q, want kept start rows + carrier + tail", got)
 	}
 
 	// Retry of the last user turn takes the same path through the derivation.
@@ -305,8 +307,9 @@ func TestSessionHistoryForkIntoACompactedSpan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retry history: %v", err)
 	}
-	if got := render(retried); got != "one|<compress>|<summary:the middle>|five|six|seven" {
-		t.Fatalf("retry context = %q, want head + carrier + tail", got)
+	// The kept start keeps one, two and three ahead of the carrier.
+	if got := render(retried); got != "one|two|three|<compress>|<summary:the middle>|five|six|seven" {
+		t.Fatalf("retry context = %q, want kept start rows + carrier + tail", got)
 	}
 }
 

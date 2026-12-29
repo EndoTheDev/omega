@@ -107,14 +107,16 @@ func TestSessionNewCompactsMachineryOwned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("context: %v", err)
 	}
-	if len(msgs) != 4 {
-		t.Fatalf("context = %d messages, want 4 (head + carrier pair + foothold)", len(msgs))
+	// The kept start keeps the first turns, then the carrier pair, then the foothold row.
+	if len(msgs) != 5 {
+		t.Fatalf("context = %d messages, want 5 (kept start rows + carrier pair + foothold)", len(msgs))
 	}
-	if !agent.IsCarrierResult(msgs[2]) || agent.MessageText(msgs[2]) != "the queue was empty all night" {
-		t.Fatalf("msgs[2] = %q, want the summary carrier", agent.MessageText(msgs[2]))
+	if msg := agent.MessageText(firstCarrierOf(t, msgs)); msg != "the queue was empty all night" {
+		t.Fatalf("carrier = %q, want the summary carrier", msg)
 	}
-	if agent.MessageText(msgs[3]) != "still empty" {
-		t.Fatalf("foothold = %q, want the last row verbatim", agent.MessageText(msgs[3]))
+	// The kept start rows, the carrier pair, then the foothold row.
+	if agent.MessageText(msgs[4]) != "still empty" {
+		t.Fatalf("foothold = %q, want the last row verbatim", agent.MessageText(msgs[4]))
 	}
 
 	// The transcript is never pruned: the compact only moves the live context.

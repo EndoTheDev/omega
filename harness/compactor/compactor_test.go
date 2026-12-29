@@ -195,6 +195,8 @@ func TestCompactNowIgnoresTheGate(t *testing.T) {
 	msgs := []core.Message{
 		core.NewUser("one"), core.NewAssistant("two"), core.NewUser("three"),
 		core.NewAssistant("four"), core.NewUser("five"),
+		core.NewUser("six"), core.NewAssistant("seven"), core.NewUser("eight"),
+		core.NewAssistant("nine"), core.NewUser("ten"),
 	}
 	auto, err := c.Compact(sessionCtx("m"), msgs)
 	if err != nil {
@@ -208,16 +210,17 @@ func TestCompactNowIgnoresTheGate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CompactNow: %v", err)
 	}
-	if answer.Summary != "manual summary" || answer.Keep != 2 {
-		t.Fatalf("answer = %+v, want the summary and the 2 kept rows", answer)
+	// A keep of 2 is 2 turns, and the last 2 turns of this wire hold 3 rows.
+	if answer.Summary != "manual summary" || answer.Keep != 3 {
+		t.Fatalf("answer = %+v, want the summary and the 3 rows of the 2 kept turns", answer)
 	}
 	prompt := summarizerPrompt(t, provider)
-	for _, want := range []string{"- [assistant] two", "- [user] three"} {
+	for _, want := range []string{"- [assistant] two", "- [user] three", "- [assistant] four", "- [user] six", "- [assistant] seven"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the compact left %q out of the summary\nprompt:\n%s", want, prompt)
 		}
 	}
-	for _, banned := range []string{"- [user] one", "- [assistant] four", "- [user] five"} {
+	for _, banned := range []string{"- [user] one", "- [user] eight", "- [user] ten"} {
 		if strings.Contains(prompt, banned) {
 			t.Errorf("%q is head or kept verbatim, so it must not be summarized\nprompt:\n%s", banned, prompt)
 		}
@@ -576,6 +579,70 @@ func TestGateRefusalGoesToTheLog(t *testing.T) {
 	}
 }
 
+// turnWire builds n plain turns after the opening request: one user message each, so a
+// turn count is a count of user messages.
+func turnWire(n int) []core.Message {
+	out := []core.Message{core.NewUser("the opening request")}
+	for i := 1; i <= n; i++ {
+		out = append(out, core.NewUser(fmt.Sprintf("turn %d", i)))
+	}
+	return out
+}
+
+// TestCompactKeepsFirstAndLastTurns pins the two ends: with keep_first 3 and keep_last 10,
+// a wire of 30 turns hands the model only the turns between them as material, and keeps
+// the first and the last turns word for word.
+func TestCompactKeepsFirstAndLastTurns(t *testing.T) {
+	provider := numberedSummarizer("a summary", 0, 0)
+	c := &Compactor{
+		provider: provider,
+		config:   agent.CompactionConfig{Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 10, KeepFirst: 3},
+	}
+	wire := turnWire(30)
+	answer, err := c.CompactNow(sessionCtx("ends"), agent.CompactRequest{Wire: wire, LiveStart: agent.LiveStart(wire), Keep: -1})
+	if err != nil || answer.Summary == "" {
+		t.Fatalf("compact: %v, answer %+v", err, answer)
+	}
+	// The wire is the opening request at index 0, then turn 1 to turn 30. The last 10 turns
+	// are turn 21 to turn 30, and the cut lands on turn 21, which is message 21.
+	if want := 21; len(wire)-answer.Keep != want {
+		t.Fatalf("the kept tail begins at message %d, want %d", len(wire)-answer.Keep, want)
+	}
+	// The opening request is the first turn. With keep_first 3, the kept start is the
+	// opening request and turn 1 and turn 2 and turn 3, so the fold begins at turn 4.
+	// Each row is matched whole, so turn 1 cannot match turn 10.
+	row := func(turn int) string { return fmt.Sprintf("- [user] turn %d\n", turn) }
+	prompt := summarizerPrompt(t, provider) + "\n"
+	for _, turn := range []int{1, 2, 3, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30} {
+		if strings.Contains(prompt, row(turn)) {
+			t.Errorf("kept turn %d was handed to the summarizer", turn)
+		}
+	}
+	for _, turn := range []int{4, 5, 19, 20} {
+		if !strings.Contains(prompt, row(turn)) {
+			t.Errorf("folded turn %d was not handed to the summarizer", turn)
+		}
+	}
+}
+
+// TestCompactKeepsAShortChatWhole pins the floor: fewer turns than keep_first plus keep_last
+// leaves the wire as it is, and nothing is handed to the summarizer.
+func TestCompactKeepsAShortChatWhole(t *testing.T) {
+	provider := numberedSummarizer("a summary", 0, 0)
+	c := &Compactor{
+		provider: provider,
+		config:   agent.CompactionConfig{Enabled: true, Threshold: 0.6, ContextWindow: 32768, KeepLast: 10, KeepFirst: 3},
+	}
+	wire := turnWire(12)
+	answer, err := c.CompactNow(sessionCtx("short"), agent.CompactRequest{Wire: wire, LiveStart: agent.LiveStart(wire), Keep: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer.Summary != "" {
+		t.Fatalf("a 12-turn chat was folded: %+v", answer)
+	}
+}
+
 // TestGateFiresOnTheProviderCount pins the gate's read: a wire far under the budget by
 // the estimate, whose newest run stamped a count far over it, fires. The same wire with
 // no stamp stays under the budget.
@@ -893,16 +960,23 @@ func TestFoldNeverCrossesTheLiveTurn(t *testing.T) {
 		},
 	}
 	live := strings.Repeat("z", 60_000)
+	// Older turns sit before the live one. The fold takes the oldest of them and stops well
+	// before the live turn, whose own rows ride verbatim.
 	wire := []core.Message{
 		core.NewUser("the opening request"),
 		core.NewAssistant("an older answer"),
+		core.NewUser("a second older request"), core.NewAssistant("a second older answer"),
+		core.NewUser("a third older request"), core.NewAssistant("a third older answer"),
+		core.NewUser("a fourth older request"), core.NewAssistant("a fourth older answer"),
 		core.NewUser("the question I am asking now"),
 		toolCall("c1", "read", map[string]any{"path": "big.txt"}),
 		core.NewToolResult(live, "c1", false),
 	}
 	out := compactWire(t, c, sessionCtx("live-turn"), wire)
-	if len(out) != 6 {
-		t.Fatalf("compact = %d messages, want the carrier pair plus the live turn: %s", len(out), messageDump(out))
+	// The tail keeps the live turn, and the older turns are folded: the carrier pair, then the live turn.
+	// The head row, the carrier pair, then the 7 rows the tail keeps.
+	if len(out) != 10 {
+		t.Fatalf("compact = %d messages, want the head row, the carrier pair and the 7 kept rows: %s", len(out), messageDump(out))
 	}
 	if got := agent.MessageText(out[len(out)-1]); got != live {
 		t.Fatalf("the live turn's result did not ride verbatim: %d chars", len(got))
@@ -911,7 +985,7 @@ func TestFoldNeverCrossesTheLiveTurn(t *testing.T) {
 	if strings.Contains(prompt, live) {
 		t.Fatal("the fold summarized the live turn's own result")
 	}
-	if !strings.Contains(prompt, "an older answer") {
+	if !strings.Contains(prompt, "a second older request") {
 		t.Fatalf("the fold skipped the older turn it was meant to take:\n%s", prompt)
 	}
 }
@@ -985,8 +1059,11 @@ func TestFoldKeepsAParallelCallRowWhole(t *testing.T) {
 		},
 	}
 	big := strings.Repeat("p", 60_000)
+	// The protected turn sits early, after enough older turns that a fold reaches it.
 	wire := []core.Message{
 		core.NewUser("the opening request"),
+		core.NewUser("an older request"), core.NewAssistant("an older answer"),
+		core.NewUser("another older request"), core.NewAssistant("another older answer"),
 		parallelCallRow(
 			core.ToolCall{ID: "c1", Name: "read", Arguments: map[string]any{"path": "big.txt"}},
 			core.ToolCall{ID: "c2", Name: "read", Arguments: map[string]any{"path": "tiny.txt"}},
