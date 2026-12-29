@@ -284,7 +284,9 @@ func (c *Compactor) PlanCompact(ctx context.Context, req agent.CompactRequest) a
 	if !c.config.Enabled {
 		return agent.CompactPlan{Why: "compaction is off"}
 	}
-	tokens := agent.EstimateTokens(req.Wire)
+	// The gate reads the provider's count, the same number the chat shows. The material and
+	// the benefit floor below stay on the estimate: they describe the fold, not the request.
+	tokens := agent.ContextTokens(req.Wire)
 	window := c.window()
 	budget := c.config.BudgetWith(window)
 	floor := MinBenefitTokens
@@ -302,7 +304,7 @@ func (c *Compactor) PlanCompact(ctx context.Context, req agent.CompactRequest) a
 	}
 	if !forced {
 		if tokens <= budget {
-			return agent.CompactPlan{Why: "the context is under the token budget", Gate: c.gateWords("the context is under the token budget", req.Wire, tokens, budget, window, 0, false)}
+			return agent.CompactPlan{Why: "the context is under the token budget", Gate: c.gateWords("the context is under the token budget", req.Wire, agent.EstimateTokens(req.Wire), tokens, budget, window, 0, false)}
 		}
 		seen, base := c.note(ctx, tokens)
 		if !seen {
@@ -314,15 +316,15 @@ func (c *Compactor) PlanCompact(ctx context.Context, req agent.CompactRequest) a
 		}
 		if tokens-base < pace {
 			why := "growth since the last compact has not reached the pace"
-			return agent.CompactPlan{Why: why, Gate: c.gateWords(why, req.Wire, tokens, budget, window, tokens-base, true)}
+			return agent.CompactPlan{Why: why, Gate: c.gateWords(why, req.Wire, agent.EstimateTokens(req.Wire), tokens, budget, window, tokens-base, true)}
 		}
 	}
 	return agent.CompactPlan{Fire: true, Keep: keep}
 }
 
 // gateWords words one refusal of the growth gate for the log.
-func (c *Compactor) gateWords(why string, wire []core.Message, tokens, budget, window, growth int, growthKnown bool) agent.CompactWords {
-	return agent.CompactGateWords(why, tokens, providerCount(wire), budget, window, growth, growthKnown)
+func (c *Compactor) gateWords(why string, wire []core.Message, estimate, tokens, budget, window, growth int, growthKnown bool) agent.CompactWords {
+	return agent.CompactGateWords(why, estimate, providerCount(wire), budget, window, growth, growthKnown)
 }
 
 // providerCount is the newest run's own count on the wire, 0 when no run stamped one.
