@@ -506,7 +506,6 @@ func TestHotApplyFlowsToCompactorAndHTTPClient(t *testing.T) {
 	cfg.Compaction.Enabled = false
 	cfg.Compaction.KeepLast = 7
 	cfg.Server.DefaultWorkspace = "/tmp/lane"
-	cfg.SystemPrompt = "be terse"
 	cfg.MaxTurns = 33
 	hotApply(cfg, "", pctx, setFilesWorkspace, setChannelWorkspace, setTerminalWorkspace, setAgentConfig)
 
@@ -522,8 +521,8 @@ func TestHotApplyFlowsToCompactorAndHTTPClient(t *testing.T) {
 	if terminalPushed != "/tmp/lane" {
 		t.Errorf("SetDefaultWorkspace hook: terminal knob received %q, want /tmp/lane (the hot-apply must push to the knob hook)", terminalPushed)
 	}
-	if agentPrompt != "be terse" || agentTurns != 33 {
-		t.Errorf("SetAgentConfig hook: prompt %q turns %d, want \"be terse\"/33 (the runtime knobs must ride the hook live)", agentPrompt, agentTurns)
+	if agentPrompt != "" || agentTurns != 33 {
+		t.Errorf("SetAgentConfig hook: prompt %q turns %d, want \"\"/33 (the runtime knobs must ride the hook live)", agentPrompt, agentTurns)
 	}
 	msgs := []core.Message{core.User{Content: "hello"}, core.Assistant{Content: "hi there"}}
 	out, err := comp.Compact(context.Background(), msgs)
@@ -1794,34 +1793,39 @@ func TestDesktopInstancesOneWriter(t *testing.T) {
 	}
 }
 
-// TestSystemPromptIsInspectedNotEdited pins the ruling: the settings tree carries no
-// system_prompt knob and the single-knob read is 404; the config key still loads, and the
-// write lane accepts it as the default agent's form door (PUT /agents/default maps the
-// form's system prompt onto this key - the settings page renders no such row).
-func TestSystemPromptIsInspectedNotEdited(t *testing.T) {
+// TestSystemPromptKeyIsRetired pins the card's rule: a config that still carries text
+// under the retired system_prompt key fails to load, and the error names soul.md. A
+// config with the key empty or absent loads as before. The settings tree carries no
+// system_prompt knob: the agent's own text lives in soul.md in the omega home.
+func TestSystemPromptKeyIsRetired(t *testing.T) {
 	path := writeTestConfig(t, "provider:\n  model_name: test-model\nsystem_prompt: hand-written prompt\n")
 
-	schema, err := settingsSchema(path)
+	_, err := LoadConfig(path)
+	if err == nil {
+		t.Fatal("LoadConfig passed on text under system_prompt, want a refusal that names soul.md")
+	}
+	if !strings.Contains(err.Error(), "system_prompt") || !strings.Contains(err.Error(), "soul.md") {
+		t.Fatalf("LoadConfig error = %q, want it to name system_prompt and soul.md", err)
+	}
+
+	// The settings tree is read from a clean config: a config with text under the old key
+	// is refused above and never reaches the tree.
+	schema, err := settingsSchema(writeTestConfig(t, "provider:\n  model_name: test-model\n"))
 	if err != nil {
 		t.Fatalf("settingsSchema: %v", err)
 	}
 	if _, ok := schema.Knob("system_prompt"); ok {
-		t.Error("the settings tree still advertises system_prompt - the prompt is inspected, not edited")
+		t.Error("the settings tree still advertises system_prompt - the agent's own text lives in soul.md")
 	}
 
-	cfg, err := LoadConfig(path)
-	if err != nil {
-		t.Fatalf("LoadConfig: %v", err)
-	}
-	if cfg.SystemPrompt != "hand-written prompt" {
-		t.Fatalf("Config.SystemPrompt = %q, want the hand-written key to still load", cfg.SystemPrompt)
-	}
-
-	if err := applySettingValues(&cfg, map[string]any{"system_prompt": "rewritten"}); err != nil {
-		t.Fatalf("applySettingValues(system_prompt) = %v, want the default agent form's door to reach the key", err)
-	}
-	if cfg.SystemPrompt != "rewritten" {
-		t.Errorf("Config.SystemPrompt = %q after the write, want it rewritten", cfg.SystemPrompt)
+	for _, body := range []string{
+		"provider:\n  model_name: test-model\n",
+		"provider:\n  model_name: test-model\nsystem_prompt: \"\"\n",
+	} {
+		p := writeTestConfig(t, body)
+		if _, err := LoadConfig(p); err != nil {
+			t.Errorf("LoadConfig(%q) = %v, want a clean load: the key is empty or absent", body, err)
+		}
 	}
 }
 

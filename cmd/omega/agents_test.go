@@ -80,7 +80,7 @@ func TestApplyAgentLayerOverridesModel(t *testing.T) {
 	if err := agent.ScaffoldAgent(home, "scout", "probe duty"); err != nil {
 		t.Fatal(err)
 	}
-	layer := "provider:\n  model_name: qwen3-coder\nsystem_prompt: \"You are scout.\"\n"
+	layer := "provider:\n  model_name: qwen3-coder\n"
 	if err := os.WriteFile(agent.AgentConfigPath(home, "scout"), []byte(layer), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -90,9 +90,6 @@ func TestApplyAgentLayerOverridesModel(t *testing.T) {
 	}
 	if cfg.Provider.ModelName != "qwen3-coder" {
 		t.Errorf("model = %q, want the layer's qwen3-coder", cfg.Provider.ModelName)
-	}
-	if cfg.SystemPrompt != "You are scout." {
-		t.Errorf("system_prompt = %q", cfg.SystemPrompt)
 	}
 	// the layer does not touch knobs it never set: the host provider's
 	// type and host stand (a provider.instance reference is the only way
@@ -323,7 +320,7 @@ func TestAgentConfigLayerTier3bRoundTrip(t *testing.T) {
 	}
 
 	if err := agent.UpdateAgentConfigLayer(home, "alpha", agent.AgentConfigUpdates{
-		Unset: []string{"system_prompt", "max_turns"},
+		Unset: []string{"max_turns"},
 	}); err != nil {
 		t.Fatalf("unset: %v", err)
 	}
@@ -331,7 +328,7 @@ func TestAgentConfigLayerTier3bRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read layer after unset: %v", err)
 	}
-	if lay.MaxTurns != nil || lay.SystemPrompt.Set {
+	if lay.MaxTurns != nil {
 		t.Fatalf("after the reset the layer still overrides: %+v", lay)
 	}
 
@@ -340,15 +337,11 @@ func TestAgentConfigLayerTier3bRoundTrip(t *testing.T) {
 		t.Fatalf("load host config: %v", err)
 	}
 	cfg.MaxTurns = 11
-	cfg.SystemPrompt = "main prompt"
 	if err := ApplyAgentLayer(&cfg, home, "alpha"); err != nil {
 		t.Fatalf("apply layer after unset: %v", err)
 	}
 	if cfg.MaxTurns != 11 {
 		t.Errorf("cfg.MaxTurns after the reset = %d, want main's 11", cfg.MaxTurns)
-	}
-	if cfg.SystemPrompt != "main prompt" {
-		t.Errorf("cfg.SystemPrompt after the reset = %q, want main's", cfg.SystemPrompt)
 	}
 
 	// The scope payload says "inherited", not "overridden with main's value" - asserted
@@ -363,8 +356,8 @@ func TestAgentConfigLayerTier3bRoundTrip(t *testing.T) {
 	if k := scopeKnob(t, alpha, "max_turns"); k.Overridden || k.Value != mainKnob(t, schema, "max_turns").Value {
 		t.Errorf("alpha max_turns = %+v, want inherited main value + overridden=false", k)
 	}
-	if k := scopeKnob(t, alpha, "system_prompt"); k.Overridden || k.Value != "main prompt" {
-		t.Errorf("alpha system_prompt = %+v, want the inherited config key + overridden=false", k)
+	if hasKnob(alpha, "system_prompt") {
+		t.Errorf("the alpha scope still carries a system_prompt knob - the key lives in soul.md now")
 	}
 	if k := scopeKnob(t, alpha, "provider.instance"); !k.Overridden || k.Value != "work" {
 		t.Errorf("provider.instance = %+v, want the untouched work override", k)

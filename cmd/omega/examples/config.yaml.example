@@ -89,14 +89,9 @@ compaction:
   # Default: 32768.
   max_tool_output: 32768
 
-system_prompt:
-  # Optional custom prompt appended to the built-in system prompt
-  # (project context, tools, environment). Leave empty to skip.
-  # Multi-line YAML block:
-  #   |
-  #     You are a helpful assistant.
-  #     Be concise.
-  # Also settable via --append-system-prompt CLI flag (repeatable).
+# The agent's own text lives in soul.md in the omega home, beside memory.md and user.md.
+# It is read into the prompt at each run. The old key system_prompt was removed.
+# Extra prompt text can still be passed with the --append-system-prompt CLI flag (repeatable).
 
 # HTTP timeout for provider requests (seconds).
 # Default: 300. Override via OMEGA_HTTP_TIMEOUT env var.

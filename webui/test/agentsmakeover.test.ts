@@ -33,8 +33,6 @@ import {
   agentSkillsNote,
   agentTogglesNote,
   AGENT_KINDS as KINDS,
-  AGENT_INHERIT_KINDS,
-  allInherit,
   chipOf,
   cloneSources,
   createFollowUp,
@@ -166,7 +164,6 @@ test("a wake create posts to /agents/wake and rides its definition fields on the
     switches: { memory: false },
     toggles: [],
     skills_allow: [],
-    inherit: { skills: false, soul: false, user: false, memory: false },
   });
   // a scaffold sends its lists on the same PUT: an empty list is the all-off answer
   assert.deepEqual(createFollowUp(draft({ kind: "scaffold" })), {
@@ -174,7 +171,6 @@ test("a wake create posts to /agents/wake and rides its definition fields on the
     body: {
       toggles: [],
       skills_allow: [],
-      inherit: { skills: false, soul: false, user: false, memory: false },
     },
   });
   assert.equal(createFollowUp(draft({ name: "   " })), null, "no name, nothing to follow up on");
@@ -260,16 +256,13 @@ test("an omitted knob is INHERITED and its chip names the source and value", () 
 
 test("a knob the layer NAMES is AUTHORED - no chip, and it keeps its own value", () => {
   const chips = fieldChips(
-    scope({ "provider.instance": true, system_prompt: true }, { "provider.instance": "work", system_prompt: "" }),
+    scope({ "provider.instance": true }, { "provider.instance": "work" }),
   );
   const provider = chipOf(chips, "provider.instance")!;
   assert.equal(provider.inherited, false);
   assert.equal(provider.chip, "");
   assert.equal(provider.note, "");
   assert.equal(provider.value, "work");
-  // an explicitly EMPTY prompt is still an override, not an inherit
-  const prompt = chipOf(chips, "system_prompt")!;
-  assert.equal(prompt.inherited, false, "empty-and-authored is authored (the layer law)");
   assert.equal(chipOf(chips, "max_turns")!.inherited, true);
 });
 
@@ -327,13 +320,11 @@ test("a new agent starts with every list the main agent has on, trust among them
     toggles: ["cron", "skills", "trust"],
     skills: ["probe", "deploy"],
     skills_allow: ["probe"],
-    inherits: ["skills", "memory"],
   };
   const seeded = seedCreateFromMain(emptyCreateDraft(), main, ["cron", "skills", "trust"]);
   assert.deepEqual(seeded.switches, { memory: true, web: false, cron: true }, "a main-off feature starts off");
   assert.deepEqual(seeded.toggles, ["cron", "skills", "trust"], "trust is one tool in the list");
   assert.deepEqual(seeded.skills_allow, ["probe"]);
-  assert.deepEqual(seeded.inherit, { skills: true, soul: false, user: false, memory: true });
   // an explicit list is read as it stands: an entry the main agent has off starts off
   const partial = seedCreateFromMain(
     emptyCreateDraft(),
@@ -355,7 +346,6 @@ test("a main row with no toggles or skills_allow keys seeds every offered tool a
   const seeded = seedCreateFromMain(emptyCreateDraft(), main, offered);
   assert.deepEqual(seeded.toggles, ["cron", "skills", "trust"], "every offered tool is on, trust among them");
   assert.deepEqual(seeded.skills_allow, ["probe", "deploy"], "every skill in main's registry is on");
-  assert.deepEqual(seeded.inherit, allInherit(false), "main carries no copy kinds");
   // an agent home with no list is off: only the main row's absent list means all on
   const agent = seedCreateFromMain(
     emptyCreateDraft(),
@@ -375,7 +365,6 @@ test("all on and all off flip one list's boxes only", () => {
   assert.deepEqual(switchesAll(["memory", "web"], true), { memory: true, web: true });
   assert.deepEqual(listAll(["cron", "skills", "trust"], false), []);
   assert.deepEqual(listAll(["cron", "skills", "trust"], true), ["cron", "skills", "trust"]);
-  assert.deepEqual(allInherit(true), { skills: true, soul: true, user: true, memory: true });
 });
 
 test("the create route's lists ride the follow-up PUT on the new agent", () => {
@@ -383,7 +372,6 @@ test("the create route's lists ride the follow-up PUT on the new agent", () => {
     kind: "scaffold",
     toggles: ["trust", "cron"],
     skills_allow: ["probe"],
-    inherit: { skills: true, soul: false, user: false, memory: false },
   });
   const follow = createFollowUp(d);
   assert.ok(follow, "lists need the follow-up PUT");
@@ -391,7 +379,6 @@ test("the create route's lists ride the follow-up PUT on the new agent", () => {
   assert.deepEqual(follow!.body, {
     toggles: ["cron", "trust"],
     skills_allow: ["probe"],
-    inherit: { skills: true, soul: false, user: false, memory: false },
   });
 });
 
@@ -401,7 +388,6 @@ test("a clone with every list switched off sends the empty lists, never its sour
     mode: "normal",
     toggles: ["cron", "skills", "trust"],
     skills_allow: ["probe"],
-    inherits: ["skills"],
   };
   const seeded = seedCloneFromSource(emptyCreateDraft(), source);
   assert.deepEqual(seeded.toggles, ["cron", "skills", "trust"], "the clone starts from the source's lists");
@@ -412,7 +398,6 @@ test("a clone with every list switched off sends the empty lists, never its sour
     inherit_from: source.name,
     toggles: listAll(seeded.toggles, false),
     skills_allow: listAll(seeded.skills_allow, false),
-    inherit: allInherit(false),
   };
   const follow = createFollowUp(off);
   assert.ok(follow, "an all-off clone still rides the PUT");
@@ -420,7 +405,6 @@ test("a clone with every list switched off sends the empty lists, never its sour
   assert.deepEqual(follow!.body, {
     toggles: [],
     skills_allow: [],
-    inherit: { skills: false, soul: false, user: false, memory: false },
   });
 });
 
@@ -451,9 +435,9 @@ test("the create form IS the agent pane - a title and a captioned grid, no inlin
     panelSrc.indexOf("<!-- THE SAME PANE"),
   );
   const captions = createForm.match(
-    /<span class="agents-field-label">(name|kind|description|system prompt|provider instance|model|maximum turns|one-tool mode|features|tools|skills|copy from the main agent|directive|wake schedule|copy from)<\/span>/g,
+    /<span class="agents-field-label">(name|kind|description|provider instance|model|maximum turns|one-tool mode|features|tools|skills|directive|wake schedule|copy from)<\/span>/g,
   ) ?? [];
-  assert.equal(captions.length, 15, "name / kind / description / system prompt / provider instance / model / maximum turns / one-tool mode / features / tools / skills / copy from the main agent plus the kind-conditional fields");
+  assert.equal(captions.length, 13, "name / kind / description / provider instance / model / maximum turns / one-tool mode / features / tools / skills plus the kind-conditional fields");
   // the inline seat is retired: the form IS the pane's own face (the roster face left with
   // the Agents tab), so the pane carries no list band at all
   assert.ok(!panelSrc.includes("<RegistryList"), "no roster list beside the form");
@@ -504,7 +488,6 @@ test("the provider renders as a referenced instance picker from settings", () =>
 
 test("the chips render the inherited state and the reset is the layer's unset verb", () => {
   assert.match(panelSrc, /agents-inherit-chip/, "the chip renders");
-  assert.match(panelSrc, /chipInherited\(formName, 'system_prompt'\)/, "per-knob state, not a per-form flag");
   assert.match(panelSrc, /chipInherited\(formName, 'provider\.instance'\)/);
   assert.match(panelSrc, /chipInherited\(formName, 'provider\.model_name'\)/);
   assert.match(panelSrc, /chipInherited\(formName, 'max_turns'\)/);
@@ -514,30 +497,25 @@ test("the chips render the inherited state and the reset is the layer's unset ve
 test("tools and the skills allowlist render as explicit sets", () => {
   assert.match(panelSrc, /aria-label="tools"/);
   assert.match(panelSrc, /aria-label="skills"/);
-  assert.match(panelSrc, /aria-label="copy from the main agent"/);
   assert.match(panelSrc, /agentTogglesNote\(/, "the tools note is the shared voice");
   assert.match(panelSrc, /agentSkillsNote\(/, "the allowlist note is the shared voice");
   assert.match(panelSrc, /agentFeaturesNote\(/, "the features note is the shared voice");
-  assert.match(panelSrc, /agentCopyNote\(/, "the copy note is the shared voice");
   assert.match(panelSrc, /v-for="m in toggleChoicesFor\(formName\)"/, "the union set (an off-host entry stays visible)");
   assert.match(panelSrc, /v-for="m in createToolChoices"/, "the create form offers the tools too");
   assert.match(panelSrc, /v-for="s in skillOptionsFor\(formName\)"/);
   assert.match(panelSrc, /v-for="s in createSkills"/);
-  assert.match(panelSrc, /v-for="kind in AGENT_INHERIT_KINDS"[\s\S]{0,160}create\.inherit\[kind\]/, "the create form's copy list");
 });
 
 test("every list carries its count line and the two all on / all off buttons", () => {
-  assert.equal((panelSrc.match(/agentCountLine\(/g) ?? []).length, 8, "four lists in each form");
+  assert.equal((panelSrc.match(/agentCountLine\(/g) ?? []).length, 6, "three lists in each form");
   assert.equal((panelSrc.match(/setCreateFeatures\(true\)/g) ?? []).length, 1);
   assert.equal((panelSrc.match(/setCreateTools\(true\)/g) ?? []).length, 1);
   assert.equal((panelSrc.match(/setCreateSkills\(true\)/g) ?? []).length, 1);
-  assert.equal((panelSrc.match(/setCreateCopy\(true\)/g) ?? []).length, 1);
   assert.equal((panelSrc.match(/setEditFeatures\(formName, true\)/g) ?? []).length, 1);
   assert.equal((panelSrc.match(/setEditTools\(formName, true\)/g) ?? []).length, 1);
   assert.equal((panelSrc.match(/setEditSkills\(formName, true\)/g) ?? []).length, 1);
-  assert.equal((panelSrc.match(/setEditCopy\(formName, true\)/g) ?? []).length, 1);
-  assert.equal((panelSrc.match(/>all on</g) ?? []).length, 8, "one all on per list");
-  assert.equal((panelSrc.match(/>all off</g) ?? []).length, 8, "one all off per list");
+  assert.equal((panelSrc.match(/>all on</g) ?? []).length, 6, "one all on per list");
+  assert.equal((panelSrc.match(/>all off</g) ?? []).length, 6, "one all off per list");
   assert.match(
     panelSrc,
     /<BandButton class="agents-mini-btn" label="all off" @click="setCreateTools\(false\)">all off<\/BandButton>/,

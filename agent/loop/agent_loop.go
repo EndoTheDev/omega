@@ -211,6 +211,7 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			Extensions:     core.StampDisabledTools(core.StampToolDescriptions(opts.ExtensionInfos, opts.ToolDescriptions), fold),
 			ProjectContext: opts.PromptContext,
 			Custom:         opts.PromptCustom,
+			SoulText:       opts.SoulText,
 			Append:         appendPrompts,
 			AgentName:      opts.AgentName,
 			DisabledTools:  fold,

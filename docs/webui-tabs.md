@@ -264,18 +264,18 @@ one list.
     pane and nothing else. Both the create and the edit form use the cron
     editor's layout: two columns over the full pane width with the same field
     sizes and gutters, folding to one column below 760 px through the pane's
-    container query. The description and the system prompt span both columns.
+    container query. The description spans both columns.
     Create: the kind choice (`scaffold` -> `POST /agents`, `wake` ->
     `POST /agents/wake`, `clone` -> `POST /agents` with `inherit_from` - the
     CLONE law's materialized copy at birth), name, description, the
     kind-conditional fields, the model picker, the one-tool mode switch, the
-    acting mode select (`act`, `explain only`, `dry run`) and the four lists:
-    features, tools, skills and `copy from the main agent`.
+    acting mode select (`act`, `explain only`, `dry run`) and the three lists:
+    features, tools and skills.
     The form reads the main agent's row once when it opens and every box the
     main agent has on starts on (`seedCreateFromMain`): features unless the
     main switch is false, tools from its `toggles` (`trust` is one box of that
-    list), skills from its `skills_allow` against its visible registry, and
-    copy kinds from its `inherits`. The main row has no agent config file, so
+    list), skills from its `skills_allow` against its visible registry. The
+    main row has no agent config file, so
     an absent `toggles` or `skills_allow` on it means every tool the host
     offers and every skill in its registry (all on); an explicit list,
     including an empty one, is read as it stands, and a non-main row with no
@@ -284,9 +284,9 @@ one list.
     switch any box off before the first save; the new agent then owns its own
     lists and a later change of the main agent never touches it. Edit: the
     same pane pre-filled with the 0.17.3 definition fields (description,
-    system prompt, referenced
-    provider instance, model, maximum turns, toggles/tools, skills allowlist,
-    copy kinds) plus the one-tool mode switch, the acting mode select and the
+    referenced
+    provider instance, model, maximum turns, toggles/tools, skills allowlist)
+    plus the one-tool mode switch, the acting mode select and the
     feature switches. The
     provider is one row. The model is the chat's searchable `ModelSelect` with
     the inherit row on: the inherited model is the default and shows as `main`
@@ -294,7 +294,7 @@ one list.
     switch (the kit's `Switch` through `SwitchControl.vue`), off by default,
     with one grey line saying that off means the normal mode with the selected
     tools. The acting mode is a three-value select: `act` (the default), `explain
-    only` or `dry run`, with one grey line under it. The features, tools, skills and `copy from the main agent` lists
+    only` or `dry run`, with one grey line under it. The features, tools and skills lists
     fill the form in three checkbox columns on a wide pane (two and then one
     as it narrows). Each list carries a count line (`agentCountLine`, for
     example `Tools: 15 of 15 on`) and two small buttons, `all on` and
@@ -302,8 +302,7 @@ one list.
     form. The grey lines read: features `Off hides this part of omega from
     the agent`; tools `No tools. This agent can only talk` when empty and
     `These are the tools the agent may use` when some are on; skills
-    `No skills for this agent` when empty; `copy from the main agent`
-    `On means: a copy is made the next time you save`.
+    `No skills for this agent` when empty.
   - **Save.** The save bar stays in view at the bottom of the pane while the
     form scrolls behind it: `create agent` and `cancel` on the create form;
     `save agent`, `cancel` and `delete agent` in the danger colour (a two-beat
@@ -344,9 +343,9 @@ one list.
     state machine is the cron editor's chain, fed by `GET /settings`' per-agent
     scopes. Toggles and skills are never in it: they are the agent's own set.
   - **Settings of this agent.** The settings of one agent live in its form, in
-    the group `Settings of this agent`: description, system prompt, provider
-    instance, model and maximum turns - the same five the scope tabs carried.
-    The create form carries all five too and starts every one on `inherit`
+    the group `Settings of this agent`: description, provider
+    instance, model and maximum turns - the same four the scope tabs carried.
+    The create form carries all four too and starts every one on `inherit`
     (an empty field is left off the write, so the new agent follows main). Its
     inherit notes read main's values from `GET /settings?default=1`.
   - **Always off + explicit allowlist.** Tools are checkboxes over the host's
@@ -354,7 +353,7 @@ one list.
     has off) and an empty set says `No tools. This agent can only talk`; the
     skills allowlist is a checkbox set over the agent's visible registry and
     an empty set says `No skills for this agent`. The lists are named `tools`
-    and `copy from the main agent` in the form.
+    and `skills` in the form.
 
 ## The Crons tab
 
@@ -539,7 +538,7 @@ technical row is hidden while Technical info is off.
   hit while Technical info is off switches it on, so the row is on screen. The search
   reads every row, the rows the Technical info switch hides included.
 - **No value of an agent on the page**: the settings of one agent - its provider
-  instance, model, system prompt, description and max turns - live in the form of the
+  instance, model, description and max turns - live in the form of the
   agent (`harness/agents/ui/AgentsPanel.vue`, the group "Settings of this agent").
   The page shows only what counts for all of omega: the three agent-owned knobs the
   schema still carries (`provider.serving`, `provider.model_name`, `max_turns`) are

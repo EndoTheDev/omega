@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/store"
 )
 
@@ -36,13 +36,17 @@ func TestCreateHomeScaffoldsAndSeeds(t *testing.T) {
 			t.Errorf("agent home missing %s/", sub)
 		}
 	}
-	// The directive rides the config layer's system_prompt.
+	// The directive is the agent's description. It is never prompt text: the agent's
+	// own character lives in soul.md, which a new home never seeds.
 	data, err := os.ReadFile(filepath.Join(dir, "config", "config.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "system_prompt") || !strings.Contains(string(data), "patrol the journals") {
-		t.Errorf("directive not seeded as system_prompt:\n%s", data)
+	if !strings.Contains(string(data), "patrol the journals") {
+		t.Errorf("directive not seeded as the description:\n%s", data)
+	}
+	if strings.Contains(string(data), "system_prompt") {
+		t.Errorf("the new agent's config carries the retired prompt key:\n%s", data)
 	}
 	crons, err := os.ReadFile(filepath.Join(dir, "config", "crons.yaml"))
 	if err != nil {

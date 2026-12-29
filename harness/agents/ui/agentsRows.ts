@@ -16,7 +16,6 @@ export interface OmegaAgent {
   features?: readonly string[];
   toggles?: readonly string[];
   skills_allow?: readonly string[];
-  inherits?: readonly string[];
   skill_count: number;
   skills?: readonly string[];
   memory_size: number;
@@ -189,7 +188,6 @@ export interface AgentCreateDraft {
   name: string;
   kind: AgentKind;
   description: string;
-  system_prompt: string;
   provider_instance: string;
   model_name: string;
   max_turns: string | number;
@@ -198,16 +196,9 @@ export interface AgentCreateDraft {
   switches: Record<string, boolean>;
   toggles: string[];
   skills_allow: string[];
-  inherit: Record<AgentInheritKind, boolean>;
   directive: string;
   schedule: string;
   inherit_from: string;
-}
-
-export function allInherit(on: boolean): Record<AgentInheritKind, boolean> {
-  const out = {} as Record<AgentInheritKind, boolean>;
-  for (const kind of AGENT_INHERIT_KINDS) out[kind] = on;
-  return out;
 }
 
 /** a new agent starts with every setting of its own on "inherit": the empty value is
@@ -218,7 +209,6 @@ export function emptyCreateDraft(): AgentCreateDraft {
     name: "",
     kind: "scaffold",
     description: "",
-    system_prompt: "",
     provider_instance: "",
     model_name: "",
     max_turns: "",
@@ -227,7 +217,6 @@ export function emptyCreateDraft(): AgentCreateDraft {
     switches: {},
     toggles: [],
     skills_allow: [],
-    inherit: allInherit(false),
     directive: "",
     schedule: "",
     inherit_from: "",
@@ -241,7 +230,7 @@ export function seedCreateFromMain(
   d: AgentCreateDraft,
   row: Pick<
     OmegaAgent,
-    "name" | "features" | "switches" | "toggles" | "skills_allow" | "inherits" | "skills"
+    "name" | "features" | "switches" | "toggles" | "skills_allow" | "skills"
   >,
   offeredTools: readonly string[] = [],
 ): AgentCreateDraft {
@@ -249,12 +238,6 @@ export function seedCreateFromMain(
   d.switches = switchesFrom(row);
   d.toggles = row.toggles ? [...row.toggles] : main ? [...offeredTools] : [];
   d.skills_allow = row.skills_allow ? [...row.skills_allow] : main ? skillOptions(row) : [];
-  d.inherit = allInherit(false);
-  for (const kind of row.inherits ?? []) {
-    if ((AGENT_INHERIT_KINDS as readonly string[]).includes(kind)) {
-      d.inherit[kind as AgentInheritKind] = true;
-    }
-  }
   return d;
 }
 
@@ -270,7 +253,6 @@ export function seedCloneFromSource(
     | "switches"
     | "toggles"
     | "skills_allow"
-    | "inherits"
     | "skills"
   >,
   offeredTools: readonly string[] = [],
@@ -323,11 +305,9 @@ function createDefinitionBody(
 /** the settings of this agent a create draft may name: the same fields the edit form
  *  writes, and an empty field stays absent so the new agent inherits main's value. */
 export function createAgentSettings(
-  d: Pick<AgentCreateDraft, "system_prompt" | "provider_instance" | "max_turns">,
+  d: Pick<AgentCreateDraft, "provider_instance" | "max_turns">,
 ): { fields: Record<string, unknown>; invalid?: string } {
   const fields: Record<string, unknown> = {};
-  const prompt = d.system_prompt.trim();
-  if (prompt !== "") fields.system_prompt = prompt;
   const instance = d.provider_instance.trim();
   if (instance !== "") fields.provider_instance = instance;
   const turns = String(d.max_turns ?? "").trim();
@@ -365,7 +345,6 @@ export function createFollowUp(
   Object.assign(body, createAgentSettings(d).fields);
   body.toggles = [...d.toggles].sort();
   body.skills_allow = [...d.skills_allow].sort();
-  body.inherit = { ...allInherit(false), ...d.inherit };
   return { path: `/agents/${encodeURIComponent(name)}`, body };
 }
 
@@ -410,18 +389,13 @@ export function agentDeleteConfirm(name: string, sessions: number): string {
 // hands back a NUMBER, not the string the draft declares, so every read goes through
 // String - a typed 7 must not throw on .trim at submit time.
 
-export const AGENT_INHERIT_KINDS = ["skills", "soul", "user", "memory"] as const;
-export type AgentInheritKind = (typeof AGENT_INHERIT_KINDS)[number];
-
 export interface AgentEditDraft {
   description: string;
-  system_prompt: string;
   provider_instance: string;
   model_name: string;
   max_turns: string | number;
   toggles: readonly string[];
   skills_allow: readonly string[];
-  inherit: Record<AgentInheritKind, boolean>;
   mode: AgentMode;
   acting_mode: ActingMode;
   switches: Record<string, boolean>;
@@ -431,7 +405,6 @@ export interface AgentEditTarget {
   description?: string;
   toggles?: readonly string[];
   skills_allow?: readonly string[];
-  inherits?: readonly string[];
   mode?: string;
   acting_mode?: string;
   switches?: Record<string, boolean>;
@@ -441,19 +414,13 @@ export interface AgentEditTarget {
  *  from the settings scope, the rest from the roster row. */
 export function editDraftFrom(p: OmegaAgent, chips: readonly FieldChip[]): AgentEditDraft {
   const effective = (key: string): string => chipOf(chips, key)?.value ?? "";
-  const inherit = {} as Record<AgentInheritKind, boolean>;
-  for (const kind of AGENT_INHERIT_KINDS) {
-    inherit[kind] = (p.inherits ?? []).includes(kind);
-  }
   return {
     description: p.description ?? "",
-    system_prompt: effective("system_prompt"),
     provider_instance: effective("provider.instance") || "default",
     model_name: effective("provider.model_name"),
     max_turns: effective("max_turns"),
     toggles: [...(p.toggles ?? [])],
     skills_allow: [...(p.skills_allow ?? [])],
-    inherit,
     mode: agentModeOf(p),
     acting_mode: agentActingModeOf(p),
     switches: switchesFrom(p),
@@ -468,13 +435,11 @@ export function defaultAgentDraft(p: OmegaAgent, scope?: SettingsScope | null): 
   const text = (key: string): string => knobText(idx[key]?.value);
   return {
     description: text("description"),
-    system_prompt: text("system_prompt"),
     provider_instance: text("provider.instance") || "default",
     model_name: text("provider.model_name"),
     max_turns: text("max_turns"),
     toggles: [...(p.toggles ?? [])],
     skills_allow: [...(p.skills_allow ?? [])],
-    inherit: allInherit(false),
     mode: agentModeOf(p),
     acting_mode: agentActingModeOf(p),
     switches: switchesFrom(p),
@@ -490,7 +455,6 @@ export function defaultAgentSaved(p: OmegaAgent, scope?: SettingsScope | null): 
     description: knobText(idx["description"]?.value),
     toggles: [...(p.toggles ?? [])],
     skills_allow: [...(p.skills_allow ?? [])],
-    inherits: [],
     mode: p.mode,
     acting_mode: p.acting_mode,
     switches: p.switches ?? {},
@@ -513,7 +477,6 @@ export function editRequest(
   const body: Record<string, unknown> = {};
   const unset: string[] = [];
   if (d.description !== (saved.description ?? "")) body.description = d.description.trim();
-  if (d.system_prompt !== seed("system_prompt")) body.system_prompt = d.system_prompt.trim();
   if (d.provider_instance !== seed("provider.instance")) {
     body.provider_instance = d.provider_instance.trim();
   }
@@ -527,10 +490,6 @@ export function editRequest(
   if (!sameSet(d.skills_allow, saved.skills_allow ?? [])) {
     body.skills_allow = [...d.skills_allow].sort();
   }
-  const inheritChanged = AGENT_INHERIT_KINDS.some(
-    (kind) => d.inherit[kind] !== (saved.inherits ?? []).includes(kind),
-  );
-  if (inheritChanged) body.inherit = { ...d.inherit };
   if (d.mode !== (saved.mode === "one-tool" ? "one-tool" : "normal")) body.mode = d.mode;
   if (d.acting_mode !== agentActingModeOf({ acting_mode: saved.acting_mode })) {
     body.acting_mode = d.acting_mode;
@@ -581,7 +540,6 @@ export interface FieldChip {
 
 /** the knobs a secondary agent INHERITS, in render order; toggles and skills are never here (the always-off law). */
 export const INHERITABLE_FIELDS: ReadonlyArray<{ key: string; label: string }> = [
-  { key: "system_prompt", label: "system prompt" },
   { key: "provider.instance", label: "provider" },
   { key: "provider.model_name", label: "model" },
   { key: "max_turns", label: "max turns" },
@@ -603,7 +561,6 @@ export function scopeValue(scope: SettingsScope | null | undefined, key: string)
 }
 
 const INHERIT_LABELS: Record<string, string> = {
-  system_prompt: "system prompt",
   "provider.instance": "provider",
   "provider.model_name": "model",
   max_turns: "max turns",

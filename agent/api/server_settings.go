@@ -168,7 +168,10 @@ func (s *Server) handleDefaultAgentUpdate(w http.ResponseWriter, r *http.Request
 		values["provider.model_name"] = *req.ModelName
 	}
 	if req.SystemPrompt != nil {
-		values["system_prompt"] = *req.SystemPrompt
+		// The retired key: the agent's own text lives in soul.md in the omega home. A body
+		// that still carries it is refused by name, never silently dropped.
+		http.Error(w, "system_prompt was removed: the agent's own text lives in soul.md in the omega home", http.StatusBadRequest)
+		return
 	}
 	if req.MaxTurns != nil {
 		values["max_turns"] = *req.MaxTurns

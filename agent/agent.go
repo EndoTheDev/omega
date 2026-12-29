@@ -895,6 +895,7 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 		// the same lock the settings save writes them through, never racy.
 		maxTurns := a.maxTurns
 		promptCustom := a.promptCustom
+		soulText, _ := SoulTextFor(a.agentName)
 		yieldLedger := a.yieldLedger
 		yieldBoard := a.yieldBoard
 		yieldWake := a.yieldWake
@@ -971,6 +972,7 @@ func (a *Agent) RunWithProvider(ctx context.Context, provider Provider, messages
 			MaxToolOutput:  a.maxToolOutput,
 			CWD:            runCWD,
 			PromptCustom:   promptCustom,
+			SoulText:       soulText,
 			PromptAppend:   a.promptAppend,
 			PromptContext:  runPromptContext,
 			AgentName:      a.agentName,

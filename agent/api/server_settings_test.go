@@ -543,6 +543,28 @@ func TestSettingsResetRestricted(t *testing.T) {
 	}
 }
 
+// TestDefaultAgentPUTRefusesTheRetiredSystemPromptKey pins the card's rule: a form body
+// that still carries system_prompt is refused with a 400 that names soul.md, and the
+// seam receives no write. A silent drop would leave the form saying saved for a text
+// that never lands.
+func TestDefaultAgentPUTRefusesTheRetiredSystemPromptKey(t *testing.T) {
+	fake := &fakeSettings{defaultValue: true}
+	rec := httptest.NewRecorder()
+	body := `{"model_name": "gpt-5", "system_prompt": "be brief"}`
+	req := httptest.NewRequest(http.MethodPut, "/agents/default", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	NewServer(nil, nil, nil, fake, nil, nil).Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT /agents/default = %d: %s, want 400", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "soul.md") {
+		t.Errorf("the 400 names no soul.md: %q", rec.Body.String())
+	}
+	if len(fake.saved) != 0 {
+		t.Errorf("the seam received a write for a refused body: %+v", fake.saved)
+	}
+}
+
 // TestDefaultAgentPUTMapsTheFormOntoTheSettingsPath: the default agent's form save
 // (PUT /agents/default, the same body PUT /agents/{name} takes) rides the settings seam
 // - one value, one write path - with each form field on its home config key.
@@ -553,7 +575,6 @@ func TestDefaultAgentPUTMapsTheFormOntoTheSettingsPath(t *testing.T) {
 		"description": "the main agent",
 		"provider_instance": "work",
 		"model_name": "gpt-5",
-		"system_prompt": "be brief",
 		"max_turns": 9,
 		"mode": "one-tool",
 		"acting_mode": "explain-only",
@@ -568,7 +589,6 @@ func TestDefaultAgentPUTMapsTheFormOntoTheSettingsPath(t *testing.T) {
 		"description":         "the main agent",
 		"provider.serving":    "work",
 		"provider.model_name": "gpt-5",
-		"system_prompt":       "be brief",
 		"max_turns":           9,
 		"mode":                "one-tool",
 		"acting_mode":         "explain-only",

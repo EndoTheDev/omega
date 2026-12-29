@@ -5,7 +5,7 @@ package agent
 // agent; this file is its read, its write, and the laws both enforce:
 //
 //  1. FIELD SET - name (the directory, identity set at create),
-//     description, system prompt, provider, model name, max turns,
+//     description, provider, model name, max turns,
 //     toggles, skills, tool_descriptions, mode, acting_mode, switches.
 //     Nothing else is agent state. tool_descriptions is a map of tool
 //     name -> replacement text: the manifest edit. A name the run does not
@@ -207,7 +207,6 @@ func (i AgentInherit) Any() bool { return i.Skills || i.Soul || i.User || i.Memo
 // ("no cap") is a real value: nil is what means unset.
 type AgentConfigUpdates struct {
 	Description      *string
-	SystemPrompt     *string
 	ProviderInstance *string
 	ModelName        *string
 	MaxTurns         *int
@@ -232,7 +231,6 @@ type AgentConfigUpdates struct {
 // refused - the wire names a real layer key, never a guess at one.
 var ScaffoldUnsetKeys = []string{
 	"description",
-	"system_prompt",
 	"provider.instance",
 	"provider.model_name",
 	"provider.type",
@@ -255,8 +253,6 @@ func updatesSetKey(u AgentConfigUpdates, key string) bool {
 	switch key {
 	case "description":
 		return u.Description != nil
-	case "system_prompt":
-		return u.SystemPrompt != nil
 	case "provider.instance":
 		return u.ProviderInstance != nil
 	case "provider.model_name":
@@ -434,7 +430,6 @@ type LayerValue struct {
 // AgentConfigLayer is the presence-aware read of one agent's layer file.
 type AgentConfigLayer struct {
 	Description      LayerValue
-	SystemPrompt     LayerValue
 	ProviderInstance LayerValue
 	ModelName        LayerValue
 	Mode             LayerValue
@@ -465,16 +460,15 @@ func (l AgentConfigLayer) SecretFree() bool { return len(l.LegacySecrets) == 0 }
 // NAMED type, never an inline `var raw struct {. A named type's symbol is its name, so
 // the tags never reach the binary.
 type agentLayerFile struct {
-	Description  *string                  `yaml:"description"`
-	SystemPrompt *string                  `yaml:"system_prompt"`
-	Mode         *string                  `yaml:"mode"`
-	ActingMode   *string                  `yaml:"acting_mode"`
-	MaxTurns     any                      `yaml:"max_turns"`
-	Provider     *agentLayerProviderBlock `yaml:"provider"`
-	Toggles      *[]string                `yaml:"toggles"`
-	Skills       *agentLayerSkillsBlock   `yaml:"skills"`
-	Switches     map[string]bool          `yaml:"switches"`
-	Inherit      *AgentInherit            `yaml:"inherit"`
+	Description *string                  `yaml:"description"`
+	Mode        *string                  `yaml:"mode"`
+	ActingMode  *string                  `yaml:"acting_mode"`
+	MaxTurns    any                      `yaml:"max_turns"`
+	Provider    *agentLayerProviderBlock `yaml:"provider"`
+	Toggles     *[]string                `yaml:"toggles"`
+	Skills      *agentLayerSkillsBlock   `yaml:"skills"`
+	Switches    map[string]bool          `yaml:"switches"`
+	Inherit     *AgentInherit            `yaml:"inherit"`
 }
 
 // agentLayerProviderBlock is the layer's provider block: the instance reference this
@@ -493,6 +487,22 @@ type agentLayerSkillsBlock struct {
 	Allow *[]string `yaml:"allow"`
 }
 
+// RefuseRetiredSystemPrompt fails a config that still carries text under the retired
+// system_prompt key. The agent's own text lives in soul.md in its home. An empty or
+// absent key loads as before. A broken file is left to the main decode, which reports it.
+func RefuseRetiredSystemPrompt(data []byte) error {
+	var doc struct {
+		SystemPrompt *string `yaml:"system_prompt"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil
+	}
+	if doc.SystemPrompt == nil || strings.TrimSpace(*doc.SystemPrompt) == "" {
+		return nil
+	}
+	return fmt.Errorf("config: system_prompt was removed: the agent's own text now lives in soul.md in its home. Move the text there, then start again")
+}
+
 // ReadAgentConfigLayer reads one agent's layer with presence.
 func ReadAgentConfigLayer(home, name string) (AgentConfigLayer, error) {
 	var lay AgentConfigLayer
@@ -509,6 +519,11 @@ func ReadAgentConfigLayer(home, name string) (AgentConfigLayer, error) {
 	if len(strings.TrimSpace(string(data))) == 0 {
 		return lay, nil
 	}
+	// The retired prompt key: a folder agent config with text under it fails to load,
+	// by name, exactly like the home config. Never a silent drop.
+	if err := RefuseRetiredSystemPrompt(data); err != nil {
+		return lay, fmt.Errorf("agent config %s: %w", name, err)
+	}
 	var raw agentLayerFile
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return lay, fmt.Errorf("parse agent config %s: %w", name, err)
@@ -522,7 +537,6 @@ func ReadAgentConfigLayer(home, name string) (AgentConfigLayer, error) {
 		dst.Value, dst.Set = strings.TrimSpace(*v), true
 	}
 	set(&lay.Description, raw.Description)
-	set(&lay.SystemPrompt, raw.SystemPrompt)
 	set(&lay.Mode, raw.Mode)
 	set(&lay.ActingMode, raw.ActingMode)
 	if raw.Provider != nil {
@@ -774,9 +788,6 @@ func UpdateAgentConfigLayer(home, name string, u AgentConfigUpdates) error {
 	}
 	if u.Description != nil {
 		upsertScalar(mapping, "description", strings.TrimSpace(*u.Description))
-	}
-	if u.SystemPrompt != nil {
-		upsertScalar(mapping, "system_prompt", strings.TrimSpace(*u.SystemPrompt))
 	}
 	if u.ProviderInstance != nil || u.ModelName != nil {
 		prov := ensureMapping(mapping, "provider")

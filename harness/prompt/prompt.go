@@ -80,6 +80,13 @@ func (b *PromptBuilder) BuildPromptParts(_ context.Context, opts core.PromptBuil
 		})
 	}
 
+	if opts.SoulText != "" {
+		emit("soul", core.PartSoul, func(w *strings.Builder) {
+			w.WriteString("\n")
+			w.WriteString(opts.SoulText)
+			w.WriteString("\n")
+		})
+	}
 	if opts.Custom != "" {
 		emit("custom instructions", core.PartCustom, func(w *strings.Builder) {
 			w.WriteString("\n")

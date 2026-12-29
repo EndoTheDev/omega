@@ -88,14 +88,14 @@ bin/              Build output + local runtime (gitignored; skills/ templates tr
       config/     The agent's config.yaml layer + its own crons.yaml
       data/       The agent's stores (omega.db, notifications.db, kanban.db, ledger.db)
       skills/     The agent's own skills
-      soul.md     Persona file (behaviour/personality, one per agent)
+      soul.md     Persona file (behaviour/personality, one per agent), read into the prompt at each run, cut at 2200 characters
       user.md     Persona file
       memory.md   The agent's memory
       <name>.log  The agent's wake log (stdout+stderr of wake children)
 ```
 
 An agent's `config/config.yaml` is its DEFINITION layer: the field set
-is the whole agent (name = the directory, description, system prompt,
+is the whole agent (name = the directory, description,
 provider instance, model name, max turns, toggles, skills), and the
 laws are enforced on write. The provider is a REFERENCED instance -
 type, host and api_key live once in the home settings -
