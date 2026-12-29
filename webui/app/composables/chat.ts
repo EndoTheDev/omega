@@ -51,6 +51,7 @@ import {
   sendSteer,
   fetchSessionContext,
   type QueuedRow,
+  type CutItem,
   type OmegaMessage,
   type RestoreTranscript,
 } from "./omega.ts";
@@ -980,7 +981,7 @@ export function createChatHost(deps: ChatHostDeps): ChatHost {
       await refreshContext(st);
       // restore IS rendering where the canvas panel does not cover, through the cache, so rows keep their instance.
       // The run's write record rides the response: the notice row is the last transcript row.
-      st.restored = restoreFor(st).apply(detail.items, sessionId, detail.files);
+      st.restored = restoreFor(st).apply(detail.items, sessionId, detail.files, detail.cut);
       // a loaded restore that already carries this compact's compress step is its durable
       // twin: the live block is dead, the row draws the block from here on.
       retireCompactFromRows(st, st.restored);
@@ -1465,6 +1466,9 @@ export function createCanvasTranscript(): CanvasTranscript {
   // the post-turn notice: ONE row at the tail, identity kept across paints so a delta
   // repaint never remounts it (its own object, never a cached store row).
   let notice: FilesItem | null = null;
+  // the cut line under an answer the repetition guard ended: its own object across paints,
+  // pushed only while the payload says the last run was cut.
+  let cutLine: CutItem | null = null;
 
   interface Paint {
     resultIds: ReadonlySet<string>;
@@ -1690,6 +1694,7 @@ export function createCanvasTranscript(): CanvasTranscript {
       cache.clear();
       slots.clear();
       notice = null;
+      cutLine = null;
     }
     // only the shape's LAST ID-BEARING row may adopt a live slot; an earlier row is a different row.
     const lastIdOfShape = new Map<string, number>();
@@ -1714,6 +1719,12 @@ export function createCanvasTranscript(): CanvasTranscript {
     sweepSlots(ctx);
     // The run's own write record rides the payload (server truth, never tool text): one
     // notice row at the tail, absent when the record is empty.
+    if (payload.cut) {
+      cutLine ??= { kind: "cut" };
+      out.push(cutLine);
+    } else {
+      cutLine = null;
+    }
     const files = runPaths(payload.files);
     if (files.length) {
       if (!notice) notice = reactive({ kind: "files", files: [...files] }) as FilesItem;

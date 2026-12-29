@@ -49,6 +49,9 @@ type ChatCapsule struct {
 	// files is the last finished run's write record, by session: workspace-relative
 	// paths its tools wrote. beginRun clears the entry, endRun installs the run's set.
 	files map[string][]string
+	// cut marks, by session, the last finished run that ended on the repetition guard.
+	// beginRun clears the entry, endRun installs the run's verdict.
+	cut map[string]bool
 }
 
 var _ core.PanelProvider = (*ChatCapsule)(nil)
@@ -60,6 +63,7 @@ func NewChatCapsule() *ChatCapsule {
 		dirty: map[string]bool{},
 		watch: map[string]chan struct{}{},
 		files: map[string][]string{},
+		cut:   map[string]bool{},
 	}
 }
 
@@ -175,6 +179,7 @@ func (c *ChatCapsule) payloadFor(session string, running bool) core.ChatPayload 
 	// The record is the last FINISHED run's: a live run cleared it at beginRun.
 	if !running {
 		p.Files = c.FilesFor(session)
+		p.Cut = c.CutFor(session)
 	}
 	return p
 }
@@ -192,6 +197,16 @@ func (c *ChatCapsule) FilesFor(session string) []string {
 		return nil
 	}
 	return append([]string(nil), files...)
+}
+
+// CutFor reports whether the session's last finished run ended on the repetition guard.
+func (c *ChatCapsule) CutFor(session string) bool {
+	if session == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cut[session]
 }
 
 // branchPath cuts the active path for a branch-pinned live run.
@@ -330,6 +345,7 @@ func (c *ChatCapsule) beginRun(session string) {
 	c.focusID = session
 	c.dirty[session] = false
 	delete(c.files, session) // the notice describes the last FINISHED run
+	delete(c.cut, session)
 	watch, live := c.watch[session]
 	if watch == nil {
 		watch = make(chan struct{})
@@ -456,9 +472,16 @@ func (c *ChatCapsule) flushNowUnlocked(session string) {
 	c.push(c.buildPanel(session, true))
 }
 
-// endRun is the run-exit hook. files is the run's write record (nil = it wrote nothing);
-// the exit flush that follows carries it on the payload.
-func (c *ChatCapsule) endRun(session string, files []string) {
+// runEnd is what a finished run leaves on the chat capsule: its write record (nil =
+// it wrote nothing) and whether the repetition guard cut its answer.
+type runEnd struct {
+	files []string
+	cut   bool
+}
+
+// endRun is the run-exit hook. The exit flush that follows carries the run's record on
+// the payload.
+func (c *ChatCapsule) endRun(session string, end runEnd) {
 	if c.srv.Load() == nil || session == "" {
 		return
 	}
@@ -468,10 +491,15 @@ func (c *ChatCapsule) endRun(session string, files []string) {
 		delete(c.watch, session)
 	}
 	delete(c.dirty, session) // the entry leaves with the run - a stale batcher's takeDirty answers false
-	if len(files) > 0 {
-		c.files[session] = append([]string(nil), files...)
+	if len(end.files) > 0 {
+		c.files[session] = append([]string(nil), end.files...)
 	} else {
 		delete(c.files, session)
+	}
+	if end.cut {
+		c.cut[session] = true
+	} else {
+		delete(c.cut, session)
 	}
 	focused := c.focusID == session
 	c.mu.Unlock()

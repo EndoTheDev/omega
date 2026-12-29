@@ -57,8 +57,8 @@ describe("the compact's words are the server's", () => {
   it("the done line says about, names the kept count, and the client never re-derives it", () => {
     assert.match(
       goCompact,
-      /"Done: from about %s to about %s tokens, %d messages folded, %d kept unchanged\."/,
-      "one wording, the server's: two about numbers and the kept count",
+      /"Done: from about %s to about %s tokens, %d rows folded, %d kept at the start, %d kept unchanged\."/,
+      "one wording, the server's: two about numbers, the rows folded, and both kept counts",
     );
     assert.match(goCompact, /func CompactDoneLine\(/, "the durable carrier quotes the same line");
     assert.ok(goCompact.includes(`"Skipped: " + compactSkipReason`), "one skipped wording");

@@ -388,6 +388,15 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		var toolCalls []core.ToolCall
 		finishReason := "stop"
 		streamErr := ""
+		// The repetition guard watches this call's answer. On a hit, the per-call context
+		// is cancelled so the provider goroutine unwinds and closes its channel; the run
+		// context stays whole, so the user's stop latch is untouched and a cut never reads
+		// as a cancel. The text up to the cut is the answer.
+		guard := newRepetitionGuard()
+		guardCut := repetitionCut{}
+		cut := false
+		streamCtx, cancelStream := context.WithCancelCause(ctx)
+		defer cancelStream(nil)
 
 		if opts.Provider == nil {
 			end := core.AgentEnd{Type: "agent_end", Turns: turns, FinishReason: "error", Error: "no provider configured"}
@@ -409,11 +418,35 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		capture := buildCapture(sessionID, turns, opts.Provider.ModelName(), messages, wire, schemas, promptParts)
 		opts.Events <- core.ModelRequestEvent{Type: "model_request", Capture: capture}
 		callStarted := time.Now()
-		for event := range opts.Provider.Stream(ctx, wire, schemas) {
+		for event := range opts.Provider.Stream(streamCtx, wire, schemas) {
+			if cut {
+				// The provider is unwinding: its remaining chunks are the repeated text.
+				// Its end event still lands, because that is where the call's token report rides.
+				if e, ok := event.(core.StreamEnd); ok {
+					callPrompt, callCompletion = 0, 0
+					callCached = nil
+					if e.PromptEvalCount != nil {
+						callPrompt = *e.PromptEvalCount
+					}
+					if e.EvalCount != nil {
+						callCompletion = *e.EvalCount
+					}
+					if e.CachedCount != nil {
+						cached := *e.CachedCount
+						callCached = &cached
+					}
+				}
+				continue
+			}
 			switch e := event.(type) {
 			case core.ResponseChunk:
 				meter.response(time.Now())
 				content.WriteString(e.Content)
+				if c, ok := guard.feed(e.Content); ok {
+					guardCut, cut = c, true
+					cancelStream(core.ErrRepetitionCut)
+					continue
+				}
 			case core.ThinkingChunk:
 				meter.thinking(time.Now())
 				thinking.WriteString(e.Content)
@@ -441,6 +474,24 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 				}
 			}
 			opts.Events <- core.StreamEvent{Event: event}
+		}
+		if !cut {
+			if c, ok := guard.finish(); ok {
+				guardCut, cut = c, true
+			}
+		}
+		if cut {
+			kept := content.String()[:guardCut.cutAt]
+			content.Reset()
+			content.WriteString(kept)
+		}
+		if cut && streamErr == "" {
+			// The stream closed on the cut, not on the provider's own end: a provider that
+			// returns before its stream_end leaves no error to report.
+			opts.Events <- core.RepetitionCutEvent{Type: "repetition_cut", Kept: content.Len()}
+			if opts.Logger != nil {
+				opts.Logger.Printf("repetition cut: the model repeated itself, the answer was cut at %d bytes", content.Len())
+			}
 		}
 
 		status := "ok"
@@ -515,6 +566,14 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		messages = append(messages, assistant)
 		assistantEvent := core.AssistantMessageEvent{Type: "assistant_message", Message: assistant}
 		opts.Events <- assistantEvent
+
+		if cut {
+			// The run ends on the cut: no call of the cut answer runs, and no steer is
+			// taken, since the answer the human reads was not the model's whole turn. The
+			// stop latch was not touched, so the end is a cut and never a cancel.
+			opts.Events <- core.AgentEnd{Type: "agent_end", Turns: turns, FinishReason: "repetition_cut", Message: assistant}
+			return nil
+		}
 
 		var landed, outstanding int
 		messages, landed, outstanding = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: toolCalls}, meter, messages, turns, actingCut, &dryRunApproved)

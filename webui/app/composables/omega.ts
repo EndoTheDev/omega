@@ -100,6 +100,8 @@ export interface TranscriptDetail {
   // the last finished run's write record (workspace-relative, sorted); ABSENT when the
   // run wrote nothing. The notice row reads it - never tool text.
   files?: string[];
+  // true when the last finished run ended on the repetition guard; absent for a whole run.
+  cut?: boolean;
 }
 
 export interface VariantBlock {
@@ -182,12 +184,21 @@ export interface FilesItem {
   files: string[];
 }
 
+// CutItem is the dim line under an answer the repetition guard cut: the model repeated
+// itself and the run ended at the first block of the repeat. It rides the same payload
+// and transcript field (cut), absent for a run that ended whole. It is a note on the run,
+// never a stored row.
+export interface CutItem {
+  kind: "cut";
+}
+
 export type TranscriptItem =
   | MessageItem
   | ThinkingItem
   | ToolItem
   | VerdictItem
-  | FilesItem;
+  | FilesItem
+  | CutItem;
 
 export type TranscriptWireItem =
   | { kind: "user"; id?: string; content: string; time?: string; images?: OmegaImage[]; attachments?: OmegaAttachment[] }
@@ -384,6 +395,7 @@ export interface RestoreTranscript {
     items: TranscriptWireItem[] | null | undefined,
     session?: string,
     files?: readonly string[] | null,
+    cut?: boolean,
   ): TranscriptItem[];
 }
 
@@ -392,7 +404,7 @@ export function createRestoreTranscript(): RestoreTranscript {
   const cache = new Map<string, TranscriptItem>();
   const slots = new Map<string, TranscriptItem>();
   return {
-    apply(items, next, files) {
+    apply(items, next, files, cut) {
       const sid = next ?? "";
       if (sid !== session) {
         session = sid;
@@ -410,6 +422,9 @@ export function createRestoreTranscript(): RestoreTranscript {
       for (const key of slots.keys()) {
         if (!paint.usedSlots.has(key)) slots.delete(key);
       }
+      // The cut line sits under the answer, above the files notice: one dim row,
+      // absent when the run ended whole.
+      if (cut) out.push(itemByKey<CutItem>(paint, "cut:" + sid, false, () => ({ kind: "cut" })));
       const notice = filesNoticeItem(files);
       if (notice) {
         const row = itemByKey<FilesItem>(paint, "files:" + sid, false, () => notice);
@@ -683,6 +698,8 @@ export interface ChatPayloadWire {
   rows?: ChatRowWire[];
   // the last finished run's write record; absent while a run is live and when it wrote nothing.
   files?: string[];
+  // true when the last finished run ended on the repetition guard; absent while a run is live.
+  cut?: boolean;
 }
 
 export function normalizeAttachments(raw: unknown): OmegaAttachment[] | undefined {
@@ -756,6 +773,7 @@ export function normalizeChatPayload(payload: unknown): ChatPayloadWire | null {
     running: p.running === true ? true : undefined,
     rows,
     files: runFilesField(p.files),
+    cut: p.cut === true ? true : undefined,
   };
 }
 

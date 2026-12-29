@@ -64,6 +64,7 @@
     v-else-if="item.kind === 'verdict'"
     :item="item"
     :session-id="sessionId" />
+  <CutLine v-else-if="item.kind === 'cut'" />
   <RunNotice
     v-else-if="item.kind === 'files'"
     :files="item.files"
@@ -76,6 +77,7 @@
   import { isLive } from "../composables/toolStatus";
   import CompactBlock from "./chat/CompactBlock.vue";
   import GateCard from "./chat/GateCard.vue";
+  import CutLine from "./chat/CutLine.vue";
   import RunNotice from "./chat/RunNotice.vue";
 
   defineProps<{
