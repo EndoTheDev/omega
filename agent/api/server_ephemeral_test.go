@@ -363,8 +363,9 @@ func TestBothSurfacesFoldThreeCompactionsToOneSummary(t *testing.T) {
 		t.Fatalf("saved context: %v", err)
 	}
 	ephWire := s.eph.history(ephID)
-	if len(savedWire) != 5 || len(ephWire) != 5 {
-		t.Fatalf("wire lengths saved=%d eph=%d, want 5 on both (head + carrier pair + kept tail)", len(savedWire), len(ephWire))
+	// Both surfaces keep the kept start rows, then the carrier pair, then the tail.
+	if len(savedWire) != 7 || len(ephWire) != 7 {
+		t.Fatalf("wire lengths saved=%d eph=%d, want 7 on both (kept start rows + carrier pair + kept tail)", len(savedWire), len(ephWire))
 	}
 	for i := range savedWire {
 		if got, want := agent.MessageText(ephWire[i]), agent.MessageText(savedWire[i]); got != want {

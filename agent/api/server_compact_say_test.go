@@ -157,11 +157,12 @@ func TestAnUnsavedChatsRunCarriesItsCompactRecorder(t *testing.T) {
 		t.Fatalf("block = %+v, want a real span carrying the numbers", block)
 	}
 	wire := s.eph.history(id)
-	if len(wire) != 4 {
-		t.Fatalf("derived wire = %d messages, want 4 (head + carrier pair + kept tail)", len(wire))
+	// The kept start keeps the first turns, then the carrier pair, then the kept tail.
+	if len(wire) != 5 {
+		t.Fatalf("derived wire = %d messages, want 5 (kept start rows + carrier pair + kept tail)", len(wire))
 	}
-	if !agent.IsCarrierResult(wire[2]) || agent.MessageText(wire[2]) != "the middle of it" {
-		t.Fatalf("wire[2] = %#v, want the summary carrier the next run reads", wire[2])
+	if msg := agent.MessageText(firstCarrierOf(t, wire)); msg != "the middle of it" {
+		t.Fatalf("carrier = %q, want the summary carrier the next run reads", msg)
 	}
 }
 
@@ -353,11 +354,12 @@ func TestAnUnsavedChatCompactsInMemory(t *testing.T) {
 		t.Fatalf("chat line = %q, want the unsaved chat to compact for real (%q)", got.Text, want)
 	}
 	wire := s.eph.history(id)
-	if len(wire) != 4 {
-		t.Fatalf("derived wire = %d messages, want 4 (head + carrier pair + kept tail)", len(wire))
+	// The kept start keeps the first turns, then the carrier pair, then the kept tail.
+	if len(wire) != 5 {
+		t.Fatalf("derived wire = %d messages, want 5 (kept start rows + carrier pair + kept tail)", len(wire))
 	}
-	if !agent.IsCarrierResult(wire[2]) || agent.MessageText(wire[2]) != "the middle of it" {
-		t.Fatalf("wire[2] = %#v, want the summary carrier", wire[2])
+	if msg := agent.MessageText(firstCarrierOf(t, wire)); msg != "the middle of it" {
+		t.Fatalf("carrier = %q, want the summary carrier", msg)
 	}
 	if items := s.eph.snapshotItems(id); len(items) != 3 {
 		t.Fatalf("visible messages = %d, want the original 3 (a compact moves the context, never the chat)", len(items))
@@ -404,7 +406,7 @@ func TestAutomaticCompactNoticeReachesTheChatAndTheLog(t *testing.T) {
 		if payload.Type != "compact_notice" || payload.State != agent.CompactStateDone {
 			t.Fatalf("payload = %+v, want a done compact_notice", payload)
 		}
-		if payload.Text != "Done: from about 5000 to about 800 tokens, 12 messages folded, 4 kept unchanged." {
+		if payload.Text != "Done: from about 5000 to about 800 tokens, 12 rows folded, 0 kept at the start, 4 kept unchanged." {
 			t.Fatalf("chat line = %q, want the same numbers the log carries", payload.Text)
 		}
 		// the opened block reads both from the same payload: no second read, no reload
@@ -414,7 +416,7 @@ func TestAutomaticCompactNoticeReachesTheChatAndTheLog(t *testing.T) {
 	case <-time.After(testWaitTimeout):
 		t.Fatal("no chat frame for the automatic compact")
 	}
-	if !logs.contains("compact: done, from 5000 to 800 tokens, 12 messages folded") {
+	if !logs.contains("compact: done, from 5000 to 800 tokens, 12 rows folded, 0 kept at the start, 4 kept verbatim") {
 		t.Fatalf("log = %q, want the automatic compact's line", logs.lines())
 	}
 }
@@ -528,4 +530,17 @@ func TestASkippedCompactLeavesThePanelAlone(t *testing.T) {
 	if pushes != 0 {
 		t.Fatalf("panel pushes = %d, want none for a compact that appended nothing", pushes)
 	}
+}
+
+// firstCarrierOf answers a wire's summary carrier by its shape: the kept start moves the
+// carrier when the wire grows, so a fixed index reads the wrong row.
+func firstCarrierOf(t *testing.T, wire []core.Message) core.Message {
+	t.Helper()
+	for _, m := range wire {
+		if agent.IsCarrierResult(m) {
+			return m
+		}
+	}
+	t.Fatalf("no summary carrier in the wire")
+	return nil
 }

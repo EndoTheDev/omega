@@ -82,16 +82,71 @@ func (c *Compactor) keep(forced int) int {
 	return keep
 }
 
+// keepFirst resolves the kept start in turns, the same way keep resolves the tail. 0
+// keeps no start, and the fold then begins where it always did.
+func (c *Compactor) keepFirst() int {
+	if c.config.KeepFirst < 0 {
+		return 0
+	}
+	return c.config.KeepFirst
+}
+
 // foldResultTokens is the default size above which a tool result is too big to ride the
 // retained tail: half the summary cap, so folding one pays its summary back twice.
 const foldResultTokens = 1024
+
+// turnStartsBack answers the index where the n last turns begin: the user message that
+// opens the oldest kept turn. A turn opens at a user message and holds everything the
+// model answered with until the next one. The cut sits on a user message, never inside a
+// turn. A wire that holds n turns or fewer keeps every turn and answers 0.
+func turnStartsBack(wire []core.Message, n int) int {
+	seen := 0
+	for i := len(wire) - 1; i >= 0; i-- {
+		if _, ok := wire[i].(core.User); !ok {
+			continue
+		}
+		seen++
+		if seen == n {
+			// The nth user message from the end opens the oldest kept turn. Its own
+			// index is the cut, so the turn is kept whole.
+			return i
+		}
+	}
+	// Fewer turns than n: every turn is kept.
+	return 0
+}
+
+// turnEndsAfter answers the index right after the first n turns of the wire, counted from
+// from: the cut where a kept start ends, always at a turn's opening or the end of the
+// wire. A wire with fewer turns than n answers its own length.
+func turnEndsAfter(wire []core.Message, from, n int) int {
+	if n <= 0 {
+		// No start is kept: the material begins where it always did.
+		return from
+	}
+	seen := 0
+	for i := from; i < len(wire); i++ {
+		if _, ok := wire[i].(core.User); ok {
+			seen++
+			if seen == n {
+				for j := i + 1; j < len(wire); j++ {
+					if _, ok := wire[j].(core.User); ok {
+						return j
+					}
+				}
+				return len(wire)
+			}
+		}
+	}
+	return len(wire)
+}
 
 // materialEnd is where a compact's raw material stops: the retained tail, then the least
 // valuable content inside that tail (the fold-first rule), clamped at the newest user
 // message and at a pending turn (the never-compact law - a turn whose calls have not
 // settled is never summarized away).
 func (c *Compactor) materialEnd(ctx context.Context, wire []core.Message, keep int) int {
-	end := len(wire) - keep
+	end := turnStartsBack(wire, keep)
 	if end < 0 {
 		end = 0
 	}
@@ -346,18 +401,27 @@ func (c *Compactor) CompactNow(ctx context.Context, req agent.CompactRequest) (a
 		return agent.CompactAnswer{}, nil
 	}
 	start := req.LiveStart
+	// The kept start and the kept tail hold the first and the last turns word for word. The
+	// material is the middle between them.
+	first := turnEndsAfter(req.Wire, start, c.keepFirst())
+	// A fold that carries older summaries replaces their carriers: the kept start then ends
+	// right after the opening request, before the first carrier, so the replaced carriers
+	// leave the wire and the new summary stands alone. The material begins where it did.
+	if len(agent.FoldMaterial(req.Wire)) > 0 {
+		first = agent.HeadEnd(req.Wire)
+	}
 	end := c.materialEnd(ctx, req.Wire, c.keep(req.Keep))
-	if end <= start {
+	if end <= first {
 		return agent.CompactAnswer{}, nil
 	}
-	summary, file, read, written, err := c.summarize(ctx, agent.FoldMaterial(req.Wire), req.Wire[start:end])
+	summary, file, read, written, err := c.summarize(ctx, agent.FoldMaterial(req.Wire), req.Wire[first:end])
 	if err != nil {
 		return agent.CompactAnswer{}, fmt.Errorf("compactor: %w", err)
 	}
-	c.reset(ctx, agent.EstimateTokens(req.Wire[:start])+agent.SummaryTokens(summary)+agent.EstimateTokens(req.Wire[end:]))
+	c.reset(ctx, agent.EstimateTokens(req.Wire[:first])+agent.SummaryTokens(summary)+agent.EstimateTokens(req.Wire[end:]))
 	// The answer names the tail that is ACTUALLY retained: a pending turn can push it past
 	// the configured keep, and the caller's span arithmetic must see the same number.
-	return agent.CompactAnswer{Summary: summary, Keep: len(req.Wire) - end, ReadTokens: read, SummaryTokens: written, File: file}, nil
+	return agent.CompactAnswer{Summary: summary, Keep: len(req.Wire) - end, First: first, ReadTokens: read, SummaryTokens: written, File: file}, nil
 }
 
 // Compact is the loop's automatic arm and its overflow emergency. The gate decides whether
@@ -394,17 +458,10 @@ func (c *Compactor) Compact(ctx context.Context, messages []core.Message) ([]cor
 	if end < req.LiveStart {
 		end = req.LiveStart
 	}
-	// The summaries this compact folds were part of what the model read; the in-memory wire
-	// splices from the head, which is where a folded level collapses.
-	fold := agent.FoldMaterial(messages)
-	carrierStart := req.LiveStart
-	if len(fold) > 0 {
-		carrierStart = agent.HeadEnd(messages)
-	}
 	// The kept wire is what the spliced wire holds: the head, the carriers that stay live,
 	// and the retained tail. The end number bills that estimate plus the summary's text.
-	kept := make([]core.Message, 0, carrierStart+answer.Keep)
-	kept = append(kept, messages[:carrierStart]...)
+	kept := make([]core.Message, 0, answer.First+2+answer.Keep)
+	kept = append(kept, messages[:answer.First]...)
 	kept = append(kept, messages[end:]...)
 	before, after := agent.CompactNumbers(base, answer, kept)
 	// The line the block shows rides the durable write too, so the reopened chat renders
@@ -412,7 +469,7 @@ func (c *Compactor) Compact(ctx context.Context, messages []core.Message) ([]cor
 	nums := agent.CompactNums{
 		Before: before,
 		After:  after,
-		Text:   agent.CompactDoneLine(before, after, end-req.LiveStart, answer.Keep),
+		Text:   agent.CompactDoneLine(before, after, end-answer.First, answer.First, answer.Keep),
 		File:   answer.File,
 	}
 	// A compact nobody can record is a compact the NEXT run pays for again. The in-memory
@@ -421,12 +478,12 @@ func (c *Compactor) Compact(ctx context.Context, messages []core.Message) ([]cor
 	rec := agent.CompactRecorderFromContext(ctx)
 	if rec == nil {
 		agent.EmitCompactNotice(ctx, agent.CompactFailedWords(fmt.Errorf("no compact recorder: the summary would not survive this run")))
-		return agent.CarrierWire(messages, req.LiveStart, end, answer.Summary, 0, 0), nil
+		return agent.CarrierWire(messages, answer.First, end, answer.Summary, 0, 0), nil
 	}
 	block, rerr := rec.RecordCompact(ctx, answer.Summary, answer.Keep, nums)
 	if rerr != nil {
 		agent.EmitCompactNotice(ctx, agent.CompactFailedWords(fmt.Errorf("record compact: %w", rerr)))
-		return agent.CarrierWire(messages, req.LiveStart, end, answer.Summary, 0, 0), nil
+		return agent.CarrierWire(messages, answer.First, end, answer.Summary, 0, 0), nil
 	}
 	agent.EmitCompactNotice(ctx, agent.CompactSay(agent.CompactOutcome{
 		Compacted: true,
@@ -438,7 +495,7 @@ func (c *Compactor) Compact(ctx context.Context, messages []core.Message) ([]cor
 		Summary:   answer.Summary,
 		File:      answer.File,
 	}))
-	return agent.CarrierWire(messages, carrierStart, end, answer.Summary, block.From, block.To), nil
+	return agent.CarrierWire(messages, answer.First, end, answer.Summary, block.From, block.To), nil
 }
 
 // note records the session's first sight and answers whether it was seen before.

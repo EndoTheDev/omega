@@ -98,10 +98,11 @@ func TestOldBlockWithoutNumbersStillBoots(t *testing.T) {
 	if err != nil {
 		t.Fatalf("context: %v", err)
 	}
-	if len(wire) != 4 {
-		t.Fatalf("wire = %d messages, want head + carrier pair + kept tail", len(wire))
+	// The kept start keeps the first 3 user rows, then the carrier pair, then the kept tail.
+	if len(wire) != 6 {
+		t.Fatalf("wire = %d messages, want the 3 kept start rows, the carrier pair and the kept tail", len(wire))
 	}
-	if !agent.IsCarrierResult(wire[2]) {
-		t.Fatalf("wire[2] = %#v, want the summary carrier", wire[2])
+	if !agent.IsCarrierResult(firstCarrier(t, wire)) {
+		t.Fatalf("no summary carrier in the wire")
 	}
 }

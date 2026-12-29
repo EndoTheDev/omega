@@ -617,11 +617,16 @@ func compactionKnobs(cfg, def *Config) []core.SettingsKnob {
 			Value:   c.ContextWindow,
 			Default: d.ContextWindow,
 			Help:    "model context window in tokens the budget is measured against; 0 = auto (probed from the provider at startup)", Live: true},
+		{Key: "compaction.keep_first", Label: "keep first", Type: "number",
+			Min: ptrF(0), Step: ptrF(1),
+			Value:   c.KeepFirst,
+			Default: d.KeepFirst,
+			Help:    "turns kept word for word at the start of the chat, 0 keeps no start", Live: true},
 		{Key: "compaction.keep_last", Label: "keep last", Type: "number",
 			Min: ptrF(0), Step: ptrF(1),
 			Value:   c.KeepLast,
 			Default: d.KeepLast,
-			Help:    "messages kept unsummarized at the tail", Live: true},
+			Help:    "turns kept word for word at the end of the chat", Live: true},
 		{Key: "compaction.reserve_tokens", Label: "reserve tokens", Type: "number",
 			Min: ptrF(1), Step: ptrF(1),
 			Value:   c.ReserveTokens,
@@ -862,6 +867,8 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 			err = setInt(&cfg.Compaction.ContextWindow, key, raw, 0, math.MaxInt32) // 0 = auto
 		case "compaction.keep_last":
 			err = setInt(&cfg.Compaction.KeepLast, key, raw, 0, math.MaxInt32)
+		case "compaction.keep_first":
+			err = setInt(&cfg.Compaction.KeepFirst, key, raw, 0, math.MaxInt32)
 		case "compaction.reserve_tokens":
 			err = setInt(&cfg.Compaction.ReserveTokens, key, raw, 1, math.MaxInt32)
 		case "compaction.max_tool_output":

@@ -79,8 +79,9 @@ compaction:
   # Model context window in tokens. Default: 32768
   context_window: 32768
   # Messages preserved verbatim at the start and end of the history.
-  # Default: 2 first, 10 last.
-  keep_first: 2
+  # Turns kept word for word after a compact: the first ones and the last ones. A turn is
+  # one request and everything the model answered with. Default: 3 first, 10 last.
+  keep_first: 3
   keep_last: 10
   # Tokens reserved for the model's response (subtracted from context_window).
   # Default: 16384.

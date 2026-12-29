@@ -98,7 +98,14 @@ func TestChatAutoCompactsThroughTheGrowthGate(t *testing.T) {
 	if msg := agent.MessageText(wire[0]); !strings.HasPrefix(msg, "row 0 ") {
 		t.Fatalf("wire head = %q, want the first user message verbatim", msg)
 	}
-	if !agent.IsCarrierResult(wire[2]) || agent.MessageText(wire[2]) != "the history in one paragraph" {
-		t.Fatalf("carrier = %q, want the run's summary persisted as a block", agent.MessageText(wire[2]))
+	var carrier core.Message
+	for _, m := range wire {
+		if agent.IsCarrierResult(m) {
+			carrier = m
+			break
+		}
+	}
+	if carrier == nil || agent.MessageText(carrier) != "the history in one paragraph" {
+		t.Fatalf("carrier = %q, want the run's summary persisted as a block", agent.MessageText(carrier))
 	}
 }

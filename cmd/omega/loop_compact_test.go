@@ -106,16 +106,24 @@ func TestLoopCompactRunsTheCompaction(t *testing.T) {
 	if !strings.Contains(out.String(), "Compacting...") {
 		t.Fatalf("output = %q, want the start line before the work", out.String())
 	}
-	want := agent.CompactDoneLine(blocks[0].Before, blocks[0].After, 3, 1)
+	want := agent.CompactDoneLine(blocks[0].Before, blocks[0].After, 3, 0, 1)
 	if !strings.Contains(out.String(), want) {
 		t.Fatalf("output = %q, want %q", out.String(), want)
 	}
 	// The loop sends its own history: a compact that did not rebuild it would be a placebo.
-	if len(lo.history) != 4 {
-		t.Fatalf("loop context = %d messages, want 4 (head + carrier pair + kept tail)", len(lo.history))
+	// The kept start keeps the first turns, then the carrier pair, then the kept tail.
+	if len(lo.history) != 6 {
+		t.Fatalf("loop context = %d messages, want 6 (kept start rows + carrier pair + kept tail)", len(lo.history))
 	}
-	if !agent.IsCarrierResult(lo.history[2]) || agent.MessageText(lo.history[2]) != "the middle of it" {
-		t.Fatalf("loop context carrier = %q, want the summary", agent.MessageText(lo.history[2]))
+	var carrier core.Message
+	for _, m := range lo.history {
+		if agent.IsCarrierResult(m) {
+			carrier = m
+			break
+		}
+	}
+	if carrier == nil || agent.MessageText(carrier) != "the middle of it" {
+		t.Fatalf("loop context carrier = %q, want the summary", agent.MessageText(carrier))
 	}
 	// The transcript keeps every row - a compact moves the context, it never deletes.
 	msgs, err := st.GetMessages(ctx, "s-1")
