@@ -31,6 +31,11 @@ var ErrUserStopped = errors.New("stopped by the user")
 // user stop: the conversation continues and only that call ends.
 var ErrCallCancelled = errors.New("cancelled by toolcalls.cancel")
 
+// ErrRepetitionCut is the cause the loop's repetition guard stamps on the provider
+// call it cut: the model repeated itself and the answer ends at the first block of
+// the repeat. Not a user stop, and the run's context stays whole.
+var ErrRepetitionCut = errors.New("cut: the model repeated itself")
+
 // NewRunStop returns a fresh, unstopped latch.
 func NewRunStop() *RunStop { return &RunStop{done: make(chan struct{})} }
 

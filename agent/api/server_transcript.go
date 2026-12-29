@@ -121,6 +121,11 @@ func (s *Server) handleSessionTranscript(w http.ResponseWriter, r *http.Request)
 	if files := s.chat.FilesFor(id); len(files) > 0 {
 		response["files"] = files
 	}
+	// The last finished run's cut verdict rides the same record: present only when the
+	// repetition guard ended the run, so every older transcript stays byte for byte.
+	if s.chat.CutFor(id) {
+		response["cut"] = true
+	}
 	writeJSON(w, http.StatusOK, response)
 }
 

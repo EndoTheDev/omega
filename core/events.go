@@ -76,6 +76,18 @@ type SteerDeliveredEvent struct {
 
 func (SteerDeliveredEvent) isEvent() {}
 
+// RepetitionCutEvent reports that the loop cut this provider call's answer: the model
+// repeated itself and the run ended at Kept bytes of the call's text. A consumer that
+// accumulates the call's chunks (the run hub's live transcript) trims its open text to
+// that length, so the repeated text never reaches a row or a live view. The kept text
+// is the answer; the finish reason on the run's end says the same (repetition_cut).
+type RepetitionCutEvent struct {
+	Type string `json:"type"`
+	Kept int    `json:"kept"`
+}
+
+func (RepetitionCutEvent) isEvent() {}
+
 // EventObserver is a module subscription on the run event spine. Observers block ONE
 // goroutine of the live run - the tee forwards events to the host consumer only after
 // every observer returned - so an observer must be cheap (one local sqlite insert, a

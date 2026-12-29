@@ -111,6 +111,11 @@ type ChatPayload struct {
 	// tools wrote, sorted. Absent while a run is live and when it wrote nothing; the
 	// notice row reads it, it is never derived from tool text.
 	Files []string `json:"files,omitempty"`
+	// Cut is true when the last finished run ended on the repetition guard: the model
+	// repeated itself and the answer was cut. Absent while a run is live and for a run
+	// that ended whole. The dim note under the answer reads it; it is a note on the run,
+	// never a stored row, so it never enters the model's history.
+	Cut bool `json:"cut,omitempty"`
 }
 
 // PanelProvider is the additive canvas registration seam. buildPlugins never mounts, so its

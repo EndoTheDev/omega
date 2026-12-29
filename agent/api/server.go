@@ -1578,6 +1578,13 @@ func (s *Server) accumulateAssistant(recs *[]assistantRecord, rec *assistantReco
 		if _, ok := event.(core.TurnStart); ok {
 			rec.openAt = now
 		}
+		// The loop cut this call's answer at Kept bytes: the chunks it already streamed
+		// hold the repeat, so the open text is trimmed to the kept answer. The stored row
+		// was written by the loop with the same text.
+		if cut, ok := event.(core.RepetitionCutEvent); ok && cut.Kept >= 0 && cut.Kept <= len(rec.content) {
+			rec.content = rec.content[:cut.Kept]
+			rec.segDone = true
+		}
 		return
 	}
 	switch ev := se.Event.(type) {
@@ -2511,6 +2518,8 @@ func eventTypeOf(event core.Event) string {
 		return "tool_result"
 	case core.SteerDeliveredEvent:
 		return "steer_delivered"
+	case core.RepetitionCutEvent:
+		return "repetition_cut"
 	case core.ViewModelDelta:
 		return "view_model_delta"
 	}

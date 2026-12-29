@@ -359,7 +359,9 @@ func (s *Server) launchRun(runCtx context.Context, run *activeRun, prov agent.Pr
 		defer s.runs.finish(run)
 		// Chat panel's exit hook runs BEFORE the hub releases the slot; its exit flush
 		// carries the run's write record, so the notice lands with the finished run.
-		defer func() { s.chat.endRun(req.SessionID, runFiles.Paths()) }()
+		// cut is the repetition guard's verdict on this run, read off the event spine.
+		cut := false
+		defer func() { s.chat.endRun(req.SessionID, runEnd{files: runFiles.Paths(), cut: cut}) }()
 		defer cancel()
 		if !req.wake {
 			s.wakes.reset(req.SessionID)
@@ -429,6 +431,9 @@ func (s *Server) launchRun(runCtx context.Context, run *activeRun, prov agent.Pr
 			if end, ok := event.(core.AgentEnd); ok {
 				if end.FinishReason == "error" || end.FinishReason == "cancelled" {
 					stoppedReason = end.FinishReason
+				}
+				if end.FinishReason == "repetition_cut" {
+					cut = true
 				}
 			}
 			eventType, data, err := sseEvent(event)
