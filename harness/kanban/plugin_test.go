@@ -15,7 +15,7 @@ func mountAt(t *testing.T, home string) *Plugin {
 	t.Helper()
 	t.Setenv("OMEGA_HOME", home)
 	p := NewPlugin()
-	ctx := &core.Context{Configs: map[string]any{"kanban": Config{DBPath: "kanban.db"}}}
+	ctx := &core.Context{Configs: map[string]any{"kanban": Sections{Store: Config{DBPath: "kanban.db"}}}}
 	if _, err := agent.MountAllAPI([]agent.Plugin{p}, ctx, nil, nil); err != nil {
 		t.Fatalf("api mount: %v", err)
 	}
@@ -28,7 +28,7 @@ func mountPlugin(t *testing.T) (*Plugin, *core.Context, string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("OMEGA_HOME", home)
-	ctx := &core.Context{Configs: map[string]any{"kanban": Config{DBPath: "kanban.db"}}}
+	ctx := &core.Context{Configs: map[string]any{"kanban": Sections{Store: Config{DBPath: "kanban.db"}}}}
 	p := NewPlugin()
 	if _, err := agent.MountAllAPI([]agent.Plugin{p}, ctx, nil, nil); err != nil {
 		t.Fatalf("api mount: %v", err)
@@ -119,7 +119,7 @@ func TestMountSeesCurrentBoard(t *testing.T) {
 	// the flag moves; the FIRST mount's "" resolution reads the registry live.
 	t.Setenv("OMEGA_HOME", home)
 	p2 := NewPlugin()
-	ctx := &core.Context{Configs: map[string]any{"kanban": Config{DBPath: "kanban.db"}}}
+	ctx := &core.Context{Configs: map[string]any{"kanban": Sections{Store: Config{DBPath: "kanban.db"}}}}
 	if _, err := agent.MountAllAPI([]agent.Plugin{p2}, ctx, nil, nil); err != nil {
 		t.Fatalf("remount: %v", err)
 	}
@@ -220,5 +220,59 @@ func TestCommandChainDelegates(t *testing.T) {
 	res, err := kanbanOnly(context.Background(), "/board", "")
 	if err != nil || !strings.HasPrefix(res.Text, "board:") {
 		t.Fatalf("/board on chain: %q %v", res.Text, err)
+	}
+}
+
+// TestMountReadsTheDispatchSettingsUnderTheModulesOwnKey proves the real mount reads the
+// section the host sends under the module's own key. The cap the tool answers is the cap
+// the operator set, never a zero that refuses every call.
+func TestMountReadsTheDispatchSettingsUnderTheModulesOwnKey(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	p := NewPlugin()
+	ctx := &core.Context{Configs: map[string]any{"kanban": Sections{
+		Store:    Config{DBPath: "kanban.db"},
+		Dispatch: DispatchConfig{MaxWorkers: 2, MaxTurns: 40},
+	}}}
+	if _, err := agent.MountAllAPI([]agent.Plugin{p}, ctx, nil, nil); err != nil {
+		t.Fatalf("api mount: %v", err)
+	}
+	t.Cleanup(func() { p.store.Close() })
+	if p.dispatchConfig.MaxWorkers != 2 || p.dispatchConfig.MaxTurns != 40 {
+		t.Errorf("mounted dispatch config = %+v, want the operator's 2 workers and 40 turns", p.dispatchConfig)
+	}
+	if p.tools.dispatchConfig.MaxWorkers != 2 {
+		t.Errorf("the tool's cap = %d, want 2: the tool must answer the mounted value", p.tools.dispatchConfig.MaxWorkers)
+	}
+}
+
+// TestMountOnAnAbsentDispatchSectionKeepsTheDefaultCap proves the absent-key path: a mount
+// with no dispatch settings still answers the default cap, never a zero.
+func TestMountOnAnAbsentDispatchSectionKeepsTheDefaultCap(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	p := NewPlugin()
+	ctx := &core.Context{Configs: map[string]any{"kanban": Sections{Store: Config{DBPath: "kanban.db"}}}}
+	if _, err := agent.MountAllAPI([]agent.Plugin{p}, ctx, nil, nil); err != nil {
+		t.Fatalf("api mount: %v", err)
+	}
+	t.Cleanup(func() { p.store.Close() })
+	if p.tools.dispatchConfig.MaxWorkers != DefaultDispatchMaxWorkers {
+		t.Errorf("the tool's cap on an absent section = %d, want the default %d", p.tools.dispatchConfig.MaxWorkers, DefaultDispatchMaxWorkers)
+	}
+}
+
+// TestMountOnAnAbsentKanbanKeyKeepsTheDefaultCap proves the path the reviewer found: a mount
+// where the host sends nothing under the module's key still answers the default cap.
+func TestMountOnAnAbsentKanbanKeyKeepsTheDefaultCap(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	p := NewPlugin()
+	if _, err := agent.MountAllAPI([]agent.Plugin{p}, &core.Context{}, nil, nil); err != nil {
+		t.Fatalf("api mount: %v", err)
+	}
+	t.Cleanup(func() { p.store.Close() })
+	if p.tools.dispatchConfig.MaxWorkers != DefaultDispatchMaxWorkers {
+		t.Errorf("the tool's cap on an absent key = %d, want the default %d", p.tools.dispatchConfig.MaxWorkers, DefaultDispatchMaxWorkers)
 	}
 }
