@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/EndoTheDev/omega/core"
 )
 
 func writeStub(t *testing.T, name, out string, code int) string {
@@ -288,5 +290,23 @@ func TestFindOmegaBinary(t *testing.T) {
 	t.Setenv("OMEGA_BIN", bin)
 	if got := d.findOmegaBinary(); got != bin {
 		t.Fatalf("expected env override %q, got %q", bin, got)
+	}
+}
+
+// TestRealDelegateSatisfiesTheWorkerContract proves the real delegate satisfies core's
+// worker face, and that one run starts and ends through it.
+func TestRealDelegateSatisfiesTheWorkerContract(t *testing.T) {
+	t.Setenv("OMEGA_BIN", writeStub(t, "omega-stub", "worker answer", 0))
+	d := NewDelegate()
+	var face core.WorkerStarter = d
+	run, err := face.Start(context.Background(), core.WorkerStart{Prompt: "a card's text", SystemPrompt: []string{"one rule"}})
+	if err != nil {
+		t.Fatalf("Start through the shared face: %v", err)
+	}
+	if err := run.Wait(); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if !strings.Contains(run.Result(), "worker answer") {
+		t.Errorf("the run's report lacks the stub's answer: %q", run.Result())
 	}
 }

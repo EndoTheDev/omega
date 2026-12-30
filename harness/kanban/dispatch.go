@@ -15,31 +15,8 @@ import (
 	"github.com/EndoTheDev/omega/core"
 )
 
-// spawnStarter is the consumer-owned face on the delegate service: what kanban.dispatch
-// needs to start one worker, and nothing about the delegate's own types.
-type spawnStarter interface {
-	Start(ctx context.Context, args delegateStartArgs) (startedRun, error)
-}
-
-// delegateStartArgs mirrors the delegate's StartArgs by value: a face the consumer owns.
-type delegateStartArgs struct {
-	Prompt       string
-	Agent        string
-	Model        string
-	Dir          string
-	SystemPrompt []string
-	Env          []string
-	Session      string
-	TaskID       string
-	Timeout      int
-}
-
-// startedRun is one started worker: wait for its end and read its report.
-type startedRun interface {
-	Wait() error
-	Result() string
-	Session() string
-}
+// The worker contract is core's: WorkerStarter, WorkerStart and WorkerRun. This package
+// names no type of the capsule that starts the worker.
 
 // workerState is what the card's row says about its worker.
 const (
@@ -61,7 +38,7 @@ type dispatcher struct {
 	mu      sync.Mutex
 	workers map[string]*worker
 	// resolve finds the delegate service at call time; nil means the delegate is off.
-	resolve func() spawnStarter
+	resolve func() core.WorkerStarter
 	// models finds the provider service at call time, for the model refusal.
 	models func() modelLister
 }
@@ -69,7 +46,7 @@ type dispatcher struct {
 type worker struct {
 	cardID string
 	board  string
-	run    startedRun
+	run    core.WorkerRun
 	// last is the last progress line the beat wrote.
 	last string
 	// quiet is the beats the worker has been silent for.
@@ -80,7 +57,7 @@ type worker struct {
 	cancel context.CancelFunc
 }
 
-func newDispatcher(resolve func() spawnStarter, models func() modelLister) *dispatcher {
+func newDispatcher(resolve func() core.WorkerStarter, models func() modelLister) *dispatcher {
 	return &dispatcher{workers: make(map[string]*worker), resolve: resolve, models: models}
 }
 
@@ -222,7 +199,7 @@ func (d *dispatcher) dispatch(ctx context.Context, b KanbanProvider, board, card
 		return "", err
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
-	run, err := starter.Start(runCtx, delegateStartArgs{
+	run, err := starter.Start(runCtx, core.WorkerStart{
 		Prompt:       firstMessage(t),
 		Agent:        agentRun,
 		Model:        modelRun,
@@ -376,4 +353,15 @@ func (d *dispatcher) running() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return len(d.workers)
+}
+
+// wrongShapedStarter is the answer to a delegate service offered in a shape the worker
+// contract does not know. It satisfies the face so the resolver can hand it on, and its
+// one call refuses with a reason that names the fault.
+type wrongShapedStarter struct {
+	offered any
+}
+
+func (w wrongShapedStarter) Start(context.Context, core.WorkerStart) (core.WorkerRun, error) {
+	return nil, fmt.Errorf("kanban.dispatch refused: the delegate service was offered in a shape the worker contract does not know (%T)", w.offered)
 }

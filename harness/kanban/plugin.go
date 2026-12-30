@@ -91,12 +91,20 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 		p.dispatchConfig = d.resolved()
 	}
 	p.tools.dispatchConfig = p.dispatchConfig
-	p.tools.dispatch = newDispatcher(func() spawnStarter {
+	p.tools.dispatch = newDispatcher(func() core.WorkerStarter {
 		if ctx.Services() == nil {
 			return nil
 		}
 		svc := ctx.Services().Resolve("delegate")
-		st, _ := svc.(spawnStarter)
+		if svc == nil {
+			return nil
+		}
+		st, ok := svc.(core.WorkerStarter)
+		if !ok {
+			// A service offered in the wrong shape is named at the call, never read as
+			// an absent capsule: the two have different fixes.
+			return wrongShapedStarter{offered: svc}
+		}
 		return st
 	}, func() modelLister {
 		if ctx.Services() == nil {
