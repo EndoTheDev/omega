@@ -17,12 +17,12 @@ import (
 // fakeStarter records the spawn it is asked for, and hands back a fake run.
 type fakeStarter struct {
 	mu    sync.Mutex
-	calls []delegateStartArgs
+	calls []core.WorkerStart
 	err   error
 	run   *fakeRun
 }
 
-func (f *fakeStarter) Start(ctx context.Context, args delegateStartArgs) (startedRun, error) {
+func (f *fakeStarter) Start(ctx context.Context, args core.WorkerStart) (core.WorkerRun, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, args)
@@ -35,11 +35,11 @@ func (f *fakeStarter) Start(ctx context.Context, args delegateStartArgs) (starte
 	return f.run, nil
 }
 
-func (f *fakeStarter) last() delegateStartArgs {
+func (f *fakeStarter) last() core.WorkerStart {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.calls) == 0 {
-		return delegateStartArgs{}
+		return core.WorkerStart{}
 	}
 	return f.calls[len(f.calls)-1]
 }
@@ -126,7 +126,7 @@ func dispatchFixture(t *testing.T) (*ToolProvider, *fakeStarter, string) {
 	}
 	st := &fakeStarter{}
 	ml := &fakeModelLister{}
-	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() spawnStarter { return st }, func() modelLister { return ml }),
+	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() core.WorkerStarter { return st }, func() modelLister { return ml }),
 		dispatchConfig: DefaultDispatch()}
 	_ = repo
 	return tp, st, card.ID
@@ -220,7 +220,7 @@ func TestDispatchRefusedWhenTheDelegateIsOff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() spawnStarter { return nil }, func() modelLister { return nil }), dispatchConfig: DefaultDispatch()}
+	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() core.WorkerStarter { return nil }, func() modelLister { return nil }), dispatchConfig: DefaultDispatch()}
 	_, err = runDispatchTool(t, tp, map[string]any{"id": card.ID})
 	if err == nil || !strings.Contains(err.Error(), "delegate capsule is off") {
 		t.Fatalf("want the delegate-off refusal, got %v", err)
@@ -367,7 +367,7 @@ func noWorkspaceFixture(t *testing.T) (*ToolProvider, *fakeStarter, *fakeModelLi
 	}
 	st := &fakeStarter{}
 	ml := &fakeModelLister{}
-	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() spawnStarter { return st }, func() modelLister { return ml }),
+	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() core.WorkerStarter { return st }, func() modelLister { return ml }),
 		dispatchConfig: DefaultDispatch()}
 	return tp, st, ml, card.ID
 }
@@ -416,7 +416,7 @@ func TestDispatchUsesTheChatFolderWhenTheCardHasNone(t *testing.T) {
 	}
 	st := &fakeStarter{}
 	ml := &fakeModelLister{}
-	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() spawnStarter { return st }, func() modelLister { return ml }),
+	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() core.WorkerStarter { return st }, func() modelLister { return ml }),
 		dispatchConfig: DefaultDispatch()}
 	defer release(st)
 	chat := gitRepo(t)
@@ -460,7 +460,7 @@ func TestDispatchRefusesAProcessOutsideAnyRepo(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	st := &fakeStarter{}
-	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() spawnStarter { return st }, func() modelLister { return nil }),
+	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() core.WorkerStarter { return st }, func() modelLister { return nil }),
 		dispatchConfig: DefaultDispatch()}
 	if _, err := runDispatchTool(t, tp, map[string]any{"id": card.ID}); err == nil {
 		t.Fatalf("a workspace that is no git repo started a worker")
@@ -556,5 +556,48 @@ func TestKanbanUpdateToolCarriesWorkspaceAgentAndModel(t *testing.T) {
 	got, _ = s.GetTask(ctx, DefaultBoardName, card.ID)
 	if got.Agent != "" || got.Workspace != "/tmp/a-project" || got.Model != "deepseek-v4.1-flash" {
 		t.Errorf("clearing agent moved the others: %q %q %q", got.Workspace, got.Agent, got.Model)
+	}
+}
+
+// A service offered in a shape the worker contract does not know. It satisfies no face.
+type notAStarter struct{}
+
+// TestDispatchNamesAWrongShapedService proves the second answer: a delegate service of
+// the wrong shape is refused with a reason that names the shape, never read as an absent
+// capsule. The two answers have different fixes.
+func TestDispatchNamesAWrongShapedService(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	s := openRegistryStore(t, home)
+	card, err := s.CreateTask(context.Background(), DefaultBoardName, KanbanTask{Title: "shape", Status: StatusReady, Workspace: gitRepo(t)})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() core.WorkerStarter {
+		return wrongShapedStarter{offered: notAStarter{}}
+	}, func() modelLister { return nil }), dispatchConfig: DefaultDispatch()}
+	_, err = runDispatchTool(t, tp, map[string]any{"id": card.ID})
+	if err == nil || !strings.Contains(err.Error(), "offered in a shape") {
+		t.Fatalf("want the wrong-shape refusal, got %v", err)
+	}
+	if strings.Contains(err.Error(), "capsule is off") {
+		t.Errorf("a wrong-shaped service was answered as an absent capsule: %v", err)
+	}
+}
+
+// TestDispatchAbsentServiceSaysTheCapsuleIsOff keeps the nil answer's meaning: a service
+// that was never offered is the capsule that is off.
+func TestDispatchAbsentServiceSaysTheCapsuleIsOff(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	s := openRegistryStore(t, home)
+	card, err := s.CreateTask(context.Background(), DefaultBoardName, KanbanTask{Title: "absent", Status: StatusReady, Workspace: gitRepo(t)})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() core.WorkerStarter { return nil }, func() modelLister { return nil }), dispatchConfig: DefaultDispatch()}
+	_, err = runDispatchTool(t, tp, map[string]any{"id": card.ID})
+	if err == nil || !strings.Contains(err.Error(), "capsule is off") {
+		t.Fatalf("want the capsule-off answer, got %v", err)
 	}
 }

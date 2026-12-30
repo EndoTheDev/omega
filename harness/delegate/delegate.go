@@ -692,34 +692,15 @@ func (d *Delegate) findOmegaBinary() string {
 	return ""
 }
 
-// StartArgs is what a consumer hands the spawn to start one child run: everything the
-// tool path reads off its own arguments, and nothing about a card or a board.
-type StartArgs struct {
-	// Prompt is the child's first message, as written by the caller.
-	Prompt string
-	// Agent is the registered profile the child runs as; empty means the default.
-	Agent string
-	// Model is the child's model; empty means the agent's own.
-	Model string
-	// Timeout bounds the run, in seconds. 0 means no clock: the run ends on its turn cap.
-	Timeout int
-	// Dir is the child's working directory. Empty means this process's own.
-	Dir string
-	// SystemPrompt is appended to the child's system prompt as extra lines, one per
-	// entry. It carries the rules of the run, never the task.
-	SystemPrompt []string
-	// Env is extra environment for the child, stamped after the delegate's own.
-	Env []string
-	// Session is a label the child session carries.
-	Session string
-	// TaskID, when set, is the task's id; empty mints a task-N id.
-	TaskID string
-}
+// Start runs one child through the core worker contract: a consumer hands the shared
+// request, and gets the run back through the shared face. The delegate owns the process.
 
 // Start runs one child through the same spawn as delegate.task: the same env stamps, the
 // same binary, the same record keeping. A consumer (kanban.dispatch) owns the card, the
 // worktree and the beat; this is only the process.
-func (d *Delegate) Start(ctx context.Context, args StartArgs) (*delegateTask, error) {
+func (d *Delegate) Start(ctx context.Context, start core.WorkerStart) (core.WorkerRun, error) {
+	args := start
+
 	if !d.spawnable {
 		return nil, fmt.Errorf("delegate: spawn refused - this process is itself a subagent (OMEGA_SUBAGENT), depth stays at one level")
 	}
@@ -768,11 +749,10 @@ func (d *Delegate) Start(ctx context.Context, args StartArgs) (*delegateTask, er
 		childArgs = append(childArgs, "--append-system-prompt", line)
 	}
 	childArgs = append(childArgs, args.Prompt)
+	// The cancel lives as long as the child runs, so it is released when the child exits
+	// and not when Start returns. A deferred cancel here killed every child at the
+	// instant it started.
 	taskCtx, cancel := context.WithCancel(ctx)
-	if args.Timeout > 0 {
-		taskCtx, cancel = context.WithTimeout(ctx, time.Duration(args.Timeout)*time.Second)
-	}
-	defer cancel()
 	cmd := exec.CommandContext(taskCtx, omegaBin, childArgs...)
 	cmd.Dir = args.Dir
 	cmd.Env = append(os.Environ(), childEnv(args.Agent, args.Model, d.storeDBPath)...)
@@ -797,6 +777,7 @@ func (d *Delegate) Start(ctx context.Context, args StartArgs) (*delegateTask, er
 		task.result = task.renderResult(startErr)
 		task.waitErr = startErr
 		task.mu.Unlock()
+		cancel()
 		d.removeLive(taskID)
 		close(task.exited)
 		return task, startErr
@@ -807,6 +788,7 @@ func (d *Delegate) Start(ctx context.Context, args StartArgs) (*delegateTask, er
 	d.writeLive(task)
 	go func() {
 		runErr := cmd.Wait()
+		cancel()
 		d.removeLive(taskID)
 		task.mu.Lock()
 		task.done = true
@@ -832,16 +814,6 @@ func (d *Delegate) Start(ctx context.Context, args StartArgs) (*delegateTask, er
 	return task, nil
 }
 
-// StartedTask is the consumer's face on one started child: wait for its end and read its
-// report. A consumer-owned interface; kanban never names the delegate's own task type.
-type StartedTask interface {
-	// Wait blocks until the child exits, and returns the run's error, nil on a clean exit.
-	Wait() error
-	// Result returns the report-shaped text of the finished run.
-	Result() string
-	// Session returns the child's session id, empty when the run was not persisted.
-	Session() string
-}
 
 // Wait blocks until the child exits, and returns the run's error. It reads the exit the
 // spawn's own goroutine recorded, and never calls the command's Wait a second time.
