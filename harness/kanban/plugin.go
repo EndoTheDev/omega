@@ -61,8 +61,8 @@ func (p *Plugin) Dismount(ctx *core.Context) error {
 // silently does not exist is worse than a crash.
 func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error {
 	cfg := Default()
-	if c, ok := ctx.Configs["kanban"].(Config); ok {
-		cfg = c
+	if s, ok := ctx.Configs["kanban"].(Sections); ok {
+		cfg = s.Store
 	}
 	dsn := cfg.DBPath
 	home, aerr := datadir.AgentHome()
@@ -87,8 +87,9 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	p.tools = &ToolProvider{board: s}
 	p.capsule = newCapsule(s, p.tools.sessionBoard, p.setSessionBoard)
 	p.tools.capsule = p.capsule
-	if d, ok := ctx.Configs["dispatch"].(DispatchConfig); ok {
-		p.dispatchConfig = d.resolved()
+	p.dispatchConfig = DefaultDispatch()
+	if s, ok := ctx.Configs["kanban"].(Sections); ok {
+		p.dispatchConfig = s.Dispatch.resolved()
 	}
 	p.tools.dispatchConfig = p.dispatchConfig
 	p.tools.dispatch = newDispatcher(func() core.WorkerStarter {

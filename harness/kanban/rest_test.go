@@ -200,7 +200,7 @@ func multiBoardCtx(t *testing.T) (*core.Context, string) {
 	if err := reg.Close(); err != nil {
 		t.Fatal(err)
 	}
-	ctx := &core.Context{Configs: map[string]any{"kanban": Config{DBPath: "kanban.db"}}}
+	ctx := &core.Context{Configs: map[string]any{"kanban": Sections{Store: Config{DBPath: "kanban.db"}}}}
 	p := NewPlugin()
 	if _, err := agent.MountAllAPI([]agent.Plugin{p}, ctx, nil, nil); err != nil {
 		t.Fatalf("api mount: %v", err)

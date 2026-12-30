@@ -1282,9 +1282,8 @@ func (c Config) ConfigSection(name string) (any, bool) {
 	case "files":
 		return files.Config{DefaultWorkspace: c.Server.DefaultWorkspace}, true
 	case "kanban":
-		return kanbanModule.Config{DBPath: c.Kanban.DBPath}, true
-	case "dispatch":
-		return kanbanModule.DispatchConfig{MaxWorkers: c.Dispatch.MaxWorkers, MaxTurns: c.Dispatch.MaxTurns}, true
+		return kanbanModule.Sections{Store: kanbanModule.Config{DBPath: c.Kanban.DBPath},
+			Dispatch: kanbanModule.DispatchConfig{MaxWorkers: c.Dispatch.MaxWorkers, MaxTurns: c.Dispatch.MaxTurns}}, true
 	case "agents":
 		ag := c.AgentsModule
 		ag.Disabled = slices.Clone(c.Disabled.Agents) // the disabled.agents fold rides the section

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/harness/kanban"
 	"github.com/EndoTheDev/omega/harness/skills"
 	"github.com/EndoTheDev/omega/harness/store"
 	"github.com/EndoTheDev/omega/harness/trust"
@@ -159,5 +160,41 @@ compaction_model: work:sum-model
 	}
 	if got := compactionSection(cfg).Model; got != "work:sum-model" {
 		t.Errorf("compaction slot = %q, want the persisted slot", got)
+	}
+}
+
+// TestKanbanSectionCarriesDispatchSettings proves the host hands the module its dispatch
+// settings under the module's own key, so the mount reads the operator's values.
+func TestKanbanSectionCarriesDispatchSettings(t *testing.T) {
+	cfg := slotConfig("big:big-model")
+	cfg.Dispatch.MaxWorkers = 2
+	cfg.Dispatch.MaxTurns = 40
+	sec, ok := cfg.ConfigSection("kanban")
+	if !ok {
+		t.Fatal("no kanban section")
+	}
+	s, ok := sec.(kanban.Sections)
+	if !ok {
+		t.Fatalf("kanban section type = %T, want kanban.Sections", sec)
+	}
+	if s.Dispatch.MaxWorkers != 2 || s.Dispatch.MaxTurns != 40 {
+		t.Errorf("dispatch section = %+v, want the operator's 2 workers and 40 turns", s.Dispatch)
+	}
+	if s.Store.DBPath != cfg.Kanban.DBPath {
+		t.Errorf("kanban section store path = %q, want %q", s.Store.DBPath, cfg.Kanban.DBPath)
+	}
+}
+
+// TestKanbanSectionOnAFreshConfigKeepsTheDefaults proves the absent-key path: a config with
+// no dispatch settings in its file still answers the defaults, never a zero cap.
+func TestKanbanSectionOnAFreshConfigKeepsTheDefaults(t *testing.T) {
+	cfg := DefaultConfig()
+	sec, ok := cfg.ConfigSection("kanban")
+	if !ok {
+		t.Fatal("no kanban section")
+	}
+	s := sec.(kanban.Sections)
+	if s.Dispatch.MaxWorkers != kanban.DefaultDispatchMaxWorkers || s.Dispatch.MaxTurns != kanban.DefaultDispatchMaxTurns {
+		t.Errorf("fresh config dispatch = %+v, want the defaults", s.Dispatch)
 	}
 }
