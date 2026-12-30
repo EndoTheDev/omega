@@ -98,22 +98,28 @@ func tasksHandler(store restProvider) func(http.ResponseWriter, *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
 		case http.MethodPost:
 			var body struct {
-				Title    string `json:"title"`
-				Body     string `json:"body"`
-				Assignee string `json:"assignee"`
-				Priority int    `json:"priority"`
-				Status   string `json:"status"`
+				Title     string `json:"title"`
+				Body      string `json:"body"`
+				Assignee  string `json:"assignee"`
+				Priority  int    `json:"priority"`
+				Status    string `json:"status"`
+				Workspace string `json:"workspace"`
+				Agent     string `json:"agent"`
+				Model     string `json:"model"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				http.Error(w, "invalid request: "+err.Error(), http.StatusBadRequest)
 				return
 			}
 			out, err := store.CreateTask(r.Context(), boardParam(r), KanbanTask{
-				Title:    body.Title,
-				Body:     body.Body,
-				Assignee: body.Assignee,
-				Priority: body.Priority,
-				Status:   body.Status,
+				Title:     body.Title,
+				Body:      body.Body,
+				Assignee:  body.Assignee,
+				Priority:  body.Priority,
+				Status:    body.Status,
+				Workspace: body.Workspace,
+				Agent:     body.Agent,
+				Model:     body.Model,
 			})
 			if err != nil {
 				http.Error(w, "create task: "+err.Error(), http.StatusBadRequest)
@@ -162,6 +168,9 @@ func taskByIDHandler(store restProvider) func(http.ResponseWriter, *http.Request
 				Priority  *int    `json:"priority"`
 				Status    string  `json:"status"`
 				SessionID *string `json:"session_id"`
+				Workspace *string `json:"workspace"`
+				Agent     *string `json:"agent"`
+				Model     *string `json:"model"`
 				AfterID   *string `json:"after_id"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -192,6 +201,9 @@ func taskByIDHandler(store restProvider) func(http.ResponseWriter, *http.Request
 					Priority:  body.Priority,
 					Status:    body.Status,
 					SessionID: body.SessionID,
+					Workspace: body.Workspace,
+					Agent:     body.Agent,
+					Model:     body.Model,
 				})
 			}
 			if err != nil {

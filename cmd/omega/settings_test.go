@@ -82,7 +82,6 @@ func settingsKnobKeys(t *testing.T) map[string]bool {
 		"trust.approval.judge_fail_closed":  true,
 		"trust.levels_file":                 true,
 		"trust.verdict.timeout_s":           true,
-		"dispatch.model":                    true,
 		"dispatch.max_workers":              true,
 		"dispatch.max_turns":                true,
 	}
@@ -273,8 +272,8 @@ func TestEveryRowOfTheFourOmegaGroupsHasPlainNameHelpAndDefault(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 30 {
-		t.Errorf("rows of the four omega groups = %d, want 30 (4 updates + 3 data + 6 safety + 17 system)", len(seen))
+	if len(seen) != 29 {
+		t.Errorf("rows of the four omega groups = %d, want 29 (4 updates + 3 data + 6 safety + 16 system)", len(seen))
 	}
 }
 

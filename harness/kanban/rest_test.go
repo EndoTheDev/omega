@@ -748,3 +748,50 @@ func TestLaneAssigneeEndpoint(t *testing.T) {
 		}
 	}
 }
+
+// TestTasksWireCarriesWorkspaceAgentAndModel is the one-way receipt for rest.go: a client
+// sets the three dispatch fields on a card through the create and patch routes, and reads
+// them back through the same wire.
+func TestTasksWireCarriesWorkspaceAgentAndModel(t *testing.T) {
+	_, ctx, _ := mountPlugin(t)
+	ts := serveRoutes(t, ctx)
+	res, err := http.Post(ts.URL+"/tasks", "application/json",
+		strings.NewReader(`{"title":"placed card","workspace":"/tmp/a-project","model":"deepseek-v4.1-flash"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("post = %d", res.StatusCode)
+	}
+	var created KanbanTask
+	if err := json.NewDecoder(res.Body).Decode(&created); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if created.Workspace != "/tmp/a-project" || created.Model != "deepseek-v4.1-flash" || created.Agent != "" {
+		t.Fatalf("created = %+v", created)
+	}
+	req, err := http.NewRequest(http.MethodPatch, ts.URL+"/tasks/"+created.ID, strings.NewReader(`{"agent":"builder"}`))
+	if err == nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	res2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res2.Body.Close()
+	if res2.StatusCode != http.StatusOK {
+		t.Fatalf("patch = %d", res2.StatusCode)
+	}
+	// the patch route answers with the card itself, not the detail envelope
+	var patched KanbanTask
+	if err := json.NewDecoder(res2.Body).Decode(&patched); err != nil {
+		t.Fatal(err)
+	}
+	if patched.Agent != "builder" || patched.Workspace != "/tmp/a-project" || patched.Model != "deepseek-v4.1-flash" {
+		t.Fatalf("after patch = %+v", patched)
+	}
+}

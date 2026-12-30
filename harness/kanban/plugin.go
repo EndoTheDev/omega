@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"os"
 	"strings"
 	"sync"
 
@@ -91,10 +90,6 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	if d, ok := ctx.Configs["dispatch"].(DispatchConfig); ok {
 		p.dispatchConfig = d.resolved()
 	}
-	repo := ""
-	if wd, werr := os.Getwd(); werr == nil {
-		repo = wd
-	}
 	p.tools.dispatchConfig = p.dispatchConfig
 	p.tools.dispatch = newDispatcher(func() spawnStarter {
 		if ctx.Services() == nil {
@@ -103,7 +98,13 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 		svc := ctx.Services().Resolve("delegate")
 		st, _ := svc.(spawnStarter)
 		return st
-	}, repo)
+	}, func() modelLister {
+		if ctx.Services() == nil {
+			return nil
+		}
+		lp, _ := ctx.Services().Resolve("provider").(modelLister)
+		return lp
+	})
 	for _, step := range []func() error{
 		func() error { return p.registerRoutes(api) },
 		func() error {
@@ -245,11 +246,11 @@ func (p *ToolProvider) Tools() map[string]core.Tool {
 	board := prop("string", "Board name to operate on (omit = the active board; 'main' is the default board).")
 	return map[string]core.Tool{
 		"kanban.dispatch": {
-			Description: "Start one worker on a card, by hand. The worker runs as a delegate run in its own worktree on the card's branch, on the model named here, else the dispatch setting, else the agent's model. The result lands as a comment on the card.",
+			Description: "Start one worker on a card, by hand. The worker runs as a delegate run in its own worktree on the card's branch, cut from the workspace named on the card or the folder of the chat it is called from. The model is the one named in the call, else the card's field, else the agent's own. The result lands as a comment on the card.",
 			Parameters: object(map[string]any{
 				"id":    prop("string", "Task id of the card to dispatch."),
 				"agent": prop("string", "Registered agent profile the worker runs as (default: the default profile)."),
-				"model": prop("string", "Provider model for the worker (empty: the dispatch setting, else the agent's model)."),
+				"model": prop("string", "Provider model for the worker (empty: the card's model field, else the agent's own)."),
 				"board": board,
 			}, "id"),
 			Run: p.runDispatch,
@@ -285,6 +286,9 @@ func (p *ToolProvider) Tools() map[string]core.Tool {
 				"assignee": prop("string", "New assignee; empty string unassigns."),
 				"priority": prop("number", "New priority (0 = normal; negative refused)."),
 				"status":   prop("string", "New board status (any legal transition): triage todo scheduled ready running blocked review done archived."),
+				"workspace": prop("string", "New workspace: the folder a dispatched worker's worktree is cut from."),
+				"agent":     prop("string", "New agent: the profile a dispatched worker runs as; empty means the agent's own."),
+				"model":     prop("string", "New model: the model a dispatched worker runs on; empty means the agent's own."),
 				"board":    board,
 			}, "id"),
 			Run: p.verbRunner("update"),
@@ -498,6 +502,18 @@ func (p *ToolProvider) runUpdate(ctx context.Context, b KanbanProvider, board st
 	}
 	if assignee, ok := args["assignee"]; ok {
 		patch.Assignee = optStr(assignee)
+	}
+	for _, f := range []struct {
+		key  string
+		dst  **string
+	}{
+		{"workspace", &patch.Workspace},
+		{"agent", &patch.Agent},
+		{"model", &patch.Model},
+	} {
+		if v, ok := args[f.key]; ok {
+			*f.dst = optStr(v)
+		}
 	}
 	out, err := b.UpdateTask(ctx, board, id, patch)
 	if err != nil {

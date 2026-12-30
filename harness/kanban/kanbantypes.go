@@ -21,6 +21,14 @@ type KanbanTask struct {
 	// Board is filled only by the all-boards read (GET /tasks?scope=all); every
 	// other route addresses a card by (board, id).
 	Board string `json:"board,omitempty"`
+
+	// Workspace is the folder the card's work lives in: a worker's worktree is cut from
+	// it. Empty means the dispatch resolves it by its own rule, and never a guess.
+	Workspace string `json:"workspace,omitempty"`
+	// Agent is the profile a dispatched worker runs as. Empty means the agent's own.
+	Agent string `json:"agent,omitempty"`
+	// Model is the model a dispatched worker runs on. Empty means the agent's own.
+	Model string `json:"model,omitempty"`
 }
 
 type KanbanComment struct {
@@ -49,6 +57,9 @@ type KanbanPatch struct {
 	Status    string // "" = no change
 	SessionID *string
 	Source    *string
+	Workspace *string
+	Agent     *string
+	Model     *string
 }
 
 func ValidPriority(p int) bool { return p >= 0 }

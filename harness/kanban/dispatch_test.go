@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/EndoTheDev/omega/core"
 )
 
 // fakeStarter records the spawn it is asked for, and hands back a fake run.
@@ -40,6 +42,19 @@ func (f *fakeStarter) last() delegateStartArgs {
 		return delegateStartArgs{}
 	}
 	return f.calls[len(f.calls)-1]
+}
+
+// fakeModelLister answers the model list the test sets, the face the dispatcher refuses on.
+type fakeModelLister struct {
+	mu    sync.Mutex
+	names []string
+	err   error
+}
+
+func (f *fakeModelLister) ListModels() ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.names, f.err
 }
 
 // fakeRun ends when the test releases it, and reports what the test set.
@@ -104,13 +119,16 @@ func dispatchFixture(t *testing.T) (*ToolProvider, *fakeStarter, string) {
 	t.Setenv("OMEGA_HOME", home)
 	s := openRegistryStore(t, home)
 	ctx := context.Background()
-	card, err := s.CreateTask(ctx, DefaultBoardName, KanbanTask{Title: "a small card", Body: "WHY:\na reason.\n\nCHANGE:\none line.", Status: StatusReady})
+	repo := gitRepo(t)
+	card, err := s.CreateTask(ctx, DefaultBoardName, KanbanTask{Title: "a small card", Body: "WHY:\na reason.\n\nCHANGE:\none line.", Status: StatusReady, Workspace: repo})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	st := &fakeStarter{}
-	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() spawnStarter { return st }, gitRepo(t)),
+	ml := &fakeModelLister{}
+	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() spawnStarter { return st }, func() modelLister { return ml }),
 		dispatchConfig: DefaultDispatch()}
+	_ = repo
 	return tp, st, card.ID
 }
 
@@ -166,19 +184,24 @@ func TestDispatchStartsOneWorkerWithTheCardAsFirstMessage(t *testing.T) {
 
 func TestDispatchModelChoiceInAllThreeCases(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		setting string
-		call    string
-		want    string
+		name string
+		card string
+		call string
+		want string
 	}{
-		{name: "nothing named", setting: "", call: "", want: ""},
-		{name: "the setting alone", setting: "deepseek-v4.1-flash", call: "", want: "deepseek-v4.1-flash"},
-		{name: "the call wins", setting: "deepseek-v4.1-flash", call: "glm-5.4", want: "glm-5.4"},
+		{name: "nothing named", card: "", call: "", want: ""},
+		{name: "the card's field alone", card: "deepseek-v4.1-flash", call: "", want: "deepseek-v4.1-flash"},
+		{name: "the call wins", card: "deepseek-v4.1-flash", call: "glm-5.4", want: "glm-5.4"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tp, st, cardID := dispatchFixture(t)
 			defer release(st)
-			tp.dispatchConfig = DispatchConfig{Model: tc.setting, MaxWorkers: 3, MaxTurns: 100}
+			tp.dispatch.models().(*fakeModelLister).names = []string{"deepseek-v4.1-flash", "glm-5.4"}
+			if tc.card != "" {
+				if _, err := tp.board.UpdateTask(context.Background(), DefaultBoardName, cardID, KanbanPatch{Model: &tc.card}); err != nil {
+					t.Fatalf("set the card's model: %v", err)
+				}
+			}
 			if _, err := runDispatchTool(t, tp, map[string]any{"id": cardID, "model": tc.call}); err != nil {
 				t.Fatalf("dispatch: %v", err)
 			}
@@ -197,7 +220,7 @@ func TestDispatchRefusedWhenTheDelegateIsOff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() spawnStarter { return nil }, t.TempDir()), dispatchConfig: DefaultDispatch()}
+	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() spawnStarter { return nil }, func() modelLister { return nil }), dispatchConfig: DefaultDispatch()}
 	_, err = runDispatchTool(t, tp, map[string]any{"id": card.ID})
 	if err == nil || !strings.Contains(err.Error(), "delegate capsule is off") {
 		t.Fatalf("want the delegate-off refusal, got %v", err)
@@ -209,8 +232,9 @@ func TestDispatchWorkerCapRefusesAFourthWorker(t *testing.T) {
 	s := tp.board.(*Store)
 	ctx := context.Background()
 	ids := make([]string, 4)
+	repo := gitRepo(t)
 	for i := range ids {
-		c, err := s.CreateTask(ctx, DefaultBoardName, KanbanTask{Title: "cap card", Status: StatusReady})
+		c, err := s.CreateTask(ctx, DefaultBoardName, KanbanTask{Title: "cap card", Status: StatusReady, Workspace: repo})
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
@@ -330,3 +354,207 @@ func TestDispatchLandsTheResultCommentAndMovesTheCardToReview(t *testing.T) {
 }
 
 var _ = errors.New
+
+// A fixture whose card has no workspace, for the refusal's own test.
+func noWorkspaceFixture(t *testing.T) (*ToolProvider, *fakeStarter, *fakeModelLister, string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	s := openRegistryStore(t, home)
+	card, err := s.CreateTask(context.Background(), DefaultBoardName, KanbanTask{Title: "no place", Status: StatusReady})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	st := &fakeStarter{}
+	ml := &fakeModelLister{}
+	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() spawnStarter { return st }, func() modelLister { return ml }),
+		dispatchConfig: DefaultDispatch()}
+	return tp, st, ml, card.ID
+}
+
+func TestDispatchUsesTheCardWorkspace(t *testing.T) {
+	tp, st, cardID := dispatchFixture(t)
+	defer release(st)
+	if _, err := runDispatchTool(t, tp, map[string]any{"id": cardID}); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	card, _ := tp.board.GetTask(context.Background(), DefaultBoardName, cardID)
+	got := st.last().Dir
+	want := filepath.Join(card.Workspace, ".worktrees", cardID)
+	if got != want {
+		t.Errorf("worker dir %q, want a worktree cut from the card's workspace %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(got, "README.md")); err != nil {
+		t.Errorf("the worktree holds no file of the card's workspace repo: %v", err)
+	}
+}
+
+func TestDispatchRefusesACardWithNoWorkspace(t *testing.T) {
+	tp, st, ml, cardID := noWorkspaceFixture(t)
+	ml.names = []string{"deepseek-v4.1-flash"}
+	if _, err := runDispatchTool(t, tp, map[string]any{"id": cardID, "model": "deepseek-v4.1-flash"}); err == nil {
+		t.Fatalf("a card with no workspace and no chat folder started a worker")
+	} else if !strings.Contains(err.Error(), "no workspace") {
+		t.Fatalf("want the workspace refusal, got %v", err)
+	}
+	if len(st.calls) != 0 {
+		t.Errorf("the refusal came after a spawn: %d calls", len(st.calls))
+	}
+	card, _ := tp.board.GetTask(context.Background(), DefaultBoardName, cardID)
+	if card.Status != StatusReady {
+		t.Errorf("the refused card moved to %q, want ready", card.Status)
+	}
+}
+
+func TestDispatchUsesTheChatFolderWhenTheCardHasNone(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	s := openRegistryStore(t, home)
+	card, err := s.CreateTask(context.Background(), DefaultBoardName, KanbanTask{Title: "no place", Status: StatusReady})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	st := &fakeStarter{}
+	ml := &fakeModelLister{}
+	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() spawnStarter { return st }, func() modelLister { return ml }),
+		dispatchConfig: DefaultDispatch()}
+	defer release(st)
+	chat := gitRepo(t)
+	ctx := core.WithRunWorkspace(context.Background(), chat, "")
+	tool := tp.Tools()["kanban.dispatch"]
+	if _, err := tool.Run(ctx, map[string]any{"id": card.ID}); err != nil {
+		t.Fatalf("dispatch from a chat folder: %v", err)
+	}
+	got := st.last().Dir
+	want := filepath.Join(chat, ".worktrees", card.ID)
+	if got != want {
+		t.Errorf("worker dir %q, want the chat's folder %q", got, want)
+	}
+}
+
+func TestDispatchRefusesAModelTheProviderCannotReach(t *testing.T) {
+	tp, st, cardID := dispatchFixture(t)
+	ml := tp.dispatch.models().(*fakeModelLister)
+	ml.names = []string{"deepseek-v4.1-flash", "glm-5.3-flash"}
+	_, err := runDispatchTool(t, tp, map[string]any{"id": cardID, "model": "glm-5.4"})
+	if err == nil || !strings.Contains(err.Error(), "cannot reach model") {
+		t.Fatalf("want the model refusal, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "deepseek-v4.1-flash") {
+		t.Errorf("the refusal does not list the models it can reach: %v", err)
+	}
+	if len(st.calls) != 0 {
+		t.Errorf("the refusal came after a spawn: %d calls", len(st.calls))
+	}
+}
+
+func TestDispatchRefusesAProcessOutsideAnyRepo(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	s := openRegistryStore(t, home)
+	// A card whose workspace is a folder that is no git repo, the shape a process that
+	// stands at the disk root would cut from.
+	empty := t.TempDir()
+	card, err := s.CreateTask(context.Background(), DefaultBoardName, KanbanTask{Title: "no repo", Status: StatusReady, Workspace: empty})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	st := &fakeStarter{}
+	tp := &ToolProvider{board: s, dispatch: newDispatcher(func() spawnStarter { return st }, func() modelLister { return nil }),
+		dispatchConfig: DefaultDispatch()}
+	if _, err := runDispatchTool(t, tp, map[string]any{"id": card.ID}); err == nil {
+		t.Fatalf("a workspace that is no git repo started a worker")
+	} else if !strings.Contains(err.Error(), "worktree") {
+		t.Fatalf("want the worktree refusal naming the git fault, got %v", err)
+	}
+	if len(st.calls) != 0 {
+		t.Errorf("the refusal came after a spawn: %d calls", len(st.calls))
+	}
+}
+
+func TestKanbanCardStoresItsWorkspaceAgentAndModel(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	s := openRegistryStore(t, home)
+	ctx := context.Background()
+	ws, ag, md := "/tmp/a-project", "builder", "deepseek-v4.1-flash"
+	card, err := s.CreateTask(ctx, DefaultBoardName, KanbanTask{Title: "placed", Status: StatusReady})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := s.UpdateTask(ctx, DefaultBoardName, card.ID, KanbanPatch{Workspace: &ws, Agent: &ag, Model: &md}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	got, err := s.GetTask(ctx, DefaultBoardName, card.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Workspace != ws || got.Agent != ag || got.Model != md {
+		t.Errorf("stored %q %q %q, want %q %q %q", got.Workspace, got.Agent, got.Model, ws, ag, md)
+	}
+	// an empty patch field leaves the stored value alone
+	empty := ""
+	if _, err := s.UpdateTask(ctx, DefaultBoardName, card.ID, KanbanPatch{Agent: &empty}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	got, _ = s.GetTask(ctx, DefaultBoardName, card.ID)
+	if got.Agent != "" || got.Model != md || got.Workspace != ws {
+		t.Errorf("clearing one field moved another: %q %q %q", got.Workspace, got.Agent, got.Model)
+	}
+	// a card made before the three fields existed still loads
+	old, err := s.q.ExecContext(ctx, `UPDATE tasks SET workspace='', agent='', model='' WHERE id=?`, card.ID)
+	if err != nil {
+		t.Fatalf("age the row: %v", err)
+	}
+	_ = old
+	got, err = s.GetTask(ctx, DefaultBoardName, card.ID)
+	if err != nil {
+		t.Fatalf("get after aging: %v", err)
+	}
+	if got.Workspace != "" {
+		t.Errorf("an empty stored workspace read back %q", got.Workspace)
+	}
+}
+
+// TestKanbanUpdateToolCarriesWorkspaceAgentAndModel proves the hand door: the update
+// tool sets the three dispatch fields on a card, and clearing one leaves the others.
+func TestKanbanUpdateToolCarriesWorkspaceAgentAndModel(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMEGA_HOME", home)
+	s := openRegistryStore(t, home)
+	ctx := context.Background()
+	card, err := s.CreateTask(ctx, DefaultBoardName, KanbanTask{Title: "by hand", Status: StatusReady})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	p := &ToolProvider{board: s}
+	for _, args := range []map[string]any{
+		{"id": card.ID, "workspace": "/tmp/a-project"},
+		{"id": card.ID, "agent": "builder"},
+		{"id": card.ID, "model": "deepseek-v4.1-flash"},
+	} {
+		tool, ok := p.Tools()["kanban.update"]
+		if !ok {
+			t.Fatalf("no tool kanban.update")
+		}
+		if _, err := tool.Run(ctx, args); err != nil {
+			t.Fatalf("update %v: %v", args, err)
+		}
+	}
+	got, err := s.GetTask(ctx, DefaultBoardName, card.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Workspace != "/tmp/a-project" || got.Agent != "builder" || got.Model != "deepseek-v4.1-flash" {
+		t.Fatalf("after three updates = %q %q %q", got.Workspace, got.Agent, got.Model)
+	}
+	// clearing one field leaves the other two
+	tool := p.Tools()["kanban.update"]
+	if _, err := tool.Run(ctx, map[string]any{"id": card.ID, "agent": ""}); err != nil {
+		t.Fatalf("clear agent: %v", err)
+	}
+	got, _ = s.GetTask(ctx, DefaultBoardName, card.ID)
+	if got.Agent != "" || got.Workspace != "/tmp/a-project" || got.Model != "deepseek-v4.1-flash" {
+		t.Errorf("clearing agent moved the others: %q %q %q", got.Workspace, got.Agent, got.Model)
+	}
+}
