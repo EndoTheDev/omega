@@ -480,12 +480,12 @@ type KanbanConfig struct {
 	DBPath string `yaml:"db_path"`
 }
 
-// DispatchConfig is the kanban.dispatch tool's section. Model empty means the agent's own
-// model; MaxWorkers bounds the workers in flight at once; MaxTurns bounds one worker's run.
+// DispatchConfig is the kanban.dispatch tool's section. MaxWorkers bounds the workers in
+// flight at once; MaxTurns bounds one worker's run. A worker's model is named on the card
+// or in the call, never here.
 type DispatchConfig struct {
-	Model      string `yaml:"model"`
-	MaxWorkers int    `yaml:"max_workers"`
-	MaxTurns   int    `yaml:"max_turns"`
+	MaxWorkers int `yaml:"max_workers"`
+	MaxTurns   int `yaml:"max_turns"`
 }
 
 // TrustConfig is the trust module's section: the approval guard and the verdict cards.
@@ -1284,7 +1284,7 @@ func (c Config) ConfigSection(name string) (any, bool) {
 	case "kanban":
 		return kanbanModule.Config{DBPath: c.Kanban.DBPath}, true
 	case "dispatch":
-		return kanbanModule.DispatchConfig{Model: c.Dispatch.Model, MaxWorkers: c.Dispatch.MaxWorkers, MaxTurns: c.Dispatch.MaxTurns}, true
+		return kanbanModule.DispatchConfig{MaxWorkers: c.Dispatch.MaxWorkers, MaxTurns: c.Dispatch.MaxTurns}, true
 	case "agents":
 		ag := c.AgentsModule
 		ag.Disabled = slices.Clone(c.Disabled.Agents) // the disabled.agents fold rides the section

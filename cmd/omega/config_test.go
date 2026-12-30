@@ -693,7 +693,7 @@ func TestTransientRenameClassification(t *testing.T) {
 
 // TestDispatchSectionAbsentAnswerTheDefaults is the absent-key law for the dispatch
 // section: a config with no dispatch block loads the worker cap and the turn cap from the
-// defaults, and the model stays empty, which means the agent's own model.
+// defaults.
 func TestDispatchSectionAbsentAnswerTheDefaults(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
@@ -709,8 +709,5 @@ func TestDispatchSectionAbsentAnswerTheDefaults(t *testing.T) {
 	}
 	if cfg.Dispatch.MaxTurns != kanban.DefaultDispatchMaxTurns {
 		t.Errorf("max_turns = %d, want %d", cfg.Dispatch.MaxTurns, kanban.DefaultDispatchMaxTurns)
-	}
-	if cfg.Dispatch.Model != "" {
-		t.Errorf("model = %q, want empty, the agent's own model", cfg.Dispatch.Model)
 	}
 }

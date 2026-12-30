@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/EndoTheDev/omega/core"
 )
 
 // spawnStarter is the consumer-owned face on the delegate service: what kanban.dispatch
@@ -60,8 +62,8 @@ type dispatcher struct {
 	workers map[string]*worker
 	// resolve finds the delegate service at call time; nil means the delegate is off.
 	resolve func() spawnStarter
-	// repo is the omega source the worktrees are cut from.
-	repo string
+	// models finds the provider service at call time, for the model refusal.
+	models func() modelLister
 }
 
 type worker struct {
@@ -78,26 +80,28 @@ type worker struct {
 	cancel context.CancelFunc
 }
 
-func newDispatcher(resolve func() spawnStarter, repo string) *dispatcher {
-	return &dispatcher{workers: make(map[string]*worker), resolve: resolve, repo: repo}
+func newDispatcher(resolve func() spawnStarter, models func() modelLister) *dispatcher {
+	return &dispatcher{workers: make(map[string]*worker), resolve: resolve, models: models}
 }
 
 // branchName is the card's branch, the implement-it law: wt/<card id>.
 func branchName(cardID string) string { return "wt/" + cardID }
 
-// worktreePath is the card's worktree under the repo.
-func worktreePath(repo, cardID string) string {
-	return filepath.Join(repo, ".worktrees", cardID)
+// worktreePath is the card's worktree under the workspace.
+func worktreePath(workspace, cardID string) string {
+	return filepath.Join(workspace, ".worktrees", cardID)
 }
 
 // ensureWorktree cuts the card's worktree from dev when missing, and reuses it when present.
-func (d *dispatcher) ensureWorktree(ctx context.Context, cardID string) (string, error) {
-	path := worktreePath(d.repo, cardID)
+// ensureWorktree cuts the card's worktree from the workspace, under the workspace's own
+// .worktrees folder, and reuses it when present.
+func ensureWorktree(ctx context.Context, workspace, cardID string) (string, error) {
+	path := worktreePath(workspace, cardID)
 	if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
 		return path, nil
 	}
 	cmd := exec.CommandContext(ctx, "git", "worktree", "add", "-b", branchName(cardID), path, "dev")
-	cmd.Dir = d.repo
+	cmd.Dir = workspace
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("worktree: %v: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -117,12 +121,59 @@ func firstMessage(t KanbanTask) string {
 	return t.Title + "\n\n" + t.Body
 }
 
-// model picks the worker's model: the call wins, then the setting, then the agent's own.
-func model(call, setting string) string {
+// model picks the worker's model: the call wins, then the card's field, then the agent's
+// own, which means no model is named for the spawn.
+func model(call, cardField string) string {
 	if strings.TrimSpace(call) != "" {
 		return strings.TrimSpace(call)
 	}
-	return strings.TrimSpace(setting)
+	return strings.TrimSpace(cardField)
+}
+
+// modelLister is the consumer-owned face on the provider service: the models the serving
+// provider can reach, for the refusal that names what it can pick.
+type modelLister interface {
+	ListModels() ([]string, error)
+}
+
+// refuseUnreachableModel stops a dispatch before a spawn when the serving provider cannot
+// reach the named model. The answer lists the models it can reach, so the next call is
+// right. A provider that cannot be asked is not a refusal: the check is skipped.
+func (d *dispatcher) refuseUnreachableModel(name string) error {
+	if strings.TrimSpace(name) == "" {
+		return nil
+	}
+	if d.models == nil {
+		return nil
+	}
+	lister := d.models()
+	if lister == nil {
+		return nil
+	}
+	names, err := lister.ListModels()
+	if err != nil {
+		return nil
+	}
+	for _, n := range names {
+		if n == name {
+			return nil
+		}
+	}
+	return fmt.Errorf("kanban.dispatch refused: the serving provider cannot reach model %q. Its models are: %s", name, strings.Join(names, ", "))
+}
+
+
+// resolveWorkspace is the three-link rule. The workspace named on the card wins, else the
+// folder of the chat the call was made from, else a refusal that names the fix. The folder
+// the process stands in is never a fallback: on an installed app it is the disk root.
+func resolveWorkspace(card, chat string) (string, error) {
+	if w := strings.TrimSpace(card); w != "" {
+		return w, nil
+	}
+	if c := strings.TrimSpace(chat); c != "" {
+		return c, nil
+	}
+	return "", fmt.Errorf("kanban.dispatch refused: this card has no workspace and the call came from no chat folder. Set the card's workspace, or dispatch from a chat that has one")
 }
 
 // dispatch starts one worker on a card. The card must be in ready, the worker cap must hold,
@@ -134,6 +185,18 @@ func (d *dispatcher) dispatch(ctx context.Context, b KanbanProvider, board, card
 	}
 	t, err := b.GetTask(ctx, board, cardID)
 	if err != nil {
+		return "", err
+	}
+	workspace, err := resolveWorkspace(t.Workspace, core.RunWorkspace(ctx))
+	if err != nil {
+		return "", err
+	}
+	agentRun := strings.TrimSpace(agentName)
+	if agentRun == "" {
+		agentRun = strings.TrimSpace(t.Agent)
+	}
+	modelRun := model(modelCall, t.Model)
+	if err := d.refuseUnreachableModel(modelRun); err != nil {
 		return "", err
 	}
 	d.mu.Lock()
@@ -151,7 +214,7 @@ func (d *dispatcher) dispatch(ctx context.Context, b KanbanProvider, board, card
 	d.workers[cardID] = &worker{cardID: cardID, board: board, done: make(chan struct{})}
 	d.mu.Unlock()
 
-	path, err := d.ensureWorktree(ctx, cardID)
+	path, err := ensureWorktree(ctx, workspace, cardID)
 	if err != nil {
 		d.mu.Lock()
 		delete(d.workers, cardID)
@@ -161,8 +224,8 @@ func (d *dispatcher) dispatch(ctx context.Context, b KanbanProvider, board, card
 	runCtx, cancel := context.WithCancel(context.Background())
 	run, err := starter.Start(runCtx, delegateStartArgs{
 		Prompt:       firstMessage(t),
-		Agent:        agentName,
-		Model:        model(modelCall, cfg.Model),
+		Agent:        agentRun,
+		Model:        modelRun,
 		Dir:          path,
 		SystemPrompt: []string{workerLine(cfg.MaxTurns)},
 		Env:          []string{fmt.Sprintf("OMEGA_MAX_TURNS=%d", cfg.MaxTurns)},
@@ -191,7 +254,7 @@ func (d *dispatcher) dispatch(ctx context.Context, b KanbanProvider, board, card
 		cancel()
 		return "", fmt.Errorf("worker started but the card did not move to running: %w", err)
 	}
-	if _, err := b.AddComment(ctx, board, cardID, "worker", fmt.Sprintf("worker %s on %s, branch %s, worktree %s", workerStarted, model(modelCall, cfg.Model), branchName(cardID), path)); err != nil {
+	if _, err := b.AddComment(ctx, board, cardID, "worker", fmt.Sprintf("worker %s on %s, branch %s, worktree %s", workerStarted, modelRun, branchName(cardID), path)); err != nil {
 		return "", err
 	}
 	go d.watch(ctx, b, w)

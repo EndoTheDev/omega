@@ -149,6 +149,9 @@ func (s *Store) migrate(db *sql.DB) error {
 	if err := migrateTaskPriority(db); err != nil {
 		return err
 	}
+	if err := migrateTaskDispatch(db); err != nil {
+		return err
+	}
 	_, err := db.Exec(boardIndexes)
 	return err
 }
@@ -182,7 +185,10 @@ CREATE TABLE IF NOT EXISTS tasks (
 	completed_at TEXT NOT NULL DEFAULT '',
 	priority     INTEGER NOT NULL DEFAULT 0,
 	board_id     INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
-	position     INTEGER NOT NULL DEFAULT 0
+	position     INTEGER NOT NULL DEFAULT 0,
+	workspace    TEXT NOT NULL DEFAULT '',
+	agent        TEXT NOT NULL DEFAULT '',
+	model        TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS task_comments (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -369,6 +375,20 @@ func migrateTaskPriority(db *sql.DB) error {
 	return err
 }
 
+// migrateTaskDispatch adds the three dispatch fields to cards made before the card
+// carried its own workspace, agent and model. One ALTER per missing column: the same
+// check-then-add shape as the position and priority migrations.
+func migrateTaskDispatch(db *sql.DB) error {
+	for _, col := range []string{"workspace", "agent", "model"} {
+		if tableMissingColumn(db, "tasks", col) {
+			if _, err := db.Exec(`ALTER TABLE tasks ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // CreateTask inserts a task on the named board ("" = the current board). ID, Status
 // (default triage) and CreatedAt are filled by the store; title must be non-empty.
 func (s *Store) CreateTask(ctx context.Context, board string, in KanbanTask) (KanbanTask, error) {
@@ -399,10 +419,11 @@ func (s *Store) CreateTask(ctx context.Context, board string, in KanbanTask) (Ka
 		in.Status = status
 		in.CreatedAt = now()
 		_, err := s.q.ExecContext(ctx, `
-INSERT INTO tasks (id, title, body, assignee, status, session_id, source, created_at, started_at, completed_at, priority, board_id, position)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+INSERT INTO tasks (id, title, body, assignee, status, session_id, source, created_at, started_at, completed_at, priority, board_id, position, workspace, agent, model)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			in.ID, in.Title, in.Body, in.Assignee, in.Status,
-			in.SessionID, in.Source, in.CreatedAt, in.StartedAt, in.CompletedAt, in.Priority, bid, in.Position)
+			in.SessionID, in.Source, in.CreatedAt, in.StartedAt, in.CompletedAt, in.Priority, bid, in.Position,
+			in.Workspace, in.Agent, in.Model)
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				continue // id collision: retry with a fresh draw
@@ -439,7 +460,7 @@ func (s *Store) ListTasks(ctx context.Context, board, status string) ([]KanbanTa
 		}
 		return nil, err
 	}
-	query := `SELECT id, title, body, assignee, status, session_id, source, created_at, started_at, completed_at, priority, position FROM tasks WHERE board_id = ?`
+	query := `SELECT id, title, body, assignee, status, session_id, source, created_at, started_at, completed_at, priority, position, workspace, agent, model FROM tasks WHERE board_id = ?`
 	where, args, err := statusFilter(status)
 	if err != nil {
 		return nil, err
@@ -486,7 +507,8 @@ func (s *Store) ListAllTasks(ctx context.Context, status string) ([]KanbanTask, 
 		return nil, err
 	}
 	query := `SELECT t.id, t.title, t.body, t.assignee, t.status, t.session_id, t.source,
-		t.created_at, t.started_at, t.completed_at, t.priority, t.position, b.name
+		t.created_at, t.started_at, t.completed_at, t.priority, t.position,
+		t.workspace, t.agent, t.model, b.name
 		FROM tasks t JOIN boards b ON b.id = t.board_id WHERE 1 = 1` + where +
 		` ORDER BY b.position, b.id, t.position ASC, t.created_at DESC, t.id DESC`
 	rows, err := s.q.QueryContext(ctx, query, args...)
@@ -499,7 +521,7 @@ func (s *Store) ListAllTasks(ctx context.Context, status string) ([]KanbanTask, 
 		var t KanbanTask
 		if err := rows.Scan(&t.ID, &t.Title, &t.Body, &t.Assignee, &t.Status,
 			&t.SessionID, &t.Source, &t.CreatedAt, &t.StartedAt, &t.CompletedAt,
-			&t.Priority, &t.Position, &t.Board); err != nil {
+			&t.Priority, &t.Position, &t.Workspace, &t.Agent, &t.Model, &t.Board); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -510,7 +532,8 @@ func (s *Store) ListAllTasks(ctx context.Context, status string) ([]KanbanTask, 
 func scanTask(row interface{ Scan(...any) error }) (*KanbanTask, error) {
 	var t KanbanTask
 	err := row.Scan(&t.ID, &t.Title, &t.Body, &t.Assignee, &t.Status,
-		&t.SessionID, &t.Source, &t.CreatedAt, &t.StartedAt, &t.CompletedAt, &t.Priority, &t.Position)
+		&t.SessionID, &t.Source, &t.CreatedAt, &t.StartedAt, &t.CompletedAt, &t.Priority, &t.Position,
+		&t.Workspace, &t.Agent, &t.Model)
 	if err != nil {
 		return nil, err
 	}
@@ -522,7 +545,7 @@ func (s *Store) GetTask(ctx context.Context, board, id string) (KanbanTask, erro
 	if err != nil {
 		return KanbanTask{}, err
 	}
-	row := s.q.QueryRowContext(ctx, `SELECT id, title, body, assignee, status, session_id, source, created_at, started_at, completed_at, priority, position FROM tasks WHERE id = ? AND board_id = ?`, id, bid)
+	row := s.q.QueryRowContext(ctx, `SELECT id, title, body, assignee, status, session_id, source, created_at, started_at, completed_at, priority, position, workspace, agent, model FROM tasks WHERE id = ? AND board_id = ?`, id, bid)
 	t, err := scanTask(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return KanbanTask{}, ErrNotFound
@@ -695,15 +718,30 @@ func (s *Store) UpdateTask(ctx context.Context, board, taskID string, patch Kanb
 		t.Source = *patch.Source
 		events = append(events, [2]string{"sourced", t.Source})
 	}
+	for _, f := range []struct {
+		set  *string
+		cur  *string
+		name string
+	}{
+		{patch.Workspace, &t.Workspace, "workspace"},
+		{patch.Agent, &t.Agent, "agent"},
+		{patch.Model, &t.Model, "model"},
+	} {
+		if f.set == nil || *f.set == *f.cur {
+			continue
+		}
+		*f.cur = strings.TrimSpace(*f.set)
+		edits = append(edits, fmt.Sprintf("%s %q", f.name, *f.cur))
+	}
 	if len(edits) > 0 {
 		events = append(events, [2]string{"edited", strings.Join(edits, ", ")})
 	}
 
 	if _, err := tx.ExecContext(ctx, `
 UPDATE tasks SET title=?, body=?, assignee=?, status=?, session_id=?, source=?, priority=?,
-	started_at=?, completed_at=?, position=? WHERE id=? AND board_id=?`,
+		started_at=?, completed_at=?, position=?, workspace=?, agent=?, model=? WHERE id=? AND board_id=?`,
 		t.Title, t.Body, t.Assignee, t.Status, t.SessionID, t.Source, t.Priority,
-		t.StartedAt, t.CompletedAt, t.Position, t.ID, bid); err != nil {
+		t.StartedAt, t.CompletedAt, t.Position, t.Workspace, t.Agent, t.Model, t.ID, bid); err != nil {
 		return KanbanTask{}, err
 	}
 	for _, e := range events {

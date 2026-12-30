@@ -12,9 +12,8 @@ func Default() Config {
 // Model empty means the agent's own model. MaxWorkers bounds the workers in flight at once,
 // and MaxTurns bounds one worker's run.
 type DispatchConfig struct {
-	Model      string `yaml:"model"`
-	MaxWorkers int    `yaml:"max_workers"`
-	MaxTurns   int    `yaml:"max_turns"`
+	MaxWorkers int `yaml:"max_workers"`
+	MaxTurns   int `yaml:"max_turns"`
 }
 
 // The dispatch defaults: three workers at once, and one worker's run bounded at 100 turns,
