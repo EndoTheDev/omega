@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/EndoTheDev/omega/harness/kanban"
 	"gopkg.in/yaml.v3"
 )
 
@@ -687,5 +688,29 @@ func TestTransientRenameClassification(t *testing.T) {
 	sharing := &os.LinkError{Op: "rename", Old: "tmp", New: "config.yaml", Err: syscall.Errno(32)}
 	if got, want := transientRename(sharing), runtime.GOOS == "windows"; got != want {
 		t.Errorf("sharing violation transient = %v on %s, want %v", got, runtime.GOOS, want)
+	}
+}
+
+// TestDispatchSectionAbsentAnswerTheDefaults is the absent-key law for the dispatch
+// section: a config with no dispatch block loads the worker cap and the turn cap from the
+// defaults, and the model stays empty, which means the agent's own model.
+func TestDispatchSectionAbsentAnswerTheDefaults(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("provider:\n  name: test\n  model_name: gpt-4o\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.Dispatch.MaxWorkers != kanban.DefaultDispatchMaxWorkers {
+		t.Errorf("max_workers = %d, want %d", cfg.Dispatch.MaxWorkers, kanban.DefaultDispatchMaxWorkers)
+	}
+	if cfg.Dispatch.MaxTurns != kanban.DefaultDispatchMaxTurns {
+		t.Errorf("max_turns = %d, want %d", cfg.Dispatch.MaxTurns, kanban.DefaultDispatchMaxTurns)
+	}
+	if cfg.Dispatch.Model != "" {
+		t.Errorf("model = %q, want empty, the agent's own model", cfg.Dispatch.Model)
 	}
 }

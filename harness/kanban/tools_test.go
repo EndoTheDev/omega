@@ -24,7 +24,7 @@ func withSession(ctx context.Context, id string) context.Context {
 	return agent.WithSessionID(ctx, id)
 }
 
-// dottedToolNames is the wire: exactly these seven, and no flat kanban tool.
+// dottedToolNames is the wire: exactly these, and no flat kanban tool.
 var dottedToolNames = []string{
 	"kanban.list",
 	"kanban.create",
@@ -33,13 +33,14 @@ var dottedToolNames = []string{
 	"kanban.comment",
 	"kanban.delete",
 	"kanban.batch",
+	"kanban.dispatch",
 }
 
-func TestToolsRegistryCarriesSevenDottedTools(t *testing.T) {
+func TestToolsRegistryCarriesTheDottedTools(t *testing.T) {
 	p, _ := toolProvider(t)
 	tools := p.Tools()
 	if len(tools) != len(dottedToolNames) {
-		t.Fatalf("the registry carries the seven dotted kanban tools; got %d entries: %v", len(tools), tools)
+		t.Fatalf("the registry carries the dotted kanban tools; got %d entries: %v", len(tools), tools)
 	}
 	for _, name := range dottedToolNames {
 		tool, ok := tools[name]
@@ -399,13 +400,13 @@ func TestRunTaskBatchFailForward(t *testing.T) {
 	}
 }
 
-// TestTaskAliasesRetired pins the wire's exactly-seven-dotted-names law: the legacy
+// TestTaskAliasesRetired pins the wire's exactly-the-dotted-names law: the legacy
 // alias shims and the flat domain tool never register.
 func TestTaskAliasesRetired(t *testing.T) {
 	p, _ := toolProvider(t)
 	tools := p.Tools()
 	if len(tools) != len(dottedToolNames) {
-		t.Fatalf("the wire must carry exactly the seven dotted tools: %d entries", len(tools))
+		t.Fatalf("the wire must carry exactly the dotted tools: %d entries", len(tools))
 	}
 	for name, tool := range tools {
 		if tool.AliasOf != "" {

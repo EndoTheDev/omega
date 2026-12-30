@@ -7,3 +7,37 @@ type Config struct {
 func Default() Config {
 	return Config{DBPath: "kanban.db"}
 }
+
+// DispatchConfig is the kanban.dispatch tool's section, read under the "dispatch" key.
+// Model empty means the agent's own model. MaxWorkers bounds the workers in flight at once,
+// and MaxTurns bounds one worker's run.
+type DispatchConfig struct {
+	Model      string `yaml:"model"`
+	MaxWorkers int    `yaml:"max_workers"`
+	MaxTurns   int    `yaml:"max_turns"`
+}
+
+// The dispatch defaults: three workers at once, and one worker's run bounded at 100 turns,
+// the loop's own default cap.
+const (
+	DefaultDispatchMaxWorkers = 3
+	DefaultDispatchMaxTurns   = 100
+)
+
+// DefaultDispatch returns the dispatch section's defaults.
+func DefaultDispatch() DispatchConfig {
+	return DispatchConfig{MaxWorkers: DefaultDispatchMaxWorkers, MaxTurns: DefaultDispatchMaxTurns}
+}
+
+// resolved takes the load's section and fills a zero from the defaults. A 0 cap read from
+// the config means the default, never an uncapped worker.
+func (c DispatchConfig) resolved() DispatchConfig {
+	d := DefaultDispatch()
+	if c.MaxWorkers <= 0 {
+		c.MaxWorkers = d.MaxWorkers
+	}
+	if c.MaxTurns <= 0 {
+		c.MaxTurns = d.MaxTurns
+	}
+	return c
+}

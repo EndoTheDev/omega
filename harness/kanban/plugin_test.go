@@ -59,7 +59,7 @@ func TestMountWithAPIShape(t *testing.T) {
 		}
 	}
 	if len(names) != len(dottedToolNames) {
-		t.Fatalf("tool registry = %v, want the seven dotted kanban.* tools", names)
+		t.Fatalf("tool registry = %v, want the dotted kanban.* tools", names)
 	}
 	for _, want := range dottedToolNames {
 		if names[want] != 1 {

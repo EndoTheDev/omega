@@ -75,6 +75,10 @@ type delegateTask struct {
 	mu     sync.Mutex
 	done   bool
 	result string // the report render (renderResult) a done task keeps for delegate.status
+	// exited closes once the spawn's own Wait returned, and waitErr is what it returned.
+	// The consumer face's Wait reads these and never calls cmd.Wait a second time.
+	exited chan struct{}
+	waitErr error
 }
 
 // RunningTask is one helper in flight: the record omega ps lists and omega stop
@@ -686,4 +690,179 @@ func (d *Delegate) findOmegaBinary() string {
 		}
 	}
 	return ""
+}
+
+// StartArgs is what a consumer hands the spawn to start one child run: everything the
+// tool path reads off its own arguments, and nothing about a card or a board.
+type StartArgs struct {
+	// Prompt is the child's first message, as written by the caller.
+	Prompt string
+	// Agent is the registered profile the child runs as; empty means the default.
+	Agent string
+	// Model is the child's model; empty means the agent's own.
+	Model string
+	// Timeout bounds the run, in seconds. 0 means no clock: the run ends on its turn cap.
+	Timeout int
+	// Dir is the child's working directory. Empty means this process's own.
+	Dir string
+	// SystemPrompt is appended to the child's system prompt as extra lines, one per
+	// entry. It carries the rules of the run, never the task.
+	SystemPrompt []string
+	// Env is extra environment for the child, stamped after the delegate's own.
+	Env []string
+	// Session is a label the child session carries.
+	Session string
+	// TaskID, when set, is the task's id; empty mints a task-N id.
+	TaskID string
+}
+
+// Start runs one child through the same spawn as delegate.task: the same env stamps, the
+// same binary, the same record keeping. A consumer (kanban.dispatch) owns the card, the
+// worktree and the beat; this is only the process.
+func (d *Delegate) Start(ctx context.Context, args StartArgs) (*delegateTask, error) {
+	if !d.spawnable {
+		return nil, fmt.Errorf("delegate: spawn refused - this process is itself a subagent (OMEGA_SUBAGENT), depth stays at one level")
+	}
+	if d.trusted != nil && !d.trusted() {
+		return nil, fmt.Errorf("delegate: the trust module is off: no verdict cards, no review flow - spawn refused")
+	}
+	name := resolveAgent(args.Agent)
+	if name != agent.DefaultAgentName {
+		home := os.Getenv("OMEGA_HOME")
+		if _, err := agent.LoadProfile(home, name); err != nil {
+			return nil, fmt.Errorf("delegate: unknown agent %q - register it first (%s)", name, agent.AgentDir(home, name))
+		}
+	}
+	omegaBin := d.findOmegaBinary()
+	if omegaBin == "" {
+		return nil, fmt.Errorf("omega binary not found: set OMEGA_BIN")
+	}
+	taskID := args.TaskID
+	if taskID == "" {
+		taskID = fmt.Sprintf("task-%d", atomic.AddInt64(&d.taskCounter, 1))
+	}
+	childArgs := []string{"run"}
+	session := ""
+	if d.store != nil {
+		sid, err := agent.NewSessionID()
+		if err == nil {
+			label := "kanban:" + taskID
+			if args.Session != "" {
+				label = args.Session
+			}
+			var createErr error
+			if ds, ok := d.store.(agent.DelegateSessionStore); ok {
+				createErr = ds.CreateDelegateSession(ctx, sid, agent.SessionIDFromContext(ctx), label)
+			} else {
+				createErr = d.store.CreateSession(ctx, sid, "", label)
+			}
+			if createErr == nil {
+				childArgs = append(childArgs, "--session", sid)
+				session = sid
+			} else if d.logger != nil {
+				d.logger.Errorf("delegate: create child session for %s: %v - degrading to a non-persisted run", taskID, createErr)
+			}
+		}
+	}
+	for _, line := range args.SystemPrompt {
+		childArgs = append(childArgs, "--append-system-prompt", line)
+	}
+	childArgs = append(childArgs, args.Prompt)
+	taskCtx, cancel := context.WithCancel(ctx)
+	if args.Timeout > 0 {
+		taskCtx, cancel = context.WithTimeout(ctx, time.Duration(args.Timeout)*time.Second)
+	}
+	defer cancel()
+	cmd := exec.CommandContext(taskCtx, omegaBin, childArgs...)
+	cmd.Dir = args.Dir
+	cmd.Env = append(os.Environ(), childEnv(args.Agent, args.Model, d.storeDBPath)...)
+	cmd.Env = append(cmd.Env, workerStamp(taskID, omegaBin)...)
+	cmd.Env = append(cmd.Env, args.Env...)
+	agent.SetupProcessGroupKill(cmd)
+
+	task := &delegateTask{id: taskID, prompt: args.Prompt, session: session, cmd: cmd, cancel: cancel, started: time.Now().Unix(), exited: make(chan struct{})}
+	cmd.Stdout = &task.out
+	cmd.Stderr = &task.errOut
+
+	d.mu.Lock()
+	if d.tasks == nil {
+		d.tasks = make(map[string]*delegateTask)
+	}
+	d.tasks[taskID] = task
+	d.mu.Unlock()
+
+	if startErr := cmd.Start(); startErr != nil {
+		task.mu.Lock()
+		task.done = true
+		task.result = task.renderResult(startErr)
+		task.waitErr = startErr
+		task.mu.Unlock()
+		d.removeLive(taskID)
+		close(task.exited)
+		return task, startErr
+	}
+	task.mu.Lock()
+	task.pid = cmd.Process.Pid
+	task.mu.Unlock()
+	d.writeLive(task)
+	go func() {
+		runErr := cmd.Wait()
+		d.removeLive(taskID)
+		task.mu.Lock()
+		task.done = true
+		task.result = task.renderResult(runErr)
+		task.waitErr = runErr
+		task.mu.Unlock()
+		// The result is written before the channel closes: a consumer that wakes on
+		// exited reads a finished report, never a half-written one.
+		close(task.exited)
+		if d.notifier != nil {
+			verdict := "ok"
+			if runErr != nil {
+				verdict = "failed"
+			}
+			_, _ = d.notifier.Emit(core.Notice{
+				Kind:     "chat",
+				SourceID: taskID,
+				Title:    "chat " + taskID + " finished",
+				Verdict:  verdict,
+			})
+		}
+	}()
+	return task, nil
+}
+
+// StartedTask is the consumer's face on one started child: wait for its end and read its
+// report. A consumer-owned interface; kanban never names the delegate's own task type.
+type StartedTask interface {
+	// Wait blocks until the child exits, and returns the run's error, nil on a clean exit.
+	Wait() error
+	// Result returns the report-shaped text of the finished run.
+	Result() string
+	// Session returns the child's session id, empty when the run was not persisted.
+	Session() string
+}
+
+// Wait blocks until the child exits, and returns the run's error. It reads the exit the
+// spawn's own goroutine recorded, and never calls the command's Wait a second time.
+func (t *delegateTask) Wait() error {
+	if t.exited == nil {
+		return nil
+	}
+	<-t.exited
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.waitErr
+}
+
+// Result returns the report the finished run keeps.
+func (t *delegateTask) Result() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.result
+}
+
+// Session returns the child's stored session id.
+func (t *delegateTask) Session() string {
+	return t.session
 }
