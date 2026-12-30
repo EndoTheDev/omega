@@ -490,6 +490,20 @@ func settingGroups(cfg *Config) []core.SettingsGroup {
 					Value: cfg.MaxTurns, Live: true,
 					Default: def.MaxTurns,
 					Help:    "tool-loop turn cap per chat; applies live - the next run reads it (0 = the 100 default)"},
+				{Key: "dispatch.model", Label: "worker model", Type: "string",
+					Value: cfg.Dispatch.Model,
+					Default: def.Dispatch.Model,
+					Help:    "model a dispatched worker runs on, empty means the agent's own model, and a model named in the call wins."},
+				{Key: "dispatch.max_workers", Label: "workers at once", Type: "number",
+					Min: ptrF(1), Step: ptrF(1),
+					Value: cfg.Dispatch.MaxWorkers,
+					Default: def.Dispatch.MaxWorkers,
+					Help:    "workers allowed to run at once, and a dispatch past the cap is refused."},
+				{Key: "dispatch.max_turns", Label: "worker turn cap", Type: "number",
+					Min: ptrF(1), Step: ptrF(1),
+					Value: cfg.Dispatch.MaxTurns,
+					Default: def.Dispatch.MaxTurns,
+					Help:    "turns one dispatched worker may take, and at the cap the run ends."},
 			},
 		},
 		{
@@ -879,6 +893,12 @@ func applySettingValues(cfg *Config, values map[string]any) error {
 			err = setInt(&cfg.HTTPTimeout, key, raw, 1, math.MaxInt32)
 		case "max_turns":
 			err = setInt(&cfg.MaxTurns, key, raw, 0, math.MaxInt32)
+		case "dispatch.model":
+			err = setString(&cfg.Dispatch.Model, key, raw, func(s string) string { return s })
+		case "dispatch.max_workers":
+			err = setInt(&cfg.Dispatch.MaxWorkers, key, raw, 1, math.MaxInt32)
+		case "dispatch.max_turns":
+			err = setInt(&cfg.Dispatch.MaxTurns, key, raw, 1, math.MaxInt32)
 		case "memory.char_limit":
 			err = setInt(&cfg.Memory.CharLimit, key, raw, 1, math.MaxInt32)
 		case "memory.user_char_limit":

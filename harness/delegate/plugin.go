@@ -65,6 +65,11 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	}); err != nil {
 		return err
 	}
+	// The delegate service: the capsule offers its own spawn face under the closed key, so
+	// a consumer (kanban.dispatch) starts a worker without knowing this package's types.
+	if err := api.Offer("delegate", d); err != nil {
+		return err
+	}
 	// The recursion guard's mount face: inside a subagent child (OMEGA_SUBAGENT set) the
 	// delegate tools do not register at all - the child cannot spawn children.
 	if d.spawnable {

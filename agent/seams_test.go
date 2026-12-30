@@ -77,6 +77,7 @@ var capsuleServiceKeys = []string{
 	"notifications",
 	"verdicts",
 	"chat-runs",
+	"delegate",
 }
 
 // TestBindMissingStoreOffersFloor pins the missing-supply flip side for the needs.

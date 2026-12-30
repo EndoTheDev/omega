@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"strings"
 	"sync"
 
@@ -17,6 +18,8 @@ type Plugin struct {
 	store   *Store
 	tools   *ToolProvider
 	capsule *capsule
+	// dispatchConfig is the resolved dispatch section, read at mount.
+	dispatchConfig DispatchConfig
 }
 
 var _ agent.Plugin = (*Plugin)(nil)
@@ -40,6 +43,7 @@ func (p *Plugin) Provides() []string { return []string{"kanban", "tools"} }
 
 // Requires: none. The finished-things dependency rides the emitter hook
 // (below), which receives the notifications seam at mount end, nil-safe.
+// Requires: none. The delegate service is an opportunistic capture at call time, not a Requires edge: the board stays whole when the delegate capsule is off, and kanban.dispatch refuses with its reason.
 func (p *Plugin) Requires() []string { return nil }
 
 // Dismount releases the mounted board store: beyond-Context state the journal cannot.
@@ -84,6 +88,22 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	p.tools = &ToolProvider{board: s}
 	p.capsule = newCapsule(s, p.tools.sessionBoard, p.setSessionBoard)
 	p.tools.capsule = p.capsule
+	if d, ok := ctx.Configs["dispatch"].(DispatchConfig); ok {
+		p.dispatchConfig = d.resolved()
+	}
+	repo := ""
+	if wd, werr := os.Getwd(); werr == nil {
+		repo = wd
+	}
+	p.tools.dispatchConfig = p.dispatchConfig
+	p.tools.dispatch = newDispatcher(func() spawnStarter {
+		if ctx.Services() == nil {
+			return nil
+		}
+		svc := ctx.Services().Resolve("delegate")
+		st, _ := svc.(spawnStarter)
+		return st
+	}, repo)
 	for _, step := range []func() error{
 		func() error { return p.registerRoutes(api) },
 		func() error {
@@ -195,6 +215,14 @@ func (p *Plugin) setSessionBoard(name string) {
 type ToolProvider struct {
 	board KanbanProvider
 
+	// dispatch is the kanban.dispatch worker's launcher; nil when the delegate capsule is
+	// off, and the tool then refuses with its reason.
+	dispatch *dispatcher
+
+	// dispatchConfig is the resolved dispatch section: the worker's model, the worker cap
+	// and the turn cap.
+	dispatchConfig DispatchConfig
+
 	// capsule is the module's canvas surface (panel.go, arc 5). Nil-safe: a nil capsule
 	// silently ships no push.
 	capsule *capsule
@@ -216,6 +244,16 @@ var taskVerbs = []string{"create", "list", "update", "complete", "comment", "del
 func (p *ToolProvider) Tools() map[string]core.Tool {
 	board := prop("string", "Board name to operate on (omit = the active board; 'main' is the default board).")
 	return map[string]core.Tool{
+		"kanban.dispatch": {
+			Description: "Start one worker on a card, by hand. The worker runs as a delegate run in its own worktree on the card's branch, on the model named here, else the dispatch setting, else the agent's model. The result lands as a comment on the card.",
+			Parameters: object(map[string]any{
+				"id":    prop("string", "Task id of the card to dispatch."),
+				"agent": prop("string", "Registered agent profile the worker runs as (default: the default profile)."),
+				"model": prop("string", "Provider model for the worker (empty: the dispatch setting, else the agent's model)."),
+				"board": board,
+			}, "id"),
+			Run: p.runDispatch,
+		},
 		"kanban.list": {
 			Description: "List board tasks, optionally filtered by status. An empty call lists the active board's tasks.",
 			Parameters: object(map[string]any{
@@ -340,6 +378,18 @@ func parseTaskOperations(raw any) ([]map[string]any, error) {
 
 // runBatchTool is kanban.batch's Run: parse the per-op action contract, then hand it
 // to the batch engine (batch.go).
+// runDispatch starts one worker on a card through the dispatcher.
+func (p *ToolProvider) runDispatch(ctx context.Context, args map[string]any) (string, error) {
+	if p.dispatch == nil {
+		return "", fmt.Errorf("kanban.dispatch refused: the dispatcher is not mounted")
+	}
+	board := str(args["board"])
+	if board == "" {
+		board = p.sessionBoard()
+	}
+	return p.dispatch.dispatch(ctx, p.board, board, str(args["id"]), str(args["agent"]), str(args["model"]), p.dispatchConfig)
+}
+
 func (p *ToolProvider) runBatchTool(ctx context.Context, args map[string]any) (string, error) {
 	ops, err := parseTaskOperations(args["operations"])
 	if err != nil {

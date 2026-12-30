@@ -54,6 +54,7 @@ func Census(ctx *Context) CensusSnapshot {
 		"notifications",
 		"verdicts",
 		"chat-runs",
+		"delegate",
 	} {
 		if ctx.Services().Has(slot) {
 			s.Slots[slot] = true
