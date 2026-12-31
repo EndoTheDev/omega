@@ -32,6 +32,10 @@ type FileMemory struct {
 	userLimit     int
 	memoryEnabled bool
 	userEnabled   bool
+	// home and agentName carry the prompt read's live inherit: the sections read a folder
+	// agent's own file and, with none, main's file at each build.
+	home      string
+	agentName string
 }
 
 // NewFileMemory creates a FileMemory from config.
@@ -43,16 +47,19 @@ func NewFileMemory(cfg Config) *FileMemory {
 		userLimit:     cfg.UserProfileCharLimit,
 		memoryEnabled: cfg.Enabled,
 		userEnabled:   cfg.UserProfileEnabled,
+		home:          cfg.Home,
+		agentName:     cfg.AgentName,
 	}
 }
 
-// Snapshot returns the formatted prompt block for system prompt injection.
+// Snapshot returns the formatted prompt block for system prompt injection: the same two
+// sections PromptSections renders, joined.
 func (fm *FileMemory) Snapshot() string {
 	var sections []string
-	if mem := fm.formatSection("MEMORY", "your personal notes", fm.load(targetMemory), fm.memoryLimit, fm.memoryEnabled); mem != "" {
+	if mem := fm.formatSection("MEMORY", "your personal notes", fm.promptText(targetMemory), fm.memoryLimit, fm.memoryEnabled); mem != "" {
 		sections = append(sections, mem)
 	}
-	if usr := fm.formatSection("USER PROFILE", "who the user is", fm.load(targetUser), fm.userLimit, fm.userEnabled); usr != "" {
+	if usr := fm.formatSection("USER PROFILE", "who the user is", fm.promptText(targetUser), fm.userLimit, fm.userEnabled); usr != "" {
 		sections = append(sections, usr)
 	}
 	return strings.Join(sections, "\n\n")
@@ -67,13 +74,30 @@ const promptSectionOrder = core.PartMemory
 // used to share - the model reads the same bytes either way.
 func (fm *FileMemory) PromptSections(opts core.PromptBuildOptions) []core.PromptSection {
 	var out []core.PromptSection
-	if mem := fm.formatSection("MEMORY", "your personal notes", fm.load(targetMemory), fm.memoryLimit, fm.memoryEnabled); mem != "" {
+	if mem := fm.formatSection("MEMORY", "your personal notes", fm.promptText(targetMemory), fm.memoryLimit, fm.memoryEnabled); mem != "" {
 		out = append(out, core.PromptSection{Name: "memory", Body: mem, Order: core.PartMemory})
 	}
-	if usr := fm.formatSection("USER PROFILE", "who the user is", fm.load(targetUser), fm.userLimit, fm.userEnabled); usr != "" {
+	if usr := fm.formatSection("USER PROFILE", "who the user is", fm.promptText(targetUser), fm.userLimit, fm.userEnabled); usr != "" {
 		out = append(out, core.PromptSection{Name: "user profile", Body: usr, Order: core.PartUserProfile})
 	}
 	return out
+}
+
+// promptText is the store's text as the prompt reads it: the agent's own file, else main's
+// file live at the same read (PersonaText owns the inherit), trimmed and cut at the store's
+// limit. The memory tool's own writes stay under the same limit, so a file reaches the cut
+// only when it was edited by hand. A store with no home in its config is the memory tool's
+// own read, unmounted from any agent home.
+func (fm *FileMemory) promptText(target string) string {
+	if fm.home == "" {
+		return fm.load(target)
+	}
+	if text, exists := agent.PersonaText(fm.home, fm.agentName, fm.targetFile(target), fm.targetLimit(target)); exists {
+		return text
+	}
+	// The reader reached no file at either home: a path the config names that lives
+	// somewhere else is still the store's own file, read as the tool reads it.
+	return fm.load(target)
 }
 
 // Add appends a new entry to the target store.

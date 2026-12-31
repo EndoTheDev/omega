@@ -400,47 +400,23 @@ func VisibleSkillNames(home, name string, inheritMain bool) []string {
 	return deduped
 }
 
-// MaterializeInheritance makes an enabled inherit kind real: main's user.md and
-// memory.md are copied into the agent home, and main's skills named in the allowlist
-// are copied into the agent's own skills/ - always WITHOUT clobbering a file or skill
-// the agent already owns. Copies, never links (the clone law's philosophy): once
-// materialized, the agent's artifact diverges freely, and switching a flag back off
-// never deletes what the agent has since made its own. soul.md is not on the list: its
-// inherit is a live read of main's file at each run (SoulTextFor), never a copy.
+// MaterializeInheritance makes an enabled inherit skill real: main's skills named in the
+// allowlist are copied into the agent's own skills/, always WITHOUT clobbering a skill the
+// agent already owns. Copies, never links (the clone law's philosophy): once materialized,
+// the agent's artifact diverges freely, and switching the flag back off never deletes what
+// the agent has since made its own.
+//
+// The persona files are not on the list and no longer copy. Their inherit is a live read
+// of main's file at each read (PersonaText), so an edit of main's file reaches the agent
+// with no restart, and a copy made before that rule changed stays the agent's own file.
 func MaterializeInheritance(home, name string, lay AgentConfigLayer) error {
 	if name == DefaultAgentName {
 		return nil
 	}
-	dir := AgentDir(home, name)
-	for _, kind := range []struct {
-		on   bool
-		file string
-	}{
-		{lay.Inherit.User, "user.md"},
-		{lay.Inherit.Memory, "memory.md"},
-	} {
-		if !kind.on {
-			continue
-		}
-		src := filepath.Join(home, kind.file)
-		dst := filepath.Join(dir, kind.file)
-		if _, err := os.Stat(src); err != nil {
-			continue // main has no such file: nothing to inherit
-		}
-		if _, err := os.Stat(dst); err == nil {
-			continue // the agent owns its copy already - never clobber
-		}
-		data, err := os.ReadFile(src)
-		if err != nil {
-			return fmt.Errorf("inherit %s: %w", kind.file, err)
-		}
-		if err := WriteFileAtomic(dst, data, 0o644); err != nil {
-			return fmt.Errorf("inherit %s: %w", kind.file, err)
-		}
-	}
 	if !lay.Inherit.Skills {
 		return nil
 	}
+	dir := AgentDir(home, name)
 	for _, skill := range lay.SkillsAllow {
 		dst := filepath.Join(dir, "skills", skill)
 		if _, err := os.Stat(dst); err == nil {

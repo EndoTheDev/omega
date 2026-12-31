@@ -258,5 +258,8 @@ func cliMemory(cfg Config) (*FileMemory, error) {
 	if cfg.UserProfileFile == def.UserProfileFile {
 		cfg.UserProfileFile = filepath.Join(home, def.UserProfileFile)
 	}
+	// The command reads and writes main's files at the home root: the pair rides the
+	// config so a status line and a prompt section agree on which file they mean.
+	cfg.Home = home
 	return NewFileMemory(cfg), nil
 }

@@ -775,7 +775,7 @@ integers below their minimum are ignored (the YAML/default value stays).
 | `OMEGA_HTTP_TIMEOUT`               | `http_timeout`                                | `300` (seconds)          |
 | `OMEGA_MAX_TURNS`                  | `max_turns`                                   | `100`                    |
 | `OMEGA_MEMORY_CHAR_LIMIT`          | `memory.char_limit`                           | `2200`                   |
-| `OMEGA_USER_CHAR_LIMIT`            | `memory.user_char_limit`                      | `1375`                   |
+| `OMEGA_USER_CHAR_LIMIT`            | `memory.user_char_limit`                      | `2200`                   |
 | `OMEGA_COMPACTION_THRESHOLD`       | `compaction.threshold`                        | `0.6` (0 < t <= 1)       |
 
 ### Plumbing (set or read by the binary itself)

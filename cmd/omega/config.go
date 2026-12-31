@@ -591,7 +591,7 @@ func DefaultConfig() Config {
 			Enabled:              true,
 			UserProfileEnabled:   true,
 			CharLimit:            2200,
-			UserProfileCharLimit: 1375,
+			UserProfileCharLimit: 2200,
 			File:                 "memory.md",
 			UserProfileFile:      "user.md",
 		},
@@ -1267,7 +1267,10 @@ func (c Config) ConfigSection(name string) (any, bool) {
 	case "skills":
 		return skillsSection(c), true
 	case "memory":
-		return memory.Config{Enabled: c.Memory.Enabled, UserProfileEnabled: c.Memory.UserProfileEnabled, CharLimit: c.Memory.CharLimit, UserProfileCharLimit: c.Memory.UserProfileCharLimit, File: c.Memory.File, UserProfileFile: c.Memory.UserProfileFile}, true
+		// Home and AgentName carry the live inherit: a folder agent whose home has no file
+		// of its own reads main's file at each prompt build. The file names stay as they are
+		// when the layer set them, so a custom path still reads what it names.
+		return memory.Config{Enabled: c.Memory.Enabled, UserProfileEnabled: c.Memory.UserProfileEnabled, CharLimit: c.Memory.CharLimit, UserProfileCharLimit: c.Memory.UserProfileCharLimit, File: c.Memory.File, UserProfileFile: c.Memory.UserProfileFile, Home: omegaHome(), AgentName: c.agentName}, true
 	case "logging":
 		return observability.Config{Enabled: c.Logging.Enabled, File: c.Logging.File, Home: omegaHome()}, true
 	case "compactor":

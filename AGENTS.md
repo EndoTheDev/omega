@@ -57,7 +57,7 @@ These are the operating rules of the modules. `docs/` has the layer references. 
 - **Goroutine fence.** A module registers its Start and Stop handles on `Context.RunGroup`. `Mount` does not start background work.
 - **Lifecycle order.** The host calls `Start` after the mount commit. `StopAll` walks the handles in reverse order. A blocking `Start` is a fence violation.
 - **Import law.** A module imports `core/` for contracts: wire types, events, mount machinery and messagetree.
-- **Agent imports.** A module imports `agent/` only for the loop runtime and its helpers: `Plugin`, `MountAllAPI`, `TurnSink`, profiles and `NewSessionID`.
+- **Agent imports.** A module imports `agent/` only for the loop runtime and its helpers: `Plugin`, `MountAllAPI`, `TurnSink`, profiles, `NewSessionID` and the persona reader `PersonaText`.
 - **No module imports another module.** Shared shapes are in `core/`. `api/` is the shell ring, thus a module can import it.
 - **New extension recipe.** Create `harness/<name>/` with `<name>.go`, `plugin.go` and `<name>_test.go`. Register it in `buildPlugins()` in `cmd/omega/main.go`. The full steps are in `harness/README.md`.
 - **Tool merge.** Extension tools merge into the registry at run time. A built-in tool wins on a name conflict.
