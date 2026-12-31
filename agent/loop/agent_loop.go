@@ -1631,7 +1631,7 @@ func shapeToolResult(ctx context.Context, opts agent.LoopOptions, content string
 		if dir := agent.ChatFilesDirFromContext(ctx); dir != "" {
 			path, err := writeToolResultFile(dir, content)
 			if err == nil {
-				return toolResultPointer(path, len(content))
+				return toolResultPointer(path, len(content), lineCount(content))
 			}
 			if opts.Logger != nil {
 				opts.Logger.Errorf("tool result file: %v", err)
@@ -1691,8 +1691,15 @@ func resultFileCount(dir string) int {
 	return n
 }
 
-// toolResultPointer is all the chat keeps of an oversized result: where the file is and
-// how big it is. The model reads the file for the content.
-func toolResultPointer(path string, size int) string {
-	return fmt.Sprintf("[tool result written to a file: %s (%d bytes) - read it to see the output]", path, size)
+// toolResultPointer is all the chat keeps of an oversized result: where the file is, how
+// big it is, and how many lines it holds - the count is what lets the model pick a slice
+// instead of guessing. The last line is the next step, in words: read the file in parts by
+// line, and never run the same call again.
+func toolResultPointer(path string, size, lines int) string {
+	lineWord := "lines"
+	if lines == 1 {
+		lineWord = "line"
+	}
+	return fmt.Sprintf("[tool result written to a file: %s (%d bytes, %d %s) - read the part you need with files.read, offset set to the first line; do not run the same call again, its output is in this file]",
+		path, size, lines, lineWord)
 }

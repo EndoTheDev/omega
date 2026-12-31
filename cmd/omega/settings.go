@@ -503,6 +503,11 @@ func settingGroups(cfg *Config) []core.SettingsGroup {
 			},
 		},
 		{
+			Key:   "tools",
+			Label: "tools",
+			Knobs: toolsKnobs(cfg, &def),
+		},
+		{
 			Key:    "skills",
 			Label:  "skills",
 			Module: "skills",
@@ -642,16 +647,26 @@ func compactionKnobs(cfg, def *Config) []core.SettingsKnob {
 			Value:   c.ReserveTokens,
 			Default: d.ReserveTokens,
 			Help:    "tokens reserved for the summary response", Live: true},
-		{Key: "compaction.max_tool_output", Label: "max tool output", Type: "number",
+	}
+}
+
+// toolsKnobs renders the two limits on a tool result. They keep their compaction.* keys so
+// an old config still loads, but they are no limit OF a compact: every tool result passes
+// them, whether a compact ever runs in the chat or not.
+func toolsKnobs(cfg, def *Config) []core.SettingsKnob {
+	c := &cfg.Compaction
+	d := &def.Compaction
+	return []core.SettingsKnob{
+		{Key: "compaction.max_tool_output", Label: "Longest tool result kept", Type: "number",
 			Min: ptrF(1), Step: ptrF(1),
 			Value:   c.MaxToolOutput,
 			Default: d.MaxToolOutput,
-			Help:    "tool-result truncation length in characters; applies on restart"},
-		{Key: "compaction.max_tool_result_tokens", Label: "max tool result tokens", Type: "number",
+			Help:    "The most characters of one tool result that enter the chat; a longer result keeps its start and its end and drops the middle, and this cap holds for every tool result, compact or not."},
+		{Key: "compaction.max_tool_result_tokens", Label: "When a tool result goes to a file", Type: "number",
 			Min: ptrF(1), Step: ptrF(1),
 			Value:   c.MaxToolResultTokens,
 			Default: d.MaxToolResultTokens,
-			Help:    "tool results above this many estimated tokens are written to a file in the chat's own folder and the chat keeps a short pointer; applies on restart"},
+			Help:    "A tool result above this many estimated tokens is written whole to a file in the chat's folder and the chat keeps a pointer with its size and line count; it holds for every tool result, compact or not."},
 	}
 }
 

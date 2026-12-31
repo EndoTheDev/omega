@@ -212,7 +212,8 @@ func TestRunCompactionProvider(t *testing.T) {
 	}
 }
 
-// TestRunMaxToolOutputTruncation covers lines 232-234.
+// TestRunMaxToolOutputTruncation drives one over-long result through the loop and checks
+// the cut the chat keeps: the head and the tail of the result, and a note naming both.
 func TestRunMaxToolOutputTruncation(t *testing.T) {
 	longOutput := strings.Repeat("a", 100)
 
@@ -263,10 +264,11 @@ func TestRunMaxToolOutputTruncation(t *testing.T) {
 	if !strings.Contains(toolResult.Content, "... [truncated") {
 		t.Errorf("tool result = %q, want it to contain truncation suffix", toolResult.Content)
 	}
-	// The note names BOTH numbers: the kept prefix and the real total. A bare total left
-	// the model unable to tell a 36-byte tail from a 36 KB one.
+	// The note names every number: the kept head, the kept tail and the real total. A bare
+	// total left the model unable to tell a 36-byte tail from a 36 KB one.
 	for _, want := range []string{
-		fmt.Sprintf("kept the first %d bytes", 10),
+		fmt.Sprintf("kept the first %d bytes", 5),
+		fmt.Sprintf("the last %d bytes", 5),
 		fmt.Sprintf("of %d", len(longOutput)),
 	} {
 		if !strings.Contains(toolResult.Content, want) {
