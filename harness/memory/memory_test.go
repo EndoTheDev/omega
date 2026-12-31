@@ -859,3 +859,61 @@ func TestPromptSectionsCutAndReadMainLive(t *testing.T) {
 		t.Errorf("the user profile body lost main's text: %.160q", secs[0].Body)
 	}
 }
+
+// TestMemoryWriteFromAFolderAgentLandsInItsOwnFile: a folder agent's instance is given the
+// memory files of its own home, so its write lands in its own memory.md. Main's memory.md is
+// the file every inheriting folder agent reads, so a write must never change it.
+func TestMemoryWriteFromAFolderAgentLandsInItsOwnFile(t *testing.T) {
+	home := t.TempDir()
+	mainFile := filepath.Join(home, "memory.md")
+	ownDir := filepath.Join(home, "agents", "scout")
+	ownFile := filepath.Join(ownDir, "memory.md")
+	mainText := "main's note\n"
+	if err := os.MkdirAll(ownDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mainFile, []byte(mainText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The folder agent's instance: its own files, as its server start sets them.
+	cfg := Config{
+		Enabled:         true,
+		CharLimit:       200,
+		File:            ownFile,
+		UserProfileFile: filepath.Join(ownDir, "user.md"),
+		Home:            home,
+		AgentName:       "scout",
+	}
+	fm := NewFileMemory(cfg)
+	if _, err := fm.Add(targetMemory, "scout's own note"); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+
+	own, err := os.ReadFile(ownFile)
+	if err != nil {
+		t.Fatalf("the write did not create the agent's own file: %v", err)
+	}
+	if !strings.Contains(string(own), "scout's own note") {
+		t.Errorf("the agent's own file = %q, want it to hold the note", own)
+	}
+	main, err := os.ReadFile(mainFile)
+	if err != nil {
+		t.Fatalf("main's file: %v", err)
+	}
+	if string(main) != mainText {
+		t.Errorf("main's file = %q, want it unchanged as %q", main, mainText)
+	}
+
+	// The write is what the agent's own prompt reads back: its own note, not main's.
+	secs := fm.PromptSections(core.PromptBuildOptions{})
+	if len(secs) != 1 || secs[0].Name != "memory" {
+		t.Fatalf("memory sections = %v, want the one memory block", secs)
+	}
+	if !strings.Contains(secs[0].Body, "scout's own note") {
+		t.Errorf("the agent's prompt does not read its own note: %.160q", secs[0].Body)
+	}
+	if strings.Contains(secs[0].Body, "main's note") {
+		t.Errorf("the agent's prompt reads main's note after its own write: %.160q", secs[0].Body)
+	}
+}
