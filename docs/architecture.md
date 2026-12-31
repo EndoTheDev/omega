@@ -103,9 +103,11 @@ so an agent file holds no secret, ever. Toggles are the ENABLED set and
 start empty: a secondary agent mounts the locked pair (agent-loop +
 provider) plus exactly the capsules it names, and only ones the host
 itself has enabled (the subset law). Skills are an explicit allowlist
-(empty = none), and main's skills, soul, user.md and memory.md are
-visible but inert until the agent enables that kind, which MATERIALIZES
-a copy into its own home. Creating an agent "from" another materializes
+(empty = none), and main's skills are visible but inert until the agent
+enables them, which MATERIALIZES a copy into its own home. The persona
+files are read live: an agent with no own soul.md, user.md or memory.md
+reads main's file at each read, and an empty own file is the agent's own,
+so it reads as empty on purpose. Creating an agent "from" another materializes
 a full clone - the whole `config/` directory (definition layer plus its
 hand-owned `crons.yaml`), the skill tree, persona files and every store
 in `data/`. A session store clones as its session FILES plus the index,

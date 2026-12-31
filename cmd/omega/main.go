@@ -723,6 +723,11 @@ func newAgent(cfg Config, configPath string, appendPrompts []string, trust trust
 
 	// The store resolves BEFORE the agent is built.
 	logger, _ := ctx.Services().Resolve("logger").(agent.LoggerProvider)
+	if logger != nil {
+		// A persona file over its limit earns one log line naming it, in the operator's
+		// log. Reading the file is the agent's job; owning the log is this host's.
+		agent.SetPersonaCutLog(logger.Printf)
+	}
 	st2 := agent.StoreProvider(nil)
 	if svc := ctx.Services().Resolve("store"); svc != nil {
 		st, ok := svc.(agent.StoreProvider)

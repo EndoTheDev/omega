@@ -89,7 +89,7 @@ func TestMemoryCLIAddStatusRemove(t *testing.T) {
 	// resolves, lists the entry the command wrote.
 	tools := NewFileMemory(Config{
 		Enabled: true, UserProfileEnabled: true,
-		CharLimit: 2200, UserProfileCharLimit: 1375,
+		CharLimit: 2200, UserProfileCharLimit: 2200,
 		File: memFile, UserProfileFile: filepath.Join(home, "user.md"),
 	})
 	entries, err := tools.List(targetMemory)

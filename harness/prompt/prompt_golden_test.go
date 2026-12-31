@@ -142,7 +142,7 @@ func TestPromptGoldenFull(t *testing.T) {
 		Enabled:              true,
 		UserProfileEnabled:   true,
 		CharLimit:            2200,
-		UserProfileCharLimit: 1375,
+		UserProfileCharLimit: 2200,
 		File:                 filepath.Join(dir, "memory.md"),
 		UserProfileFile:      filepath.Join(dir, "user.md"),
 	}
@@ -165,7 +165,7 @@ func TestPromptGoldenMinimal(t *testing.T) {
 		Enabled:              true,
 		UserProfileEnabled:   true,
 		CharLimit:            2200,
-		UserProfileCharLimit: 1375,
+		UserProfileCharLimit: 2200,
 		File:                 filepath.Join(dir, "memory.md"),
 		UserProfileFile:      filepath.Join(dir, "user.md"),
 	}
@@ -191,7 +191,7 @@ func TestPromptToolsFoldDropsSections(t *testing.T) {
 		Enabled:              true,
 		UserProfileEnabled:   true,
 		CharLimit:            2200,
-		UserProfileCharLimit: 1375,
+		UserProfileCharLimit: 2200,
 		File:                 filepath.Join(dir, "memory.md"),
 		UserProfileFile:      filepath.Join(dir, "user.md"),
 	}
@@ -250,7 +250,7 @@ func TestPromptGoldenEmptyStores(t *testing.T) {
 		Enabled:              true,
 		UserProfileEnabled:   true,
 		CharLimit:            2200,
-		UserProfileCharLimit: 1375,
+		UserProfileCharLimit: 2200,
 		File:                 filepath.Join(dir, "memory.md"), // file absent
 		UserProfileFile:      filepath.Join(dir, "user.md"),
 	}

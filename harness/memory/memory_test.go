@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -780,5 +781,81 @@ func TestFileMemoryEntrySepRoundTrip(t *testing.T) {
 	}
 	if entries[1] != spicy {
 		t.Fatalf("entry 1 = %q, want the § entry intact", entries[1])
+	}
+}
+
+// TestPromptSectionsCutAndReadMainLive pins the two prompt sections on the one persona
+// reader: an over-limit file is cut at the store's limit (with one line naming it), and a
+// folder agent with no own file reads main's file at each build.
+func TestPromptSectionsCutAndReadMainLive(t *testing.T) {
+	home := t.TempDir()
+	var mu sync.Mutex
+	var lines []string
+	agent.SetPersonaCutLog(func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines = append(lines, fmt.Sprintf(format, args...))
+	})
+	t.Cleanup(func() { agent.SetPersonaCutLog(nil) })
+	cut := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), lines...)
+	}
+
+	if err := os.MkdirAll(filepath.Join(home, "agents", "scout"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cfg := Config{
+		Enabled: true, UserProfileEnabled: true,
+		CharLimit: 60, UserProfileCharLimit: 20,
+		File: "memory.md", UserProfileFile: "user.md",
+		Home: home, AgentName: "scout",
+	}
+	fm := NewFileMemory(cfg)
+
+	// No file anywhere: no section at all.
+	if got := fm.PromptSections(core.PromptBuildOptions{}); len(got) != 0 {
+		t.Fatalf("no file anywhere gave %d sections, want none", len(got))
+	}
+
+	// main's file over the limit: the agent reads it live, cut at its own store limit, and
+	// the cut names the file main owns.
+	writeFile(filepath.Join(home, "memory.md"), strings.Repeat("m", 100))
+	secs := fm.PromptSections(core.PromptBuildOptions{})
+	if len(secs) != 1 || secs[0].Name != "memory" {
+		t.Fatalf("memory sections = %v, want the one memory block", secs)
+	}
+	if !strings.Contains(secs[0].Body, "60/60 chars") {
+		t.Errorf("the memory body does not quote the cut at 60 chars: %.160q", secs[0].Body)
+	}
+	if got := cut(); len(got) != 1 || !strings.Contains(got[0], filepath.Join(home, "memory.md")) {
+		t.Errorf("cut lines = %v, want one naming main's memory.md", got)
+	}
+
+	// The agent's own empty file is its own: no memory section, and no fallback to main.
+	writeFile(filepath.Join(home, "agents", "scout", "memory.md"), "\n")
+	if got := fm.PromptSections(core.PromptBuildOptions{}); len(got) != 0 {
+		t.Errorf("an agent's empty own file gave %d sections: %v", len(got), got)
+	}
+
+	// The user profile follows the same path: main's file, read live.
+	writeFile(filepath.Join(home, "user.md"), "who the user is\n")
+	secs = fm.PromptSections(core.PromptBuildOptions{})
+	if len(secs) != 1 || secs[0].Name != "user profile" {
+		t.Fatalf("user sections = %v, want the one user profile block", secs)
+	}
+	if !strings.Contains(secs[0].Body, "who the user is") {
+		t.Errorf("the user profile body lost main's text: %.160q", secs[0].Body)
 	}
 }
