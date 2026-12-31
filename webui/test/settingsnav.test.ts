@@ -767,6 +767,7 @@ test("every page of the old list stands in a group or under a module", () => {
     "shell",
     "logging",
     "runtime",
+    "tools",
     "desktop",
     "chat",
     "dock",
@@ -1425,7 +1426,8 @@ const FOUR_GROUP_KEYS = [
   "trust.approval.mode", "trust.approval.policy_file", "trust.approval.monitor",
   "trust.approval.judge_fail_closed", "trust.verdict.timeout_s", "trust.levels_file",
   "server.port", "shell", "server.default_workspace", "server.bind", "server.run_timeout",
-  "server.cron_heartbeat_timeout", "logging.enabled", "logging.file", "desktop.instances",
+  "server.cron_heartbeat_timeout", "compaction.max_tool_output",
+  "compaction.max_tool_result_tokens", "logging.enabled", "logging.file", "desktop.instances",
   "desktop.start_minimized", "desktop.minimize_to_tray", "desktop.close_to_tray",
   "http_timeout", "chat.show_thinking", "chat.color_mode", "chat.theme", "chat.appearance",
   "chat.tool_display", "chat.thinking_display", "dock.bottom_width",
@@ -1462,6 +1464,7 @@ const fourGroupFixture = (): SettingGroup[] => {
     ]),
     page("shell", ["shell"]),
     page("logging", ["logging.enabled", "logging.file"]),
+    page("tools", ["compaction.max_tool_output", "compaction.max_tool_result_tokens"]),
     page("runtime", ["http_timeout"]),
     page("desktop", [
       "desktop.instances", "desktop.start_minimized", "desktop.minimize_to_tray",
@@ -1481,8 +1484,12 @@ test("every row of the four groups is marked person or technical, and the mark t
     const mark = ROW_MARKS[key];
     assert.ok(mark === "person" || mark === "technical", `${key} carries one mark`);
   }
+  // the marks are the two named sets; each row lands in exactly one of them
   const technical = FOUR_GROUP_KEYS.filter((k) => ROW_MARKS[k] === "technical");
-  assert.equal(technical.length, 14, "14 technical rows, 19 person rows");
+  const person = FOUR_GROUP_KEYS.filter((k) => ROW_MARKS[k] === "person");
+  assert.deepEqual([...technical, ...person].sort(), [...FOUR_GROUP_KEYS].sort(), "every row is in one set");
+  assert.ok(technical.includes("compaction.max_tool_output"), "a result limit is a technical row");
+  assert.ok(technical.includes("compaction.max_tool_result_tokens"), "a result limit is a technical row");
   assert.equal(isTechnicalRow(knob("store.db_path", "Database file")), true);
   assert.equal(isTechnicalRow(knob("server.port", "Port")), false);
   assert.equal(isTechnicalRow(knob("unmarked.row", "Unmarked")), false, "a row without a mark shows");
@@ -1528,17 +1535,34 @@ test("Technical info off hides every technical row; on shows all rows; the group
     doc.flatMap((s) => s.blocks.flatMap((b) => b.knobs.map((k) => k.key)));
   const shownOff = keysOf(documentFor(nav, { visibility: off }));
   const shownOn = keysOf(documentFor(nav, { visibility: on }));
-  assert.equal(shownOff.length, 19, "Technical info off shows the 19 person rows");
+  const personRows = FOUR_GROUP_KEYS.filter((k) => ROW_MARKS[k] === "person");
+  const technicalRows = FOUR_GROUP_KEYS.filter((k) => ROW_MARKS[k] === "technical");
+  assert.equal(shownOff.length, personRows.length, "Technical info off shows the person rows");
   assert.ok(shownOff.every((k) => ROW_MARKS[k] === "person"), "no technical row shows while the switch is off");
-  assert.equal(shownOn.length, 33, "Technical info on shows every row of the four groups");
-  assert.equal(new Set(shownOn).size, 33, "every row shows once");
+  assert.equal(shownOn.length, FOUR_GROUP_KEYS.length, "Technical info on shows every row of the four groups");
+  assert.equal(new Set(shownOn).size, FOUR_GROUP_KEYS.length, "every row shows once");
+  assert.equal(shownOff.length + technicalRows.length, shownOn.length, "the switch hides exactly the technical rows");
   // the counts beside the groups: off / total, then on / total
   const byId = Object.fromEntries(OMEGA_GROUPS.map((g) => [g.id, g]));
   assert.deepEqual(groupTally(byId["updates"]!, nav, {}, off), { shown: 3, total: 4 });
   assert.deepEqual(groupTally(byId["data"]!, nav, {}, off), { shown: 2, total: 3 });
   assert.deepEqual(groupTally(byId["safety"]!, nav, {}, off), { shown: 3, total: 6 });
-  assert.deepEqual(groupTally(byId["system"]!, nav, {}, off), { shown: 11, total: 20 });
-  assert.deepEqual(groupTally(byId["system"]!, nav, {}, on), { shown: 20, total: 20 });
+  // the system group counts its own pages row by row, so a new page moves the count
+  const systemRows = byId["system"]!.pages.flatMap(
+    (id) => nav.find((c) => c.id === id)?.knobs ?? [],
+  );
+  assert.deepEqual(groupTally(byId["system"]!, nav, {}, on), {
+    shown: systemRows.length,
+    total: systemRows.length,
+  });
+  assert.deepEqual(groupTally(byId["system"]!, nav, {}, off), {
+    shown: systemRows.filter((k) => rowShown(k, off)).length,
+    total: systemRows.length,
+  });
+  assert.ok(
+    byId["system"]!.pages.includes("tools"),
+    "the tool result limits sit on their own page of the system group",
+  );
   // a page's row count reads the same switch
   assert.deepEqual(
     groupPages(byId["data"]!, nav, {}, off).map((p) => p.count),

@@ -670,8 +670,8 @@ func TestToolResultAboveLimitGoesToChatFolder(t *testing.T) {
 	if !strings.Contains(got.Content, wantPath) {
 		t.Fatalf("tool result = %q, want the pointer to name %s", got.Content, wantPath)
 	}
-	if !strings.Contains(got.Content, fmt.Sprintf("(%d bytes)", len(output))) {
-		t.Fatalf("tool result = %q, want the pointer to name the size %d", got.Content, len(output))
+	if !strings.Contains(got.Content, fmt.Sprintf("(%d bytes, %d line", len(output), 1)) {
+		t.Fatalf("tool result = %q, want the pointer to name the size %d and its line count", got.Content, len(output))
 	}
 	saved, err := os.ReadFile(wantPath)
 	if err != nil {
