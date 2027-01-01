@@ -1,7 +1,6 @@
 package verdict
 
 import (
-	"fmt"
 	"net/http"
 	"time"
 
@@ -54,50 +53,5 @@ func Mount(ctx *core.Context, api *agent.ExtensionAPI, cfg Config) (*Hub, error)
 		[]string{}, verdictHandler(hub)); err != nil {
 		return nil, err
 	}
-	if err := api.RegisterPromptSectioner(&verdictSectioner{hub: hub}); err != nil {
-		return nil, err
-	}
 	return hub, nil
-}
-
-const promptSectionOrder = core.PartVerdictCards // core's fixed list seats it after the tools help
-
-type verdictSectioner struct{ hub *Hub }
-
-// PromptSections renders the model guidance for the verdict tool: when to ask (the
-// agent decides, no gate or config) and the block/answer contract. The contract is the
-// verdict.request tool's, so it renders only while that tool is on the wire.
-func (s *verdictSectioner) PromptSections(opts core.PromptBuildOptions) []core.PromptSection {
-	if !opts.ToolEnabled("verdict.request") {
-		return nil
-	}
-	// The expiry clause is the LIVE timer's truth: with no timer configured the card
-	// never expires, and the guidance must not promise an auto-verdict that will not fire.
-	hold := "until they answer or the run is cancelled (no timer is set: the card waits for a human)"
-	if s.hub != nil {
-		if d := s.hub.Timeout(); d > 0 {
-			hold = fmt.Sprintf("until they answer, the card expires (%s default), or the run is cancelled", timerWords(d))
-		}
-	}
-	body := "- verdict: ask the user when a decision materially affects them and you cannot proceed without their input - approval (two options, \"yes\" / \"no\"), a pick between options, a multi-select, or free text (allow_text). It BLOCKS the turn " + hold + " - so ask only when you cannot proceed without them, and decide autonomously for everything else.\n- Prefer concrete options over open questions; give each option a one-line description when the choice needs explaining. Options render as a list, one per row.\n- The verdict returns as JSON: {verdict:\"answer\",option,option_index} | {verdict:\"answer\",options,option_indexes} (multi) | {verdict:\"skip\"} | {verdict:\"expired\"}. Act on it through your normal tools; the card itself executes nothing.\n"
-	return []core.PromptSection{
-		{Name: "verdict cards", Title: "Verdict Cards", Body: body, Order: promptSectionOrder},
-	}
-}
-
-// timerWords renders the configured timer for prompt prose: whole minutes read as
-// minutes, anything else as seconds.
-func timerWords(d time.Duration) string {
-	if d >= time.Minute && d%time.Minute == 0 {
-		m := int(d / time.Minute)
-		if m == 1 {
-			return "1 minute"
-		}
-		return fmt.Sprintf("%d minutes", m)
-	}
-	s := int(d / time.Second)
-	if s == 1 {
-		return "1 second"
-	}
-	return fmt.Sprintf("%d seconds", s)
 }

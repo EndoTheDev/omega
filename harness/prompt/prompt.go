@@ -31,78 +31,79 @@ func (b *PromptBuilder) BuildPrompt(ctx context.Context, opts core.PromptBuildOp
 
 // BuildPromptParts assembles the prompt and reports the parts it wrote, in render order:
 // the list the developer panel's received view splits the prompt into. Only the builder
-// knows where a part begins (three of the nine carry no heading to scan for), so the
-// capture reads this list instead of re-deriving boundaries. The part texts concatenated
-// are the returned prompt, byte for byte.
+// knows where a part begins (most carry no heading to scan for), so the capture reads this
+// list instead of re-deriving boundaries. Every part, the builder's own prose and the
+// capsules' sections alike, takes its seat from core's one fixed list, and the parts render
+// in seat order. The part texts concatenated are the returned prompt, byte for byte.
 func (b *PromptBuilder) BuildPromptParts(_ context.Context, opts core.PromptBuildOptions) (string, []core.PromptPart, bool) {
-	var sb strings.Builder
-	var parts []core.PromptPart
-	// emit renders one part into its own buffer first, so the part's text IS the prompt's
-	// slice of it: the joined parts equal the prompt by construction, never by a second
-	// render that could drift.
-	emit := func(name string, order int, write func(*strings.Builder)) {
-		var pb strings.Builder
-		write(&pb)
-		if pb.Len() == 0 {
+	var built []core.PromptPart
+	// add seats one part: its text, or nothing when the run sends nothing for it.
+	add := func(name string, order int, text string) {
+		if text == "" {
 			return
 		}
-		text := pb.String()
-		sb.WriteString(text)
-		parts = append(parts, core.PromptPart{Name: name, Order: order, Text: text})
+		built = append(built, core.PromptPart{Name: name, Order: order, Text: text})
 	}
-
-	emit("basic instructions", core.PartBasicInstructions, func(w *strings.Builder) {
-		w.WriteString(posture(opts))
-		w.WriteString("\n## Guidelines\n")
-		for _, g := range b.Guidelines(opts) {
-			fmt.Fprintf(w, "- %s\n", g)
-		}
-	})
-
+	// The posture line is the one identity the model has when soul, user and memory are
+	// empty, so it opens the prompt alone.
+	add("basic instructions", core.PartBasicInstructions, posture(opts))
 	if opts.ProjectContext != "" {
-		emit("project instructions", core.PartProjectInstructions, func(w *strings.Builder) {
-			w.WriteString("\n## Project Context\n")
-			w.WriteString(opts.ProjectContext)
-			w.WriteString("\n")
-		})
+		add("project instructions", core.PartProjectInstructions, "\n## Project Context\n"+opts.ProjectContext+"\n")
 	}
-
-	b.writeSections(emit, opts)
-
+	if opts.SoulText != "" {
+		add("soul", core.PartSoul, "\n"+opts.SoulText+"\n")
+	}
+	for _, sec := range b.sections(opts) {
+		if sec.Title != "" {
+			add(partName(sec), sec.Order, "\n## "+sec.Title+"\n"+sec.Body)
+		} else {
+			add(partName(sec), sec.Order, "\n"+sec.Body+"\n")
+		}
+	}
 	// The environment lines describe a world only a shell or a file reader can reach.
 	// With neither on the wire they tell the model about a machine it cannot touch.
 	if opts.ToolsEnabled("shell.run", "files.read", "files.grep", "files.glob") {
-		emit("environment", core.PartEnvironment, func(w *strings.Builder) {
-			w.WriteString("\n## Environment\n")
-			fmt.Fprintf(w, "CWD: %s\n", opts.CWD)
-			fmt.Fprintf(w, "OS: %s\n", runtime.GOOS)
-			fmt.Fprintf(w, "Shell: %s\n", b.shellName())
-		})
-	}
-
-	if opts.SoulText != "" {
-		emit("soul", core.PartSoul, func(w *strings.Builder) {
-			w.WriteString("\n")
-			w.WriteString(opts.SoulText)
-			w.WriteString("\n")
-		})
+		var env strings.Builder
+		fmt.Fprintf(&env, "CWD: %s\n", opts.CWD)
+		fmt.Fprintf(&env, "OS: %s\n", runtime.GOOS)
+		fmt.Fprintf(&env, "Shell: %s\n", b.shellName())
+		add("environment", core.PartEnvironment, "\n## Environment\n"+env.String())
 	}
 	if opts.Custom != "" {
-		emit("custom instructions", core.PartCustom, func(w *strings.Builder) {
-			w.WriteString("\n")
-			w.WriteString(opts.Custom)
-			w.WriteString("\n")
-		})
+		add("custom instructions", core.PartCustom, "\n"+opts.Custom+"\n")
 	}
 	for _, extra := range opts.Append {
-		emit("appended prompt", core.PartAppend, func(w *strings.Builder) {
-			w.WriteString("\n")
-			w.WriteString(extra)
-			w.WriteString("\n")
-		})
+		add("appended prompt", core.PartAppend, "\n"+extra+"\n")
 	}
 
-	return sb.String(), parts, true
+	// Equal seats are legal (the appended prompts share one): a stable sort keeps the
+	// build's order between them, so two runs with the same inputs build the same prompt.
+	sort.SliceStable(built, func(i, j int) bool { return built[i].Order < built[j].Order })
+	var sb strings.Builder
+	for _, p := range built {
+		sb.WriteString(p.Text)
+	}
+	return sb.String(), built, true
+}
+
+// sections collects the PromptSections every contributing capsule offers this run, sorted
+// by seat. A fold that switches a tool off reaches the sectioners through the options, so
+// a capsule that describes that tool renders nothing.
+func (b *PromptBuilder) sections(opts core.PromptBuildOptions) []core.PromptSection {
+	if b.pctx == nil {
+		return nil
+	}
+	var sections []core.PromptSection
+	for _, s := range b.pctx.PromptSectioners {
+		if s == nil {
+			continue
+		}
+		sections = append(sections, s.PromptSections(opts)...)
+	}
+	sort.SliceStable(sections, func(i, j int) bool {
+		return sections[i].Order < sections[j].Order
+	})
+	return sections
 }
 
 // shellName names the shell the run's command tool spawns: the host's live reader of the
@@ -117,39 +118,6 @@ func (b *PromptBuilder) shellName() string {
 		return "cmd.exe"
 	}
 	return "bash"
-}
-
-// writeSections collects PromptSections from every contributing capsule and renders them,
-// one prompt part each.
-func (b *PromptBuilder) writeSections(emit func(name string, order int, write func(*strings.Builder)), opts core.PromptBuildOptions) {
-	if b.pctx == nil {
-		return
-	}
-
-	var sections []core.PromptSection
-	for _, s := range b.pctx.PromptSectioners {
-		if s == nil {
-			continue
-		}
-		sections = append(sections, s.PromptSections(opts)...)
-	}
-	sort.SliceStable(sections, func(i, j int) bool {
-		return sections[i].Order < sections[j].Order
-	})
-
-	for _, sec := range sections {
-		sec := sec
-		emit(partName(sec), sec.Order, func(sb *strings.Builder) {
-			if sec.Title != "" {
-				fmt.Fprintf(sb, "\n## %s\n", sec.Title)
-				sb.WriteString(sec.Body)
-			} else {
-				sb.WriteString("\n")
-				sb.WriteString(sec.Body)
-				sb.WriteString("\n")
-			}
-		})
-	}
 }
 
 // partName is the received view's name for a contributed section: the capsule's own word,
@@ -177,35 +145,4 @@ func posture(opts core.PromptBuildOptions) string {
 		return "You are an AI coding agent with access to tools.\n"
 	}
 	return "You are omega, an AI assistant and coding agent.\n"
-}
-
-// Guidelines returns the default guideline lines rendered under "## Guidelines", gated by
-// the run's fold: a line that names a capability the wire does not carry never renders, so
-// the prose cannot advertise what the tools block left out. A line that names two modules'
-// capabilities splits to name only the ones still on: the files module and the terminal
-// module switch on their own, so the all-on sentence stays whole and a cut one leaves no
-// half-sentence standing.
-func (b *PromptBuilder) Guidelines(opts core.PromptBuildOptions) []string {
-	var out []string
-	readFiles := opts.ToolsEnabled("files.read", "files.grep", "files.glob")
-	runCommands := opts.ToolEnabled("shell.run")
-	switch {
-	case readFiles && runCommands:
-		out = append(out, "Use tools to read files and run commands before making assumptions.")
-	case readFiles:
-		out = append(out, "Use tools to read files before making assumptions.")
-	case runCommands:
-		out = append(out, "Use tools to run commands before making assumptions.")
-	}
-	out = append(out, "Prefer the simplest solution that works. Avoid unnecessary abstraction.")
-	if opts.ToolsEnabled("files.edit", "files.write", "files.batch") {
-		out = append(out, "When editing files, match the existing style and conventions.")
-	}
-	if opts.ToolsEnabled("sessions.search", "sessions.hygiene") {
-		out = append(out, "Never open omega.db directly - the store tools are the interface to the database.")
-	}
-	return append(out,
-		"Report what you did concisely. Do not repeat file contents back.",
-		"If something fails, report the error honestly rather than guessing.",
-	)
 }

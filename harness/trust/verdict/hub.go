@@ -21,8 +21,13 @@ import (
 const DefaultTimeout = 20 * time.Minute
 
 // cardHub is the consumer-side face the tool provider holds (part 3 seam constitution).
+// Timeout reports the configured auto-verdict timer (zero = none): the tool's own
+// description states the hold a card really gets, so the model reads the live timer's
+// truth at the moment it decides to ask, never a prompt line that could promise an
+// expiry the hub will not fire.
 type cardHub interface {
 	Ask(ctx context.Context, card core.QuestionPrompt) (core.QuestionAnswer, error)
+	Timeout() time.Duration
 }
 
 // answerSink is the consumer-side face of the CLI loop's busy-time answering surface.

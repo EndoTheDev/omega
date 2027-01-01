@@ -23,8 +23,13 @@ func TestBuildPromptNoSectioners(t *testing.T) {
 	if prompt == "" {
 		t.Fatal("BuildPrompt returned empty prompt")
 	}
-	if !strings.Contains(prompt, "## Guidelines") {
-		t.Error("prompt missing Guidelines section")
+	// No sectioner: the posture line alone, then the parts the builder itself seats. No
+	// guideline block follows the posture.
+	if !strings.HasPrefix(prompt, "You are an AI coding agent with access to tools.\n") {
+		t.Errorf("prompt does not open with the posture line:\n%s", prompt)
+	}
+	if strings.Contains(prompt, "## Guidelines") {
+		t.Errorf("a prompt with no sectioner still renders a Guidelines block:\n%s", prompt)
 	}
 }
 

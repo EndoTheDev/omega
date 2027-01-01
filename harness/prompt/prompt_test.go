@@ -83,8 +83,6 @@ func TestBuildPrompt(t *testing.T) {
 
 	for _, want := range []string{
 		"You are an AI coding agent",
-		"## Guidelines",
-		"- Use tools to read files",
 		"## Project Context",
 		"This is a test project.",
 		"## Environment",
@@ -117,11 +115,11 @@ func TestBuildPromptSections(t *testing.T) {
 	ctx := &core.Context{
 		PromptSectioners: []core.PromptSectioner{
 			&stubSectioner{sections: []core.PromptSection{
-				{Title: "Second", Body: "second body\n", Order: 20},
-				{Title: "Third", Body: "third body\n", Order: 20},
+				{Title: "Second", Body: "second body\n", Order: core.PartSkills},
+				{Title: "Third", Body: "third body\n", Order: core.PartSkills},
 			}},
 			&stubSectioner{sections: []core.PromptSection{
-				{Body: "raw block\n", Order: 10},
+				{Body: "raw block\n", Order: core.PartMemory},
 			}},
 		},
 	}
@@ -141,11 +139,13 @@ func TestBuildPromptSections(t *testing.T) {
 		}
 	}
 
+	// The seats interleave: the memory seat (20) stands before the Environment block
+	// (30), which stands before the two skills-seat sections (40, tiebreak by mount).
 	rawIdx := strings.Index(prompt, "raw block")
 	secondIdx := strings.Index(prompt, "## Second")
 	thirdIdx := strings.Index(prompt, "## Third")
 	envIdx := strings.Index(prompt, "## Environment")
-	if !(rawIdx < secondIdx && secondIdx < thirdIdx && thirdIdx < envIdx) {
+	if !(rawIdx < envIdx && envIdx < secondIdx && secondIdx < thirdIdx) {
 		t.Errorf("section order wrong:\n%s", prompt)
 	}
 }
@@ -160,6 +160,9 @@ func TestBuildPromptPartsJoinToThePrompt(t *testing.T) {
 				{Name: "memory", Body: "memory body\n", Order: core.PartMemory},
 			}},
 			&stubSectioner{sections: []core.PromptSection{
+				{Name: "user profile", Body: "profile body\n", Order: core.PartUserProfile},
+			}},
+			&stubSectioner{sections: []core.PromptSection{
 				{Title: "Second", Body: "second body\n", Order: core.PartSkills},
 			}},
 		},
@@ -168,8 +171,10 @@ func TestBuildPromptPartsJoinToThePrompt(t *testing.T) {
 	opts := core.PromptBuildOptions{
 		CWD:            "/test/cwd",
 		ProjectContext: "# AGENTS.md\n\nproject rules\n",
+		SoulText:       "Soul line.",
 		Custom:         "Tone: terse.",
 		Append:         []string{"first extra", "second extra"},
+		Extensions:     optsWithTools("shell.run").Extensions,
 	}
 	prompt, parts, ok := b.BuildPromptParts(context.Background(), opts)
 	if !ok {
@@ -192,9 +197,11 @@ func TestBuildPromptPartsJoinToThePrompt(t *testing.T) {
 	if joined.String() != prompt {
 		t.Fatalf("the parts rejoin to %d bytes, the prompt is %d - the split is not byte-identical", joined.Len(), len(prompt))
 	}
-	// The order is the build's: basic, project, memory, skills, environment, custom, the
-	// two appended prompts. `second` is the fallback name a titled section gets.
-	want := []string{"basic instructions", "project instructions", "memory", "second", "environment", "custom instructions", "appended prompt", "appended prompt"}
+	// The order is the fixed list's: the posture, the project rules, soul, the parts that
+	// describe the agent (user profile, memory), then the machine and the toolset
+	// (environment, skills), then the operator's text. `second` is the fallback name a
+	// titled section gets.
+	want := []string{"basic instructions", "project instructions", "soul", "user profile", "memory", "environment", "second", "custom instructions", "appended prompt", "appended prompt"}
 	got := make([]string, 0, len(parts))
 	for _, p := range parts {
 		got = append(got, p.Name)
@@ -202,10 +209,10 @@ func TestBuildPromptPartsJoinToThePrompt(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("part order = %v, want %v", got, want)
 	}
-	// The project instructions sit between the basic instructions and memory (the render
-	// order, not the design table's seat).
-	if got := indexOfPart(parts, "project instructions"); got <= indexOfPart(parts, "basic instructions") || got >= indexOfPart(parts, "memory") {
-		t.Errorf("project instructions at %d, want between basic instructions and memory", got)
+	// The project instructions sit straight after the posture line: the folder's rules are
+	// read first, before any part that describes the agent.
+	if got := indexOfPart(parts, "project instructions"); got != indexOfPart(parts, "basic instructions")+1 {
+		t.Errorf("project instructions at %d, want straight after the posture line", got)
 	}
 	// Every part's text is the prompt's own slice, at its seat.
 	at := 0
@@ -288,8 +295,8 @@ func TestBuildPromptNilContext(t *testing.T) {
 	if !ok {
 		t.Fatal("BuildPrompt returned ok=false")
 	}
-	if !strings.Contains(prompt, "## Guidelines") {
-		t.Error("prompt missing Guidelines section")
+	if !strings.HasPrefix(prompt, "You are an AI coding agent with access to tools.\n") {
+		t.Errorf("prompt does not open with the posture line:\n%s", prompt)
 	}
 	if strings.Contains(prompt, "## Tools") {
 		t.Error("prompt renders Tools with nil context")
@@ -318,21 +325,19 @@ var (
 	dateAnywhere = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}\b`)
 )
 
-// TestBuildPromptFoldedGuidelines pins the guideline half of the prose law: a line that
-// names a folded capability never renders, and the opening posture stops claiming tools
-// once the inventory carries none.
-func TestBuildPromptFoldedGuidelines(t *testing.T) {
+// TestBuildPromptFoldedPosture pins the posture's half of the fold law: a fold that
+// leaves no callable tool drops the "access to tools" claim, and the prompt carries no
+// guideline line that could name a tool the run cannot call.
+func TestBuildPromptFoldedPosture(t *testing.T) {
 	b := NewPromptBuilder(&core.Context{})
 	exts := []core.ExtensionInfo{{
 		Name: "tools",
 		ToolList: []core.ToolInfo{
 			{Name: "files.read", Description: "Read a file."},
-			{Name: "files.edit", Description: "Edit a file."},
 			{Name: "shell.run", Description: "Run a command."},
-			{Name: "sessions.search", Description: "Search sessions."},
 		},
 	}}
-	fold := []string{"files.read", "files.grep", "files.glob", "files.write", "files.edit", "files.batch", "shell.run", "sessions.search", "sessions.hygiene"}
+	fold := []string{"files.read", "shell.run"}
 	prompt, ok := b.BuildPrompt(context.Background(), core.PromptBuildOptions{
 		CWD:           "/test/cwd",
 		Extensions:    core.StampDisabledTools(exts, fold),
@@ -341,64 +346,21 @@ func TestBuildPromptFoldedGuidelines(t *testing.T) {
 	if !ok {
 		t.Fatal("BuildPrompt returned ok=false")
 	}
-	for _, banned := range []string{"access to tools", "Use tools to read files", "When editing files", "store tools"} {
-		if strings.Contains(prompt, banned) {
-			t.Errorf("fully folded prompt still claims %q:\n%s", banned, prompt)
-		}
-	}
-	for _, want := range []string{"You are omega, an AI assistant and coding agent.", "- Prefer the simplest solution that works."} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("fully folded prompt missing %q:\n%s", want, prompt)
-		}
+	if !strings.HasPrefix(prompt, "You are omega, an AI assistant and coding agent.\n") {
+		t.Errorf("fully folded prompt does not open with the no-tools posture:\n%s", prompt)
 	}
 	if strings.Contains(prompt, "## Environment") {
 		t.Errorf("fully folded prompt still carries the Environment section:\n%s", prompt)
 	}
-
-	// A partial fold drops only the lines that name the folded family: the whole files
-	// write family and the store go, the file readers and the shell stay.
-	partial := []string{"files.write", "files.edit", "files.batch", "sessions.search", "sessions.hygiene"}
-	prompt, _ = b.BuildPrompt(context.Background(), core.PromptBuildOptions{
-		CWD:           "/test/cwd",
-		Extensions:    core.StampDisabledTools(exts, partial),
-		DisabledTools: partial,
-	})
-	if strings.Contains(prompt, "When editing files") {
-		t.Error("files tools folded but the editing guideline still renders")
-	}
-	if strings.Contains(prompt, "store tools") {
-		t.Error("store tools folded but the omega.db guideline still renders")
-	}
-	if !strings.Contains(prompt, "Use tools to read files and run commands") {
-		t.Error("shell.run is still on the wire, want the read/run guideline kept")
+	if strings.Contains(prompt, "Use tools to") {
+		t.Errorf("fully folded prompt still tells the model to use tools:\n%s", prompt)
 	}
 }
 
-// TestGuidelines returns the expected guideline lines on an unfolded run.
-func TestGuidelines(t *testing.T) {
-	b := NewPromptBuilder(&core.Context{})
-	g := b.Guidelines(core.PromptBuildOptions{})
-	if len(g) != 6 {
-		t.Fatalf("Guidelines() returned %d lines, want 6", len(g))
-	}
-	for i, want := range []string{
-		"Use tools to read files and run commands before making assumptions.",
-		"Prefer the simplest solution that works. Avoid unnecessary abstraction.",
-		"When editing files, match the existing style and conventions.",
-		"Never open omega.db directly - the store tools are the interface to the database.",
-		"Report what you did concisely. Do not repeat file contents back.",
-		"If something fails, report the error honestly rather than guessing.",
-	} {
-		if g[i] != want {
-			t.Errorf("Guidelines()[%d] = %q, want %q", i, g[i], want)
-		}
-	}
-}
-
-// TestDefaultBuilderRendersEachGuidelineOnce pins the composition across both layers: the
-// default builder already renders "## Guidelines", so a run through the loop must not show
-// any of those lines a second time under "## Extension Guidelines".
-func TestDefaultBuilderRendersEachGuidelineOnce(t *testing.T) {
+// TestDefaultBuilderReachesTheWireUnchanged pins the composition across both layers: a
+// run through the loop sends the default builder's prompt as the system message, and
+// nothing else lands on the wire - no block of the loop's own, no second copy of a line.
+func TestDefaultBuilderReachesTheWireUnchanged(t *testing.T) {
 	b := NewPromptBuilder(&core.Context{})
 	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "ok"},
@@ -433,18 +395,18 @@ func TestDefaultBuilderRendersEachGuidelineOnce(t *testing.T) {
 	if !ok {
 		t.Fatalf("first message = %T, want core.System", provider.LastMessages[0])
 	}
-
-	guidelines := b.Guidelines(core.PromptBuildOptions{})
-	if len(guidelines) == 0 {
-		t.Fatal("the default builder returned no guidelines - this pin would prove nothing")
+	built, _, ok := b.BuildPromptParts(context.Background(), core.PromptBuildOptions{})
+	if !ok {
+		t.Fatal("BuildPromptParts returned ok=false")
 	}
-	for _, g := range guidelines {
-		if n := strings.Count(sys.Content, "- "+g+"\n"); n != 1 {
-			t.Errorf("guideline %q rendered %d times, want 1:\n%s", g, n, sys.Content)
-		}
+	if sys.Content != built {
+		t.Errorf("the wire's system text differs from the built prompt:\n--- wire ---\n%s\n--- built ---\n%s", sys.Content, built)
 	}
-	if strings.Contains(sys.Content, "## Extension Guidelines") {
-		t.Errorf("default builder still gets an extension-guidelines block appended:\n%s", sys.Content)
+	if !strings.HasPrefix(sys.Content, "You are an AI coding agent with access to tools.\n") {
+		t.Errorf("the wire's system text does not open with the posture line:\n%s", sys.Content)
+	}
+	if strings.Contains(sys.Content, "## Guidelines") || strings.Contains(sys.Content, "## Extension Guidelines") {
+		t.Errorf("a guidelines block reached the wire:\n%s", sys.Content)
 	}
 }
 

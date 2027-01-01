@@ -226,23 +226,6 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		} else if extPrompt, built := opts.PromptBuilder.BuildPrompt(ctx, build); built {
 			prompt = extPrompt
 		}
-		if prompt != "" {
-			if extra := unrenderedGuidelines(prompt, opts.PromptBuilder.Guidelines(build)); len(extra) > 0 {
-				var tail strings.Builder
-				tail.WriteString("\n## Extension Guidelines\n")
-				for _, g := range extra {
-					tail.WriteString("- " + g + "\n")
-				}
-				prompt += tail.String()
-				if promptParts != nil {
-					promptParts = append(promptParts, core.PromptPart{
-						Name:  "extension guidelines",
-						Order: core.PartExtensionGuidelines,
-						Text:  tail.String(),
-					})
-				}
-			}
-		}
 	}
 	if prompt != "" {
 		messages = append([]core.Message{core.NewSystem(prompt)}, messages...)
@@ -1006,21 +989,6 @@ func answerSlot(messages []core.Message, toolCallID string) (int, bool) {
 		}
 	}
 	return -1, false
-}
-
-// unrenderedGuidelines returns the builder's guidelines the built prompt does not already
-// carry as a "- <line>" bullet. BuildPrompt owns the "## Guidelines" block, so a builder that
-// renders its own lines there (the default one does) must not get them a second time under
-// "## Extension Guidelines"; a third-party builder's extra lines still land.
-func unrenderedGuidelines(prompt string, guidelines []string) []string {
-	var extra []string
-	for _, g := range guidelines {
-		if g == "" || strings.Contains(prompt, "- "+g+"\n") {
-			continue
-		}
-		extra = append(extra, g)
-	}
-	return extra
 }
 
 // defaultYieldTimeout caps a dispatched yield-class call's wall clock when the host carries no

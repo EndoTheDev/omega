@@ -301,10 +301,11 @@ boundary and trust.
 
 ## The system prompt
 
-The prompt is built per run, never stored. Its parts: the posture line,
-the Guidelines, the Project Context (trust-gated AGENTS.md files), the
-capsule sections in `PromptSection.Order` order, the Environment block,
-and the agent's own text from `soul.md` in the omega home, read at each run.
+The prompt is built per run, never stored. Its parts, in order: the posture line,
+the Project Context (trust-gated AGENTS.md files), the agent's own text from
+`soul.md` in the omega home, read at each run, then the capsule sections in seat
+order: the user profile, the memory, the Environment block, the tools and the
+skills.
 config.yaml is its only editor for the other parts: there is no in-agent dump of the assembled prompt.
 
 ## Session hygiene

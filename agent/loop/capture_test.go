@@ -88,11 +88,11 @@ func TestCapturePromptPartsJoinToTheSystemText(t *testing.T) {
 	// A part set with no heading to scan for (memory) beside titled ones: the split comes
 	// from the builder's list, so a heading-less part survives it.
 	parts := []core.PromptPart{
-		{Name: "basic instructions", Order: core.PartBasicInstructions, Text: "You are an AI coding agent with access to tools.\n\n## Guidelines\n- Report what you did concisely.\n"},
-		{Name: "memory", Order: core.PartMemory, Text: "\n══════════\nMEMORY (notes) [3% - 40/2,200 chars]\n══════════\nPrefers terse answers.\n"},
+		{Name: "basic instructions", Order: core.PartBasicInstructions, Text: "You are an AI coding agent with access to tools.\n"},
 		{Name: "user profile", Order: core.PartUserProfile, Text: "\n══════════\nUSER PROFILE (who) [1% - 9/1,375 chars]\n══════════\nLives in BKK.\n"},
-		{Name: "skills", Order: core.PartSkills, Text: "\n## Available Skills\n- alpha: does the first thing\n"},
+		{Name: "memory", Order: core.PartMemory, Text: "\n══════════\nMEMORY (notes) [3% - 40/2,200 chars]\n══════════\nPrefers terse answers.\n"},
 		{Name: "environment", Order: core.PartEnvironment, Text: "\n## Environment\nCWD: /work/os\nOS: linux\nShell: bash\n"},
+		{Name: "skills", Order: core.PartSkills, Text: "\n## Available Skills\n- alpha: does the first thing\n"},
 	}
 	var prompt strings.Builder
 	for _, p := range parts {

@@ -10,17 +10,14 @@ import (
 
 // stubPromptBuilder satisfies PromptBuilder for testing.
 type stubPromptBuilder struct {
-	prompt     string
-	guidelines []string
-	called     bool
+	prompt string
+	called bool
 }
 
 func (s *stubPromptBuilder) BuildPrompt(_ context.Context, _ core.PromptBuildOptions) (string, bool) {
 	s.called = true
 	return s.prompt, s.prompt != ""
 }
-
-func (s *stubPromptBuilder) Guidelines(_ core.PromptBuildOptions) []string { return s.guidelines }
 
 // stubLogger satisfies LoggerProvider for testing.
 type stubLogger struct {
@@ -46,7 +43,7 @@ func TestNewFromContextFull(t *testing.T) {
 	prov := &stubProvider{name: "full-model"}
 	comp := stubCompactor{}
 	loop := testLoop{}
-	pb := &stubPromptBuilder{prompt: "system prompt", guidelines: []string{"g1"}}
+	pb := &stubPromptBuilder{prompt: "system prompt"}
 	logger := &stubLogger{}
 	tp := stubToolProvider{tools: map[string]core.Tool{"alpha": {
 		Description: "alpha",

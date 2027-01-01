@@ -13,7 +13,7 @@ import (
 // runForPrompt runs one turn with a recording prompt builder and returns it.
 func runForPrompt(t *testing.T, ctx context.Context, infos []core.ExtensionInfo, fold []string) *mockPromptBuilder {
 	t.Helper()
-	pb := &mockPromptBuilder{prompt: "system", guidelines: []string{"guideline"}}
+	pb := &mockPromptBuilder{prompt: "system"}
 	provider := testutil.New[agent.Provider]("test",
 		core.ResponseChunk{Type: "response_chunk", Content: "hi"},
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
@@ -54,9 +54,6 @@ func TestPromptCarriesTheToolFold(t *testing.T) {
 
 	if len(pb.lastOpts.DisabledTools) != 1 || pb.lastOpts.DisabledTools[0] != "shell.run" {
 		t.Fatalf("prompt fold = %v, want [shell.run]", pb.lastOpts.DisabledTools)
-	}
-	if len(pb.guideOpts.DisabledTools) != 1 || pb.guideOpts.DisabledTools[0] != "shell.run" {
-		t.Fatalf("guidelines fold = %v, want [shell.run] (the same build options)", pb.guideOpts.DisabledTools)
 	}
 	stamped := map[string]bool{}
 	for _, ext := range pb.lastOpts.Extensions {

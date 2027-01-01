@@ -1084,11 +1084,11 @@ for line in sys.stdin:
 // The two mounts are the proof:
 //
 //  1. WITH verdict: the seam is mounted, the registry carries the
-//     verdict tool with its request sub-action, a real verdict
-//     BLOCKS the turn and the first answer through the seam resolves
-//     it (the very path the /verdicts POST and the /verdict command
-//     share), and the Verdict Cards prompt section rides the
-//     sectioner seam.
+//     verdict tool whose description carries the card's contract, a
+//     real verdict BLOCKS the turn and the first answer through the
+//     seam resolves it (the very path the /verdicts POST and the
+//     /verdict command share), and no prompt section rides the
+//     sectioner seam for it.
 //  2. WITHOUT verdict: the seam is nil (the /verdicts routes fall
 //     through to their 501 guard), no verdict tool, no /verdict
 //     command, no Verdict Cards prompt block, no canvas panel or
@@ -1124,24 +1124,30 @@ func TestTrustVerdictsMountProof(t *testing.T) {
 		t.Fatalf("mount all: %v", err)
 	}
 	proofResolve(t, ctx, "verdicts")
-	t.Log("PROOF mount=full: seam mounted (the verdicts offer), tool + command + prompt section from the same Mount")
-
-	foundCardsBlock := false
-	for _, ps := range ctx.PromptSectioners {
-		for _, s := range ps.PromptSections(core.PromptBuildOptions{}) {
-			if s.Title == "Verdict Cards" && strings.Contains(s.Body, "verdict") {
-				foundCardsBlock = true
-			}
-		}
-	}
-	if !foundCardsBlock {
-		t.Fatal("FULL MOUNT: the Verdict Cards prompt section is missing")
-	}
+	t.Log("PROOF mount=full: seam mounted (the verdicts offer), tool + command from the same Mount")
 
 	// the tool face: the registry carries the dotted verdict.request tool and a real.
 	verdictTool, err := pluginTool(ctx, "verdict.request")
 	if err != nil {
 		t.Fatalf("FULL MOUNT: the verdict.request tool is missing from the registry: %v", err)
+	}
+	// The card's contract ships with the tool, not as a prompt section: the
+	// description states the block, the wait and the answer shapes.
+	for _, ps := range ctx.PromptSectioners {
+		for _, s := range ps.PromptSections(core.PromptBuildOptions{}) {
+			if s.Title == "Verdict Cards" {
+				t.Fatalf("FULL MOUNT: a Verdict Cards prompt section rides the sectioner seam: %.120q", s.Body)
+			}
+		}
+	}
+	var verdictDesc string
+	for _, tp := range ctx.ToolProviders {
+		if tool, ok := tp.Tools()["verdict.request"]; ok && tool.AliasOf == "" {
+			verdictDesc = tool.Description
+		}
+	}
+	if !strings.Contains(verdictDesc, "BLOCKS the turn") || !strings.Contains(verdictDesc, "{verdict:\"expired\"}") {
+		t.Fatalf("FULL MOUNT: the verdict.request description does not carry the block and answer contract: %q", verdictDesc)
 	}
 	type toolResult struct {
 		res string
@@ -1298,7 +1304,7 @@ func TestTrustVerdictsMountProof(t *testing.T) {
 // rides it.
 // The two mounts are the proof:
 //
-// 1. WITH trust: the seam is mounted and the gate answers through it
+//  1. WITH trust: the seam is mounted and the gate answers through it
 //     an untrusted project under a noninteractive run loads no context
 //     (skip + warning, the run/serve path), the approve path persists
 //     the project root into trust.yaml and returns the AGENTS.md text,
@@ -1387,16 +1393,16 @@ func TestTrustRemovalProof(t *testing.T) {
 	if !foundVerdictCommand {
 		t.Fatal("FULL MOUNT: no /verdict command - the cards' answer surface rides the module")
 	}
-	titles := map[string]bool{}
+	// The trust capsule ships no prompt section: the gate's rule rides the refusal text,
+	// the card's contract rides the tool description. No sectioner may stand in for either.
 	for _, ps := range ctx.PromptSectioners {
 		for _, s := range ps.PromptSections(core.PromptBuildOptions{}) {
-			titles[s.Title] = true
+			if s.Title == "Approval Gate" || s.Title == "Verdict Cards" {
+				t.Fatalf("FULL MOUNT: a trust prompt section still ships: %q", s.Title)
+			}
 		}
 	}
-	if !titles["Approval Gate"] || !titles["Verdict Cards"] {
-		t.Fatalf("FULL MOUNT: prompt sections = %v, want the guard's and the cards' blocks", titles)
-	}
-	t.Log("PROOF merged surface: trust + approvals + verdicts seams, verdict.request, /verdict and both prompt blocks from the one Mount")
+	t.Log("PROOF merged surface: trust + approvals + verdicts seams, verdict.request and /verdict from the one Mount; no prompt section ships, the tools carry their own contracts")
 	canvas, err := agent.NewCanvas(ctx, nil)
 	if err != nil {
 		t.Fatalf("canvas: %v", err)
@@ -1684,7 +1690,7 @@ func TestTerminalRemovalProof(t *testing.T) {
 //  1. SMART/MANUAL (default): the seam is mounted (ctx.Approvals),
 //     the Approval Gate prompt section ships from the plugin, and no
 //     other plugin Requires "approvals".
-// 2. MODE OFF: the seam is nil and the prompt section is absent
+//  2. MODE OFF: the seam is nil and the prompt section is absent
 //     provably zero-cost: the loop consults nothing, no audit
 //     file is created, no calls or rows exist.
 //  3. REMOVED: the module is out of buildPlugins - the seam is nil,
@@ -1715,18 +1721,19 @@ func TestTrustGuardMountProof(t *testing.T) {
 	if ctx.Services().Resolve("approvals") == nil {
 		t.Fatal("FULL MOUNT: approvals seam nil - capsule did not mount")
 	}
-	foundGate := false
+	// The guard ships no prompt section: the rule the section carried rides the
+	// refusal text the gate returns at the moment a call is refused.
 	for _, ps := range ctx.PromptSectioners {
 		for _, s := range ps.PromptSections(core.PromptBuildOptions{}) {
-			if s.Title == "Approval Gate" && strings.Contains(s.Body, "approval") {
-				foundGate = true
+			if s.Title == "Approval Gate" {
+				t.Fatalf("FULL MOUNT: the Approval Gate prompt section still ships from the capsule's Mount: %.120q", s.Body)
 			}
 		}
 	}
-	if !foundGate {
-		t.Fatal("FULL MOUNT: the Approval Gate prompt section is absent from the capsule's Mount")
+	if help := core.IntentHelp; !strings.Contains(help, "intent") && !strings.Contains(help, "One line in plain words") {
+		t.Fatalf("FULL MOUNT: the intent field's help no longer states the rule: %q", help)
 	}
-	t.Log("PROOF mount=full: seam mounted (ctx.Approvals), prompt section from the same Mount, default mode manual")
+	t.Log("PROOF mount=full: seam mounted (ctx.Approvals), the refusal text and the intent help carry the rule, default mode manual")
 
 	offCfg := DefaultConfig()
 	offCfg.Trust.Approval.Mode = "off"
@@ -1787,6 +1794,7 @@ func TestTrustGuardMountProof(t *testing.T) {
 //  2. shell.run/list/read/kill register through the additive tools
 //     seam and answer a real round-trip: run a sleeper, address it from
 //     the list, tail its live log, kill it by id, and read the log
+//
 // AFTER the exit - post-mortem retention,.
 func TestShellDomainIsTheOnlyCommandSurface(t *testing.T) {
 	t.Setenv("OMEGA_HOME", t.TempDir())

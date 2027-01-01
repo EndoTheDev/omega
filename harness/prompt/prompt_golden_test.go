@@ -204,7 +204,7 @@ func TestPromptToolsFoldDropsSections(t *testing.T) {
 	if !ok {
 		t.Fatal("BuildPrompt returned ok=false")
 	}
-	for _, want := range []string{"## Available Skills", "Call skills.read", "access to tools", "- Use tools to read files"} {
+	for _, want := range []string{"## Available Skills", "Call skills.read", "access to tools"} {
 		if !strings.Contains(on, want) {
 			t.Errorf("unfolded prompt missing %q\n--- prompt ---\n%s", want, on)
 		}
@@ -228,7 +228,7 @@ func TestPromptToolsFoldDropsSections(t *testing.T) {
 	if !ok {
 		t.Fatal("BuildPrompt returned ok=false")
 	}
-	for _, banned := range []string{"## Available Skills", "skills.read", "## Approval Gate", "## Tools", "- files.read", "access to tools", "Use tools to read files", "store tools", "## Environment"} {
+	for _, banned := range []string{"## Available Skills", "skills.read", "## Tools", "- files.read", "access to tools", "Use tools to read files", "store tools", "## Environment"} {
 		if strings.Contains(off, banned) {
 			t.Errorf("fully folded prompt still carries %q\n--- prompt ---\n%s", banned, off)
 		}
@@ -328,5 +328,41 @@ func TestPromptEnvironmentGate(t *testing.T) {
 				t.Errorf("%s: %q present = %v, want %v\n--- prompt ---\n%s", tc.name, want, got, tc.want, prompt)
 			}
 		}
+	}
+}
+
+// TestPromptCarriesNoRuleBlock pins the prompt's shape on the production capsule set: the
+// three rule blocks are gone. The guidelines list repeated soul, user and memory; the
+// verdict cards block and the approval rule block describe tools whose own descriptions
+// and error texts carry the rule where the model reads it, at the moment of use.
+func TestPromptCarriesNoRuleBlock(t *testing.T) {
+	dir := t.TempDir()
+	skillDir := filepath.Join(dir, "skills")
+	memCfg := memory.Config{
+		Enabled:              true,
+		UserProfileEnabled:   true,
+		CharLimit:            2200,
+		UserProfileCharLimit: 2200,
+		File:                 filepath.Join(dir, "memory.md"),
+		UserProfileFile:      filepath.Join(dir, "user.md"),
+	}
+	seedMemory(t, memCfg)
+	ctx := wireContext(t, skillDir, memCfg)
+	prompt, ok := ctx.Services().Resolve("prompt").(agent.PromptBuilder).BuildPrompt(context.Background(), fullOpts(ctx))
+	if !ok {
+		t.Fatal("BuildPrompt returned ok=false")
+	}
+	for _, banned := range []string{"## Guidelines", "## Verdict Cards", "## Approval Gate", "## Extension Guidelines"} {
+		if strings.Contains(prompt, banned) {
+			t.Errorf("the built prompt still carries %q:\n%s", banned, prompt)
+		}
+	}
+	if !strings.HasPrefix(prompt, "You are an AI coding agent with access to tools.\n") {
+		t.Errorf("the built prompt does not open with the posture line:\n%s", prompt)
+	}
+	// The posture line is alone: the next part begins with a blank line, never a heading
+	// the posture used to carry.
+	if !strings.HasPrefix(prompt, "You are an AI coding agent with access to tools.\n\n") {
+		t.Errorf("the posture line is not alone at the top:\n%s", prompt)
 	}
 }
