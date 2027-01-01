@@ -329,3 +329,18 @@ func TestMixedClaimStripsUntilEveryTokenIsBacked(t *testing.T) {
 		t.Errorf("fully-backed mixed claim uncited: %q", out)
 	}
 }
+
+// TestWakeReportSinkHandsOverItsInnerSink: the run reaches the sink that answers a
+// save's busy question through the wrapper. Without the handover, every failed save in a
+// wake run reads as damage and a locked store ends the run.
+func TestWakeReportSinkHandsOverItsInnerSink(t *testing.T) {
+	inner := &captureSink{}
+	wrapped := &wakeReportSink{inner: inner}
+	w, ok := agent.TurnSink(wrapped).(agent.TurnSinkWrapper)
+	if !ok {
+		t.Fatalf("the wake report wrapper does not hand over its inner sink: %T", wrapped)
+	}
+	if w.InnerTurnSink() != agent.TurnSink(inner) {
+		t.Fatalf("the handover returns another sink than the one it shapes for: %T", w.InnerTurnSink())
+	}
+}

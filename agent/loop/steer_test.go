@@ -7,6 +7,7 @@ package loop
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -20,9 +21,9 @@ import (
 // steerFeedOf hands out queued deliveries batch by batch, and records how many calls the
 // loop made (the boundary count).
 type steerFeedOf struct {
-	mu     sync.Mutex
+	mu      sync.Mutex
 	batches [][]agent.SteerDelivery
-	calls  int
+	calls   int
 }
 
 func (f *steerFeedOf) feed() []agent.SteerDelivery {
@@ -389,4 +390,59 @@ func sinkHas(s *memSink, text string) bool {
 		}
 	}
 	return false
+}
+
+// TestRunEndsOnAFailedSteerResultSave: a settled call's result the store cannot take ends
+// the run at the boundary, and the model never sees that result.
+func TestRunEndsOnAFailedSteerResultSave(t *testing.T) {
+	provider := testutil.NewScripts[agent.Provider]("test",
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "one"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "never"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+	)
+	ledger := agent.NewMemYieldLedger()
+	if err := ledger.Register(agent.PendingCall{SessionID: "s1", CallID: "c1", ToolName: "echo", DispatchedAt: core.NowISO()}); err != nil {
+		t.Fatalf("register pending call: %v", err)
+	}
+	assistant := core.NewAssistant("")
+	assistant.ToolCalls = []core.ToolCall{{ID: "c1", Name: "echo"}}
+	feed := &steerFeedOf{batches: [][]agent.SteerDelivery{
+		nil,
+		{{ID: "w1", Message: core.NewYieldResult("async:ok", "c1", false, false)}},
+	}}
+	sink := &yieldResultFailingSink{err: errors.New("disk I/O error")}
+	opts := agent.LoopOptions{
+		Provider:    provider,
+		YieldLedger: ledger,
+		Messages:    []core.Message{core.NewUser("go"), assistant},
+		Steer:       feed.feed,
+		Events:      make(chan core.Event, 64),
+	}
+	ctx := agent.WithSessionID(agent.WithTurnSink(context.Background(), sink), "s1")
+	events := runLoopEvents(t, ctx, opts)
+	ends := agentEnds(events)
+	if len(ends) != 1 {
+		t.Fatalf("agent_end count = %d, want 1: %+v", len(ends), ends)
+	}
+	if ends[0].FinishReason != "error" || !strings.Contains(ends[0].Error, "steer result") {
+		t.Fatalf("end = %+v, want one error that names the steer result save", ends[0])
+	}
+	if provider.Calls() != 1 {
+		t.Fatalf("provider calls = %d, want 1: the run must end before the result is answered", provider.Calls())
+	}
+}
+
+// yieldResultFailingSink fails every settled result's save and takes every other message.
+type yieldResultFailingSink struct{ err error }
+
+func (s *yieldResultFailingSink) AppendTurnMessage(_ context.Context, msg core.Message) error {
+	if _, ok := msg.(core.YieldResult); ok {
+		return s.err
+	}
+	return nil
 }

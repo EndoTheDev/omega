@@ -250,6 +250,14 @@ type StorePinger interface {
 	Ping(ctx context.Context) error
 }
 
+// StoreSaveClassifier is the optional surface that says whether a failed save is only a
+// lock wait. The loop ends a run on a failed save; a busy or locked store is not damage,
+// so a save that failed on it logs and goes on, and every other failure ends the run.
+type StoreSaveClassifier interface {
+	// IsBusySaveError reports whether err is a store lock refusal (busy or locked).
+	IsBusySaveError(err error) bool
+}
+
 // DurableQuestion is one question card a session's transcript holds, with the answer the
 // transcript recorded beside it (nil = the card still waits). Prompt carries the card's
 // ORIGINAL issued time and the CallID of the tool call that asked, so a restarted host can

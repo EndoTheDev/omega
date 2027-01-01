@@ -114,3 +114,9 @@ func (s *storeTurnSink) AppendTurnMessage(ctx context.Context, msg core.Message)
 	}
 	return s.store.AppendMessage(ctx, s.sessionID, msg)
 }
+
+// IsBusySaveError hands the busy question to the store the sink writes through.
+func (s *storeTurnSink) IsBusySaveError(err error) bool {
+	c, ok := s.store.(StoreSaveClassifier)
+	return ok && c.IsBusySaveError(err)
+}

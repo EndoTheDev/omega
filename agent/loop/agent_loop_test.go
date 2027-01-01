@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -880,3 +881,272 @@ func TestLoopNormalModeKeepsTheSelectedTools(t *testing.T) {
 		}
 	}
 }
+
+// failingSink persists nothing and answers every save with one error.
+type failingSink struct{ err error }
+
+func (s *failingSink) AppendTurnMessage(context.Context, core.Message) error {
+	return s.err
+}
+
+// TestRunEndsOnAFailedSave: a save the store cannot take ends the run with an error the
+// chat can show, before the provider is asked for a second turn.
+func TestRunEndsOnAFailedSave(t *testing.T) {
+	boom := errors.New("disk I/O error")
+	ctx := agent.WithTurnSink(context.Background(), &failingSink{err: boom})
+	prov := testutil.NewScripts[agent.Provider]("test", []core.ProviderStreamEvent{
+		core.ResponseChunk{Type: "response_chunk", Content: "one"},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	}, []core.ProviderStreamEvent{
+		core.ResponseChunk{Type: "response_chunk", Content: "two"},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	})
+	events := make(chan core.Event, 64)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = Loop{}.Run(ctx, agent.LoopOptions{
+			Provider: prov,
+			Messages: []core.Message{core.NewUser("hi")},
+			Events:   events,
+		})
+		close(events)
+	}()
+	var ends []core.AgentEnd
+	for e := range events {
+		if end, ok := e.(core.AgentEnd); ok {
+			ends = append(ends, end)
+		}
+	}
+	<-done
+	if len(ends) != 1 {
+		t.Fatalf("agent_end count = %d, want 1: %+v", len(ends), ends)
+	}
+	if ends[0].FinishReason != "error" {
+		t.Fatalf("finish reason = %q, want error", ends[0].FinishReason)
+	}
+	if !strings.Contains(ends[0].Error, "disk I/O error") {
+		t.Fatalf("error does not name the cause: %q", ends[0].Error)
+	}
+	if got := prov.Calls(); got != 1 {
+		t.Fatalf("provider calls = %d, want 1: the run must end before a second turn", got)
+	}
+}
+
+// TestRunEndsOnAFailedInputSave: the run's own input is the first save. When the store
+// cannot take it, the run ends before the provider is asked for anything.
+func TestRunEndsOnAFailedInputSave(t *testing.T) {
+	ctx := agent.WithTurnSink(context.Background(), &failingSink{err: errors.New("disk I/O error")})
+	ctx = agent.WithPersistInput(ctx, []core.Message{core.NewUser("hi")})
+	prov := testutil.NewScripts[agent.Provider]("test", []core.ProviderStreamEvent{
+		core.ResponseChunk{Type: "response_chunk", Content: "never"},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	})
+	events := runLoopEvents(t, ctx, agent.LoopOptions{Provider: prov, Messages: []core.Message{core.NewUser("hi")}, Events: nil})
+	ends := agentEnds(events)
+	if len(ends) != 1 {
+		t.Fatalf("agent_end count = %d, want 1: %+v", len(ends), ends)
+	}
+	if ends[0].FinishReason != "error" || !strings.Contains(ends[0].Error, "user input") {
+		t.Fatalf("end = %+v, want one error that names the input save", ends[0])
+	}
+	if prov.Calls() != 0 {
+		t.Fatalf("provider calls = %d, want 0: the run must end before the first turn", prov.Calls())
+	}
+}
+
+// TestRunEndsOnAFailedSteerSave: a steer the store cannot take ends the run, and the
+// model is never shown that steer.
+func TestRunEndsOnAFailedSteerSave(t *testing.T) {
+	prov := testutil.NewScripts[agent.Provider]("test",
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "one"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "never"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+	)
+	batches := [][]agent.SteerDelivery{
+		nil,
+		{{ID: "q1", Message: core.NewUser("a steer the store cannot take")}},
+	}
+	feed := &steerFeedOf{batches: batches}
+	// The sink takes the saves of the first turn and fails the next one, which is the steer:
+	// the assistant of turn one is the run's last save before the boundary.
+	sink := &nthFailingSink{n: 2, err: errors.New("disk I/O error")}
+	events := runLoopEvents(t, agent.WithTurnSink(context.Background(), sink), agent.LoopOptions{
+		Provider: prov,
+		Messages: []core.Message{core.NewUser("go")},
+		Steer:    feed.feed,
+	})
+	ends := agentEnds(events)
+	if len(ends) != 1 {
+		t.Fatalf("agent_end count = %d, want 1: %+v", len(ends), ends)
+	}
+	if ends[0].FinishReason != "error" || !strings.Contains(ends[0].Error, "steer") {
+		t.Fatalf("end = %+v, want one error that names the steer save", ends[0])
+	}
+	if prov.Calls() != 1 {
+		t.Fatalf("provider calls = %d, want 1: the run must end before the steer is answered", prov.Calls())
+	}
+}
+
+// nthFailingSink takes the first n-1 saves and fails the nth with its error. Every save
+// after that is refused too, since a run that met a failed save has no next save to take.
+type nthFailingSink struct {
+	n   int
+	err error
+}
+
+func (s *nthFailingSink) AppendTurnMessage(_ context.Context, msg core.Message) error {
+	s.n--
+	if s.n <= 0 {
+		return s.err
+	}
+	return nil
+}
+
+// agentEnds collects every end event a run sent.
+func agentEnds(events []core.Event) []core.AgentEnd {
+	var ends []core.AgentEnd
+	for _, e := range events {
+		if end, ok := e.(core.AgentEnd); ok {
+			ends = append(ends, end)
+		}
+	}
+	return ends
+}
+
+// TestRunGoesOnWhenTheSinkIsBusy: a lock refusal is not damage, so the save is logged
+// and the run takes its next turn.
+func TestRunGoesOnWhenTheSinkIsBusy(t *testing.T) {
+	busy := &busyClassifyingSink{failingSink{err: errors.New("database is locked (5)")}}
+	ctx := agent.WithTurnSink(context.Background(), busy)
+	prov := testutil.NewScripts[agent.Provider]("test", []core.ProviderStreamEvent{
+		core.ResponseChunk{Type: "response_chunk", Content: "one"},
+		core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "nop"}},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	}, []core.ProviderStreamEvent{
+		core.ResponseChunk{Type: "response_chunk", Content: "two"},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	})
+	tool := core.Tool{Description: "test no-op", Run: func(context.Context, map[string]any) (string, error) { return "ok", nil }}
+	events := make(chan core.Event, 64)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = Loop{}.Run(ctx, agent.LoopOptions{
+			Provider: prov,
+			Messages: []core.Message{core.NewUser("hi")},
+			Tools:    map[string]core.Tool{"nop": tool},
+			Events:   events,
+		})
+		close(events)
+	}()
+	var ends []core.AgentEnd
+	for e := range events {
+		if x, ok := e.(core.AgentEnd); ok {
+			ends = append(ends, x)
+		}
+	}
+	<-done
+	if len(ends) != 1 {
+		t.Fatalf("agent_end count = %d, want 1: %+v", len(ends), ends)
+	}
+	if ends[0].FinishReason != "stop" {
+		t.Fatalf("finish reason = %q, want stop: a lock refusal must not end the run", ends[0].FinishReason)
+	}
+	if got := prov.Calls(); got < 2 {
+		t.Fatalf("provider calls = %d, want at least 2: the run must go on past a lock refusal", got)
+	}
+}
+
+// TestRunEndsOnceOnAFailedToolResultSave: a tool result the store cannot take ends the
+// run once. The end comes before a second turn, and no second end follows it.
+func TestRunEndsOnceOnAFailedToolResultSave(t *testing.T) {
+	sink := &toolResultFailingSink{err: errors.New("disk I/O error")}
+	ctx := agent.WithTurnSink(context.Background(), sink)
+	prov := testutil.NewScripts[agent.Provider]("test", []core.ProviderStreamEvent{
+		core.ResponseChunk{Type: "response_chunk", Content: "one"},
+		core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "nop"}},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	}, []core.ProviderStreamEvent{
+		core.ResponseChunk{Type: "response_chunk", Content: "two"},
+		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	})
+	tool := core.Tool{Description: "test no-op", Run: func(context.Context, map[string]any) (string, error) { return "ok", nil }}
+	events := make(chan core.Event, 64)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = Loop{}.Run(ctx, agent.LoopOptions{
+			Provider: prov,
+			Messages: []core.Message{core.NewUser("hi")},
+			Tools:    map[string]core.Tool{"nop": tool},
+			Events:   events,
+		})
+		close(events)
+	}()
+	var ends []core.AgentEnd
+	for e := range events {
+		if end, ok := e.(core.AgentEnd); ok {
+			ends = append(ends, end)
+		}
+	}
+	<-done
+	if len(ends) != 1 {
+		t.Fatalf("agent_end count = %d, want 1: %+v", len(ends), ends)
+	}
+	if ends[0].FinishReason != "error" {
+		t.Fatalf("finish reason = %q, want error", ends[0].FinishReason)
+	}
+	if !strings.Contains(ends[0].Error, "tool result") {
+		t.Fatalf("error does not name the failed save: %q", ends[0].Error)
+	}
+	if got := prov.Calls(); got != 1 {
+		t.Fatalf("provider calls = %d, want 1: the run must end before a second turn", got)
+	}
+}
+
+// TestBusyAnswerIsFoundThroughWrappedSinks: a run's sink can be wrapped more than once,
+// as a wake run's is. The busy answer is found through every wrapper, and a locked store
+// behind them never ends the run.
+func TestBusyAnswerIsFoundThroughWrappedSinks(t *testing.T) {
+	busy := &busyClassifyingSink{failingSink{err: errors.New("database is locked (5)")}}
+	outer := &wrappingSink{TurnSink: busy}
+	stacked := &wrappingSink{TurnSink: outer}
+	if !busySave(stacked, busy.err) {
+		t.Fatal("the busy answer was not found through two wrappers")
+	}
+	plain := &wrappingSink{TurnSink: &failingSink{err: errors.New("disk I/O error")}}
+	if busySave(plain, errors.New("disk I/O error")) {
+		t.Fatal("a failed save with no busy answer behind two wrappers read as busy")
+	}
+}
+
+// wrappingSink wraps one sink and hands it over, the way a run's real wrappers do.
+type wrappingSink struct {
+	agent.TurnSink
+}
+
+func (w *wrappingSink) InnerTurnSink() agent.TurnSink { return w.TurnSink }
+
+// toolResultFailingSink fails every tool result save with its error and takes every other
+// message. A steer result is a tool result too, and the tests that use this fake send none.
+type toolResultFailingSink struct {
+	err error
+}
+
+func (s *toolResultFailingSink) AppendTurnMessage(_ context.Context, msg core.Message) error {
+	if _, ok := msg.(core.ToolResult); ok {
+		return s.err
+	}
+	return nil
+}
+
+// busyClassifyingSink fails every save and says the failure is a lock refusal.
+type busyClassifyingSink struct{ failingSink }
+
+func (s *busyClassifyingSink) IsBusySaveError(error) bool { return true }

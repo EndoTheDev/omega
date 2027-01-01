@@ -12,7 +12,8 @@ import (
 	"sync"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
@@ -24,6 +25,8 @@ var ErrNotFound = errors.New("session not found")
 var _ agent.StoreProvider = (*Store)(nil)
 
 var _ agent.StorePinger = (*Store)(nil)
+
+var _ agent.StoreSaveClassifier = (*Store)(nil)
 
 // Ping is the store health probe (agent.StorePinger). Deliberately NOT a PRAGMA
 // quick_check - that walks every page of the file, and this fact rides the 5s health
@@ -41,6 +44,24 @@ func (s *Store) Ping(ctx context.Context) error {
 		return fmt.Errorf("store: ping answered %d, want 1", one)
 	}
 	return nil
+}
+
+// IsBusySaveError reports whether a failed save was refused by a lock, not by damage.
+// The store's own lock refusals are a busy file and a locked table; neither is a reason
+// to end a run.
+func (s *Store) IsBusySaveError(err error) bool {
+	return isLockRefusal(err)
+}
+
+// isLockRefusal reads the driver's code through any wrap. Only the two lock codes are
+// a lock refusal: a busy database file and a locked table.
+func isLockRefusal(err error) bool {
+	var sqliteErr *sqlite.Error
+	if !errors.As(err, &sqliteErr) {
+		return false
+	}
+	code := sqliteErr.Code() & 0xff
+	return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED
 }
 
 // Store persists sessions in append-only JSONL files (the truth) and keeps a derived
@@ -186,7 +207,31 @@ func openStore(dsn string) (*Store, error) {
 	if err := s.catchUp(context.Background()); err != nil {
 		return closeFail(err)
 	}
+	// The index must be whole before the store is shared: a damaged file that still
+	// answers a ping is refused here, once, and nothing serves from it.
+	if err := s.checkIntegrity(); err != nil {
+		return closeFail(err)
+	}
 	return s, nil
+}
+
+// checkIntegrity runs the full integrity query on the open index. It is the one moment
+// the cost is paid: the health probe stays a ping, and a query that walks every page
+// belongs at start and nowhere else. The answer is one word on a whole file, and the
+// first line of the damage report on a broken one. The query waits at the driver's busy
+// timeout for a writer that is finishing, and a lock held past that comes back as an
+// error that names the check and the store: the open then stops on it, since a start must
+// not guess whether a file it could not read is whole.
+func (s *Store) checkIntegrity() error {
+	row := s.db.QueryRow("PRAGMA integrity_check;")
+	var answer string
+	if err := row.Scan(&answer); err != nil {
+		return fmt.Errorf("store: integrity check on %s: %w", s.dbPath, err)
+	}
+	if answer != "ok" {
+		return fmt.Errorf("store: integrity check on %s: %s", s.dbPath, answer)
+	}
+	return nil
 }
 
 // openIndexDB opens the derived index with the pragmas every pooled connection needs: WAL

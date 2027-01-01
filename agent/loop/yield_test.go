@@ -4,6 +4,7 @@ package loop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -842,5 +843,38 @@ func TestLoopEscalationRegisterFailureStaysInline(t *testing.T) {
 	}
 	if runs != 1 {
 		t.Errorf("executions = %d, want 1", runs)
+	}
+}
+
+// TestLoopFailedSaveStillStartsSetAsideCalls: a batch holds one call that answers in the
+// turn and one set aside for the background. The in-turn result's save fails, so the run
+// ends on it, and the call the chat was told is pending still runs and reports back.
+func TestLoopFailedSaveStillStartsSetAsideCalls(t *testing.T) {
+	provider := testutil.NewScripts[agent.Provider]("test",
+		[]core.ProviderStreamEvent{
+			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "now", Name: "inline", Arguments: map[string]any{"msg": "a"}}},
+			core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "later", Name: "echo", Arguments: map[string]any{"msg": "b"}}},
+			core.StreamEnd{Type: "stream_end", FinishReason: "tool_call"},
+		},
+		[]core.ProviderStreamEvent{
+			core.ResponseChunk{Type: "response_chunk", Content: "never"},
+			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+		},
+	)
+	ledger := agent.NewMemYieldLedger()
+	rec := &wakeRecorder{}
+	opts := yieldOpts(provider,
+		map[string]core.Tool{"echo": yieldEcho(), "inline": loopbackEcho()},
+		ledger, rec.add)
+	sink := &toolResultFailingSink{err: errors.New("disk I/O error")}
+	ctx := agent.WithTurnSink(agent.WithSessionID(context.Background(), "s1"), sink)
+	_, end := runLoop(t, ctx, opts)
+	if end.finish != "error" {
+		t.Fatalf("finish = %q, want error: the failed save ends the run", end.finish)
+	}
+	waitForWakes(t, rec, 1)
+	res := rec.list[0]
+	if res.ToolCallID != "later" || res.Content != "async:b" {
+		t.Errorf("the set-aside call did not run: %+v", res)
 	}
 }
