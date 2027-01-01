@@ -376,7 +376,7 @@ const IntentKey = "intent"
 
 // IntentHelp is the schema description of the intent line, shared by every tool that can
 // ask the operator.
-const IntentHelp = "One line in plain words: what this call is meant to do and what it changes, or that it changes nothing. Shown first on the approval card when the call asks the person."
+const IntentHelp = "One line in plain words: what this call is meant to do and what it changes, or that it changes nothing. Fill it on every call that carries the field: the person who approves a call reads this line first, shown at the head of the approval card."
 
 type QuestionPrompt struct {
 	ID        string

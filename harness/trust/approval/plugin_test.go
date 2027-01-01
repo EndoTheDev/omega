@@ -4,45 +4,69 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
 )
 
-// TestPromptSectionObeysTheFold pins the prose law: the shell prose describes shell.run's
-// gate, so it renders while the shell is on the wire and vanishes when the fold switches
-// the shell off. The intent rule rides the same section while any tool that carries the
-// intent line is offered; a session with no gated tool is told nothing.
-func TestPromptSectionObeysTheFold(t *testing.T) {
-	p := approvalSectioner{}
+// stubLoggerPlugin offers the logger seam the mount reads.
+type stubLoggerPlugin struct{}
 
-	on := p.PromptSections(core.PromptBuildOptions{})
-	if len(on) != 1 || on[0].Title != "Approval Gate" {
-		t.Fatalf("unfolded: sections = %+v, want one Approval Gate", on)
-	}
-	if !strings.Contains(on[0].Body, "approval gate: shell commands") || !strings.Contains(on[0].Body, core.IntentKey) {
-		t.Fatalf("unfolded section must carry the shell prose and the intent rule: %q", on[0].Body)
-	}
+func (stubLoggerPlugin) Name() string       { return "logging" }
+func (stubLoggerPlugin) Provides() []string { return []string{"logger"} }
+func (stubLoggerPlugin) Requires() []string { return nil }
+func (stubLoggerPlugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error {
+	return api.Offer("logger", stubLogger{})
+}
 
-	// the shell folded but the files tools offered: no shell prose, the intent rule stays.
-	noShell := p.PromptSections(core.PromptBuildOptions{DisabledTools: []string{"shell.run"}})
-	if len(noShell) != 1 {
-		t.Fatalf("shell folded: sections = %+v, want the intent rule alone", noShell)
-	}
-	if strings.Contains(noShell[0].Body, "approval gate: shell commands") {
-		t.Fatalf("shell folded: the section still advertises the shell gate: %q", noShell[0].Body)
-	}
-	if !strings.Contains(noShell[0].Body, core.IntentKey) {
-		t.Fatalf("shell folded: the intent rule vanished while intent tools are offered: %q", noShell[0].Body)
-	}
+type stubLogger struct{}
 
-	// every gated tool folded: nothing to gate, nothing to tell.
-	off := p.PromptSections(core.PromptBuildOptions{DisabledTools: intentTools})
-	if len(off) != 0 {
-		t.Fatalf("all gated tools folded: sections = %+v, want none", off)
-	}
+func (stubLogger) Printf(format string, args ...any) {}
+func (stubLogger) Warnf(format string, args ...any)  {}
+func (stubLogger) Errorf(format string, args ...any) {}
+func (stubLogger) Close() error                      { return nil }
 
-	// a fold that names an unrelated tool leaves the section whole.
-	other := p.PromptSections(core.PromptBuildOptions{DisabledTools: []string{"kanban.list", "verdict.request"}})
-	if len(other) != 1 || other[0].Title != "Approval Gate" || !strings.Contains(other[0].Body, "approval gate: shell commands") {
-		t.Fatalf("other tools folded: sections = %+v, want the Approval Gate kept", other)
+// TestMountRegistersNoPromptSection pins where the model reads the gate: in the tool's
+// own error at the moment a call is refused, never in a prompt section. The mount offers
+// the gate and registers no sectioner.
+func TestMountRegistersNoPromptSection(t *testing.T) {
+	ctx := &core.Context{}
+	guard := mountPlugin{cfg: Default()}
+	if _, err := agent.MountAllAPI([]agent.Plugin{stubLoggerPlugin{}, guard}, ctx, nil, nil); err != nil {
+		t.Fatalf("api mount: %v", err)
+	}
+	if ctx.Services().Resolve("approvals") == nil {
+		t.Fatal("the approval guard part did not mount: no approvals offer")
+	}
+	if len(ctx.PromptSectioners) != 0 {
+		t.Fatalf("prompt sectioners = %d, want none: the gate teaches the model through its refusal text", len(ctx.PromptSectioners))
+	}
+}
+
+// mountPlugin mounts the guard the way the trust plugin does: one Mount call.
+type mountPlugin struct{ cfg Config }
+
+func (mountPlugin) Name() string       { return "trust" }
+func (mountPlugin) Provides() []string { return []string{"approvals"} }
+func (mountPlugin) Requires() []string { return nil }
+func (p mountPlugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error {
+	_, err := Mount(ctx, api, p.cfg)
+	return err
+}
+
+// TestDeniedCardTellsTheAgentNotToRetry pins the refusal the model reads: a card the human
+// denies comes back as "approval denied, command not executed" with the step and the
+// reason, and the do-not-retry line rides the same error.
+func TestDeniedCardTellsTheAgentNotToRetry(t *testing.T) {
+	g := newTestGate(t, ModeManual)
+	g.verdicts = func() verdictHub { return &fakeVerdicts{answers: core.QuestionAnswer{OptionIndex: 2, Option: "deny"}} }
+	_, err := g.Gate(interactiveCtx(), "shell.run", map[string]any{"command": "rm note.md"})
+	if err == nil {
+		t.Fatal("a denied card ran the command")
+	}
+	if !strings.HasPrefix(err.Error(), "approval denied, command not executed") {
+		t.Fatalf("denial = %q, want it to open with the denied text", err.Error())
+	}
+	if !strings.Contains(err.Error(), "do not retry the identical command") {
+		t.Fatalf("denial = %q, want the do-not-retry line", err.Error())
 	}
 }

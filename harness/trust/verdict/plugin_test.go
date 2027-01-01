@@ -1,6 +1,7 @@
 package verdict
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/EndoTheDev/omega/agent"
@@ -63,8 +64,8 @@ func TestMountWithAPIShape(t *testing.T) {
 	if len(names) != 1 || names["verdict.request"] != 1 {
 		t.Fatalf("tool registry = %v, want {verdict.request: 1}", names)
 	}
-	if len(ctx.PromptSectioners) != 1 {
-		t.Fatalf("prompt sectioners = %d, want the Verdict Cards contributor", len(ctx.PromptSectioners))
+	if len(ctx.PromptSectioners) != 0 {
+		t.Fatalf("prompt sectioners = %d, want none: the card's contract is the tool's own description", len(ctx.PromptSectioners))
 	}
 }
 
@@ -87,25 +88,26 @@ func TestMountOwnsTheToolAsTrust(t *testing.T) {
 	}
 }
 
-// TestPromptSectionObeysTheFold pins the prose law: the Verdict Cards section is the
-// verdict.request tool's contract, so a fold that switches that tool off takes the
-// contract with it - the model must not be taught a card it cannot raise.
-func TestPromptSectionObeysTheFold(t *testing.T) {
-	s := &verdictSectioner{hub: NewHub(nil, nil)}
-
-	on := s.PromptSections(core.PromptBuildOptions{})
-	if len(on) != 1 || on[0].Title != "Verdict Cards" {
-		t.Fatalf("unfolded: sections = %+v, want one Verdict Cards", on)
+// TestMountNamesNoPromptSection pins where the model reads the card's contract: the
+// verdict.request tool's own description, never a prompt section. A fold that switches
+// the tool off takes the contract with it, because the tool carries it.
+func TestMountNamesNoPromptSection(t *testing.T) {
+	p := &mountPlugin{}
+	ctx := &core.Context{}
+	if _, err := agent.MountAllAPI([]agent.Plugin{stubLoggerPlugin{}, p}, ctx, nil, nil); err != nil {
+		t.Fatalf("api mount: %v", err)
 	}
-
-	off := s.PromptSections(core.PromptBuildOptions{DisabledTools: []string{"verdict.request"}})
-	if len(off) != 0 {
-		t.Fatalf("verdict.request folded: sections = %+v, want none", off)
+	for _, tp := range ctx.ToolProviders {
+		tool, has := tp.Tools()["verdict.request"]
+		if !has {
+			continue
+		}
+		for _, want := range []string{"ask when you cannot proceed without them", "BLOCKS the turn", "{verdict:\"expired\"}"} {
+			if !strings.Contains(tool.Description, want) {
+				t.Errorf("verdict.request description missing %q:\n%s", want, tool.Description)
+			}
+		}
+		return
 	}
-
-	// A fold that names other tools leaves the section alone.
-	other := s.PromptSections(core.PromptBuildOptions{DisabledTools: []string{"shell.run", "files.read"}})
-	if len(other) != 1 || other[0].Title != "Verdict Cards" {
-		t.Fatalf("other tools folded: sections = %+v, want Verdict Cards kept", other)
-	}
+	t.Fatal("verdict.request is not on the registry")
 }

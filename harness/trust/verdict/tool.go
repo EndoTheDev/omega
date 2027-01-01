@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
@@ -16,7 +17,7 @@ type verdictToolProvider struct {
 func (p *verdictToolProvider) Tools() map[string]core.Tool {
 	return map[string]core.Tool{
 		"verdict.request": {
-			Description: "Pause the conversation and present a choice card when a decision materially affects the user - ask when you cannot proceed without them. Never call this from a cron or delegated run; it only works in interactive turns. Returns the verdict as JSON: {verdict:\"answer\",option,option_index} | {verdict:\"answer\",options,option_indexes} when multi | {verdict:\"skip\"} | {verdict:\"expired\"}.",
+			Description: description(p.hub),
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -32,6 +33,49 @@ func (p *verdictToolProvider) Tools() map[string]core.Tool {
 			Run: p.run,
 		},
 	}
+}
+
+// holdWords states the wait a card really gets: the configured timer's number, or that
+// no timer is set and the card waits for a human. The expiry clause was the one truth the
+// prompt's section carried alone; the description carries it now, read from the live hub
+// at the moment the model decides to ask.
+func holdWords(h cardHub) string {
+	if h == nil {
+		return "until they answer or the run is cancelled"
+	}
+	if d := h.Timeout(); d > 0 {
+		return "until they answer, the card expires (" + timerWords(d) + " default), or the run is cancelled"
+	}
+	return "until they answer or the run is cancelled (no timer is set: the card waits for a human)"
+}
+
+// description is the verdict.request tool's own contract: when to ask, the kinds of card,
+// the wait, and the answer shapes. The model reads it with the tool, at the moment of use.
+func description(h cardHub) string {
+	return "Pause the conversation and present a choice card when a decision materially affects the user - " +
+		"ask when you cannot proceed without them, and decide autonomously for everything else. " +
+		"Cards: approval (two options, \"yes\" / \"no\"), a pick between options, a multi-select (multi), or free text (allow_text). " +
+		"Prefer concrete options over open questions; give each option a one-line description when the choice needs explaining. " +
+		"The call BLOCKS the turn " + holdWords(h) + ". " +
+		"Never call this from a cron or delegated run; it only works in interactive turns. " +
+		"Returns the verdict as JSON: {verdict:\"answer\",option,option_index} | {verdict:\"answer\",options,option_indexes} when multi | {verdict:\"skip\"} | {verdict:\"expired\"}. Act on it through your normal tools; the card itself executes nothing."
+}
+
+// timerWords renders the configured timer for prose: whole minutes read as minutes,
+// anything else as seconds.
+func timerWords(d time.Duration) string {
+	if d >= time.Minute && d%time.Minute == 0 {
+		m := int(d / time.Minute)
+		if m == 1 {
+			return "1 minute"
+		}
+		return fmt.Sprintf("%d minutes", m)
+	}
+	s := int(d / time.Second)
+	if s == 1 {
+		return "1 second"
+	}
+	return fmt.Sprintf("%d seconds", s)
 }
 
 // minTimeout floors a per-card override so a model error (0 or tiny)

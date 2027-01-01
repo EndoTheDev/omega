@@ -95,26 +95,36 @@ func TestPromptDisabledEntryIgnored(t *testing.T) {
 	}
 }
 
-// TestPromptModuleOffSplitsTheGuideline: the line that names two modules keeps only the
-// half still on the wire.
-func TestPromptModuleOffSplitsTheGuideline(t *testing.T) {
-	const whole = "Use tools to read files and run commands before making assumptions."
-	const readOnly = "Use tools to read files before making assumptions."
-	const shellOnly = "Use tools to run commands before making assumptions."
-
+// TestPromptModuleOffNamesOnlyTheToolsOnTheWire: the prompt prose follows the switch. The
+// posture line claims tools while any tool is on the wire and stops claiming them once the
+// fold leaves none, and no prose line names a tool family the switch cut.
+func TestPromptModuleOffNamesOnlyTheToolsOnTheWire(t *testing.T) {
 	skillDir := filepath.Join(t.TempDir(), "skills")
-	if got := renderSwitch(t, switchContext(t, skillDir)); !strings.Contains(got, whole) {
-		t.Fatalf("all-on prompt lost the whole guideline:\n%s", got)
+
+	on := renderSwitch(t, switchContext(t, skillDir))
+	if !strings.HasPrefix(on, "You are an AI coding agent with access to tools.\n") {
+		t.Fatalf("all-on prompt does not open with the tools posture:\n%s", on)
 	}
 
-	noShell := renderSwitch(t, switchContext(t, skillDir, "terminal"))
-	if !strings.Contains(noShell, readOnly) || strings.Contains(noShell, "run commands") {
-		t.Fatalf("terminal off: want the files half only:\n%s", noShell)
+	// Both command surfaces off: the files half and the terminal half are gone, and the
+	// posture still names the tools that remain (the skills verbs).
+	both := renderSwitch(t, switchContext(t, skillDir, "terminal", "files"))
+	if strings.Contains(both, "## Environment") {
+		t.Fatalf("terminal and files off: the Environment block still describes a machine no tool can reach:\n%s", both)
+	}
+	if strings.Contains(both, "files.read") || strings.Contains(both, "shell.run") {
+		t.Fatalf("terminal and files off: the prompt still names a cut tool:\n%s", both)
 	}
 
-	noFiles := renderSwitch(t, switchContext(t, skillDir, "files"))
-	if !strings.Contains(noFiles, shellOnly) || strings.Contains(noFiles, "read files") {
-		t.Fatalf("files off: want the shell half only:\n%s", noFiles)
+	// The fold, not the switch, moves the posture: a run whose fold names every tool opens
+	// with the no-tools line. Here the switch cut the tools module, and the live inventory
+	// still carries the verbs the cut module registered, so the posture keeps the claim.
+	off := renderSwitch(t, switchContext(t, skillDir, "terminal", "files", "skills", "tools"))
+	if !strings.Contains(off, "Available Skills") && strings.Contains(off, "skills.read") {
+		t.Fatalf("skills off: the prompt still names a skills verb:\n%s", off)
+	}
+	if strings.Contains(off, "## Environment") {
+		t.Fatalf("every command surface off: the Environment block still renders:\n%s", off)
 	}
 }
 

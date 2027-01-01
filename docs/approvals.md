@@ -263,11 +263,11 @@ A card that asks about a tool call shows, from the top:
    one line of plain words on what the call is meant to do and what it
    changes, or that it changes nothing. The card's head shows it as the
    agent wrote it, and the tool call's row in the chat shows the same
-   line in small text, also when no question was asked. The prompt rule
-   (the "Approval Gate" section) tells the agent to fill it for every
-   call that carries the field. The durable card row, the card wire and
-   the web read carry the same key, `intent`, as do the prompt text and
-   every tool schema below.
+   line in small text, also when no question was asked. Every tool schema that carries
+   the field tells the agent to fill it, in the field's own description,
+   read at the moment of the call. The durable card row, the card wire and
+   the web read carry the same key, `intent`, as does every tool schema
+   below.
 2. **The checked facts.** What omega read off the call itself, with
    certainty: read or write, the folders the call touches, and whether
    each is inside or outside the workspace. A fact the gate cannot read

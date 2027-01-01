@@ -49,7 +49,9 @@ type stubStore struct{ agent.StoreProvider }
 var _ agent.StoreProvider = stubStore{}
 
 // TestMountWithAPIShape pins the merged mount: one plugin, three parts - the gate seam plus
-// the guard seam and the cards seam, the cards' tool and the two prompt sections.
+// the guard seam and the cards seam, and the cards' tool. The prompt carries no trust
+// section: the gate's rule is read in the tool's own error and the intent field's help, the
+// card's contract in the verdict tool's own description.
 func TestMountWithAPIShape(t *testing.T) {
 	p := NewPlugin()
 	ctx := &core.Context{}
@@ -82,8 +84,8 @@ func TestMountWithAPIShape(t *testing.T) {
 	if !names["verdict.request"] || len(names) != 1 {
 		t.Fatalf("tools = %v, want exactly verdict.request", names)
 	}
-	if len(ctx.PromptSectioners) != 2 {
-		t.Fatalf("prompt sectioners = %d, want the Verdict Cards + Approval Gate pair", len(ctx.PromptSectioners))
+	if len(ctx.PromptSectioners) != 0 {
+		t.Fatalf("prompt sectioners = %d, want none: the trust capsule teaches the model through its tools", len(ctx.PromptSectioners))
 	}
 }
 

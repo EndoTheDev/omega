@@ -18,22 +18,15 @@ import (
 
 // mockPromptBuilder implements agent.PromptBuilder, returning a fixed prompt.
 type mockPromptBuilder struct {
-	prompt     string
-	guidelines []string
-	called     bool
-	lastOpts   core.PromptBuildOptions // the last build request, for fold pins
-	guideOpts  core.PromptBuildOptions // the guidelines' request
+	prompt   string
+	called   bool
+	lastOpts core.PromptBuildOptions // the last build request, for fold pins
 }
 
 func (m *mockPromptBuilder) BuildPrompt(_ context.Context, opts core.PromptBuildOptions) (string, bool) {
 	m.called = true
 	m.lastOpts = opts
 	return m.prompt, true
-}
-
-func (m *mockPromptBuilder) Guidelines(opts core.PromptBuildOptions) []string {
-	m.guideOpts = opts
-	return m.guidelines
 }
 
 // mockCompactionProvider implements agent.CompactionProvider, recording calls.
@@ -135,10 +128,7 @@ func TestRunPromptBuilder(t *testing.T) {
 		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
 	)
 
-	pb := &mockPromptBuilder{
-		prompt:     "You are a test agent.",
-		guidelines: []string{"Be concise.", "Use tools wisely."},
-	}
+	pb := &mockPromptBuilder{prompt: "You are a test agent."}
 
 	events := make(chan core.Event, 64)
 	go func() {
@@ -166,14 +156,10 @@ func TestRunPromptBuilder(t *testing.T) {
 	if !ok {
 		t.Fatalf("first message = %T, want core.System", provider.LastMessages[0])
 	}
-	if !strings.Contains(sysMsg.Content, "You are a test agent.") {
-		t.Errorf("system message missing prompt: %q", sysMsg.Content)
-	}
-	if !strings.Contains(sysMsg.Content, "## Extension Guidelines") {
-		t.Errorf("system message missing guidelines header: %q", sysMsg.Content)
-	}
-	if !strings.Contains(sysMsg.Content, "Be concise.") {
-		t.Errorf("system message missing guideline 'Be concise.': %q", sysMsg.Content)
+	// The system message is the builder's prompt and nothing else: the loop appends
+	// no block of its own, so the builder owns the whole prompt the model reads.
+	if sysMsg.Content != pb.prompt {
+		t.Errorf("system message = %q, want the builder's prompt byte for byte", sysMsg.Content)
 	}
 }
 

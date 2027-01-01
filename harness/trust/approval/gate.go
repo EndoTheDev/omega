@@ -781,13 +781,18 @@ func (g *Gate) escapeLane(ctx context.Context, command, intent, facts string, ri
 	return stamp, outcomeError(resolved)
 }
 
+// doNotRetry is the line every refusal the model reads carries: the gate's answer to a
+// call is the gate's answer, so the same call again gets the same refusal. The agent reads
+// it in the tool's error at the moment it matters.
+const doNotRetry = " - do not retry the identical command expecting a different answer; change it, or ask the user"
+
 // outcomeError maps a resolution to the tool error (nil runs).
 func outcomeError(o Outcome) error {
 	switch o.Verdict {
 	case VerdictApprove:
 		return nil
 	case VerdictDeny:
-		return fmt.Errorf("approval denied, command not executed (%s): %s", o.Step, o.Reason)
+		return fmt.Errorf("approval denied, command not executed (%s): %s%s", o.Step, o.Reason, doNotRetry)
 	default:
 		if o.Step == "card_expired" {
 			return fmt.Errorf("approval card expired - command not executed (fail-closed, nothing ran): re-run the command to raise a fresh approval card")

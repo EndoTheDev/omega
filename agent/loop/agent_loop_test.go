@@ -503,21 +503,14 @@ func systemPromptFor(t *testing.T, pb agent.PromptBuilder) string {
 	return sys.Content
 }
 
-// TestPromptSkipsGuidelinesItAlreadyRendered pins the dedupe: a builder whose prompt carries
-// its own guideline lines gets only its EXTRA lines appended, never a second copy.
-func TestPromptSkipsGuidelinesItAlreadyRendered(t *testing.T) {
-	pb := &mockPromptBuilder{
-		prompt:     "You are a test agent.\n\n## Guidelines\n- Shared line.\n",
-		guidelines: []string{"Shared line.", "Builder-only line."},
-	}
+// TestPromptReachesTheWireAsBuilt pins the loop's one job on the prompt: the system
+// message is the builder's text, byte for byte. The loop appends no block of its own, so
+// a builder that states a rule states it once, where it wrote it.
+func TestPromptReachesTheWireAsBuilt(t *testing.T) {
+	pb := &mockPromptBuilder{prompt: "You are a test agent.\n\n- Shared line.\n- Builder-only line.\n"}
 
-	sys := systemPromptFor(t, pb)
-
-	if n := strings.Count(sys, "Shared line."); n != 1 {
-		t.Errorf("\"Shared line.\" appears %d times, want 1:\n%s", n, sys)
-	}
-	if !strings.Contains(sys, "\n## Extension Guidelines\n- Builder-only line.\n") {
-		t.Errorf("builder-only guideline was not appended:\n%s", sys)
+	if sys := systemPromptFor(t, pb); sys != pb.prompt {
+		t.Errorf("system prompt = %q, want the builder's text unchanged", sys)
 	}
 }
 
@@ -590,21 +583,14 @@ func TestToolRunCannotMutateTheEventArguments(t *testing.T) {
 	}
 }
 
-// TestPromptOmitsExtensionBlockWhenNothingIsExtra pins the other half: when every guideline
-// is already in the built prompt, the "## Extension Guidelines" header never renders.
-func TestPromptOmitsExtensionBlockWhenNothingIsExtra(t *testing.T) {
-	pb := &mockPromptBuilder{
-		prompt:     "You are a test agent.\n\n## Guidelines\n- Shared line.\n",
-		guidelines: []string{"Shared line."},
-	}
+// TestPromptCarriesNoExtensionBlock pins the other half: a builder that names no
+// extension line gets no "## Extension Guidelines" heading on the wire. The loop never
+// writes one, so an empty block cannot appear.
+func TestPromptCarriesNoExtensionBlock(t *testing.T) {
+	pb := &mockPromptBuilder{prompt: "You are a test agent.\n"}
 
-	sys := systemPromptFor(t, pb)
-
-	if strings.Contains(sys, "## Extension Guidelines") {
-		t.Errorf("empty extension-guidelines block rendered:\n%s", sys)
-	}
-	if n := strings.Count(sys, "- Shared line.\n"); n != 1 {
-		t.Errorf("guideline bullet appears %d times, want 1:\n%s", n, sys)
+	if sys := systemPromptFor(t, pb); strings.Contains(sys, "## Extension Guidelines") {
+		t.Errorf("an extension-guidelines block the builder did not write reached the wire:\n%s", sys)
 	}
 }
 

@@ -82,27 +82,28 @@ func TestSetDeadlineDoesNotRetrofitPendingCards(t *testing.T) {
 	_ = drain(t, ch)
 }
 
-// TestNoTimerGuidanceNeverPromisesAnExpiry pins the prompt prose against the live timer:
-// with no timer the model is told the card waits for a human, and with a timer it is told
-// the number the hub actually fires.
+// TestNoTimerGuidanceNeverPromisesAnExpiry pins the tool's description against the live
+// timer: with no timer the model is told the card waits for a human, and with a timer it
+// is told the number the hub actually fires.
 func TestNoTimerGuidanceNeverPromisesAnExpiry(t *testing.T) {
-	body := func(s *verdictSectioner) string {
-		sections := s.PromptSections(core.PromptBuildOptions{})
-		if len(sections) != 1 {
-			t.Fatalf("sections = %+v, want one Verdict Cards", sections)
-		}
-		return sections[0].Body
-	}
-
-	off := &verdictSectioner{hub: NewHub(nil, nil)}
-	off.hub.SetDeadline(0)
-	if got := body(off); !strings.Contains(got, "no timer is set") || strings.Contains(got, "expires") {
+	off := NewHub(nil, nil)
+	off.SetDeadline(0)
+	got := (&verdictToolProvider{hub: off}).Tools()["verdict.request"].Description
+	if !strings.Contains(got, "no timer is set: the card waits for a human") || strings.Contains(got, "expires (") {
 		t.Fatalf("no-timer guidance promises an expiry: %q", got)
 	}
 
-	on := &verdictSectioner{hub: NewHub(nil, nil)}
-	on.hub.SetDeadline(90 * time.Second)
-	if got := body(on); !strings.Contains(got, "expires (90 seconds default)") {
+	on := NewHub(nil, nil)
+	on.SetDeadline(60 * time.Second)
+	got = (&verdictToolProvider{hub: on}).Tools()["verdict.request"].Description
+	if !strings.Contains(got, "the card expires (1 minute default)") {
+		t.Fatalf("60s guidance = %q, want the live timer named", got)
+	}
+
+	ninety := NewHub(nil, nil)
+	ninety.SetDeadline(90 * time.Second)
+	got = (&verdictToolProvider{hub: ninety}).Tools()["verdict.request"].Description
+	if !strings.Contains(got, "the card expires (90 seconds default)") {
 		t.Fatalf("90s guidance = %q, want the live timer named", got)
 	}
 }

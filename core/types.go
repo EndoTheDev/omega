@@ -264,18 +264,18 @@ type PromptPart struct {
 // The system prompt's parts, in the order the agent reads them. ONE fixed list: a capsule
 // seats its PromptSection on its part's number, the builder seats its own prose on it, and
 // the developer panel renders a capture's parts by the same numbers. A part a call does
-// not send leaves no section.
+// not send leaves no section. The parts that describe the agent (soul, user profile, memory)
+// stand before the parts that describe a machine and a toolset (environment, tools, skills).
+// A number whose part leaves the list is not reused: the captures that name it stay readable.
 const (
 	PartBasicInstructions   = 1
 	PartProjectInstructions = 5
-	PartMemory              = 10
+	PartSoul                = 10
 	PartUserProfile         = 15
-	PartSkills              = 20
-	PartToolsHelp           = 30
-	PartVerdictCards        = 35
-	PartApprovalRule        = 36
-	PartEnvironment         = 40
-	PartSoul                = 44
+	PartMemory              = 20
+	PartEnvironment         = 30
+	PartToolsHelp           = 35
+	PartSkills              = 40
 	PartCustom              = 45
 	PartAppend              = 46
 	PartExtensionGuidelines = 47
