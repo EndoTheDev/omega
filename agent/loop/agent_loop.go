@@ -273,11 +273,14 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 	messages, ctx = stampDayInput(ctx, messages, sessionID)
 
 	// Turn-copy persistence: the run's new input persists here first, then each assistant
-	// message. A sink without input persists turns only. Persistence failures log and move on -
-	// a dead store never kills a live run.
+	// message. A sink without input persists turns only. A failed save ends the run: a dead
+	// store must not serve a live run.
 	sink := agent.RunTurnSink(ctx)
 	for _, msg := range agent.PersistInput(ctx) {
-		persistTurnMessage(ctx, sink, opts.Logger, msg, "user input")
+		if err := persistTurnMessage(ctx, sink, opts.Logger, msg, "user input"); err != nil {
+			opts.Events <- core.AgentEnd{Type: "agent_end", FinishReason: "error", Error: err.Error()}
+			return nil
+		}
 	}
 
 	// The resume lane (agent/resume.go): calls the saved wire left unanswered. They run as
@@ -320,7 +323,12 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 				opts.Logger.Printf("resume: landing %d unanswered call(s) from the saved wire", len(calls))
 			}
 			var landed, outstanding int
-			messages, landed, outstanding = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: calls, pre: plans}, newPhaseMeter(), messages, turns, actingCut, &dryRunApproved)
+			var saveErr error
+			messages, landed, outstanding, saveErr = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: calls, pre: plans}, newPhaseMeter(), messages, turns, actingCut, &dryRunApproved)
+			if saveErr != nil {
+				opts.Events <- core.AgentEnd{Type: "agent_end", Turns: turns, FinishReason: "error", Error: saveErr.Error()}
+				return nil
+			}
 			if landed == 0 && outstanding > 0 {
 				// Every call converted to a background dispatch: this run re-enters when the
 				// first result settles, exactly like a live turn whose calls all flipped.
@@ -359,7 +367,12 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		// placeholders so a settled result can take its placeholder's slot instead of
 		// appending a duplicate answer for one call.
 		if opts.Steer != nil {
-			messages, _ = deliverSteers(ctx, opts, sink, messages)
+			next, _, err := deliverSteers(ctx, opts, sink, messages)
+			messages = next
+			if err != nil {
+				opts.Events <- core.AgentEnd{Type: "agent_end", Turns: turns, FinishReason: "error", Error: err.Error()}
+				return nil
+			}
 		}
 
 		turns++
@@ -545,10 +558,14 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		if thinkMs, respMs := meter.spans(); thinkMs > 0 || respMs > 0 {
 			assistant.Timing = &core.Timing{ThinkingMs: thinkMs, ResponseMs: respMs}
 		}
-		persistTurnMessage(ctx, sink, opts.Logger, assistant, "assistant")
+		saveErr := persistTurnMessage(ctx, sink, opts.Logger, assistant, "assistant")
 		messages = append(messages, assistant)
 		assistantEvent := core.AssistantMessageEvent{Type: "assistant_message", Message: assistant}
 		opts.Events <- assistantEvent
+		if saveErr != nil {
+			opts.Events <- core.AgentEnd{Type: "agent_end", Turns: turns, FinishReason: "error", Error: saveErr.Error()}
+			return nil
+		}
 
 		if cut {
 			// The run ends on the cut: no call of the cut answer runs, and no steer is
@@ -559,7 +576,12 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 		}
 
 		var landed, outstanding int
-		messages, landed, outstanding = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: toolCalls}, meter, messages, turns, actingCut, &dryRunApproved)
+		var callsSaveErr error
+		messages, landed, outstanding, callsSaveErr = executeCalls(ctx, opts, sink, tools, gated, sessionID, yieldReady, callBatch{calls: toolCalls}, meter, messages, turns, actingCut, &dryRunApproved)
+		if callsSaveErr != nil {
+			opts.Events <- core.AgentEnd{Type: "agent_end", Turns: turns, FinishReason: "error", Error: callsSaveErr.Error()}
+			return nil
+		}
 
 		if landed == 0 {
 			// The turn produced no calls to re-enter on, so this is the run's natural end -
@@ -568,7 +590,12 @@ func (Loop) Run(ctx context.Context, opts agent.LoopOptions) error {
 			// the run CONTINUES with it rather than ending and relaunching, so the human's
 			// words never wait for a second run slot.
 			if opts.Steer != nil {
-				if next, delivered := deliverSteers(ctx, opts, sink, messages); delivered > 0 {
+				next, delivered, err := deliverSteers(ctx, opts, sink, messages)
+				if err != nil {
+					opts.Events <- core.AgentEnd{Type: "agent_end", Turns: turns, FinishReason: "error", Error: err.Error()}
+					return nil
+				}
+				if delivered > 0 {
 					messages = next
 					continue
 				}
@@ -669,10 +696,11 @@ func holdActingCalls(ctx context.Context, opts agent.LoopOptions, toolCalls []co
 // the result lands in its place.
 //
 // Returns the conversation with the results appended, how many calls landed in-turn (0 = the
-// turn re-enters on nothing) and how many are still pending (converted or dispatched). The
-// approval gate reads this turn's conversation snapshot: a detector judging CALL PROVENANCE
-// needs the human's own words, and this is the one place that has them.
-func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSink, tools map[string]core.Tool, gated map[string]string, sessionID string, yieldReady bool, batch callBatch, meter *phaseMeter, messages []core.Message, turn int, actingCut map[string]bool, dryRunApproved *bool) ([]core.Message, int, int) {
+// turn re-enters on nothing), how many are still pending (converted or dispatched), and the
+// error of a save the store could not take, which ends the run at the caller. The approval
+// gate reads this turn's conversation snapshot: a detector judging CALL PROVENANCE needs
+// the human's own words, and this is the one place that has them.
+func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSink, tools map[string]core.Tool, gated map[string]string, sessionID string, yieldReady bool, batch callBatch, meter *phaseMeter, messages []core.Message, turn int, actingCut map[string]bool, dryRunApproved *bool) ([]core.Message, int, int, error) {
 	acting := agent.ActingModeOrDefault(opts.ActingMode)
 	toolCalls := batch.calls
 	conversation := conversationSnapshot(messages)
@@ -681,10 +709,6 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 	lane := make([]int8, len(toolCalls))
 	batch.pre = holdActingCalls(ctx, opts, toolCalls, batch.pre, acting, actingCut, dryRunApproved)
 	var inlineExecs []*inlineExec
-	type yieldItem struct {
-		call core.ToolCall
-		tool core.Tool
-	}
 	var pending []yieldItem
 	// Partition the completion's calls. Immediate-yield calls (yield=true - delegate.task,
 	// minutes by nature) END the turn (rule 1): registered in the durable pending-calls
@@ -881,11 +905,17 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 			if start, ok := meter.callStart(toolCalls[i].ID); ok && !completed[i].IsZero() {
 				msg.Timing = &core.Timing{ElapsedMs: completed[i].Sub(start).Milliseconds()}
 			}
-			persistTurnMessage(ctx, sink, opts.Logger, msg, "tool result")
+			saveErr := persistTurnMessage(ctx, sink, opts.Logger, msg, "tool result")
 			messages = append(messages, msg)
 			toolResultEvent := core.ToolResultEvent{Type: "tool_result", Message: msg}
 			opts.Events <- toolResultEvent
 			executed++
+			if saveErr != nil {
+				// The calls this batch set aside for the background were promised to the
+				// chat as pending: they start before the run ends on the failed save.
+				dispatchPending(ctx, opts, pending, sessionID, conversation)
+				return messages, 0, 0, saveErr
+			}
 		case 2:
 			messages = append(messages, core.NewToolResult(agent.BackgroundAckRow(toolCalls[i].ID, toolCalls[i].Name), toolCalls[i].ID, false))
 		}
@@ -898,6 +928,23 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 
 	// Dispatch the pending calls OUTSIDE the turn, each on its own goroutine outliving this
 	// run.
+	dispatchPending(ctx, opts, pending, sessionID, conversation)
+
+	outstanding := len(pending) + escalated
+	opts.Events <- core.TurnEnd{Type: "turn_end", Turn: turn, ToolCalls: executed, PendingCalls: outstanding}
+	return messages, len(loopback), outstanding, nil
+}
+
+// yieldItem is one call a batch set aside for the background, with the tool that runs it.
+type yieldItem struct {
+	call core.ToolCall
+	tool core.Tool
+}
+
+// dispatchPending starts the calls a batch set aside for the background, each on its own
+// goroutine that outlives the run. A run that ends on a failed save calls it too: a call the
+// chat was told is pending must not be dropped on the way out.
+func dispatchPending(ctx context.Context, opts agent.LoopOptions, pending []yieldItem, sessionID string, conversation []core.Message) {
 	for _, item := range pending {
 		if item.call.ID == "" {
 			continue
@@ -908,10 +955,6 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 		}
 		go dispatchYieldCall(ctx, item.call, item.tool, sessionID, yieldTimeout, opts, conversation)
 	}
-
-	outstanding := len(pending) + escalated
-	opts.Events <- core.TurnEnd{Type: "turn_end", Turn: turn, ToolCalls: executed, PendingCalls: outstanding}
-	return messages, len(loopback), outstanding
 }
 
 // deliverSteers takes everything the host queued for this live turn and folds it into the
@@ -920,8 +963,9 @@ func executeCalls(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSi
 // a second, unanswered answer for one call). Each delivery persists through the run's sink
 // and reports itself on the event stream, so the surface retires the queue row it came
 // from; the transcript itself carries no marker (a delivered steer is an ordinary user
-// message).
-func deliverSteers(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSink, messages []core.Message) ([]core.Message, int) {
+// message). A save the store could not take comes back as the error, and the run ends on
+// it at the caller.
+func deliverSteers(ctx context.Context, opts agent.LoopOptions, sink agent.TurnSink, messages []core.Message) ([]core.Message, int, error) {
 	deliveries := opts.Steer()
 	delivered := 0
 	for _, d := range deliveries {
@@ -946,8 +990,10 @@ func deliverSteers(ctx context.Context, opts agent.LoopOptions, sink agent.TurnS
 				next := make([]core.Message, len(messages))
 				copy(next, messages)
 				next[at] = y
+				if err := persistTurnMessage(ctx, sink, opts.Logger, y, "steer result"); err != nil {
+					return messages, delivered, err
+				}
 				messages = next
-				persistTurnMessage(ctx, sink, opts.Logger, y, "steer result")
 				opts.Events <- core.SteerDeliveredEvent{Type: "steer_delivered", ID: d.ID, Message: y}
 				delivered++
 				continue
@@ -961,11 +1007,13 @@ func deliverSteers(ctx context.Context, opts agent.LoopOptions, sink agent.TurnS
 			d.Message = agent.StampUserDay(ctx, agent.SessionIDFromContext(ctx), messages, u)
 		}
 		messages = append(messages, d.Message)
-		persistTurnMessage(ctx, sink, opts.Logger, d.Message, "steer")
+		if err := persistTurnMessage(ctx, sink, opts.Logger, d.Message, "steer"); err != nil {
+			return messages, delivered, err
+		}
 		opts.Events <- core.SteerDeliveredEvent{Type: "steer_delivered", ID: d.ID, Message: d.Message}
 		delivered++
 	}
-	return messages, delivered
+	return messages, delivered, nil
 }
 
 // answerSlot finds the row that answers callID and reports whether it is already the
@@ -1463,16 +1511,46 @@ func isOverflowError(err string) bool {
 	return false
 }
 
-// persistTurnMessage writes one finished message through the run's TurnSink. Failures log and
-// move on - a dead store never kills a live run; the channel surfaces the reload gap instead.
-func persistTurnMessage(ctx context.Context, sink agent.TurnSink, logger agent.LoggerProvider, msg core.Message, stage string) {
+// persistTurnMessage writes one finished message through the run's TurnSink. A failed
+// save comes back to the caller: the run ends on it, and the chat shows the failure. The
+// one exception is a lock refusal, which the store answers for: the save is logged and
+// that one message is not written, and the run goes on to its next save.
+func persistTurnMessage(ctx context.Context, sink agent.TurnSink, logger agent.LoggerProvider, msg core.Message, stage string) error {
 	if sink == nil {
-		return
+		return nil
 	}
 	// Persistence outlives the run context: a stop or cancel must not eat the turn copy.
-	if err := sink.AppendTurnMessage(context.WithoutCancel(ctx), msg); err != nil && logger != nil {
+	err := sink.AppendTurnMessage(context.WithoutCancel(ctx), msg)
+	if err == nil {
+		return nil
+	}
+	if logger != nil {
 		logger.Errorf("persist %s: %v", stage, err)
 	}
+	if busySave(sink, err) {
+		return nil
+	}
+	return fmt.Errorf("persist %s: %w", stage, err)
+}
+
+// busySave asks the store behind the sink whether a failed save is only a lock wait.
+func busySave(sink agent.TurnSink, err error) bool {
+	var classifier agent.StoreSaveClassifier
+	for s := sink; s != nil; {
+		if c, ok := s.(agent.StoreSaveClassifier); ok {
+			classifier = c
+			break
+		}
+		w, ok := s.(agent.TurnSinkWrapper)
+		if !ok {
+			break
+		}
+		s = w.InnerTurnSink()
+	}
+	if classifier == nil {
+		return false
+	}
+	return classifier.IsBusySaveError(err)
 }
 
 type phaseMeter struct {

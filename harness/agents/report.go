@@ -64,6 +64,11 @@ func (s *wakeReportSink) AppendTurnMessage(ctx context.Context, msg core.Message
 	return s.inner.AppendTurnMessage(ctx, msg)
 }
 
+// InnerTurnSink hands the run the sink this wrapper shapes for, the way every wrapper
+// does. The run asks a save's busy question through the sink it holds, and a wrapper
+// that keeps its inner sink closed reads every failed save as damage.
+func (s *wakeReportSink) InnerTurnSink() agent.TurnSink { return s.inner }
+
 // shape reads this run's ledger rows and reshapes the closing text. A broken ledger
 // cannot block the report: it degrades to no evidence, which strips claims - fail
 // closed, still honest.

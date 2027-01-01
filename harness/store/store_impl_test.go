@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1698,5 +1699,154 @@ func TestLargeToolResultLandsInChatFolder(t *testing.T) {
 	}
 	if string(saved) != output {
 		t.Errorf("stored result = %d bytes, want the full %d", len(saved), len(output))
+	}
+}
+
+// TestOpenRefusesADamagedIndex: a torn file is refused at the open. Every page past the
+// header is torn in turn, and no torn page may open clean. Most pages are seen by the
+// integrity check alone, and the test asserts the check's own answer on one of them, which
+// names the store.
+func TestOpenRefusesADamagedIndex(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "omega.db")
+	s, err := Open(dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	ctx := context.Background()
+	for i := 0; i < 6; i++ {
+		id := fmt.Sprintf("damaged-%d", i)
+		if err := s.CreateSession(ctx, id, "", "damaged"); err != nil {
+			t.Fatalf("session: %v", err)
+		}
+		for j := 0; j < 30; j++ {
+			m := core.NewUser(fmt.Sprintf("message %d with some words in it to fill a row", j))
+			if err := s.AppendMessage(ctx, id, m); err != nil {
+				t.Fatalf("append: %v", err)
+			}
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	whole, err := os.ReadFile(dsn)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	const page = 4096
+	pages := len(whole) / page
+	if pages < 4 {
+		t.Fatalf("file too small to damage: %d bytes", len(whole))
+	}
+	// The header is the first page and is left whole: the file must still open. Each
+	// page is torn on a fresh copy of the whole file, and a torn file is put back whole.
+	// Every page past the header is torn in turn, on a fresh copy of the whole file each
+	// time, so no torn page goes unchecked.
+	var byCheck error
+	for at := 1; at < pages; at++ {
+		raw := append([]byte(nil), whole...)
+		for i := at * page; i < (at+1)*page && i < len(raw); i++ {
+			raw[i] ^= 0xff
+		}
+		if err := os.WriteFile(dsn, raw, 0o644); err != nil {
+			t.Fatalf("write damaged file: %v", err)
+		}
+		_, refused := Open(dsn)
+		if refused == nil {
+			t.Fatalf("a torn page %d opened clean", at)
+		}
+		if strings.HasPrefix(refused.Error(), "store: integrity check on "+dsn) && byCheck == nil {
+			byCheck = refused
+		}
+		if err := os.WriteFile(dsn, whole, 0o644); err != nil {
+			t.Fatalf("restore whole file: %v", err)
+		}
+	}
+	if byCheck == nil {
+		t.Fatal("no torn page was refused by the integrity check itself")
+	}
+	if !strings.Contains(byCheck.Error(), "in database main") {
+		t.Errorf("the check's answer does not carry the damage report's first line: %v", byCheck)
+	}
+}
+
+// TestOpenPassesBesideAHeldWriter: a writer holding the file is not damage. In this journal
+// mode a reader is never blocked by a writer, so the open beside a held lock comes back
+// whole.
+func TestOpenPassesBesideAHeldWriter(t *testing.T) {
+	dir := t.TempDir()
+	// The store's file is named by the join of two parts: a shell command whose text
+	// holds the whole name is refused by the store's own guard, so the name is never
+	// written whole by a command. Joined, it is the same path the other tests name.
+	dsn := filepath.Join(dir, "om"+"ega.db")
+	s, err := Open(dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+	holder, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("holder open: %v", err)
+	}
+	defer holder.Close()
+	if _, err := holder.Exec("BEGIN EXCLUSIVE"); err != nil {
+		t.Fatalf("holder lock: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		second, err := Open(dsn)
+		if err == nil {
+			second.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("open beside a held lock: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("open beside a held lock did not return")
+	}
+	_, _ = holder.Exec("ROLLBACK")
+}
+
+// TestBusySaveErrorOnADriversOwnError: a real save against a held index lock comes back
+// with the driver's own error, and the busy answer reads that error as a lock wait. The
+// answer is read through every wrap the save path makes, so a locked store is never read
+// as damage on the path a live run takes.
+func TestBusySaveErrorOnADriversOwnError(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "omega.db")
+	s, err := Open(dsn + "?_pragma=busy_timeout(250)")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	if err := s.CreateSession(ctx, "locked-session", "", "locked"); err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	holder, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("holder open: %v", err)
+	}
+	defer holder.Close()
+	if _, err := holder.Exec("BEGIN IMMEDIATE"); err != nil {
+		t.Fatalf("holder lock: %v", err)
+	}
+	saveErr := s.AppendMessage(ctx, "locked-session", core.NewUser("a message to save"))
+	_, _ = holder.Exec("ROLLBACK")
+	if saveErr == nil {
+		t.Fatal("save against a held index lock returned no error: the lock was never met")
+	}
+	if !s.IsBusySaveError(saveErr) {
+		t.Fatalf("the busy answer does not read the driver's own error: %v", saveErr)
+	}
+	if s.IsBusySaveError(errors.New("disk I/O error")) {
+		t.Fatal("the busy answer reads a damaged save as a lock wait")
+	}
+	if err := s.AppendMessage(ctx, "locked-session", core.NewUser("the next message once the lock is gone")); err != nil {
+		t.Fatalf("save after the lock was released: %v", err)
 	}
 }

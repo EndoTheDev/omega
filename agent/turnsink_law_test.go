@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -94,5 +95,32 @@ func repoRootForLaws(t *testing.T) string {
 			t.Fatalf("go.mod not found upward from %s", dir)
 		}
 		dir = parent
+	}
+}
+
+// lockedAnswerStore is a store face with one method set: it answers only a locked error.
+// The face is embedded, so every other method stays unset and is never called.
+type lockedAnswerStore struct {
+	StoreProvider
+}
+
+func (lockedAnswerStore) IsBusySaveError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "locked")
+}
+
+// TestStoreTurnSinkAnswersTheBusyQuestion: the real sink hands the busy question to the
+// store it writes through. The loop asks the sink after a failed save, and without this
+// answer every failed save reads as damage and a locked store ends a live run.
+func TestStoreTurnSinkAnswersTheBusyQuestion(t *testing.T) {
+	sink := NewStoreTurnSink(lockedAnswerStore{}, "session", "")
+	c, ok := sink.(StoreSaveClassifier)
+	if !ok {
+		t.Fatalf("the store sink does not answer the busy question: %T", sink)
+	}
+	if !c.IsBusySaveError(errors.New("database is locked (5)")) {
+		t.Fatal("the sink did not hand a locked error to its store")
+	}
+	if c.IsBusySaveError(errors.New("disk I/O error")) {
+		t.Fatal("the sink answered a damaged save as a lock wait without asking its store")
 	}
 }
