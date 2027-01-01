@@ -310,11 +310,17 @@ func TestFireModelOverrideAndInherit(t *testing.T) {
 	r.ag = agent.NewAgent(spawner, nil, 0)
 	r.ag.SetLoopProvider(loop.Loop{})
 
+	if err := st.CreateSession(context.Background(), "s1", "", "cron:m"); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
 	if _, err := r.agentTurn(context.Background(), "s1", Job{Name: "m", Prompt: "p"}, "p"); err != nil {
 		t.Fatal(err)
 	}
 	if got := spawner.log.last(); got != "session-model" {
 		t.Fatalf("inherited model = %q, want session-model", got)
+	}
+	if err := st.CreateSession(context.Background(), "s2", "", "cron:m"); err != nil {
+		t.Fatalf("create session: %v", err)
 	}
 	if _, err := r.agentTurn(context.Background(), "s2", Job{Name: "m", Prompt: "p", Model: "cron-model"}, "p"); err != nil {
 		t.Fatal(err)
