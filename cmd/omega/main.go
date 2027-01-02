@@ -1332,8 +1332,12 @@ func cmdRun(configPath string, args []string, trust trustFlags) error {
 
 	// Subagent origin: a delegated `omega run` child sets OMEGA_SUBAGENT=1. The verdict
 	// tool refuses to issue from any non-interactive origin - a subagent must not
-	// hard-pause waiting for a click its parent surface would have to surface.
-	if os.Getenv("OMEGA_SUBAGENT") != "" {
+	// hard-pause waiting for a click its parent surface would have to surface. The
+	// engine stamps the surface that asked for the child on OMEGA_RUN_ORIGIN; a child
+	// without it keeps the subagent origin.
+	if origin := os.Getenv("OMEGA_RUN_ORIGIN"); origin != "" {
+		ctx = core.WithRunOrigin(ctx, origin)
+	} else if os.Getenv("OMEGA_SUBAGENT") != "" {
 		ctx = core.WithRunOrigin(ctx, "delegate")
 	} else {
 		ctx = core.WithRunOrigin(ctx, "interactive")

@@ -196,6 +196,48 @@ test("validateDraft mirrors the Go schema law exactly", () => {
 
 // the scope law + round-trips
 
+test("validateDraft lets an empty turn cap and a cap of one or more pass", () => {
+  assert.equal(validateDraft(draft({ maxTurns: "" })), "");
+  assert.equal(validateDraft(draft({ maxTurns: "1" })), "");
+  assert.equal(validateDraft(draft({ maxTurns: "40" })), "");
+});
+
+test("validateDraft refuses a turn cap that is not a whole number of one or more", () => {
+  for (const bad of ["0", "-3", "1.5", "abc"]) {
+    const got = validateDraft(draft({ maxTurns: bad }));
+    assert.ok(got.includes("max turns must be a whole number, 1 or more"), `${bad} gave ${got}`);
+  }
+});
+
+test("draftOf carries the same-chat mark and the turn cap into the form shape", () => {
+  const kept = draftOf({ name: "pulse", schedule: "0 8 * * *", enabled: true, next: "", same_session: true, max_turns: 12 } as never);
+  assert.equal(kept.sameSession, true);
+  assert.equal(kept.maxTurns, "12");
+  const plain = draftOf({ name: "old", schedule: "0 8 * * *", enabled: true, next: "" } as never);
+  assert.equal(plain.sameSession, false);
+  assert.equal(plain.maxTurns, "");
+});
+
+test("saveCronJob carries the same-chat mark and the turn cap on the wire", async () => {
+  const calls = recordFetch((call) => {
+    if (call.url === "/cron/save") return { status: 200, payload: "[]", contentType: "application/json" };
+    if (call.url === "/cron/jobs") return { status: 200, payload: LISTING, contentType: "application/json" };
+    return { status: 404, payload: "wrong lane" };
+  });
+  try {
+    await saveCronJob(draft({ sameSession: true, maxTurns: "12" }));
+    const body = JSON.parse(calls.find((c) => c.url === "/cron/save")!.body!) as Record<string, unknown>;
+    assert.equal(body.same_session, true);
+    assert.equal(body.max_turns, 12);
+    await saveCronJob(draft());
+    const plain = JSON.parse(calls.filter((c) => c.url === "/cron/save")[1]!.body!) as Record<string, unknown>;
+    assert.equal(plain.same_session, false);
+    assert.equal(plain.max_turns, 0);
+  } finally {
+    restoreFetch();
+  }
+});
+
 test("editableOf refuses agent-home rows, never rows that merely name an agent", () => {
   assert.equal(editableOf({ name: "x", schedule: "", enabled: true, next: "" }), true);
   // a main-home continuous-agent job with an AUTHORED agent.

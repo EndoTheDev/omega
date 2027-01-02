@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,7 +68,9 @@ type delegateTask struct {
 	session string // child --session id ("" when no store seam) - the stored, searchable surface
 	cmd     *exec.Cmd
 	pid     int
-	started int64 // unix seconds the child started
+	started int64    // unix seconds the child started
+	origin  string   // the surface that asked for the child, as the request named it
+	logFile *os.File // a caller's log file, closed when the child ends
 	// cancel ends the child and its process group (the spawn's context cancel).
 	cancel context.CancelFunc
 	out    strings.Builder // child stdout only: the final answer, never stderr noise
@@ -77,7 +80,7 @@ type delegateTask struct {
 	result string // the report render (renderResult) a done task keeps for delegate.status
 	// exited closes once the spawn's own Wait returned, and waitErr is what it returned.
 	// The consumer face's Wait reads these and never calls cmd.Wait a second time.
-	exited chan struct{}
+	exited  chan struct{}
 	waitErr error
 }
 
@@ -92,11 +95,24 @@ type RunningTask struct {
 	PID       int    `json:"pid"`
 	Session   string `json:"session,omitempty"`
 	StartedAt int64  `json:"started_at"`
+	// Origin names the surface that asked for the child. Empty when none was named.
+	Origin string `json:"origin,omitempty"`
 }
 
 // helperStopWait bounds how long Stop waits for a helper that was just signalled to
 // settle before it answers.
 const helperStopWait = 5 * time.Second
+
+// WithTrustOff hands back an engine whose trust check says off, as a host with the
+// trust module switched off mounts it. It is for tests of the doors that must stay open
+// with trust off, such as a cron fire.
+func (d *Delegate) WithTrustOff() *Delegate {
+	off := NewDelegate()
+	off.store = d.store
+	off.storeDBPath = d.storeDBPath
+	off.trusted = func() bool { return false }
+	return off
+}
 
 // NewDelegate creates a Delegate ready to mount.
 func NewDelegate() *Delegate {
@@ -222,6 +238,46 @@ func childEnv(agentName, model, dbPath string) []string {
 	}
 	if dbPath != "" {
 		env = append(env, "OMEGA_DB_PATH="+dbPath)
+	}
+	return env
+}
+
+// childEnvForHome stamps a child that runs in a home of its own: no store path is pinned,
+// because the child's home holds its own store, and a pinned path would point the child
+// at a store it does not own.
+func childEnvForHome(agentName, model string) []string {
+	// No subagent mark: a child in its own home is the wake of an agent, which never carried
+	// the mark and keeps its own rules. The caller writes its own home line.
+	env := []string{}
+	if name := resolveAgent(agentName); name != agent.DefaultAgentName {
+		env = append(env, "OMEGA_AGENT="+name)
+	}
+	if model := resolveModel(model); model != "" {
+		env = append(env, "OMEGA_MODEL="+model)
+	}
+	return env
+}
+
+// childEnvForHomeWithOrigin stamps a child in a home of its own with the origin the
+// caller named, when it named one.
+func childEnvForHomeWithOrigin(agentName, model, origin string) []string {
+	env := childEnvForHome(agentName, model)
+	if origin != "" {
+		env = append(env, "OMEGA_RUN_ORIGIN="+origin)
+	}
+	return env
+}
+
+// runOrigins is the closed list of origins a consumer may hand a child. A word outside
+// it is refused at the start, so a stray word never reaches the gate.
+var runOrigins = map[string]bool{"cron": true, "kanban": true, "subagent": true, "agent": true}
+
+// childEnv stamps the child's environment: the subagent mark, the agent, the model and
+// the store path. The origin rides it when the consumer named one.
+func childEnvWithOrigin(agentName, model, dbPath, origin string) []string {
+	env := childEnv(agentName, model, dbPath)
+	if origin != "" {
+		env = append(env, "OMEGA_RUN_ORIGIN="+origin)
 	}
 	return env
 }
@@ -504,7 +560,7 @@ func (d *Delegate) writeLive(t *delegateTask) {
 	t.mu.Lock()
 	pid := t.pid
 	t.mu.Unlock()
-	data, err := json.MarshalIndent(RunningTask{ID: scoped, OwnerPID: os.Getpid(), PID: pid, Session: t.session, StartedAt: t.started}, "", "  ")
+	data, err := json.MarshalIndent(RunningTask{ID: scoped, OwnerPID: os.Getpid(), PID: pid, Session: t.session, StartedAt: t.started, Origin: t.origin}, "", "  ")
 	if err != nil {
 		return
 	}
@@ -704,7 +760,14 @@ func (d *Delegate) Start(ctx context.Context, start core.WorkerStart) (core.Work
 	if !d.spawnable {
 		return nil, fmt.Errorf("delegate: spawn refused - this process is itself a subagent (OMEGA_SUBAGENT), depth stays at one level")
 	}
-	if d.trusted != nil && !d.trusted() {
+	// The origin word is checked first, so a word outside the closed list names its
+	// own reason, whatever the trust module says.
+	if args.Origin != "" && !runOrigins[args.Origin] {
+		return nil, fmt.Errorf("delegate: unknown run origin %q", args.Origin)
+	}
+	// With the trust module off there are no verdict cards, so a run that may ask a
+	// person is not started. A run that names an origin never asks one, so it starts.
+	if d.trusted != nil && !d.trusted() && args.Origin == "" {
 		return nil, fmt.Errorf("delegate: the trust module is off: no verdict cards, no review flow - spawn refused")
 	}
 	name := resolveAgent(args.Agent)
@@ -724,7 +787,12 @@ func (d *Delegate) Start(ctx context.Context, start core.WorkerStart) (core.Work
 	}
 	childArgs := []string{"run"}
 	session := ""
-	if d.store != nil {
+	if args.SessionID != "" {
+		// A session the caller owns is passed as it is. The engine makes none, so the
+		// child's run writes into the caller's own chat.
+		childArgs = append(childArgs, "--session", args.SessionID)
+		session = args.SessionID
+	} else if d.store != nil {
 		sid, err := agent.NewSessionID()
 		if err == nil {
 			label := "kanban:" + taskID
@@ -755,14 +823,42 @@ func (d *Delegate) Start(ctx context.Context, start core.WorkerStart) (core.Work
 	taskCtx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(taskCtx, omegaBin, childArgs...)
 	cmd.Dir = args.Dir
-	cmd.Env = append(os.Environ(), childEnv(args.Agent, args.Model, d.storeDBPath)...)
-	cmd.Env = append(cmd.Env, workerStamp(taskID, omegaBin)...)
+	if args.Home != "" {
+		// A child in its own home keeps that home's store. No store path is pinned,
+		// since a pinned path would point it at a store it does not own.
+		cmd.Env = append(os.Environ(), childEnvForHomeWithOrigin(args.Agent, args.Model, args.Origin)...)
+	} else {
+		cmd.Env = append(os.Environ(), childEnvWithOrigin(args.Agent, args.Model, d.storeDBPath, args.Origin)...)
+	}
+	if args.MaxTurns > 0 {
+		cmd.Env = append(cmd.Env, fmt.Sprintf("OMEGA_MAX_TURNS=%d", args.MaxTurns))
+	}
+	if args.Home == "" && args.Origin != "cron" {
+		// The worker stamp marks a subagent or a card worker. A child in its own home
+		// carries neither, and a cron fire's child carries none: what a fire may do is
+		// the agent's policy, not the way the run was started.
+		cmd.Env = append(cmd.Env, workerStamp(taskID, omegaBin)...)
+	}
 	cmd.Env = append(cmd.Env, args.Env...)
 	agent.SetupProcessGroupKill(cmd)
 
-	task := &delegateTask{id: taskID, prompt: args.Prompt, session: session, cmd: cmd, cancel: cancel, started: time.Now().Unix(), exited: make(chan struct{})}
-	cmd.Stdout = &task.out
-	cmd.Stderr = &task.errOut
+	task := &delegateTask{id: taskID, prompt: args.Prompt, session: session, cmd: cmd, cancel: cancel, started: time.Now().Unix(), exited: make(chan struct{}), origin: args.Origin}
+	if args.LogFile != "" {
+		// A caller's log file takes the child's output, appended.
+		lf, lerr := os.OpenFile(args.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if lerr != nil {
+			cancel()
+			return nil, fmt.Errorf("delegate: log file %s: %w", args.LogFile, lerr)
+		}
+		// The log takes the child's output, and so does the run's report, since a caller
+		// may read both.
+		task.logFile = lf
+		cmd.Stdout = io.MultiWriter(lf, &task.out)
+		cmd.Stderr = lf
+	} else {
+		cmd.Stdout = &task.out
+		cmd.Stderr = &task.errOut
+	}
 
 	d.mu.Lock()
 	if d.tasks == nil {
@@ -777,6 +873,10 @@ func (d *Delegate) Start(ctx context.Context, start core.WorkerStart) (core.Work
 		task.result = task.renderResult(startErr)
 		task.waitErr = startErr
 		task.mu.Unlock()
+		// A failed start never reaches the wait, so the log file is closed here.
+		if task.logFile != nil {
+			_ = task.logFile.Close()
+		}
 		cancel()
 		d.removeLive(taskID)
 		close(task.exited)
@@ -788,6 +888,9 @@ func (d *Delegate) Start(ctx context.Context, start core.WorkerStart) (core.Work
 	d.writeLive(task)
 	go func() {
 		runErr := cmd.Wait()
+		if task.logFile != nil {
+			_ = task.logFile.Close()
+		}
 		cancel()
 		d.removeLive(taskID)
 		task.mu.Lock()
@@ -814,7 +917,6 @@ func (d *Delegate) Start(ctx context.Context, start core.WorkerStart) (core.Work
 	return task, nil
 }
 
-
 // Wait blocks until the child exits, and returns the run's error. It reads the exit the
 // spawn's own goroutine recorded, and never calls the command's Wait a second time.
 func (t *delegateTask) Wait() error {
@@ -832,6 +934,14 @@ func (t *delegateTask) Result() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.result
+}
+
+// Output returns the child's whole standard output, as it was written, with only the
+// trailing whitespace cut.
+func (t *delegateTask) Output() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strings.TrimSpace(t.out.String())
 }
 
 // Session returns the child's stored session id.

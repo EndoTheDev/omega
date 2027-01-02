@@ -10,7 +10,7 @@ export interface CronRunSummary {
   started: string;
   finished: string;
   duration_ms: number;
-  /** ok | error - the last-status row's own two words. */
+  /** running | ok | error | stopped - the run row's own four words. */
   status: string;
   error?: string;
   manual?: boolean;
@@ -45,10 +45,15 @@ export function runUrl(job: string, id: string): string {
   return `/cron/run?job=${encodeURIComponent(job)}&id=${encodeURIComponent(id)}`;
 }
 
-/** runStatusOf reads the record's dot word: anything but a clean fire reads failed (an
- * unknown status is not a success). */
-export function runStatusOf(run: CronRunSummary): "ok" | "error" {
-  return run.status === "ok" ? "ok" : "error";
+/** runStatusOf reads the record's dot word. A clean fire reads ok, a failed one error,
+ * a fire still running reads running, and a stopped fire reads stopped, since a stop a
+ * person asked for is not a failure. A status the panel does not know reads error, since
+ * an unknown status is not a success. */
+export function runStatusOf(run: CronRunSummary): "ok" | "error" | "running" | "stopped" {
+  if (run.status === "ok" || run.status === "running" || run.status === "stopped") {
+    return run.status;
+  }
+  return "error";
 }
 
 /** runTimeLabel is the row's stamp, the console's short form (MM/DD hh:mm). */
@@ -72,10 +77,12 @@ export function runDurationLabel(ms: number): string {
 /** runHeadline is the run view's header: the status word, the stamp and the duration,
  * plus the failure's own message when there is one. */
 export function runHeadline(run: CronRunDetail): string {
+  // A running fire has no end, so its header carries no duration yet.
+  const duration = runStatusOf(run) === "running" ? "" : runDurationLabel(run.duration_ms);
   const bits = [
     runStatusOf(run),
     runTimeLabel(run.started),
-    runDurationLabel(run.duration_ms),
+    duration,
     run.manual ? "manual" : "",
   ].filter((bit) => bit !== "");
   const head = bits.join(" - ");
@@ -87,8 +94,15 @@ export function runHeadline(run: CronRunDetail): string {
 export function runOutputText(run: CronRunDetail): string {
   const output = run.output ?? "";
   if (output.trim() !== "") return output;
-  if (runStatusOf(run) === "error") {
+  const status = runStatusOf(run);
+  if (status === "error") {
     return run.error ? `no output - ${run.error}` : "no output - the fire failed";
+  }
+  if (status === "running") {
+    return "no output yet - the fire is running";
+  }
+  if (status === "stopped") {
+    return "no output - the fire was stopped";
   }
   return "no output - the fire produced no final message";
 }

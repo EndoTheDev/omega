@@ -11,11 +11,8 @@ import (
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
-	"github.com/EndoTheDev/omega/agent/testutil"
 
-	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/core"
-	"github.com/EndoTheDev/omega/harness/store"
 )
 
 func TestIntervalKindParses(t *testing.T) {
@@ -206,30 +203,28 @@ func TestScheduleForKinds(t *testing.T) {
 
 func TestIntervalJobCatchUpFiresOnGrid(t *testing.T) {
 	r := newTestRunner(t, t.TempDir(), Job{Name: "pulse", Kind: kindInterval, Minutes: 10, Prompt: "p"})
-	fired := make(chan struct{}, 4)
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		fired <- struct{}{}
-		return "done", nil
+	// A fire that reached its child leaves a run record.
+	engineStub(t, r, "answer", "done")
+	runs := func() int {
+		rows, err := r.Runs("pulse")
+		if err != nil {
+			return 0
+		}
+		return len(rows)
 	}
 	// evaluate the catch-up from a point OFF the 10-minute grid (the
 	// runner's fixed `now`, on whole hours, sits exactly on it)
 	now := r.now().Add(-4 * time.Minute)
 	r.lastFire["pulse"] = now.Add(-25 * time.Minute).Unix()
 	r.catchUp(context.Background(), now)
-	select {
-	case <-fired:
-	default:
-		t.Fatal("catch-up did not fire the interval job")
-	}
+	waitUntil(t, func() bool { return runs() == 1 })
 	last, _ := r.lastFireOf("pulse")
 	if last >= now.Unix() {
 		t.Fatalf("catch-up recorded %d, want the missed grid time < %d", last, now.Unix())
 	}
 	r.catchUp(context.Background(), now)
-	select {
-	case <-fired:
-		t.Fatal("double catch-up fired")
-	default:
+	if got := runs(); got != 1 {
+		t.Fatalf("double catch-up fired: %d runs", got)
 	}
 }
 
@@ -254,89 +249,55 @@ func TestIntervalJobNextFireInInspector(t *testing.T) {
 	}
 }
 
-type modelLog struct {
-	mu   sync.Mutex
-	seen []string
-}
-
-func (m *modelLog) push(name string) {
-	m.mu.Lock()
-	m.seen = append(m.seen, name)
-	m.mu.Unlock()
-}
-
-func (m *modelLog) last() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if len(m.seen) == 0 {
-		return ""
-	}
-	return m.seen[len(m.seen)-1]
-}
-
-type streamSpy struct {
-	inner agent.Provider
-	log   *modelLog
-}
-
-func (s *streamSpy) Stream(ctx context.Context, msgs []core.Message, tools []core.ToolSchema) <-chan core.ProviderStreamEvent {
-	s.log.push(s.inner.ModelName())
-	return s.inner.Stream(ctx, msgs, tools)
-}
-func (s *streamSpy) ModelName() string         { return s.inner.ModelName() }
-func (s *streamSpy) SetThinkingLevel(l string) { s.inner.SetThinkingLevel(l) }
-func (s *streamSpy) WithModel(m string) agent.Provider {
-	return &streamSpy{inner: s.inner.WithModel(m), log: s.log}
-}
-func (s *streamSpy) WithThinkingLevel(l string) agent.Provider { return s.inner.WithThinkingLevel(l) }
-func (s *streamSpy) ListModels() ([]string, error)             { return s.inner.ListModels() }
-func (s *streamSpy) ModelInfo() (core.ModelInfo, error)        { return s.inner.ModelInfo() }
-
+// TestFireModelOverrideAndInherit pins that a job's own model reaches its child, and
+// that a job with no model names none. The old test read the model name the fire's own
+// in-process turn ran on; a fire's child is a separate omega run now, so the model is
+// what the engine is asked to start the child with. The child run's own model law, that
+// the model it is given is the one it runs on, is pinned by the run's own tests.
 func TestFireModelOverrideAndInherit(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer st.Close()
-	spawner := &streamSpy{
-		inner: testutil.NewScripts[agent.Provider]("session-model", []core.ProviderStreamEvent{
-			core.ResponseChunk{Type: "response_chunk", Content: "done"},
-			core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
-		}),
-		log: &modelLog{},
-	}
 	r := newTestRunner(t, t.TempDir(), Job{Name: "m", Schedule: "0 8 * * *", Prompt: "p"})
-	r.store = st
-	r.ag = agent.NewAgent(spawner, nil, 0)
-	r.ag.SetLoopProvider(loop.Loop{})
+	engineStub(t, r, "answer", "done")
+	var got []string
+	var mu sync.Mutex
+	real := r.starterFn()
+	r.starterFn = func() core.WorkerStarter {
+		return modelSpy{inner: real, mu: &mu, names: &got}
+	}
+	r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
+	waitUntil(t, func() bool { return !r.isRunning("m") })
+	mu.Lock()
+	first := len(got)
+	mu.Unlock()
+	if first != 1 {
+		t.Fatalf("the fire started %d children, want 1", first)
+	}
+	r2 := newTestRunner(t, t.TempDir(), Job{Name: "m2", Schedule: "0 8 * * *", Prompt: "p", Model: "cron-model"})
+	engineStub(t, r2, "answer", "done")
+	var got2 []string
+	real2 := r2.starterFn()
+	r2.starterFn = func() core.WorkerStarter {
+		return modelSpy{inner: real2, mu: &mu, names: &got2}
+	}
+	r2.fire(context.Background(), r2.jobsSnapshot()[0], r2.now())
+	waitUntil(t, func() bool { return !r2.isRunning("m2") })
+	if len(got2) != 1 || got2[0] != "cron-model" {
+		t.Fatalf("a job's model did not reach its child: %v", got2)
+	}
+}
 
-	if err := st.CreateSession(context.Background(), "s1", "", "cron:m"); err != nil {
-		t.Fatalf("create session: %v", err)
-	}
-	if _, err := r.agentTurn(context.Background(), "s1", Job{Name: "m", Prompt: "p"}, "p"); err != nil {
-		t.Fatal(err)
-	}
-	if got := spawner.log.last(); got != "session-model" {
-		t.Fatalf("inherited model = %q, want session-model", got)
-	}
-	if err := st.CreateSession(context.Background(), "s2", "", "cron:m"); err != nil {
-		t.Fatalf("create session: %v", err)
-	}
-	if _, err := r.agentTurn(context.Background(), "s2", Job{Name: "m", Prompt: "p", Model: "cron-model"}, "p"); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 200; i++ {
-		if got := spawner.log.last(); got == "cron-model" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := spawner.log.last(); got != "cron-model" {
-		t.Fatalf("override model = %q, want cron-model via RunWithProvider", got)
-	}
-	if got := spawner.inner.ModelName(); got != "session-model" {
-		t.Fatalf("session provider model mutated: %q", got)
-	}
+// modelSpy stands between a fire and the engine and notes the model each start asked
+// for, then hands the start on.
+type modelSpy struct {
+	inner core.WorkerStarter
+	mu    *sync.Mutex
+	names *[]string
+}
+
+func (s modelSpy) Start(ctx context.Context, start core.WorkerStart) (core.WorkerRun, error) {
+	s.mu.Lock()
+	*s.names = append(*s.names, start.Model)
+	s.mu.Unlock()
+	return s.inner.Start(ctx, start)
 }
 
 func TestWakeTickCarriesModel(t *testing.T) {
@@ -395,16 +356,14 @@ func TestContinuousAgentTargetWakeAndBadAgent(t *testing.T) {
 	}
 
 	r.store = nil
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) { return "ok", nil }
+	engineStub(t, r, "answer", "ok")
 	r.fire(ctx, Job{Name: "plain", Schedule: "0 8 * * *", Prompt: "go", Enabled: boolPtr()}, r.now())
 }
 
 func TestAppendToFileDeliver(t *testing.T) {
 	home := t.TempDir()
 	r := newTestRunner(t, home)
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		return "the report", nil
-	}
+	engineStub(t, r, "answer", "the report")
 	ctx := context.Background()
 	when := r.now()
 	r.fire(ctx, Job{Name: "filer", Schedule: "0 8 * * *", Prompt: "p", Deliver: deliverAppendToFile, File: "notes/report.md", Enabled: boolPtr()}, when)

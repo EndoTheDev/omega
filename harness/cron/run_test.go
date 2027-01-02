@@ -11,9 +11,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/EndoTheDev/omega/harness/delegate"
 )
 
 // waitUntil is the package's bounded wait: it catches a HANG, never correctness (the
@@ -30,24 +33,123 @@ func waitUntil(t *testing.T, cond func() bool) {
 	t.Fatal("condition not reached within " + testWaitTimeout.String())
 }
 
+// blockingRunner hands back a runner whose fire starts a child that stays running until
+// it is stopped. The child is a separate process, so it tells the test it started by a
+// line in the mark file.
 func blockingRunner(t *testing.T) (*Runner, *atomic.Int32, chan struct{}, chan string) {
 	t.Helper()
 	r := newTestRunner(t, t.TempDir(), Job{Name: "pulse", Schedule: "0 8 * * *", Prompt: "p"})
+	mark := filepath.Join(t.TempDir(), "started.mark")
+	engineStubMarked(t, r, mark)
 	var calls atomic.Int32
 	started := make(chan struct{}, 4)
 	canceled := make(chan string, 4)
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
+	go func() {
+		waitMark(t, mark)
 		calls.Add(1)
 		started <- struct{}{}
-		<-ctx.Done()
-		canceled <- job.Name
-		return "", ctx.Err()
-	}
+		// The child's end is seen by the fire clearing, and the name is sent then.
+		// A job can leave the list while its fire runs, so a row is read only when one is
+		// there.
+		deadline := time.Now().Add(testWaitTimeout)
+		for time.Now().Before(deadline) {
+			rows := r.Jobs()
+			if len(rows) == 0 || !rows[0].Running {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		canceled <- "pulse"
+	}()
 	return r, &calls, started, canceled
 }
 
+// waitCleared polls until the job's row is no longer running: the sign that the child
+// was stopped.
+func waitCleared(t *testing.T, r *Runner) {
+	t.Helper()
+	waitUntil(t, func() bool { return len(r.Jobs()) == 1 && !r.Jobs()[0].Running })
+}
+
+// A fire shows in the run history while it runs, with the running status and no end,
+// and the same row is filled in when the fire ends. A reader between the two writes
+// sees a running row, never a missing one.
+func TestRunHistoryShowsAFireWhileItRuns(t *testing.T) {
+	r := newTestRunner(t, t.TempDir(), Job{Name: "live", Schedule: "0 8 * * *", Prompt: "p"})
+	mark := filepath.Join(t.TempDir(), "started.mark")
+	engineStubMarked(t, r, mark)
+	if err := r.RunNow("live"); err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	waitMark(t, mark)
+	runs, err := r.Runs("live")
+	if err != nil {
+		t.Fatalf("Runs while running: %v", err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("runs while running = %d, want 1", len(runs))
+	}
+	running := runs[0]
+	if running.Status != "running" {
+		t.Fatalf("status while running = %q, want running", running.Status)
+	}
+	if running.Finished != "" {
+		t.Fatalf("a running row has an end: %q", running.Finished)
+	}
+	if err := r.StopRun("live"); err != nil {
+		t.Fatalf("StopRun: %v", err)
+	}
+	waitUntil(t, func() bool { return !r.isRunning("live") })
+	after, err := r.Runs("live")
+	if err != nil {
+		t.Fatalf("Runs after the stop: %v", err)
+	}
+	if len(after) != 1 {
+		t.Fatalf("runs after the stop = %d, want the same one row", len(after))
+	}
+	if after[0].ID != running.ID {
+		t.Fatalf("the stopped fire's row changed id: %q, want %q", after[0].ID, running.ID)
+	}
+	if after[0].Status != "stopped" {
+		t.Fatalf("the stopped fire's status = %q, want stopped. A stop a person asked for is not a failed run.", after[0].Status)
+	}
+	if after[0].Error != "stopped by a request" {
+		t.Fatalf("the stopped fire's note = %q, want stopped by a request", after[0].Error)
+	}
+}
+
+// A fire ended by a shutdown is not recorded as stopped. The scheduler's context
+// ends when omega stops, and every fire's context ends with it, but nobody asked for
+// that stop. The record then reads as an error with the kill's reason, never as a stop
+// by a request.
+func TestAFireEndedByAShutdownIsNotRecordedAsStopped(t *testing.T) {
+	r := newTestRunner(t, t.TempDir(), Job{Name: "shutdown", Schedule: "0 8 * * *", Prompt: "p"})
+	mark := filepath.Join(t.TempDir(), "started.mark")
+	engineStubMarked(t, r, mark)
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.fire(parent, r.jobsSnapshot()[0], r.now())
+	waitMark(t, mark)
+	// The shutdown ends the parent context, with no call to the stop door.
+	cancel()
+	waitUntil(t, func() bool { return !r.isRunning("shutdown") })
+	runs, err := r.Runs("shutdown")
+	if err != nil {
+		t.Fatalf("Runs: %v", err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("runs = %d, want 1", len(runs))
+	}
+	if runs[0].Status == "stopped" {
+		t.Fatalf("a fire ended by a shutdown is recorded as stopped: %+v", runs[0])
+	}
+	if runs[0].Error == "stopped by a request" {
+		t.Fatalf("a fire ended by a shutdown carries the stop note: %+v", runs[0])
+	}
+}
+
 func TestRunNowStartsOneFireAndStopCancelsIt(t *testing.T) {
-	r, calls, started, canceled := blockingRunner(t)
+	r, calls, started, _ := blockingRunner(t)
 
 	if err := r.RunNow("pulse"); err != nil {
 		t.Fatalf("RunNow: %v", err)
@@ -74,18 +176,12 @@ func TestRunNowStartsOneFireAndStopCancelsIt(t *testing.T) {
 	if err := r.StopRun("pulse"); err != nil {
 		t.Fatalf("StopRun: %v", err)
 	}
-	select {
-	case name := <-canceled:
-		if name != "pulse" {
-			t.Fatalf("canceled job = %q, want pulse", name)
-		}
-	case <-time.After(testWaitTimeout):
-		t.Fatal("StopRun never canceled the live turn")
-	}
-	waitUntil(t, func() bool {
-		rows := r.Jobs()
-		return len(rows) == 1 && !rows[0].Running
-	})
+	// A stop is proven by the fire clearing, by no live record being left, and by the
+	// child itself being gone: a child left alive would hold the job's next fire. The
+	// engine lists its live children by process, so a stopped one leaves that list.
+	waitCleared(t, r)
+	waitUntil(t, func() bool { return len(r.Live()) == 0 })
+	waitUntil(t, func() bool { return len(delegate.NewDelegate().Running()) == 0 })
 
 	// the stopped fire still landed its last-status record (the row's voice)
 	if row := r.Jobs()[0]; row.Status == "" {
@@ -99,15 +195,15 @@ func TestRunNowStartsOneFireAndStopCancelsIt(t *testing.T) {
 func TestRunNowBypassesTheEnabledFlag(t *testing.T) {
 	off := false
 	r := newTestRunner(t, t.TempDir(), Job{Name: "paused", Schedule: "0 8 * * *", Prompt: "p", Enabled: &off})
-	var ran atomic.Bool
-	r.runTurn = func(context.Context, string, Job, string) (string, error) {
-		ran.Store(true)
-		return "done", nil
-	}
+	// A fire that reached its child left the child's answer in the run record.
+	engineStub(t, r, "answer", "done")
 	if err := r.RunNow("paused"); err != nil {
 		t.Fatalf("RunNow on a paused job: %v", err)
 	}
-	waitUntil(t, ran.Load)
+	waitUntil(t, func() bool {
+		runs, err := r.Runs("paused")
+		return err == nil && len(runs) == 1
+	})
 	if err := r.RunNow("ghost"); err == nil {
 		t.Fatal("RunNow on an unknown key answered nil")
 	}

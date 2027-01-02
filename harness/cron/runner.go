@@ -42,6 +42,9 @@ type cronState struct {
 	Jobs map[string]int64       `json:"jobs"` // name -> last covered scheduled time (unix)
 	Last map[string]fireOutcome `json:"last,omitempty"`
 	Runs map[string][]runRecord `json:"runs,omitempty"`
+	// Sessions keys each same-session job's chat by the job's state key. The chat's
+	// label names it for a reader; the id is the link a fire follows.
+	Sessions map[string]string `json:"sessions,omitempty"`
 }
 
 type fireOutcome struct {
@@ -60,7 +63,6 @@ type Runner struct {
 	// memory is the consumer-side face of the memory capsule's store (part 3). Nil-safe:
 	// no capsule, no delivery (the loop logs and continues).
 	memory memoryStore
-	ag     *agent.Agent
 	// store is the handle wired at Start. It is the fallback for a Runner started without
 	// a Context (tests); a started Runner reads the seam live through liveStore, because a
 	// store toggle in settings closes this handle's replacement under it.
@@ -93,6 +95,7 @@ type Runner struct {
 	// the quiet window past which a live fire's row reads stale. Atomic for the same
 	// reason as runTimeout.
 	heartbeatTimeout atomic.Int64
+	heartbeatEveryFn time.Duration // a test's own beat period; zero means the runner's rule
 
 	mu        sync.Mutex
 	saveMu    sync.Mutex             // serializes the state save's write-and-swap; never taken under mu
@@ -102,6 +105,7 @@ type Runner struct {
 	lastFire  map[string]int64       // state from cronstate.json + this run
 	last      map[string]fireOutcome // state: the most recent fire's outcome
 	runs      map[string][]runRecord // state: the bounded per-fire records, newest first
+	sessions  map[string]string      // state: a same-session job's state key -> its chat's id
 	runSeq    int64                  // monotonic mark for the run ids (mu-guarded)
 	scheduled map[string]bool        // names currently scheduled (for logs/tests)
 	stop      chan struct{}          // closed by Stop() to end Start
@@ -115,15 +119,19 @@ type Runner struct {
 	// cancels holds the live fire's cancel handle per state key: the run-now/stop routes
 	// reach one fire by it, never by a job name main's yaml may not own.
 	cancels map[string]context.CancelFunc
+	stopped map[string]bool // set by the stop door for a fire it stopped
 
 	// liveOwned records the live-record paths this runner wrote, so Live drops only its
 	// own stale records and never another runner's record that shares the process.
 	liveOwned map[string]bool
 
-	// Test hooks. runTurn is swappable so guard/catch-up/fire tests
-	// don't need a live provider; now isolates time-dependent logic.
+	// starterFn resolves the engine a fire hands its run to, at call time. Nil = no
+	// engine mounted: a fire ends at once with a reason, since a fire runs only through
+	// the engine.
+	starterFn func() core.WorkerStarter
+
+	// Test hooks. now isolates time-dependent logic.
 	now          func() time.Time
-	runTurn      func(ctx context.Context, sessionID string, job Job, prompt string) (string, error)
 	pollInterval time.Duration
 }
 
@@ -149,13 +157,11 @@ func NewRunner(cfg *Config, home string) *Runner {
 		now:          time.Now,
 		pollInterval: 5 * time.Second,
 	}
-	r.runTurn = r.agentTurn // method value; tests replace the hook
 	return r
 }
 
 type runnerDeps struct {
 	Ctx   *core.Context
-	Agent *agent.Agent
 	Store agent.StoreProvider
 }
 
@@ -186,7 +192,14 @@ func (r *Runner) Start(ctx context.Context, deps runnerDeps) error {
 			deps.Ctx.EmitTick("cron", "wake", p)
 		}
 	}
-	r.ag = deps.Agent
+	if deps.Ctx != nil {
+		// The engine, resolved per fire: a fire's child starts through it, as every
+		// background run does.
+		r.starterFn = func() core.WorkerStarter {
+			st, _ := deps.Ctx.Services().Resolve("delegate").(core.WorkerStarter)
+			return st
+		}
+	}
 	r.store = deps.Store
 	r.ctx = deps.Ctx
 	if deps.Ctx != nil {
@@ -292,6 +305,24 @@ func (r *Runner) clearCancel(key string) {
 	delete(r.cancels, key)
 }
 
+// takeStopped reads and clears the stop mark the stop door left for this fire. A fire
+// ended by a shutdown, or by the time cap, carries no mark.
+func (r *Runner) clearStopped(key string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.stopped, key)
+}
+
+func (r *Runner) takeStopped(key string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.stopped[key] {
+		return false
+	}
+	delete(r.stopped, key)
+	return true
+}
+
 func (r *Runner) isRunning(key string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -372,6 +403,8 @@ func (r *Runner) fire(ctx context.Context, job Job, when time.Time) {
 type fireRun struct {
 	r        *Runner
 	job      Job
+	id       string
+	stopped  bool
 	started  time.Time
 	finished time.Time
 	manual   bool
@@ -397,10 +430,16 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 	r.touchHeartbeat(key)
 	f := &fireRun{r: r, job: job, started: r.now(), manual: manual}
 	r.writeLive(key, job)
+	// The running row writes two maps the runner's lock guards, the run list and the
+	// sequence, so the lock is taken here, as the finished record takes it.
+	r.mu.Lock()
+	r.recordRunningLocked(job, f)
+	r.mu.Unlock()
 	defer func() {
 		r.removeLive(key)
 		r.clearHeartbeat(key)
 		r.clearCancel(key)
+		r.clearStopped(key)
 		cancel()
 		r.release(key)
 	}()
@@ -455,11 +494,37 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 		return
 	}
 
-	sessionID, err := agent.NewSessionID()
-	if err != nil {
-		r.errorf("job %s: session id: %v", job.Name, err)
-		f.end(fmt.Errorf("session id: %v", err))
-		return
+	sessionID := ""
+	madeSession := true
+	if job.SameSession {
+		// A job that keeps one chat fires into the chat an earlier fire made. The job's
+		// saved state holds that chat's id, so the link is the id itself and two jobs with
+		// one name never share a chat. A missing or unreadable chat makes a new one, and
+		// the job forgets the id, so a cleared chat never stops a fire.
+		if st := r.liveStore(); st != nil {
+			r.mu.Lock()
+			kept := r.sessions[job.StateKey()]
+			r.mu.Unlock()
+			if kept != "" {
+				if _, gerr := st.GetSession(fireCtx, kept); gerr == nil {
+					sessionID = kept
+					madeSession = false
+				} else {
+					r.mu.Lock()
+					delete(r.sessions, job.StateKey())
+					r.mu.Unlock()
+				}
+			}
+		}
+	}
+	if sessionID == "" {
+		id, err := agent.NewSessionID()
+		if err != nil {
+			r.errorf("job %s: session id: %v", job.Name, err)
+			f.end(fmt.Errorf("session id: %v", err))
+			return
+		}
+		sessionID = id
 	}
 
 	// The pinned skills resolve BEFORE the session exists (the bad-agent posture, now for
@@ -473,37 +538,128 @@ func (r *Runner) fireHeld(ctx context.Context, job Job, when time.Time, manual b
 	}
 
 	if st := r.liveStore(); st != nil {
-		if err := st.CreateSession(fireCtx, sessionID, "", "cron:"+job.Name); err != nil {
-			r.errorf("job %s: create session: %v", job.Name, err)
+		// A reused chat exists already, so it is created only when this fire made its id.
+		if madeSession {
+			if err := st.CreateSession(fireCtx, sessionID, "", "cron:"+job.Name); err != nil {
+				r.errorf("job %s: create session: %v", job.Name, err)
+			} else if job.SameSession {
+				r.mu.Lock()
+				if r.sessions == nil {
+					r.sessions = map[string]string{}
+				}
+				r.sessions[job.StateKey()] = sessionID
+				r.mu.Unlock()
+			}
 		}
 	}
 
-	// Wall-clock cap on the turn itself: without it, one hung tool call (shell sleep,
-	// wedged provider) never returns, every later fire logs "skipped, previous fire still
-	// running", and the job's journal/memory delivery stops until a process restart.
-	turnCtx, turnCancel := context.WithTimeout(fireCtx, r.turnCap())
+	// Wall-clock cap on the child itself: without it, one hung tool call (shell sleep,
+	// wedged provider) never returns, every later fire logs "skipped, previous fire
+	// still running", and the job's delivery stops until a process restart.
+	cappedCtx, turnCancel := context.WithTimeout(fireCtx, r.turnCap())
 	defer turnCancel()
-	turnCtx = core.WithRunOrigin(turnCtx, runOriginScheduled)
-
-	final, runErr := r.runTurn(turnCtx, sessionID, job, promptText)
+	// The fire's child runs through the engine, in a session the fire owns. The child
+	// gets the capped context, so a hung child is cut off and the job fires again.
+	cappedCtx = core.WithRunOrigin(cappedCtx, runOriginScheduled)
+	// A runner with no engine, or one whose engine is off, refuses the fire here. The
+	// seam itself is checked first, since a runner can be started with none.
+	var starter core.WorkerStarter
+	if r.starterFn != nil {
+		starter = r.starterFn()
+	}
+	if starter == nil {
+		r.errorf("job %s: no engine mounted, so no fire can start", job.Name)
+		if !manual {
+			r.recordFire(job, when)
+		}
+		f.end(fmt.Errorf("no engine mounted"))
+		return
+	}
+	run, startErr := starter.Start(cappedCtx, core.WorkerStart{
+		Prompt:    promptText,
+		Model:     job.Model,
+		SessionID: sessionID,
+		Origin:    "cron",
+		MaxTurns:  job.MaxTurns,
+		TaskID:    "cron-" + key,
+	})
+	if startErr != nil {
+		r.errorf("job %s: start failed: %v", job.Name, startErr)
+		if !manual {
+			r.recordFire(job, when)
+		}
+		f.end(startErr)
+		return
+	}
+	// The engine hands back the child's answer when it ends, with no events, so the
+	// heartbeat beats on its own while the child runs. Without it a long fire reads
+	// stale, since the console paints a row orange past the quiet window.
+	done := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(r.heartbeatEvery())
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+				r.touchHeartbeat(key)
+			}
+		}
+	}()
+	waitErr := run.Wait()
+	close(done)
+	final := run.Output()
+	// The approval gate's refusal is a normal step: when the child's answer carries its
+	// wording, the delivered report says that a person was needed.
+	if strings.Contains(strings.ToLower(final), personNeededMarker) {
+		final = personNeededReport(final)
+	}
 	f.output = final
-	if runErr != nil {
-		r.errorf("job %s: run failed after %s: %v", job.Name, sinceStart(f.started, r.now()), runErr)
+	// The stop door leaves a mark for the fire it stopped, and only a stop leaves it: a
+	// failed child, the time cap and a shutdown end a fire with no mark. So the mark says
+	// whether this fire was stopped by a request, and a stopped child's kill error is not
+	// a failure.
+	if r.takeStopped(key) && waitErr != nil {
+		f.stopped = true
+		waitErr = nil
+		r.logf("job %s: stopped after %s", job.Name, sinceStart(f.started, r.now()))
+	} else if waitErr != nil {
+		// The child's report says why it failed, where its whole output does not. The
+		// exit line alone says only that it did, so the fire's error carries both.
+		waitErr = fmt.Errorf("%s: %s", waitErr, run.Result())
+		r.errorf("job %s: run failed after %s: %v", job.Name, sinceStart(f.started, r.now()), waitErr)
 	} else {
 		r.logf("job %s: fired, session %s, done in %s", job.Name, shortID(sessionID), sinceStart(f.started, r.now()))
 	}
-	// the turn ended: the deliver is this fire's next stage, so its tick lands here
+	// the child ended: the deliver is this fire's next stage, so its tick lands here
 	r.touchHeartbeat(key)
 
 	r.applyDeliver(fireCtx, job, final)
 	if !manual {
 		r.recordFire(job, when)
 	}
-	f.end(runErr)
-	r.emitFinished(job.Name, runErr == nil)
+	f.end(waitErr)
+	r.emitFinished(job.Name, waitErr == nil)
 }
 
 const turnCapDefault = 30 * time.Minute
+
+// heartbeatEvery is how often a fire beats its heartbeat while its child runs: a third
+// of the quiet window, and never more often than once a minute. So a live fire stays
+// fresh while the quiet window is three minutes or more, and a shorter window can read
+// stale between two beats. A test may set its own period, since a minute is too long to
+// wait for.
+func (r *Runner) heartbeatEvery() time.Duration {
+	if every := r.heartbeatEveryFn; every > 0 {
+		return every
+	}
+	every := r.quietThreshold() / 3
+	if every < time.Minute {
+		every = time.Minute
+	}
+	return every
+}
 
 // serverRunTimeout is the ONE host knob a fire reads out of config.yaml.
 type serverRunTimeout struct {
@@ -619,72 +775,6 @@ func (r *Runner) pinnedPrompt(job Job) (string, error) {
 	}
 	sb.WriteString("</pinned-skills>\n\n")
 	return sb.String() + job.Prompt, nil
-}
-
-// agentTurn is the default runTurn: one full agent turn in the cron session.
-func (r *Runner) agentTurn(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-	if r.ag == nil {
-		return "", fmt.Errorf("no agent wired (cron runner started without deps.Agent)")
-	}
-	// The defaulting law, model field: empty = the session provider model (this exact
-	// wire), non-empty = a per-run provider derived with WithModel - the copy discipline
-	// keeps parallel fires of different jobs from racing shared provider state; the turn's
-	// model dies with the run, the serve session's model never moves.
-	ctx = agent.WithTurnSink(ctx, agent.NewStoreTurnSink(r.liveStore(), sessionID, ""))
-	ctx = agent.WithPersistInput(ctx, []core.Message{core.NewUser(prompt)})
-	promptMsgs := []core.Message{core.NewUser(prompt)}
-	var events <-chan core.Event
-	if model := strings.TrimSpace(job.Model); model != "" {
-		if p := r.ag.Provider(); p != nil {
-			events = r.ag.RunWithProvider(ctx, p.WithModel(model), promptMsgs, nil)
-		} else {
-			r.logf("job %s: model %q ignored, no provider wired", job.Name, model)
-			events = r.ag.Run(ctx, promptMsgs, nil)
-		}
-	} else {
-		events = r.ag.Run(ctx, promptMsgs, nil)
-	}
-	var promptTokens, completionTokens int
-	var final string
-	var runErr error
-	personNeeded := false
-	for event := range events {
-		// every event the turn reports is progress: the quiet window measures the gap
-		// between them, so a wedged tool call or a stalled provider reads stale.
-		r.touchHeartbeat(job.StateKey())
-		switch e := event.(type) {
-		case core.AssistantMessageEvent:
-			final = e.Message.Content
-		case core.ToolResultEvent:
-			// The approval gate's refusal is a normal step: the report carries that a
-			// person was needed for a command the turn could not run.
-			if e.Message.IsError && strings.Contains(strings.ToLower(e.Message.Content), personNeededMarker) {
-				personNeeded = true
-			}
-		case core.StreamEvent:
-			if end, ok := e.Event.(core.StreamEnd); ok {
-				if end.PromptEvalCount != nil {
-					promptTokens += *end.PromptEvalCount
-				}
-				if end.EvalCount != nil {
-					completionTokens += *end.EvalCount
-				}
-			}
-		case core.AgentEnd:
-			if e.Error != "" {
-				runErr = fmt.Errorf("%s", e.Error)
-			}
-		}
-	}
-	if st := r.liveStore(); st != nil {
-		if err := st.AddSessionTokens(ctx, sessionID, promptTokens, completionTokens); err != nil {
-			r.errorf("job %s: persist usage: %v", job.Name, err)
-		}
-	}
-	if personNeeded {
-		final = personNeededReport(final)
-	}
-	return final, runErr
 }
 
 // personNeededMarker is the approval gate's refusal wording the report echoes.
@@ -920,13 +1010,15 @@ func (r *Runner) Jobs() []JobInfo {
 			Deliver:  j.DeliverTarget(),
 			Agent:    j.Agent,
 			// the ownership mark, never Agent alone.
-			AgentOwned: j.IsAgent(),
-			Model:      j.Model,
-			File:       j.File,
-			Prompt:     j.Prompt,
-			Skills:     j.Skills,
-			Enabled:    j.IsEnabled(),
-			Running:    r.isRunning(j.StateKey()),
+			AgentOwned:  j.IsAgent(),
+			Model:       j.Model,
+			SameSession: j.SameSession,
+			MaxTurns:    j.MaxTurns,
+			File:        j.File,
+			Prompt:      j.Prompt,
+			Skills:      j.Skills,
+			Enabled:     j.IsEnabled(),
+			Running:     r.isRunning(j.StateKey()),
 		}
 		// the quiet mark: a live fire's latest progress tick, plus the window past which
 		// it reads stale. The threshold rides every row (one global knob); the heartbeat
@@ -974,7 +1066,7 @@ func (r *Runner) sweepStaleState() {
 	for _, j := range r.jobs {
 		declared[j.StateKey()] = true
 	}
-	var droppedFire, droppedLast, droppedRuns []string
+	var droppedFire, droppedLast, droppedRuns, droppedSessions, droppedStopped []string
 	for k := range r.lastFire {
 		if !declared[k] {
 			droppedFire = append(droppedFire, k)
@@ -990,7 +1082,17 @@ func (r *Runner) sweepStaleState() {
 			droppedRuns = append(droppedRuns, k)
 		}
 	}
-	if len(droppedFire) == 0 && len(droppedLast) == 0 && len(droppedRuns) == 0 {
+	for k := range r.sessions {
+		if !declared[k] {
+			droppedSessions = append(droppedSessions, k)
+		}
+	}
+	for k := range r.stopped {
+		if !declared[k] {
+			droppedStopped = append(droppedStopped, k)
+		}
+	}
+	if len(droppedFire) == 0 && len(droppedLast) == 0 && len(droppedRuns) == 0 && len(droppedSessions) == 0 && len(droppedStopped) == 0 {
 		r.mu.Unlock()
 		return
 	}
@@ -1003,6 +1105,12 @@ func (r *Runner) sweepStaleState() {
 	for _, k := range droppedRuns {
 		delete(r.runs, k)
 	}
+	for _, k := range droppedSessions {
+		delete(r.sessions, k)
+	}
+	for _, k := range droppedStopped {
+		delete(r.stopped, k)
+	}
 	r.mu.Unlock()
 	for _, k := range droppedFire {
 		r.logf("cronstate GC: dropped stale fire record %q (job not declared in any crons.yaml)", k)
@@ -1012,6 +1120,9 @@ func (r *Runner) sweepStaleState() {
 	}
 	for _, k := range droppedRuns {
 		r.logf("cronstate GC: dropped stale run records %q (job not declared in any crons.yaml)", k)
+	}
+	for _, k := range droppedSessions {
+		r.logf("cronstate GC: dropped stale chat id %q (job not declared in any crons.yaml)", k)
 	}
 	if err := r.saveCronState(); err != nil {
 		r.errorf("cronstate GC: save state: %v", err)
@@ -1026,6 +1137,7 @@ func (r *Runner) loadCronState() {
 	r.lastFire = map[string]int64{}
 	r.last = map[string]fireOutcome{}
 	r.runs = map[string][]runRecord{}
+	r.sessions = map[string]string{}
 	r.mu.Unlock()
 	data, err := os.ReadFile(filepath.Join(r.home, cronStateFileName))
 	if err != nil {
@@ -1049,7 +1161,36 @@ func (r *Runner) loadCronState() {
 	if r.runs == nil {
 		r.runs = map[string][]runRecord{}
 	}
+	r.sessions = st.Sessions
+	if r.sessions == nil {
+		r.sessions = map[string]string{}
+	}
+	r.endRowsCutByACrashLocked()
 	r.mu.Unlock()
+}
+
+// endRowsCutByACrashLocked ends every run row that was saved while its fire was
+// still running. A row like that can only be read after a crash or a stop, since a
+// live fire writes its own end, so each one is ended here as cut off, with the start
+// it had and no answer. Without this a row would pulse in the panel for a fire that
+// is gone. The caller holds r.mu.
+func (r *Runner) endRowsCutByACrashLocked() {
+	for key, list := range r.runs {
+		changed := false
+		for i := range list {
+			if list[i].Status != "running" {
+				continue
+			}
+			list[i].Status = "error"
+			list[i].Finished = list[i].Started
+			list[i].Error = "cut off before the fire ended"
+			changed = true
+		}
+		if changed {
+			r.runs[key] = list
+			r.logf("cronstate: ended a run row left running by a crash, job %s", key)
+		}
+	}
 }
 
 // saveCronState atomically writes cronstate.json. saveMu is taken BEFORE the snapshot, so
@@ -1064,9 +1205,10 @@ func (r *Runner) saveCronState() error {
 	defer r.saveMu.Unlock()
 	r.mu.Lock()
 	st := cronState{
-		Jobs: make(map[string]int64, len(r.lastFire)),
-		Last: make(map[string]fireOutcome, len(r.last)),
-		Runs: make(map[string][]runRecord, len(r.runs)),
+		Jobs:     make(map[string]int64, len(r.lastFire)),
+		Last:     make(map[string]fireOutcome, len(r.last)),
+		Runs:     make(map[string][]runRecord, len(r.runs)),
+		Sessions: make(map[string]string, len(r.sessions)),
 	}
 	for k, v := range r.lastFire {
 		st.Jobs[k] = v
@@ -1076,6 +1218,9 @@ func (r *Runner) saveCronState() error {
 	}
 	for k, v := range r.runs {
 		st.Runs[k] = append([]runRecord(nil), v...)
+	}
+	for k, v := range r.sessions {
+		st.Sessions[k] = v
 	}
 	r.mu.Unlock()
 	saveSnapshotHook()

@@ -25,10 +25,7 @@ func (f fakeSkills) SkillRead(name string) (description, content string, err err
 func TestFireOutcomeOkThenError(t *testing.T) {
 	home := t.TempDir()
 	r := newTestRunner(t, home, Job{Name: "pulse", Schedule: "0 8 * * *", Prompt: "p"})
-	runErr := errors.New("provider exploded")
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		return "final", runErr
-	}
+	engineStub(t, r, "fail", "provider exploded")
 	r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
 	row := r.Jobs()[0]
 	if row.Status != "error" {
@@ -41,9 +38,7 @@ func TestFireOutcomeOkThenError(t *testing.T) {
 		t.Error("last completion empty on a recorded fire")
 	}
 
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		return "fine", nil
-	}
+	engineStub(t, r, "answer", "fine")
 	r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
 	row = r.Jobs()[0]
 	if row.Status != "ok" || row.StatusNote != "" || row.Last == "" {
@@ -54,9 +49,7 @@ func TestFireOutcomeOkThenError(t *testing.T) {
 func TestFireOutcomeSurvivesRestart(t *testing.T) {
 	home := t.TempDir()
 	r := newTestRunner(t, home, Job{Name: "pulse", Schedule: "0 8 * * *", Prompt: "p"})
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		return "", errors.New("hung turn killed")
-	}
+	engineStub(t, r, "fail", "hung turn killed")
 	r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
 
 	fresh := newTestRunner(t, home, Job{Name: "pulse", Schedule: "0 8 * * *", Prompt: "p"})
@@ -116,14 +109,12 @@ func TestPinnedSkillsUnknownNameIsAFireError(t *testing.T) {
 		Name: "report", Schedule: "0 8 * * *", Prompt: "p",
 		Skills: []string{"ghost-skill"},
 	})
-	turned := false
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		turned = true
-		return "x", nil
-	}
+	// A fire that reaches its child is seen by the child's answer in the run record. The
+	// stub sets its flag.
+	engineStub(t, r, "answer", "x")
 	r.skills = fakeSkills{files: map[string]string{}}
 	r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
-	if turned {
+	if rec, rerr := r.Run("report", r.runs["report"][0].ID); rerr == nil && strings.Contains(rec.Output, "x") {
 		t.Error("the turn ran despite an unreadable pinned skill")
 	}
 	if row := r.Jobs()[0]; row.Status != "error" || !strings.Contains(row.StatusNote, "ghost-skill") {
@@ -131,7 +122,7 @@ func TestPinnedSkillsUnknownNameIsAFireError(t *testing.T) {
 	}
 
 	r2 := newTestRunner(t, t.TempDir(), Job{Name: "r2", Schedule: "0 8 * * *", Prompt: "p", Skills: []string{"x"}})
-	r2.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) { return "x", nil }
+	engineStub(t, r2, "answer", "x")
 	r2.fire(context.Background(), r2.jobsSnapshot()[0], r.now())
 	if row := r2.Jobs()[0]; row.Status != "error" || !strings.Contains(row.StatusNote, "skills module is not mounted") {
 		t.Errorf("no-face status = %+v, want the unmounted error", row)

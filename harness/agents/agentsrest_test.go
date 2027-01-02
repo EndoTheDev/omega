@@ -1111,7 +1111,7 @@ func TestAgentsDeleteWhileAwakeClosesHandlesAndRemoves(t *testing.T) {
 
 	machine := NewMachine(home, Default())
 	out := filepath.Join(t.TempDir(), "child.out")
-	machine.setSpawnExe(stubExeScript(t, out))
+	wireEngine(t, machine, home, out)
 	var released []string
 	machine.SetRunReleaser(func(name string) error {
 		released = append(released, name)

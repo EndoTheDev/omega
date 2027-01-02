@@ -67,6 +67,12 @@ func (p *Plugin) MountWithAPI(ctx *core.Context, api *agent.ExtensionAPI) error 
 	machine.SetTrustResolver(func() bool {
 		return ctx.Services().Resolve("trust") != nil
 	})
+	// The engine, resolved per wake: a wake's child starts through it, as every background
+	// run does.
+	machine.SetStarterResolver(func() core.WorkerStarter {
+		st, _ := ctx.Services().Resolve("delegate").(core.WorkerStarter)
+		return st
+	})
 	p.machine = machine
 	p.ctx = ctx
 	// The canonical-id migration. Idempotent, so every mount may run it; it touches only

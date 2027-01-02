@@ -64,6 +64,27 @@
               v-model="editor.draft.file"
               placeholder="journal (empty = dated journal file)" />
           </label>
+          <!-- the same-chat choice rides the new-session deliver alone: the other deliver
+            kinds keep their own session rule, so the choice is hidden there and saved as
+            off. -->
+          <div
+            v-if="editor.draft.deliver === 'new-session'"
+            class="cron-editor-field">
+            <span>chat</span>
+            <SegmentedControl
+              class="cron-chat"
+              label="chat"
+              :model-value="editor.draft.sameSession ? 'same' : 'new'"
+              :options="CHAT_OPTIONS"
+              @update:model-value="setEditorChat" />
+          </div>
+          <label class="cron-editor-field">
+            <span>max turns</span>
+            <KitNumber
+              v-model="editor.draft.maxTurns"
+              :min="1"
+              placeholder="empty = the agent's own cap" />
+          </label>
           <!--
             agent and model are SUGGESTIONS fields: picking is the fast path, typing stays
             legal (a job may reference an agent home or a model that no longer exists), and
@@ -374,10 +395,12 @@
                 @click="openRun(j, run.id)">
                 <i
                   class="cron-dot"
-                  :class="`cron-dot-${runStatusOf(run)}`"
+                  :class="[`cron-dot-${runStatusOf(run)}`, { live: runStatusOf(run) === 'running' }]"
                   aria-hidden="true"></i>
                 <span class="cron-run-time">{{ runTimeLabel(run.started) }}</span>
-                <span class="cron-run-dur">{{ runDurationLabel(run.duration_ms) }}</span>
+                <span
+                  v-if="runStatusOf(run) !== 'running'"
+                  class="cron-run-dur">{{ runDurationLabel(run.duration_ms) }}</span>
                 <span
                   v-if="run.error"
                   class="cron-run-note"
@@ -728,6 +751,12 @@
     { value: "interval", label: "interval" },
   ];
   const DELIVER_OPTIONS = DELIVER_TARGETS.map((t) => ({ value: t, label: t }));
+  // the new-session deliver's chat choice: a new chat for each fire, or one chat the job
+  // keeps across its fires.
+  const CHAT_OPTIONS = [
+    { value: "new", label: "new chat each fire" },
+    { value: "same", label: "same chat" },
+  ];
 
   // the two segmented picks write the draft through typed setters: the wire vocabulary
   // stays the closed list, so a stray value can never enter the draft.
@@ -738,6 +767,10 @@
   function setEditorDeliver(value: string): void {
     if (!editor.value) return;
     if ((DELIVER_TARGETS as readonly string[]).includes(value)) editor.value.draft.deliver = value;
+  }
+  function setEditorChat(value: string): void {
+    if (!editor.value) return;
+    editor.value.draft.sameSession = value === "same";
   }
 
   // the suggestions' rows: the whole registry, filtered by the suggestions field itself.
@@ -1463,6 +1496,12 @@
   .cron-run-meta.is-error {
     color: var(--err);
   }
+  .cron-run-meta.is-running {
+    color: var(--accent);
+  }
+  .cron-run-meta.is-stopped {
+    color: var(--text-dim, #8a8a92);
+  }
   .cron-run-output {
     margin: 0;
     padding: 6px 8px;
@@ -1500,6 +1539,12 @@
   }
   .cron-dot-never {
     background: var(--accent);
+  }
+  .cron-dot-running {
+    background: var(--accent);
+  }
+  .cron-dot-stopped {
+    background: var(--text-dim, #8a8a92);
   }
   .cron-dot-stale {
     background: var(--warn);

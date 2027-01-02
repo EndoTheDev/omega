@@ -43,9 +43,9 @@ type Machine struct {
 	// vanishes from the roster and every wake trigger.
 	disabledMu sync.RWMutex
 	disabled   map[string]bool
-	// spawnExe resolves the binary a wake child runs. os.Executable is
-	// the law; tests swap it so a wake never executes the test binary.
-	spawnExe func() (string, error)
+	// starterFn resolves the engine a wake hands its run to, at call time. Nil = no
+	// engine mounted: the wake is refused, since a wake runs only through the engine.
+	starterFn func() core.WorkerStarter
 	// storeFn resolves the mounted store seam. Nil = no store capsule mounted: main's
 	// canonical chat cannot be minted, and the roster row's click answers the error.
 	storeFn func() agent.StoreProvider
@@ -91,8 +91,10 @@ func (m *Machine) agentDisabled(name string) bool {
 	return m.disabled[name]
 }
 
-func (m *Machine) setSpawnExe(fn func() (string, error)) {
-	m.spawnExe = fn
+// SetStarterResolver installs the engine read. A wake runs through the engine, like every
+// other background run, so a wake with no engine is refused with a reason.
+func (m *Machine) SetStarterResolver(fn func() core.WorkerStarter) {
+	m.starterFn = fn
 }
 
 func (m *Machine) SetStoreResolver(fn func() agent.StoreProvider) {

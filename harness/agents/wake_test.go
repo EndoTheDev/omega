@@ -13,6 +13,7 @@ import (
 
 	"github.com/EndoTheDev/omega/agent"
 	"github.com/EndoTheDev/omega/core"
+	"github.com/EndoTheDev/omega/harness/delegate"
 )
 
 // testWaitTimeout bounds every poll-until-true wait in this package's tests. It exists
@@ -48,7 +49,26 @@ sleep 30
 	return func() (string, error) { return script, nil }
 }
 
+// wireEngine hands a machine the engine, with the stub script as the binary the engine
+// starts. A wake on this machine runs through the engine, as it does when omega serves,
+// and the stub records what the started child received.
+func wireEngine(t *testing.T, m *Machine, home, outPath string) {
+	t.Helper()
+	stub := stubExeScript(t, outPath)
+	path, err := stub()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OMEGA_BIN", path)
+	// The engine loads a named agent from the home setting, as it does when omega serves.
+	// There the wake's home and the engine's are one. In a test the scratch home is not
+	// the agent's, so the setting names the test's own home for this test.
+	t.Setenv("OMEGA_HOME", home)
+	m.SetStarterResolver(func() core.WorkerStarter { return delegate.NewDelegate() })
+}
+
 // waitFile polls outPath until the child finished writing (the DONE sentinel) and the
+
 // predicate succeeds, or the deadline passes (the spawn is asynchronous by contract).
 func waitFile(t *testing.T, outPath string, pred func(string) bool) string {
 	t.Helper()
@@ -84,7 +104,7 @@ func TestWakeSpawnContract(t *testing.T) {
 	p := testAgent(t, home)
 	out := filepath.Join(t.TempDir(), "child.out")
 	m := NewMachine(home, Config{WakeTurnBudget: 7, WakeTimeoutSeconds: 300})
-	m.setSpawnExe(stubExeScript(t, out))
+	wireEngine(t, m, home, out)
 	if err := m.Wake("scout", "patrol now", ""); err != nil {
 		t.Fatalf("Wake: %v", err)
 	}
@@ -121,7 +141,7 @@ func TestWakeOneLiveGuardAndSleep(t *testing.T) {
 	testAgent(t, home)
 	out := filepath.Join(t.TempDir(), "child.out")
 	m := NewMachine(home, Default())
-	m.setSpawnExe(stubExeScript(t, out))
+	wireEngine(t, m, home, out)
 	if err := m.Wake("scout", "hello", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +153,123 @@ func TestWakeOneLiveGuardAndSleep(t *testing.T) {
 	}
 	wakeSleep(t, m, "scout")
 	m.Sleep("scout")
+}
+
+// A wake's child keeps the mark it always had: it is not a subagent and carries no
+// worker stamp, so an agent's chat can still start a background run of its own.
+func TestWakeChildIsNotMarkedAsASubagent(t *testing.T) {
+	home := testHome(t)
+	testAgent(t, home)
+	out := filepath.Join(t.TempDir(), "child.out")
+	m := NewMachine(home, Default())
+	wireEngine(t, m, home, out)
+	if err := m.Wake("scout", "hello", ""); err != nil {
+		t.Fatalf("Wake: %v", err)
+	}
+	data := waitFile(t, out, func(d string) bool { return strings.Contains(d, "OMEGA_AGENT=scout") })
+	if strings.Contains(data, "OMEGA_SUBAGENT") {
+		t.Errorf("a wake's child was marked as a subagent:\n%s", data)
+	}
+	if strings.Contains(data, "OMEGA_WORKER") {
+		t.Errorf("a wake's child carries a worker stamp:\n%s", data)
+	}
+	if !strings.Contains(data, "OMEGA_RUN_ORIGIN=agent") {
+		t.Errorf("a wake's child does not read as an agent run:\n%s", data)
+	}
+	wakeSleep(t, m, "scout")
+}
+
+// A wake ends when its child ends. The child here ends at once and the timer is far
+// away, so the agent leaves the live list on its own, and a second wake is allowed.
+func TestWakeEndsWithItsChild(t *testing.T) {
+	home := testHome(t)
+	testAgent(t, home)
+	out := filepath.Join(t.TempDir(), "child.out")
+	m := NewMachine(home, Config{WakeTimeoutSeconds: 300})
+	// A child that writes its mark and ends, unlike the shared stub, which sleeps.
+	path := filepath.Join(t.TempDir(), "wake-child-quick")
+	body := fmt.Sprintf("#!/bin/sh\necho DONE >> %q\nexit 0\n", out)
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OMEGA_BIN", path)
+	t.Setenv("OMEGA_HOME", home)
+	m.SetStarterResolver(func() core.WorkerStarter { return delegate.NewDelegate() })
+	if err := m.Wake("scout", "hello", ""); err != nil {
+		t.Fatalf("Wake: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) && m.LiveWake("scout") {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if m.LiveWake("scout") {
+		t.Fatal("the agent is still listed as awake after its child ended, with the timer far away")
+	}
+	if err := m.Wake("scout", "again", ""); err != nil {
+		t.Fatalf("a second wake after the child ended was refused: %v", err)
+	}
+	for time.Now().Before(deadline) && m.LiveWake("scout") {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if m.LiveWake("scout") {
+		t.Fatal("the second wake is still listed after its child ended")
+	}
+}
+
+// With no engine mounted, a wake is refused with a reason. A wake runs only through the
+// engine, as every background run does.
+func TestWakeWithNoEngineIsRefused(t *testing.T) {
+	home := testHome(t)
+	testAgent(t, home)
+	m := NewMachine(home, Default())
+	m.SetStarterResolver(func() core.WorkerStarter { return nil })
+	if err := m.Wake("scout", "hello", ""); err != nil {
+		t.Fatalf("the wake itself is taken: %v", err)
+	}
+	// The refusal lands in the wake's own log line, and no child runs: the wake clears
+	// at once.
+	deadline := time.Now().Add(testWaitTimeout)
+	for time.Now().Before(deadline) && m.LiveWake("scout") {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if m.LiveWake("scout") {
+		t.Fatal("a wake with no engine stayed live")
+	}
+}
+
+// A wake's output goes to the agent's own log file, as the wake's own start wrote it.
+func TestWakeOutputGoesToTheAgentsLog(t *testing.T) {
+	home := testHome(t)
+	p := testAgent(t, home)
+	// A child that prints to its output, since the log takes what a child prints.
+	echoStub := filepath.Join(t.TempDir(), "echo-child")
+	if err := os.WriteFile(echoStub, []byte("#!/bin/sh\necho wake-output-line\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := NewMachine(home, Default())
+	t.Setenv("OMEGA_BIN", echoStub)
+	m.SetStarterResolver(func() core.WorkerStarter { return delegate.NewDelegate() })
+	t.Setenv("OMEGA_HOME", home)
+	if err := m.Wake("scout", "hello", ""); err != nil {
+		t.Fatalf("Wake: %v", err)
+	}
+	logPath := filepath.Join(p.Dir, "scout.log")
+	deadline := time.Now().Add(testWaitTimeout)
+	var logData []byte
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(logPath); err == nil && len(b) > 0 {
+			logData = b
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(logData) == 0 {
+		t.Fatalf("the agent's log file is empty: %s", logPath)
+	}
+	if !strings.Contains(string(logData), "wake-output-line") {
+		t.Fatalf("the agent's log holds other text than the child's output: %q", logData)
+	}
+	wakeSleep(t, m, "scout")
 }
 
 func TestWakeMainNeverSpawns(t *testing.T) {
@@ -152,7 +289,7 @@ func TestWakeModelOverrideRidesEnv(t *testing.T) {
 	testAgent(t, home)
 	out := filepath.Join(t.TempDir(), "model.out")
 	m := NewMachine(home, Default())
-	m.setSpawnExe(stubExeScript(t, out))
+	wireEngine(t, m, home, out)
 	if err := m.Wake("scout", "hello", "override-model"); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +297,7 @@ func TestWakeModelOverrideRidesEnv(t *testing.T) {
 
 	out2 := filepath.Join(t.TempDir(), "inherit.out")
 	m2 := NewMachine(home, Default())
-	m2.setSpawnExe(stubExeScript(t, out2))
+	wireEngine(t, m2, home, out2)
 	if err := m2.Wake("scout", "hello", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +314,7 @@ func TestTickObserverDispatchesAndSkips(t *testing.T) {
 	testAgent(t, home)
 	out := filepath.Join(t.TempDir(), "child.out")
 	m := NewMachine(home, Default())
-	m.setSpawnExe(stubExeScript(t, out))
+	wireEngine(t, m, home, out)
 	obs := m.tickObserver()
 
 	obs(core.AgentStart{})

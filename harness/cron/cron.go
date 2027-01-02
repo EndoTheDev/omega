@@ -26,14 +26,18 @@ var namePattern = regexp.MustCompile(`^[a-z0-9-]+$`)
 // hygiene and delegation job definitions author through this list):
 //
 // new-session fresh in-process session, the fire runs cron:<name>
+//
 //	continuous-agent a WAKE into the agent's existing canonical chat
+//
 // append-to-file the run's final message appends to job.File
 //
 // Legacy values (deprecated, still accepted - existing installs keep
 // working byte-identically):
 //
 // none -> new-session
+//
 //	journal -> append-to-file, journal/YYYY-MM-DD.md naming when File empty
+//
 // memory -> the memory extension, unchanged
 const (
 	deliverNewSession = "new-session"
@@ -54,6 +58,7 @@ const (
 // Job is one scheduled prompt from crons.yaml.
 //
 //	yaml:
+//
 // name: daily-journal # required, unique, [a-z0-9-]
 // kind: cron # cron | interval, default cron
 // schedule: "0 8 * * *" # required iff kind cron, robfig 5-field
@@ -79,16 +84,16 @@ const (
 // carry the owning agent in Agent (set by the loader, never authored in
 // yaml - that file belongs to a different home).
 type Job struct {
-	Name     string `yaml:"name"`
-	Kind     string `yaml:"kind,omitempty"`
-	Schedule string `yaml:"schedule,omitempty"`
-	Minutes  int    `yaml:"minutes,omitempty"`
-	Prompt   string `yaml:"prompt"`
-	Deliver  string `yaml:"deliver,omitempty"`
-	File     string `yaml:"file,omitempty"`
-	Model    string `yaml:"model,omitempty"`
-	Enabled  *bool  `yaml:"enabled"`
-	Skills []string `yaml:"skills,omitempty"`
+	Name     string   `yaml:"name"`
+	Kind     string   `yaml:"kind,omitempty"`
+	Schedule string   `yaml:"schedule,omitempty"`
+	Minutes  int      `yaml:"minutes,omitempty"`
+	Prompt   string   `yaml:"prompt"`
+	Deliver  string   `yaml:"deliver,omitempty"`
+	File     string   `yaml:"file,omitempty"`
+	Model    string   `yaml:"model,omitempty"`
+	Enabled  *bool    `yaml:"enabled"`
+	Skills   []string `yaml:"skills,omitempty"`
 	// Agent is the job's agent reference. For jobs loaded from an agent home's own
 	// config/crons.yaml the loader OVERWRITES this with the owning agent's name (an
 	// authored name there is a load error - the file belongs to that one home) and sets
@@ -96,6 +101,14 @@ type Job struct {
 	Agent string `yaml:"agent,omitempty"`
 	// AgentOwned is the FILE ownership mark. yaml:"-": never authored.
 	AgentOwned bool `yaml:"-"`
+	// SameSession keeps one session for every fire of a job. Without it each fire opens
+	// its own. A wake of a named agent ends before the mark is read, and a job that
+	// delivers in-process to that agent keeps its fixed chat by its own rule, so for
+	// those two the mark changes nothing. Every other fire follows it.
+	SameSession bool `yaml:"same_session,omitempty"`
+	// MaxTurns caps the turns of one fire when it is one or more. Zero means the agent's
+	// own cap.
+	MaxTurns int `yaml:"max_turns,omitempty"`
 }
 
 // KindResolved returns the job kind with its default.
@@ -291,7 +304,7 @@ func ParseConfig(data []byte) (*Config, error) {
 var jobFields = map[string]bool{
 	"name": true, "kind": true, "schedule": true, "minutes": true,
 	"prompt": true, "deliver": true, "file": true, "model": true,
-	"agent": true, "enabled": true, "skills": true,
+	"agent": true, "enabled": true, "skills": true, "same_session": true, "max_turns": true,
 }
 
 // parseJob decodes one jobs entry with line-aware validation.
@@ -389,6 +402,9 @@ func validateJob(job Job, line int) error {
 		if err := agent.ValidAgentName(job.Agent); err != nil {
 			return fmt.Errorf("job %q (line %d): bad agent: %v", job.Name, line, err)
 		}
+	}
+	if job.MaxTurns < 0 {
+		return fmt.Errorf("job %q (line %d): max_turns must be one or more when set", job.Name, line)
 	}
 	if job.File != "" {
 		if job.DeliverTarget() != deliverAppendToFile {

@@ -28,17 +28,19 @@ type cronSaver interface {
 
 // jobWire is the POST /cron/save body.
 type jobWire struct {
-	Name     string   `json:"name"`
-	Kind     string   `json:"kind,omitempty"`
-	Schedule string   `json:"schedule,omitempty"`
-	Minutes  int      `json:"minutes,omitempty"`
-	Prompt   string   `json:"prompt"`
-	Skills   []string `json:"skills,omitempty"`
-	Deliver  string   `json:"deliver,omitempty"`
-	File     string   `json:"file,omitempty"`
-	Agent    string   `json:"agent,omitempty"`
-	Model    string   `json:"model,omitempty"`
-	Enabled  bool     `json:"enabled"`
+	Name        string   `json:"name"`
+	Kind        string   `json:"kind,omitempty"`
+	Schedule    string   `json:"schedule,omitempty"`
+	Minutes     int      `json:"minutes,omitempty"`
+	Prompt      string   `json:"prompt"`
+	Skills      []string `json:"skills,omitempty"`
+	Deliver     string   `json:"deliver,omitempty"`
+	File        string   `json:"file,omitempty"`
+	Agent       string   `json:"agent,omitempty"`
+	Model       string   `json:"model,omitempty"`
+	Enabled     bool     `json:"enabled"`
+	SameSession bool     `json:"same_session,omitempty"`
+	MaxTurns    int      `json:"max_turns,omitempty"`
 
 	// ExpectNew carries the create dialog's intent: a name the MAIN home
 	// already owns is refused, because replacing it is the edit row's job.
@@ -48,17 +50,19 @@ type jobWire struct {
 
 func (w jobWire) toJob() Job {
 	return Job{
-		Name:     w.Name,
-		Kind:     w.Kind,
-		Schedule: w.Schedule,
-		Minutes:  w.Minutes,
-		Prompt:   w.Prompt,
-		Skills:   w.Skills,
-		Deliver:  w.Deliver,
-		File:     w.File,
-		Agent:    w.Agent,
-		Model:    w.Model,
-		Enabled:  &w.Enabled,
+		Name:        w.Name,
+		Kind:        w.Kind,
+		Schedule:    w.Schedule,
+		Minutes:     w.Minutes,
+		Prompt:      w.Prompt,
+		Skills:      w.Skills,
+		Deliver:     w.Deliver,
+		File:        w.File,
+		Agent:       w.Agent,
+		Model:       w.Model,
+		Enabled:     &w.Enabled,
+		SameSession: w.SameSession,
+		MaxTurns:    w.MaxTurns,
 	}
 }
 
@@ -134,21 +138,23 @@ func (r *Runner) saveJob(job Job, expectNew bool) ([]JobInfo, error) {
 // own model moves. Two consequences fall out of that:
 //
 // an AUTHORED reference to the main agent is the chain's absence
-//     written out ("the default IS the absence", jobinfo.go). The agent
-//     combobox lists the main row first, so picking it would otherwise
-//     pin a phantom override that means exactly what an absent field
-//     means - the same anti-phantom law the agents panel's unset
-//     vocabulary carries (agent/configedit.go). It is normalized away
-//     instead of refused: it asks for the right thing.
+//
+//	written out ("the default IS the absence", jobinfo.go). The agent
+//	combobox lists the main row first, so picking it would otherwise
+//	pin a phantom override that means exactly what an absent field
+//	means - the same anti-phantom law the agents panel's unset
+//	vocabulary carries (agent/configedit.go). It is normalized away
+//	instead of refused: it asks for the right thing.
 //
 // a WAKE may not lean on that absence. deliver: continuous-agent
-//     into the main agent is a chain the fire can never satisfy - the
-//     main agent is the daemon and never wakes as a subprocess
-//     (runner.go logs "main never wakes", harness/agents/wake.go refuses the
-//     child) - so the job would persist and silently never run. The
-//     loader's own voice for that class of hole (an authored `agent:` in
-//     an agent home, `skills:` on a wake) is a loud rejection where the
-//     operator can fix it, and the editor's write face is that place.
+//
+//	into the main agent is a chain the fire can never satisfy - the
+//	main agent is the daemon and never wakes as a subprocess
+//	(runner.go logs "main never wakes", harness/agents/wake.go refuses the
+//	child) - so the job would persist and silently never run. The
+//	loader's own voice for that class of hole (an authored `agent:` in
+//	an agent home, `skills:` on a wake) is a loud rejection where the
+//	operator can fix it, and the editor's write face is that place.
 func chainJob(job Job) (Job, error) {
 	if job.Agent == agent.DefaultAgentName {
 		job.Agent = ""

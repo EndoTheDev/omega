@@ -19,10 +19,10 @@ func writeStub(t *testing.T, name, out string, code int) string {
 	var body string
 	if runtime.GOOS == "windows" {
 		bin += ".bat"
-		body = "@echo off\r\necho " + out + "\r\necho subagent=%OMEGA_SUBAGENT%\r\nexit /b " + strconv.Itoa(code) + "\r\n"
+		body = "@echo off\r\necho " + out + "\r\necho subagent=%OMEGA_SUBAGENT%\r\nif defined OMEGA_RUN_ORIGIN echo origin=%OMEGA_RUN_ORIGIN%\r\nexit /b " + strconv.Itoa(code) + "\r\n"
 	} else {
 		bin += ".sh"
-		body = "#!/bin/sh\necho " + out + "\necho \"subagent=$OMEGA_SUBAGENT\"\nexit " + strconv.Itoa(code) + "\n"
+		body = "#!/bin/sh\necho " + out + "\necho \"subagent=$OMEGA_SUBAGENT\"\n[ -n \"$OMEGA_RUN_ORIGIN\" ] && echo \"origin=$OMEGA_RUN_ORIGIN\"\nexit " + strconv.Itoa(code) + "\n"
 	}
 	if err := os.WriteFile(bin, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
@@ -295,6 +295,298 @@ func TestFindOmegaBinary(t *testing.T) {
 
 // TestRealDelegateSatisfiesTheWorkerContract proves the real delegate satisfies core's
 // worker face, and that one run starts and ends through it.
+// A consumer that names an origin outside the closed list is refused at the start, so a
+// stray word never reaches the gate through a child's context.
+func TestStartRefusesAnOriginNotOnTheList(t *testing.T) {
+	t.Setenv("OMEGA_BIN", writeStub(t, "omega-stub", "worker answer", 0))
+	for _, bad := range []string{"wake", "interactive", "Cron"} {
+		_, err := NewDelegate().Start(context.Background(), core.WorkerStart{Prompt: "p", Origin: bad})
+		if err == nil || !strings.Contains(err.Error(), "unknown run origin") {
+			t.Fatalf("origin %q: want the unknown origin refusal, got %v", bad, err)
+		}
+	}
+}
+
+// The origin a consumer names rides the child's environment, where the run command reads
+// it and stamps it on the run's context.
+func TestStartStampsTheNamedOriginOnTheChild(t *testing.T) {
+	t.Setenv("OMEGA_BIN", writeStub(t, "omega-stub", "started", 0))
+	run, err := NewDelegate().Start(context.Background(), core.WorkerStart{Prompt: "p", Origin: "cron"})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := run.Wait(); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if !strings.Contains(run.Result(), "origin=cron") {
+		t.Errorf("the child's report lacks the origin stamp: %q", run.Result())
+	}
+}
+
+// A consumer that names no origin leaves the variable out of the child's environment, so
+// the child keeps the subagent origin of before the field.
+func TestStartWithNoOriginStampsNothing(t *testing.T) {
+	t.Setenv("OMEGA_BIN", writeStub(t, "omega-stub", "started", 0))
+	run, err := NewDelegate().Start(context.Background(), core.WorkerStart{Prompt: "p"})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := run.Wait(); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if strings.Contains(run.Result(), "origin=") {
+		t.Errorf("a child with no named origin carries one anyway: %q", run.Result())
+	}
+}
+
+// A session the caller owns is passed to the child as it is, and the engine makes none.
+func TestStartPassesACallersSessionAndMakesNone(t *testing.T) {
+	t.Setenv("OMEGA_BIN", writeStartStub(t))
+	store := &stubStore{}
+	d := NewDelegate()
+	d.store = store
+	run, err := d.Start(context.Background(), core.WorkerStart{Prompt: "p", SessionID: "wake-chat-1"})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := run.Wait(); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if !strings.Contains(run.Result(), "args=run --session wake-chat-1 p") {
+		t.Errorf("the child's arguments lack the caller's session: %q", run.Result())
+	}
+	if len(store.created) != 0 {
+		t.Errorf("the engine made a session when the caller owned one: %v", store.created)
+	}
+}
+
+// A child in its own home is pinned to no store, and carries no subagent mark: its home
+// holds its own store, and the caller that owns it writes its own home line.
+func TestStartWithAHomePinsNoStore(t *testing.T) {
+	t.Setenv("OMEGA_BIN", writeStartStub(t))
+	d := NewDelegate()
+	d.store = &stubStore{}
+	d.storeDBPath = filepath.Join(t.TempDir(), "data", "store-file")
+	run, err := d.Start(context.Background(), core.WorkerStart{Prompt: "p", Home: filepath.Join(t.TempDir(), "an-agent-home")})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := run.Wait(); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	out := run.Result()
+	if !strings.Contains(out, "db=\n") {
+		t.Errorf("a child in its own home was pinned to a store: %q", out)
+	}
+	if strings.Contains(out, d.storeDBPath) {
+		t.Errorf("the serving store's path reached a child in its own home: %q", out)
+	}
+}
+
+// A turn cap the caller names reaches the child.
+func TestStartPassesTheCallersTurnCap(t *testing.T) {
+	t.Setenv("OMEGA_BIN", writeStartStub(t))
+	run, err := NewDelegate().Start(context.Background(), core.WorkerStart{Prompt: "p", MaxTurns: 7})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := run.Wait(); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if !strings.Contains(run.Result(), "cap=7") {
+		t.Errorf("the child's turn cap was not passed: %q", run.Result())
+	}
+}
+
+// A caller that sets none of the three fields gets the child it had before: the
+// serving store's pin, and a session the engine made.
+func TestStartWithNoNewFieldKeepsTheOldChild(t *testing.T) {
+	t.Setenv("OMEGA_BIN", writeStartStub(t))
+	store := &stubStore{}
+	d := NewDelegate()
+	d.store = store
+	d.storeDBPath = filepath.Join(t.TempDir(), "data", "store-file")
+	run, err := d.Start(context.Background(), core.WorkerStart{Prompt: "p"})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := run.Wait(); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	out := run.Result()
+	if !strings.Contains(out, "db="+d.storeDBPath) {
+		t.Errorf("the serving store's pin is missing: %q", out)
+	}
+	if len(store.created) != 1 {
+		t.Errorf("the engine did not make the one session it always made: %v", store.created)
+	}
+}
+
+// A run with a log file keeps its whole output in its report too. The log takes the
+// output, and a caller that reads both gets the same text from each.
+func TestStartWithALogFileKeepsTheReport(t *testing.T) {
+	t.Setenv("OMEGA_BIN", writeStartStub(t))
+	logPath := filepath.Join(t.TempDir(), "child.log")
+	d := NewDelegate()
+	run, err := d.Start(context.Background(), core.WorkerStart{Prompt: "p", LogFile: logPath})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := run.Wait(); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	out := run.Output()
+	if !strings.Contains(out, "db=") {
+		t.Errorf("the report is empty of the child's lines: %q", out)
+	}
+	logData, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	// The report is the output with its end space trimmed, as the face rules it.
+	if strings.TrimSpace(string(logData)) != out {
+		t.Errorf("the log and the report differ. log %q, report %q", logData, out)
+	}
+	// The log file is closed when the child ends. The task's own handle is read for
+	// that, since a closed handle fails on any further use.
+	task := engineTask(t, run)
+	if task.logFile == nil {
+		t.Fatal("the run holds no log file handle")
+	}
+	if _, err := task.logFile.Stat(); err == nil {
+		t.Error("the log file is still open after the child ended")
+	}
+}
+
+// A log file opened for a child that then fails to start is closed. That path never
+// reaches the wait, so its close is the start's own. The child binary here is a file
+// that cannot run, so the open succeeds and the launch fails.
+func TestStartWithALogFileClosesItWhenTheChildFailsToLaunch(t *testing.T) {
+	stub := filepath.Join(t.TempDir(), "not-a-program")
+	if err := os.WriteFile(stub, []byte("not a program"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OMEGA_BIN", stub)
+	logPath := filepath.Join(t.TempDir(), "child.log")
+	d := NewDelegate()
+	run, err := d.Start(context.Background(), core.WorkerStart{Prompt: "p", LogFile: logPath})
+	if err == nil {
+		t.Fatal("a child that cannot run started anyway")
+	}
+	task, ok := run.(*delegateTask)
+	if !ok {
+		t.Fatalf("the run is not the engine's own task: %T", run)
+	}
+	if task.logFile == nil {
+		t.Fatal("the run holds no log file handle")
+	}
+	if _, serr := task.logFile.Stat(); serr == nil {
+		t.Error("the log file is still open after the child failed to start")
+	}
+}
+
+// engineTask hands back the run as the engine's own task type, for a test that reads
+// the task's fields.
+func engineTask(t *testing.T, run core.WorkerRun) *delegateTask {
+	t.Helper()
+	task, ok := run.(*delegateTask)
+	if !ok {
+		t.Fatalf("the run is not the engine's own task: %T", run)
+	}
+	return task
+}
+
+// With the trust module off, a run that names an origin still starts, since such a run
+// never asks a person. A run with no origin is still refused, as before: it may ask one,
+// and with no verdict cards nobody would answer.
+func TestStartWithTrustOffRunsANamedOriginAndRefusesNone(t *testing.T) {
+	t.Setenv("OMEGA_BIN", writeStartStub(t))
+	off := NewDelegate()
+	off.trusted = func() bool { return false }
+
+	named, err := off.Start(context.Background(), core.WorkerStart{Prompt: "p", Origin: "cron"})
+	if err != nil {
+		t.Fatalf("a start with an origin was refused with trust off: %v", err)
+	}
+	if err := named.Wait(); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if _, err := off.Start(context.Background(), core.WorkerStart{Prompt: "p"}); err == nil {
+		t.Fatal("a start with no origin must be refused with trust off")
+	} else if !strings.Contains(err.Error(), "trust module is off") {
+		t.Fatalf("the refusal names another cause: %v", err)
+	}
+	// A word outside the closed list names its own reason, with trust off too.
+	if _, err := off.Start(context.Background(), core.WorkerStart{Prompt: "p", Origin: "not-a-word"}); err == nil {
+		t.Fatal("a start with a word outside the list must be refused")
+	} else if !strings.Contains(err.Error(), "unknown run origin") {
+		t.Fatalf("the refusal names another cause: %v", err)
+	}
+}
+
+// A cron fire's child carries no worker stamp. What a fire may do is the agent's
+// policy, not the way the run was started, so the stamp, and the git fence it puts on
+// the child's path, stay with a subagent and a card worker. The stub prints its whole
+// environment, so the mark is read from what the child really received.
+func TestStartOfACronFireStampsNoWorkerMark(t *testing.T) {
+	out := startAndReadEnv(t, "cron", "cron-job")
+	if strings.Contains(out, "OMEGA_WORKER") {
+		t.Errorf("a cron fire's child carries a worker mark:\n%s", out)
+	}
+	if !strings.Contains(out, "OMEGA_RUN_ORIGIN=cron") {
+		t.Errorf("a cron fire's child does not read as a cron run:\n%s", out)
+	}
+}
+
+// A card worker's child keeps its stamp, as before.
+func TestStartOfACardWorkerKeepsTheWorkerMark(t *testing.T) {
+	out := startAndReadEnv(t, "kanban", "card-1")
+	if !strings.Contains(out, "OMEGA_WORKER=1") || !strings.Contains(out, "OMEGA_WORKER_CARD=card-1") {
+		t.Errorf("a card worker's child lost its worker mark:\n%s", out)
+	}
+}
+
+// startAndReadEnv starts one child with the given origin and task id through the
+// engine, on a stub that prints its environment, and hands the text back.
+func startAndReadEnv(t *testing.T, origin, taskID string) string {
+	t.Helper()
+	outPath := filepath.Join(t.TempDir(), "child-env.txt")
+	body := "#!/bin/sh\nenv > \"" + outPath + "\"\nexit 0\n"
+	stub := filepath.Join(t.TempDir(), "omega-stub-env")
+	if err := os.WriteFile(stub, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OMEGA_BIN", stub)
+	d := NewDelegate()
+	d.store = &stubStore{}
+	d.storeDBPath = filepath.Join(t.TempDir(), "data", "store-file")
+	run, err := d.Start(context.Background(), core.WorkerStart{Prompt: "p", Origin: origin, TaskID: taskID})
+	if err != nil {
+		t.Fatalf("start (origin %s): %v", origin, err)
+	}
+	if err := run.Wait(); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read the child's environment: %v", err)
+	}
+	return string(data)
+}
+
+// writeStartStub is the binary a started child runs in the tests above. It prints what the
+// child received: its store pin, its home, its turn cap and its arguments, one per line.
+// The home is the value a shell reads last for a name, so it is the one the engine wrote.
+func writeStartStub(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "start-stub-omega")
+	body := "#!/bin/sh\necho \"db=$OMEGA_DB_PATH\"\necho \"home=$OMEGA_HOME\"\necho \"cap=$OMEGA_MAX_TURNS\"\necho args=\"$*\"\nexit 0\n"
+	if err := os.WriteFile(bin, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
 func TestRealDelegateSatisfiesTheWorkerContract(t *testing.T) {
 	t.Setenv("OMEGA_BIN", writeStub(t, "omega-stub", "worker answer", 0))
 	d := NewDelegate()

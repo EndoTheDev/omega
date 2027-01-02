@@ -139,7 +139,6 @@ func (d *dispatcher) refuseUnreachableModel(name string) error {
 	return fmt.Errorf("kanban.dispatch refused: the serving provider cannot reach model %q. Its models are: %s", name, strings.Join(names, ", "))
 }
 
-
 // resolveWorkspace is the three-link rule. The workspace named on the card wins, else the
 // folder of the chat the call was made from, else a refusal that names the fix. The folder
 // the process stands in is never a fallback: on an installed app it is the disk root.
@@ -208,6 +207,7 @@ func (d *dispatcher) dispatch(ctx context.Context, b KanbanProvider, board, card
 		Env:          []string{fmt.Sprintf("OMEGA_MAX_TURNS=%d", cfg.MaxTurns)},
 		Session:      "kanban:" + cardID,
 		TaskID:       cardID,
+		Origin:       "kanban",
 	})
 	if err != nil {
 		cancel()

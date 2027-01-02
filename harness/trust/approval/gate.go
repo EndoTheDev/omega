@@ -53,6 +53,11 @@ const (
 	originScheduled = "cron"
 	originSubagent  = "delegate"
 	originGateway   = "gateway"
+	// The three origins a consumer names when it asks the engine for a child. Each is a
+	// run with no person, and the same rule holds for all of them as for a subagent.
+	originKanban        = "kanban"
+	originSubagentChild = "subagent"
+	originAgent         = "agent"
 )
 
 // testLaneAllows reports whether the test-lane switch lets this flagged command run with
@@ -89,7 +94,8 @@ func mayAskHuman(ctx context.Context, home string) bool {
 		return false
 	}
 	origin := core.RunOriginFromContext(ctx)
-	if origin == originScheduled || origin == originSubagent {
+	if origin == originScheduled || origin == originSubagent || origin == originKanban ||
+		origin == originAgent || origin == originSubagentChild {
 		return false
 	}
 	if origin == originGateway {
@@ -918,9 +924,12 @@ func (g *Gate) notifyEscalation(session, origin, command string, o Outcome) {
 	if prov == nil {
 		return
 	}
-	kind := "cron"
-	if origin == originSubagent {
-		kind = "chat"
+	// The notice's kind names where the run's chat opens: a cron fire under the
+	// clock, and every other run with no person under the chat, since the notice
+	// store has no kind of its own for a card worker or a wake.
+	kind := "chat"
+	if origin == originScheduled {
+		kind = "cron"
 	}
 	_, _ = prov.Emit(core.Notice{
 		Kind:     kind,

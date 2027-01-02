@@ -77,14 +77,18 @@ func TestAgentJobFiresWakeTickNotTurn(t *testing.T) {
 	var payload *wakeTickPayload
 	r := newTestRunner(t, t.TempDir(),
 		Job{Name: "wake", Schedule: "17 * * * *", Prompt: "patrol", Agent: "scout", AgentOwned: true})
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		t.Error("agent job ran an in-process turn")
-		return "", nil
-	}
+	// An agent job must never start a child of its own: a child that started would
+	// leave a start mark.
+	mark := filepath.Join(t.TempDir(), "fired.mark")
+	engineStubMarked(t, r, mark)
 	r.tickEmit = func(p wakeTickPayload) { payload = &p }
 	r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
 	if payload == nil {
 		t.Fatal("agent fire emitted no wake tick")
+	}
+	waitUntil(t, func() bool { return !r.isRunning("wake/scout") && !r.isRunning("wake") })
+	if _, err := os.Stat(mark); !os.IsNotExist(err) {
+		t.Fatal("agent job started a child of its own")
 	}
 	if payload.Agent != "scout" || payload.Job != "wake" || payload.Prompt != "patrol" {
 		t.Errorf("tick payload = %+v", payload)

@@ -16,9 +16,7 @@ import (
 func firedRunner(t *testing.T, home string, output string) *Runner {
 	t.Helper()
 	r := newTestRunner(t, home, Job{Name: "digest", Schedule: "0 8 * * *", Prompt: "p"})
-	r.runTurn = func(context.Context, string, Job, string) (string, error) {
-		return output, nil
-	}
+	engineStub(t, r, "answer", output)
 	r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
 	return r
 }
@@ -63,9 +61,7 @@ func TestFireWritesOneRunRecord(t *testing.T) {
 
 func TestFireRecordsTheFailure(t *testing.T) {
 	r := newTestRunner(t, t.TempDir(), Job{Name: "broken", Schedule: "0 8 * * *", Prompt: "p"})
-	r.runTurn = func(context.Context, string, Job, string) (string, error) {
-		return "", errString("provider exploded")
-	}
+	engineStub(t, r, "fail", "provider exploded")
 	r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
 
 	runs, err := r.Runs("broken")
@@ -88,9 +84,7 @@ func TestRunRecordsAreBounded(t *testing.T) {
 	const tail = "TAIL-END"
 	r := newTestRunner(t, t.TempDir(), Job{Name: "noisy", Schedule: "0 8 * * *", Prompt: "p"})
 	huge := strings.Repeat("x", runOutputCap*3) + tail
-	r.runTurn = func(context.Context, string, Job, string) (string, error) {
-		return huge, nil
-	}
+	engineStub(t, r, "answer", huge)
 	for i := 0; i < runsPerJobCap+5; i++ {
 		r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
 	}
