@@ -27,6 +27,21 @@ type WorkerStart struct {
 	Session string
 	// TaskID, when set, is the task's id; empty lets the starter mint one.
 	TaskID string
+	// Origin names the surface that started the run, from the closed list the gate
+	// reads: "cron", "kanban", "subagent" or "agent". Empty means a subagent run.
+	Origin string
+	// Home is the home the child runs in. Empty means this process's own home, whose
+	// store the child writes into.
+	Home string
+	// SessionID is a session the caller made or already owns. When set, the engine
+	// makes no session of its own, and the child's run writes into this one.
+	SessionID string
+	// MaxTurns caps the turns of this one child when it is one or more. Zero means no
+	// cap from the caller.
+	MaxTurns int
+	// LogFile, when set, is a file the child's output is appended to. Empty means the
+	// engine keeps the output for the report it hands back.
+	LogFile string
 }
 
 // WorkerRun is one started worker: wait for its end, read its report, and name its
@@ -36,6 +51,10 @@ type WorkerRun interface {
 	Wait() error
 	// Result returns the report-shaped text of the finished run.
 	Result() string
+	// Output returns the child's whole standard output, never clipped. A consumer that
+	// keeps its own record of the answer reads this one, since a long answer loses its
+	// middle in the report.
+	Output() string
 	// Session returns the child's session id, empty when the run was not persisted.
 	Session() string
 }

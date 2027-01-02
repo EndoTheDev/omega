@@ -40,6 +40,11 @@ type answerSink interface {
 const (
 	originScheduled = "cron"
 	originSubagent  = "delegate"
+	// The three origins a consumer names when it asks the engine for a child. Each is a
+	// run with no person, and the verdict tool is refused in each, as in a cron fire.
+	originKanban        = "kanban"
+	originSubagentChild = "subagent"
+	originAgent         = "agent"
 )
 
 type Hub struct {

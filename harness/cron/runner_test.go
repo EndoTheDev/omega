@@ -2,6 +2,7 @@ package cron
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,10 +12,9 @@ import (
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
-	"github.com/EndoTheDev/omega/agent/testutil"
 
-	"github.com/EndoTheDev/omega/agent/loop"
 	"github.com/EndoTheDev/omega/core"
+	"github.com/EndoTheDev/omega/harness/delegate"
 	"github.com/EndoTheDev/omega/harness/store"
 )
 
@@ -87,17 +87,16 @@ func noop() error { return nil }
 
 func TestFireGuardSkipsConcurrentSameJobOthersStillRun(t *testing.T) {
 	r := newTestRunner(t, t.TempDir(),
-		Job{Name: "slow", Schedule: "0 8 * * *", Prompt: "p"},
-		Job{Name: "fast", Schedule: "0 9 * * *", Prompt: "p"},
+		// The two jobs carry their own names as prompts, so a child tells the test which
+		// fire it is by the last word it was handed.
+		Job{Name: "slow", Schedule: "0 8 * * *", Prompt: "slow"},
+		Job{Name: "fast", Schedule: "0 9 * * *", Prompt: "fast"},
 	)
 
-	entered := make(chan string, 4)
-	release := make(chan struct{})
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		entered <- job.Name
-		<-release
-		return "done " + job.Name, nil
-	}
+	// Each fire's child is a separate process that stays running until the test stops
+	// it, and tells the test which job it is by the prompt it was handed.
+	mark := filepath.Join(t.TempDir(), "fired.mark")
+	engineStubMarkedNamed(t, r, mark)
 
 	ctx := context.Background()
 	var fired sync.WaitGroup
@@ -106,9 +105,7 @@ func TestFireGuardSkipsConcurrentSameJobOthersStillRun(t *testing.T) {
 		defer fired.Done()
 		r.fire(ctx, r.jobsSnapshot()[0], time.Now())
 	}()
-	if got := <-entered; got != "slow" {
-		t.Fatalf("first fire = %s, want slow", got)
-	}
+	waitMarkNamed(t, mark, "slow")
 
 	// Second fire of the same job skips, logged, never queued.
 	r.fire(ctx, r.jobsSnapshot()[0], time.Now())
@@ -118,11 +115,16 @@ func TestFireGuardSkipsConcurrentSameJobOthersStillRun(t *testing.T) {
 		defer fired.Done()
 		r.fire(ctx, r.jobsSnapshot()[1], time.Now())
 	}()
-	if got := <-entered; got != "fast" {
-		t.Fatalf("parallel fire = %s, want fast", got)
-	}
+	waitMarkNamed(t, mark, "fast")
 
-	close(release)
+	// Both children ran at once, which is the rule under test. Both fires are stopped
+	// here, until the test stops it.
+	if err := r.StopRun("slow"); err != nil {
+		t.Fatalf("StopRun slow: %v", err)
+	}
+	if err := r.StopRun("fast"); err != nil {
+		t.Fatalf("StopRun fast: %v", err)
+	}
 	// Fires write cronstate.json into the TempDir; wait them out so cleanup never races.
 	fired.Wait()
 }
@@ -133,11 +135,10 @@ func TestFireGuardLogsSkip(t *testing.T) {
 	r := newTestRunner(t, home, Job{Name: "busy", Schedule: "0 8 * * *", Prompt: "p"})
 	r.logger = rec
 
-	release := make(chan struct{})
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		<-release
-		return "ok", nil
-	}
+	// The fire's child stays running until the test stops it, as a real fire does
+	// on a channel until the test released it.
+	mark := filepath.Join(t.TempDir(), "started.mark")
+	engineStubMarked(t, r, mark)
 	ctx := context.Background()
 	var fired sync.WaitGroup
 	fired.Add(1)
@@ -159,7 +160,9 @@ func TestFireGuardLogsSkip(t *testing.T) {
 	if !rec.waitContains("skipped, previous fire still running", 2*time.Second) {
 		t.Fatalf("skip not logged: %v", rec.snapshot())
 	}
-	close(release)
+	if err := r.StopRun("busy"); err != nil {
+		t.Fatalf("StopRun: %v", err)
+	}
 	// Fires write cronstate.json into the TempDir home; wait the background fire out so
 	// cleanup never races a straggler write (same law as TestFireGuard above).
 	fired.Wait()
@@ -205,17 +208,19 @@ func TestCatchUpFiresOnceWithin24h(t *testing.T) {
 	last := mustLocal(2026, 10, 16, 4, 0)
 	r.lastFire["daily"] = last.Unix()
 
-	var fired []time.Time
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		fired = append(fired, r.now())
-		return "ok", nil
+	// A fire that reached its child leaves a run record.
+	engineStub(t, r, "answer", "ok")
+	runs := func() int {
+		rows, err := r.Runs("daily")
+		if err != nil {
+			return 0
+		}
+		return len(rows)
 	}
 
 	now := r.now()
 	r.catchUp(context.Background(), now)
-	if len(fired) != 1 {
-		t.Fatalf("catch-up fired %d times, want 1", len(fired))
-	}
+	waitUntil(t, func() bool { return runs() == 1 })
 
 	prev := mustLocal(2026, 10, 17, 7, 30)
 	got, _ := r.lastFireOf("daily")
@@ -224,8 +229,8 @@ func TestCatchUpFiresOnceWithin24h(t *testing.T) {
 	}
 
 	r.catchUp(context.Background(), now)
-	if len(fired) != 1 {
-		t.Fatalf("second catch-up fired again (%d total), want 1", len(fired))
+	if got := runs(); got != 1 {
+		t.Fatalf("second catch-up fired again (%d total), want 1", got)
 	}
 }
 
@@ -236,13 +241,12 @@ func TestCatchUpSkipsOlderThan24h(t *testing.T) {
 	last := mustLocal(2026, 10, 9, 9, 0)
 	r.lastFire["weekly"] = last.Unix()
 
-	fired := false
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		fired = true
-		return "ok", nil
-	}
+	// A fire that started its child leaves its start mark.
+	mark := filepath.Join(t.TempDir(), "fired.mark")
+	engineStubMarked(t, r, mark)
 	r.catchUp(context.Background(), r.now())
-	if fired {
+	waitUntil(t, func() bool { return !r.isRunning("weekly") })
+	if _, err := os.Stat(mark); !os.IsNotExist(err) {
 		t.Fatal("missed fire older than 24h fired at startup")
 	}
 }
@@ -255,31 +259,31 @@ func TestCatchUpNeverFiresDisabledJob(t *testing.T) {
 	r := newTestRunner(t, home, disabled)
 	r.lastFire["off"] = mustLocal(2026, 10, 16, 4, 0).Unix()
 
-	fired := false
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		fired = true
-		return "ok", nil
-	}
+	mark := filepath.Join(t.TempDir(), "fired.mark")
+	engineStubMarked(t, r, mark)
 	r.catchUp(context.Background(), r.now())
-	if fired {
+	waitUntil(t, func() bool { return !r.isRunning("off") })
+	if _, err := os.Stat(mark); !os.IsNotExist(err) {
 		t.Fatal("disabled job catch-up fired")
 	}
 }
 
 func TestCatchUpSkipsNeverFiredJob(t *testing.T) {
 	r := newTestRunner(t, t.TempDir(), Job{Name: "fresh", Schedule: "30 7 * * *", Prompt: "p"})
-	fired := false
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		fired = true
-		return "ok", nil
-	}
+	mark := filepath.Join(t.TempDir(), "fired.mark")
+	engineStubMarked(t, r, mark)
 	r.catchUp(context.Background(), r.now())
-	if fired {
+	waitUntil(t, func() bool { return !r.isRunning("fresh") })
+	if _, err := os.Stat(mark); !os.IsNotExist(err) {
 		t.Fatal("job with no recorded last fire catch-up fired")
 	}
 }
 
-func TestFirePersistsSessionAndState(t *testing.T) {
+// TestFireCreatesItsSessionAndHandsItToTheChild pins what the fire does with a session
+// before its child runs: it creates one, labelled for the job, and the child's start
+// carries that same id. A stand-in between the fire and the engine reads the start
+// request, since the stub child cannot report the id it was handed.
+func TestFireCreatesItsSessionAndHandsItToTheChild(t *testing.T) {
 	home := t.TempDir()
 	r := newTestRunner(t, home, Job{Name: "jt", Schedule: "0 8 * * *", Prompt: "hello", Deliver: "none"})
 	st, err := store.Open(filepath.Join(home, "test.db"))
@@ -288,25 +292,14 @@ func TestFirePersistsSessionAndState(t *testing.T) {
 	}
 	defer st.Close()
 	r.store = st
-
-	script := []core.ProviderStreamEvent{
-		core.ResponseChunk{Type: "response_chunk", Content: "thinking"},
-		core.ToolCallEvent{Type: "tool_call", ToolCall: core.ToolCall{ID: "c1", Name: "nop"}},
-		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
+	engineStub(t, r, "answer", "final answer")
+	// The stub child cannot report the session it was handed. A stand-in between the
+	// fire and the engine reads the start request, which carries the session id.
+	var handed string
+	real := r.starterFn()
+	r.starterFn = func() core.WorkerStarter {
+		return sessionSpy{inner: real, handed: &handed}
 	}
-	final := []core.ProviderStreamEvent{
-		core.ResponseChunk{Type: "response_chunk", Content: "final answer"},
-		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
-	}
-	// WithDelay spaces the scripted events so the phase meters measure real wall-clock.
-	prov := testutil.NewScripts[agent.Provider]("test", script, final).WithDelay(5 * time.Millisecond)
-	r.ag = agent.NewAgent(prov, map[string]core.Tool{
-		"nop": {
-			Description: "test no-op",
-			Run:         func(_ context.Context, _ map[string]any) (string, error) { return "ok", nil },
-		},
-	}, 0)
-	r.ag.SetLoopProvider(loop.Loop{})
 
 	fireTime := r.now()
 	r.fire(context.Background(), r.jobsSnapshot()[0], fireTime)
@@ -321,41 +314,18 @@ func TestFirePersistsSessionAndState(t *testing.T) {
 	if sessions[0].Label != "cron:jt" {
 		t.Fatalf("label = %q, want cron:jt", sessions[0].Label)
 	}
-	msgs, err := st.GetMessages(context.Background(), sessions[0].ID)
+	if handed != sessions[0].ID {
+		t.Fatalf("the child was handed session %q, want the one the fire made (%q)", handed, sessions[0].ID)
+	}
+	// The child was started with the session the fire made: its answer is the fire's
+	// output, delivered into the record of the run the fire owns.
+	detail, err := r.Run("jt", r.runs["jt"][0].ID)
 	if err != nil {
-		t.Fatalf("get messages: %v", err)
+		t.Fatalf("run record: %v", err)
 	}
-	if len(msgs) != 4 {
-		t.Fatalf("want prompt+assistant+result+answer persisted, got %d messages", len(msgs))
+	if detail.Output != "final answer" {
+		t.Fatalf("the fire's output = %q, want the child's answer", detail.Output)
 	}
-	if u, ok := msgs[0].(core.User); !ok || !stampedPrompt(u.Content, "hello") {
-		t.Fatalf("first message not the prompt: %v", msgs[0])
-	}
-	// The history law: the row read back from the store is byte-identical to the message
-	// the model saw, stamp included.
-	sawUser := ""
-	for _, m := range prov.LastMessages {
-		if u, ok := m.(core.User); ok {
-			sawUser = u.Content
-		}
-	}
-	if got := msgs[0].(core.User).Content; sawUser != got {
-		t.Fatalf("wire user message = %q, store row = %q - the stamp did not survive read-back", sawUser, got)
-	}
-	a, isAssistant := msgs[1].(core.Assistant)
-	if !isAssistant || len(a.ToolCalls) != 1 {
-		t.Fatalf("second message not the assistant-with-calls: %v", msgs[1])
-	}
-	if _, ok := msgs[2].(core.ToolResult); !ok {
-		t.Fatalf("third message not the tool result: %v", msgs[2])
-	}
-	if b, ok := msgs[3].(core.Assistant); !ok || agent.MessageText(b) != "final answer" {
-		t.Fatalf("fourth message not the answer: %v", msgs[3])
-	}
-	if a.Timing == nil {
-		t.Fatalf("assistant-with-calls carries no timing")
-	}
-
 	if got, _ := r.lastFireOf("jt"); got != fireTime.Unix() {
 		t.Fatalf("state not persisted: %d != %d", got, fireTime.Unix())
 	}
@@ -405,25 +375,245 @@ func (f *fakeStore) counts() (created, appends, tokens int) {
 // TestFireReadsTheStoreSeamLive pins the fire-time resolve: a store toggle - off, then on
 // with a new handle - reaches the next fire without a restart. A mount-time handle would
 // keep writing to the closed first store and never see the second.
+// TestFireReadsTheStoreSeamLive pins that a fire reads the store seam live: the session
+// is created through the handle mounted at that moment, and never through a handle that
+// was dropped.
+//
+// sessionSpy stands between a fire and the engine and notes the session id each start
+// was handed, then hands the start on.
+type sessionSpy struct {
+	inner  core.WorkerStarter
+	handed *string
+	all    *[]string
+}
+
+func (s sessionSpy) Start(ctx context.Context, start core.WorkerStart) (core.WorkerRun, error) {
+	if s.handed != nil {
+		*s.handed = start.SessionID
+	}
+	if s.all != nil {
+		*s.all = append(*s.all, start.SessionID)
+	}
+	return s.inner.Start(ctx, start)
+}
+
+// A job with the same-session mark fires into one chat. The first fire makes the chat,
+// and the second follows the chat id the job's state saved and hands the same id to its
+// child, so the store holds one chat for the job and not one per fire.
+func TestFireWithTheSameSessionMarkKeepsOneChat(t *testing.T) {
+	home := t.TempDir()
+	job := Job{Name: "kept", Schedule: "0 8 * * *", Prompt: "hello", Deliver: "none", SameSession: true}
+	r := newTestRunner(t, home, job)
+	st, err := store.Open(filepath.Join(home, "test.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	r.store = st
+	engineStub(t, r, "answer", "final answer")
+	var handed []string
+	real := r.starterFn()
+	r.starterFn = func() core.WorkerStarter {
+		return sessionSpy{inner: real, all: &handed}
+	}
+	fire := func() {
+		r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
+		waitUntil(t, func() bool { return !r.isRunning("kept") })
+	}
+	fire()
+	fire()
+	sessions, err := st.ListSessions(context.Background())
+	if err != nil {
+		t.Fatalf("list sessions: %v", err)
+	}
+	if len(sessions) != 1 {
+		t.Fatalf("want 1 session for a same-session job, got %d: %+v", len(sessions), sessions)
+	}
+	if len(handed) != 2 {
+		t.Fatalf("want 2 starts, got %d", len(handed))
+	}
+	if handed[0] == "" || handed[0] != sessions[0].ID {
+		t.Fatalf("first fire handed %q, want the chat it made (%q)", handed[0], sessions[0].ID)
+	}
+	if handed[1] != sessions[0].ID {
+		t.Fatalf("second fire handed %q, want the first fire's chat (%q)", handed[1], sessions[0].ID)
+	}
+}
+
+// A job that keeps one chat leaves its chat id in the saved state. When the job is
+// not declared any more, the stale state sweep drops that id, as it drops the job's
+// other state, so a removed or renamed job leaves no chat id behind.
+// A run row saved while its fire was running does not load as running. Omega can stop
+// or crash while a fire runs, and the row it saved then would pulse in the panel for a
+// fire that is gone. At load the row is ended as cut off, with its own start.
+func TestARunRowLeftRunningByACrashIsEndedAtLoad(t *testing.T) {
+	home := t.TempDir()
+	r := newTestRunner(t, home, Job{Name: "crashed", Schedule: "0 8 * * *", Prompt: "p"})
+	started := r.now().Unix()
+	state := cronState{
+		Runs: map[string][]runRecord{
+			"crashed": {{
+				ID: "cut-1", Started: started, Status: "running",
+			}},
+		},
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		t.Fatalf("marshal state: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(home, cronStateFileName), data, 0o644); err != nil {
+		t.Fatalf("write state: %v", err)
+	}
+	r.loadCronState()
+	runs, err := r.Runs("crashed")
+	if err != nil {
+		t.Fatalf("Runs: %v", err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("runs = %d, want 1", len(runs))
+	}
+	if runs[0].Status != "error" {
+		t.Fatalf("the cut row's status = %q, want error. A row left running by a crash must not run forever.", runs[0].Status)
+	}
+	if runs[0].Error != "cut off before the fire ended" {
+		t.Fatalf("the cut row's note = %q, want cut off before the fire ended", runs[0].Error)
+	}
+	if !strings.HasSuffix(runs[0].Started, time.Unix(started, 0).Local().Format(time.RFC3339)[11:]) {
+		t.Fatalf("the cut row lost its own start: %q", runs[0].Started)
+	}
+}
+
+// A stop mark that no fire read is cleared with the fire it was meant for. A stop can
+// land while a fire is on an early path that ends before the engine's child runs, and
+// that fire never reads the mark. Left behind, it would write the job's next failed
+// fire as stopped. The cleanup clears it, so the next failure reads as a failure.
+func TestAStopMarkNoFireReadIsCleared(t *testing.T) {
+	home := t.TempDir()
+	job := Job{Name: "early", Schedule: "0 8 * * *", Prompt: "p", Deliver: "none"}
+	r := newTestRunner(t, home, job)
+	// A fire with no engine ends on an early return, before any child runs.
+	fireCtx, cancel := context.WithCancel(context.Background())
+	r.setCancel(job.StateKey(), cancel)
+	// The stop door's own mark, as a stop during that early path would leave it.
+	r.mu.Lock()
+	if r.stopped == nil {
+		r.stopped = map[string]bool{}
+	}
+	r.stopped[job.StateKey()] = true
+	r.mu.Unlock()
+	r.fireHeld(fireCtx, r.jobsSnapshot()[0], r.now(), true)
+	cancel()
+	// The next fire fails on its own, and its record must say so.
+	engineStub(t, r, "fail", "the child failed")
+	if err := r.RunNow("early"); err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	waitUntil(t, func() bool { return !r.isRunning("early") })
+	runs, err := r.Runs("early")
+	if err != nil {
+		t.Fatalf("Runs: %v", err)
+	}
+	if len(runs) == 0 {
+		t.Fatal("no run row was written")
+	}
+	if runs[0].Status != "error" {
+		t.Fatalf("the failed fire's status = %q, want error. A stale stop mark wrote it as stopped.", runs[0].Status)
+	}
+}
+
+// A state file saved while a fire runs holds a running row, and a fresh runner that
+// loads that file ends the row. The file here is written by the real save path, not by
+// hand: a fire starts and is still running when the save runs, as it does when another
+// job fires during it.
+func TestAStateSavedDuringAFireLoadsWithItsRunningRowEnded(t *testing.T) {
+	home := t.TempDir()
+	job := Job{Name: "saved", Schedule: "0 8 * * *", Prompt: "p"}
+	r := newTestRunner(t, home, job)
+	mark := filepath.Join(t.TempDir(), "started.mark")
+	engineStubMarked(t, r, mark)
+	go r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
+	waitMark(t, mark)
+	// The fire is running now, so its running row is on the list. A save here is the
+	// real path: it writes the row as running.
+	if err := r.saveCronState(); err != nil {
+		t.Fatalf("save state during a fire: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, cronStateFileName))
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	if !strings.Contains(string(data), `"running"`) {
+		t.Fatalf("the state saved during a fire holds no running row:\n%s", data)
+	}
+	// A fire's end saves the state again, so the file as it was during the fire is
+	// kept in a home of its own, and a fresh runner loads that copy, as it would load
+	// the file a crash leaves behind.
+	copied := t.TempDir()
+	if err := os.WriteFile(filepath.Join(copied, cronStateFileName), data, 0o644); err != nil {
+		t.Fatalf("copy state: %v", err)
+	}
+	if err := r.StopRun("saved"); err != nil {
+		t.Fatalf("StopRun: %v", err)
+	}
+	waitUntil(t, func() bool { return !r.isRunning("saved") })
+	fresh := newTestRunner(t, copied, job)
+	fresh.loadCronState()
+	runs, err := fresh.Runs("saved")
+	if err != nil {
+		t.Fatalf("Runs: %v", err)
+	}
+	if len(runs) != 1 || runs[0].Status != "error" {
+		t.Fatalf("the row saved during a fire loaded as %+v, want one error row", runs)
+	}
+	if runs[0].Error != "cut off before the fire ended" {
+		t.Fatalf("the cut row's note = %q, want cut off before the fire ended", runs[0].Error)
+	}
+}
+
+func TestStaleStateSweepDropsAChatIdOfAnUndeclaredJob(t *testing.T) {
+	home := t.TempDir()
+	job := Job{Name: "gone", Schedule: "0 8 * * *", Prompt: "p", Deliver: "none", SameSession: true}
+	r := newTestRunner(t, home, job)
+	engineStub(t, r, "answer", "final answer")
+	// The state is written as a fire leaves it: one chat id for the job's key.
+	r.mu.Lock()
+	if r.sessions == nil {
+		r.sessions = map[string]string{}
+	}
+	r.sessions[job.StateKey()] = "chat-of-gone"
+	r.mu.Unlock()
+	if err := r.saveCronState(); err != nil {
+		t.Fatalf("save state: %v", err)
+	}
+	// The job is gone from the list, and the sweep runs as it does on a reload.
+	r.mu.Lock()
+	r.jobs = nil
+	r.mu.Unlock()
+	r.sweepStaleState()
+	if err := r.saveCronState(); err != nil {
+		t.Fatalf("save state after the sweep: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, cronStateFileName))
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	if strings.Contains(string(data), "chat-of-gone") {
+		t.Errorf("the removed job's chat id stayed in the saved state:\n%s", data)
+	}
+}
+
 func TestFireReadsTheStoreSeamLive(t *testing.T) {
 	r := newTestRunner(t, t.TempDir(), Job{Name: "live", Schedule: "0 8 * * *", Prompt: "hello", Deliver: "none"})
 	ctx := &core.Context{}
 	r.ctx = ctx
+	engineStub(t, r, "answer", "answer")
 
 	first := &fakeStore{}
 	ctx.ApplyOffer("store", "store", first)
-
-	prov := testutil.NewScripts[agent.Provider]("test", []core.ProviderStreamEvent{
-		core.ResponseChunk{Type: "response_chunk", Content: "answer"},
-		core.StreamEnd{Type: "stream_end", FinishReason: "stop"},
-	})
-	r.ag = agent.NewAgent(prov, nil, 0)
-	r.ag.SetLoopProvider(loop.Loop{})
-
 	job := r.jobsSnapshot()[0]
 	r.fire(context.Background(), job, r.now())
-	if created, appends, tokens := first.counts(); created != 1 || appends == 0 || tokens != 1 {
-		t.Fatalf("first store saw create=%d append=%d tokens=%d, want 1/nonzero/1", created, appends, tokens)
+	if created, _, _ := first.counts(); created != 1 {
+		t.Fatalf("first store saw create=%d, want 1", created)
 	}
 
 	// Store off: the fire still runs, and the dropped handle is never touched.
@@ -433,12 +623,12 @@ func TestFireReadsTheStoreSeamLive(t *testing.T) {
 		t.Fatalf("the store-off fire wrote to the dropped handle: create=%d", created)
 	}
 
-	// Store on again, a new handle: the next fire saves its transcript there.
+	// Store on again, a new handle: the next fire creates its session there.
 	second := &fakeStore{}
 	ctx.ApplyOffer("store", "store", second)
 	r.fire(context.Background(), job, r.now())
-	if created, appends, tokens := second.counts(); created != 1 || appends == 0 || tokens != 1 {
-		t.Fatalf("the fire after the toggle did not see the live handle: create=%d append=%d tokens=%d", created, appends, tokens)
+	if created, _, _ := second.counts(); created != 1 {
+		t.Fatalf("the fire after the toggle did not see the live handle: create=%d", created)
 	}
 }
 
@@ -446,9 +636,7 @@ func TestDeliverJournalCreatesFileAndAppends(t *testing.T) {
 	home := t.TempDir()
 	r := newTestRunner(t, home, Job{Name: "daily-journal", Schedule: "0 8 * * *", Prompt: "p", Deliver: "journal"})
 	r.now = func() time.Time { return mustLocal(2026, 10, 17, 8, 0) }
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		return "journal body", nil
-	}
+	engineStub(t, r, "answer", "journal body")
 	r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
 
 	path := filepath.Join(home, "journal", "2026-10-17.md")
@@ -461,9 +649,7 @@ func TestDeliverJournalCreatesFileAndAppends(t *testing.T) {
 		t.Fatalf("journal content wrong: %q", text)
 	}
 	// Second fire appends, does not overwrite.
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		return "second entry", nil
-	}
+	engineStub(t, r, "answer", "second entry")
 	r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
 	data, _ = os.ReadFile(path)
 	text = string(data)
@@ -476,9 +662,7 @@ func TestDeliverMemoryStoresFinalViaMemorySeam(t *testing.T) {
 	r := newTestRunner(t, t.TempDir(), Job{Name: "m", Schedule: "0 8 * * *", Prompt: "p", Deliver: "memory"})
 	fm := &fakeMemory{}
 	r.memory = fm
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		return "memory note", nil
-	}
+	engineStub(t, r, "answer", "memory note")
 	r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
 	fm.mu.Lock()
 	defer fm.mu.Unlock()
@@ -490,9 +674,7 @@ func TestDeliverMemoryStoresFinalViaMemorySeam(t *testing.T) {
 func TestDeliverNoneWritesNothing(t *testing.T) {
 	home := t.TempDir()
 	r := newTestRunner(t, home, Job{Name: "n", Schedule: "0 8 * * *", Prompt: "p"})
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		return "ignored", nil
-	}
+	engineStub(t, r, "answer", "ignored")
 	r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
 	if _, err := os.Stat(filepath.Join(home, "journal")); !os.IsNotExist(err) {
 		t.Fatalf("journal dir created under deliver none: %v", err)
@@ -502,9 +684,7 @@ func TestDeliverNoneWritesNothing(t *testing.T) {
 func TestDeliverSkipsEmptyFinal(t *testing.T) {
 	home := t.TempDir()
 	r := newTestRunner(t, home, Job{Name: "e", Schedule: "0 8 * * *", Prompt: "p", Deliver: "journal"})
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		return "", fmt.Errorf("provider down")
-	}
+	engineStub(t, r, "fail", "provider down")
 	r.fire(context.Background(), r.jobsSnapshot()[0], r.now())
 	if _, err := os.Stat(filepath.Join(home, "journal")); !os.IsNotExist(err) {
 		t.Fatalf("journal written for empty final message: %v", err)
@@ -833,8 +1013,11 @@ func TestJobsInspectorEmptyConfig(t *testing.T) {
 	}
 }
 
-// TestFireTurnCapUsesConfiguredRunTimeout pins the turn's wall-clock cap.
-func TestFireTurnCapUsesConfiguredRunTimeout(t *testing.T) {
+// TestFireTurnCapReadsTheConfiguredRunTimeout pins where a fire's wall-clock cap comes
+// from: the config file, then the default. The old test read the cap off the fire's
+// context inside its turn; the fire now hands that same context to the engine, so the
+// value is read from the runner itself.
+func TestFireTurnCapReadsTheConfiguredRunTimeout(t *testing.T) {
 	cases := []struct {
 		name string
 		file string // config.yaml body; empty = no file at all
@@ -857,36 +1040,17 @@ func TestFireTurnCapUsesConfiguredRunTimeout(t *testing.T) {
 				}
 			}
 			r := newTestRunner(t, home, Job{Name: "capped", Schedule: "0 8 * * *", Prompt: "p"})
-
-			var got time.Duration
-			var hasDeadline bool
-			r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-				deadline, ok := ctx.Deadline()
-				if ok {
-					got = time.Until(deadline)
-				}
-				hasDeadline = ok
-				return "ok", nil
-			}
-			r.fire(context.Background(), r.jobsSnapshot()[0], time.Now())
-
-			if !hasDeadline {
-				t.Fatalf("fire ran the turn with no deadline; want the %s cap", tc.want)
-			}
-			// The deadline is stamped microseconds before the turn starts;
-			// a second of slack either way keeps the pin about the VALUE,
-			// never about scheduling jitter (the waitFor law).
-			if got < tc.want-time.Second || got > tc.want+time.Second {
-				t.Fatalf("turn cap = %s, want %s", got.Round(time.Millisecond), tc.want)
+			if got := r.turnCap(); got != tc.want {
+				t.Fatalf("turn cap = %s, want %s", got, tc.want)
 			}
 		})
 	}
 }
 
 // TestFireTurnCapHostPushWins pins the host push: the fire's cap is the value the HOST
-// resolved from the config file it actually booted on - an explicit `--config
-// <elsewhere>` path, or the exe-dir home an install without OMEGA_HOME resolves - which
-// this module cannot re-derive from its own home candidates.
+// resolved from the config file it actually booted on, which this module cannot
+// re-derive from its own home candidates. A later push lands too, and a cleared push
+// falls back to the file and then to the default.
 func TestFireTurnCapHostPushWins(t *testing.T) {
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, "config"), 0o755); err != nil {
@@ -900,48 +1064,107 @@ func TestFireTurnCapHostPushWins(t *testing.T) {
 	r := newTestRunner(t, home, Job{Name: "capped", Schedule: "0 8 * * *", Prompt: "p"})
 
 	r.SetRunTimeout(45 * time.Second)
-	if got := firedTurnCap(t, r); !withinASecond(got, 45*time.Second) {
-		t.Fatalf("turn cap = %s, want the host-pushed 45s (the push must beat the home-candidate read)", got.Round(time.Millisecond))
+	if got := r.turnCap(); got != 45*time.Second {
+		t.Fatalf("turn cap = %s, want the host-pushed 45s (the push must beat the home-candidate read)", got)
 	}
-	// A later push lands too: the settings lane re-sends the knob on
-	// every save, and the next fire must follow it.
 	r.SetRunTimeout(2 * time.Minute)
-	if got := firedTurnCap(t, r); !withinASecond(got, 2*time.Minute) {
-		t.Fatalf("turn cap after re-push = %s, want 2m", got.Round(time.Millisecond))
+	if got := r.turnCap(); got != 2*time.Minute {
+		t.Fatalf("turn cap after re-push = %s, want 2m", got)
 	}
 	r.SetRunTimeout(0)
-	if got := firedTurnCap(t, r); !withinASecond(got, 9999*time.Second) {
-		t.Fatalf("turn cap after clearing the push = %s, want the file's 9999s", got.Round(time.Minute))
+	if got := r.turnCap(); got != 9999*time.Second {
+		t.Fatalf("turn cap after clearing the push = %s, want the file's 9999s", got)
 	}
 	bare := newTestRunner(t, t.TempDir(), Job{Name: "capped", Schedule: "0 8 * * *", Prompt: "p"})
 	bare.SetRunTimeout(0)
-	if got := firedTurnCap(t, bare); !withinASecond(got, turnCapDefault) {
-		t.Fatalf("turn cap with nothing set = %s, want %s", got.Round(time.Second), turnCapDefault)
+	if got := bare.turnCap(); got != turnCapDefault {
+		t.Fatalf("turn cap with nothing set = %s, want %s", got, turnCapDefault)
 	}
 }
 
-func firedTurnCap(t *testing.T, r *Runner) time.Duration {
+// TestFireCutOffHungChildAtTheCap proves the cap by its effect, which the old test could
+// not: a child that hangs is cut off when the fire's cap ends, and the job can fire
+// again.
+// A job with a turn cap hands that cap to its child, and the child's env carries it. The
+// stub child prints the cap it received, and the fire's run record holds that line.
+func TestFireHandsTheJobsTurnCapToTheChild(t *testing.T) {
+	home := t.TempDir()
+	job := Job{Name: "capped", Schedule: "0 8 * * *", Prompt: "p", Deliver: "none", MaxTurns: 7}
+	r := newTestRunner(t, home, job)
+	t.Setenv("OMEGA_BIN", stubPrintingEnv(t))
+	r.starterFn = func() core.WorkerStarter { return delegate.NewDelegate() }
+	if err := r.RunNow("capped"); err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	waitUntil(t, func() bool { return !r.isRunning("capped") })
+	runs, err := r.Runs("capped")
+	if err != nil {
+		t.Fatalf("Runs: %v", err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("runs = %d, want 1", len(runs))
+	}
+	detail, err := r.Run("capped", runs[0].ID)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !strings.Contains(detail.Output, "cap=7") {
+		t.Errorf("the job's turn cap did not reach the child: output %q", detail.Output)
+	}
+}
+
+// stubPrintingEnv is a child script that prints the turn cap it received, so a test
+// reads from the run record what the engine handed on.
+func stubPrintingEnv(t *testing.T) string {
 	t.Helper()
-	var got time.Duration
-	var hasDeadline bool
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		deadline, ok := ctx.Deadline()
-		if ok {
-			got = time.Until(deadline)
-		}
-		hasDeadline = ok
-		return "ok", nil
+	path := filepath.Join(t.TempDir(), "omega-stub-cap")
+	body := "#!/bin/sh\necho \"cap=$OMEGA_MAX_TURNS\"\nexit 0\n"
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	r.fire(context.Background(), r.jobsSnapshot()[0], time.Now())
-	if !hasDeadline {
-		t.Fatalf("fire ran the turn with no deadline; want the configured cap")
-	}
-	return got
+	return path
 }
 
-// withinASecond keeps a cap pin about the VALUE, never about scheduling jitter.
-func withinASecond(got, want time.Duration) bool {
-	return got >= want-time.Second && got <= want+time.Second
+// A cron fire with the trust module off still runs, and its outcome lands in the run
+// history. The fire names its origin, so the engine starts it even with trust off: a
+// fire never asks a person, and the verdict cards the trust module gates are never used.
+func TestFireWithTrustOffStillRuns(t *testing.T) {
+	home := t.TempDir()
+	job := Job{Name: "notrust", Schedule: "0 8 * * *", Prompt: "p", Deliver: "none"}
+	r := newTestRunner(t, home, job)
+	engineStub(t, r, "answer", "final answer")
+	mounted := delegate.NewDelegate()
+	r.starterFn = func() core.WorkerStarter { return mounted.WithTrustOff() }
+	if err := r.RunNow("notrust"); err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	waitUntil(t, func() bool { return !r.isRunning("notrust") })
+	runs, err := r.Runs("notrust")
+	if err != nil {
+		t.Fatalf("Runs: %v", err)
+	}
+	if len(runs) != 1 || runs[0].Status != "ok" {
+		t.Fatalf("runs = %+v, want one ok fire. A fire was refused for a trust gate it never uses.", runs)
+	}
+}
+
+func TestFireCutOffHungChildAtTheCap(t *testing.T) {
+	r := newTestRunner(t, t.TempDir(), Job{Name: "hung", Schedule: "0 8 * * *", Prompt: "p"})
+	mark := filepath.Join(t.TempDir(), "started.mark")
+	engineStubMarked(t, r, mark)
+	r.SetRunTimeout(2 * time.Second)
+	if err := r.RunNow("hung"); err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	waitMark(t, mark)
+	started := time.Now()
+	waitUntil(t, func() bool { return !r.isRunning("hung") })
+	if took := time.Since(started); took > 10*time.Second {
+		t.Fatalf("a hung child was not cut off at the 2s cap, the fire cleared after %s", took)
+	}
+	if rec, err := r.Run("hung", r.runs["hung"][0].ID); err == nil && rec.Status != "error" {
+		t.Errorf("a cut-off fire is recorded as %q, want error", rec.Status)
+	}
 }
 
 // The host reaches the push hook through the offered seam (Services "cron"), typed by

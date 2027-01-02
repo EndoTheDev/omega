@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -50,13 +49,6 @@ func (m *Machine) tickObserver() core.EventObserver {
 			}
 		}()
 	}
-}
-
-func (m *Machine) childExe() (string, error) {
-	if m.spawnExe != nil {
-		return m.spawnExe()
-	}
-	return os.Executable()
 }
 
 func (m *Machine) logf(format string, args ...any) {
@@ -132,54 +124,52 @@ func (m *Machine) runWake(ctx context.Context, cancel context.CancelFunc, p agen
 		m.mu.Unlock()
 	}()
 
-	exe, err := m.childExe()
-	if err != nil {
-		m.logf("wake %s: resolve binary: %v", p.Name, err)
+	starter := m.starterFn()
+	if starter == nil {
+		m.logf("wake %s: no engine mounted, so no wake can start", p.Name)
 		return
 	}
-	// The child runs ONE loop bound to the canonical chat: the flag makes it persist input
-	// + report into the session instead of printing and dropping (the run --session
-	// contract).
-	args := []string{"run", "--session", CanonicalSessionIDFor(p.Name)}
-	if message != "" {
-		args = append(args, message)
-	}
-	timeout := time.Duration(m.cfg.Timeout()) * time.Second
-	cmd := exec.CommandContext(ctx, exe, args...)
-	cmd.Dir = p.Dir
-	// Environment: the ROOT home.
-	cmd.Env = append(os.Environ(),
-		"OMEGA_HOME="+m.home,
-		"OMEGA_AGENT="+p.Name,
-	)
+	logPath := filepath.Join(p.Dir, p.Name+".log")
+	env := []string{"OMEGA_HOME=" + m.home, "OMEGA_AGENT=" + p.Name}
 	if m.cfg.WakeTurnBudget > 0 {
-		cmd.Env = append(cmd.Env, fmt.Sprintf("OMEGA_MAX_TURNS=%d", m.cfg.WakeTurnBudget))
+		env = append(env, fmt.Sprintf("OMEGA_MAX_TURNS=%d", m.cfg.WakeTurnBudget))
 	}
 	if model != "" {
-		cmd.Env = append(cmd.Env, "OMEGA_MODEL="+model)
+		env = append(env, "OMEGA_MODEL="+model)
 	}
-	log, err := os.OpenFile(filepath.Join(p.Dir, p.Name+".log"),
-		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err == nil {
-		defer log.Close()
-		cmd.Stdout = log
-		cmd.Stderr = log
-	}
-
-	cmd.Cancel = func() error { // sleep button + timeout fence: terminate
-		if cmd.Process != nil {
-			return cmd.Process.Kill()
+	// The child runs ONE loop bound to the canonical chat, in the agent's own home. The
+	// engine starts it, and its output goes to the agent's log, as the wake's own start
+	// wrote it.
+	run, err := starter.Start(ctx, core.WorkerStart{
+		Prompt:    message,
+		Agent:     p.Name,
+		Model:     model,
+		Dir:       p.Dir,
+		Env:       env,
+		Home:      m.home,
+		SessionID: CanonicalSessionIDFor(p.Name),
+		Origin:    "agent",
+		MaxTurns:  m.cfg.WakeTurnBudget,
+		LogFile:   logPath,
+		TaskID:    "wake-" + p.Name,
+	})
+	if err != nil {
+		// A failed wake is logged and done, nothing else: a crash never queues a retry.
+		if ctx.Err() == nil {
+			m.logf("wake %s: %v", p.Name, err)
 		}
-		return nil
+		return
 	}
-	cmd.WaitDelay = 5 * time.Second
-	if err := cmd.Run(); err != nil && ctx.Err() != context.DeadlineExceeded {
-		// A failed wake is logged and done, nothing else: reports land only via the child's
-		// own sink, and a crash never queues a retry (the skip law).
-		m.logf("wake %s: %v", p.Name, err)
-	}
+	// The wake ends when its child ends. The timer still holds: when it fires, the
+	// context ends, the engine kills the child, and the run's wait returns. So a wake
+	// that finished on its own leaves the live list at once, and only a wake whose
+	// child runs past the timer reads as fenced.
+	werr := run.Wait()
 	if ctx.Err() == context.DeadlineExceeded {
+		timeout := time.Duration(m.cfg.Timeout()) * time.Second
 		m.logf("wake %s: fence fired after %s", p.Name, timeout)
+	} else if werr != nil && ctx.Err() == nil {
+		m.logf("wake %s: run failed: %v", p.Name, werr)
 	}
 }
 

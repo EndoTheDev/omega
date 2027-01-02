@@ -94,7 +94,7 @@ func (p *verdictToolProvider) run(ctx context.Context, args map[string]any) (str
 func (p *verdictToolProvider) runRequest(ctx context.Context, args map[string]any) (string, error) {
 	// Issuer gate: cron fires and delegate subagents never hard-pause.
 	switch core.RunOriginFromContext(ctx) {
-	case originScheduled, originSubagent:
+	case originScheduled, originSubagent, originKanban, originSubagentChild, originAgent:
 		return "", fmt.Errorf("verdict is not available in background turns (origin %q) - decide without the user or surface the question in the transcript",
 			core.RunOriginFromContext(ctx))
 	}

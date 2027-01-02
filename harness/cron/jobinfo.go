@@ -6,24 +6,28 @@ import "encoding/json"
 // is disabled, the schedule does not parse, or nothing ever fires - a disabled job must
 // never promise a next fire.
 type JobInfo struct {
-	Name string `json:"name"`
-	Kind string `json:"kind"` // cron | interval
+	Name     string `json:"name"`
+	Kind     string `json:"kind"` // cron | interval
 	Schedule string `json:"schedule"`
 	Minutes  int    `json:"minutes,omitempty"`
-	Deliver string `json:"deliver"`
-	Enabled bool   `json:"enabled"`
-	Next    string `json:"next"`
-	Agent string `json:"agent,omitempty"`
+	Deliver  string `json:"deliver"`
+	Enabled  bool   `json:"enabled"`
+	Next     string `json:"next"`
+	Agent    string `json:"agent,omitempty"`
 	// AgentOwned is the FILE ownership mark. A non-empty Agent carries two different
 	// meanings - the owning home's name on a wake row, the AUTHORED `agent:` on a
 	// main-home continuous-agent job - and Agent alone cannot tell them apart. Consumers
 	// that must refuse a cross-home write (the editor's read-only rows, the toggle's state
 	// key) read THIS mark.
-	AgentOwned bool `json:"agent_owned,omitempty"`
-	Model string `json:"model,omitempty"`
-	File string `json:"file,omitempty"`
-	Prompt string `json:"prompt,omitempty"`
-	Skills []string `json:"skills,omitempty"`
+	AgentOwned bool   `json:"agent_owned,omitempty"`
+	Model      string `json:"model,omitempty"`
+	// SameSession marks a job that keeps one session for every fire. MaxTurns caps a fire
+	// when it is one or more; zero means the agent's own cap.
+	SameSession bool     `json:"same_session,omitempty"`
+	MaxTurns    int      `json:"max_turns,omitempty"`
+	File        string   `json:"file,omitempty"`
+	Prompt      string   `json:"prompt,omitempty"`
+	Skills      []string `json:"skills,omitempty"`
 	// Last status: the outcome of the most recent fire. Status is "" (never fired), "ok",
 	// or "error"; Last is the completion wall clock in RFC3339 local time; StatusNote
 	// carries the capped error message when a fire errored.

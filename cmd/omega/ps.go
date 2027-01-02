@@ -48,6 +48,9 @@ type psShellItem struct {
 type psHelperItem struct {
 	ID        string
 	StartedAt int64
+	// Origin names the surface that asked for the run. Empty on a record from before the
+	// field: the run is shown as a helper.
+	Origin string
 }
 
 type psJobItem struct {
@@ -120,7 +123,7 @@ func psHelperFaceOf(d *delegate.Delegate) psHelperFace {
 			tasks := d.Running()
 			out := make([]psHelperItem, 0, len(tasks))
 			for _, t := range tasks {
-				out = append(out, psHelperItem{ID: t.ID, StartedAt: t.StartedAt})
+				out = append(out, psHelperItem{ID: t.ID, StartedAt: t.StartedAt, Origin: t.Origin})
 			}
 			return out
 		},
@@ -193,8 +196,12 @@ func mountPSSources(cfg Config) (psSources, func(), error) {
 }
 
 // psKindRank orders the table by kind: shell commands, then helper agents, then
-// scheduled jobs.
+// scheduled jobs. A helper's kind carries the word that started it after a colon, so the
+// rank reads the first word.
 func psKindRank(kind string) int {
+	if i := strings.Index(kind, ":"); i >= 0 {
+		kind = kind[:i]
+	}
 	switch kind {
 	case psKindShell:
 		return 0
@@ -237,9 +244,15 @@ func psRows(src psSources, now time.Time) []psRow {
 	}
 	if src.helpers != nil {
 		for _, t := range src.helpers.psHelpers() {
+			kind := psKindHelper
+			// A helper's kind says what started it, when the run carries that word. The
+			// closed helper word stands for a run that named no origin.
+			if t.Origin != "" {
+				kind = psKindHelper + ":" + t.Origin
+			}
 			rows = append(rows, psRow{
 				ID:   t.ID,
-				Kind: psKindHelper,
+				Kind: kind,
 				Age:  psAge(time.Unix(t.StartedAt, 0), now),
 			})
 		}
@@ -368,7 +381,13 @@ func stopItem(src psSources, id string, now time.Time) (kind, message string, er
 		if row.ID != id {
 			continue
 		}
-		switch row.Kind {
+		// A helper's kind carries the word that started it after a colon. The stop reads
+		// the first word, since every helper is stopped the same way.
+		kind := row.Kind
+		if i := strings.Index(kind, ":"); i >= 0 {
+			kind = kind[:i]
+		}
+		switch kind {
 		case psKindShell:
 			msg, kerr := src.shells.psKillShell(id)
 			if kerr != nil {

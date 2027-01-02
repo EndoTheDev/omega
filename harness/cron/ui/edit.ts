@@ -24,6 +24,8 @@ export interface CronJobWireFull extends CronJobWire {
   // cannot carry this - a main-home job's authored `agent:` and a wake's owning home
   // both set it.
   agent_owned?: boolean;
+  same_session?: boolean; // the job keeps one chat for every fire (new-session deliver only)
+  max_turns?: number; // the job's own turn cap; 0 or absent = the agent's
   // the last fire's outcome: status "" (never fired) | ok | error.
   status?: string;
   last?: string;
@@ -42,6 +44,8 @@ export interface JobDraft {
   model: string;
   skills: string;
   enabled: boolean;
+  sameSession: boolean;
+  maxTurns: string;
 }
 
 // the deliver vocabulary - the ONE enum the cron Job schema carries.
@@ -71,6 +75,8 @@ export function emptyDraft(): JobDraft {
     model: "",
     skills: "",
     enabled: true,
+    sameSession: false,
+    maxTurns: "",
   };
 }
 
@@ -87,6 +93,8 @@ export function draftOf(j: CronJobWireFull): JobDraft {
     model: j.model ?? "",
     skills: (j.skills ?? []).join(", "),
     enabled: j.enabled,
+    sameSession: j.same_session === true,
+    maxTurns: j.max_turns ? String(j.max_turns) : "",
   };
 }
 
@@ -113,6 +121,10 @@ export function validateDraft(
     return "kind must be cron or interval";
   }
   if (d.prompt.trim() === "") return "prompt is required";
+  if (d.maxTurns.trim() !== "" && !/^\d+$/.test(d.maxTurns.trim()))
+    return "max turns must be a whole number, 1 or more";
+  if (d.maxTurns.trim() !== "" && Number(d.maxTurns.trim()) < 1)
+    return "max turns must be a whole number, 1 or more";
   const deliver = d.deliver.trim();
   if (deliver !== "" && !(DELIVER_TARGETS as readonly string[]).includes(deliver))
     return "deliver must be new-session, continuous-agent, or append-to-file";
@@ -474,6 +486,8 @@ export async function saveCronJob(
     file: d.file.trim(),
     agent: d.agent,
     model: d.model.trim(),
+    same_session: d.sameSession,
+    max_turns: d.maxTurns.trim() === "" ? 0 : Number(d.maxTurns.trim()),
     enabled: d.enabled,
     ...(creating ? { expect_new: true } : {}),
   };

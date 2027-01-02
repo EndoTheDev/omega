@@ -1236,6 +1236,24 @@ func TestWorkspaceEscapeDirArgumentAsks(t *testing.T) {
 
 // TestWorkspaceEscapeBackgroundRefuses: a cron fire or a delegate child never blocks on a
 // human - the escape refuses with the reason, and the ledger records it.
+// Every origin that marks a run with no person refuses the same way: no card is raised,
+// and the reviewer is not consulted.
+func TestEveryRunWithNoPersonRefusesWithoutAsking(t *testing.T) {
+	ws := t.TempDir()
+	rev := newCountingReviewer(t)
+	g, fv := workspaceGate(t, rev.srv.URL, core.QuestionAnswer{OptionIndex: 1, Option: "approve"})
+	for _, origin := range []string{"cron", "delegate", "kanban", "subagent", "agent"} {
+		ctx := core.WithRunOrigin(runWorkspaceCtx(ws), origin)
+		_, err := g.Gate(ctx, "shell.run", map[string]any{"command": "cat ../notes.md"})
+		if err == nil {
+			t.Fatalf("origin %q: a run with no person must refuse", origin)
+		}
+		if fv.asked() != 0 {
+			t.Fatalf("origin %q blocked on a human card (%d asks)", origin, fv.asked())
+		}
+	}
+}
+
 func TestWorkspaceEscapeBackgroundRefuses(t *testing.T) {
 	ws := t.TempDir()
 	rev := newCountingReviewer(t)
@@ -1452,6 +1470,44 @@ func TestOwnDataReadNeedsNoSession(t *testing.T) {
 }
 
 // --- who may be asked, the refusal step and the test-lane switch ---
+
+// A refusal of a run with no person files one notice, and its kind names where the
+// run's chat opens. A cron fire reads under the clock, and every other run with no
+// person under the chat, so a card worker's refusal never wears the clock.
+func TestEscalationNoticeKindFollowsTheOrigin(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"error":"no answer"}`))
+	}))
+	defer srv.Close()
+	for _, tc := range []struct {
+		origin string
+		kind   string
+	}{
+		{"cron", "cron"},
+		{"delegate", "chat"},
+		{"kanban", "chat"},
+		{"subagent", "chat"},
+		{"agent", "chat"},
+	} {
+		t.Run(tc.origin, func(t *testing.T) {
+			hub := &blockingVerdicts{}
+			notices := &fakeNotices{}
+			g := NewGate(Config{Mode: ModeSmart, Model: "m", HTTPHost: srv.URL, Home: t.TempDir()},
+				func() verdictHub { return hub }, func() finishedThings { return notices }, nil)
+			ctx := core.WithRunOrigin(context.Background(), tc.origin)
+			_, _ = g.Gate(ctx, "shell.run", map[string]any{"command": "rm notes.md"})
+			if notices.count() != 1 {
+				t.Fatalf("notices = %d, want 1", notices.count())
+			}
+			notices.mu.Lock()
+			got := notices.got[0].Kind
+			notices.mu.Unlock()
+			if got != tc.kind {
+				t.Fatalf("origin %q filed its notice under kind %q, want %q", tc.origin, got, tc.kind)
+			}
+		})
+	}
+}
 
 // fakeNotices records the notifications store's Emit calls.
 type fakeNotices struct {

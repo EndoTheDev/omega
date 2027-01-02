@@ -5,7 +5,7 @@ package cron
 // Nothing here stops, blocks or requeues a fire - the mark is advisory by construction.
 
 import (
-	"context"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -36,22 +36,15 @@ func TestSilentFireAgesItsHeartbeat(t *testing.T) {
 	r.now = clock.now
 	r.SetHeartbeatTimeout(30 * time.Second)
 
-	started := make(chan struct{})
-	release := make(chan struct{})
-	r.runTurn = func(ctx context.Context, sessionID string, job Job, prompt string) (string, error) {
-		close(started)
-		<-release
-		return "", nil
-	}
+	// The fire's child is a separate process that stays running until the test stops it,
+	// until the test stops it.
+	mark := filepath.Join(t.TempDir(), "started.mark")
+	engineStubMarked(t, r, mark)
 
 	if err := r.RunNow("pulse"); err != nil {
 		t.Fatalf("RunNow: %v", err)
 	}
-	select {
-	case <-started:
-	case <-time.After(testWaitTimeout):
-		t.Fatal("the fire never reached its turn")
-	}
+	waitMark(t, mark)
 
 	row := func() JobInfo {
 		t.Helper()
@@ -97,11 +90,53 @@ func TestSilentFireAgesItsHeartbeat(t *testing.T) {
 		t.Fatalf("after a tick heartbeat = %q, want %q", fresh, clock.now().Format(time.RFC3339))
 	}
 
-	close(release)
+	if err := r.StopRun("pulse"); err != nil {
+		t.Fatalf("StopRun: %v", err)
+	}
 	waitUntil(t, func() bool { return !row().Running })
 	if hb := row().Heartbeat; hb != "" {
 		t.Fatalf("an ended fire left its heartbeat behind: %q", hb)
 	}
+}
+
+// A fire whose child runs long beats its heartbeat on its own, so its age never grows
+// past the quiet window while the fire is alive. The beat's period is the runner's own
+// every, made short here so the test can see it move.
+func TestLongFireBeatsItsHeartbeat(t *testing.T) {
+	r := newTestRunner(t, t.TempDir(), Job{Name: "long", Schedule: "0 8 * * *", Prompt: "p"})
+	mark := filepath.Join(t.TempDir(), "started.mark")
+	engineStubMarked(t, r, mark)
+	r.SetHeartbeatTimeout(30 * time.Second)
+	// The test runner's clock is fixed, so a beat would write the same time again.
+	// This test reads the real clock, since a beat is about time passing.
+	r.now = time.Now
+	r.heartbeatEveryFn = 2 * time.Second
+	if err := r.RunNow("long"); err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	waitMark(t, mark)
+	rows := r.Jobs()
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	first := rows[0].Heartbeat
+	// The quiet window is 30s, so the beat is about every 10s. Wait past it.
+	time.Sleep(12 * time.Second)
+	fresh := r.Jobs()[0].Heartbeat
+	if fresh == first {
+		t.Fatalf("a live fire's heartbeat never moved in 12s: %q", fresh)
+	}
+	at, err := time.ParseInLocation(time.RFC3339, fresh, time.Local)
+	if err != nil {
+		t.Fatalf("parse heartbeat %q: %v", fresh, err)
+	}
+	if age := time.Now().Sub(at); age > 30*time.Second {
+		t.Fatalf("a live fire reads %s of silence, past the 30s window", age)
+	}
+	if err := r.StopRun("long"); err != nil {
+		t.Fatalf("StopRun: %v", err)
+	}
+	waitUntil(t, func() bool { return !r.Jobs()[0].Running })
 }
 
 func TestQuietThresholdFallsBackToTheDefault(t *testing.T) {

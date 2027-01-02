@@ -27,7 +27,7 @@ type runRecord struct {
 	ID        string `json:"id"`
 	Started   int64  `json:"started"`
 	Finished  int64  `json:"finished"`
-	Status    string `json:"status"` // ok | error
+	Status    string `json:"status"` // running | ok | error | stopped
 	Error     string `json:"error,omitempty"`
 	Manual    bool   `json:"manual,omitempty"`
 	Truncated bool   `json:"truncated,omitempty"`
@@ -40,7 +40,7 @@ type RunSummary struct {
 	Started    string `json:"started"`  // RFC3339 local (the job row's clock)
 	Finished   string `json:"finished"` // RFC3339 local
 	DurationMS int64  `json:"duration_ms"`
-	Status     string `json:"status"`
+	Status     string `json:"status"` // running | ok | error | stopped
 	Error      string `json:"error,omitempty"`
 	Manual     bool   `json:"manual,omitempty"`
 	Truncated  bool   `json:"truncated,omitempty"`
@@ -105,22 +105,51 @@ func (r *Runner) Run(key, id string) (RunDetail, error) {
 }
 
 func summaryOf(rec runRecord) RunSummary {
-	return RunSummary{
-		ID:         rec.ID,
-		Started:    time.Unix(rec.Started, 0).Local().Format(time.RFC3339),
-		Finished:   time.Unix(rec.Finished, 0).Local().Format(time.RFC3339),
-		DurationMS: (rec.Finished - rec.Started) * 1000,
-		Status:     rec.Status,
-		Error:      rec.Error,
-		Manual:     rec.Manual,
-		Truncated:  rec.Truncated,
+	row := RunSummary{
+		ID:        rec.ID,
+		Started:   time.Unix(rec.Started, 0).Local().Format(time.RFC3339),
+		Status:    rec.Status,
+		Error:     rec.Error,
+		Manual:    rec.Manual,
+		Truncated: rec.Truncated,
 	}
+	// A running row has no end, so its end and its duration stay empty.
+	if rec.Status != "running" {
+		row.Finished = time.Unix(rec.Finished, 0).Local().Format(time.RFC3339)
+		row.DurationMS = (rec.Finished - rec.Started) * 1000
+	}
+	return row
 }
 
-// recordRunLocked appends one fire's record: newest first, capped by count per job and by
-// bytes per record. The caller holds r.mu (finishFire lands it with the outcome).
+// recordRunningLocked puts a fire's row on the run list when the fire starts, with the
+// running status and no end, so the run history shows the fire while it runs. The fire's
+// id is made here and kept on the fire, so its finished record lands on the same row.
+func (r *Runner) recordRunningLocked(job Job, f *fireRun) {
+	r.runSeq++
+	f.id = fmt.Sprintf("%d-%d", f.started.UnixMilli(), r.runSeq)
+	rec := runRecord{
+		ID:      f.id,
+		Started: f.started.Unix(),
+		Status:  "running",
+		Manual:  f.manual,
+	}
+	if r.runs == nil {
+		r.runs = map[string][]runRecord{}
+	}
+	list := append([]runRecord{rec}, r.runs[job.StateKey()]...)
+	if len(list) > runsPerJobCap {
+		list = list[:runsPerJobCap]
+	}
+	r.runs[job.StateKey()] = list
+}
+
+// recordRunLocked lands one fire's finished record. The fire's running row was put on
+// the list when the fire started, so this finds it by id and fills it in: a reader
+// between the two writes sees a running row, and never a missing one. The caller holds
+// r.mu (finishFire lands it with the outcome).
 func (r *Runner) recordRunLocked(job Job, f *fireRun) {
 	rec := runRecord{
+		ID:       f.id,
 		Started:  f.started.Unix(),
 		Finished: f.finished.Unix(),
 		Status:   "ok",
@@ -129,16 +158,23 @@ func (r *Runner) recordRunLocked(job Job, f *fireRun) {
 	if f.err != nil {
 		rec.Status = "error"
 		rec.Error = truncateNote(f.err)
+	} else if f.stopped {
+		rec.Status = "stopped"
+		rec.Error = "stopped by a request"
 	}
 	rec.Output, rec.Truncated = tailText(f.output, runOutputCap)
+	key := job.StateKey()
 	if r.runs == nil {
 		r.runs = map[string][]runRecord{}
 	}
-	// the id is the fire's own stamp plus the runner's sequence: two fires at one clock
-	// tick (a fixed clock in tests, a coarse clock in the wild) still answer distinct ids.
-	r.runSeq++
-	rec.ID = fmt.Sprintf("%d-%d", f.started.UnixMilli(), r.runSeq)
-	key := job.StateKey()
+	// The finished record lands on the row the fire's start put on the list, found by
+	// the id made there. A row the list no longer holds joins it as new.
+	for i := range r.runs[key] {
+		if r.runs[key][i].ID == rec.ID {
+			r.runs[key][i] = rec
+			return
+		}
+	}
 	list := append([]runRecord{rec}, r.runs[key]...)
 	if len(list) > runsPerJobCap {
 		list = list[:runsPerJobCap]

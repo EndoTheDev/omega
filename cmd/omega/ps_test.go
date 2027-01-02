@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/EndoTheDev/omega/agent"
+	"github.com/EndoTheDev/omega/core"
 	"github.com/EndoTheDev/omega/harness/delegate"
 	"github.com/EndoTheDev/omega/harness/terminal"
 )
@@ -399,6 +400,108 @@ func TestPSListsAndStopsAHelperAgent(t *testing.T) {
 // (its live record names that process) appears with its key as the id and kind cron, the
 // plain table says it has no log, and omega stop cancels it through the owning process -
 // the queued stop request names the key and the owner's record clears.
+// A helper's kind carries the word that started the run, and the row still sorts with
+// the helpers. The json row carries the same kind.
+func TestPSNamesTheOriginOfAStartedRun(t *testing.T) {
+	commandHome(t)
+	t.Setenv("OMEGA_BIN", psSleepStub(t))
+	d, cleanup := mountPSDelegate(t)
+	defer cleanup()
+	run, err := d.Start(context.Background(), core.WorkerStart{Prompt: "a card's work", Origin: "kanban", TaskID: "card-one"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() {
+		// The engine stops a child by its live id, which carries the owner before the
+		// task's own id. The stop is checked and waited out: a child left running would
+		// be counted by the next test.
+		for _, row := range d.Running() {
+			if strings.HasSuffix(row.ID, "-card-one") {
+				if serr := d.Stop(row.ID); serr != nil {
+					t.Errorf("stopping the test's own child: %v", serr)
+				}
+			}
+		}
+		deadline := time.Now().Add(testWaitTimeout)
+		for time.Now().Before(deadline) {
+			left := false
+			for _, row := range d.Running() {
+				if strings.HasSuffix(row.ID, "-card-one") {
+					left = true
+				}
+			}
+			if !left {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Error("the test's own child was not stopped before the test ended")
+	}()
+	out := waitPSCapture(t, psKindHelper+":kanban")
+	if !strings.Contains(out, "card-one") {
+		t.Errorf("the started run is not listed under its own id:\n%s", out)
+	}
+	rows := decodePSRows(t, mustCapture(t, "ps", "--json"))
+	found := false
+	for _, row := range rows {
+		// A helper's id carries the owner and the process before the task's own id.
+		if strings.HasSuffix(row["id"], "-card-one") && row["kind"] == psKindHelper+":kanban" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("ps --json carries no row with the origin kind: %v", rows)
+	}
+	_ = run
+}
+
+// A listed run that carries an origin is stopped by its id, like any helper. The stop
+// command reads the kind's first word, so the origin after the colon does not hide it.
+func TestPSStopsARunThatCarriesAnOrigin(t *testing.T) {
+	commandHome(t)
+	t.Setenv("OMEGA_BIN", psSleepStub(t))
+	d, cleanup := mountPSDelegate(t)
+	defer cleanup()
+	if _, err := d.Start(context.Background(), core.WorkerStart{Prompt: "a card's work", Origin: "kanban", TaskID: "card-stop"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	out := waitPSCapture(t, psKindHelper+":kanban")
+	var id string
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[1] == psKindHelper+":kanban" && strings.HasSuffix(fields[0], "-card-stop") {
+			id = fields[0]
+		}
+	}
+	if id == "" {
+		t.Fatalf("omega ps listed no row for the run:\n%s", out)
+	}
+	stopOut, err := runCaptured(t, "stop", id)
+	if err != nil {
+		t.Fatalf("omega stop %s: %v", id, err)
+	}
+	if !strings.Contains(stopOut, id) || !strings.Contains(stopOut, "stopped") {
+		t.Errorf("stop answer = %q, want the run named", stopOut)
+	}
+	after, err := runCaptured(t, "ps")
+	if err != nil {
+		t.Fatalf("omega ps after stopping the run: %v", err)
+	}
+	if strings.Contains(after, id) {
+		t.Errorf("the stopped run is still listed:\n%s", after)
+	}
+}
+
+// The table keeps a helper with an origin beside the other helpers, not at the end.
+func TestPSRanksAHelperWithAnOriginWithTheHelpers(t *testing.T) {
+	if got := psKindRank(psKindHelper + ":kanban"); got != psKindRank(psKindHelper) {
+		t.Fatalf("a helper with an origin ranks %d, want the helper rank %d", got, psKindRank(psKindHelper))
+	}
+	if got := psKindRank(psKindCron); got != 2 {
+		t.Fatalf("the cron rank changed: %d", got)
+	}
+}
+
 func TestPSListsAScheduledJobFire(t *testing.T) {
 	home := commandHome(t)
 

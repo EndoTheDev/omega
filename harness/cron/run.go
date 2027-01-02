@@ -52,6 +52,12 @@ func (r *Runner) cancelByKey(key string) error {
 		// drop the handle under the same lock: a second stop must read "not running"
 		// even before the fire's goroutine finishes unwinding.
 		delete(r.cancels, key)
+		// The stop leaves its mark: the fire's end reads it, so a stop a person asked
+		// for is recorded as stopped, and a fire ended by a shutdown is not.
+		if r.stopped == nil {
+			r.stopped = map[string]bool{}
+		}
+		r.stopped[key] = true
 	}
 	r.mu.Unlock()
 	if !ok {

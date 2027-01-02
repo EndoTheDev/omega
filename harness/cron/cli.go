@@ -47,6 +47,8 @@ var cronsDoc = agent.CommandDoc{
 		"  --agent <name>       agent the fire runs as (default: the default agent)",
 		"  --model <name>       per-job model override (default: the session model)",
 		"  --skills <a,b>       skill names pinned into the fire prompt",
+		"  --same-session       the fire writes to one chat for every fire (new-session deliver)",
+		"  --max-turns <n>       per-job turn cap, 1 or more (default: the agent's own cap)",
 		"  --enabled[=false]    whether the scheduler fires the job (add default: true)",
 		"",
 		"Writes land in the main home's crons.yaml at the yaml.Node level (comments",
@@ -143,6 +145,10 @@ type cronsFlags struct {
 	model    string
 	skills   string
 	enabled  bool
+	// SameSession and MaxTurns ride the same job the panel's editor edits: a job can keep
+	// one chat across its fires, and cap its turns below the agent's own cap.
+	SameSession bool
+	MaxTurns    int
 }
 
 // parseCronsArgs parses the job flags and returns the positional args
@@ -162,6 +168,8 @@ func parseCronsArgs(args []string) (*cronsFlags, []string, *flag.FlagSet, error)
 	fs.StringVar(&f.model, "model", "", "per-job model override")
 	fs.StringVar(&f.skills, "skills", "", "comma-separated skill names")
 	fs.BoolVar(&f.enabled, "enabled", true, "whether the scheduler fires the job")
+	fs.BoolVar(&f.SameSession, "same-session", false, "the fire writes to one chat for every fire (new-session deliver)")
+	fs.IntVar(&f.MaxTurns, "max-turns", 0, "per-job turn cap, 1 or more (default: the agent's own cap)")
 	err := fs.Parse(args)
 	if err != nil {
 		return nil, nil, nil, err
@@ -238,17 +246,19 @@ func cronsAdd(p *Plugin, args []string, jsonMode bool) error {
 	}
 	enabled := f.enabled
 	job := Job{
-		Name:     name,
-		Kind:     f.kind,
-		Schedule: f.schedule,
-		Minutes:  f.minutes,
-		Prompt:   f.prompt,
-		Deliver:  f.deliver,
-		File:     f.file,
-		Agent:    f.agent,
-		Model:    f.model,
-		Skills:   splitSkills(f.skills),
-		Enabled:  &enabled,
+		Name:        name,
+		Kind:        f.kind,
+		Schedule:    f.schedule,
+		Minutes:     f.minutes,
+		Prompt:      f.prompt,
+		Deliver:     f.deliver,
+		File:        f.file,
+		Agent:       f.agent,
+		Model:       f.model,
+		Skills:      splitSkills(f.skills),
+		SameSession: f.SameSession,
+		MaxTurns:    f.MaxTurns,
+		Enabled:     &enabled,
 	}
 	jobs, err := r.SaveJob(job)
 	if err != nil {

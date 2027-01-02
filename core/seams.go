@@ -439,7 +439,9 @@ func (v QuestionAnswer) Kind() string {
 
 // WithRunOrigin stamps the surface that started the run. The vocabulary is closed at the
 // writers: "interactive" (a terminal conversation), "gateway" (the app chat), "cron"
-// (the scheduler) and "delegate" (a subagent). Read by the approval gate, the verdict
+// (the scheduler) and "delegate" (a subagent). A child run reads its origin from its
+// environment, where the engine writes the word the consumer named: "cron", "kanban",
+// "subagent" or "agent". Read by the approval gate, the verdict
 // tool and the observability ring.
 func WithRunOrigin(ctx context.Context, origin string) context.Context {
 	if origin == "" {

@@ -17,21 +17,23 @@ const (
 )
 
 type jobRow struct {
-	Name     string   `json:"name"`
-	Kind     string   `json:"kind"`
-	Schedule string   `json:"schedule,omitempty"`
-	Minutes  int      `json:"minutes,omitempty"`
-	Deliver  string   `json:"deliver"`
-	Agent    string   `json:"agent,omitempty"`
-	Model    string   `json:"model,omitempty"`
-	File     string   `json:"file,omitempty"`
-	Prompt   string   `json:"prompt,omitempty"`
-	Skills   []string `json:"skills,omitempty"`
-	Enabled  bool     `json:"enabled"`
-	Next     string   `json:"next,omitempty"`
-	Status     string `json:"status,omitempty"`
-	Last       string `json:"last,omitempty"`
-	StatusNote string `json:"status_note,omitempty"`
+	Name        string   `json:"name"`
+	Kind        string   `json:"kind"`
+	Schedule    string   `json:"schedule,omitempty"`
+	Minutes     int      `json:"minutes,omitempty"`
+	Deliver     string   `json:"deliver"`
+	Agent       string   `json:"agent,omitempty"`
+	Model       string   `json:"model,omitempty"`
+	SameSession bool     `json:"same_session,omitempty"`
+	MaxTurns    int      `json:"max_turns,omitempty"`
+	File        string   `json:"file,omitempty"`
+	Prompt      string   `json:"prompt,omitempty"`
+	Skills      []string `json:"skills,omitempty"`
+	Enabled     bool     `json:"enabled"`
+	Next        string   `json:"next,omitempty"`
+	Status      string   `json:"status,omitempty"`
+	Last        string   `json:"last,omitempty"`
+	StatusNote  string   `json:"status_note,omitempty"`
 }
 
 // jobsPayload is the jobs panel's view-model: the job count (the
@@ -89,21 +91,23 @@ func (c *capsule) jobsPanel() core.Panel {
 	rows := make([]jobRow, 0, len(infos))
 	for _, j := range infos {
 		rows = append(rows, jobRow{
-			Name:       j.Name,
-			Kind:       j.Kind,
-			Schedule:   j.Schedule,
-			Minutes:    j.Minutes,
-			Deliver:    j.Deliver,
-			Agent:      j.Agent,
-			Model:      j.Model,
-			File:       j.File,
-			Prompt:     j.Prompt,
-			Skills:     j.Skills,
-			Enabled:    j.Enabled,
-			Next:       j.Next,
-			Status:     j.Status,
-			Last:       j.Last,
-			StatusNote: j.StatusNote,
+			Name:        j.Name,
+			Kind:        j.Kind,
+			Schedule:    j.Schedule,
+			Minutes:     j.Minutes,
+			Deliver:     j.Deliver,
+			Agent:       j.Agent,
+			Model:       j.Model,
+			SameSession: j.SameSession,
+			MaxTurns:    j.MaxTurns,
+			File:        j.File,
+			Prompt:      j.Prompt,
+			Skills:      j.Skills,
+			Enabled:     j.Enabled,
+			Next:        j.Next,
+			Status:      j.Status,
+			Last:        j.Last,
+			StatusNote:  j.StatusNote,
 		})
 	}
 	return core.Panel{

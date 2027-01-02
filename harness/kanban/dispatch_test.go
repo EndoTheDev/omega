@@ -73,6 +73,10 @@ func (r *fakeRun) Wait() error {
 	return r.err
 }
 
+func (r *fakeRun) Output() string {
+	return r.Result()
+}
+
 func (r *fakeRun) Result() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -179,6 +183,18 @@ func TestDispatchStartsOneWorkerWithTheCardAsFirstMessage(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("env lacks %s: %v", want, got.Env)
+	}
+}
+
+// A card worker tells the gate and the audit that a kanban card started it.
+func TestDispatchNamesItsOrigin(t *testing.T) {
+	tp, st, cardID := dispatchFixture(t)
+	defer release(st)
+	if _, err := runDispatchTool(t, tp, map[string]any{"id": cardID}); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	if got := st.last().Origin; got != "kanban" {
+		t.Errorf("a card worker's origin is %q, want kanban", got)
 	}
 }
 

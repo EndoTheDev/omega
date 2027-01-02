@@ -60,6 +60,8 @@ describe("cron run records, pure", () => {
     assert.equal(runStatusOf(run()), "ok");
     assert.equal(runStatusOf(run({ status: "error" })), "error");
     assert.equal(runStatusOf(run({ status: "skipped" })), "error", "an unknown status is no success");
+    assert.equal(runStatusOf(run({ status: "running" })), "running", "a running fire is not a failure");
+    assert.equal(runStatusOf(run({ status: "stopped" })), "stopped", "a stop a person asked for is not a failure");
     assert.equal(runDurationLabel(0), "0ms");
     assert.equal(runDurationLabel(2100), "2.1s");
     assert.equal(runDurationLabel(63_000), "1m 03s");
@@ -71,6 +73,14 @@ describe("cron run records, pure", () => {
     assert.match(runHeadline(failed), /^error - .* - 2\.1s: provider exploded$/);
     assert.equal(runOutputText(failed), "no output - provider exploded");
     assert.equal(runOutputText(run({ output: "   " })), "no output - the fire produced no final message");
+    assert.equal(runOutputText(run({ status: "running", output: "" })), "no output yet - the fire is running");
+    // A running fire's header has no duration and no failure word, and a stopped
+    // fire's header names the stop.
+    const runningHead = runHeadline(run({ status: "running", duration_ms: 0 }));
+    assert.equal(runningHead.includes("0ms"), false, "a running fire shows no duration");
+    assert.match(runningHead, /^running - /);
+    assert.match(runHeadline(run({ status: "stopped", output: "" })), /^stopped - /);
+    assert.equal(runOutputText(run({ status: "stopped", output: "" })), "no output - the fire was stopped");
     assert.equal(runOutputText(run()), "three entries filed");
     assert.equal(runTruncatedNote(run()), "");
     assert.match(runTruncatedNote(run({ truncated: true })), /last 8 KiB/);

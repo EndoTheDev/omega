@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,12 +86,28 @@ func TestToolRefusesBackgroundOrigins(t *testing.T) {
 	p := &verdictToolProvider{hub: h}
 	args := requestArgs(map[string]any{"options": []any{"y"}})
 
-	for _, origin := range []string{"cron", "delegate"} {
-		ctx := core.WithRunOrigin(context.Background(), origin)
-		_, err := p.Tools()["verdict.request"].Run(ctx, args)
-		if err == nil {
-			t.Fatalf("origin %q must refuse the verdict tool", origin)
+	for _, origin := range []string{"cron", "delegate", "kanban", "subagent", "agent"} {
+		// A run that should refuse must refuse at once. An origin the gate misses
+		// opens a card instead, and waits for a person who is not there, so a short
+		// deadline turns that wait into a clear failure.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx = core.WithRunOrigin(ctx, origin)
+		done := make(chan error, 1)
+		go func() {
+			_, err := p.Tools()["verdict.request"].Run(ctx, args)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			// The refusal must be the background one. Any other error means the tool
+			// went past the issuer gate, and a deadline only ends the wait it caused.
+			if err == nil || !strings.Contains(err.Error(), "not available in background turns") {
+				t.Fatalf("origin %q must refuse the verdict tool for its background origin, got %v", origin, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("origin %q did not refuse the verdict tool: it waited instead", origin)
 		}
+		cancel()
 	}
 }
 
